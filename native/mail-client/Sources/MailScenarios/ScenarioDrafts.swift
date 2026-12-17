@@ -18,7 +18,8 @@ import MailDomain
     let output = NSMutableData()
     let info = [kCGPDFContextKeywords: String(repeating: " ", count: 290_000)] as CFDictionary
     guard let consumer = CGDataConsumer(data: output),
-      let context = CGContext(consumer: consumer, mediaBox: nil, info) else { throw DraftFailure.unavailable }
+      let context = CGContext(consumer: consumer, mediaBox: nil, info)
+    else { throw DraftFailure.unavailable }
     context.beginPDFPage(nil)
     context.endPDFPage()
     context.closePDF()
@@ -29,12 +30,14 @@ import MailDomain
     file.digest = digest
     file.state = .complete
     lease = (file.id, digest, bytes)
-    var draft = Draft(connection: MobileMailbox.gmail.rawValue, from: MobileMailbox.gmail.address,
+    var draft = Draft(
+      connection: MobileMailbox.gmail.rawValue, from: MobileMailbox.gmail.address,
       updatedAt: Date.now.timeIntervalSince1970 * 1000)
     draft.to = [.init("tomas.dvorak@seznam.cz", name: nil)]
     draft.subject = "Signing the lease on Thursday"
     let extra = tablet ? " and will bring my ID and the payment confirmation" : ""
-    draft.body = Draft.paragraphs("""
+    draft.body = Draft.paragraphs(
+      """
       Hi Tomáš,
 
       Thank you for the revised lease. Thursday at 6 pm works for me. I have attached the signed copy\(extra).
@@ -48,10 +51,14 @@ import MailDomain
 
   public func profile(_ connection: String) throws -> String { "personal" }
   public func read() async throws -> (revision: Int, document: String?) { (revision, document) }
-  public func commit(_ document: String, expected: Int, keep: [String], consuming: String?,
-    closingEmpty: EmptyDraftClose?) async throws -> Int {
+  public func commit(
+    _ document: String, expected: Int, keep: [String], consuming: String?,
+    closingEmpty: EmptyDraftClose?
+  ) async throws -> Int {
     guard revision == expected else { throw DraftFailure.stale }
-    if let close = closingEmpty, let current = journals[close.id], !close.tokens.contains(current.token) {
+    if let close = closingEmpty, let current = journals[close.id],
+      !close.tokens.contains(current.token)
+    {
       return expected
     }
     if let consuming { journals = journals.filter { $0.value.token != consuming } }
@@ -70,18 +77,28 @@ import MailDomain
     if journals[id]?.token == token { journals[id] = nil }
   }
 
-  public func pull(known: [String]) async throws -> (records: [DraftRecordValue], unreadable: [String]) {
+  public func pull(known: [String]) async throws -> (
+    records: [DraftRecordValue], unreadable: [String]
+  ) {
     throw DraftFailure.unavailable
   }
-  public func push(id: String, version: Int, draft: String?, expected: Double?) async throws -> Double? {
+  public func push(id: String, version: Int, draft: String?, expected: Double?) async throws
+    -> Double?
+  {
     throw DraftFailure.unavailable
   }
   public func pickedBytes(_ url: URL) async throws -> Data { throw DraftFailure.unavailable }
-  public func store(id: String, bytes: Data) async throws -> String { throw DraftFailure.unavailable }
+  public func store(id: String, bytes: Data) async throws -> String {
+    throw DraftFailure.unavailable
+  }
   public func bytes(id: String, digest: String) async throws -> Data {
     guard let lease, lease.id == id, lease.digest == digest else { throw DraftFailure.missingAsset }
     return lease.data
   }
-  public func download(id: String, digest: String, size: Int) async throws -> Data { throw DraftFailure.missingAsset }
-  public func upload(id: String, digest: String, size: Int) async throws { throw DraftFailure.missingAsset }
+  public func download(id: String, digest: String, size: Int) async throws -> Data {
+    throw DraftFailure.missingAsset
+  }
+  public func upload(id: String, digest: String, size: Int) async throws {
+    throw DraftFailure.missingAsset
+  }
 }

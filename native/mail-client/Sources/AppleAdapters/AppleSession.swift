@@ -15,7 +15,8 @@ import PrivateInbox
   ) async throws {
     do {
       self.init(
-        try await SessionVault.application(window: window, withdrawNotifications: withdrawNotifications))
+        try await SessionVault.application(
+          window: window, withdrawNotifications: withdrawNotifications))
     } catch { throw SessionFailure.unavailable }
   }
 
@@ -44,8 +45,9 @@ import PrivateInbox
   func run<T>(_ work: () async throws -> T) async throws -> T {
     do { return try await work() } catch SessionVault.WriteFailure.rotation {
       throw SyncFailure.rotationRequired
-    } catch SessionVault.WriteFailure.changed { throw SyncFailure.changed }
-    catch SessionVault.WriteFailure.mismatch { throw SyncFailure.rejected } catch {
+    } catch SessionVault.WriteFailure.changed { throw SyncFailure.changed } catch SessionVault
+      .WriteFailure.mismatch
+    { throw SyncFailure.rejected } catch {
       throw failure(error)
     }
   }
@@ -163,22 +165,28 @@ import PrivateInbox
 }
 
 extension AppleSession {
-  public static func imapLogin(_ setup: IMAPSetup, password: String, smtpPassword: String? = nil) -> IMAPLogin {
+  public static func imapLogin(_ setup: IMAPSetup, password: String, smtpPassword: String? = nil)
+    -> IMAPLogin
+  {
     IMAPLogin(setup) { operations, account, username in
       guard let session = operations as? AppleSession else { throw SessionFailure.unavailable }
       try await session.run {
-        try await session.vault.connectIMAP(account: account.id, address: setup.address, host: setup.host,
+        try await session.vault.connectIMAP(
+          account: account.id, address: setup.address, host: setup.host,
           port: setup.port, username: username, password: password, smtpHost: setup.smtpHost,
-          smtpPort: setup.smtpPort, startTLS: setup.startTLS, smtpUsername: setup.smtpUsername, smtpPassword: smtpPassword)
+          smtpPort: setup.smtpPort, startTLS: setup.startTLS, smtpUsername: setup.smtpUsername,
+          smtpPassword: smtpPassword)
       }
     }
   }
 
-  public func repairIMAP(account: MailboxScope.Account, connection: String, profile: String,
-    password: String, smtpPassword: String? = nil) async throws
-  {
+  public func repairIMAP(
+    account: MailboxScope.Account, connection: String, profile: String,
+    password: String, smtpPassword: String? = nil
+  ) async throws {
     try await run {
-      try await vault.repairIMAP(account: account.id, connection: connection, profile: profile,
+      try await vault.repairIMAP(
+        account: account.id, connection: connection, profile: profile,
         password: password, smtpPassword: smtpPassword)
     }
   }

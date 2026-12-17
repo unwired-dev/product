@@ -15,7 +15,10 @@ struct ImapAccount: Codable, Equatable, Sendable {
   // Hosts, ports and user names an endpoint review can show back unchanged.
   init(host: String, port: Int, username: String) throws {
     let host = host.lowercased()
-    guard host.range(of: "^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?)+$", options: .regularExpression) != nil,
+    guard
+      host.range(
+        of: "^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?)+$",
+        options: .regularExpression) != nil,
       host.count <= 253, (1...65_535).contains(port), !username.isEmpty, username.count <= 320,
       username.rangeOfCharacter(from: .controlCharacters) == nil
     else { throw RegistrationError.unavailable }
@@ -77,14 +80,14 @@ struct ImapEnvelope: Sendable, Equatable {
   // The addresses in its To, Cc and Bcc, with each group's members.
   let recipients: [String]
   // Keep References in order so mail-core can skip malformed IDs when choosing the Thread.
-  var messageId: String? = nil
-  var inReplyTo: String? = nil
+  var messageId: String?
+  var inReplyTo: String?
   var references: [String] = []
   // Its top-level Content-Type fields, from which mail-core reads whether it has an attachment.
   var contentTypes: [String] = []
   // Its List-Id fields, from which mail-core reads its mailing list; nil where the read left its
   // fields out.
-  var listIds: [String]? = nil
+  var listIds: [String]?
 }
 
 // A message's Content-Type and Content-Disposition fields, unfolded, read without its body.
@@ -154,316 +157,324 @@ protocol ImapProvider: Sendable {
 }
 
 #if canImport(SwiftMail)
-// SwiftMail over swift-nio-imap. Each operation opens one authenticated session and closes it, so
-// no connection outlives the work that needed it.
-// shortcut: one login per operation; keep a session per connection when frequent reads need it.
-struct SwiftMailImap: ImapProvider {
-  // SwiftMail logs hosts, folder names and server replies; none of them leaves this process.
-  static let quiet: Void = LoggingSystem.bootstrap { _ in SwiftLogNoOpLogHandler() }
+  // SwiftMail over swift-nio-imap. Each operation opens one authenticated session and closes it, so
+  // no connection outlives the work that needed it.
+  // shortcut: one login per operation; keep a session per connection when frequent reads need it.
+  struct SwiftMailImap: ImapProvider {
+    // SwiftMail logs hosts, folder names and server replies; none of them leaves this process.
+    static let quiet: Void = LoggingSystem.bootstrap { _ in SwiftLogNoOpLogHandler() }
 
-  // Connects and logs in; a failure closes the connection.
-  private func connected(
-    _ account: ImapAccount, _ password: String,
-    literalLimit: Int = RegistrationStore.imapMessageLimit
-  ) async throws -> IMAPServer {
-    _ = Self.quiet
-    let server = IMAPServer(
-      host: account.host, port: account.port, transportSecurity: .implicitTLS,
-      certificateVerificationPolicy: .fullVerification, minimumTLSVersion: .tlsv12,
-      // Bound the wire declaration before SwiftMail buffers bytes, even when RFC822.SIZE lies, and
-      // stop reading a folder list past 1,000 folders.
-      parserLimits: IMAPParserLimits(
-        bodySizeLimit: UInt64(literalLimit), messageAttributeLimit: 64,
-        maximumListResponses: 1_000))
-    do {
-      try await server.connect()
+    // Connects and logs in; a failure closes the connection.
+    private func connected(
+      _ account: ImapAccount, _ password: String,
+      literalLimit: Int = RegistrationStore.imapMessageLimit
+    ) async throws -> IMAPServer {
+      _ = Self.quiet
+      let server = IMAPServer(
+        host: account.host, port: account.port, transportSecurity: .implicitTLS,
+        certificateVerificationPolicy: .fullVerification, minimumTLSVersion: .tlsv12,
+        // Bound the wire declaration before SwiftMail buffers bytes, even when RFC822.SIZE lies, and
+        // stop reading a folder list past 1,000 folders.
+        parserLimits: IMAPParserLimits(
+          bodySizeLimit: UInt64(literalLimit), messageAttributeLimit: 64,
+          maximumListResponses: 1_000))
       do {
-        try await server.login(username: account.username, password: password)
-      } catch let error as IMAPError {
-        switch error {
-        case .loginFailed, .authFailed: throw ImapFailure.authentication
-        default: throw error
-        }
-      }
-      return server
-    } catch {
-      try? await server.disconnect()
-      throw Self.failure(error)
-    }
-  }
-
-  private func session<Value: Sendable>(
-    _ account: ImapAccount, _ password: String,
-    literalLimit: Int = RegistrationStore.imapMessageLimit,
-    _ work: @Sendable (IMAPServer) async throws -> Value
-  ) async throws -> Value {
-    let server = try await connected(account, password, literalLimit: literalLimit)
-    do {
-      let value = try await work(server)
-      try? await server.logout()
-      try? await server.disconnect()
-      return value
-    } catch {
-      try? await server.disconnect()
-      throw Self.failure(error)
-    }
-  }
-
-  func open(_ account: ImapAccount, password: String) async throws -> any ImapSession {
-    SwiftMailImapSession(server: try await connected(account, password))
-  }
-
-  // Classifies by type name: SwiftMail rethrows NIO's own errors, whose modules this target does
-  // not import.
-  static func failure(_ error: any Error) -> any Error {
-    if error is ImapFailure || error is CancellationError { return error }
-    if error is FetchReceiveLimitExceededError || error is ExceededResponseBodySizeError {
-      return ImapFailure.tooLarge
-    }
-    let type = String(reflecting: Swift.type(of: error))
-    if type.contains("NIOSSL") || type.contains("BoringSSL") { return ImapFailure.insecure }
-    if let error = error as? IMAPError {
-      switch error {
-      case .timeout, .connectionFailed, .greetingFailed: return ImapFailure.offline
-      default: return error
-      }
-    }
-    if type.hasPrefix("NIOCore.") || type.hasPrefix("NIOPosix.") || error is POSIXError
-      || (error as NSError).domain == NSPOSIXErrorDomain
-    {
-      return ImapFailure.offline
-    }
-    return error
-  }
-
-  // A metadata FETCH receives at most one reply per message it names, unsolicited ones included,
-  // and `bytes` of streamed sections such as BODY[HEADER.FIELDS]; SwiftMail refuses more before
-  // keeping it and closes the connection.
-  static func limits(_ messages: Int, bytes: UInt64 = 0) -> FetchReceiveLimits {
-    FetchReceiveLimits(maximumReplies: messages, maximumPayloadBytes: bytes)
-  }
-
-  // Reads the envelopes `fetch` names with each message's References, Content-Type and List-Id
-  // fields, whose literals the read may send within the MIME header budget for each message it
-  // names. Past it, or past the session's literal limit, SwiftMail drops the read and its connection
-  // and logs in again for the next command: the examined folder is examined again and its envelopes
-  // read without those fields, so one message's field cannot stall its folder.
-  static func envelopes(
-    _ server: IMAPServer, examined: (folder: String, uidValidity: UInt32)?,
-    _ fetch: (_ headerFields: [String]?, _ limits: (Int) -> FetchReceiveLimits) async throws
-      -> [MessageInfo]
-  ) async throws -> [ImapEnvelope] {
-    let infos: [MessageInfo]
-    do {
-      infos = try await fetch(["References", "Content-Type", "List-Id"]) {
-        limits($0, bytes: UInt64($0 * RegistrationStore.imapHeaderLimit))
-      }
-    } catch where failure(error) as? ImapFailure == .tooLarge
-      || String(reflecting: Swift.type(of: error)).hasSuffix("IMAPDecoderError")
-    {
-      guard let examined else { throw error }
-      guard try await examine(server, folder: examined.folder).uidValidity.value
-        == examined.uidValidity
-      else { throw ImapFailure.changed }
-      return try await fetch(nil) { limits($0) }.compactMap { envelope($0, fields: false) }
-    }
-    return infos.compactMap { envelope($0, fields: true) }
-  }
-
-  func verify(_ account: ImapAccount, password: String) async throws {
-    try await session(account, password) { server in
-      _ = try await Self.examine(server, folder: "INBOX")
-    }
-  }
-
-  static func examine(_ server: IMAPServer, folder: String) async throws -> Mailbox.Selection {
-    let selection = try await server.examineMailbox(folder)
-    // SwiftMail defaults to zero when EXAMINE omits UIDVALIDITY. No UID is safe to reuse then.
-    guard selection.uidValidity.value > 0 else { throw ImapFailure.changed }
-    return selection
-  }
-
-  // Searches at most eight UID ranges below the cursor, each up to four times wider than the last,
-  // so every request stays bounded however sparse the folder's UIDs are; no extension is needed.
-  func history(_ account: ImapAccount, password: String, request: ImapHistoryRequest) async throws
-    -> ImapHistoryPage
-  {
-    try await session(account, password) { server in
-      // A folder deleted since it was listed is skipped, not a failure of the whole backfill.
-      let selection: Mailbox.Selection
-      do {
-        selection = try await Self.examine(server, folder: request.folder)
-      } catch IMAPError.selectFailed {
-        throw ImapFailure.missing
-      }
-      var next = selection.uidNext.value
-      if next == 0, let latest = selection.latest(1) {
-        let newest = try await server.fetchMessageInfosBulk(
-          using: latest, options: .uidFlagsOnly, limits: Self.limits(1))
-        next = (newest.compactMap { $0.uid?.value }.max() ?? 0) &+ 1
-      }
-      let known = UIDSet(request.known.map(UID.init))
-      let present =
-        request.known.isEmpty
-        ? []
-        : try await server.fetchMessageInfosBulk(
-          using: known, options: .uidFlagsOnly, limits: Self.limits(known.count)
-        ).compactMap { $0.uid?.value }
-      let floor = max(request.above, 1)
-      var high = request.below ?? next
-      var span = UInt32(request.limit)
-      var found: [UInt32] = []
-      var searches = 0
-      while found.count < request.limit, high > floor, searches < 8 {
-        searches += 1
-        let low = high - min(span, high - floor)
-        let result: ExtendedSearchResult<UID> = try await server.extendedSearch(
-          identifierSet: UIDSet(UID(low)...UID(high - 1)), criteria: [.all])
-        // Clamp each reported range to the searched window before expanding it: an untrusted server
-        // may answer with billions of identifiers.
-        for range in (result.all ?? UIDSet()).ranges.reversed() where found.count <= request.limit {
-          let lower = max(range.lowerBound, Int(low))
-          let upper = min(range.upperBound, Int(high) - 1)
-          if lower <= upper {
-            found += (lower...upper).reversed().prefix(request.limit + 1 - found.count)
-              .map { UInt32($0) }
+        try await server.connect()
+        do {
+          try await server.login(username: account.username, password: password)
+        } catch let error as IMAPError {
+          switch error {
+          case .loginFailed, .authFailed: throw ImapFailure.authentication
+          default: throw error
           }
         }
-        high = low
-        span = min(span &* 4, 1 << 16)
+        return server
+      } catch {
+        try? await server.disconnect()
+        throw Self.failure(error)
       }
-      let kept = Array(found.prefix(request.limit))
-      let messages =
-        kept.isEmpty
-        ? []
-        : try await Self.envelopes(
-          server, examined: (request.folder, selection.uidValidity.value)
-        ) { fields, limits in
-          try await server.fetchMessageInfosBulk(
-            using: UIDSet(kept.map(UID.init)), options: .slim, headerFields: fields,
-            limits: limits(kept.count))
-        }
-      return ImapHistoryPage(
-        uidValidity: selection.uidValidity.value,
-        uidNext: max(next, (found.max() ?? 0) &+ 1), total: selection.messageCount,
-        messages: messages, below: found.count > request.limit ? (kept.last ?? high) : high,
-        present: present)
     }
-  }
 
-  func message(
-    _ account: ImapAccount, password: String, folder: String, uidValidity: UInt32, uid: UInt32,
-    limit: Int
-  ) async throws -> Data {
-    // UInt32.max is SwiftMail's wildcard. It must never select a different message.
-    guard uid > 0, uid != UID.latest.value, limit > 0, limit <= RegistrationStore.imapMessageLimit
-    else { throw ImapFailure.missing }
-    // SwiftMail bounds each FETCH group separately. A second matching group can be
-    // buffered until the tagged reply. Limit both buffers to a single range each.
-    let window = min(limit, 1024 * 1024)
-    return try await session(account, password, literalLimit: window) { server in
-      // Every range must belong to the same selection and UIDVALIDITY check.
-      await server.setReconnectsInsideCommands(false)
-      let selection = try await Self.examine(server, folder: folder)
-      guard selection.uidValidity.value == uidValidity else { throw ImapFailure.changed }
-      guard
-        let info = try await server.fetchMessageInfo(
-          for: UID(uid), options: [.size], limits: Self.limits(1)),
-        info.uid?.value == uid
-      else { throw ImapFailure.missing }
-      guard let size = info.size, (0...limit).contains(size) else { throw ImapFailure.tooLarge }
-      // SwiftMail 1.18 validates the UID, origin, section and a single literal only on
-      // ranged reads. Its Section([]) initializer substitutes part 1. Decode the pinned
-      // Section representation and fail closed if it no longer describes the whole message.
-      let whole = try JSONDecoder().decode(SwiftMail.Section.self, from: Data(#"{"numbers":[]}"#.utf8))
-      guard whole.components.isEmpty else { throw ImapFailure.unsupported }
+    private func session<Value: Sendable>(
+      _ account: ImapAccount, _ password: String,
+      literalLimit: Int = RegistrationStore.imapMessageLimit,
+      _ work: @Sendable (IMAPServer) async throws -> Value
+    ) async throws -> Value {
+      let server = try await connected(account, password, literalLimit: literalLimit)
       do {
-        var raw = Data()
-        while true {
-          try Task.checkCancellation()
-          // Ask for one extra byte at the end, including when the last window was full.
-          let remaining = size - raw.count
-          let count = min(window, remaining + 1)
-          let part = try await server.fetchPart(
-            section: whole, of: UID(uid), offset: raw.count, count: count)
-          guard part.count <= limit - raw.count else { throw ImapFailure.tooLarge }
-          guard part.count == min(remaining, count) else { throw ImapFailure.rejected }
-          raw.append(part)
-          if part.count < count { return raw }
-        }
-      } catch PartialFetchError.messageNotFound {
-        throw ImapFailure.missing
-      } catch PartialFetchError.invalidResponse {
-        throw ImapFailure.rejected
+        let value = try await work(server)
+        try? await server.logout()
+        try? await server.disconnect()
+        return value
+      } catch {
+        try? await server.disconnect()
+        throw Self.failure(error)
       }
     }
-  }
 
-  func headers(
-    _ account: ImapAccount, password: String, folder: String, uidValidity: UInt32, uids: [UInt32]
-  ) async throws -> [ImapHeaders] {
-    // Each header literal has the MIME header budget, and so does each message in the read's total;
-    // larger declarations refuse the read.
-    try await session(account, password, literalLimit: RegistrationStore.imapHeaderLimit) { server in
-      let selection = try await Self.examine(server, folder: folder)
-      guard selection.uidValidity.value == uidValidity else { throw ImapFailure.changed }
-      // Request only BODY.PEEK[HEADER.FIELDS (...)], without any body part.
+    func open(_ account: ImapAccount, password: String) async throws -> any ImapSession {
+      SwiftMailImapSession(server: try await connected(account, password))
+    }
+
+    // Classifies by type name: SwiftMail rethrows NIO's own errors, whose modules this target does
+    // not import.
+    static func failure(_ error: any Error) -> any Error {
+      if error is ImapFailure || error is CancellationError { return error }
+      if error is FetchReceiveLimitExceededError || error is ExceededResponseBodySizeError {
+        return ImapFailure.tooLarge
+      }
+      let type = String(reflecting: Swift.type(of: error))
+      if type.contains("NIOSSL") || type.contains("BoringSSL") { return ImapFailure.insecure }
+      if let error = error as? IMAPError {
+        switch error {
+        case .timeout, .connectionFailed, .greetingFailed: return ImapFailure.offline
+        default: return error
+        }
+      }
+      if type.hasPrefix("NIOCore.") || type.hasPrefix("NIOPosix.") || error is POSIXError
+        || (error as NSError).domain == NSPOSIXErrorDomain
+      {
+        return ImapFailure.offline
+      }
+      return error
+    }
+
+    // A metadata FETCH receives at most one reply per message it names, unsolicited ones included,
+    // and `bytes` of streamed sections such as BODY[HEADER.FIELDS]; SwiftMail refuses more before
+    // keeping it and closes the connection.
+    static func limits(_ messages: Int, bytes: UInt64 = 0) -> FetchReceiveLimits {
+      FetchReceiveLimits(maximumReplies: messages, maximumPayloadBytes: bytes)
+    }
+
+    // Reads the envelopes `fetch` names with each message's References, Content-Type and List-Id
+    // fields, whose literals the read may send within the MIME header budget for each message it
+    // names. Past it, or past the session's literal limit, SwiftMail drops the read and its connection
+    // and logs in again for the next command: the examined folder is examined again and its envelopes
+    // read without those fields, so one message's field cannot stall its folder.
+    static func envelopes(
+      _ server: IMAPServer, examined: (folder: String, uidValidity: UInt32)?,
+      _ fetch: (_ headerFields: [String]?, _ limits: (Int) -> FetchReceiveLimits) async throws
+        -> [MessageInfo]
+    ) async throws -> [ImapEnvelope] {
       let infos: [MessageInfo]
       do {
-        let named = UIDSet(uids.map(UID.init))
-        infos = try await server.fetchMessageInfosBulk(
-          using: named, options: [], headerFields: ["Content-Type", "Content-Disposition"],
-          limits: Self.limits(named.count, bytes: UInt64(named.count * RegistrationStore.imapHeaderLimit)))
-      } catch where String(reflecting: Swift.type(of: error)).hasSuffix("IMAPDecoderError") {
-        throw ImapFailure.tooLarge
+        infos = try await fetch(["References", "Content-Type", "List-Id"]) {
+          limits($0, bytes: UInt64($0 * RegistrationStore.imapHeaderLimit))
+        }
+      } catch
+        where failure(error) as? ImapFailure == .tooLarge
+        || String(reflecting: Swift.type(of: error)).hasSuffix("IMAPDecoderError")
+      {
+        guard let examined else { throw error }
+        guard
+          try await examine(server, folder: examined.folder).uidValidity.value
+            == examined.uidValidity
+        else { throw ImapFailure.changed }
+        return try await fetch(nil) { limits($0) }.compactMap { envelope($0, fields: false) }
       }
-      return infos.compactMap { info in
-        info.uid.map { uid in
-          ImapHeaders(
-            uid: uid.value,
-            fields: (info.additionalHeaderFields ?? []).map {
-              ImapHeaderField(name: $0.name, value: $0.value)
-            })
+      return infos.compactMap { envelope($0, fields: true) }
+    }
+
+    func verify(_ account: ImapAccount, password: String) async throws {
+      try await session(account, password) { server in
+        _ = try await Self.examine(server, folder: "INBOX")
+      }
+    }
+
+    static func examine(_ server: IMAPServer, folder: String) async throws -> Mailbox.Selection {
+      let selection = try await server.examineMailbox(folder)
+      // SwiftMail defaults to zero when EXAMINE omits UIDVALIDITY. No UID is safe to reuse then.
+      guard selection.uidValidity.value > 0 else { throw ImapFailure.changed }
+      return selection
+    }
+
+    // Searches at most eight UID ranges below the cursor, each up to four times wider than the last,
+    // so every request stays bounded however sparse the folder's UIDs are; no extension is needed.
+    func history(_ account: ImapAccount, password: String, request: ImapHistoryRequest) async throws
+      -> ImapHistoryPage
+    {
+      try await session(account, password) { server in
+        // A folder deleted since it was listed is skipped, not a failure of the whole backfill.
+        let selection: Mailbox.Selection
+        do {
+          selection = try await Self.examine(server, folder: request.folder)
+        } catch IMAPError.selectFailed {
+          throw ImapFailure.missing
+        }
+        var next = selection.uidNext.value
+        if next == 0, let latest = selection.latest(1) {
+          let newest = try await server.fetchMessageInfosBulk(
+            using: latest, options: .uidFlagsOnly, limits: Self.limits(1))
+          next = (newest.compactMap { $0.uid?.value }.max() ?? 0) &+ 1
+        }
+        let known = UIDSet(request.known.map(UID.init))
+        let present =
+          request.known.isEmpty
+          ? []
+          : try await server.fetchMessageInfosBulk(
+            using: known, options: .uidFlagsOnly, limits: Self.limits(known.count)
+          ).compactMap { $0.uid?.value }
+        let floor = max(request.above, 1)
+        var high = request.below ?? next
+        var span = UInt32(request.limit)
+        var found: [UInt32] = []
+        var searches = 0
+        while found.count < request.limit, high > floor, searches < 8 {
+          searches += 1
+          let low = high - min(span, high - floor)
+          let result: ExtendedSearchResult<UID> = try await server.extendedSearch(
+            identifierSet: UIDSet(UID(low)...UID(high - 1)), criteria: [.all])
+          // Clamp each reported range to the searched window before expanding it: an untrusted server
+          // may answer with billions of identifiers.
+          for range in (result.all ?? UIDSet()).ranges.reversed() where found.count <= request.limit
+          {
+            let lower = max(range.lowerBound, Int(low))
+            let upper = min(range.upperBound, Int(high) - 1)
+            if lower <= upper {
+              found += (lower...upper).reversed().prefix(request.limit + 1 - found.count)
+                .map { UInt32($0) }
+            }
+          }
+          high = low
+          span = min(span &* 4, 1 << 16)
+        }
+        let kept = Array(found.prefix(request.limit))
+        let messages =
+          kept.isEmpty
+          ? []
+          : try await Self.envelopes(
+            server, examined: (request.folder, selection.uidValidity.value)
+          ) { fields, limits in
+            try await server.fetchMessageInfosBulk(
+              using: UIDSet(kept.map(UID.init)), options: .slim, headerFields: fields,
+              limits: limits(kept.count))
+          }
+        return ImapHistoryPage(
+          uidValidity: selection.uidValidity.value,
+          uidNext: max(next, (found.max() ?? 0) &+ 1), total: selection.messageCount,
+          messages: messages, below: found.count > request.limit ? (kept.last ?? high) : high,
+          present: present)
+      }
+    }
+
+    func message(
+      _ account: ImapAccount, password: String, folder: String, uidValidity: UInt32, uid: UInt32,
+      limit: Int
+    ) async throws -> Data {
+      // UInt32.max is SwiftMail's wildcard. It must never select a different message.
+      guard uid > 0, uid != UID.latest.value, limit > 0, limit <= RegistrationStore.imapMessageLimit
+      else { throw ImapFailure.missing }
+      // SwiftMail bounds each FETCH group separately. A second matching group can be
+      // buffered until the tagged reply. Limit both buffers to a single range each.
+      let window = min(limit, 1024 * 1024)
+      return try await session(account, password, literalLimit: window) { server in
+        // Every range must belong to the same selection and UIDVALIDITY check.
+        await server.setReconnectsInsideCommands(false)
+        let selection = try await Self.examine(server, folder: folder)
+        guard selection.uidValidity.value == uidValidity else { throw ImapFailure.changed }
+        guard
+          let info = try await server.fetchMessageInfo(
+            for: UID(uid), options: [.size], limits: Self.limits(1)),
+          info.uid?.value == uid
+        else { throw ImapFailure.missing }
+        guard let size = info.size, (0...limit).contains(size) else { throw ImapFailure.tooLarge }
+        // SwiftMail 1.18 validates the UID, origin, section and a single literal only on
+        // ranged reads. Its Section([]) initializer substitutes part 1. Decode the pinned
+        // Section representation and fail closed if it no longer describes the whole message.
+        let whole = try JSONDecoder().decode(
+          SwiftMail.Section.self, from: Data(#"{"numbers":[]}"#.utf8))
+        guard whole.components.isEmpty else { throw ImapFailure.unsupported }
+        do {
+          var raw = Data()
+          while true {
+            try Task.checkCancellation()
+            // Ask for one extra byte at the end, including when the last window was full.
+            let remaining = size - raw.count
+            let count = min(window, remaining + 1)
+            let part = try await server.fetchPart(
+              section: whole, of: UID(uid), offset: raw.count, count: count)
+            guard part.count <= limit - raw.count else { throw ImapFailure.tooLarge }
+            guard part.count == min(remaining, count) else { throw ImapFailure.rejected }
+            raw.append(part)
+            if part.count < count { return raw }
+          }
+        } catch PartialFetchError.messageNotFound {
+          throw ImapFailure.missing
+        } catch PartialFetchError.invalidResponse {
+          throw ImapFailure.rejected
         }
       }
     }
-  }
 
-  static func flag(_ flag: Flag) -> String {
-    switch flag {
-    case .seen: "\\Seen"
-    case .answered: "\\Answered"
-    case .flagged: "\\Flagged"
-    case .deleted: "\\Deleted"
-    case .draft: "\\Draft"
-    case .custom(let name): name
+    func headers(
+      _ account: ImapAccount, password: String, folder: String, uidValidity: UInt32, uids: [UInt32]
+    ) async throws -> [ImapHeaders] {
+      // Each header literal has the MIME header budget, and so does each message in the read's total;
+      // larger declarations refuse the read.
+      try await session(account, password, literalLimit: RegistrationStore.imapHeaderLimit) {
+        server in
+        let selection = try await Self.examine(server, folder: folder)
+        guard selection.uidValidity.value == uidValidity else { throw ImapFailure.changed }
+        // Request only BODY.PEEK[HEADER.FIELDS (...)], without any body part.
+        let infos: [MessageInfo]
+        do {
+          let named = UIDSet(uids.map(UID.init))
+          infos = try await server.fetchMessageInfosBulk(
+            using: named, options: [], headerFields: ["Content-Type", "Content-Disposition"],
+            limits: Self.limits(
+              named.count, bytes: UInt64(named.count * RegistrationStore.imapHeaderLimit)))
+        } catch  where String(reflecting: Swift.type(of: error)).hasSuffix("IMAPDecoderError") {
+          throw ImapFailure.tooLarge
+        }
+        return infos.compactMap { info in
+          info.uid.map { uid in
+            ImapHeaders(
+              uid: uid.value,
+              fields: (info.additionalHeaderFields ?? []).map {
+                ImapHeaderField(name: $0.name, value: $0.value)
+              })
+          }
+        }
+      }
+    }
+
+    static func flag(_ flag: Flag) -> String {
+      switch flag {
+      case .seen: "\\Seen"
+      case .answered: "\\Answered"
+      case .flagged: "\\Flagged"
+      case .deleted: "\\Deleted"
+      case .draft: "\\Draft"
+      case .custom(let name): name
+      }
+    }
+
+    // `fields`: the read asked for its References, Content-Type and List-Id fields.
+    static func envelope(_ info: MessageInfo, fields: Bool) -> ImapEnvelope? {
+      guard let uid = info.uid?.value else { return nil }
+      let from = info.fromAddresses.lazy.compactMap { entry -> EmailAddress? in
+        if case .mailbox(let address) = entry { return address }
+        return nil
+      }.first
+      let date = info.internalDate ?? info.date ?? Date(timeIntervalSince1970: 0)
+      let named = { (name: String) in
+        (info.additionalHeaderFields ?? []).filter {
+          $0.name.caseInsensitiveCompare(name) == .orderedSame
+        }.map(\.value)
+      }
+      return ImapEnvelope(
+        uid: uid, flags: info.flags.map(flag),
+        received: (date.timeIntervalSince1970 * 1000).rounded(),
+        sent: info.date.map { ($0.timeIntervalSince1970 * 1000).rounded() },
+        size: info.size ?? 0, sender: from?.name ?? from?.address ?? info.from ?? "",
+        address: from?.address ?? "", subject: info.subject ?? "",
+        recipients: (info.toAddresses + info.ccAddresses + info.bccAddresses).mailboxes.map(
+          \.address),
+        messageId: info.messageId?.description, inReplyTo: info.inReplyTo?.description,
+        references: info.references?.map(\.description) ?? [],
+        contentTypes: named("Content-Type"), listIds: fields ? named("List-Id") : nil)
     }
   }
-
-  // `fields`: the read asked for its References, Content-Type and List-Id fields.
-  static func envelope(_ info: MessageInfo, fields: Bool) -> ImapEnvelope? {
-    guard let uid = info.uid?.value else { return nil }
-    let from = info.fromAddresses.lazy.compactMap { entry -> EmailAddress? in
-      if case .mailbox(let address) = entry { return address }
-      return nil
-    }.first
-    let date = info.internalDate ?? info.date ?? Date(timeIntervalSince1970: 0)
-    let named = { (name: String) in
-      (info.additionalHeaderFields ?? []).filter {
-        $0.name.caseInsensitiveCompare(name) == .orderedSame
-      }.map(\.value)
-    }
-    return ImapEnvelope(
-      uid: uid, flags: info.flags.map(flag), received: (date.timeIntervalSince1970 * 1000).rounded(),
-      sent: info.date.map { ($0.timeIntervalSince1970 * 1000).rounded() },
-      size: info.size ?? 0, sender: from?.name ?? from?.address ?? info.from ?? "",
-      address: from?.address ?? "", subject: info.subject ?? "",
-      recipients: (info.toAddresses + info.ccAddresses + info.bccAddresses).mailboxes.map(\.address),
-      messageId: info.messageId?.description, inReplyTo: info.inReplyTo?.description,
-      references: info.references?.map(\.description) ?? [],
-      contentTypes: named("Content-Type"), listIds: fields ? named("List-Id") : nil)
-  }
-}
 
 #else
   // The synthetic metadata check compiles these sources without Swift packages; every host and
@@ -504,7 +515,8 @@ extension RegistrationStore {
 
   // The connection's IMAP account and password, while it is connected and still this account.
   func imapConnection(_ id: String) throws -> (ImapAccount, String, MailboxConnection) {
-    guard let saved = try load(), saved.accountRemoval == nil, let connection = saved.connection(id),
+    guard let saved = try load(), saved.accountRemoval == nil,
+      let connection = saved.connection(id),
       connection.authorizationNeeded != true, let account = connection.imap
     else { throw RegistrationError.gmailUnavailable }
     return (account, String(decoding: connection.credential, as: UTF8.self), connection)
@@ -525,9 +537,12 @@ extension RegistrationStore {
     try await self.smtp.verify(smtp, password: smtpPassword ?? password)
     try Task.checkCancellation()
     let current = try saved()
-    guard current.accountRemoval == nil, current.product?.productAccountId == product.productAccountId,
-      current.product?.trustedDeviceId == product.trustedDeviceId else { throw RegistrationError.unavailable }
-    let receipt = GmailRegistrationReceipt(subject: account.subject, address: address, provider: .imap)
+    guard current.accountRemoval == nil,
+      current.product?.productAccountId == product.productAccountId,
+      current.product?.trustedDeviceId == product.trustedDeviceId
+    else { throw RegistrationError.unavailable }
+    let receipt = GmailRegistrationReceipt(
+      subject: account.subject, address: address, provider: .imap)
     try addConnection(
       credential: Data(password.utf8), receipt: receipt, imap: account, smtp: smtp,
       smtpCredential: smtpPassword.map { Data($0.utf8) })
@@ -583,7 +598,8 @@ extension RegistrationStore {
       request.below.map({ $0 > 0 }) ?? true, (1...500).contains(request.limit),
       request.known.count <= 500
     else { throw RegistrationError.unavailable }
-    let page = try await imapWork(connection: connection, address: address, generation: generation) {
+    let page = try await imapWork(connection: connection, address: address, generation: generation)
+    {
       try await imap.history($0, password: $1, request: request)
     }
     return [
@@ -650,7 +666,8 @@ extension RegistrationStore {
       (1...Self.imapHeaderMessages).contains(uids.count),
       uids.allSatisfy({ $0 > 0 })
     else { throw RegistrationError.unavailable }
-    let found = try await imapWork(connection: connection, address: address, generation: generation) {
+    let found = try await imapWork(connection: connection, address: address, generation: generation)
+    {
       try await imap.headers(
         $0, password: $1, folder: folder, uidValidity: uidValidity, uids: uids)
     }

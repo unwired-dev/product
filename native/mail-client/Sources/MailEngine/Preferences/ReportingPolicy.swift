@@ -14,7 +14,8 @@ import MailDomain
   public func setEnabled(_ enabled: Bool, observed: ReportingState) throws {
     if enabled {
       let current = try state()
-      guard current.generation == observed.generation, !current.enabled, !current.deletion.outstanding
+      guard current.generation == observed.generation, !current.enabled,
+        !current.deletion.outstanding
       else { throw SyncFailure.changed }
       try vault.consent(true, generation: current.generation, renew: current.deletion == .complete)
     } else {
@@ -43,7 +44,8 @@ import MailDomain
       try await vault.delete(generation: generation)
       return
     }
-    guard current.enabled, current.deletion == .idle, try vault.collect(generation: generation, limit: 32)
+    guard current.enabled, current.deletion == .idle,
+      try vault.collect(generation: generation, limit: 32)
     else { return }
     if let retry, retry.generation == generation, retry.after > Date() { return }
     do {

@@ -4,8 +4,10 @@ import MailDomain
 private let crlf = "\r\n"
 
 private func clean(_ value: String) -> String {
-  value.replacingOccurrences(of: #"[\p{Cc}\x{2028}\x{2029}]+"#, with: " ", options: .regularExpression)
-    .trimmingCharacters(in: .whitespacesAndNewlines)
+  value.replacingOccurrences(
+    of: #"[\p{Cc}\x{2028}\x{2029}]+"#, with: " ", options: .regularExpression
+  )
+  .trimmingCharacters(in: .whitespacesAndNewlines)
 }
 
 private func words(_ text: String) -> [String] {
@@ -36,8 +38,11 @@ private func header(_ name: String, _ items: [String]) -> String {
 }
 
 private func quoted(_ value: String) -> String? {
-  guard value.utf8.count <= 60, value.utf8.allSatisfy({ (32...126).contains($0) }) else { return nil }
-  return "\"" + value.replacingOccurrences(of: "\\", with: "\\\\")
+  guard value.utf8.count <= 60, value.utf8.allSatisfy({ (32...126).contains($0) }) else {
+    return nil
+  }
+  return "\""
+    + value.replacingOccurrences(of: "\\", with: "\\\\")
     .replacingOccurrences(of: "\"", with: "\\\"") + "\""
 }
 
@@ -46,8 +51,11 @@ private func addresses(_ name: String, _ recipients: [Draft.Recipient]) -> Strin
   for (index, recipient) in recipients.enumerated() {
     let label = clean(recipient.name ?? "")
     if !label.isEmpty {
-      if let display = quoted(label), !label.contains("=?") { items.append(display) }
-      else { items += words(label) }
+      if let display = quoted(label), !label.contains("=?") {
+        items.append(display)
+      } else {
+        items += words(label)
+      }
     }
     let address = label.isEmpty ? recipient.address : "<" + recipient.address + ">"
     items.append(address + (index + 1 == recipients.count ? "" : ","))
@@ -60,7 +68,8 @@ private func parameter(_ key: String, _ name: String) -> String {
   if let value = quoted(text) { return key + "=" + value }
   var chunks = ["UTF-8''"]
   for byte in text.utf8 {
-    let literal = (48...57).contains(byte) || (65...90).contains(byte) || (97...122).contains(byte)
+    let literal =
+      (48...57).contains(byte) || (65...90).contains(byte) || (97...122).contains(byte)
       || [45, 46, 95, 126].contains(byte)
     let token = literal ? String(UnicodeScalar(byte)) : String(format: "%%%02X", byte)
     if chunks[chunks.count - 1].count + token.count > 60 { chunks.append("") }
@@ -73,11 +82,12 @@ private func parameter(_ key: String, _ name: String) -> String {
 func sendable(_ address: String) -> Bool {
   guard address.utf8.count <= 320 else { return false }
   let halves = address.split(separator: "@", omittingEmptySubsequences: false)
-  return halves.count == 2 && halves.allSatisfy {
-    $0.split(separator: ".", omittingEmptySubsequences: false).allSatisfy {
-      $0.wholeMatch(of: #/[a-zA-Z0-9!#$%&'*+\-\/=?^_\x60{|}~]+/#) != nil
+  return halves.count == 2
+    && halves.allSatisfy {
+      $0.split(separator: ".", omittingEmptySubsequences: false).allSatisfy {
+        $0.wholeMatch(of: #/[a-zA-Z0-9!#$%&'*+\-\/=?^_\x60{|}~]+/#) != nil
+      }
     }
-  }
 }
 
 private func headers(_ draft: Draft, date: Date, messageId: String?) throws -> String {
@@ -106,13 +116,17 @@ private func subjectAndDate(_ value: String, _ date: Date) -> String {
   formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss Z"
   let subject = clean(value)
   let tokens = subject.components(separatedBy: " ")
-  let simple = !subject.contains("  ") && !subject.contains("=?") && tokens.allSatisfy { quoted($0) != nil }
-  return header("Subject", simple ? tokens : words(subject)) + "Date: " + formatter.string(from: date) + crlf
+  let simple =
+    !subject.contains("  ") && !subject.contains("=?") && tokens.allSatisfy { quoted($0) != nil }
+  return header("Subject", simple ? tokens : words(subject)) + "Date: "
+    + formatter.string(from: date) + crlf
 }
 
 // Reconstruct only fields in the saved message. No provider headers, routing
 // metadata, raw HTML, links to remote images or account credentials.
-package func savedMessage(_ message: InboxMessage, plainText: String?, to: [Draft.Recipient], cc: [Draft.Recipient]) throws -> Data {
+package func savedMessage(
+  _ message: InboxMessage, plainText: String?, to: [Draft.Recipient], cc: [Draft.Recipient]
+) throws -> Data {
   let date = try Date.ISO8601FormatStyle().parse(message.receivedAt)
   let from = sendable(message.address) ? message.address : "unknown@invalid.invalid"
   var output = Writer()
@@ -133,13 +147,18 @@ private func contentType(_ asset: DraftAsset) -> String {
 
 private func inlineImages(_ draft: Draft) -> [DraftAsset] {
   var seen = Set<String>()
-  return draft.assets.dropFirst(draft.attachments?.count ?? 0).filter { seen.insert($0.id).inserted }
+  return draft.assets.dropFirst(draft.attachments?.count ?? 0).filter {
+    seen.insert($0.id).inserted
+  }
 }
 
 package func graphFiles(_ draft: Draft) throws -> [GraphDraftFile] {
   func file(_ asset: DraftAsset, inline: Bool) throws -> GraphDraftFile {
-    guard asset.state == .complete, let digest = asset.digest else { throw DraftFailure.missingAsset }
-    return GraphDraftFile(id: asset.id, digest: digest, name: clean(asset.name), type: contentType(asset),
+    guard asset.state == .complete, let digest = asset.digest else {
+      throw DraftFailure.missingAsset
+    }
+    return GraphDraftFile(
+      id: asset.id, digest: digest, name: clean(asset.name), type: contentType(asset),
       contentId: inline ? asset.id + "@unwired.invalid" : nil)
   }
   return try inlineImages(draft).map { try file($0, inline: true) }
@@ -158,8 +177,11 @@ private struct Writer {
   }
 
   mutating func text(_ type: String, _ value: String) {
-    literal += "Content-Type: text/\(type); charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n"
-    literal += Data(value.utf8).base64EncodedString(options: [.lineLength76Characters, .endLineWithCarriageReturn, .endLineWithLineFeed])
+    literal +=
+      "Content-Type: text/\(type); charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n"
+    literal += Data(value.utf8).base64EncodedString(options: [
+      .lineLength76Characters, .endLineWithCarriageReturn, .endLineWithLineFeed,
+    ])
   }
 
   mutating func file(_ asset: DraftAsset, inline: Bool) throws {
@@ -168,7 +190,9 @@ private struct Writer {
     }
     let type = contentType(asset)
     literal += "Content-Type: \(type); " + parameter("name", asset.name) + crlf
-    literal += "Content-Disposition: " + (inline ? "inline" : "attachment") + "; " + parameter("filename", asset.name) + crlf
+    literal +=
+      "Content-Disposition: " + (inline ? "inline" : "attachment") + "; "
+      + parameter("filename", asset.name) + crlf
     if inline { literal += "Content-ID: <\(asset.id)@unwired.invalid>" + crlf }
     literal += "Content-Transfer-Encoding: base64\r\n\r\n"
     flush()
@@ -178,14 +202,17 @@ private struct Writer {
   }
 }
 
-@concurrent package func freezeMessage(_ draft: Draft, at date: Date, provider: DeliveryProvider,
-  calendar: String? = nil, token: String? = nil) async throws -> FrozenMessage {
+@concurrent package func freezeMessage(
+  _ draft: Draft, at date: Date, provider: DeliveryProvider,
+  calendar: String? = nil, token: String? = nil
+) async throws -> FrozenMessage {
   try draft.validate()
   let boundary = token ?? UUID().uuidString.lowercased()
   var messageId: String?
   if provider != .gmail {
     guard let domain = draft.from.split(separator: "@").last,
-      domain.wholeMatch(of: #/[a-zA-Z0-9_.-]{1,200}/#) != nil else { throw DraftFailure.invalid }
+      domain.wholeMatch(of: #/[a-zA-Z0-9_.-]{1,200}/#) != nil
+    else { throw DraftFailure.invalid }
     messageId = boundary + "@" + domain
   }
   let head = try headers(draft, date: date, messageId: messageId)
@@ -226,13 +253,18 @@ private struct Writer {
   if !files.isEmpty { writer.literal += "\r\n--\(mixed)--" }
   writer.flush()
   if provider == .microsoft && writer.size > FrozenMessage.graphMessageLimit {
-    guard writer.size <= 150 * 1024 * 1024, head.utf8.count + alternativePart.utf8.count <= FrozenMessage.graphMessageLimit,
-      !images.isEmpty || !files.isEmpty else { throw DeliveryFailure.tooLarge }
+    guard writer.size <= 150 * 1024 * 1024,
+      head.utf8.count + alternativePart.utf8.count <= FrozenMessage.graphMessageLimit,
+      !images.isEmpty || !files.isEmpty
+    else { throw DeliveryFailure.tooLarge }
     writer.segments = [.init(head + alternativePart)]
-  } else if writer.size > 35 * 1024 * 1024 { throw DeliveryFailure.tooLarge }
+  } else if writer.size > 35 * 1024 * 1024 {
+    throw DeliveryFailure.tooLarge
+  }
   let thread = draft.response?.thread
   let id = provider != .imap && thread?.connection == draft.connection ? thread?.id : nil
-  guard provider == .microsoft || id == nil || id?.wholeMatch(of: #/[0-9A-Za-z]{1,100}/#) != nil else { throw DraftFailure.invalid }
+  guard provider == .microsoft || id == nil || id?.wholeMatch(of: #/[0-9A-Za-z]{1,100}/#) != nil
+  else { throw DraftFailure.invalid }
   return FrozenMessage(segments: writer.segments, size: writer.size, threadId: id)
 }
 

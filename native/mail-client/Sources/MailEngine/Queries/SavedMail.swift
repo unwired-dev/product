@@ -24,15 +24,19 @@ extension MailboxProjection.Coverage {
       covered = !folders.contains("SPAM") && !folders.contains("TRASH")
       if covered || folders.contains("ALL_MAIL") { pages = history.displayed.segments.count }
     }
-    downloading = !complete && (state.history != nil || state.graphHistory != nil || state.imap?.history != nil)
-    complete = complete && covered && !folders.isEmpty && !dropped && failedFolders.isEmpty && state.labelsLimited != true
+    downloading =
+      !complete && (state.history != nil || state.graphHistory != nil || state.imap?.history != nil)
+    complete =
+      complete && covered && !folders.isEmpty && !dropped && failedFolders.isEmpty
+      && state.labelsLimited != true
   }
 }
 
 extension IMAPState {
   func pass(_ folder: String) -> History? {
     guard let pass = history?.first(where: { $0.folder.utf8.elementsEqual(folder.utf8) }),
-      cache(folder).map({ $0.uidValidity == pass.uidValidity }) != false else { return nil }
+      cache(folder).map({ $0.uidValidity == pass.uidValidity }) != false
+    else { return nil }
     return pass
   }
 }
@@ -47,14 +51,17 @@ extension MailboxWorker {
     let targets = result.rows.filter(result.canSpam)
     let ids = Set(targets.map(\.id))
     guard result.coverage.first?.failedFolders.isEmpty == true,
-      selection.allSatisfy({ ids.contains($0.id) }) else { throw MailboxFailure.invalidated }
+      selection.allSatisfy({ ids.contains($0.id) })
+    else { throw MailboxFailure.invalidated }
     for row in selection { try validate(row.source, in: inbox) }
     return targets.map(\.source)
   }
 
   /// One revision for the requested windows, history, overlays and saved bodies.
-  func saved(_ view: MailView, in inbox: Inbox, query: SavedQuery?, pins: Set<String>,
-    pages: Int = 0, previous: MailboxProjection? = nil, byConversation: Bool = false) async throws
+  func saved(
+    _ view: MailView, in inbox: Inbox, query: SavedQuery?, pins: Set<String>,
+    pages: Int = 0, previous: MailboxProjection? = nil, byConversation: Bool = false
+  ) async throws
     -> MailboxProjection
   {
     let (base, state, initial) = try await savedState(view, in: inbox)
@@ -63,7 +70,8 @@ extension MailboxWorker {
     let scan = query != nil || view == .pins
     coverage.revision = base.revision.number
     coverage.revealed = scan ? coverage.pages : min(coverage.pages, pages)
-    let candidates = try await savedRows(state, window: inbox.id, allFolders: view == .pins,
+    let candidates = try await savedRows(
+      state, window: inbox.id, allFolders: view == .pins,
       scan: scan, previous: previous, coverage: &coverage)
     var result = MailboxProjection()
     for row in candidates.values {
@@ -82,8 +90,9 @@ extension MailboxWorker {
           available = body != nil
           coverage.checkedBodies += 1
           if body != nil { coverage.savedBodies += 1 }
-        } catch let error as MailboxFailure where error != .unavailable { throw error }
-        catch { coverage.bodyFailure = true }
+        } catch let error as MailboxFailure where error != .unavailable { throw error } catch {
+          coverage.bodyFailure = true
+        }
         guard query.matches(message, body: body) else { continue }
       }
       result.rows.append(.init(row, scope: scope, profile: owner.profile, savedBody: available))
@@ -94,14 +103,18 @@ extension MailboxWorker {
     return result
   }
 
-  func savedRows(_ state: InboxState, window: UUID, allFolders: Bool, scan: Bool,
-    previous: MailboxProjection?, coverage: inout MailboxProjection.Coverage) async throws -> [String: Row]
-  {
+  func savedRows(
+    _ state: InboxState, window: UUID, allFolders: Bool, scan: Bool,
+    previous: MailboxProjection?, coverage: inout MailboxProjection.Coverage
+  ) async throws -> [String: Row] {
     let folders = coverage.folders
     var candidates = [String: Row]()
     var start = 0
-    if !scan, let previous, let prior = previous.coverage.first, prior.revision == coverage.revision,
-      prior.revealed > 0, prior.cacheOnly == coverage.cacheOnly, prior.folders == folders, prior.failedFolders.isEmpty {
+    if !scan, let previous, let prior = previous.coverage.first,
+      prior.revision == coverage.revision,
+      prior.revealed > 0, prior.cacheOnly == coverage.cacheOnly, prior.folders == folders,
+      prior.failedFolders.isEmpty
+    {
       start = min(prior.revealed, coverage.revealed)
       for row in previous.rows { candidates[row.message.id] = row.source }
     }
@@ -116,20 +129,26 @@ extension MailboxWorker {
             do {
               guard let store else { throw MailboxFailure.unavailable }
               for row in try await pass.page(index, from: store) { saved[row.id] = row }
-            } catch MailboxFailure.unavailable, is DecodingError { coverage.failedFolders.insert(folder) }
+            } catch MailboxFailure.unavailable, is DecodingError {
+              coverage.failedFolders.insert(folder)
+            }
           }
         }
         for row in cache?.messages ?? [] { saved[row.id] = row }
         for original in saved.values {
           guard let row = current.visible([original]).first else { continue }
-          candidates[row.id] = Row(window: window, message: row, imap: original, folder: folder,
+          candidates[row.id] = Row(
+            window: window, message: row, imap: original, folder: folder,
             searchRevision: coverage.revision)
         }
       }
     } else {
       func include(_ message: InboxMessage, folder: String?) {
-        guard message.left != true, allFolders || folders.contains(where: message.inView) else { return }
-        candidates[message.id] = Row(window: window, message: message, folder: folder,
+        guard message.left != true, allFolders || folders.contains(where: message.inView) else {
+          return
+        }
+        candidates[message.id] = Row(
+          window: window, message: message, folder: folder,
           searchRevision: coverage.revision)
       }
       var changed = [String: [String: GmailHistory.Change]]()
@@ -149,21 +168,30 @@ extension MailboxWorker {
               do {
                 guard let store else { throw MailboxFailure.unavailable }
                 for row in try await segment.read(from: store) { saved[row.id] = row }
-              } catch MailboxFailure.unavailable, is DecodingError { coverage.failedFolders.insert(key) }
+              } catch MailboxFailure.unavailable, is DecodingError {
+                coverage.failedFolders.insert(key)
+              }
             }
             for change in history.changes { saved[change.id] = change.message }
           } else {
-            for index in history.displayed.segments.indices.prefix(coverage.revealed).dropFirst(start) {
+            for index in history.displayed.segments.indices.prefix(coverage.revealed).dropFirst(
+              start)
+            {
               try Task.checkCancellation()
               do {
                 guard let store else { throw MailboxFailure.unavailable }
-                for (row, _) in try await history.page(index, from: store, includingNewerChanges: true) {
+                for (row, _) in try await history.page(
+                  index, from: store, includingNewerChanges: true)
+                {
                   saved[row.id] = row
                 }
-              } catch MailboxFailure.unavailable, is DecodingError { coverage.failedFolders.insert(key) }
+              } catch MailboxFailure.unavailable, is DecodingError {
+                coverage.failedFolders.insert(key)
+              }
             }
           }
-          changed[key] = Dictionary(history.changes.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+          changed[key] = Dictionary(
+            history.changes.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
           for row in saved.values { include(state.project(row), folder: folder) }
         }
       }
@@ -175,7 +203,9 @@ extension MailboxWorker {
         for row in rows {
           if let change = overlaid?[row.id] {
             if let updated = change.message { include(state.project(updated), folder: folder) }
-          } else { include(row, folder: folder) }
+          } else {
+            include(row, folder: folder)
+          }
         }
       }
       for saved in state.views ?? [] where !state.isGraph || folders.contains(saved.label) {

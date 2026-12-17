@@ -2,9 +2,10 @@ import Foundation
 import MailDomain
 import PrivateInbox
 
-@MainActor public func saveMessagePDF(_ bytes: Data, _ subject: String,
-  _ present: @MainActor (URL) async throws -> Bool) async throws -> Bool
-{
+@MainActor public func saveMessagePDF(
+  _ bytes: Data, _ subject: String,
+  _ present: @MainActor (URL) async throws -> Bool
+) async throws -> Bool {
   try await withMessagePDF(bytes, subject: subject, present: present)
 }
 
@@ -34,7 +35,8 @@ public struct AppleMailbox: GmailHistoryStore, GmailTransport, GraphTransport {
     } catch { throw failure(error) }
   }
 
-  public func commit(document: String, expectedRevision: MailboxRevision) async throws(MailboxFailure)
+  public func commit(document: String, expectedRevision: MailboxRevision)
+    async throws(MailboxFailure)
     -> MailboxRevision
   {
     guard expectedRevision.scope == scope else { throw .invalidated }
@@ -47,8 +49,7 @@ public struct AppleMailbox: GmailHistoryStore, GmailTransport, GraphTransport {
   }
 
   public func segment(_ name: String) async throws(MailboxFailure) -> String {
-    do { return try await access.segment(name) }
-    catch { throw failure(error) }
+    do { return try await access.segment(name) } catch { throw failure(error) }
   }
 
   public func commit(
@@ -65,8 +66,7 @@ public struct AppleMailbox: GmailHistoryStore, GmailTransport, GraphTransport {
   }
 
   public func acceptedGmailAliases() async throws(MailboxFailure) -> [String] {
-    do { return try await access.acceptedAliases() }
-    catch { throw failure(error) }
+    do { return try await access.acceptedAliases() } catch { throw failure(error) }
   }
 
   public func request(_ request: GmailRequest) async throws(MailboxFailure) -> GmailReply {
@@ -99,28 +99,32 @@ extension AppleMailbox: MailExportSource {
     try await access.exportStaging()
   }
 
-  func publishExport(_ revisions: MailExportRevisions, move: @Sendable () throws -> Void) async throws {
+  func publishExport(_ revisions: MailExportRevisions, move: @Sendable () throws -> Void)
+    async throws
+  {
     let sources = try revisions.map { source, revision in
       guard let mailbox = source as? AppleMailbox, mailbox.scope == revision.scope else {
         throw MailboxFailure.invalidated
       }
       return (mailbox.access, revision.number)
     }
-    do { try await access.publishExport(sources, move: move) }
-    catch { throw failure(error) }
+    do { try await access.publishExport(sources, move: move) } catch { throw failure(error) }
   }
 
   public func exportSnapshot() async throws -> (address: String, snapshot: MailboxDocument) {
     do {
       let (address, value) = try await access.exportSnapshot()
-      return (address, MailboxDocument(revision: .init(scope: scope, number: value.revision),
-        document: value.document, cacheOnly: value.cacheOnly))
+      return (
+        address,
+        MailboxDocument(
+          revision: .init(scope: scope, number: value.revision),
+          document: value.document, cacheOnly: value.cacheOnly)
+      )
     } catch { throw failure(error) }
   }
 
   public func exportBody(id: String) async throws -> String? {
-    do { return try await access.exportBody(id: id) }
-    catch { throw failure(error) }
+    do { return try await access.exportBody(id: id) } catch { throw failure(error) }
   }
 }
 
@@ -152,8 +156,10 @@ extension AppleMailbox: GmailSource, AttachmentExport {
     case .move(let id, let folder): operation = .modify(id, folder: folder)
     case .readState(let id, let read): operation = .modify(id, read: read)
     case .categories(let id, let names): operation = .modify(id, categories: names)
-    case .createCategory(let name, let color): operation = .category(["displayName": name, "color": color])
-    case .recolorCategory(let id, let color): operation = .category(["category": id, "color": color])
+    case .createCategory(let name, let color):
+      operation = .category(["displayName": name, "color": color])
+    case .recolorCategory(let id, let color):
+      operation = .category(["category": id, "color": color])
     case .deleteCategory(let id): operation = .category(["category": id])
     }
     do {
@@ -162,9 +168,12 @@ extension AppleMailbox: GmailSource, AttachmentExport {
     } catch { throw failure(error) }
   }
 
-  public func save(name: String, bytes: Data, protecting files: Set<String>) async throws(MailboxFailure) -> String {
-    do { return try await access.save(name: name, bytes: bytes, protecting: files) }
-    catch { throw failure(error) }
+  public func save(name: String, bytes: Data, protecting files: Set<String>)
+    async throws(MailboxFailure) -> String
+  {
+    do { return try await access.save(name: name, bytes: bytes, protecting: files) } catch {
+      throw failure(error)
+    }
   }
 
   public func discard(_ file: String) async throws(MailboxFailure) {
@@ -177,9 +186,14 @@ extension AppleMailbox: WritableBodyStore {
     do { return try await access.body(id: id, readOnly: readOnly) } catch { throw failure(error) }
   }
 
-  public func cache(_ document: String, id: String, protectedIDs: [String], revision: MailboxRevision) async throws(MailboxFailure) {
+  public func cache(
+    _ document: String, id: String, protectedIDs: [String], revision: MailboxRevision
+  ) async throws(MailboxFailure) {
     guard revision.scope == scope else { throw .invalidated }
-    do { try await access.cache(document, id: id, protectedIDs: protectedIDs, revision: revision.number) } catch { throw failure(error) }
+    do {
+      try await access.cache(
+        document, id: id, protectedIDs: protectedIDs, revision: revision.number)
+    } catch { throw failure(error) }
   }
 }
 
@@ -187,36 +201,38 @@ extension AppleMailbox: IMAPTransport {
   public func closeIMAP(_ session: String) async { await access.closeIMAP(session) }
 
   public func imap(_ request: IMAPRequest, session: String) async throws -> Data {
-    let operation: GmailMailboxAccess.IMAPRequest = switch request {
-    case .open: .open
-    case .capabilities: .capabilities
-    case .list: .list
-    case .examine(let folder): .examine(folder)
-    case .select(let folder): .select(folder)
-    case .from(let uid): .from(uid)
-    case .newest(let count, let total): .newest(count, total)
-    case .envelopes(let uids): .envelopes(uids)
-    case .flags(let uids): .flags(uids)
-    case .search(let folder, let text, let fields): .search(folder, text, fields)
-    case .sent(let folder, let id): .sent(folder, id)
-    case .idle(let folder, let seconds): .idle(folder, seconds)
-    case .mark(let uid, let flag, let set): .mark(uid, flag.rawValue, set)
-    case .move(let uid, let to, let id): .move(uid, to, id)
-    case .copy(let uid, let to, let id): .copy(uid, to, id)
-    case .receipt(let id): .receipt(id)
-    case .expunge(let uid): .expunge(uid)
-    case .history(let folder, let above, let below, let known): .history(folder, above, below, known)
-    }
-    do { return try await access.imap(operation, session: session) }
-    catch GmailMailboxAccess.IMAPFailure.missingFolder { throw IMAPFailure.missingFolder }
-    catch GmailMailboxAccess.IMAPFailure.rejected { throw IMAPFailure.rejected }
-    catch { throw failure(error) }
+    let operation: GmailMailboxAccess.IMAPRequest =
+      switch request {
+      case .open: .open
+      case .capabilities: .capabilities
+      case .list: .list
+      case .examine(let folder): .examine(folder)
+      case .select(let folder): .select(folder)
+      case .from(let uid): .from(uid)
+      case .newest(let count, let total): .newest(count, total)
+      case .envelopes(let uids): .envelopes(uids)
+      case .flags(let uids): .flags(uids)
+      case .search(let folder, let text, let fields): .search(folder, text, fields)
+      case .sent(let folder, let id): .sent(folder, id)
+      case .idle(let folder, let seconds): .idle(folder, seconds)
+      case .mark(let uid, let flag, let set): .mark(uid, flag.rawValue, set)
+      case .move(let uid, let to, let id): .move(uid, to, id)
+      case .copy(let uid, let to, let id): .copy(uid, to, id)
+      case .receipt(let id): .receipt(id)
+      case .expunge(let uid): .expunge(uid)
+      case .history(let folder, let above, let below, let known):
+        .history(folder, above, below, known)
+      }
+    do { return try await access.imap(operation, session: session) } catch GmailMailboxAccess
+      .IMAPFailure.missingFolder
+    { throw IMAPFailure.missingFolder } catch GmailMailboxAccess.IMAPFailure.rejected {
+      throw IMAPFailure.rejected
+    } catch { throw failure(error) }
   }
 }
 
 extension AppleMailbox: IMAPBodyStore {
   @MainActor public func source() async throws -> any MessageSource {
-    do { return AppleMessageSource(try access.imapSource()) }
-    catch { throw failure(error) }
+    do { return AppleMessageSource(try access.imapSource()) } catch { throw failure(error) }
   }
 }

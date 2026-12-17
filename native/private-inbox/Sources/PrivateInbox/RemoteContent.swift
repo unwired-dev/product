@@ -20,7 +20,9 @@ struct RemoteContentFetcher: Sendable {
 
   var resolve: @Sendable (String) async throws -> [IPAddress] = RemoteAddress.resolve
   var admission: @Sendable (IPAddress) -> RemoteAddress.Admission = RemoteAddress.admission
-  var exchange: @Sendable (Destination) async throws -> Data = { try await RemoteTransport().exchange($0) }
+  var exchange: @Sendable (Destination) async throws -> Data = {
+    try await RemoteTransport().exchange($0)
+  }
   var budget: RemoteContentBudget?
 
   // The image bytes of a 200 response, following at most three redirects.
@@ -89,7 +91,8 @@ struct RemoteContentFetcher: Sendable {
     }
     let authority = (host.contains(":") ? "[\(host)]" : host) + (port == 443 ? "" : ":\(port)")
     return Destination(
-      address: address, host: host, port: UInt16(port), request: Data(request(target, authority).utf8))
+      address: address, host: host, port: UInt16(port),
+      request: Data(request(target, authority).utf8))
   }
 
   static func imageRequest(target: String, authority: String) -> String {
@@ -186,6 +189,7 @@ enum RemoteContentError: Error {
 
 // One presentation's transfer budget, shared by every request and redirect. Reserve before a
 // receive so concurrent connections cannot spend the same bytes; refund only bytes not received.
+// `lock` guards `remaining`.
 final class RemoteContentBudget: @unchecked Sendable {
   private let lock = NSLock()
   private var remaining: Int
@@ -280,6 +284,7 @@ enum RemoteAddress {
     label: "dev.unwired.remote-content.lookup", qos: .userInitiated, attributes: .concurrent)
 
   // getaddrinfo may finish after cancellation; its result cannot start a connection then.
+  // `lock` guards `continuation` and `cancelled`.
   private final class Resolution: @unchecked Sendable {
     private let lock = NSLock()
     private var continuation: CheckedContinuation<[IPAddress], any Error>?
@@ -332,10 +337,14 @@ enum RemoteAddress {
       guard let address = entry.pointee.ai_addr else { continue }
       switch Int32(address.pointee.sa_family) {
       case AF_INET:
-        var value = address.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { $0.pointee.sin_addr }
+        var value = address.withMemoryRebound(to: sockaddr_in.self, capacity: 1) {
+          $0.pointee.sin_addr
+        }
         addresses.append(IPv4Address(Data(bytes: &value, count: 4))!)
       case AF_INET6:
-        var value = address.withMemoryRebound(to: sockaddr_in6.self, capacity: 1) { $0.pointee.sin6_addr }
+        var value = address.withMemoryRebound(to: sockaddr_in6.self, capacity: 1) {
+          $0.pointee.sin6_addr
+        }
         addresses.append(IPv6Address(Data(bytes: &value, count: 16))!)
       default:
         continue
@@ -380,9 +389,12 @@ struct RemoteTransport: Sendable {
     guard let port = NWEndpoint.Port(rawValue: destination.port) else {
       throw RemoteContentError.refused
     }
-    let host: NWEndpoint.Host =
-      (destination.address as? IPv4Address).map { .ipv4($0) }
-      ?? .ipv6(destination.address as! IPv6Address)
+    let host: NWEndpoint.Host
+    switch destination.address {
+    case let address as IPv4Address: host = .ipv4(address)
+    case let address as IPv6Address: host = .ipv6(address)
+    default: throw RemoteContentError.refused
+    }
     let connection = NWConnection(to: .hostPort(host: host, port: port), using: parameters)
     let exchange = Exchange(connection: connection, request: destination.request, budget: budget)
     let deadline = ContinuousClock.now.advanced(by: min(timeout, budget?.timeLeft ?? timeout))
@@ -400,7 +412,8 @@ struct RemoteTransport: Sendable {
     private let connection: NWConnection
     private let request: Data
     private let budget: RemoteContentBudget?
-    private let limit = RemoteContentFetcher.byteLimit + RemoteContentFetcher.headerLimit + 64 * 1024
+    private let limit =
+      RemoteContentFetcher.byteLimit + RemoteContentFetcher.headerLimit + 64 * 1024
     private var received = Data()
     private var continuation: CheckedContinuation<Data, any Error>?
     // Whether request bytes may have left.
@@ -445,7 +458,11 @@ struct RemoteTransport: Sendable {
           connection.send(
             content: request,
             completion: .contentProcessed { [self] error in
-              if error != nil { finish(.failure(RemoteContentError.unavailable)) } else { receive() }
+              if error != nil {
+                finish(.failure(RemoteContentError.unavailable))
+              } else {
+                receive()
+              }
             })
         case .failed, .waiting:
           finish(.failure(RemoteContentError.unavailable))

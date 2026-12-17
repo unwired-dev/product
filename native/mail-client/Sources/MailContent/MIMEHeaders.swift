@@ -211,11 +211,13 @@ struct MIMEParser {
         .trimmingCharacters(in: .whitespaces)
       units += name.utf16.count + text.utf16.count
       guard units <= 4_194_304 else { throw MIMEFailure.limit }
-      if ["from", "reply-to", "to", "cc", "date", "message-id", "in-reply-to", "references",
-        "list-id", "list-unsubscribe", "list-unsubscribe-post", "content-type", "content-disposition",
-        "content-id", "content-transfer-encoding"]
-        .contains(name)
-      {
+      if [
+        "from", "reply-to", "to", "cc", "date", "message-id", "in-reply-to", "references",
+        "list-id", "list-unsubscribe", "list-unsubscribe-post", "content-type",
+        "content-disposition",
+        "content-id", "content-transfer-encoding",
+      ]
+      .contains(name) {
         fields[name, default: []].append(text)
       }
     }

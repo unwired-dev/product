@@ -7,13 +7,18 @@ import MailScenarios
 import Testing
 
 private extension LocalMailExport {
-  static func save(in folder: URL, documents: URL, confirmedUnencrypted: Bool,
+  static func save(
+    in folder: URL, documents: URL, confirmedUnencrypted: Bool,
     generate: @Sendable (any MailExportDestination) async throws -> MailExportRevisions
   ) async throws -> URL {
-    try await save(in: folder, documents: documents, staging: documents.appendingPathComponent("stage"),
-      confirmedUnencrypted: confirmedUnencrypted, publish: { revisions, move in
+    try await save(
+      in: folder, documents: documents, staging: documents.appendingPathComponent("stage"),
+      confirmedUnencrypted: confirmedUnencrypted,
+      publish: { revisions, move in
         for (source, revision) in revisions {
-          guard try await source.exportSnapshot().snapshot.revision == revision else { throw MailboxFailure.conflict }
+          guard try await source.exportSnapshot().snapshot.revision == revision else {
+            throw MailboxFailure.conflict
+          }
         }
         try move()
       }, generate: generate)
@@ -30,7 +35,9 @@ private extension LocalMailExport {
   }
 
   extension IMAPFixture: MailExportSource {
-    func exportSnapshot() -> (address: String, snapshot: MailboxDocument) { ("me@example.test", read()) }
+    func exportSnapshot() -> (address: String, snapshot: MailboxDocument) {
+      ("me@example.test", read())
+    }
     func exportBody(id: String) -> String? { nil }
   }
 
@@ -38,7 +45,10 @@ private extension LocalMailExport {
     let graph = try Outlook()
     defer { Task { await graph.close() } }
     let imap = IMAPFixture(account: "test")
-    let workers = [MailboxWorker(mailbox: graph, profile: "personal"), MailboxWorker(mailbox: imap, profile: "personal")]
+    let workers = [
+      MailboxWorker(mailbox: graph, profile: "personal"),
+      MailboxWorker(mailbox: imap, profile: "personal"),
+    ]
     for worker in workers { try await worker.refresh() }
     let reads = await graph.bodyReads
     let manager = FileManager.default
@@ -46,20 +56,31 @@ private extension LocalMailExport {
     try manager.createDirectory(at: root, withIntermediateDirectories: false)
     defer { try? manager.removeItem(at: root) }
     let empty = IMAPFixture()
-    let initial = try await LocalMailExport.save(in: root, documents: root, confirmedUnencrypted: true) { output in
-      try await CachedMailExport.write(account: empty.scope.account,
+    let initial = try await LocalMailExport.save(
+      in: root, documents: root, confirmedUnencrypted: true
+    ) { output in
+      try await CachedMailExport.write(
+        account: empty.scope.account,
         mailboxes: [MailboxWorker(mailbox: empty, profile: "personal")], to: output)
     }
-    #expect(try manager.contentsOfDirectory(atPath: initial.appendingPathComponent("mailbox-1").path).isEmpty)
-    let export = try await LocalMailExport.save(in: root, documents: root, confirmedUnencrypted: true) { output in
+    #expect(
+      try manager.contentsOfDirectory(atPath: initial.appendingPathComponent("mailbox-1").path)
+        .isEmpty)
+    let export = try await LocalMailExport.save(
+      in: root, documents: root, confirmedUnencrypted: true
+    ) { output in
       try await CachedMailExport.write(account: imap.scope.account, mailboxes: workers, to: output)
     }
     #expect(await graph.bodyReads == reads)
-    #expect(try manager.contentsOfDirectory(atPath: export.appendingPathComponent("mailbox-1").path).count >= 4)
+    #expect(
+      try manager.contentsOfDirectory(atPath: export.appendingPathComponent("mailbox-1").path).count
+        >= 4)
     let directory = export.appendingPathComponent("mailbox-2")
     let copies = try manager.contentsOfDirectory(atPath: directory.path)
     #expect(copies.count >= 2)
-    let sent = try copies.map { try String(contentsOf: directory.appendingPathComponent($0), encoding: .utf8) }
+    let sent = try copies.map {
+      try String(contentsOf: directory.appendingPathComponent($0), encoding: .utf8)
+    }
     // IMAP's flattened recipients can include Bcc. Without cached headers
     // the export must not invent a visible recipient for the sent message.
     #expect(sent.contains { $0.contains("Subject: status") })
@@ -77,7 +98,8 @@ private actor OfflineMail: MailboxStore, MailExportSource {
 
   init(_ source: MobileMailbox) throws {
     self.source = source
-    scope = MailboxScope(account: "test", connection: source.rawValue, epoch: "secret-epoch",
+    scope = MailboxScope(
+      account: "test", connection: source.rawValue, epoch: "secret-epoch",
       generation: "private-generation", profile: "personal")
     let seed = try source.seed(tablet: false, search: false)
     // The Sent list flattens visible and blind addresses for search.
@@ -97,14 +119,19 @@ private actor OfflineMail: MailboxStore, MailExportSource {
     throw .unavailable
   }
 
-  func commit(document: String, expectedRevision: MailboxRevision) throws(MailboxFailure) -> MailboxRevision {
+  func commit(document: String, expectedRevision: MailboxRevision) throws(MailboxFailure)
+    -> MailboxRevision
+  {
     Issue.record("The snapshot must not change the cache")
     throw .invalidated
   }
 
   func changeDuringExport() { change = true }
   func exportSnapshot() -> (address: String, snapshot: MailboxDocument) {
-    (source.address, .init(revision: .init(scope: scope, number: revision), document: document, cacheOnly: true))
+    (
+      source.address,
+      .init(revision: .init(scope: scope, number: revision), document: document, cacheOnly: true)
+    )
   }
 
   func exportBody(id: String) -> String? {
@@ -123,7 +150,9 @@ private actor OfflineMail: MailboxStore, MailExportSource {
   let second = try OfflineMail(.icloud)
   let workers = [first, second].map { MailboxWorker(mailbox: $0, profile: "personal") }
   let account = first.scope.account
-  let export = try await LocalMailExport.save(in: folder, documents: root, confirmedUnencrypted: true) { output in
+  let export = try await LocalMailExport.save(
+    in: folder, documents: root, confirmedUnencrypted: true
+  ) { output in
     try await CachedMailExport.write(account: account, mailboxes: workers, to: output)
   }
   struct Manifest: Decodable {
@@ -136,7 +165,10 @@ private actor OfflineMail: MailboxStore, MailExportSource {
   }
   let data = try Data(contentsOf: export.appendingPathComponent("manifest.json"))
   let manifest = try JSONDecoder().decode(Manifest.self, from: data)
-  #expect(manifest.mailboxes.map(\.address) == [MobileMailbox.gmail.address, MobileMailbox.icloud.address])
+  #expect(
+    manifest.mailboxes.map(\.address) == [
+      MobileMailbox.gmail.address, MobileMailbox.icloud.address,
+    ])
   #expect(!String(decoding: data, as: UTF8.self).contains("secret-epoch"))
   #expect(manifest.mailboxes.map(\.messages) == [15, 3])
   var complete = 0
@@ -145,7 +177,8 @@ private actor OfflineMail: MailboxStore, MailExportSource {
     let location = export.appendingPathComponent(mailbox.directory)
     for index in 1...mailbox.messages {
       let bytes = try Data(contentsOf: location.appendingPathComponent("\(index).eml"))
-      let permissions = try manager.attributesOfItem(atPath: location.appendingPathComponent("\(index).eml").path)
+      let permissions = try manager.attributesOfItem(
+        atPath: location.appendingPathComponent("\(index).eml").path)
       #expect(permissions[.posixPermissions] as? Int == 0o600)
       let raw = String(decoding: bytes, as: UTF8.self)
       #expect(!raw.contains("private-generation"))
@@ -170,7 +203,8 @@ private actor OfflineMail: MailboxStore, MailExportSource {
     }
   }
   await #expect(throws: CancellationError.self) {
-    try await LocalMailExport.save(in: folder, documents: root, confirmedUnencrypted: true) { output in
+    try await LocalMailExport.save(in: folder, documents: root, confirmedUnencrypted: true) {
+      output in
       try output.beginMailbox(1)
       try output.write(Data("partial".utf8), as: .message(mailbox: 1, number: 1))
       throw CancellationError()
@@ -192,9 +226,12 @@ private actor OfflineMail: MailboxStore, MailExportSource {
   defer { try? manager.removeItem(at: root) }
   let link = root.appendingPathComponent("escape")
   try manager.createSymbolicLink(at: link, withDestinationURL: manager.temporaryDirectory)
-  for (folder, confirmed) in [(root, false), (link, true), (URL(string: "https://example.invalid")!, true)] {
+  for (folder, confirmed) in [
+    (root, false), (link, true), (URL(string: "https://example.invalid")!, true),
+  ] {
     await #expect(throws: MailboxFailure.invalidated) {
-      try await LocalMailExport.save(in: folder, documents: root, confirmedUnencrypted: confirmed) { _ in
+      try await LocalMailExport.save(in: folder, documents: root, confirmedUnencrypted: confirmed) {
+        _ in
         Issue.record("No mail should have been read")
         throw MailboxFailure.invalidated
       }

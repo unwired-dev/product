@@ -60,31 +60,45 @@ import Foundation
   {
     try await gate.perform {
       let saved = try store.saved()
-      guard saved.product?.productAccountId == account else { throw PrivateInboxError.mailboxInvalidated }
-      let identities = saved.connections.reduce(into: [String: (address: String, subject: String)]()) {
+      guard saved.product?.productAccountId == account else {
+        throw PrivateInboxError.mailboxInvalidated
+      }
+      let identities = saved.connections.reduce(
+        into: [String: (address: String, subject: String)]()
+      ) {
         $0[$1.id] = ($1.receipt.address, $1.receipt.subject)
       }
-      let generations = Dictionary(uniqueKeysWithValues: identities.keys.map { ($0, store.mailboxGeneration($0)) })
+      let generations = Dictionary(
+        uniqueKeysWithValues: identities.keys.map { ($0, store.mailboxGeneration($0)) })
       let protected = store.presentedAttachments
       return try await store.draftWork { cache, owner in
         guard owner == account else { throw PrivateInboxError.mailboxInvalidated }
         try Task.checkCancellation()
-        return try cache.downloads(owner: owner, connections: identities, generations: generations,
+        return try cache.downloads(
+          owner: owner, connections: identities, generations: generations,
           protected: protected, clearing: confirmed)
       }.1
     }
   }
 
-  public func mailbox(account: String, connection: String, profile: String) throws -> GmailMailboxAccess {
-    guard let provider = try store.load()?.connection(connection)?.receipt.mailProvider else { throw PrivateInboxError.mailboxInvalidated }
-    let access = try GmailMailboxAccess(store: store, gate: gate, account: account, connection: connection,
+  public func mailbox(account: String, connection: String, profile: String) throws
+    -> GmailMailboxAccess
+  {
+    guard let provider = try store.load()?.connection(connection)?.receipt.mailProvider else {
+      throw PrivateInboxError.mailboxInvalidated
+    }
+    let access = try GmailMailboxAccess(
+      store: store, gate: gate, account: account, connection: connection,
       provider: provider)
     guard access.profile == profile else { throw PrivateInboxError.mailboxInvalidated }
     return access
   }
 
-  public func imapMailbox(account: String, connection: String, profile: String) throws -> IMAPMailboxAccess {
-    let access = try IMAPMailboxAccess(store: store, gate: gate, account: account, connection: connection)
+  public func imapMailbox(account: String, connection: String, profile: String) throws
+    -> IMAPMailboxAccess
+  {
+    let access = try IMAPMailboxAccess(
+      store: store, gate: gate, account: account, connection: connection)
     guard access.profile == profile else { throw PrivateInboxError.mailboxInvalidated }
     return access
   }
@@ -215,30 +229,37 @@ import Foundation
 extension SessionVault {
   // SessionCoordinator holds the installation gate for both logins. Adding a
   // mailbox must not replace an existing connection or silently repair it.
-  public func connectIMAP(account: String, address: String, host: String, port: Int, username: String,
-    password: String, smtpHost: String, smtpPort: Int, startTLS: Bool, smtpUsername: String, smtpPassword: String?) async throws
-  {
+  public func connectIMAP(
+    account: String, address: String, host: String, port: Int, username: String,
+    password: String, smtpHost: String, smtpPort: Int, startTLS: Bool, smtpUsername: String,
+    smtpPassword: String?
+  ) async throws {
     let saved = try store.saved()
     let incoming = try ImapAccount(host: host, port: port, username: username)
-    let outgoing = try SmtpAccount(host: smtpHost, port: smtpPort, startTLS: startTLS, username: smtpUsername)
-    let receipt = GmailRegistrationReceipt(subject: incoming.subject, address: address, provider: .imap)
+    let outgoing = try SmtpAccount(
+      host: smtpHost, port: smtpPort, startTLS: startTLS, username: smtpUsername)
+    let receipt = GmailRegistrationReceipt(
+      subject: incoming.subject, address: address, provider: .imap)
     guard let product = saved.product, product.productAccountId == account, product.pending != true,
       saved.accountRemoval == nil, saved.connection(MailboxConnection.id(receipt)) == nil
     else { throw RegistrationError.unavailable }
     try await store.requireTrustedDevice(product)
     try Task.checkCancellation()
-    _ = try await store.connectImap(address: address, account: incoming, password: password,
+    _ = try await store.connectImap(
+      address: address, account: incoming, password: password,
       smtp: outgoing, smtpPassword: smtpPassword)
   }
 
   // A password repair can renew only this connection's already reviewed
   // endpoints. Legacy receive-only accounts still need full endpoint setup.
-  public func repairIMAP(account: String, connection: String, profile: String,
-    password: String, smtpPassword: String?) async throws
-  {
+  public func repairIMAP(
+    account: String, connection: String, profile: String,
+    password: String, smtpPassword: String?
+  ) async throws {
     try await gate.perform {
       let saved = try store.saved()
-      guard let product = saved.product, product.productAccountId == account, product.pending != true,
+      guard let product = saved.product, product.productAccountId == account,
+        product.pending != true,
         saved.accountRemoval == nil, let mailbox = saved.connection(connection),
         mailbox.receipt.mailProvider == .imap, let imap = mailbox.imap, let smtp = mailbox.smtp,
         try store.profile(of: mailbox, saved: saved) == profile,
@@ -246,7 +267,8 @@ extension SessionVault {
       else { throw PrivateInboxError.mailboxInvalidated }
       try await store.requireTrustedDevice(product)
       try Task.checkCancellation()
-      _ = try await store.connectImap(address: mailbox.receipt.address, account: imap, password: password,
+      _ = try await store.connectImap(
+        address: mailbox.receipt.address, account: imap, password: password,
         smtp: smtp, smtpPassword: smtpPassword)
     }
   }

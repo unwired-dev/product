@@ -19,7 +19,6 @@ extension RegistrationStore {
   }
 }
 
-
 // Epochs are random; these field assertions compare the stable display contract separately.
 func mailboxDisplay(_ value: String?) throws -> String? {
   guard let value else { return nil }

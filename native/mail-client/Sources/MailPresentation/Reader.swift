@@ -43,12 +43,15 @@ struct Reader<Document: View>: View {
       }
       HStack(alignment: compact ? .center : .top, spacing: 10) {
         if compact {
-          Text(message.sender.split(separator: " ").prefix(2).compactMap(\.first).map(String.init).joined())
-            .font(.caption.weight(.semibold)).foregroundStyle(colors.secondary)
-            .frame(width: 36, height: 36)
-            .background(colors.avatar, in: Circle())
-            .overlay(Circle().strokeBorder(colors.avatarEdge))
-            .accessibilityHidden(true)
+          Text(
+            message.sender.split(separator: " ").prefix(2).compactMap(\.first).map(String.init)
+              .joined()
+          )
+          .font(.caption.weight(.semibold)).foregroundStyle(colors.secondary)
+          .frame(width: 36, height: 36)
+          .background(colors.avatar, in: Circle())
+          .overlay(Circle().strokeBorder(colors.avatarEdge))
+          .accessibilityHidden(true)
         }
         VStack(alignment: .leading, spacing: metadataSpacing) {
           HStack {
@@ -104,27 +107,38 @@ struct Reader<Document: View>: View {
     #if os(iOS)
       .background {
         if let mobile, UIDevice.current.userInterfaceIdiom == .pad,
-          !mobile.palette, !mobile.account, !mobile.draftList, !mobile.editingFilters, !mobile.searchFocused, !mobile.failure,
-          mobile.composer == nil, !mobile.opening, let row = model.selected {
+          !mobile.palette, !mobile.account, !mobile.draftList, !mobile.editingFilters,
+          !mobile.searchFocused, !mobile.failure,
+          mobile.composer == nil, !mobile.opening, let row = model.selected
+        {
           if model.canArchive {
-            Button("Archive") { model.archive() }.keyboardShortcut("e", modifiers: []).hiddenShortcut()
+            Button("Archive") { model.archive() }.keyboardShortcut("e", modifiers: [])
+            .hiddenShortcut()
           }
           if mobile.canRespond {
-            Button("Reply") { mobile.respond(.reply) }.keyboardShortcut("r", modifiers: []).hiddenShortcut()
-            Button("Reply All") { mobile.respond(.replyAll) }.keyboardShortcut("r", modifiers: .shift).hiddenShortcut()
-            Button("Forward") { mobile.respond(.forward) }.keyboardShortcut("f", modifiers: []).hiddenShortcut()
+            Button("Reply") { mobile.respond(.reply) }.keyboardShortcut("r", modifiers: [])
+            .hiddenShortcut()
+            Button("Reply All") { mobile.respond(.replyAll) }.keyboardShortcut(
+              "r", modifiers: .shift
+            ).hiddenShortcut()
+            Button("Forward") { mobile.respond(.forward) }.keyboardShortcut("f", modifiers: [])
+            .hiddenShortcut()
           }
           if model.canMarkRead(row) {
-            Button(row.message.unread ? "Mark as Read" : "Mark as Unread") { model.change(.toggleRead, row.id) }
-              .keyboardShortcut("u", modifiers: [.command, .shift]).hiddenShortcut()
+            Button(row.message.unread ? "Mark as Read" : "Mark as Unread") {
+              model.change(.toggleRead, row.id)
+            }
+            .keyboardShortcut("u", modifiers: [.command, .shift]).hiddenShortcut()
           }
           if let pinned = mobile.pins.state(row) {
-            Button(mobile.catalog.text(pinned ? "contextMenu.unpin" : "contextMenu.pin")) { mobile.setPin(row, pinned: !pinned) }
-              .keyboardShortcut("l", modifiers: .shift).hiddenShortcut()
+            Button(mobile.catalog.text(pinned ? "contextMenu.unpin" : "contextMenu.pin")) {
+              mobile.setPin(row, pinned: !pinned)
+            }
+            .keyboardShortcut("l", modifiers: .shift).hiddenShortcut()
           }
           if !model.saving, !model.readOnly, model.snapshot?.canTrash(row) == true {
             Button("Delete", role: .destructive) { model.change(.trash, row.id) }
-              .keyboardShortcut(.delete, modifiers: []).hiddenShortcut()
+            .keyboardShortcut(.delete, modifiers: []).hiddenShortcut()
           }
         }
       }
@@ -145,10 +159,13 @@ struct Reader<Document: View>: View {
         if let mobile {
           if compact || narrow {
             if compact && UIDevice.current.userInterfaceIdiom == .pad {
-              ToolbarItem(placement: .topBarLeading) { CommandInput(scene: mobile, compactReader: true) }
+              ToolbarItem(placement: .topBarLeading) {
+                CommandInput(scene: mobile, compactReader: true)
+              }
             }
             ToolbarItem(placement: compact ? .bottomBar : .topBarTrailing) {
-              let pin = UIDevice.current.userInterfaceIdiom == .phone ? ReaderPin(scene: mobile) : nil
+              let pin =
+                UIDevice.current.userInterfaceIdiom == .phone ? ReaderPin(scene: mobile) : nil
               Menu("Reply", systemImage: "arrowshape.turn.up.left") {
                 responses(mobile).disabled(!mobile.canRespond)
                 pin
@@ -205,7 +222,9 @@ struct Reader<Document: View>: View {
   #endif
 
   private var addressLine: String? {
-    let recipients = message.recipients.map { (compact ? "to " : "To: ") + $0.joined(separator: ", ") }
+    let recipients = message.recipients.map {
+      (compact ? "to " : "To: ") + $0.joined(separator: ", ")
+    }
     #if os(iOS)
       if let id = model.selection, let label = mobile?.mailboxLabel(for: id) {
         guard let recipients else { return label }

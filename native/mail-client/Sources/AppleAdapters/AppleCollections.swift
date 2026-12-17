@@ -28,12 +28,16 @@ private struct AppleCollections: CollectionOperations {
     try await access.save(file.file, document: document, expected: expected)
   }
 
-  func pull(_ file: MailCollection, known: [String]) async throws -> (records: [CollectionRecord], unreadable: [String]) {
+  func pull(_ file: MailCollection, known: [String]) async throws -> (
+    records: [CollectionRecord], unreadable: [String]
+  ) {
     let result = try await access.pull(file.file, known: known)
     return (result.records.map { ($0.id, $0.version, $0.updatedAt, $0.draft) }, result.unreadable)
   }
 
-  func push(_ file: MailCollection, id: String, version: Int, content: String, expected: Double?) async throws -> Double? {
+  func push(_ file: MailCollection, id: String, version: Int, content: String, expected: Double?)
+    async throws -> Double?
+  {
     try await access.push(file.file, id: id, version: version, content: content, expected: expected)
   }
 }

@@ -98,6 +98,8 @@
     ],
   },
   "ignoreUnresolvedImports": ["**/_generated/**", "./_generated/dataModel.js"],
+  // mise installs SwiftLint (.mise.toml).
+  "ignoreBinaries": ["swiftlint"],
   "ignoreDependencies": [
     // Used by prepare and the ignored Oxlint configuration files.
     "@convex-dev/eslint-plugin",

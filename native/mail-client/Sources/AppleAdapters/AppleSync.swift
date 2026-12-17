@@ -9,10 +9,13 @@ extension AppleSession: PrivateSyncOperations {
     return DeviceTrust(
       pending: value.pending, initialized: value.initialized, deviceKey: value.deviceKey,
       enrolling: value.enrolling, epoch: value.epoch, published: value.published,
-      backupRequired: value.backupRequired, replacing: value.replacing, removalSubmitted: value.removalSubmitted)
+      backupRequired: value.backupRequired, replacing: value.replacing,
+      removalSubmitted: value.removalSubmitted)
   }
   public func initializeKeys() async throws -> Bool { try await run(vault.initializeKeys) }
-  public func confirmBackup(_ entry: String) async throws { try await run { try await vault.confirmBackup(entry) } }
+  public func confirmBackup(_ entry: String) async throws {
+    try await run { try await vault.confirmBackup(entry) }
+  }
   public func replaceRecoveryKey(present: @MainActor (String) -> Void) async throws {
     let display = try await run(vault.replaceRecoveryKey)
     try Task.checkCancellation()
@@ -34,10 +37,14 @@ extension AppleSession: PrivateSyncOperations {
   }
   public func roster() async throws -> (pending: [String], trusted: [TrustedDeviceSummary]) {
     let roster = try await run(vault.roster)
-    return (roster.pending, roster.trusted.map {
-      TrustedDeviceSummary(id: $0.id, name: $0.name, kind: $0.kind,
-        registeredAt: $0.registeredAt, activeAt: $0.activeAt, current: $0.current)
-    })
+    return (
+      roster.pending,
+      roster.trusted.map {
+        TrustedDeviceSummary(
+          id: $0.id, name: $0.name, kind: $0.kind,
+          registeredAt: $0.registeredAt, activeAt: $0.activeAt, current: $0.current)
+      }
+    )
   }
   public func contactEmail(account: MailboxScope.Account) throws -> String? {
     try read { try vault.contactEmail(account: account.id) }
@@ -51,10 +58,14 @@ extension AppleSession: PrivateSyncOperations {
   public func prepareRemoval(_ target: String) async throws {
     try await run { try await vault.prepareRemoval(target) }
   }
-  public func preparedRemoval(account: MailboxScope.Account) throws -> (device: String, proposal: String, submitted: Bool)? {
+  public func preparedRemoval(account: MailboxScope.Account) throws -> (
+    device: String, proposal: String, submitted: Bool
+  )? {
     try read { try vault.preparedRemoval(account: account.id) }
   }
-  public func supersededRemoval(account: MailboxScope.Account, acknowledging shown: String? = nil) throws -> String? {
+  public func supersededRemoval(account: MailboxScope.Account, acknowledging shown: String? = nil)
+    throws -> String?
+  {
     try read { try vault.supersededRemoval(account: account.id, acknowledging: shown) }
   }
   public func activateRemoval(_ entry: String, proposal: String) async throws -> Bool {
@@ -97,12 +108,18 @@ extension AppleSession: PrivateSyncOperations {
   public func senderRevisions(account: MailboxScope.Account) throws -> [String: String] {
     try read { try vault.senderRevisions(account: account.id) }
   }
-  public func chooseSender(_ scope: MailboxScope, address: String, descriptorRevision: Double,
-    replacing: String?) async throws {
-    guard let profile = scope.profile, let epoch = scope.connection.epoch else { throw SyncFailure.changed }
+  public func chooseSender(
+    _ scope: MailboxScope, address: String, descriptorRevision: Double,
+    replacing: String?
+  ) async throws {
+    guard let profile = scope.profile, let epoch = scope.connection.epoch else {
+      throw SyncFailure.changed
+    }
     try await run {
-      try await vault.chooseSender(scope.connection.id, account: scope.account.id, profile: profile,
-        epoch: epoch, generation: scope.generation, address: address, descriptorRevision: descriptorRevision,
+      try await vault.chooseSender(
+        scope.connection.id, account: scope.account.id, profile: profile,
+        epoch: epoch, generation: scope.generation, address: address,
+        descriptorRevision: descriptorRevision,
         replacing: replacing)
     }
   }

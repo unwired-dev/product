@@ -23,7 +23,8 @@ extension SessionVault {
     let hasDeviceKey = try store.keys.read(store.deviceKeyAccount(account)) != nil
     // A superseded key cannot unlock anything. Once the device key has
     // gone there is no replacement to save before requesting admission.
-    let needsBackup = vault?.replacement != nil && (hasDeviceKey || vault?.replacement != .superseded)
+    let needsBackup =
+      vault?.replacement != nil && (hasDeviceKey || vault?.replacement != .superseded)
     return Trust(
       pending: product.pending == true, initialized: product.productSyncMaterialInitialized,
       deviceKey: hasDeviceKey,
@@ -54,7 +55,9 @@ extension SessionVault {
     _ = try trust()
     if let expiry = (store.identity ?? store.session)?.tokenExpiresAt,
       expiry <= Date().timeIntervalSince1970
-    { throw RegistrationError.staleAuthentication }
+    {
+      throw RegistrationError.staleAuthentication
+    }
     try store.adoptIdentity()
   }
 
@@ -77,7 +80,8 @@ extension SessionVault {
   public func confirmBackup(_ entry: String) async throws {
     let vault = try store.publishedVault()
     guard let pending = vault.replacement else { return try store.confirmRecoveryKey(entry) }
-    guard case .proposed(let key, let envelope, _) = pending, try RecoveryKey(bytes: key).confirms(entry)
+    guard case .proposed(let key, let envelope, _) = pending,
+      try RecoveryKey(bytes: key).confirms(entry)
     else { throw RegistrationError.recoveryKeyMismatch }
     let current = try await recovery()
     var latest = try replacementVault(pending, account: vault.productAccountId)
@@ -156,16 +160,22 @@ extension SessionVault {
 
   // The roster grants membership only. Activity is client-reported under a
   // device-bound identifier, never inferred from server request timestamps.
-  private func reports() async throws -> (values: [String: TrustedDeviceRecord], revisions: [String: Double]) {
+  private func reports() async throws -> (
+    values: [String: TrustedDeviceRecord], revisions: [String: Double]
+  ) {
     var values = [String: TrustedDeviceRecord]()
     var revisions = [String: Double]()
     try await pages("device.", unreadable: { revisions[$0] = $1 }) { rows in
       for row in rows { revisions[row.payloadIdentifier] = row.updatedAt }
       for case let fields as [String: Any] in try store.openProfileRecords(rows.map(object)) {
-        guard let report = try? JSONDecoder().decode(TrustedDeviceRecord.self,
-          from: JSONSerialization.data(withJSONObject: fields)),
-          !report.device.isEmpty, !report.deviceKind.isEmpty, (1...9_007_199_254_740_991).contains(report.version),
-          abs(report.activeAt) <= 8_640_000_000_000_000 else { continue }
+        guard
+          let report = try? JSONDecoder().decode(
+            TrustedDeviceRecord.self,
+            from: JSONSerialization.data(withJSONObject: fields)),
+          !report.device.isEmpty, !report.deviceKind.isEmpty,
+          (1...9_007_199_254_740_991).contains(report.version),
+          abs(report.activeAt) <= 8_640_000_000_000_000
+        else { continue }
         values[report.device] = report
       }
     }
@@ -173,7 +183,9 @@ extension SessionVault {
   }
 
   public func reportActivity() async throws {
-    guard let product = try store.saved().product, product.pending != true else { throw RegistrationError.unavailable }
+    guard let product = try store.saved().product, product.pending != true else {
+      throw RegistrationError.unavailable
+    }
     let id = product.trustedDeviceId
     let records = try await reports()
     let kind = RegistrationStore.deviceKind
@@ -185,31 +197,43 @@ extension SessionVault {
     var args = try store.sealProfileRecord([
       "kind": "device", "device": id, "version": version + 1, "deviceKind": kind, "activeAt": now,
     ])
-    guard let identifier = args["payloadIdentifier"] as? String else { throw RegistrationError.unavailable }
+    guard let identifier = args["payloadIdentifier"] as? String else {
+      throw RegistrationError.unavailable
+    }
     args["expectedUpdatedAt"] = records.revisions[identifier]
     let saved: StoredPayload = try await write("productSync:putEncryptedPayloadIfUnchanged", args)
     guard saved.payloadIdentifier == identifier else { throw RegistrationError.unavailable }
   }
 
   public func roster() async throws -> (
-    pending: [String], trusted: [(id: String, name: String, kind: String?, registeredAt: Double, activeAt: Double?, current: Bool)]
+    pending: [String],
+    trusted: [(
+      id: String, name: String, kind: String?, registeredAt: Double, activeAt: Double?,
+      current: Bool
+    )]
   ) {
     guard let product = try store.saved().product else { throw RegistrationError.unavailable }
     let requests = try await pending()
     let activity = try await reports().values
     let trusted = try await devices()
-    return (requests.map(\.pendingDeviceId), trusted.map {
-      let current = $0.id == product.trustedDeviceId
-      let record = activity[$0.id]
-      return ($0.id, $0.displayName, current ? RegistrationStore.deviceKind : record?.deviceKind,
-        $0.registeredAt, current ? nil : record?.activeAt, current)
-    })
+    return (
+      requests.map(\.pendingDeviceId),
+      trusted.map {
+        let current = $0.id == product.trustedDeviceId
+        let record = activity[$0.id]
+        return (
+          $0.id, $0.displayName, current ? RegistrationStore.deviceKind : record?.deviceKind,
+          $0.registeredAt, current ? nil : record?.activeAt, current
+        )
+      }
+    )
   }
 
   public func contactEmail(account: String) throws -> String? {
     let saved = try store.saved()
     guard saved.accountRemoval == nil, saved.product?.productAccountId == account,
-      saved.product?.pending != true else { throw RegistrationError.unavailable }
+      saved.product?.pending != true
+    else { throw RegistrationError.unavailable }
     return saved.contactEmail
   }
 
@@ -245,10 +269,13 @@ extension SessionVault {
     return record
   }
 
-  private func replacementVault(_ proposal: RecoveryReplacement, account: String) throws -> ProductSyncVault {
+  private func replacementVault(_ proposal: RecoveryReplacement, account: String) throws
+    -> ProductSyncVault
+  {
     let vault = try store.publishedVault()
     guard try store.saved().accountRemoval == nil, vault.productAccountId == account,
-      vault.replacement == proposal, vault.revocation == nil else { throw RegistrationError.unavailable }
+      vault.replacement == proposal, vault.revocation == nil
+    else { throw RegistrationError.unavailable }
     return vault
   }
 
@@ -258,7 +285,9 @@ extension SessionVault {
     let current = try await recovery()
     var vault = try store.publishedVault()
     let account = vault.productAccountId
-    guard vault.recoveryKeyConfirmed, vault.revocation == nil else { throw RegistrationError.unavailable }
+    guard vault.recoveryKeyConfirmed, vault.revocation == nil else {
+      throw RegistrationError.unavailable
+    }
     let previous = vault.replacement
     let key: RecoveryKey
     let envelope: EncryptedPayload
@@ -280,8 +309,10 @@ extension SessionVault {
     }
     guard current.encryptedPayload.keyVersion == vault.ring.current,
       envelope.keyVersion == vault.ring.current,
-      try store.keys.read(store.deviceKeyAccount(account)) != nil else { throw RegistrationError.unavailable }
-    let proposal = RecoveryReplacement.proposed(key: key.bytes, envelope: envelope, expectedUpdatedAt: current.updatedAt)
+      try store.keys.read(store.deviceKeyAccount(account)) != nil
+    else { throw RegistrationError.unavailable }
+    let proposal = RecoveryReplacement.proposed(
+      key: key.bytes, envelope: envelope, expectedUpdatedAt: current.updatedAt)
     let arguments: [String: Any] = [
       "expectedUpdatedAt": current.updatedAt, "encryptedPayload": try object(envelope),
       "recoveryVerifier": KeyRingEnvelope.recoveryVerifier(key, account: account),
@@ -306,7 +337,9 @@ extension SessionVault {
     switch status {
     case 200:
       let winner = try JSONDecoder().decode(StoredPayload.self, from: data)
-      guard winner.payloadIdentifier == current.payloadIdentifier else { throw RegistrationError.unavailable }
+      guard winner.payloadIdentifier == current.payloadIdentifier else {
+        throw RegistrationError.unavailable
+      }
       return try resolveReplacement(proposal, account: account, winner: winner)
     case 400, 401, 403, 409:
       // A refusal only settles this request. A prior attempt may still commit.
@@ -330,7 +363,9 @@ extension SessionVault {
     _ proposal: RecoveryReplacement, account: String, winner: StoredPayload
   ) throws -> String {
     var held = try replacementVault(proposal, account: account)
-    guard case .proposed(let bytes, let envelope, let expected) = proposal else { throw WriteFailure.changed }
+    guard case .proposed(let bytes, let envelope, let expected) = proposal else {
+      throw WriteFailure.changed
+    }
     guard winner.encryptedPayload == envelope else {
       if let expected, winner.updatedAt > expected {
         held.replacement = .superseded
@@ -354,18 +389,24 @@ extension SessionVault {
     if rejected { throw RegistrationError.recoveryKeyMismatch }
   }
 
-  public func preparedRemoval(account: String) throws -> (device: String, proposal: String, submitted: Bool)? {
+  public func preparedRemoval(account: String) throws -> (
+    device: String, proposal: String, submitted: Bool
+  )? {
     let saved = try store.saved()
     guard saved.accountRemoval == nil, saved.product?.productAccountId == account,
-      saved.product?.pending != true else { throw RegistrationError.unavailable }
+      saved.product?.pending != true
+    else { throw RegistrationError.unavailable }
     guard let pending = try store.loadVault(account)?.revocation else { return nil }
     return (pending.request.trustedDeviceId, pending.request.proposalId, pending.submitted)
   }
 
-  public func supersededRemoval(account: String, acknowledging shown: String? = nil) throws -> String? {
+  public func supersededRemoval(account: String, acknowledging shown: String? = nil) throws
+    -> String?
+  {
     let saved = try store.saved()
     guard saved.accountRemoval == nil, saved.product?.productAccountId == account,
-      saved.product?.pending != true else { throw RegistrationError.unavailable }
+      saved.product?.pending != true
+    else { throw RegistrationError.unavailable }
     var vault = try store.publishedVault()
     guard let shown, vault.supersededRemoval == shown else { return vault.supersededRemoval }
     vault.supersededRemoval = nil
@@ -389,7 +430,8 @@ extension SessionVault {
   public func discardRemoval(proposal: String) throws {
     // Another window may already have settled or replaced the displayed proposal.
     guard let pending = try store.publishedVault().revocation,
-      pending.request.proposalId == proposal, !pending.submitted else { return }
+      pending.request.proposalId == proposal, !pending.submitted
+    else { return }
     try store.discardRevocation()
   }
 
@@ -397,11 +439,12 @@ extension SessionVault {
     struct Success: Decodable { let keyEpoch: Int }
     struct Failure: Decodable { let code: String }
     guard let pending = try store.publishedVault().revocation,
-      pending.request.proposalId == id else { throw WriteFailure.changed }
+      pending.request.proposalId == id
+    else { throw WriteFailure.changed }
     let submitted = pending.submitted
     let proposal: [String: Any]
-    do { proposal = try store.submitRevocation(entry) }
-    catch RegistrationError.recoveryKeyMismatch { throw WriteFailure.mismatch }
+    do { proposal = try store.submitRevocation(entry) } catch RegistrationError.recoveryKeyMismatch
+    { throw WriteFailure.mismatch }
     let (status, data) = try await request(.action, "/trusted-devices/revoke", proposal)
     let code = try? JSONDecoder().decode(Failure.self, from: data).code
     switch status {
@@ -417,7 +460,8 @@ extension SessionVault {
         // wrapper or a vanished survivor makes that request obsolete. The
         // server retains the target after sign-out and never seals to it.
         if code == "KEY_ROTATION_CONFLICT",
-          try await recovery().updatedAt <= pending.request.expectedRecoveryUpdatedAt {
+          try await recovery().updatedAt <= pending.request.expectedRecoveryUpdatedAt
+        {
           let roster = Set(try await devices().map(\.id))
           let survivors = pending.request.envelopes.map(\.trustedDeviceId)
           guard !roster.isSuperset(of: survivors) else { throw RegistrationError.unavailable }
@@ -425,7 +469,9 @@ extension SessionVault {
         // Read after the irreversible change, in case the first request won.
         if try await removalReceipt(id) != nil { return true }
       }
-      guard try store.publishedVault().revocation?.request.proposalId == id else { throw WriteFailure.changed }
+      guard try store.publishedVault().revocation?.request.proposalId == id else {
+        throw WriteFailure.changed
+      }
       try store.discardRevocation()
       if code == "KEY_ROTATION_CONFLICT", try trust().deviceKey {
         try await catchUp()

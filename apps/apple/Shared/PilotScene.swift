@@ -35,13 +35,16 @@ import SwiftUI
     if ProcessInfo.processInfo.environment["UNWIRED_LIFECYCLE_PATH"] != nil {
       var connections = [InboxConnection]()
       for (index, fixture) in PerformanceInbox.allCases.enumerated() {
-        let store = PilotMailbox(provider: fixture, directory: directory, identifier: identifier, slot: index)
+        let store = PilotMailbox(
+          provider: fixture, directory: directory, identifier: identifier, slot: index)
         if try await store.needsSeed(messageIDs: fixture.messageIDs) {
           let seed = try fixture.seed()
           try await store.prepare(seed: seed.document, bodies: seed.bodies)
         }
-        connections.append(InboxConnection(
-          address: fixture.address, worker: MailboxWorker(mailbox: store, profile: "personal")) {})
+        connections.append(
+          InboxConnection(
+            address: fixture.address, worker: MailboxWorker(mailbox: store, profile: "personal")
+          ) {})
       }
       #if os(macOS)
         return [InboxConnection(readOnlyInboxes: connections)] + connections
@@ -51,7 +54,8 @@ import SwiftUI
     }
     #if os(iOS)
       if let mode = Bundle.main.object(forInfoDictionaryKey: "UnwiredMobileFixtures") as? String {
-        return try await MobileWindow.fixtures(mode: mode, directory: directory, identifier: identifier)
+        return try await MobileWindow.fixtures(
+          mode: mode, directory: directory, identifier: identifier)
       }
     #endif
     guard let url = Bundle.main.url(forResource: "archive-v1", withExtension: "json")
@@ -118,7 +122,8 @@ import SwiftUI
       assistance?.retire()
       let models = AppleAssistance()
       if let store = try? adapter.assistance(account: session.account) {
-        assistance = AssistanceSettings(store, model: models, translation: models, replacing: assistance)
+        assistance = AssistanceSettings(
+          store, model: models, translation: models, replacing: assistance)
       }
     }
 
@@ -143,26 +148,38 @@ import SwiftUI
       if refresh != nil { Task { await adapter?.registerPush(token) } }
     }
 
-    private func stores(_ session: AccountSession, _ adapter: AppleSession) throws -> [AppleMailbox] {
+    private func stores(_ session: AccountSession, _ adapter: AppleSession) throws -> [AppleMailbox]
+    {
       try session.mailboxes.filter { $0.access != .authorizationRequired }.map {
-        try adapter.mailbox(account: session.account, connection: $0.id, profile: adapter.assignedProfile($0.id))
+        try adapter.mailbox(
+          account: session.account, connection: $0.id, profile: adapter.assignedProfile($0.id))
       }
     }
 
-    private func prepare(routed: String? = nil, restoring: Bool = false) async -> RefreshCoordinator? {
+    private func prepare(routed: String? = nil, restoring: Bool = false) async
+      -> RefreshCoordinator?
+    {
       await openInstallation()
       guard let adapter, let coordinator, window == nil else { return nil }
       while let restoration { await restoration.value }
       guard !Task.isCancelled, window == nil else { return nil }
       if !restoring, let refresh, case .account(let session) = try? adapter.state(),
-        !session.pendingDevice, session.mailboxes.allSatisfy({
-          (routed != nil && routed != $0.id) || $0.access == .verified || $0.access == .authorizationRequired
+        !session.pendingDevice,
+        session.mailboxes.allSatisfy({
+          (routed != nil && routed != $0.id) || $0.access == .verified
+            || $0.access == .authorizationRequired
         }), let stores = try? stores(session, adapter),
-        refresh.matches(account: session.account, scopes: stores.map(\.scope)) { return refresh }
+        refresh.matches(account: session.account, scopes: stores.map(\.scope))
+      {
+        return refresh
+      }
       restoration = Task {
         defer { restoration = nil }
-        guard case .account(let session) = try? await coordinator.restore(routed: routed, resuming: refresh != nil),
-          !session.pendingDevice else {
+        guard
+          case .account(let session) = try? await coordinator.restore(
+            routed: routed, resuming: refresh != nil),
+          !session.pendingDevice
+        else {
           refresh?.retire()
           refresh = nil
           return
@@ -177,17 +194,21 @@ import SwiftUI
             catalog.text($0, values: $1)
           }
           let workers = stores.map { store in
-            MailboxWorker(mailbox: store, profile: store.scope.profile ?? "default", arrived: {
-              await policy.arrived($0, in: store.scope)
-            })
+            MailboxWorker(
+              mailbox: store, profile: store.scope.profile ?? "default",
+              arrived: {
+                await policy.arrived($0, in: store.scope)
+              })
           }
           let outbox = try drafts.outbox()
           refresh?.retire()
-          refresh = RefreshCoordinator(outbox: outbox, workers: workers, hold: adapter.holdDelivery,
+          refresh = RefreshCoordinator(
+            outbox: outbox, workers: workers, hold: adapter.holdDelivery,
             release: adapter.releaseDelivery, route: adapter.pushRoute,
             refreshReminderPreferences: {
               await policy.refreshReminderPreferences { profile in
-                try await PreferenceStore(adapter, account: account).synchronize(.inbox, profile: profile)
+                try await PreferenceStore(adapter, account: account).synchronize(
+                  .inbox, profile: profile)
               }
             }, reconcile: policy.reconcile)
         } catch {
@@ -202,7 +223,9 @@ import SwiftUI
     func activate() {
       active = true
       if poller == nil {
-        poller = RefreshCoordinator.polling { [weak self] in self?.refreshForeground(restoring: false) }
+        poller = RefreshCoordinator.polling { [weak self] in
+          self?.refreshForeground(restoring: false)
+        }
       }
       refreshForeground(restoring: true)
     }
@@ -250,14 +273,17 @@ import SwiftUI
       return await refresh.resumeDelivery(foreground: false)
     }
 
-    func perform(_ action: RefreshCoordinator.Action, account: String, connection: String,
-      epoch: String, message: String) async
-    {
+    func perform(
+      _ action: RefreshCoordinator.Action, account: String, connection: String,
+      epoch: String, message: String
+    ) async {
       guard let refresh = await prepare(routed: connection), !Task.isCancelled else { return }
-      try? await refresh.perform(action, account: account, connection: connection, epoch: epoch, message: message)
+      try? await refresh.perform(
+        action, account: account, connection: connection, epoch: epoch, message: message)
     }
 
-    func perform(in anchor: ASPresentationAnchor,
+    func perform(
+      in anchor: ASPresentationAnchor,
       _ operation: (SessionCoordinator) async throws -> SessionState
     ) async throws -> SessionState {
       await openInstallation()
@@ -277,51 +303,51 @@ import SwiftUI
 #endif
 
 #if os(macOS)
-struct PilotScene: Scene {
-  var body: some Scene {
-    WindowGroup {
-      #if PILOT_TESTING
-        PilotWindow()
-      #elseif REGISTRATION
-        Color.clear
-          .onOpenURL { _ = AppleSession.handleRedirect($0) }
-      #else
-        // No production account is admitted during the pilot.
-        EmptyView()
+  struct PilotScene: Scene {
+    var body: some Scene {
+      WindowGroup {
+        #if PILOT_TESTING
+          PilotWindow()
+        #elseif REGISTRATION
+          Color.clear
+            .onOpenURL { _ = AppleSession.handleRedirect($0) }
+        #else
+          // No production account is admitted during the pilot.
+          EmptyView()
+        #endif
+      }
+      #if os(macOS)
+        .defaultSize(width: 1280, height: 800)
+        .windowToolbarStyle(.unified(showsTitle: false))
       #endif
     }
-    #if os(macOS)
-      .defaultSize(width: 1280, height: 800)
-      .windowToolbarStyle(.unified(showsTitle: false))
-    #endif
   }
-}
 
-#if PILOT_TESTING
-  private struct PilotWindow: View {
-    @State private var mailboxes: [InboxConnection] = []
-    @State private var unavailable = false
+  #if PILOT_TESTING
+    private struct PilotWindow: View {
+      @State private var mailboxes: [InboxConnection] = []
+      @State private var unavailable = false
 
-    var body: some View {
-      Group {
-        if !mailboxes.isEmpty {
-          InboxView(connections: mailboxes) { rich, fallback in
-            IsolatedDocument(rich: rich, fallback: fallback)
-          }
-        } else if unavailable {
-          ContentUnavailableView {
-            Label("Inbox Unavailable", systemImage: "lock")
-          } actions: {
-            Button("Try Again") { unavailable = false }
-          }
-        } else {
-          ProgressView().task {
-            do { mailboxes = try await connections() } catch { unavailable = true }
+      var body: some View {
+        Group {
+          if !mailboxes.isEmpty {
+            InboxView(connections: mailboxes) { rich, fallback in
+              IsolatedDocument(rich: rich, fallback: fallback)
+            }
+          } else if unavailable {
+            ContentUnavailableView {
+              Label("Inbox Unavailable", systemImage: "lock")
+            } actions: {
+              Button("Try Again") { unavailable = false }
+            }
+          } else {
+            ProgressView().task {
+              do { mailboxes = try await connections() } catch { unavailable = true }
+            }
           }
         }
       }
     }
-  }
-#endif
+  #endif
 
 #endif

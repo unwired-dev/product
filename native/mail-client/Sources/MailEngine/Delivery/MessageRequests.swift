@@ -15,7 +15,9 @@ public struct ListRequest: Codable, Equatable, Sendable {
 
   func covers(_ source: InboxMessage, confirmedAt sentAt: Double?) -> Bool {
     guard let sentAt, message != source.id else { return true }
-    guard let received = try? Date.ISO8601FormatStyle().parse(source.receivedAt) else { return false }
+    guard let received = try? Date.ISO8601FormatStyle().parse(source.receivedAt) else {
+      return false
+    }
     return received.timeIntervalSince1970 * 1000 <= sentAt + 14 * 86400_000
   }
 }
@@ -37,7 +39,9 @@ private struct Requests: Codable {
   }
 
   func latest(_ request: ListRequest) -> Receipt? {
-    requests.filter { $0.profile == request.profile && $0.identity == request.identity }.max { $0.sentAt < $1.sentAt }
+    requests.filter { $0.profile == request.profile && $0.identity == request.identity }.max {
+      $0.sentAt < $1.sentAt
+    }
   }
 }
 
@@ -45,25 +49,31 @@ extension OutboxEntry {
   var validPurpose: Bool {
     if editable { return true }
     guard let epoch, !epoch.isEmpty, draft.to.count == 1, draft.cc.isEmpty, draft.bcc.isEmpty,
-      draft.assets.isEmpty, !draft.to[0].address.isEmpty else { return false }
+      draft.assets.isEmpty, !draft.to[0].address.isEmpty
+    else { return false }
     if let invitation {
-      return unsubscribe == nil && invitation.message != nil && invitation.kind == nil &&
-        invitation.at == nil && invitation.boundary == nil && messageId != nil
+      return unsubscribe == nil && invitation.message != nil && invitation.kind == nil
+        && invitation.at == nil && invitation.boundary == nil && messageId != nil
     }
     guard let unsubscribe else { return false }
-    return !unsubscribe.account.isEmpty && !unsubscribe.profile.isEmpty && !unsubscribe.message.isEmpty &&
-      unsubscribe.answered != false && (unsubscribe.answered == nil || state == .unknown || state == .filing) &&
-      draft.response == nil && (unsubscribe.sentAt == nil || [.sending, .unknown, .filing].contains(state))
+    return !unsubscribe.account.isEmpty && !unsubscribe.profile.isEmpty
+      && !unsubscribe.message.isEmpty && unsubscribe.answered != false
+      && (unsubscribe.answered == nil || state == .unknown || state == .filing)
+      && draft.response == nil
+      && (unsubscribe.sentAt == nil || [.sending, .unknown, .filing].contains(state))
   }
 
   func sameRequest(as other: Self) -> Bool {
     guard draft.connection == other.draft.connection, epoch == other.epoch else { return false }
     if let invitation, let prior = other.invitation {
-      return invitation.uid == prior.uid && invitation.recurrence == prior.recurrence && invitation.sequence == prior.sequence
+      return invitation.uid == prior.uid && invitation.recurrence == prior.recurrence
+        && invitation.sequence == prior.sequence
     }
     guard let request = unsubscribe, let prior = other.unsubscribe,
-      request.account == prior.account, request.profile == prior.profile else { return false }
-    return request.identity == nil ? request.message == prior.message : request.identity == prior.identity
+      request.account == prior.account, request.profile == prior.profile
+    else { return false }
+    return request.identity == nil
+      ? request.message == prior.message : request.identity == prior.identity
   }
 }
 
@@ -72,7 +82,8 @@ extension DraftDocument {
   // confirmation. Bind writes to the same frozen request in its current state.
   func currentRequest(_ entry: OutboxEntry) throws -> OutboxEntry {
     guard let stored = try entries.first(where: { $0.id == entry.id }),
-      stored.state == .sending || stored.state == .unknown || (stored.state == .filing && entry.state == .filing)
+      stored.state == .sending || stored.state == .unknown
+        || (stored.state == .filing && entry.state == .filing)
     else { throw DraftFailure.stale }
     var expected = entry
     expected.unsubscribe?.sentAt = stored.unsubscribe?.sentAt
@@ -84,13 +95,17 @@ extension DraftDocument {
 extension OutboxProcessor {
   private func remember(_ request: ListRequest, at: Double, recipient: String?) async throws {
     guard let identity = request.identity else { return }
-    guard request.account == vault.accountID, let storage = vault as? any UnsubscribeOperations else { throw DraftFailure.stale }
+    guard request.account == vault.accountID, let storage = vault as? any UnsubscribeOperations
+    else { throw DraftFailure.stale }
     for attempt in 0...2 {
       let opened = try await storage.requests()
       var history = try Requests(opened.document)
       if let receipt = history.latest(request), receipt.sentAt >= at { return }
       history.requests.removeAll { $0.identity == identity && $0.profile == request.profile }
-      history.requests.append(.init(profile: request.profile, identity: identity, list: request.list, sentAt: at, to: recipient))
+      history.requests.append(
+        .init(
+          profile: request.profile, identity: identity, list: request.list, sentAt: at,
+          to: recipient))
       let text = String(decoding: try JSONEncoder().encode(history), as: UTF8.self)
       do {
         try await storage.saveRequests(text, expected: opened.revision)
@@ -101,12 +116,14 @@ extension OutboxProcessor {
 
   // Evaluate the whole chain before applying the 14-day window. A confirmed
   // retry answers its predecessors even if the write marking them failed.
-  private func pendingRequest(_ request: ListRequest, in document: DraftDocument,
-    context: MessageReader.Context) throws -> (entry: OutboxEntry, sent: Bool)? {
+  private func pendingRequest(
+    _ request: ListRequest, in document: DraftDocument,
+    context: MessageReader.Context
+  ) throws -> (entry: OutboxEntry, sent: Bool)? {
     let connection = context.scope.connection.id
     let matches = try document.entries.filter {
-      $0.draft.connection == connection && $0.epoch == (context.scope.connection.epoch ?? "legacy") &&
-        $0.unsubscribe?.key(connection: connection) == request.key(connection: connection)
+      $0.draft.connection == connection && $0.epoch == (context.scope.connection.epoch ?? "legacy")
+        && $0.unsubscribe?.key(connection: connection) == request.key(connection: connection)
     }
     guard !matches.isEmpty else { return nil }
     var times = [String: Double](), answered = Set<String>()
@@ -119,7 +136,9 @@ extension OutboxProcessor {
     }
     var newest: (OutboxEntry, Bool)?
     for entry in matches.reversed() {
-      guard let held = entry.unsubscribe, held.answered == nil, !answered.contains(entry.id) else { continue }
+      guard let held = entry.unsubscribe, held.answered == nil, !answered.contains(entry.id) else {
+        continue
+      }
       var confirmations = held.retries?.compactMap { times[$0] } ?? []
       if let at = held.predecessorSentAt { confirmations.append(at) }
       let at = times[entry.id] ?? confirmations.max()
@@ -130,38 +149,52 @@ extension OutboxProcessor {
     return newest
   }
 
-  public func unsubscribe(_ reader: MessageReader, retrying: OutboxEntry? = nil,
-    confirm: @MainActor (UnsubscribeOffer, String) async -> Bool) async throws -> UnsubscribeResult
-  {
+  public func unsubscribe(
+    _ reader: MessageReader, retrying: OutboxEntry? = nil,
+    confirm: @MainActor (UnsubscribeOffer, String) async -> Bool
+  ) async throws -> UnsubscribeResult {
     guard var offer = reader.unsubscribe, let context = reader.context,
-      let storage = vault as? any UnsubscribeOperations, vault.accountID == context.scope.account.id,
-      try vault.profile(context.scope.connection.id) == context.profile else { throw DraftFailure.stale }
+      let storage = vault as? any UnsubscribeOperations,
+      vault.accountID == context.scope.account.id,
+      try vault.profile(context.scope.connection.id) == context.profile
+    else { throw DraftFailure.stale }
     try await reader.requireCurrent()
     let message = context.row.message
-    var request = ListRequest(account: vault.accountID, profile: context.profile, list: offer.list,
+    var request = ListRequest(
+      account: vault.accountID, profile: context.profile, list: offer.list,
       message: message.id, identity: offer.identity)
     let connection = context.scope.connection.id
-    let messageKey = request.messageKey(connection: connection, epoch: context.scope.connection.epoch)
+    let messageKey = request.messageKey(
+      connection: connection, epoch: context.scope.connection.epoch)
     func alreadySent() async throws -> Bool {
       if confirmedMessages.contains(messageKey) { return true }
       guard request.identity != nil else { return false }
       let history = try await storage.requests()
       guard let receipt = try? Requests(history.document).latest(request) else { return false }
-      guard let received = try? Date.ISO8601FormatStyle().parse(message.receivedAt) else { return true }
+      guard let received = try? Date.ISO8601FormatStyle().parse(message.receivedAt) else {
+        return true
+      }
       return received.timeIntervalSince1970 * 1000 <= receipt.sentAt + 14 * 86400_000
     }
     if try await alreadySent() { return .sent }
-    if let match = try await pendingRequest(request, in: repository.read().document, context: context) {
+    if let match = try await pendingRequest(
+      request, in: repository.read().document, context: context)
+    {
       if match.sent { return .sent }
       let current = match.entry
       guard current == retrying, current.state == .unknown || current.state == .failed,
-        var original = current.unsubscribe, let to = current.draft.to.first else { return .waiting(current) }
-      let body = current.draft.body.map { ($0.spans ?? []).map(\.text).joined() }.joined(separator: "\n")
-      offer = .init(list: original.list, identity: original.identity,
+        var original = current.unsubscribe, let to = current.draft.to.first
+      else { return .waiting(current) }
+      let body = current.draft.body.map { ($0.spans ?? []).map(\.text).joined() }.joined(
+        separator: "\n")
+      offer = .init(
+        list: original.list, identity: original.identity,
         method: .mail(address: to.address, subject: current.draft.subject, body: body))
       original.retries = (original.retries ?? []) + [current.id]
       request = original
-    } else if retrying != nil { throw DraftFailure.stale }
+    } else if retrying != nil {
+      throw DraftFailure.stale
+    }
     try await reader.requireCurrent()
     let recipient = try storage.receivingAddress(context.scope)
     if case .mail = offer.method, try vault.sender(connection) == nil { return .receiveOnly }
@@ -172,7 +205,9 @@ extension OutboxProcessor {
     defer { confirming.remove(key) }
     // A second window can queue mail while the native confirmation is open.
     if case .oneClick = offer.method,
-      let match = try await pendingRequest(request, in: repository.read().document, context: context) {
+      let match = try await pendingRequest(
+        request, in: repository.read().document, context: context)
+    {
       return match.sent ? .sent : .waiting(match.entry)
     }
     if try await alreadySent() { return .sent }
@@ -196,16 +231,21 @@ extension OutboxProcessor {
       draft.to = [.init(address, name: nil)]
       draft.subject = subject
       draft.body = Draft.paragraphs(body)
-      let message = try await freezeMessage(draft, at: Date(timeIntervalSince1970: at / 1000), provider: sender.provider)
-      let entry = OutboxEntry(id: draft.id, draft: draft, message: message, sendAt: at,
+      let message = try await freezeMessage(
+        draft, at: Date(timeIntervalSince1970: at / 1000), provider: sender.provider)
+      let entry = OutboxEntry(
+        id: draft.id, draft: draft, message: message, sendAt: at,
         epoch: sender.epoch, state: .waiting, unsubscribe: request)
-      let admitted = try await admitRequest(entry, reader: reader, mailbox: sender, retrying: retrying)
+      let admitted = try await admitRequest(
+        entry, reader: reader, mailbox: sender, retrying: retrying)
       return admitted.map(UnsubscribeResult.waiting) ?? .sent
     }
   }
 
-  func admitRequest(_ entry: OutboxEntry, reader: MessageReader, mailbox: DeliveryMailbox,
-    retrying: OutboxEntry? = nil, status: InvitationStatus? = nil) async throws -> OutboxEntry? {
+  func admitRequest(
+    _ entry: OutboxEntry, reader: MessageReader, mailbox: DeliveryMailbox,
+    retrying: OutboxEntry? = nil, status: InvitationStatus? = nil
+  ) async throws -> OutboxEntry? {
     guard let context = reader.context, entry.validPurpose else { throw DraftFailure.invalid }
     if mailbox.provider == .imap {
       _ = try entry.envelope()
@@ -216,23 +256,35 @@ extension OutboxProcessor {
     var attempted: OutboxEntry?
     let admitted: OutboxEntry?
     do {
-      (_, admitted) = try await repository.update(validating: { try await reader.requireCurrent() }) { document -> OutboxEntry? in
+      (_, admitted) = try await repository.update(validating: { try await reader.requireCurrent() })
+      { document -> OutboxEntry? in
         attempted = nil
-        guard try sender(for: context) == mailbox, try !document.hasDelivery(entry.id) else { throw DraftFailure.stale }
+        guard try sender(for: context) == mailbox, try !document.hasDelivery(entry.id) else {
+          throw DraftFailure.stale
+        }
         let entries = try document.entries
         if let event = entry.invitation {
-          for other in entries where other.draft.connection == mailbox.connection && other.epoch == mailbox.epoch {
-            guard let prior = other.invitation, prior.uid == event.uid, prior.recurrence == event.recurrence else { continue }
+          for other in entries
+          where other.draft.connection == mailbox.connection && other.epoch == mailbox.epoch {
+            guard let prior = other.invitation, prior.uid == event.uid,
+              prior.recurrence == event.recurrence
+            else { continue }
             if prior.sequence > event.sequence, other.state != .failed { throw DraftFailure.stale }
             if prior.sequence < event.sequence {
               if other.state == .sending { throw DraftFailure.busy }
-              if other.state == .waiting || other.state == .queued { try document.replace(other, with: nil) }
+              if other.state == .waiting || other.state == .queued {
+                try document.replace(other, with: nil)
+              }
             }
           }
         }
         let existing: OutboxEntry?
         if let request = entry.unsubscribe {
-          if confirmedMessages.contains(request.messageKey(connection: mailbox.connection, epoch: mailbox.epoch)) { return nil }
+          if confirmedMessages.contains(
+            request.messageKey(connection: mailbox.connection, epoch: mailbox.epoch))
+          {
+            return nil
+          }
           let match = try pendingRequest(request, in: document, context: context)
           if match?.sent == true { return nil }
           existing = match?.entry
@@ -245,7 +297,9 @@ extension OutboxProcessor {
         }
         if let existing, existing.state == .failed {
           try document.replace(existing, with: nil)
-        } else if let existing, retrying == nil { return existing }
+        } else if let existing, retrying == nil {
+          return existing
+        }
         var admitted = entry
         admitted.sendAt = now().rounded(.down) + 10_000
         try document.replace(nil, with: admitted)
@@ -255,7 +309,8 @@ extension OutboxProcessor {
     } catch {
       // The write may have committed even if the acknowledgement was lost.
       guard let attempted, let entries = try? await repository.read().document.entries,
-        let saved = entries.first(where: attempted.matches) else { throw error }
+        let saved = entries.first(where: attempted.matches)
+      else { throw error }
       admitted = saved
     }
     if let admitted { schedule(at: admitted.sendAt) }
@@ -264,11 +319,13 @@ extension OutboxProcessor {
 
   public func undoRequest(_ entry: OutboxEntry, profile: String) async throws {
     guard !entry.editable, entry.state == .waiting, now() < entry.sendAt,
-      entry.unsubscribe == nil || (entry.unsubscribe?.account == vault.accountID && entry.unsubscribe?.profile == profile)
+      entry.unsubscribe == nil
+        || (entry.unsubscribe?.account == vault.accountID && entry.unsubscribe?.profile == profile)
     else { throw DraftFailure.stale }
     _ = try await repository.update { document in
       guard now() < entry.sendAt, try vault.profile(entry.draft.connection) == profile,
-        try vault.sender(entry.draft.connection)?.epoch == entry.epoch else { throw DraftFailure.stale }
+        try vault.sender(entry.draft.connection)?.epoch == entry.epoch
+      else { throw DraftFailure.stale }
       try document.replace(entry, with: nil)
     }
   }
@@ -277,25 +334,34 @@ extension OutboxProcessor {
   func completeRequest(_ entry: OutboxEntry, at: Double) async throws {
     var current = entry
     if let request = entry.unsubscribe {
-      confirmedMessages.insert(request.messageKey(connection: entry.draft.connection, epoch: entry.epoch))
+      confirmedMessages.insert(
+        request.messageKey(connection: entry.draft.connection, epoch: entry.epoch))
       if request.answered == nil {
         if request.sentAt == nil {
           (_, current) = try await repository.update { document in
             let stored = try document.currentRequest(entry)
-            if stored.unsubscribe?.sentAt != nil || stored.unsubscribe?.answered == true { return stored }
+            if stored.unsubscribe?.sentAt != nil || stored.unsubscribe?.answered == true {
+              return stored
+            }
             // If Sent also finds the original while its retry's receipt is
             // waiting for storage, let the retry establish the list's time.
             if try document.entries.contains(where: {
               $0.unsubscribe?.retries?.contains(entry.id) == true && confirmedAt($0) != nil
-            }) { throw DraftFailure.busy }
+            }) {
+              throw DraftFailure.busy
+            }
             var stamped = stored
             stamped.unsubscribe?.sentAt = at
             try document.replace(stored, with: stamped)
             // Confirming either side of a retry chain must prevent a second delivery.
-            for other in try document.entries where entry.sameRequest(as: other) && other.id != entry.id {
-              if request.retries?.contains(other.id) == true && (other.state == .unknown || other.state == .filing) {
+            for other in try document.entries
+            where entry.sameRequest(as: other) && other.id != entry.id {
+              if request.retries?.contains(other.id) == true
+                && (other.state == .unknown || other.state == .filing)
+              {
                 if let found = confirmedAt(other) {
-                  try document.replace(other, with: nil, receipt: .init(id: other.id, message: nil, sentAt: found))
+                  try document.replace(
+                    other, with: nil, receipt: .init(id: other.id, message: nil, sentAt: found))
                   continue
                 }
                 var answered = other
@@ -304,7 +370,8 @@ extension OutboxProcessor {
               } else if other.unsubscribe?.retries?.contains(entry.id) == true {
                 if other.state == .unknown || other.state == .sending {
                   var retry = other
-                  retry.unsubscribe?.predecessorSentAt = max(other.unsubscribe?.predecessorSentAt ?? at, at)
+                  retry.unsubscribe?.predecessorSentAt = max(
+                    other.unsubscribe?.predecessorSentAt ?? at, at)
                   try document.replace(other, with: retry)
                 } else if [.waiting, .queued, .failed].contains(other.state) {
                   try document.replace(other, with: nil)
@@ -318,18 +385,26 @@ extension OutboxProcessor {
           try await remember(request, at: confirmed, recipient: entry.draft.to.first?.address)
         }
       }
-    } else if let answer = entry.invitation, let sender = try vault.sender(entry.draft.connection), sender.epoch == entry.epoch {
-      guard let smtp = vault as? any SMTPDelivery, sender.provider == .imap else { throw DeliveryFailure.mailbox }
+    } else if let answer = entry.invitation, let sender = try vault.sender(entry.draft.connection),
+      sender.epoch == entry.epoch
+    {
+      guard let smtp = vault as? any SMTPDelivery, sender.provider == .imap else {
+        throw DeliveryFailure.mailbox
+      }
       let store = try smtp.imap(sender)
       let (_, history) = try await store.invitationHistory()
-      let previous = history.first { $0.uid == answer.uid && $0.sequence == answer.sequence && $0.recurrence == answer.recurrence }
+      let previous = history.first {
+        $0.uid == answer.uid && $0.sequence == answer.sequence && $0.recurrence == answer.recurrence
+      }
       if previous?.choice != answer.choice || previous?.at == nil {
         try await store.saveResponse(answer.confirmed(at), replacing: previous, revision: answer)
       }
     }
     _ = try await repository.update { document in
       let stored = try document.currentRequest(current)
-      try document.replace(stored, with: nil, receipt: .init(id: entry.id, message: nil, sentAt: stored.unsubscribe?.sentAt ?? at))
+      try document.replace(
+        stored, with: nil,
+        receipt: .init(id: entry.id, message: nil, sentAt: stored.unsubscribe?.sentAt ?? at))
     }
   }
 }

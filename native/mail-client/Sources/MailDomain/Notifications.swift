@@ -13,9 +13,12 @@ public typealias ReminderAlert = (
   func badges(profile: String) -> Bool
   func setBadge(_ count: Int, account: String) async throws
   // Evaluate the final snapshot within the same registration gate as posting.
-  func post(in scope: MailboxScope, previews: Bool, archive: String, read: String,
+  func post(
+    in scope: MailboxScope, previews: Bool, archive: String, read: String,
     alerts: (NotificationRules) -> MailBatch?) async throws
   func reminders(account: String) async throws -> StoredPreferences
-  func schedule(_ alerts: [ReminderAlert], account: String, previews: Bool,
-    draftRevision: Int, reminderRevision: Int, permitted: ([ReminderAlert], String?) -> [ReminderAlert]) async throws
+  func schedule(
+    _ alerts: [ReminderAlert], account: String, previews: Bool,
+    draftRevision: Int, reminderRevision: Int,
+    permitted: ([ReminderAlert], String?) -> [ReminderAlert]) async throws
 }

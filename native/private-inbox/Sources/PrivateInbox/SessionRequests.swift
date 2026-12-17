@@ -142,7 +142,8 @@ extension SessionVault {
       }
       var receipt: (proposal: String, current: Bool)?
       if let proposal, let pending = vault.revocation {
-        try store.settleRevocation(keyEpoch: proposal.keyEpoch, recoveryKeyCurrent: proposal.recoveryKeyCurrent)
+        try store.settleRevocation(
+          keyEpoch: proposal.keyEpoch, recoveryKeyCurrent: proposal.recoveryKeyCurrent)
         let held = try store.publishedVault()
         guard held.revocation == nil else { throw RegistrationError.unavailable }
         receipt = (pending.request.proposalId, held.supersededRemoval == nil)
@@ -152,8 +153,11 @@ extension SessionVault {
           let _: Epoch = try await result(
             .mutation, "productAccount:acknowledgeProductSyncKeyRotation",
             ["keyEpoch": rotation.keyEpoch])
-        } catch let error as RegistrationError where error.endsAccess { throw error } catch
-        { /* Adoption is durable. A later sync can acknowledge it. */  }
+        } catch let error as RegistrationError where error.endsAccess {
+          throw error
+        } catch {
+          // Adoption is durable. A later sync can acknowledge it.
+        }
       }
       return receipt
     }
@@ -161,9 +165,13 @@ extension SessionVault {
   }
 
   public func beginRemoval(deleting: Bool) async throws {
-    do { try await store.stopMailboxWatches() } catch let error as RegistrationError
-      where error.endsAccess
-    { throw error } catch { /* The backend also removes the routes. */  }
+    do {
+      try await store.stopMailboxWatches()
+    } catch let error as RegistrationError where error.endsAccess {
+      throw error
+    } catch {
+      // The backend also removes the routes.
+    }
     try Task.checkCancellation()
     try store.recordRemoval(deleting ? .deletion : .signOut)
     store.forgetMailboxAccess()

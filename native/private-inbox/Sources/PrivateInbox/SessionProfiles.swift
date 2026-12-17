@@ -9,9 +9,10 @@ private struct ProfileState {
   var owners: [Fields]
 
   var hasNonDefaultOwner: Bool {
-    let removed = Set(definitions.compactMap {
-      $0["version"] != nil && $0["name"] == nil ? $0["id"] as? String : nil
-    })
+    let removed = Set(
+      definitions.compactMap {
+        $0["version"] != nil && $0["name"] == nil ? $0["id"] as? String : nil
+      })
     return owners.contains {
       guard let id = $0["profile"] as? String else { return true }
       return id != "default" && !removed.contains(id)
@@ -69,10 +70,15 @@ private struct ProfileState {
       let attempted = sent[key] as? String
       let old = known["version"] == nil ? attempted : known[key] as? String
       let incoming = fields[key] as? String
-      let pending = key == "name" ? (known["pending"] as? String ?? old)
+      let pending =
+        key == "name"
+        ? (known["pending"] as? String ?? old)
         : ((known["pendingStyle"] as? Fields) ?? known)[key] as? String
-      let edited = pending != incoming && (prior.contains(key) || pending != old || pending != attempted)
-      if edited, prior.contains(key) || (incoming != old && incoming != attempted) { conflicts.append(key) }
+      let edited =
+        pending != incoming && (prior.contains(key) || pending != old || pending != attempted)
+      if edited, prior.contains(key) || (incoming != old && incoming != attempted) {
+        conflicts.append(key)
+      }
       if key == "name" {
         if edited { fields["pending"] = pending }
       } else {
@@ -91,7 +97,9 @@ private struct ProfileState {
     return try current.merge(rows, store: store)
   }
 
-  @MainActor private mutating func merge(_ rows: [StoredPayload], store: RegistrationStore) throws -> Bool {
+  @MainActor private mutating func merge(_ rows: [StoredPayload], store: RegistrationStore) throws
+    -> Bool
+  {
     var readable = true
     var changed = false
     let values = try store.openProfileRecords(
@@ -102,7 +110,9 @@ private struct ProfileState {
       guard var fields = value as? Fields else {
         // The opaque identifier cannot tell us which Profile lost its default.
         // Retain each version and revision so an older record cannot restore it.
-        if row.payloadIdentifier.hasPrefix("profile-sending."), var defaults = state["sending"] as? [Fields] {
+        if row.payloadIdentifier.hasPrefix("profile-sending."),
+          var defaults = state["sending"] as? [Fields]
+        {
           for index in defaults.indices { defaults[index]["identity"] = nil }
           state["sending"] = defaults
           changed = true
@@ -133,7 +143,10 @@ private struct ProfileState {
         if definition, fields["name"] != nil {
           // A refresh of the same revision cannot settle an unanswered write.
           if known["sent"] != nil, version == known["version"] as? Int,
-            row.updatedAt == known["updatedAt"] as? Double { continue }
+            row.updatedAt == known["updatedAt"] as? Double
+          {
+            continue
+          }
           Self.mergeEdits(known, into: &fields)
         }
         if NSDictionary(dictionary: known).isEqual(to: fields) { continue }
@@ -141,9 +154,13 @@ private struct ProfileState {
       } else {
         items.append(fields)
       }
-      if sending { state["sending"] = items }
-      else if definition { definitions = items }
-      else { owners = items }
+      if sending {
+        state["sending"] = items
+      } else if definition {
+        definitions = items
+      } else {
+        owners = items
+      }
       changed = true
     }
     if changed {
@@ -164,15 +181,19 @@ extension SavedRegistration {
     fields["sending"] = nil
     if profile.definitions.isEmpty { fields["profiles"] = nil }
     if profile.owners.isEmpty { fields["owners"] = nil }
-    return fields.isEmpty ? nil : try JSONSerialization.data(withJSONObject: fields, options: .sortedKeys)
+    return fields.isEmpty
+      ? nil : try JSONSerialization.data(withJSONObject: fields, options: .sortedKeys)
   }
 }
 
 extension RegistrationStore {
-  func imapChoices(for connection: MailboxConnection, saved: SavedRegistration) throws -> [String: String] {
+  func imapChoices(for connection: MailboxConnection, saved: SavedRegistration) throws -> [String:
+    String]
+  {
     struct Choices: Decodable { let folders: [MailboxFoldersRecord]? }
     guard let data = saved.profiles, let epoch = connection.epoch,
-      let choices = try JSONDecoder().decode(Choices.self, from: data).folders, !choices.isEmpty else { return [:] }
+      let choices = try JSONDecoder().decode(Choices.self, from: data).folders, !choices.isEmpty
+    else { return [:] }
     let record = try publishedVault().ring.identifier("mailbox", connection.receipt.account)
     let current = choices.filter { $0.record == record && $0.epoch == epoch }
     guard current.count == 1, let choice = current.first else { return [:] }
@@ -227,10 +248,14 @@ extension SessionVault {
     if let cache = store.mailCache {
       let receipt = mailbox.receipt
       let clear = try await cache.perform { cache in
-        guard let text = try cache.readMailboxDocument(
-          connection: connection, address: receipt.address, subject: receipt.subject,
-          requireOwner: true).document else { return true }
-        guard let document = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any]
+        guard
+          let text = try cache.readMailboxDocument(
+            connection: connection, address: receipt.address, subject: receipt.subject,
+            requireOwner: true
+          ).document
+        else { return true }
+        guard
+          let document = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any]
         else { return false }
         return document["pending"] == nil || (document["pending"] as? [Any])?.isEmpty == true
       }
@@ -239,9 +264,11 @@ extension SessionVault {
     let state = try ProfileState(saved.profiles)
     let record = try store.publishedVault().ring.identifier("mailbox", mailbox.receipt.account)
     var records: [(ProfileState.Fields, ProfileState.Fields?)] = []
-    records.append((
-      ["kind": "mailbox", "record": record, "epoch": epoch, "profile": profile],
-      state.owners.first { $0["record"] as? String == record }))
+    records.append(
+      (
+        ["kind": "mailbox", "record": record, "epoch": epoch, "profile": profile],
+        state.owners.first { $0["record"] as? String == record }
+      ))
     if profile != "default" {
       guard var target = state.definitions.first(where: { $0["id"] as? String == profile }),
         target["name"] != nil, target["version"] != nil, target["pendingRemoval"] == nil
@@ -257,50 +284,72 @@ extension SessionVault {
     let state = try profileState(account)
     var result = [String: String]()
     for fields in state.state["sending"] as? [ProfileState.Fields] ?? [] {
-      guard let profile = fields["profile"] as? String, result[profile] == nil else { throw WriteFailure.changed }
+      guard let profile = fields["profile"] as? String, result[profile] == nil else {
+        throw WriteFailure.changed
+      }
       let bytes = try JSONSerialization.data(withJSONObject: fields, options: .sortedKeys)
       result[profile] = Data(SHA256.hash(data: bytes)).base64EncodedString()
     }
     return result
   }
 
-  public func chooseSender(_ connection: String, account: String, profile: String, epoch: String,
-    generation: String, address: String, descriptorRevision: Double, replacing: String?) async throws
-  {
+  public func chooseSender(
+    _ connection: String, account: String, profile: String, epoch: String,
+    generation: String, address: String, descriptorRevision: Double, replacing: String?
+  ) async throws {
     let access = try drafts(account: account)
     let saved = try store.saved()
-    guard let mailbox = saved.connection(connection), try store.profile(of: mailbox, saved: saved) == profile,
-      let sender = try access.sender(connection), sender.epoch == epoch, sender.generation == generation,
+    guard let mailbox = saved.connection(connection),
+      try store.profile(of: mailbox, saved: saved) == profile,
+      let sender = try access.sender(connection), sender.epoch == epoch,
+      sender.generation == generation,
       sender.address == address, sender.verified, !sender.refused
     else { throw WriteFailure.changed }
-    guard try senderRevisions(account: account)[profile] == replacing else { throw WriteFailure.changed }
+    guard try senderRevisions(account: account)[profile] == replacing else {
+      throw WriteFailure.changed
+    }
     let previous = try access.defaultSenders()[profile]
     if previous?.connection == connection, previous?.address == address { return }
     let state = try ProfileState(saved.profiles)
-    let current = (state.state["sending"] as? [ProfileState.Fields])?.first { $0["profile"] as? String == profile }
+    let current = (state.state["sending"] as? [ProfileState.Fields])?.first {
+      $0["profile"] as? String == profile
+    }
     let ring = try store.publishedVault().ring
     let record = try ring.identifier("mailbox", mailbox.receipt.account)
     let owner = state.owners.first { $0["record"] as? String == record }
-    var ownership: ProfileState.Fields = ["payloadIdentifier": try ring.identifier("mailbox-profile", record)]
+    var ownership: ProfileState.Fields = [
+      "payloadIdentifier": try ring.identifier("mailbox-profile", record)
+    ]
     // Omitting expectedUpdatedAt checks that no assignment has appeared since refresh.
     ownership["expectedUpdatedAt"] = owner?["updatedAt"]
     var checks: [ProfileState.Fields] = [
       ["payloadIdentifier": record, "expectedUpdatedAt": descriptorRevision], ownership,
     ]
-    if let assigned = owner?["profile"] as? String, assigned != "default", owner?["epoch"] as? String == epoch {
-      guard let revision = state.definitions.first(where: { $0["id"] as? String == assigned })?["updatedAt"]
+    if let assigned = owner?["profile"] as? String, assigned != "default",
+      owner?["epoch"] as? String == epoch
+    {
+      guard
+        let revision = state.definitions.first(where: { $0["id"] as? String == assigned })?[
+          "updatedAt"]
       else { throw WriteFailure.changed }
-      checks.append(["payloadIdentifier": try ring.identifier("profile", assigned), "expectedUpdatedAt": revision])
+      checks.append([
+        "payloadIdentifier": try ring.identifier("profile", assigned),
+        "expectedUpdatedAt": revision,
+      ])
     }
     let choice: ProfileState.Fields = [
       "kind": "sending", "profile": profile,
       "identity": ["record": record, "epoch": epoch, "address": address],
     ]
-    guard try await commitProfiles([(choice, current)], checks: checks) else { throw WriteFailure.changed }
+    guard try await commitProfiles([(choice, current)], checks: checks) else {
+      throw WriteFailure.changed
+    }
   }
 
-  private func commitProfiles(_ records: [(ProfileState.Fields, ProfileState.Fields?)],
-    checks: [ProfileState.Fields] = []) async throws -> Bool {
+  private func commitProfiles(
+    _ records: [(ProfileState.Fields, ProfileState.Fields?)],
+    checks: [ProfileState.Fields] = []
+  ) async throws -> Bool {
     struct Reply: Decodable {
       let committed: Bool
       let payloads: [StoredPayload]
@@ -339,29 +388,42 @@ extension SessionVault {
   private func profileState(_ account: String) throws -> ProfileState {
     let saved = try store.saved()
     guard saved.product?.productAccountId == account, saved.product?.pending != true,
-      saved.accountRemoval == nil else { throw RegistrationError.unavailable }
+      saved.accountRemoval == nil
+    else { throw RegistrationError.unavailable }
     return try ProfileState(saved.profiles)
   }
 
-  public func profiles(account: String) throws -> [(String, String, String?, String?, Bool, [String: String]?)] {
+  public func profiles(account: String) throws -> [(
+    String, String, String?, String?, Bool, [String: String]?
+  )] {
     try profileState(account).definitions.compactMap { fields in
       guard let id = fields["id"] as? String, fields["pendingRemoval"] == nil,
-        let name = (fields["pending"] ?? fields["name"]) as? String else { return nil }
+        let name = (fields["pending"] ?? fields["name"]) as? String
+      else { return nil }
       let style = fields["pendingStyle"] as? ProfileState.Fields ?? fields
-      let competing = fields["conflicts"] == nil ? nil
-        : fields.filter { ["name", "color", "icon"].contains($0.key) }.compactMapValues { $0 as? String }
-      return (id, name, style["color"] as? String, style["icon"] as? String,
-        fields["pending"] != nil || fields["pendingStyle"] != nil || fields["sent"] != nil, competing)
+      let competing =
+        fields["conflicts"] == nil
+        ? nil
+        : fields.filter { ["name", "color", "icon"].contains($0.key) }.compactMapValues {
+          $0 as? String
+        }
+      return (
+        id, name, style["color"] as? String, style["icon"] as? String,
+        fields["pending"] != nil || fields["pendingStyle"] != nil || fields["sent"] != nil,
+        competing
+      )
     }
   }
 
-  public func editProfile(account: String, id: String, name: String, color: String?, icon: String?,
-    creating: Bool) throws
-  {
+  public func editProfile(
+    account: String, id: String, name: String, color: String?, icon: String?,
+    creating: Bool
+  ) throws {
     var state = try profileState(account)
     let index = state.definitions.firstIndex { $0["id"] as? String == id }
     guard creating == (index == nil), id != "default", id != "unavailable", !id.isEmpty,
-      id.count <= 200, !name.isEmpty, color != "", icon != "" else { throw WriteFailure.changed }
+      id.count <= 200, !name.isEmpty, color != "", icon != ""
+    else { throw WriteFailure.changed }
     var fields = index.map { state.definitions[$0] } ?? ["id": id]
     guard fields["pendingRemoval"] == nil, fields["version"] == nil || fields["name"] != nil
     else { throw WriteFailure.changed }
@@ -382,7 +444,9 @@ extension SessionVault {
   }
 
   public func publishProfiles() async throws {
-    guard let account = try store.saved().product?.productAccountId else { throw RegistrationError.unavailable }
+    guard let account = try store.saved().product?.productAccountId else {
+      throw RegistrationError.unavailable
+    }
     do {
       try await checkRevocation()
       try beginSync()
@@ -403,7 +467,8 @@ extension SessionVault {
     }
     for (index, fields) in try ProfileState(store.saved().profiles).definitions.enumerated() {
       guard fields["pendingRemoval"] == nil,
-        fields["pending"] != nil || fields["pendingStyle"] != nil else { continue }
+        fields["pending"] != nil || fields["pendingStyle"] != nil
+      else { continue }
       let style = fields["pendingStyle"] as? ProfileState.Fields ?? fields
       var definition: ProfileState.Fields = ["kind": "profile"]
       definition["id"] = fields["id"]
@@ -413,7 +478,9 @@ extension SessionVault {
       // Publish independent edits, leaving each contested field at the server value.
       if let conflicts = fields["conflicts"] as? [String] {
         for key in conflicts { definition[key] = fields[key] }
-        if ["name", "color", "icon"].allSatisfy({ definition[$0] as? String == fields[$0] as? String }) {
+        if ["name", "color", "icon"].allSatisfy({
+          definition[$0] as? String == fields[$0] as? String
+        }) {
           continue
         }
       }

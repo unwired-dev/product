@@ -14,7 +14,8 @@ extension Draft {
     }
 
     public func message() -> Draft {
-      var draft = Draft(connection: connection, from: address, updatedAt: Date.now.timeIntervalSince1970 * 1000)
+      var draft = Draft(
+        connection: connection, from: address, updatedAt: Date.now.timeIntervalSince1970 * 1000)
       draft.signature = signature
       draft.signatureEdit = .unedited
       return draft
@@ -43,17 +44,20 @@ extension Draft {
   }
 
   /// Insert at a UTF-16 offset and return the caret immediately after the template.
-  @discardableResult public mutating func insert(_ template: Template, at offset: Int, date: Date = .now,
-    locale: Locale = .autoupdatingCurrent) throws -> Int
-  {
+  @discardableResult public mutating func insert(
+    _ template: Template, at offset: Int, date: Date = .now,
+    locale: Locale = .autoupdatingCurrent
+  ) throws -> Int {
     let full = to.first?.name
     let first = full?.components(separatedBy: ",").last?.split(whereSeparator: \.isWhitespace).first
     let variables = [
       "Full Name": full, "First Name": first.map(String.init), "Profile Email": from,
-      "Today’s Date": date.formatted(Date.FormatStyle(date: .complete, time: .omitted, locale: locale)),
+      "Today’s Date": date.formatted(
+        Date.FormatStyle(date: .complete, time: .omitted, locale: locale)),
     ].compactMapValues { raw -> String? in
       guard let value = raw?.replacing(#/\R|\u{fffc}/#, with: " "),
-        !value.allSatisfy(\.isWhitespace) else { return nil }
+        !value.allSatisfy(\.isWhitespace)
+      else { return nil }
       return value
     }
     // Match once per block. The span containing the opening brace owns the entire value.
@@ -67,7 +71,8 @@ extension Draft {
         var result = ""
         while let match = matches.first, match.range.lowerBound < end {
           matches.removeFirst()
-          guard text[..<match.range.lowerBound].last != "{", text[match.range.upperBound...].first != "}",
+          guard text[..<match.range.lowerBound].last != "{",
+            text[match.range.upperBound...].first != "}",
             let value = variables[match.1.replacingOccurrences(of: "'", with: "’")]
           else { continue }
           result += text[cursor..<match.range.lowerBound] + value
@@ -112,7 +117,9 @@ extension Draft.Sender {
       for recipient in Self.recipients(headers[key] ?? "") {
         let target = recipient.address.lowercased()
         if target == address.lowercased() { return self }
-        if let match = identities.first(where: { $0.connection == connection && $0.address.lowercased() == target }) {
+        if let match = identities.first(where: {
+          $0.connection == connection && $0.address.lowercased() == target
+        }) {
           return match
         }
       }
@@ -121,15 +128,17 @@ extension Draft.Sender {
   }
 
   /// Headers belong to the receiving connection. The reader supplies its readable alternative only.
-  public func response(_ kind: Draft.Response.Kind, message: String, thread: String? = nil,
+  public func response(
+    _ kind: Draft.Response.Kind, message: String, thread: String? = nil,
     subject: String, headers: [String: String], received: String, readable: String,
-    identities: [String] = [], files: [ReceivedAttachment] = []) -> Draft
-  {
+    identities: [String] = [], files: [ReceivedAttachment] = []
+  ) -> Draft {
     var draft = self.message()
     let forwarding = kind == .forward
     let prefix = forwarding ? "Fwd: " : "Re: "
     let prefixed = subject.prefixMatch(of: #/\s*(?i:fw[d]?:)/#) != nil
-    draft.subject = (forwarding ? prefixed : subject.prefixMatch(of: #/\s*(?i:re:)/#) != nil)
+    draft.subject =
+      (forwarding ? prefixed : subject.prefixMatch(of: #/\s*(?i:re:)/#) != nil)
       ? subject : prefix + subject
     func clean(_ key: String) -> String { MIMEHeaders.unfolded(headers[key] ?? "") }
     let from = MIMEHeaders.unfolded(headers["from"] ?? "", forDisplay: true)
@@ -138,11 +147,16 @@ extension Draft.Sender {
       Draft.paragraphs(text.replacingOccurrences(of: "\u{fffc}", with: ""))
     }
     if forwarding {
-      var lines = ["---------- Forwarded message ---------", "From: \(from)", "Date: \(date)", "Subject: \(subject)"]
+      var lines = [
+        "---------- Forwarded message ---------", "From: \(from)", "Date: \(date)",
+        "Subject: \(subject)",
+      ]
       if let to = headers["to"] { lines.append("To: \(to)") }
       if let cc = headers["cc"] { lines.append("Cc: \(cc)") }
       draft.quoted = correspondence(lines.joined(separator: "\n") + "\n\n" + readable)
-      if !files.isEmpty { draft.attachments = files.map { DraftAsset(name: $0.name, type: $0.mimeType) } }
+      if !files.isEmpty {
+        draft.attachments = files.map { DraftAsset(name: $0.name, type: $0.mimeType) }
+      }
     } else {
       func recipients(_ key: String) -> [Draft.Recipient] {
         Self.recipients(headers[key] ?? "")
@@ -157,15 +171,19 @@ extension Draft.Sender {
       let cc = kind == .replyAll ? recipients("cc") : []
       let excluded = kind == .replyAll ? identities : []
       var seen = Set((excluded + [address]).map { $0.lowercased() })
-      if !direct.isEmpty && (to + cc).allSatisfy({ $0.address.lowercased() == me }) { seen.remove(me) }
+      if !direct.isEmpty && (to + cc).allSatisfy({ $0.address.lowercased() == me }) {
+        seen.remove(me)
+      }
       draft.to = to.filter { seen.insert($0.address.lowercased()).inserted }
       draft.cc = cc.filter { seen.insert($0.address.lowercased()).inserted }
       if !draft.cc.isEmpty { draft.copies = true }
-      draft.quoted = correspondence("On \(date), \(from) wrote:") + correspondence(readable).map {
-        var line = $0
-        line.kind = .quote
-        return line
-      }
+      draft.quoted =
+        correspondence("On \(date), \(from) wrote:")
+        + correspondence(readable).map {
+          var line = $0
+          line.kind = .quote
+          return line
+        }
     }
     func ids(_ key: String) -> [String] {
       clean(key).matches(of: #/<[^<>\s]+>/#).map { String($0.0) }.filter(isMessageID)
@@ -177,7 +195,8 @@ extension Draft.Sender {
     var references = ancestry.filter { $0 != parent && seen.insert($0).inserted }
     if let parent { references.append(parent) }
     if references.count > 20 { references.removeSubrange(1..<(references.count - 19)) }
-    draft.response = .init(kind, message: message, connection: connection, thread: thread,
+    draft.response = .init(
+      kind, message: message, connection: connection, thread: thread,
       inReplyTo: parent, references: references)
     return draft
   }
@@ -188,6 +207,7 @@ func isMessageID(_ id: String) -> Bool {
   guard id.utf8.count <= 998 else { return false }
   let atom = #"[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+"#
   let dotAtom = #"\#(atom)(?:\.\#(atom))*"#
-  return id.range(of: #"\A<\#(dotAtom)@(?:\#(dotAtom)|\[[!-Z^-~]*\])>\z"#,
+  return id.range(
+    of: #"\A<\#(dotAtom)@(?:\#(dotAtom)|\[[!-Z^-~]*\])>\z"#,
     options: .regularExpression) != nil
 }

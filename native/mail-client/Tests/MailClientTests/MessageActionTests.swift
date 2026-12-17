@@ -20,7 +20,8 @@ private let invitation = """
   END:VCALENDAR
   """
 
-private let mailto = "<mailto:leave@example.org?cc=other@example.org&subject=Stop%20mail&body=token==>"
+private let mailto =
+  "<mailto:leave@example.org?cc=other@example.org&subject=Stop%20mail&body=token==>"
 
 private actor Letters: WritableBodyStore, GmailSource, RemoteImages {
   let scope: MailboxScope
@@ -31,10 +32,14 @@ private actor Letters: WritableBodyStore, GmailSource, RemoteImages {
   let listID: String?
   var replaced = false
 
-  init(_ provider: DeliveryProvider = .gmail, calendar: String? = nil, header: String? = nil,
-    listID: String? = "News <List.Example.org>", epoch: String = "original") {
+  init(
+    _ provider: DeliveryProvider = .gmail, calendar: String? = nil, header: String? = nil,
+    listID: String? = "News <List.Example.org>", epoch: String = "original"
+  ) {
     self.listID = listID
-    scope = .init(account: "account", connection: provider.rawValue, epoch: epoch, generation: "session", profile: "personal")
+    scope = .init(
+      account: "account", connection: provider.rawValue, epoch: epoch, generation: "session",
+      profile: "personal")
     self.calendar = calendar
     self.header = header
     text = """
@@ -57,9 +62,12 @@ private actor Letters: WritableBodyStore, GmailSource, RemoteImages {
   }
   func read() throws(MailboxFailure) -> MailboxDocument {
     guard !replaced else { throw .invalidated }
-    return MailboxDocument(revision: .init(scope: scope, number: revision), document: text, cacheOnly: cacheOnly)
+    return MailboxDocument(
+      revision: .init(scope: scope, number: revision), document: text, cacheOnly: cacheOnly)
   }
-  func commit(document: String, expectedRevision: MailboxRevision) throws(MailboxFailure) -> MailboxRevision {
+  func commit(document: String, expectedRevision: MailboxRevision) throws(MailboxFailure)
+    -> MailboxRevision
+  {
     guard expectedRevision == (try read()).revision else { throw .conflict }
     text = document
     revision += 1
@@ -69,7 +77,8 @@ private actor Letters: WritableBodyStore, GmailSource, RemoteImages {
   private(set) var rawReads = 0
 
   func oldBody() {
-    cached = #"{"version":2,"id":"m1","text":"old","attachments":[],"headers":{"from":"pat@example.org"}}"#
+    cached =
+      #"{"version":2,"id":"m1","text":"old","attachments":[],"headers":{"from":"pat@example.org"}}"#
   }
   func malformedBody() {
     oldBody()
@@ -77,8 +86,10 @@ private actor Letters: WritableBodyStore, GmailSource, RemoteImages {
   }
   private var rawSource: Data?
   func oldImageBody() {
-    cached = #"{"version":2,"id":"m1","html":"<img src=\"cid:picture\"><img src=\"cid:missing\">","attachments":[]}"#
-    rawSource = Data("""
+    cached =
+      #"{"version":2,"id":"m1","html":"<img src=\"cid:picture\"><img src=\"cid:missing\">","attachments":[]}"#
+    rawSource = Data(
+      """
       Content-Type: multipart/related; boundary=r
 
       --r
@@ -98,21 +109,31 @@ private actor Letters: WritableBodyStore, GmailSource, RemoteImages {
     rawReads += 1
     if let rawSource { return rawSource }
     let field = header.map { "List-Unsubscribe: \($0)\r\n" } ?? ""
-    return Data("From: Pat <pat@example.org>\r\nReply-To: team@example.org\r\n\(field)Content-Type: text/plain\r\n\r\nold".utf8)
+    return Data(
+      "From: Pat <pat@example.org>\r\nReply-To: team@example.org\r\n\(field)Content-Type: text/plain\r\n\r\nold"
+        .utf8)
   }
-  func cache(_ document: String, id: String, protectedIDs: [String], revision: MailboxRevision) throws(MailboxFailure) {
+  func cache(_ document: String, id: String, protectedIDs: [String], revision: MailboxRevision)
+    throws(MailboxFailure)
+  {
     guard revision == (try read()).revision else { throw .conflict }
     cached = document
   }
-  func save(name: String, bytes: Data, protecting: Set<String>) throws(MailboxFailure) -> String { throw .unavailable }
+  func save(name: String, bytes: Data, protecting: Set<String>) throws(MailboxFailure) -> String {
+    throw .unavailable
+  }
   func discard(_ file: String) {}
 
   func body(id: String, readOnly: Bool) throws -> String? {
     if let cached { return cached }
-    var values: [String: Any] = ["version": 2, "id": id, "text": "body <script>", "attachments": []]
+    var values: [String: Any] = [
+      "version": 2, "id": id, "text": "body <script>", "attachments": [],
+    ]
     values["calendar"] = calendar
-    var headers = ["messageId": "<meeting@example.org>", "from": "Pat <pat@example.org>",
-      "to": "from@example.org", "listUnsubscribePost": "List-Unsubscribe=One-Click"]
+    var headers = [
+      "messageId": "<meeting@example.org>", "from": "Pat <pat@example.org>",
+      "to": "from@example.org", "listUnsubscribePost": "List-Unsubscribe=One-Click",
+    ]
     headers["listId"] = listID
     headers["listUnsubscribe"] = header
     values["headers"] = headers
@@ -141,7 +162,9 @@ private actor Letters: WritableBodyStore, GmailSource, RemoteImages {
 
 extension Gmail: GmailSource {
   func source(id: String) throws -> Data { throw MailboxFailure.unavailable }
-  func save(name: String, bytes: Data, protecting: Set<String>) throws(MailboxFailure) -> String { throw .unavailable }
+  func save(name: String, bytes: Data, protecting: Set<String>) throws(MailboxFailure) -> String {
+    throw .unavailable
+  }
   func discard(_ file: String) {}
 }
 
@@ -177,7 +200,8 @@ extension Gmail: GmailSource {
   let inbox = try await worker.open(profile: "personal")
   var snapshots = inbox.snapshots.makeAsyncIterator()
   let row = try #require(await snapshots.next()?.rows.first)
-  let legacy = #"{"version":2,"id":"1","text":"old","attachments":[],"headers":{"from":"pat@example.org"}}"#
+  let legacy =
+    #"{"version":2,"id":"1","text":"old","attachments":[],"headers":{"from":"pat@example.org"}}"#
   try await store.cache(legacy, id: "1", protectedIDs: [], revision: store.read().revision)
   await store.useCache(true)
   let offline = try await worker.presentation(row, in: inbox) { Letters() }
@@ -185,7 +209,8 @@ extension Gmail: GmailSource {
   #expect(await store.bodyRequests == 0)
 
   await store.useCache(false)
-  await store.supplyMessage("""
+  await store.supplyMessage(
+    """
     {"id":"1","threadId":"1","payload":{"mimeType":"text/plain","headers":[
       {"name":"From","value":"pat@example.org"},{"name":"Reply-To","value":"team@example.org"},
       {"name":"Bcc","value":"private@example.org"}],"body":{"size":3,"data":"YWJj"}}}
@@ -205,9 +230,11 @@ extension Gmail: GmailSource {
   try await worker.refresh()
   await store.change(["2"], to: ["INBOX"], event: "messagesAdded")
   let inbox = try await worker.open(profile: "personal")
-  let hit = try #require(try await worker.search("invoice", in: inbox).first { $0.message.id == "2" })
+  let hit = try #require(
+    try await worker.search("invoice", in: inbox).first { $0.message.id == "2" })
   let reader = try await worker.presentation(hit, in: inbox) { Letters() }
-  #expect(reader.body.plainText == "Invoice 2" && reader.attachments.map(\.name) == ["attached.txt"])
+  #expect(
+    reader.body.plainText == "Invoice 2" && reader.attachments.map(\.name) == ["attached.txt"])
   #expect(await store.savedBodies.isEmpty)
 }
 
@@ -234,7 +261,8 @@ extension Gmail: GmailSource {
 }
 
 @Test func allDayDurationAcceptsLeadingZeros() throws {
-  let day = invitation.replacingOccurrences(of: "DTSTART;TZID=Pacific Standard Time:20261103T120000",
+  let day = invitation.replacingOccurrences(
+    of: "DTSTART;TZID=Pacific Standard Time:20261103T120000",
     with: "DTSTART;VALUE=DATE:20261103")
   func event(_ duration: String) throws -> Invitation {
     try Invitation(day.replacingOccurrences(of: "PT1H", with: duration))
@@ -250,7 +278,8 @@ extension Gmail: GmailSource {
     .replacingOccurrences(of: "pat@", with: "pat%2Bguest@")
   let event = try Invitation(source)
   #expect(event.uid == " event-1 " && event.organizer == "pat+guest@example.org")
-  let reply = try event.reply(.accepted, from: "from+tag@example.org", at: Date(timeIntervalSince1970: 0))
+  let reply = try event.reply(
+    .accepted, from: "from+tag@example.org", at: Date(timeIntervalSince1970: 0))
   #expect(reply.contains("UID: event-1 \r\n") && reply.contains("mailto:from%2Btag@example.org"))
   #expect(reply.contains("mailto:pat%2Bguest@example.org"))
 }
@@ -260,11 +289,15 @@ extension Gmail: GmailSource {
     ("Europe/Prague:20270321T023000", "UNTIL=20270328T020000Z", ["2027-03-21T01:30:00Z"]),
     ("Europe/Prague:20270321T023000", "COUNT=2", ["2027-03-21T01:30:00Z", "2027-04-04T00:30:00Z"]),
     ("Europe/Prague:20270328T023000", "COUNT=2", ["2027-03-28T01:30:00Z", "2027-04-04T00:30:00Z"]),
-    ("Pacific/Apia:20111223T140000", "COUNT=2", ["2011-12-24T00:00:00Z", "2012-01-06T00:00:00Z"])
+    ("Pacific/Apia:20111223T140000", "COUNT=2", ["2011-12-24T00:00:00Z", "2012-01-06T00:00:00Z"]),
   ] {
-    let source = invitation.replacingOccurrences(of: "Pacific Standard Time:20261103T120000", with: start)
-      .replacingOccurrences(of: "DURATION:PT1H", with: "RRULE:FREQ=WEEKLY;" + end)
-    let times = try expected.map { try Date.ISO8601FormatStyle().parse($0).timeIntervalSince1970 * 1000 }
+    let source = invitation.replacingOccurrences(
+      of: "Pacific Standard Time:20261103T120000", with: start
+    )
+    .replacingOccurrences(of: "DURATION:PT1H", with: "RRULE:FREQ=WEEKLY;" + end)
+    let times = try expected.map {
+      try Date.ISO8601FormatStyle().parse($0).timeIntervalSince1970 * 1000
+    }
     #expect(try Invitation(source).weeklyStarts == times)
   }
 }
@@ -272,13 +305,15 @@ extension Gmail: GmailSource {
 @Test @MainActor func unsupportedInvitationsHaveNoEffects() async throws {
   let vault = DeliveryFixture()
   let outbox = vault.reopen()
-  for malformed in ["no calendar", invitation + "\nBEGIN:VEVENT",
+  for malformed in [
+    "no calendar", invitation + "\nBEGIN:VEVENT",
     invitation.replacingOccurrences(of: "REQUEST", with: "CANCEL")
       .replacingOccurrences(of: "DTSTART;TZID=Pacific Standard Time:20261103T120000\n", with: ""),
     invitation.replacingOccurrences(of: "VERSION:2.0", with: "VERSION:1.0"),
     invitation.replacingOccurrences(of: "SEQUENCE:1", with: "SEQUENCE:1\nUID:other"),
     invitation.replacingOccurrences(of: "Pacific Standard Time", with: "Unknown/Zone"),
-    invitation.replacingOccurrences(of: "DURATION:PT1H", with: "RRULE:FREQ=DAILY;COUNT=4")] {
+    invitation.replacingOccurrences(of: "DURATION:PT1H", with: "RRULE:FREQ=DAILY;COUNT=4"),
+  ] {
     let reader = try await Letters(calendar: malformed).open()
     #expect(reader.unreadableInvitation)
     #expect(try await outbox.respond(.accepted, to: reader) == .unavailable)
@@ -286,7 +321,8 @@ extension Gmail: GmailSource {
   for unsupported in [
     invitation.replacingOccurrences(of: "REQUEST", with: "CANCEL"),
     invitation.replacingOccurrences(of: "from@", with: "other@"),
-    invitation.replacingOccurrences(of: "DURATION:PT1H", with: "RRULE:FREQ=WEEKLY;COUNT=4\nRECURRENCE-ID:20261103T200000Z")
+    invitation.replacingOccurrences(
+      of: "DURATION:PT1H", with: "RRULE:FREQ=WEEKLY;COUNT=4\nRECURRENCE-ID:20261103T200000Z"),
   ] {
     let reader = try await Letters(calendar: unsupported).open()
     #expect(reader.invitation != nil)
@@ -312,7 +348,8 @@ func interruptedInvitationOnlyChecksSent(provider: DeliveryProvider) async throw
   #expect(text.contains("In-Reply-To: <meeting@example.org>"))
   let calendar = try #require(try MIMEMessage(bytes: Data(text.utf8)).calendar())
   #expect(calendar.contains("METHOD:REPLY") && calendar.contains("PARTSTAT=TENTATIVE"))
-  #expect(calendar.contains("DTSTART:20261103T200000Z") && calendar.contains("DTEND:20261103T210000Z"))
+  #expect(
+    calendar.contains("DTSTART:20261103T200000Z") && calendar.contains("DTEND:20261103T210000Z"))
   let reopened = try await letters.open()
   #expect(try await vault.reopen().respond(.accepted, to: reopened) == .unknown(answer))
   vault.evidence = [try #require(answer.boundary)]
@@ -326,7 +363,8 @@ func interruptedInvitationOnlyChecksSent(provider: DeliveryProvider) async throw
 
 @Test @MainActor func oneClickRequiresCurrentConfirmation() async throws {
   let vault = DeliveryFixture()
-  let header = "(<https://hidden.example/>) \(mailto), <https://user@unsafe.example/>, <https://list.example/leave>"
+  let header =
+    "(<https://hidden.example/>) \(mailto), <https://user@unsafe.example/>, <https://list.example/leave>"
   let letters = Letters(header: header)
   let reader = try await letters.open()
   let outbox = vault.reopen()
@@ -342,16 +380,23 @@ func interruptedInvitationOnlyChecksSent(provider: DeliveryProvider) async throw
   #expect(vault.requestsDocument == nil && vault.document == nil)
   vault.clickResult = .sent
   #expect(try await outbox.unsubscribe(reader) { _, _ in true } == .sent)
-  #expect(try await vault.reopen().unsubscribe(reader) { _, _ in Issue.record("Asked twice"); return true } == .sent)
+  #expect(
+    try await vault.reopen().unsubscribe(reader) { _, _ in
+      Issue.record("Asked twice"); return true
+    } == .sent)
   #expect(vault.clicks.count == 2 && vault.submissions.isEmpty)
   let stale = try await Letters(header: header).open()
   let other = DeliveryFixture()
   await #expect(throws: MailboxFailure.invalidated) {
-    _ = try await other.reopen().unsubscribe(stale) { _, _ in await stale.close(); return true }
+    _ = try await other.reopen().unsubscribe(stale) { _, _ in
+      await stale.close(); return true
+    }
   }
   let changed = try await Letters(header: header).open()
   await #expect(throws: DeliveryFailure.mailbox) {
-    _ = try await other.reopen().unsubscribe(changed) { _, _ in other.generation = "reconnected"; return true }
+    _ = try await other.reopen().unsubscribe(changed) { _, _ in
+      other.generation = "reconnected"; return true
+    }
   }
   #expect(other.clicks.isEmpty && other.submissions.isEmpty)
 }
@@ -367,7 +412,10 @@ func sessionConfirmationWithoutListIDStaysWithTheMessage(header: String) async t
   await outbox.resume()
   outbox.pause()
   #expect(try await outbox.list(profile: "personal").isEmpty)
-  #expect(try await outbox.unsubscribe(letters.open()) { _, _ in Issue.record("Asked twice"); return true } == .sent)
+  #expect(
+    try await outbox.unsubscribe(letters.open()) { _, _ in
+      Issue.record("Asked twice"); return true
+    } == .sent)
   #expect(vault.submissions.count + vault.clicks.count == 1 && vault.requestsDocument == nil)
   #expect(try await vault.reopen().unsubscribe(reader) { _, _ in false } == .cancelled)
   await letters.newerMessage()
@@ -395,7 +443,9 @@ func sessionConfirmationWithoutListIDStaysWithTheMessage(header: String) async t
   #expect(result == queued && vault.clicks.isEmpty)
   vault.interrupt = nil
   vault.beforeRead = { vault.time = entry.sendAt }
-  await #expect(throws: DraftFailure.stale) { try await outbox.undoRequest(entry, profile: "personal") }
+  await #expect(throws: DraftFailure.stale) {
+    try await outbox.undoRequest(entry, profile: "personal")
+  }
   // Another recovery pass can conservatively classify the in-flight delivery.
   vault.onRequest = {
     #expect(vault.document?.contains("sending") == true)
@@ -406,7 +456,9 @@ func sessionConfirmationWithoutListIDStaysWithTheMessage(header: String) async t
   #expect(vault.submissions.count == 1 && vault.requestsDocument != nil)
 }
 
-@Test(arguments: [false, true]) @MainActor func closingReaderDuringAdmissionStopsSend(onRetry: Bool) async throws {
+@Test(arguments: [false, true]) @MainActor func closingReaderDuringAdmissionStopsSend(onRetry: Bool)
+  async throws
+{
   let vault = DeliveryFixture()
   let reader = try await Letters(header: mailto).open()
   let processor = vault.reopen()
@@ -438,7 +490,8 @@ func sessionConfirmationWithoutListIDStaysWithTheMessage(header: String) async t
   _ = try await vault.reopen().unsubscribe(reader) { _, _ in true }
   vault.time = 10_000
   vault.beforeSaveRequests = {
-    vault.requestsDocument = #"{"requests":[{"profile":"personal","identity":"other.example.org","list":"Other","sentAt":1}]}"#
+    vault.requestsDocument =
+      #"{"requests":[{"profile":"personal","identity":"other.example.org","list":"Other","sentAt":1}]}"#
     vault.requestsRevision += 1
   }
   #expect(try await vault.run() == nil)
@@ -456,7 +509,9 @@ func sessionConfirmationWithoutListIDStaysWithTheMessage(header: String) async t
   #expect(try await vault.reopen().unsubscribe(reader) { _, _ in true } == result)
   #expect(entry.draft.to.map(\.address) == ["leave@example.org"] && entry.draft.cc.isEmpty)
   #expect(entry.draft.subject == "Stop mail" && entry.draft.body == Draft.paragraphs("token=="))
-  await #expect(throws: DraftFailure.stale) { _ = try await outbox.undo(entry, profile: "personal") }
+  await #expect(throws: DraftFailure.stale) {
+    _ = try await outbox.undo(entry, profile: "personal")
+  }
   try await vault.reopen().undoRequest(entry, profile: "personal")
   vault.time = entry.sendAt
   #expect(try await vault.run() == nil)
@@ -469,7 +524,9 @@ func sessionConfirmationWithoutListIDStaysWithTheMessage(header: String) async t
   let later = Letters(header: mailto)
   await later.newerMessage()
   let fresh = try await outbox.unsubscribe(later.open()) { _, _ in true }
-  guard case .waiting(let next) = fresh else { Issue.record("Expired receipt hid another offer"); return }
+  guard case .waiting(let next) = fresh else {
+    Issue.record("Expired receipt hid another offer"); return
+  }
   #expect(next.unsubscribe?.message == "m2")
   #expect(try await outbox.unsubscribe(reader) { _, _ in true } == .sent)
   try await outbox.undoRequest(next, profile: "personal")
@@ -479,7 +536,9 @@ func sessionConfirmationWithoutListIDStaysWithTheMessage(header: String) async t
   #expect(try await vault.reopen().unsubscribe(reader) { _, _ in true } == .sent)
 }
 
-@Test(arguments: [false, true]) @MainActor func liveConfirmationKeepsItsTimeWhileStorageRefusesIt(retried: Bool) async throws {
+@Test(arguments: [false, true]) @MainActor func liveConfirmationKeepsItsTimeWhileStorageRefusesIt(
+  retried: Bool
+) async throws {
   let vault = DeliveryFixture()
   let reader = try await Letters(header: mailto).open()
   let outbox = vault.reopen()
@@ -501,15 +560,20 @@ func sessionConfirmationWithoutListIDStaysWithTheMessage(header: String) async t
   outbox.pause()
   #expect(vault.submissions.count == submissions && vault.requestsDocument == nil)
   vault.time += 15 * 86400_000
-  #expect(try await outbox.unsubscribe(reader) { _, _ in Issue.record("Duplicate confirmation"); return true } == .sent)
+  #expect(
+    try await outbox.unsubscribe(reader) { _, _ in
+      Issue.record("Duplicate confirmation"); return true
+    } == .sent)
   let later = Letters(header: "<mailto:changed@example.org>")
   await later.newerMessage()
   let fresh = try await later.open()
-  guard case .waiting(let entry) = try await outbox.unsubscribe(fresh, confirm: { _, _ in true }) else {
+  guard case .waiting(let entry) = try await outbox.unsubscribe(fresh, confirm: { _, _ in true })
+  else {
     Issue.record("Live receipt blocked a fresh request")
     return
   }
-  #expect(entry.unsubscribe?.message == "m2" && entry.draft.to.first?.address == "changed@example.org")
+  #expect(
+    entry.unsubscribe?.message == "m2" && entry.draft.to.first?.address == "changed@example.org")
   #expect(entry.unsubscribe?.retries == nil)
   try await outbox.undoRequest(entry, profile: "personal")
   vault.interrupt = nil
@@ -537,7 +601,9 @@ func sessionConfirmationWithoutListIDStaysWithTheMessage(header: String) async t
   let original = try #require(try await vault.run())
   #expect(original.state == .unknown)
   let peer = vault.reopen()
-  guard case .waiting(let retry) = try await peer.unsubscribe(reader, retrying: original, confirm: { _, _ in true })
+  guard
+    case .waiting(let retry) = try await peer.unsubscribe(
+      reader, retrying: original, confirm: { _, _ in true })
   else { Issue.record("Missing retry"); return }
   await vault.server.autoFile(try #require(retry.messageId))
   vault.time = retry.sendAt
@@ -600,17 +666,23 @@ func unknownRetryExpiresAfterOriginalLeavesSentHistory(interrupted: Bool) async 
   let processor = vault.reopen()
   _ = try await processor.repository.update { document in
     for i in 1...20 {
-      try document.replace(nil, with: nil, receipt: .init(id: "new-\(i)", message: nil, sentAt: vault.time + Double(i)))
+      try document.replace(
+        nil, with: nil, receipt: .init(id: "new-\(i)", message: nil, sentAt: vault.time + Double(i))
+      )
     }
     #expect(try !document.sent.contains { $0.id == original.id })
   }
   let later = Letters(header: "<mailto:changed@example.org>")
   await later.newerMessage()
-  guard case .waiting(let fresh) = try await processor.unsubscribe(later.open(), confirm: { _, _ in true }) else {
+  guard
+    case .waiting(let fresh) = try await processor.unsubscribe(
+      later.open(), confirm: { _, _ in true })
+  else {
     Issue.record("Missing fresh offer")
     return
   }
-  #expect(fresh.draft.to.first?.address == "changed@example.org" && fresh.unsubscribe?.retries == nil)
+  #expect(
+    fresh.draft.to.first?.address == "changed@example.org" && fresh.unsubscribe?.retries == nil)
   #expect(try await processor.list(profile: "personal").contains(retry))
   try await processor.undoRequest(fresh, profile: "personal")
   vault.evidence = [try #require(retry.boundary)]
@@ -649,7 +721,8 @@ func unknownRetryExpiresAfterOriginalLeavesSentHistory(interrupted: Bool) async 
 
 extension IMAPFixture: CachedBodyStore {
   func body(id: String, readOnly: Bool) throws -> String? {
-    let event = invitation.replacingOccurrences(of: "SEQUENCE:1", with: "SEQUENCE:\(invitationSequence)")
+    let event = invitation.replacingOccurrences(
+      of: "SEQUENCE:1", with: "SEQUENCE:\(invitationSequence)")
     let values = ["id": id, "version": 2, "text": "meeting", "calendar": event] as [String: Any]
     return String(decoding: try JSONSerialization.data(withJSONObject: values), as: UTF8.self)
   }
@@ -690,7 +763,9 @@ extension IMAPFixture: CachedBodyStore {
   let row = try #require(await snapshots.next()?.rows.first)
   let reader = try await worker.presentation(row, in: inbox) { Letters() }
   vault.removed = true
-  await #expect(throws: DeliveryFailure.mailbox) { _ = try await vault.reopen().respond(.accepted, to: reader) }
+  await #expect(throws: DeliveryFailure.mailbox) {
+    _ = try await vault.reopen().respond(.accepted, to: reader)
+  }
   vault.removed = false
   vault.receiveOnly = true
   #expect(try await vault.reopen().respond(.accepted, to: reader) == .receiveOnly)
@@ -723,13 +798,16 @@ extension IMAPFixture: CachedBodyStore {
   await vault.server.reviseInvitation()
   let updated = try await worker.presentation(row, in: inbox) { Letters() }
   guard case .pending(let newer) = try await vault.reopen().respond(.accepted, to: updated),
-    case .older = try await vault.reopen().respond(.declined, to: reader) else {
+    case .older = try await vault.reopen().respond(.declined, to: reader)
+  else {
     Issue.record("A newer queued response must block the earlier revision")
     return
   }
   try await vault.reopen().undoRequest(newer, profile: "personal")
   await vault.server.duplicateRole()
-  await #expect(throws: DeliveryFailure.sentFolder) { _ = try await vault.reopen().respond(.declined, to: reader) }
+  await #expect(throws: DeliveryFailure.sentFolder) {
+    _ = try await vault.reopen().respond(.declined, to: reader)
+  }
   #expect(vault.claims.count == 2 && vault.submissions.count == 2 && vault.appended.count == 1)
 }
 
@@ -738,7 +816,9 @@ extension IMAPFixture: CachedBodyStore {
   let reader = try await letters.open()
   let saved = try await reader.printMessage { _, _ in
     do {
-      _ = try await reader.printMessage { _, _ in Issue.record("Duplicate print panel"); return true }
+      _ = try await reader.printMessage { _, _ in
+        Issue.record("Duplicate print panel"); return true
+      }
       Issue.record("Accepted a second presentation")
     } catch MailboxFailure.unavailable {}
     throw CancellationError()
@@ -766,13 +846,19 @@ extension IMAPFixture: CachedBodyStore {
   }
   #expect(printed)
   await #expect(throws: DeliveryFailure.mailbox) {
-    _ = try await vault.reopen().unsubscribe(reader) { _, _ in vault.epoch = "replacement"; return true }
+    _ = try await vault.reopen().unsubscribe(reader) { _, _ in
+      vault.epoch = "replacement"; return true
+    }
   }
   await letters.replace()
   await #expect(throws: MailboxFailure.invalidated) { _ = try await reader.organize(.archive) }
-  await #expect(throws: MailboxFailure.invalidated) { _ = try await vault.reopen().respond(.accepted, to: reader) }
   await #expect(throws: MailboxFailure.invalidated) {
-    _ = try await reader.printMessage { _, _ in Issue.record("Stale panel"); return true }
+    _ = try await vault.reopen().respond(.accepted, to: reader)
+  }
+  await #expect(throws: MailboxFailure.invalidated) {
+    _ = try await reader.printMessage { _, _ in
+      Issue.record("Stale panel"); return true
+    }
   }
   #expect(vault.document == nil && vault.submissions.isEmpty)
 }

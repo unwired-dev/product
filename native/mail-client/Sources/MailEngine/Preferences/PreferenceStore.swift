@@ -14,7 +14,8 @@ import MailDomain
     // endpoints cover the full day, and the end of a shorter period is exclusive.
     public func contains(_ instant: Date, calendar: Calendar = .current) -> Bool {
       guard enabled else { return false }
-      let minute = calendar.component(.hour, from: instant) * 60 + calendar.component(.minute, from: instant)
+      let minute =
+        calendar.component(.hour, from: instant) * 60 + calendar.component(.minute, from: instant)
       return start < end ? (start..<end).contains(minute) : minute >= start || minute < end
     }
   }
@@ -75,9 +76,10 @@ import MailDomain
   let account: String
   let now: () -> Double
 
-  public init(_ vault: any PreferenceOperations, account: MailboxScope.Account,
-    now: @escaping () -> Double = { (Date().timeIntervalSince1970 * 1000).rounded(.down) })
-  {
+  public init(
+    _ vault: any PreferenceOperations, account: MailboxScope.Account,
+    now: @escaping () -> Double = { (Date().timeIntervalSince1970 * 1000).rounded(.down) }
+  ) {
     self.vault = vault
     self.account = account.id
     self.now = now
@@ -104,37 +106,49 @@ import MailDomain
     return try Self.schedule(WorkflowPreferences(local.document, profile: profile).fields)
   }
 
-  public func editSchedule(profile: String, from old: QuietSchedule, to new: QuietSchedule) async throws {
+  public func editSchedule(profile: String, from old: QuietSchedule, to new: QuietSchedule)
+    async throws
+  {
     try await vault.acquirePreferences(account: account, profile: profile)
     defer { vault.endPreferences() }
     let local = try await vault.open(.inbox, account: account)
     var document = try WorkflowPreferences(local.document, profile: profile)
     guard try Self.schedule(document.fields) == old else { throw SyncFailure.changed }
-    guard (0..<1440).contains(new.start), (0..<1440).contains(new.end) else { throw SyncFailure.rejected }
-    if new.enabled != old.enabled { document.choose(Field.quietEnabled.key, value: new.enabled, at: now()) }
+    guard (0..<1440).contains(new.start), (0..<1440).contains(new.end) else {
+      throw SyncFailure.rejected
+    }
+    if new.enabled != old.enabled {
+      document.choose(Field.quietEnabled.key, value: new.enabled, at: now())
+    }
     if new.start != old.start { document.choose(Field.quietStart.key, value: new.start, at: now()) }
     if new.end != old.end { document.choose(Field.quietEnd.key, value: new.end, at: now()) }
-    try await vault.save(.inbox, account: account, revision: local.revision, document: document.encoded())
+    try await vault.save(
+      .inbox, account: account, revision: local.revision, document: document.encoded())
   }
 
   private static func permitsInterruption(_ fields: Fields, at instant: Date) -> Bool {
     guard let schedule = try? schedule(fields), !schedule.contains(instant) else { return false }
     if let field = fields[Field.quietUntil.key] {
-      guard field["conflict"] == nil, case .quietUntil(let end?) = Field.quietUntil.decode(field["value"]),
-        end <= instant.timeIntervalSince1970 * 1000 else { return false }
+      guard field["conflict"] == nil,
+        case .quietUntil(let end?) = Field.quietUntil.decode(field["value"]),
+        end <= instant.timeIntervalSince1970 * 1000
+      else { return false }
     }
     return true
   }
 
-  static func permittedReminders(_ alerts: [ReminderAlert], preferences: String?) -> [ReminderAlert] {
+  static func permittedReminders(_ alerts: [ReminderAlert], preferences: String?) -> [ReminderAlert]
+  {
     guard let preferences else { return alerts }
     var byProfile = [String: Fields]()
     return alerts.filter { alert in
       if byProfile[alert.profile] == nil {
-        byProfile[alert.profile] = try? WorkflowPreferences(preferences, profile: alert.profile).fields
+        byProfile[alert.profile] = try? WorkflowPreferences(preferences, profile: alert.profile)
+          .fields
       }
       guard let fields = byProfile[alert.profile] else { return false }
-      return permitsInterruption(fields, at: Date(timeIntervalSince1970: Double(alert.dueAt) / 1000))
+      return permitsInterruption(
+        fields, at: Date(timeIntervalSince1970: Double(alert.dueAt) / 1000))
     }
   }
 
@@ -145,17 +159,23 @@ import MailDomain
     return value.boolValue && section["conflict"] == nil
   }
 
-  package func visibleInboxes(_ workers: [MailboxWorker], profile: String) async throws -> [MailboxWorker] {
+  package func visibleInboxes(_ workers: [MailboxWorker], profile: String) async throws
+    -> [MailboxWorker]
+  {
     let local = try await localPreferences(.inbox, profile: profile)
-    return try Self.visibleInboxes(workers, account: account, profile: profile, document: local.document)
+    return try Self.visibleInboxes(
+      workers, account: account, profile: profile, document: local.document)
   }
 
-  static func visibleInboxes(_ workers: [MailboxWorker], account: String, profile: String, document: String?) throws
+  static func visibleInboxes(
+    _ workers: [MailboxWorker], account: String, profile: String, document: String?
+  ) throws
     -> [MailboxWorker]
   {
     let fields = try WorkflowPreferences(document, profile: profile).fields
     return workers.filter {
-      $0.scope.account.id == account && $0.owner.profile == profile && shown(fields, connection: $0.scope.connection.id)
+      $0.scope.account.id == account && $0.owner.profile == profile
+        && shown(fields, connection: $0.scope.connection.id)
     }
   }
 
@@ -191,7 +211,8 @@ import MailDomain
       else { throw SyncFailure.changed }
     }
     let profile = id ?? UUID().uuidString.lowercased()
-    try vault.editProfile(account: account, profile: (profile, name, color, icon, true, nil), creating: id == nil)
+    try vault.editProfile(
+      account: account, profile: (profile, name, color, icon, true, nil), creating: id == nil)
     return profile
   }
 
@@ -209,7 +230,8 @@ import MailDomain
   }
 
   @discardableResult public func selection(
-    _ field: Field, profile: String, setting choice: Choice? = nil, resolving observed: Selection? = nil
+    _ field: Field, profile: String, setting choice: Choice? = nil,
+    resolving observed: Selection? = nil
   )
     async throws -> Selection
   {
@@ -227,7 +249,8 @@ import MailDomain
         else { throw SyncFailure.changed }
       }
       document.choose(field.key, value: choice.value, at: now())
-      try await vault.save(field.file, account: account, revision: local.revision, document: document.encoded())
+      try await vault.save(
+        field.file, account: account, revision: local.revision, document: document.encoded())
     }
     let stored = document.fields[field.key]
     let fallback: Choice
@@ -236,7 +259,8 @@ import MailDomain
     case .groupByThread: fallback = .groupByThread(true)
     case .previewLines:
       let primary = document.profiles.first { $0["profile"] as? String == "default" }
-      fallback = field.decode((primary?["fields"] as? Fields)?[field.key]?["value"]) ?? .previewLines(1)
+      fallback =
+        field.decode((primary?["fields"] as? Fields)?[field.key]?["value"]) ?? .previewLines(1)
     case .markRead: fallback = .markRead(.immediately)
     case .hiddenSuggestion: fallback = .hidden(false)
     case .quietUntil: fallback = .quietUntil(0)
@@ -244,7 +268,8 @@ import MailDomain
     case .quietStart: fallback = .quietStart(QuietSchedule().start)
     case .quietEnd: fallback = .quietEnd(QuietSchedule().end)
     }
-    return Selection(choice: field.decode(stored?["value"]) ?? fallback, pending: stored?["base"] != nil,
+    return Selection(
+      choice: field.decode(stored?["value"]) ?? fallback, pending: stored?["base"] != nil,
       competing: field.decode((stored?["conflict"] as? Object)?["value"]))
   }
 
@@ -258,10 +283,13 @@ import MailDomain
     let at = now()
     for profile in ["default"] + (try profiles().map(\.id)) {
       if profile != "default" { try document.select(profile) }
-      guard document.fields[Field.previewLines.key]?["conflict"] == nil else { throw SyncFailure.changed }
+      guard document.fields[Field.previewLines.key]?["conflict"] == nil else {
+        throw SyncFailure.changed
+      }
       document.choose(Field.previewLines.key, value: lines, at: at)
     }
-    try await vault.save(.inbox, account: account, revision: local.revision, document: document.encoded())
+    try await vault.save(
+      .inbox, account: account, revision: local.revision, document: document.encoded())
   }
 
   public func retryPending() async throws {
@@ -269,8 +297,9 @@ import MailDomain
     do { try await publishProfiles() } catch SyncFailure.changed { changed = true }
     for profile in ["default"] + (try profiles().map(\.id)) {
       for file in PreferenceFile.allCases {
-        do { try await synchronize(file, profile: profile) }
-        catch SyncFailure.changed { changed = true }
+        do { try await synchronize(file, profile: profile) } catch SyncFailure.changed {
+          changed = true
+        }
       }
     }
     if changed { throw SyncFailure.changed }
@@ -294,29 +323,40 @@ import MailDomain
         let change = try document.merge(remote?.document)
         publish = change.publish
         if let sending = change.sending, sending != local.document {
-          do { revision = try await save(file, profile: profile, revision: revision, document: sending) }
-          catch SyncFailure.changed { continue }
+          do {
+            revision = try await save(file, profile: profile, revision: revision, document: sending)
+          } catch SyncFailure.changed { continue }
         }
         next = try document.encoded()
       }
-      if let publish, try await !vault.push(file, account: account, profile: profile,
-        document: publish, over: remote) { continue }
+      if let publish,
+        try await !vault.push(
+          file, account: account, profile: profile,
+          document: publish, over: remote)
+      {
+        continue
+      }
       if next != local.document && (remote != nil || publish != nil) {
-        do { _ = try await save(file, profile: profile, revision: revision, document: next) }
-        catch SyncFailure.changed { continue }
+        do {
+          _ = try await save(file, profile: profile, revision: revision, document: next)
+        } catch SyncFailure.changed { continue }
       }
       return
     }
     throw SyncFailure.changed
   }
 
-  private func localPreferences(_ file: PreferenceFile, profile: String) async throws -> StoredPreferences {
+  private func localPreferences(_ file: PreferenceFile, profile: String) async throws
+    -> StoredPreferences
+  {
     try await vault.acquirePreferences(account: account, profile: profile)
     defer { vault.endPreferences() }
     return try await vault.open(file, account: account)
   }
 
-  private func save(_ file: PreferenceFile, profile: String, revision: Int, document: String) async throws -> Int {
+  private func save(_ file: PreferenceFile, profile: String, revision: Int, document: String)
+    async throws -> Int
+  {
     try await vault.acquirePreferences(account: account, profile: profile)
     defer { vault.endPreferences() }
     return try await vault.save(file, account: account, revision: revision, document: document)
@@ -330,14 +370,17 @@ private extension PreferenceStore.Field {
     case .quietUntil:
       if value is NSNull { return .quietUntil(nil) }
       guard let end = value as? NSNumber, CFGetTypeID(end) != CFBooleanGetTypeID(),
-        (0...8_640_000_000_000_000).contains(end.doubleValue) else { return nil }
+        (0...8_640_000_000_000_000).contains(end.doubleValue)
+      else { return nil }
       return .quietUntil(end.doubleValue)
     case .quietEnabled:
-      guard let flag = value as? Bool, CFGetTypeID(value as CFTypeRef) == CFBooleanGetTypeID() else { return nil }
+      guard let flag = value as? Bool, CFGetTypeID(value as CFTypeRef) == CFBooleanGetTypeID()
+      else { return nil }
       return .quietEnabled(flag)
     case .quietStart, .quietEnd:
       guard let minutes = value as? Int, (0..<1440).contains(minutes),
-        CFGetTypeID(value as CFTypeRef) != CFBooleanGetTypeID() else { return nil }
+        CFGetTypeID(value as CFTypeRef) != CFBooleanGetTypeID()
+      else { return nil }
       return self == .quietStart ? .quietStart(minutes) : .quietEnd(minutes)
     case .density:
       return (value as? String).flatMap(PreferenceStore.Choice.Density.init).map { .density($0) }
@@ -345,10 +388,12 @@ private extension PreferenceStore.Field {
       return (value as? String).flatMap(PreferenceStore.Choice.Reading.init).map { .markRead($0) }
     case .previewLines:
       guard let lines = value as? Int, (0...3).contains(lines),
-        CFGetTypeID(value as CFTypeRef) != CFBooleanGetTypeID() else { return nil }
+        CFGetTypeID(value as CFTypeRef) != CFBooleanGetTypeID()
+      else { return nil }
       return .previewLines(lines)
     case .groupByThread, .hiddenSuggestion:
-      guard let flag = value as? Bool, CFGetTypeID(value as CFTypeRef) == CFBooleanGetTypeID() else { return nil }
+      guard let flag = value as? Bool, CFGetTypeID(value as CFTypeRef) == CFBooleanGetTypeID()
+      else { return nil }
       return self == .groupByThread ? .groupByThread(flag) : .hidden(flag)
     }
   }
@@ -397,7 +442,9 @@ private struct WorkflowPreferences {
   }
 
   static func json(_ object: Object) throws -> String {
-    String(decoding: try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]), as: UTF8.self)
+    String(
+      decoding: try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]),
+      as: UTF8.self)
   }
 
   func encoded() throws -> String {

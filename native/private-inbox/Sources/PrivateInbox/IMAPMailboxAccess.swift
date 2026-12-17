@@ -86,7 +86,8 @@ import Foundation
   public func exportURL(_ file: String) async throws -> URL {
     try await gate.perform {
       try validate()
-      let url = try await store.attachmentFile(connection: connection, address: owner.address, generation: generation, file: file)
+      let url = try await store.attachmentFile(
+        connection: connection, address: owner.address, generation: generation, file: file)
       try validate()
       return url
     }

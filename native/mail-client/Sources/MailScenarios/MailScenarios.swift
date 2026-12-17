@@ -31,7 +31,8 @@ package actor ArchiveTranscript: GmailTransport {
     unread = []
   }
 
-  init(scope: MailboxScope, target: String, replies: [Reply], file: URL, unread: Set<String>) throws {
+  init(scope: MailboxScope, target: String, replies: [Reply], file: URL, unread: Set<String>) throws
+  {
     self.scope = scope
     self.target = target
     self.replies = replies
@@ -61,8 +62,11 @@ package actor ArchiveTranscript: GmailTransport {
       let reply: Reply
       if id == target && replies.indices.contains(requests) {
         reply = replies[requests]
-      } else if file != nil { reply = .ok }
-      else { throw .invalidated }
+      } else if file != nil {
+        reply = .ok
+      } else {
+        throw .invalidated
+      }
       var updated = state
       updated.requests += 1
       if reply != .offline {
@@ -70,8 +74,9 @@ package actor ArchiveTranscript: GmailTransport {
         if desired { updated.archived.remove(id) } else { updated.archived.insert(id) }
       }
       if let file {
-        do { try JSONEncoder().encode(updated).write(to: file, options: .atomic) }
-        catch { throw .unavailable }
+        do { try JSONEncoder().encode(updated).write(to: file, options: .atomic) } catch {
+          throw .unavailable
+        }
       }
       state = updated
       if reply != .ok { throw .unavailable }
@@ -79,7 +84,10 @@ package actor ArchiveTranscript: GmailTransport {
     var labels = state.archived.contains(id) ? [] : [#""INBOX""#]
     if unread.contains(id) { labels.append(#""UNREAD""#) }
     return GmailReply(
-      status: 200, body: #"{"id":"\#(id)","threadId":"\#(expected)","labelIds":[\#(labels.joined(separator: ","))]}"#)
+      status: 200,
+      body:
+        #"{"id":"\#(id)","threadId":"\#(expected)","labelIds":[\#(labels.joined(separator: ","))]}"#
+    )
   }
 }
 
@@ -121,14 +129,32 @@ public struct PilotTrace: Decodable, Sendable {
   }
 
   static let examples = [
-    ("Tomáš Dvořák", "Smlouva k bytu na Vinohradech", "Dobrý den, posílám upravenou verzi smlouvy. Prosím o kontrolu článku 4 a 7."),
-    ("Ana Kovač", "Lisbon weekend — final plan", "Flights are booked! Here is the plan for Friday, and one thing I need from you before Wednesday."),
-    ("ČSA Booking", "Your trip to Lisbon is confirmed", "Booking reference K7QX2M. Prague → Lisbon, Friday at 07:05."),
-    ("Jonas Weber", "Climbing on Saturday?", "The gym opens at nine. I can bring the spare harness if Ana is coming too."),
+    (
+      "Tomáš Dvořák", "Smlouva k bytu na Vinohradech",
+      "Dobrý den, posílám upravenou verzi smlouvy. Prosím o kontrolu článku 4 a 7."
+    ),
+    (
+      "Ana Kovač", "Lisbon weekend — final plan",
+      "Flights are booked! Here is the plan for Friday, and one thing I need from you before Wednesday."
+    ),
+    (
+      "ČSA Booking", "Your trip to Lisbon is confirmed",
+      "Booking reference K7QX2M. Prague → Lisbon, Friday at 07:05."
+    ),
+    (
+      "Jonas Weber", "Climbing on Saturday?",
+      "The gym opens at nine. I can bring the spare harness if Ana is coming too."
+    ),
     ("Mum", "Sunday lunch", "Dad is making svíčková again. Come at one and bring the photos."),
     ("Apple", "Your receipt from Apple", "iCloud+ with 200 GB storage. Billed to Mara Novak."),
-    ("Lukas Brandt", "Photos from the wedding", "Finally sorted through them. The ones by the lake are my favourite."),
-    ("Field Notes Weekly", "Issue 112: Quiet tools", "This week: why the best software gets out of the way."),
+    (
+      "Lukas Brandt", "Photos from the wedding",
+      "Finally sorted through them. The ones by the lake are my favourite."
+    ),
+    (
+      "Field Notes Weekly", "Issue 112: Quiet tools",
+      "This week: why the best software gets out of the way."
+    ),
   ]
   static let paragraphs = [
     "Hi both,",
@@ -140,9 +166,10 @@ public struct PilotTrace: Decodable, Sendable {
   public func seed() throws -> (document: String, bodies: [String: String]) {
     let examples = Self.examples
     let paragraphs = Self.paragraphs
-    let letter = paragraphs.map { "<p>\($0)</p>" }.joined() + """
-      <img onerror="bad()" src="https://example.test/pixel" width="1" height="1">
-      """
+    let letter =
+      paragraphs.map { "<p>\($0)</p>" }.joined() + """
+        <img onerror="bad()" src="https://example.test/pixel" width="1" height="1">
+        """
     var rows = [[String: Any]]()
     var bodies = [String: String]()
     let unreadMessages = unreadIDs
@@ -155,15 +182,21 @@ public struct PilotTrace: Decodable, Sendable {
         "id": id, "threadId": index == 1 ? "original" : id, "sender": sender,
         "address": index == 1 ? "ana.kovac@gmail.com" : "sender\(index)@example.test",
         "subject": index < examples.count ? subject : "\(subject) (\(index))",
-        "recipients": ["Mara Novak", "Jonas Weber"], "preview": text, "receivedAt": date.ISO8601Format(), "unread": unread,
+        "recipients": ["Mara Novak", "Jonas Weber"], "preview": text,
+        "receivedAt": date.ISO8601Format(), "unread": unread,
         "labels": unread ? ["INBOX", "UNREAD"] : ["INBOX"],
       ])
       let html = index == 1 ? letter : "<p>\(text)</p>"
-      bodies[id] = try json(["version": 2, "id": id, "html": html, "text": index == 1 ? paragraphs.joined(separator: "\n\n") : text])
+      bodies[id] = try json([
+        "version": 2, "id": id, "html": html,
+        "text": index == 1 ? paragraphs.joined(separator: "\n\n") : text,
+      ])
     }
-    return (try json([
-      "version": 1, "messages": rows, "checkpoint": ["kind": "current", "historyId": "1"],
-    ]), bodies)
+    return (
+      try json([
+        "version": 1, "messages": rows, "checkpoint": ["kind": "current", "historyId": "1"],
+      ]), bodies
+    )
   }
 }
 

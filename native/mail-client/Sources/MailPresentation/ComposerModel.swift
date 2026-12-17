@@ -7,7 +7,9 @@ import Observation
 @Observable public final class ComposerModel: Identifiable {
   public enum Placement { case sheet, card, dock, full, window }
   public enum Action { case close, discard, save, send, expand }
-  enum Problem: Equatable { case recipient, missing, address, attachment, sender, save(Action), editor, send, moved }
+  enum Problem: Equatable {
+    case recipient, missing, address, attachment, sender, save(Action), editor, send, moved
+  }
 
   let session: DraftSession
   var senders: [Draft.Sender]
@@ -54,17 +56,22 @@ import Observation
     do { try value.finishEntries() } catch { return .recipient }
     let recipients = value.to + value.cc + value.bcc
     if recipients.isEmpty { return .missing }
-    guard Draft.Recipient.sendable(value.from), recipients.allSatisfy({ Draft.Recipient.sendable($0.address) })
+    guard Draft.Recipient.sendable(value.from),
+      recipients.allSatisfy({ Draft.Recipient.sendable($0.address) })
     else { return .address }
     if !senderAvailable { return .sender }
-    if !reading.isEmpty || value.assets.contains(where: { $0.state != .complete }) { return .attachment }
+    if !reading.isEmpty || value.assets.contains(where: { $0.state != .complete }) {
+      return .attachment
+    }
     return value.body.supportsNativeEditing ? nil : .editor
   }
 
-  public init(session: DraftSession, senders: [Draft.Sender], templates: [Draft.Template] = [],
-    assistance: AssistanceSettings? = nil, compact: Bool = false, window: Bool = false, expand: ((DraftRevision) throws -> Void)? = nil,
-    admit: @escaping (DraftRevision) async throws -> Void)
-  {
+  public init(
+    session: DraftSession, senders: [Draft.Sender], templates: [Draft.Template] = [],
+    assistance: AssistanceSettings? = nil, compact: Bool = false, window: Bool = false,
+    expand: ((DraftRevision) throws -> Void)? = nil,
+    admit: @escaping (DraftRevision) async throws -> Void
+  ) {
     self.session = session
     openedID = session.value.id
     self.senders = senders
@@ -94,7 +101,9 @@ import Observation
   }
 
   public func accept(_ preview: AssistanceSession.Preview) {
-    guard let assistance, case .preview(let live) = assistance.state, live.id == preview.id else { return }
+    guard let assistance, case .preview(let live) = assistance.state, live.id == preview.id else {
+      return
+    }
     let old = draft
     var caret = 0
     edit { caret = try $0.apply(live) }
@@ -164,7 +173,9 @@ import Observation
   }
 
   func insert(_ template: Draft.Template) {
-    guard draft.body.supportsNativeEditing, let offset = editor.selectionEnd else { problem = .editor; return }
+    guard draft.body.supportsNativeEditing, let offset = editor.selectionEnd else {
+      problem = .editor; return
+    }
     let cached = draft
     var old = cached
     var caret = offset
@@ -180,7 +191,8 @@ import Observation
   /// Use the descriptor paired with this source when the response was created.
   public func importForwardedFile(_ asset: DraftAsset, read: () async throws -> Data) async {
     guard draft.response?.kind == .forward, draft.attachments?.contains(asset) == true,
-      asset.state == .importing else { return }
+      asset.state == .importing
+    else { return }
     await attach(asset, read: read)
   }
 
@@ -201,12 +213,16 @@ import Observation
       try await session.checkpoint()
       guard !detached, draft.assets.contains(asset) else { return }
       let bytes = try await read()
-      guard !detached, !Task.isCancelled, draft.assets.contains(asset), bytes.count <= 25 * 1024 * 1024 else { throw DraftFailure.invalid }
+      guard !detached, !Task.isCancelled, draft.assets.contains(asset),
+        bytes.count <= 25 * 1024 * 1024
+      else { throw DraftFailure.invalid }
       try await session.complete(asset, bytes: bytes)
     } catch {
       guard draft.attachments?.contains(asset) == true else { return }
       edit { draft in
-        if let index = draft.attachments?.firstIndex(of: asset) { draft.attachments?[index].state = .failed }
+        if let index = draft.attachments?.firstIndex(of: asset) {
+          draft.attachments?[index].state = .failed
+        }
       }
       problem = .attachment
     }
@@ -249,8 +265,10 @@ import Observation
       failure = .save(action)
       switch action {
       case .close:
-        let empty = draft.assets.isEmpty && draft.quoted == nil && draft.to.isEmpty && draft.cc.isEmpty
-          && draft.bcc.isEmpty && draft.entries == nil && (draft.subject + body).allSatisfy(\.isWhitespace)
+        let empty =
+          draft.assets.isEmpty && draft.quoted == nil && draft.to.isEmpty && draft.cc.isEmpty
+          && draft.bcc.isEmpty && draft.entries == nil
+          && (draft.subject + body).allSatisfy(\.isWhitespace)
         if !empty && session.changed { question = true; return }
         try await session.close(empty ? .empty : .keep)
       case .discard:

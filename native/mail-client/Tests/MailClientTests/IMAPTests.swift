@@ -11,7 +11,9 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
   nonisolated let imapChoices: [String: String]
   init(choices: [String: String] = [:], profile: String = "personal", account: String = "a") {
     imapChoices = choices
-    scope = MailboxScope(account: account, connection: "imap", epoch: "original", generation: "session", profile: profile)
+    scope = MailboxScope(
+      account: account, connection: "imap", epoch: "original", generation: "session",
+      profile: profile)
   }
   private var document: String?
   private var revision = 0
@@ -52,7 +54,9 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
   func setFlags(_ values: [String]) { flags = values }
   private var draftsRole = false
   func markFiledAsDrafts() { draftsRole = true }
-  func setFlags(_ values: [String], in folder: String, uid: UInt32) { overrides["\(uid).\(folder)"] = values }
+  func setFlags(_ values: [String], in folder: String, uid: UInt32) {
+    overrides["\(uid).\(folder)"] = values
+  }
   func undeleteBeforeExpunge() { clearBeforeExpunge = true }
   func allowMoves() { acceptsMoves = true }
   func interruptRefresh() { failRefresh = true }
@@ -72,10 +76,14 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
 
   func read() -> MailboxDocument {
     defer { interruptRead = false }
-    return MailboxDocument(revision: .init(scope: scope, number: revision), document: interruptRead ? nil : document, cacheOnly: false)
+    return MailboxDocument(
+      revision: .init(scope: scope, number: revision), document: interruptRead ? nil : document,
+      cacheOnly: false)
   }
 
-  func commit(document: String, expectedRevision: MailboxRevision) throws(MailboxFailure) -> MailboxRevision {
+  func commit(document: String, expectedRevision: MailboxRevision) throws(MailboxFailure)
+    -> MailboxRevision
+  {
     guard expectedRevision == read().revision else { throw .conflict }
     revision += 1
     self.document = document
@@ -93,9 +101,10 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
     return file
   }
 
-  func commit(document: String, expectedRevision: MailboxRevision, segments: [String: String],
-    keep: Set<String>) throws(MailboxFailure) -> MailboxRevision
-  {
+  func commit(
+    document: String, expectedRevision: MailboxRevision, segments: [String: String],
+    keep: Set<String>
+  ) throws(MailboxFailure) -> MailboxRevision {
     let next = try commit(document: document, expectedRevision: expectedRevision)
     files.merge(segments) { _, value in value }
     files = files.filter { keep.contains($0.key) }
@@ -108,11 +117,16 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
   }
 
   func imap(_ request: IMAPRequest, session: String) async throws -> Data {
-    func json(_ value: [String: Any]) throws -> Data { try JSONSerialization.data(withJSONObject: value) }
-    let row: [String: Any] = ["uid": uid, "flags": flags, "received": 2000,
-      "references": ["<bad..id@invalid>", "<root+tag=42@[127.0.0.1]>"], "messageId": "<reply@example.org>",
+    func json(_ value: [String: Any]) throws -> Data {
+      try JSONSerialization.data(withJSONObject: value)
+    }
+    let row: [String: Any] = [
+      "uid": uid, "flags": flags, "received": 2000,
+      "references": ["<bad..id@invalid>", "<root+tag=42@[127.0.0.1]>"],
+      "messageId": "<reply@example.org>",
       "sender": "Pat", "address": "pat@example.org",
-      "subject": "status", "recipients": ["sam@example.org"]]
+      "subject": "status", "recipients": ["sam@example.org"],
+    ]
     switch request {
     case .open: return try json(["session": UUID().uuidString])
     case .capabilities: return try json(["capabilities": [mode, "idle"]])
@@ -135,7 +149,10 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
       throw MailboxFailure.unavailable
     case .examine(let name), .select(let name):
       selected[session] = name
-      return try json(["uidValidity": name == "Saved" ? archiveValidity : validity, "uidNext": next, "messages": 450])
+      return try json([
+        "uidValidity": name == "Saved" ? archiveValidity : validity, "uidNext": next,
+        "messages": 450,
+      ])
     case .from:
       var arrival = row
       arrival["uid"] = acceptsMoves ? uid : next
@@ -147,19 +164,25 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
       #expect(uids == [3])
       return try json(["messages": [row]])
     case .history(let folder, _, _, _):
-      return try json(["uidValidity": folder == "Saved" ? archiveValidity : validity, "uidNext": 4, "total": 1,
-        "messages": [row], "below": 1, "present": []])
+      return try json([
+        "uidValidity": folder == "Saved" ? archiveValidity : validity, "uidNext": 4, "total": 1,
+        "messages": [row], "below": 1, "present": [],
+      ])
     case .search(let folder, let text, let fields):
       if text == "invoice" { throw MailboxFailure.unavailable }
       #expect(text == "status before:2026-02-30")
       #expect(fields.map(\.key) == ["from", "since"])
       #expect(fields.map(\.value) == ["pat", "2026-01-01"])
       #expect(["INBOX", "Filed", "Saved"].contains(folder))
-      return try json(["uidValidity": folder == "Saved" ? archiveValidity : validity, "uids": [3], "total": 1])
+      return try json([
+        "uidValidity": folder == "Saved" ? archiveValidity : validity, "uids": [3], "total": 1,
+      ])
     case .sent(let folder, let id):
       #expect(folder == "Filed")
       let sent = id == autoFiled ? 1 : self.sent
-      return try json(["uidValidity": 8, "uids": Array(0..<min(sent, 2)).map { $0 + 1 }, "total": sent])
+      return try json([
+        "uidValidity": 8, "uids": Array(0..<min(sent, 2)).map { $0 + 1 }, "total": sent,
+      ])
     case .idle:
       idle.continuation.yield(())
       if signalIdle {
@@ -183,7 +206,9 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
       if acceptsMoves {
         uid += 1
         next = uid + 1
-        return try json(["uidValidity": destination == "Saved" ? archiveValidity : validity, "uid": uid])
+        return try json([
+          "uidValidity": destination == "Saved" ? archiveValidity : validity, "uid": uid,
+        ])
       }
       if destination == imapChoices["junk"] { return try json([:]) }
       throw MailboxFailure.unavailable
@@ -292,7 +317,9 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
   #expect(await store.changes.isEmpty)
   try await worker.refresh()
   let current = try #require(try await worker.folder("Filed", in: inbox).first)
-  await #expect(throws: MailboxFailure.invalidated) { try await worker.organize(.spam, current, in: inbox) }
+  await #expect(throws: MailboxFailure.invalidated) {
+    try await worker.organize(.spam, current, in: inbox)
+  }
   await worker.close(inbox)
 }
 
@@ -363,7 +390,8 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
   #expect(visible.downloaded == 3 && visible.total == 3)
 }
 
-@Test(arguments: [true, false]) func imapSettlementAfterExternalLoss(sourceGone: Bool) async throws {
+@Test(arguments: [true, false]) func imapSettlementAfterExternalLoss(sourceGone: Bool) async throws
+{
   let store = IMAPFixture(choices: ["junk": "Saved"])
   let worker = MailboxWorker(mailbox: store, profile: "personal")
   try await worker.refresh()
@@ -392,18 +420,21 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
   let inbox = try await worker.open(profile: "personal")
   #expect(try await worker.folder("Filed", in: inbox).first?.message.recipients != nil)
   await store.combineSentAndAll(true)
-  let search = try await worker.search("from:pat after:2026/01/01 status before:2026-02-30", in: inbox)
+  let search = try await worker.search(
+    "from:pat after:2026/01/01 status before:2026-02-30", in: inbox)
   try await worker.refresh()
   let rows = try await worker.folder("Filed", in: inbox)
   let history = try await worker.historyPage(0, in: inbox, folder: "Filed")
   #expect(rows.count == 1 && history.count == 1 && search.count == 3)
   #expect((rows + history + search).allSatisfy { $0.message.recipients == nil })
   await store.combineSentAndAll(false)
-  let fresh = try await worker.search("from:pat after:2026/01/01 status before:2026-02-30", in: inbox)
+  let fresh = try await worker.search(
+    "from:pat after:2026/01/01 status before:2026-02-30", in: inbox)
   #expect(fresh.compactMap { $0.message.recipients } == [["sam@example.org"]])
 }
 
-@Test(.timeLimit(.minutes(1))) @MainActor func idleRefreshesReminderPreferencesBeforeReconciliation() async throws {
+@Test(.timeLimit(.minutes(1))) @MainActor
+func idleRefreshesReminderPreferencesBeforeReconciliation() async throws {
   let vault = DeliveryFixture()
   let store = IMAPFixture(account: vault.accountID)
   let worker = MailboxWorker(mailbox: store, profile: "personal")
@@ -411,7 +442,8 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
   await store.announceChange()
   var refreshed = false
   var reconciled = false
-  let runtime = RefreshCoordinator(outbox: vault.reopen(), workers: [worker],
+  let runtime = RefreshCoordinator(
+    outbox: vault.reopen(), workers: [worker],
     hold: { _ in false }, release: {}, route: { _ in nil },
     refreshReminderPreferences: { refreshed = true },
     reconcile: { _ in reconciled = refreshed })
@@ -435,7 +467,9 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
   #expect(snapshot.imapRoles["sent"] == "Filed")
   #expect(snapshot.downloaded == 4 && snapshot.complete)
   #expect(try await worker.historyPage(0, in: inbox).first?.message.id == "7.3.INBOX")
-  #expect(try await worker.search("from:pat after:2026/01/01 status before:2026-02-30", in: inbox).count == 3)
+  #expect(
+    try await worker.search("from:pat after:2026/01/01 status before:2026-02-30", in: inbox).count
+      == 3)
   let before = await store.closes()
   let watch = Task {
     defer { store.idle.continuation.finish() }
@@ -475,7 +509,8 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
   }
 }
 
-@Test(arguments: [true, false]) func imapCancellationKeepsDefinitiveReceipt(copy: Bool) async throws {
+@Test(arguments: [true, false]) func imapCancellationKeepsDefinitiveReceipt(copy: Bool) async throws
+{
   let store = IMAPFixture()
   if copy { await store.useCopy() } else { await store.allowMoves() }
   let worker = MailboxWorker(mailbox: store, profile: "personal")
@@ -504,7 +539,8 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
   let i = try #require(state.history?.firstIndex { $0.folder == "INBOX" })
   state.history?[i].checking = 0
   let missing = try #require(state.history?[i].segments.first?.name)
-  _ = try await store.commit(document: state.encoded(over: base.document),
+  _ = try await store.commit(
+    document: state.encoded(over: base.document),
     expectedRevision: base.revision, segments: [:], keep: state.names.subtracting([missing]))
   let reopened = MailboxWorker(mailbox: store, profile: "personal")
   _ = try await reopened.backfillStep()
@@ -513,7 +549,9 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
   #expect(state.names.subtracting(rebuilt.names) == [missing])
 }
 
-@Test(arguments: [true, false]) func imapRejectedDeletionPublishesBeforeDrainingTheTail(reset: Bool) async throws {
+@Test(arguments: [true, false]) func imapRejectedDeletionPublishesBeforeDrainingTheTail(reset: Bool)
+  async throws
+{
   let store = IMAPFixture()
   await store.useCopy()
   await store.refuseDeletion(true)
@@ -527,7 +565,9 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
   try await worker.organize(.read, other, in: inbox)
   await #expect(throws: MailboxFailure.unavailable) { try await worker.reconnect() }
   let refusal = try #require(await updates.next())
-  #expect(refusal.rejected != nil && refusal.pending == 1 && refusal.rows.first?.message.id == row.message.id)
+  #expect(
+    refusal.rejected != nil && refusal.pending == 1
+      && refusal.rows.first?.message.id == row.message.id)
   try await worker.reconnect()
   #expect(await store.changes == ["copy", "delete 3", "flag"])
   #expect(await updates.next()?.pending == 0)
@@ -545,7 +585,9 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
     _ = try await reopened.archive(retry, in: window)
     try await reopened.reconnect()
     #expect(await store.changes == ["copy", "delete 3", "flag"])
-    #expect(try IMAPState.decode(await store.read().document).partialCopies?.first?.copied.uidValidity == 9)
+    #expect(
+      try IMAPState.decode(await store.read().document).partialCopies?.first?.copied.uidValidity
+        == 9)
   } else {
     #expect(await store.changes == ["copy", "delete 3", "flag", "delete 3", "expunge 3"])
   }
@@ -618,11 +660,14 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
     _ = try await worker.archive(row, in: inbox)
     await #expect(throws: MailboxFailure.unavailable) { try await worker.reconnect() }
     let text = try #require(await store.read().document)
-    let root = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../../../packages/mail-core")
+    let root = URL(filePath: #filePath).deletingLastPathComponent().appending(
+      path: "../../../../packages/mail-core")
     let process = Process()
     process.executableURL = URL(filePath: "/usr/bin/env")
     process.currentDirectoryURL = root.standardizedFileURL
-    process.arguments = ["node", "--input-type=module", "-e", """
+    process.arguments = [
+      "node", "--input-type=module", "-e",
+      """
       import {readFileSync} from 'node:fs'
       import {deepStrictEqual, strictEqual} from 'node:assert'
       import * as Effect from 'effect/Effect'
@@ -633,7 +678,8 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
       deepStrictEqual(document.pending[0].copied, {uidValidity: 9, uid: 20})
       strictEqual(document.pending[0].owner.profile, 'personal')
       process.stdout.write(Effect.runSync(encodeDocument(document)))
-      """]
+      """,
+    ]
     let input = Pipe()
     let output = Pipe()
     process.standardOutput = output
@@ -641,7 +687,8 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
     try process.run()
     try input.fileHandleForWriting.write(contentsOf: Data(text.utf8))
     try input.fileHandleForWriting.close()
-    let rewritten = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+    let rewritten = String(
+      decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
     process.waitUntilExit()
     #expect(process.terminationStatus == 0)
     let moved = IMAPFixture(profile: "work")

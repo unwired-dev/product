@@ -21,8 +21,9 @@ func texts(_ element: AXUIElement) -> [String] {
 
 func walk(_ element: AXUIElement, _ visit: (AXUIElement, Int) -> Bool, depth: Int = 0) -> Bool {
   if visit(element, depth) { return true }
-  for child in attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? [] {
-    if walk(child, visit, depth: depth + 1) { return true }
+  for child in attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? []
+  where walk(child, visit, depth: depth + 1) {
+    return true
   }
   return false
 }
@@ -45,7 +46,7 @@ func locate(_ label: String, _ timeout: Double) -> AXUIElement {
     if let found { return found }
     Thread.sleep(forTimeInterval: 0.25)
   }
-  FileHandle.standardError.write("ax: \(label) not found\n".data(using: .utf8)!)
+  FileHandle.standardError.write(Data("ax: \(label) not found\n".utf8))
   exit(1)
 }
 
@@ -56,14 +57,15 @@ case "press":
   // verifies the resulting state with its next wait.
   let result = AXUIElementPerformAction(locate(arguments[3], timeout), kAXPressAction as CFString)
   if result != .success {
-    FileHandle.standardError.write("ax: press returned \(result.rawValue)\n".data(using: .utf8)!)
+    FileHandle.standardError.write(Data("ax: press returned \(result.rawValue)\n".utf8))
   }
 case "value": print(attribute(locate(arguments[3], timeout), kAXValueAttribute) ?? "")
 case "wait": _ = locate(arguments[3], timeout)
 default:
   _ = walk(app) { element, depth in
     let role = attribute(element, kAXRoleAttribute) as? String ?? ""
-    print(String(repeating: "  ", count: depth) + role + " " + texts(element).joined(separator: " | "))
+    print(
+      String(repeating: "  ", count: depth) + role + " " + texts(element).joined(separator: " | "))
     return false
   }
 }

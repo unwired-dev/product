@@ -29,12 +29,17 @@ import Observation
 
   private(set) var assistance: AssistanceSession?
 
-  init(workers: [MailboxWorker], readOnly: Bool = false, assistance settings: AssistanceSettings? = nil,
-    preferences: PreferenceStore? = nil) {
+  init(
+    workers: [MailboxWorker], readOnly: Bool = false,
+    assistance settings: AssistanceSettings? = nil,
+    preferences: PreferenceStore? = nil
+  ) {
     self.workers = workers
     self.preferences = preferences
     comparison = readOnly
-    if let settings, workers.count == 1, let worker = workers.first, let profile = worker.scope.profile {
+    if let settings, workers.count == 1, let worker = workers.first,
+      let profile = worker.scope.profile
+    {
       assistance = settings.session(profile: profile, mailbox: worker.scope) { [weak self] in
         self?.body != nil && self?.selected != nil
       }
@@ -55,18 +60,20 @@ import Observation
   func showOlder(_ page: MailboxProjection.Page) async { await window?.showOlder(page) }
 
   func canMarkRead(_ row: MailboxProjection.Row) -> Bool {
-    canChange && row.message.draft != true && snapshot?.coverage.contains {
-      $0.scope == row.id.thread.scope && !$0.cacheOnly && $0.failure == nil
-    } == true
+    canChange && row.message.draft != true
+      && snapshot?.coverage.contains {
+        $0.scope == row.id.thread.scope && !$0.cacheOnly && $0.failure == nil
+      } == true
   }
 
   func canSpam(_ row: MailboxProjection.Row) -> Bool {
     canChange && snapshot?.canSpam(row) == true
   }
 
-  func observe(profile: String, view: MailView = .inboxes, pins: Set<MailboxProjection.PinID> = [],
-    query: String = "") async
-  {
+  func observe(
+    profile: String, view: MailView = .inboxes, pins: Set<MailboxProjection.PinID> = [],
+    query: String = ""
+  ) async {
     guard !Task.isCancelled else { return }
     let previous = window
     reset()
@@ -117,7 +124,9 @@ import Observation
   }
 
   func select(_ id: MailboxProjection.ID?) {
-    if let window, let query = loadedQuery, !query.isEmpty, let scope = (id ?? selection)?.thread.scope {
+    if let window, let query = loadedQuery, !query.isEmpty,
+      let scope = (id ?? selection)?.thread.scope
+    {
       Task { await window.recheckBodies(in: scope) }
     }
     assistance?.cancel()
@@ -205,7 +214,8 @@ import Observation
 
   func change(_ action: SearchCoordinator.Action, _ id: MailboxProjection.ID) {
     guard canChange, let row = snapshot?.rows.first(where: { $0.id == id }),
-      action != .toggleRead || canMarkRead(row), action != .spam || canSpam(row) else { return }
+      action != .toggleRead || canMarkRead(row), action != .spam || canSpam(row)
+    else { return }
     lastChange = action
     let report: @Sendable () -> Void = { [weak notices] in
       Task { @MainActor in notices?.spamRejected = true }
@@ -221,8 +231,10 @@ import Observation
     apply { try await $0.undo() }
   }
 
-  private func apply(in scope: MailboxScope? = nil,
-    _ change: @escaping (SearchCoordinator) async throws -> SearchCoordinator.Outcome) {
+  private func apply(
+    in scope: MailboxScope? = nil,
+    _ change: @escaping (SearchCoordinator) async throws -> SearchCoordinator.Outcome
+  ) {
     guard let window else { return }
     saving = true
     acknowledgeFailure()

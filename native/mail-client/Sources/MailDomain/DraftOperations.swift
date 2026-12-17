@@ -11,8 +11,10 @@ public typealias EmptyDraftClose = (id: String, tokens: Set<String>)
   var accountID: String { get }
   func profile(_ connection: String) throws -> String
   func read() async throws -> (revision: Int, document: String?)
-  func commit(_ document: String, expected: Int, keep: [String], consuming: String?,
-    closingEmpty: EmptyDraftClose?) async throws -> Int
+  func commit(
+    _ document: String, expected: Int, keep: [String], consuming: String?,
+    closingEmpty: EmptyDraftClose?
+  ) async throws -> Int
   func recoveries() async throws -> [DraftJournal]
   func journal(id: String, document: String, assets: [String]) async throws -> String
   func forget(id: String, token: String) async throws

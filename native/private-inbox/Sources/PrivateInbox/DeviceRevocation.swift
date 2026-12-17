@@ -51,7 +51,8 @@ extension RegistrationStore {
       return
     }
     // Retire the locator and record the outcome in one Keychain write.
-    vault.supersededRemoval = recoveryKeyCurrent && vault.ring.current == keyEpoch
+    vault.supersededRemoval =
+      recoveryKeyCurrent && vault.ring.current == keyEpoch
       ? nil : pending.request.proposalId
     vault.revocation = nil
     try saveVault(vault)

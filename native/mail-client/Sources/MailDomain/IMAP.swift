@@ -5,9 +5,10 @@ public struct IMAPSetup: Sendable, Equatable {
   public let port, smtpPort: Int
   public let startTLS: Bool
 
-  public init(address: String, host: String, port: Int, username: String,
-    smtpHost: String, smtpPort: Int, startTLS: Bool, smtpUsername: String)
-  {
+  public init(
+    address: String, host: String, port: Int, username: String,
+    smtpHost: String, smtpPort: Int, startTLS: Bool, smtpUsername: String
+  ) {
     self.address = address.trimmingCharacters(in: .whitespacesAndNewlines)
     self.host = host.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     self.port = port
@@ -25,9 +26,15 @@ public struct IMAPSetup: Sendable, Equatable {
 /// passwords directly to the adapter that will verify the reviewed endpoints.
 public struct IMAPLogin {
   package let setup: IMAPSetup
-  package let connect: @MainActor (any SessionOperations, MailboxScope.Account, String) async throws -> Void
+  package let connect:
+    @MainActor (any SessionOperations, MailboxScope.Account, String) async throws -> Void
 
-  package init(_ setup: IMAPSetup, connect: @escaping @MainActor (any SessionOperations, MailboxScope.Account, String) async throws -> Void) {
+  package init(
+    _ setup: IMAPSetup,
+    connect:
+      @escaping @MainActor (any SessionOperations, MailboxScope.Account, String) async throws ->
+      Void
+  ) {
     self.setup = setup
     self.connect = connect
   }
@@ -38,10 +45,12 @@ public enum IMAPRequest: Sendable {
   case open, capabilities, list
   case examine(String), select(String)
   case newest(count: Int, total: Int), from(UInt32), envelopes([UInt32]), flags([UInt32])
-  case search(String, text: String, fields: [(key: String, value: String)]), sent(String, messageID: String)
+  case search(String, text: String, fields: [(key: String, value: String)]), sent(
+    String, messageID: String)
   case idle(String, seconds: Int)
   case mark(UInt32, flag: Flag, set: Bool)
-  case move(UInt32, to: String, intent: String), copy(UInt32, to: String, intent: String), expunge(UInt32)
+  case move(UInt32, to: String, intent: String), copy(UInt32, to: String, intent: String), expunge(
+    UInt32)
   case receipt(String)
   case history(String, above: UInt32, below: UInt32?, known: [UInt32])
 

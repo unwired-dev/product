@@ -41,7 +41,8 @@
         guard UIApplication.shared.isProtectedDataAvailable else { lock(); return }
         state = try? session.adapter?.state()
         if case .account(let current) = state, !current.pendingDevice,
-          let refresh = session.refresh, refresh.workers.first?.scope.account == current.account {
+          let refresh = session.refresh, refresh.workers.first?.scope.account == current.account
+        {
           if runtime !== refresh { pins = nil }
           runtime = refresh
           sending = session.adapter.flatMap { try? Sending($0, account: current.account) }
@@ -54,10 +55,14 @@
         ready = true
       }
 
-      func pins(for account: MailboxScope.Account, using adapter: AppleSession) throws -> MobilePins {
-        guard let runtime, account == runtime.workers.first?.scope.account else { throw SessionFailure.unavailable }
+      func pins(for account: MailboxScope.Account, using adapter: AppleSession) throws -> MobilePins
+      {
+        guard let runtime, account == runtime.workers.first?.scope.account else {
+          throw SessionFailure.unavailable
+        }
         if let pins { return pins }
-        let opened = MobilePins(vault: try adapter.collections(account: account), workers: runtime.workers)
+        let opened = MobilePins(
+          vault: try adapter.collections(account: account), workers: runtime.workers)
         pins = opened
         return opened
       }
@@ -106,7 +111,8 @@
       @State private var offer: MailboxScope?
       @State private var notificationFailed = false
     #else
-      private static let mode = Bundle.main.object(forInfoDictionaryKey: "UnwiredMobileFixtures") as? String
+      private static let mode =
+        Bundle.main.object(forInfoDictionaryKey: "UnwiredMobileFixtures") as? String
       @State private var unavailable = MobileWindow.mode == "unavailable"
       @State private var offer: MobileMailbox?
 
@@ -118,21 +124,30 @@
       private static let drafts = DraftRepository(store)
       private static let pins = MobilePins()
 
-      static func fixtures(mode: String, directory: URL, identifier: String) async throws -> [InboxConnection] {
+      static func fixtures(mode: String, directory: URL, identifier: String) async throws
+        -> [InboxConnection]
+      {
         let tablet = UIDevice.current.userInterfaceIdiom == .pad
         let search = mode == "search"
-        let mailboxes: [MobileMailbox] = mode == "offer" || (tablet && search) ? [.gmail] : [.gmail, .icloud]
+        let mailboxes: [MobileMailbox] =
+          mode == "offer" || (tablet && search) ? [.gmail] : [.gmail, .icloud]
         var result = [InboxConnection]()
         for (index, fixture) in mailboxes.enumerated() {
           let seed = try fixture.seed(tablet: tablet, search: search)
-          let provider = try fixture.provider(account: store.accountID, directory: directory, unread: seed.unread)
-          let mailbox = PilotMailbox(provider: provider, directory: directory, identifier: identifier, slot: index)
+          let provider = try fixture.provider(
+            account: store.accountID, directory: directory, unread: seed.unread)
+          let mailbox = PilotMailbox(
+            provider: provider, directory: directory, identifier: identifier, slot: index)
           try await mailbox.prepare(seed: seed.document, bodies: seed.bodies)
-          result.append(InboxConnection(address: fixture.address, worker: MailboxWorker(mailbox: mailbox, profile: "personal"),
-            providerLabel: fixture == .gmail ? "Gmail" : "iCloud Mail",
-            previousAliases: fixture == .gmail ? ["mara@novak.cz"] : []) {
-            await mailbox.reconnect()
-          })
+          result.append(
+            InboxConnection(
+              address: fixture.address,
+              worker: MailboxWorker(mailbox: mailbox, profile: "personal"),
+              providerLabel: fixture == .gmail ? "Gmail" : "iCloud Mail",
+              previousAliases: fixture == .gmail ? ["mara@novak.cz"] : []
+            ) {
+              await mailbox.reconnect()
+            })
         }
         _ = try await drafts.create(store.leaseDraft(tablet: tablet), profile: "personal")
         return result
@@ -163,7 +178,9 @@
           #if REGISTRATION
             if installation.ready { account } else { ProgressView() }
           #else
-            if let mode = Self.mode, ["signin", "pending", "connect", "signout", "deletion"].contains(mode) {
+            if let mode = Self.mode,
+              ["signin", "pending", "connect", "signout", "deletion"].contains(mode)
+            {
               MobileAccount.fixture(mode)
             } else {
               ProgressView().task { load() }
@@ -186,16 +203,21 @@
         route()
       }
       .onChange(of: scene.map(ObjectIdentifier.init)) { route() }
-      .alert("Notify me about new mail?", isPresented: Binding(
-        get: { offer != nil && scene != nil && unlocked }, set: { if !$0 { offer = nil } }
-      ), presenting: offer) { scope in
+      .alert(
+        "Notify me about new mail?",
+        isPresented: Binding(
+          get: { offer != nil && scene != nil && unlocked }, set: { if !$0 { offer = nil } }
+        ), presenting: offer
+      ) { scope in
         Button("Not Now", role: .cancel) {}
         Button("Allow") {
           #if REGISTRATION
             Task { await enableNotifications(scope) }
           #endif
         }
-      } message: { _ in Text("Turn on notifications for your first mailbox. You can change this in Settings.") }
+      } message: { _ in
+        Text("Turn on notifications for your first mailbox. You can change this in Settings.")
+      }
       #if REGISTRATION
         .background(WindowIdentity(identifier: $identifier, view: anchor))
         .onChange(of: identifier) { route() }
@@ -206,16 +228,21 @@
           scene?.updateDefaults(sending?.values ?? [:], revisions: sending?.revisions)
         }
         .onChange(of: installation.ready) { route() }
-        .alert(session.catalog.text("notifications.changeFailed"), isPresented: $notificationFailed) { Button("OK") {} }
-        .alert("Connect a mailbox, then open the link again.", isPresented: $repeatLink) { Button("OK") {} }
+        .alert(session.catalog.text("notifications.changeFailed"), isPresented: $notificationFailed)
+        { Button("OK") {} }
+        .alert("Connect a mailbox, then open the link again.", isPresented: $repeatLink) {
+          Button("OK") {}
+        }
       #endif
     }
 
     #if REGISTRATION
       private func enableNotifications(_ scope: MailboxScope) async {
         do {
-          guard let runtime = installation.runtime, runtime.workers.contains(where: { $0.scope == scope }),
-            let adapter = session.adapter else { throw SessionFailure.unavailable }
+          guard let runtime = installation.runtime,
+            runtime.workers.contains(where: { $0.scope == scope }),
+            let adapter = session.adapter
+          else { throw SessionFailure.unavailable }
           let choice = try await adapter.notificationChoice(in: scope)
           if !choice.enabled {
             _ = try await adapter.notificationChoice(in: scope, change: (true, choice.version))
@@ -253,20 +280,31 @@
         unavailable = false
         guard let runtime = installation.runtime else { return }
         do {
-          guard let adapter = session.adapter, case .account(let active) = installation.state else { return }
+          guard let adapter = session.adapter, case .account(let active) = installation.state else {
+            return
+          }
           let connections = try runtime.workers.map { worker in
             let identity = try adapter.identity(in: worker.scope)
             let mailbox = active.mailboxes.first { $0.id == worker.scope.connection.id }
             let domain = identity.address.split(separator: "@").last?.lowercased() ?? ""
-            let icloud = mailbox?.consent == nil && ["icloud.com", "me.com", "mac.com"].contains(domain)
-            let provider = session.catalog.text(icloud ? "imap.providers.icloud" : "mailProviders." + (mailbox?.consent?.rawValue ?? "imap"))
-            return InboxConnection(address: identity.address, worker: worker, canSend: identity.canSend,
-              providerLabel: provider, previousAliases: identity.previousAliases, assistance: session.assistance) {}
+            let icloud =
+              mailbox?.consent == nil && ["icloud.com", "me.com", "mac.com"].contains(domain)
+            let provider = session.catalog.text(
+              icloud
+                ? "imap.providers.icloud"
+                : "mailProviders." + (mailbox?.consent?.rawValue ?? "imap"))
+            return InboxConnection(
+              address: identity.address, worker: worker, canSend: identity.canSend,
+              providerLabel: provider, previousAliases: identity.previousAliases,
+              assistance: session.assistance
+            ) {}
           }
           guard let first = runtime.workers.first else { return }
           let sending = try MobileInstallation.Sending(adapter, account: first.scope.account)
-          scene = MobileScene(connections: connections, drafts: runtime.drafts, outbox: runtime.outbox,
-            catalog: session.catalog, preferences: PreferenceStore(adapter, account: first.scope.account),
+          scene = MobileScene(
+            connections: connections, drafts: runtime.drafts, outbox: runtime.outbox,
+            catalog: session.catalog,
+            preferences: PreferenceStore(adapter, account: first.scope.account),
             pins: try installation.pins(for: first.scope.account, using: adapter),
             savePDF: saveMessagePDF, transfer: { AppleRemoteImages() })
           scene?.updateDefaults(sending.values, revisions: sending.revisions)
@@ -277,7 +315,8 @@
             let mailboxes = try await connections()
             guard !mailboxes.isEmpty else { throw MailboxFailure.unavailable }
             let offline: @Sendable () -> any RemoteImages = { OfflineImages() }
-            scene = MobileScene(connections: mailboxes, drafts: Self.drafts, outbox: nil, catalog: InterfaceCatalog(),
+            scene = MobileScene(
+              connections: mailboxes, drafts: Self.drafts, outbox: nil, catalog: InterfaceCatalog(),
               pins: Self.pins, settings: Self.mode != nil, savePDF: saveMessagePDF,
               transfer: Self.mode == nil ? nil : offline)
             if Self.mode == "settings" { scene?.account = true }

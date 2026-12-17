@@ -2,11 +2,14 @@ import Foundation
 
 // Keep the readable copy only for the lifetime of the system Save to Files panel.
 // Startup removes remnants from a terminated application.
-@MainActor public func withMessagePDF(_ bytes: Data, subject: String,
-  present: @MainActor (URL) async throws -> Bool) async throws -> Bool
-{
-  var stem = subject.components(separatedBy: CharacterSet(charactersIn: "/:").union(.controlCharacters))
-    .joined(separator: "-").trimmingCharacters(in: .whitespacesAndNewlines)
+@MainActor public func withMessagePDF(
+  _ bytes: Data, subject: String,
+  present: @MainActor (URL) async throws -> Bool
+) async throws -> Bool {
+  var stem = subject.components(
+    separatedBy: CharacterSet(charactersIn: "/:").union(.controlCharacters)
+  )
+  .joined(separator: "-").trimmingCharacters(in: .whitespacesAndNewlines)
   if stem.lowercased().hasSuffix(".pdf") { stem.removeLast(4) }
   var name = ""
   var remaining = 251
@@ -17,7 +20,8 @@ import Foundation
     name.append(character)
   }
   name = (name.isEmpty ? "Message" : name) + ".pdf"
-  let file = try stageExport(bytes, named: name, under: PrivateInboxStore.Staging.application.messagePDFExports)
+  let file = try stageExport(
+    bytes, named: name, under: PrivateInboxStore.Staging.application.messagePDFExports)
   defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
   return try await present(file)
 }

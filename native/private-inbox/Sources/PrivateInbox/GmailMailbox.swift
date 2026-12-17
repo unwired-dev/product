@@ -87,8 +87,9 @@ extension RegistrationStore {
 
   // Opens several connections' caches as `prepareMailbox` and `openMailbox` open one, behind one
   // revocation query for their shared account; each connection's failure stays its own.
-  func openSavedMailboxes(_ ids: [String]) async throws -> [String: Result<[String: Any], any Error>]
-  {
+  func openSavedMailboxes(_ ids: [String]) async throws -> [String: Result<
+    [String: Any], any Error
+  >] {
     let generations = Dictionary(ids.map { ($0, mailboxGeneration($0)) }) { first, _ in first }
     guard let saved = try load(), saved.accountRemoval == nil, let product = saved.product else {
       throw PrivateInboxError.mailboxInvalidated
@@ -146,7 +147,8 @@ extension RegistrationStore {
 
   // A connection that is gone or needs authorization again reaches no credential.
   func connectedMailbox(_ id: String) throws -> (Data, GmailRegistrationReceipt) {
-    guard let saved = try load(), saved.accountRemoval == nil, let connection = saved.connection(id),
+    guard let saved = try load(), saved.accountRemoval == nil,
+      let connection = saved.connection(id),
       connection.authorizationNeeded != true
     else { throw RegistrationError.gmailUnavailable }
     return (connection.credential, connection.receipt)
@@ -181,18 +183,23 @@ extension RegistrationStore {
 
   // This read is native-only. Ask for the minimum fields, excluding signatures
   // and outbound relay settings, and keep the bridge's path allowlist unchanged.
-  func acceptedAliases(connection: String, address: String, generation: String,
-    gate: RegistrationOperationGate) async throws -> [String]
-  {
+  func acceptedAliases(
+    connection: String, address: String, generation: String,
+    gate: RegistrationOperationGate
+  ) async throws -> [String] {
     struct Alias: Decodable {
       let sendAsEmail: String
       let isPrimary: Bool?
       let verificationStatus: String?
     }
     struct List: Decodable { let sendAs: [Alias] }
-    guard let url = URL(string: "https://gmail.googleapis.com/gmail/v1/users/me/settings/sendAs"
-      + "?fields=sendAs(sendAsEmail,isPrimary,verificationStatus)") else { throw RegistrationError.unavailable }
-    let response = try await gmail(url: url, body: nil, method: "GET", connection: connection,
+    guard
+      let url = URL(
+        string: "https://gmail.googleapis.com/gmail/v1/users/me/settings/sendAs"
+          + "?fields=sendAs(sendAsEmail,isPrimary,verificationStatus)")
+    else { throw RegistrationError.unavailable }
+    let response = try await gmail(
+      url: url, body: nil, method: "GET", connection: connection,
       address: address, generation: generation, gate: gate)
     guard let status = response["status"] as? Int, let body = response["body"] as? String else {
       throw RegistrationError.unavailable
@@ -211,7 +218,8 @@ extension RegistrationStore {
     var seen = Set([address.lowercased()])
     return list.sendAs.compactMap { alias in
       guard alias.verificationStatus == "accepted", Self.envelopeAddress(alias.sendAsEmail),
-        seen.insert(alias.sendAsEmail.lowercased()).inserted else { return nil }
+        seen.insert(alias.sendAsEmail.lowercased()).inserted
+      else { return nil }
       return alias.sendAsEmail
     }
   }
@@ -382,7 +390,7 @@ extension RegistrationStore {
       identity = try await outside(gate) { try await self.provider.refresh(credential) }
     } catch is CancellationError {
       throw CancellationError()
-    } catch where !current() {
+    } catch  where !current() {
       // The connection changed while its old credential renewed.
       throw PrivateInboxError.mailboxInvalidated
     } catch is RegistrationError {
@@ -431,7 +439,7 @@ extension RegistrationStore {
     } catch RegistrationError.unavailable where sending {
       // It never left this device, so it is safe to try again.
       throw RegistrationError.unavailable
-    } catch where sending {
+    } catch  where sending {
       throw PrivateInboxError.deliveryUnknown
     } catch is GmailRequestInterrupted {
       throw RegistrationError.unavailable
@@ -457,7 +465,8 @@ extension RegistrationStore {
     }
     let (revision, document, mailbox) = try await mailboxWork(owner: owner) { mailCache, mailbox in
       let cache = try mailCache.readMailboxDocument(
-        connection: id, address: mailbox.address, subject: mailbox.subject, requireOwner: requireOwner)
+        connection: id, address: mailbox.address, subject: mailbox.subject,
+        requireOwner: requireOwner)
       return (cache.revision, cache.document, mailbox)
     }
     return try mailboxSnapshot(
@@ -488,12 +497,14 @@ extension RegistrationStore {
   {
     try await writeMailbox(
       connection: id, address: address, expectedRevision: expectedRevision, document: document,
-      generation: generation, history: history, requireOwner: false).bridgeValue
+      generation: generation, history: history, requireOwner: false
+    ).bridgeValue
   }
 
   func writeMailbox(
     connection id: String, address: String, expectedRevision: Int, document: String,
-    generation: String, history: (segments: [String: String], keep: Set<String>)?, requireOwner: Bool
+    generation: String, history: (segments: [String: String], keep: Set<String>)?,
+    requireOwner: Bool
   ) async throws -> MailboxSnapshot {
     let owner = { [self] () throws -> String in
       guard mailboxGeneration(id).uuidString == generation else {
@@ -543,7 +554,9 @@ extension RegistrationStore {
     guard mailCache != nil else { throw RegistrationError.unavailable }
     let mailbox = try connectedMailbox(id).1
     let open = verifiedMailboxes.contains(id)
-    guard open || cacheOnlyMailboxes.contains(id) else { throw PrivateInboxError.mailboxInvalidated }
+    guard open || cacheOnlyMailboxes.contains(id) else {
+      throw PrivateInboxError.mailboxInvalidated
+    }
     guard open || !verified else { throw RegistrationError.unavailable }
     guard mailbox.address == address, mailboxGeneration(id).uuidString == generation else {
       throw PrivateInboxError.mailboxInvalidated
@@ -715,7 +728,9 @@ extension RegistrationStore {
   func openRemoteContent(
     connection: String, address: String, generation: String, id: String, url: String
   ) async throws -> [String: Any] {
-    guard let account = try load()?.product?.productAccountId else { throw RegistrationError.unavailable }
+    guard let account = try load()?.product?.productAccountId else {
+      throw RegistrationError.unavailable
+    }
     let data = try await bodyWork(
       connection: connection, address: address, generation: generation, verified: false
     ) {
@@ -728,7 +743,9 @@ extension RegistrationStore {
   func touchRemoteContent(
     connection: String, address: String, generation: String, id: String, url: String
   ) async throws -> [String: Any] {
-    guard let account = try load()?.product?.productAccountId else { throw RegistrationError.unavailable }
+    guard let account = try load()?.product?.productAccountId else {
+      throw RegistrationError.unavailable
+    }
     try await bodyWork(
       connection: connection, address: address, generation: generation, verified: false
     ) {
@@ -750,13 +767,17 @@ extension RegistrationStore {
     else { throw RegistrationError.unavailable }
     let protected = try pairs.map { pair in
       guard let mailbox = saved.connection(pair[0]) else { throw RegistrationError.unavailable }
-      return (connection: pair[0], address: mailbox.receipt.address, subject: mailbox.receipt.subject, id: pair[1], url: pair[2])
+      return (
+        connection: pair[0], address: mailbox.receipt.address, subject: mailbox.receipt.subject,
+        id: pair[1], url: pair[2]
+      )
     }
     let admitted = try await bodyWork(
       connection: connection, address: address, generation: generation, verified: false
     ) {
       try $0.commitRemoteContent(
-        account: account, connection: connection, address: address, subject: $1, id: id, url: url, data: data,
+        account: account, connection: connection, address: address, subject: $1, id: id, url: url,
+        data: data,
         protected: protected)
     }
     return ["admitted": admitted]
@@ -838,7 +859,8 @@ enum GmailTransport {
     request.timeoutInterval = 30
     do {
       return try await BoundedResponse.data(
-        for: request, session: session, limit: limit, progress: Self.progress, permitted: submissionAllowed)
+        for: request, session: session, limit: limit, progress: Self.progress,
+        permitted: submissionAllowed)
     } catch is SubmissionDenied {
       throw RegistrationError.unavailable
     } catch {
@@ -849,7 +871,8 @@ enum GmailTransport {
   // The address Gmail's profile names for a grant's access token, read without redirects and
   // bounded like every other Gmail read.
   static func profileAddress(token: String, session: URLSession) async throws -> String {
-    var request = URLRequest(url: URL(string: "https://gmail.googleapis.com/gmail/v1/users/me/profile")!)
+    var request = URLRequest(
+      url: URL(string: "https://gmail.googleapis.com/gmail/v1/users/me/profile")!)
     request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
     request.timeoutInterval = 30
     let (status, data) = try await BoundedResponse.data(
@@ -916,7 +939,7 @@ private struct SubmissionDenied: Error {}
 
 // One response's status and body, refused once it exceeds the limit, whether its length is
 // declared or streamed. `progress` hears a successful answer's bytes received so far, at most
-// every 100 ms.
+// every 100 ms. `lock` guards every `var`.
 final class BoundedResponse: NSObject, URLSessionDataDelegate, @unchecked Sendable {
   private let limit: Int
   private let progress: (@Sendable (Int) -> Void)?
@@ -1018,24 +1041,25 @@ final class BoundedResponse: NSObject, URLSessionDataDelegate, @unchecked Sendab
   func urlSession(
     _ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?
   ) {
-    let (continuation, result): (CheckedContinuation<(Int, Data), any Error>?, Result<(Int, Data), any Error>) =
-      lock.withLock {
-        if let completion { return (nil, completion) }
-        let continuation = self.continuation
-        self.continuation = nil
-        let result: Result<(Int, Data), any Error>
-        if overflow {
-          result = .failure(RegistrationError.unavailable)
-        } else if let error {
-          result = .failure(error)
-        } else if let status {
-          result = .success((status, data))
-        } else {
-          result = .failure(RegistrationError.unavailable)
+    let (continuation, result):
+      (CheckedContinuation<(Int, Data), any Error>?, Result<(Int, Data), any Error>) =
+        lock.withLock {
+          if let completion { return (nil, completion) }
+          let continuation = self.continuation
+          self.continuation = nil
+          let result: Result<(Int, Data), any Error>
+          if overflow {
+            result = .failure(RegistrationError.unavailable)
+          } else if let error {
+            result = .failure(error)
+          } else if let status {
+            result = .success((status, data))
+          } else {
+            result = .failure(RegistrationError.unavailable)
+          }
+          completion = result
+          return (continuation, result)
         }
-        completion = result
-        return (continuation, result)
-      }
     continuation?.resume(with: result)
   }
 }

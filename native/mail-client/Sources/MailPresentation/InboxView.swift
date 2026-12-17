@@ -17,7 +17,9 @@ extension InboxMessage {
 }
 
 extension InterfaceCatalog {
-  func rowDate(_ date: Date, now: Date, calendar: Calendar = .autoupdatingCurrent) -> (visible: String, spoken: String) {
+  func rowDate(_ date: Date, now: Date, calendar: Calendar = .autoupdatingCurrent) -> (
+    visible: String, spoken: String
+  ) {
     // Use each instant’s own offset so a midnight transition still advances the local date.
     let zone = calendar.timeZone
     func localDay(_ instant: Date) -> Int {
@@ -74,10 +76,12 @@ public struct InboxConnection {
   let assistance: AssistanceSettings?
   let reconnect: () async -> Void
 
-  public init(address: String, worker: MailboxWorker, canSend: Bool = true,
+  public init(
+    address: String, worker: MailboxWorker, canSend: Bool = true,
     providerLabel: String? = nil, previousAliases: [String] = [],
     assistance: AssistanceSettings? = nil,
-    reconnect: @escaping () async -> Void) {
+    reconnect: @escaping () async -> Void
+  ) {
     self.address = address
     self.providerLabel = providerLabel
     self.previousAliases = previousAliases
@@ -115,10 +119,11 @@ public struct InboxView<Document: View>: View {
   public var body: some View {
     if connections.indices.contains(connection) {
       MailWindow(
-        model: InboxModel(workers: connections[connection].workers, readOnly: connections[connection].readOnly,
+        model: InboxModel(
+          workers: connections[connection].workers, readOnly: connections[connection].readOnly,
           assistance: connections[connection].assistance),
         connections: connections,
-        connection: $connection, render: render
+        connection: $connection, render: render, settings: { EmptyView() }
       )
       .id(connections[connection].workers.map(ObjectIdentifier.init))
       .id(connections[connection].readOnly)
@@ -126,13 +131,13 @@ public struct InboxView<Document: View>: View {
   }
 }
 
-struct MailWindow<Document: View>: View {
-  @State var model: InboxModel
+struct MailWindow<Document: View, Settings: View>: View {
+  @State private var model: InboxModel
   let connections: [InboxConnection]
   @Binding var connection: Int
   let render: (ReaderBody.Rich, Binding<Bool>) -> Document
+  let settings: () -> Settings
   #if os(iOS)
-    var settings: (() -> AnyView)?
     @Environment(MobileScene.self) private var mobile: MobileScene?
     @State private var today = Date.now
     @AppStorage("dev.unwired.preference.command-palette-hint") private var hint = ""
@@ -151,6 +156,18 @@ struct MailWindow<Document: View>: View {
 
   private var colors: MailColors { MailColors(scheme: scheme) }
 
+  init(
+    model: InboxModel, connections: [InboxConnection], connection: Binding<Int>,
+    render: @escaping (ReaderBody.Rich, Binding<Bool>) -> Document,
+    settings: @escaping () -> Settings
+  ) {
+    self.settings = settings
+    _model = State(initialValue: model)
+    self.connections = connections
+    _connection = connection
+    self.render = render
+  }
+
   var body: some View {
     Group {
       if compact {
@@ -159,8 +176,10 @@ struct MailWindow<Document: View>: View {
             .navigationTitle("Inbox")
             #if os(iOS)
               .toolbarVisibility(
-                mobile?.searching == true && UIDevice.current.userInterfaceIdiom == .phone ? .hidden : .automatic,
-                for: .navigationBar)
+                mobile?.searching == true && UIDevice.current.userInterfaceIdiom == .phone
+                  ? .hidden : .automatic,
+                for: .navigationBar
+              )
               .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
@@ -187,10 +206,12 @@ struct MailWindow<Document: View>: View {
               )
             ) { detail() }
             #if os(iOS)
-              .navigationDestination(isPresented: Binding(
-                get: { UIDevice.current.userInterfaceIdiom == .phone && mobile?.account == true },
-                set: { mobile?.account = $0 }
-              )) { settings?() }
+              .navigationDestination(
+                isPresented: Binding(
+                  get: { UIDevice.current.userInterfaceIdiom == .phone && mobile?.account == true },
+                  set: { mobile?.account = $0 }
+                )
+              ) { settings() }
             #endif
         }
       } else {
@@ -205,7 +226,11 @@ struct MailWindow<Document: View>: View {
                 .frame(width: min(391, bounds.size.width * 0.47))
                 Divider()
                 NavigationStack { detail(narrow: true) }
-                  .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { mobile?.readerWidth = $0 }
+                  .onGeometryChange(for: CGFloat.self) {
+                    $0.size.width
+                  } action: {
+                    mobile?.readerWidth = $0
+                  }
               }
             } else {
               columns
@@ -218,7 +243,9 @@ struct MailWindow<Document: View>: View {
     }
     .tint(colors.primary)
     #if os(iOS)
-      .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in
+      .onReceive(
+        NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)
+      ) { _ in
         today = .now
       }
       .task(id: mobile?.query ?? "") {
@@ -261,7 +288,9 @@ struct MailWindow<Document: View>: View {
               }
               .buttonStyle(.plain).padding(.horizontal, 8)
               .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-              .background(mobile.allInboxes ? colors.ink.opacity(0.12) : .clear, in: .rect(cornerRadius: 7))
+              .background(
+                mobile.allInboxes ? colors.ink.opacity(0.12) : .clear, in: .rect(cornerRadius: 7)
+              )
               .accessibilityAddTraits(mobile.allInboxes ? .isSelected : [])
             }
           #endif
@@ -275,14 +304,15 @@ struct MailWindow<Document: View>: View {
               connection = index
             } label: {
               HStack {
-                Image(systemName: "tray").foregroundStyle(colors.ink)
+                Image(systemName: "tray").foregroundStyle(colors.ink).accessibilityHidden(true)
                 Text(connections[index].address).fontWeight(active ? .semibold : .regular)
               }
               .padding(.horizontal, 8)
               .frame(maxWidth: .infinity, minHeight: scale == 1 ? 28 : 44, alignment: .leading)
               .background(
                 active ? colors.ink.opacity(scheme == .light ? 0.12 : 0.16) : .clear,
-                in: RoundedRectangle(cornerRadius: 6 * scale))
+                in: RoundedRectangle(cornerRadius: 6 * scale)
+              )
               .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -311,7 +341,9 @@ struct MailWindow<Document: View>: View {
       list().navigationSplitViewColumnWidth(340 * scale)
         #if os(iOS)
           .toolbarVisibility(mobile == nil ? .automatic : .hidden, for: .navigationBar)
-          .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("mail-window")).minX } action: {
+          .onGeometryChange(for: CGFloat.self) {
+            $0.frame(in: .named("mail-window")).minX
+          } action: {
             mobile?.sidebarWidth = max(0, $0)
           }
           .onDisappear { mobile?.sidebarWidth = 0 }
@@ -319,7 +351,11 @@ struct MailWindow<Document: View>: View {
     } detail: {
       detail()
         #if os(iOS)
-          .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { mobile?.readerWidth = $0 }
+          .onGeometryChange(for: CGFloat.self) {
+            $0.size.width
+          } action: {
+            mobile?.readerWidth = $0
+          }
         #endif
     }
     .navigationSplitViewStyle(.balanced)
@@ -329,8 +365,12 @@ struct MailWindow<Document: View>: View {
     #if os(iOS)
       if let mobile { Task { await mobile.pins.reconnect() } }
       if let mobile, mobile.combined {
-        if await model.refreshSearch(profile: mobile.connection.profile, connections: mobile.profileMailboxes),
-          mobile.inbox === model { attempt += 1 }
+        if await model.refreshSearch(
+          profile: mobile.connection.profile, connections: mobile.profileMailboxes),
+          mobile.inbox === model
+        {
+          attempt += 1
+        }
         return
       }
     #endif
@@ -344,8 +384,10 @@ struct MailWindow<Document: View>: View {
         Button("Drafts", systemImage: "doc") { mobile.navigate(.drafts) }
           .frame(minHeight: 44)
         if mobile.hasSettings {
-          Button(mobile.catalog.text("settings.title"), systemImage: "gearshape") { mobile.navigate(.account) }
-            .frame(minHeight: 44)
+          Button(mobile.catalog.text("settings.title"), systemImage: "gearshape") {
+            mobile.navigate(.account)
+          }
+          .frame(minHeight: 44)
         }
       }
     }
@@ -379,16 +421,20 @@ struct MailWindow<Document: View>: View {
       Reader(render: render, model: model, message: message, compact: compact, narrow: narrow)
         .id(model.selection)
     } else {
-      Text("No Thread Selected").font(scale == 1 ? .title3 : .body).foregroundStyle(colors.secondary)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(colors.content.ignoresSafeArea())
+      Text("No Thread Selected").font(scale == 1 ? .title3 : .body).foregroundStyle(
+        colors.secondary
+      )
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
+      .background(colors.content.ignoresSafeArea())
     }
   }
 
   private var subtitle: String {
     #if os(iOS)
       if let mobile, mobile.allInboxes {
-        return compact ? "\(mobile.catalog.text("inbox.allInboxes")) · \(model.unread) unread" : "\(model.unread) unread"
+        return compact
+          ? "\(mobile.catalog.text("inbox.allInboxes")) · \(model.unread) unread"
+          : "\(model.unread) unread"
       }
     #endif
     return "\(connections[connection].address) · \(model.unread) unread"
@@ -422,21 +468,29 @@ struct MailWindow<Document: View>: View {
   #if os(iOS)
     private func commandHint(_ catalog: InterfaceCatalog) -> some View {
       let stacked = type.isAccessibilitySize
-      let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12)) : AnyLayout(HStackLayout(spacing: 12))
+      let layout =
+        stacked
+        ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
+        : AnyLayout(HStackLayout(spacing: 12))
       return layout {
         Image(systemName: "hand.draw").font(.body).foregroundStyle(colors.ink)
           .frame(width: 26).accessibilityHidden(true)
         VStack(alignment: .leading, spacing: 2) {
           Text(catalog.text("commands.hint")).font(.subheadline.weight(.semibold))
             .frame(minHeight: 40, alignment: .leading)
-          Text(catalog.text("commands.hintDetail")).font(.footnote).foregroundStyle(colors.secondary)
-            .frame(minHeight: 36, alignment: .leading)
+          Text(catalog.text("commands.hintDetail")).font(.footnote).foregroundStyle(
+            colors.secondary
+          )
+          .frame(minHeight: 36, alignment: .leading)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
-        Button { hint = "seen" } label: {
+        Button {
+          hint = "seen"
+        } label: {
           Image(systemName: "xmark").font(.footnote).foregroundStyle(colors.secondary)
-            .frame(width: 44, height: 44).background(colors.quiet, in: Circle()).contentShape(Rectangle())
+            .frame(width: 44, height: 44).background(colors.quiet, in: Circle()).contentShape(
+              Rectangle())
         }
         .buttonStyle(.plain).accessibilityLabel(catalog.text("commands.dismissHint"))
         .frame(maxWidth: stacked ? .infinity : nil, alignment: .trailing)
@@ -451,7 +505,9 @@ struct MailWindow<Document: View>: View {
       #if os(iOS)
         let rows = mobile?.visibleRows(snapshot.rows, now: today) ?? snapshot.rows
         let searching = mobile?.searching == true
-        let showHint = compact && !searching && mobile != nil && hint != "seen" && UIDevice.current.userInterfaceIdiom == .phone
+        let showHint =
+          compact && !searching && mobile != nil && hint != "seen"
+          && UIDevice.current.userInterfaceIdiom == .phone
         let showDays = !searching || UIDevice.current.userInterfaceIdiom == .pad
       #else
         let rows = snapshot.rows
@@ -463,10 +519,14 @@ struct MailWindow<Document: View>: View {
         VStack(alignment: compact ? .center : .leading, spacing: 1) {
           if !compact && !searching {
             #if os(iOS)
-              Text(mobile.map { $0.catalog.text($0.allInboxes ? "inbox.allInboxes" : "inbox.title") } ?? "Inbox")
-                .font(.headline).frame(minHeight: 23).padding(.top, narrow ? 0 : 7)
+              Text(
+                mobile.map { $0.catalog.text($0.allInboxes ? "inbox.allInboxes" : "inbox.title") }
+                  ?? "Inbox"
+              )
+              .font(.headline).frame(minHeight: 23).padding(.top, narrow ? 0 : 7)
             #endif
-            Text(subtitle).font(scale == 1 ? .subheadline : .footnote).foregroundStyle(colors.secondary)
+            Text(subtitle).font(scale == 1 ? .subheadline : .footnote).foregroundStyle(
+              colors.secondary)
           }
           if model.readOnly && !snapshot.coverage.isEmpty {
             Text("Read only until refreshed").font(.caption)
@@ -490,7 +550,8 @@ struct MailWindow<Document: View>: View {
         #if os(iOS)
           .padding(.top, searching || showHint || (!compact && mobile != nil) ? 0 : 11)
         #endif
-        .padding(.bottom, searching ? (compact ? 4 : 3) : (showHint ? 8 : 10)).padding(.horizontal, 14 * scale)
+        .padding(.bottom, searching ? (compact ? 4 : 3) : (showHint ? 8 : 10)).padding(
+          .horizontal, 14 * scale)
         #if os(iOS)
           if searching, let mobile, !mobile.allInboxes, mobile.profileMailboxes.count > 1 {
             @Bindable var scene = mobile
@@ -509,17 +570,22 @@ struct MailWindow<Document: View>: View {
             #endif
             #if os(iOS)
               if searching, !rows.isEmpty, let mobile {
-                let scope = mobile.combined ? mobile.catalog.text("search.allMailboxes") : mobile.connection.address
+                let scope =
+                  mobile.combined
+                  ? mobile.catalog.text("search.allMailboxes") : mobile.connection.address
                 Text(mobile.catalog.text("search.topResults"))
                   .font(.footnote.weight(.semibold)).foregroundStyle(colors.secondary)
                   .frame(maxWidth: .infinity, minHeight: compact ? 21 : 24, alignment: .leading)
                   .padding(.bottom, compact ? 0 : 7)
                   .padding(.leading, compact ? 18 : 10)
                   .accessibilityAddTraits(.isHeader)
-                  .accessibilityLabel(mobile.catalog.text("search.topResultsLabel", count: rows.count, values: ["scope": scope]))
+                  .accessibilityLabel(
+                    mobile.catalog.text(
+                      "search.topResultsLabel", count: rows.count, values: ["scope": scope]))
               } else if rows.isEmpty, let mobile, mobile.showsCurrentResults {
                 if !searching && !snapshot.rows.isEmpty {
-                  Text(mobile.catalog.text("filters.emptyDetail")).foregroundStyle(colors.secondary).padding()
+                  Text(mobile.catalog.text("filters.emptyDetail")).foregroundStyle(colors.secondary)
+                    .padding()
                 } else if !mobile.query.isEmpty && !model.actionFailed {
                   ContentUnavailableView.search(text: mobile.query)
                 }
@@ -603,8 +669,10 @@ struct MailWindow<Document: View>: View {
         var result = AttributedString(text)
         for word in mobile.query.split(whereSeparator: \.isWhitespace) {
           var start = text.startIndex
-          while let match = text.range(of: word, options: [.caseInsensitive, .diacriticInsensitive],
-            range: start..<text.endIndex), !match.isEmpty, let span = Range(match, in: result) {
+          while let match = text.range(
+            of: word, options: [.caseInsensitive, .diacriticInsensitive],
+            range: start..<text.endIndex), !match.isEmpty, let span = Range(match, in: result)
+          {
             result[span].inlinePresentationIntent = .stronglyEmphasized
             start = match.upperBound
           }
@@ -623,14 +691,18 @@ struct MailWindow<Document: View>: View {
     let rowHeight: CGFloat = scale > 1 && !selected && separator ? 69 : 68
     var label = (message.unread ? "Unread, " : "") + message.sender + ", " + message.subject
     #if os(iOS)
-      if mobile?.searching == true && UIDevice.current.userInterfaceIdiom == .phone { strongSender = true }
+      if mobile?.searching == true && UIDevice.current.userInterfaceIdiom == .phone {
+        strongSender = true
+      }
       let stamp = message.received.flatMap { mobile?.catalog.rowDate($0, now: today) }
       let time = stamp?.visible ?? message.time
       if let stamp { label += ", " + stamp.spoken }
       let mailbox = mobile?.mailboxLabel(for: row.id)
       if let mailbox { label += ", " + mailbox }
       let pinned = mobile?.pins.state(row) == true
-      if pinned, let mobile { label = mobile.catalog.text("inbox.rowLabel_pinned", values: ["row": label]) }
+      if pinned, let mobile {
+        label = mobile.catalog.text("inbox.rowLabel_pinned", values: ["row": label])
+      }
       if let mobile, mobile.searching, let saved = row.savedBody {
         label += ", " + mobile.catalog.text(saved ? "search.saved" : "search.download")
       }
@@ -662,16 +734,22 @@ struct MailWindow<Document: View>: View {
             .frame(minHeight: compact ? 20 : nil)
           #if os(iOS)
             if mailbox != nil || pinned {
-              let layout = type.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
+              let layout =
+                type.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
               layout {
                 preview.frame(maxWidth: .infinity, alignment: .leading)
-                if pinned { Image(systemName: "pin.fill").font(.caption) }
+                if pinned { Image(systemName: "pin.fill").accessibilityHidden(true).font(.caption) }
                 if let mailbox {
-                  Text(mailbox).font(.footnote).foregroundStyle(selected ? .white : colors.secondary)
-                    .truncationMode(.middle).layoutPriority(1)
+                  Text(mailbox).font(.footnote).foregroundStyle(
+                    selected ? .white : colors.secondary
+                  )
+                  .truncationMode(.middle).layoutPriority(1)
                 }
               }
-            } else { preview }
+            } else {
+              preview
+            }
           #else
             preview
           #endif
@@ -698,8 +776,10 @@ struct MailWindow<Document: View>: View {
       .contextMenu {
         Button("Open", systemImage: "envelope.open") { model.select(row.id) }
         if let mobile, let pinned = mobile.pins.state(row) {
-          Button(mobile.catalog.text(pinned ? "contextMenu.unpin" : "contextMenu.pin"),
-            systemImage: pinned ? "pin.slash" : "pin") { mobile.setPin(row, pinned: !pinned) }
+          Button(
+            mobile.catalog.text(pinned ? "contextMenu.unpin" : "contextMenu.pin"),
+            systemImage: pinned ? "pin.slash" : "pin"
+          ) { mobile.setPin(row, pinned: !pinned) }
         }
         if !model.readOnly {
           if model.canMarkRead(row) {
@@ -708,7 +788,9 @@ struct MailWindow<Document: View>: View {
             }
           }
           if model.snapshot?.canTrash(row) == true {
-            Button("Delete", systemImage: "trash", role: .destructive) { model.change(.trash, row.id) }
+            Button("Delete", systemImage: "trash", role: .destructive) {
+              model.change(.trash, row.id)
+            }
           }
           if model.snapshot?.canArchive(row) == true {
             Button("Archive", systemImage: "archivebox") { model.change(.archive, row.id) }

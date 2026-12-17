@@ -1,0 +1,108 @@
+# Swift conventions: docs/agents/swift.md and docs/agents/swiftui.md. Run from the repository root.
+strict: true
+
+excluded:
+  - '**/.build'
+  - '**/DerivedData'
+  - '**/node_modules'
+  - apps/mobile/ios
+  - apps/macos/macos/Pods
+  - graft
+
+disabled_rules:
+  # Layout follows the formatter style the code already uses: braces and `else` on their own line
+  # after a wrapped header, closure parameters on their own line, one-line switches.
+  - closure_parameter_position
+  - line_length
+  - multiple_closures_with_trailing_closure
+  - opening_brace
+  - statement_position
+  - switch_case_alignment
+  - trailing_comma
+  - vertical_parameter_alignment
+  # Size and complexity limits invite splitting code to satisfy a count. Review owns structure.
+  - cyclomatic_complexity
+  - file_length
+  - function_body_length
+  - function_parameter_count
+  - large_tuple
+  - nesting
+  - type_body_length
+  # String(decoding:as:) repairs invalid UTF-8, which mail and provider bytes need.
+  - optional_data_string_conversion
+
+# Not enabled: empty_count, empty_string, empty_collection_literal and redundant_nil_coalescing
+# cannot see types. They flag XCUIElementQuery.count, optional comparisons such as
+# `thread?.id != ""`, and `?? nil` that flattens a double optional.
+opt_in_rules:
+  # Correctness
+  - discouraged_assert
+  - fatal_error_message
+  - identical_operands
+  - overridden_super_call
+  - prohibited_super_call
+  - unowned_variable_capture
+  - weak_delegate
+  # Idioms and performance
+  - array_init
+  - contains_over_filter_count
+  - contains_over_filter_is_empty
+  - contains_over_first_not_nil
+  - first_where
+  - flatmap_over_map_reduce
+  - last_where
+  - legacy_multiple
+  - prefer_zero_over_explicit_init
+  - shorthand_optional_binding
+  - sorted_first_last
+  - toggle_bool
+  # SwiftUI
+  - accessibility_label_for_image
+  - accessibility_trait_for_button
+  - private_swiftui_state
+  # Tests
+  - empty_xctest_method
+  - xct_specific_matcher
+
+identifier_name:
+  min_length: 1
+
+type_name:
+  excluded: [ID]
+
+# The API swaps in the Swift and SwiftUI conventions.
+custom_rules:
+  observation:
+    regex: '\b(ObservableObject|StateObject|ObservedObject|EnvironmentObject|Published)\b'
+    excluded_match_kinds: [comment, doccomment, string]
+    message: Use an @Observable class with @State, @Bindable or @Environment.
+  main_queue_async:
+    regex: '\bDispatchQueue\.main\.async\b'
+    # The React Native bridge receives calls on arbitrary threads and retires with the maintained hosts.
+    excluded: native/private-inbox/bridge/
+    excluded_match_kinds: [comment, doccomment, string]
+    message: Use @MainActor or Task { @MainActor in … }.
+  task_sleep_duration:
+    regex: '\bTask\.sleep\(nanoseconds:'
+    excluded_match_kinds: [comment, doccomment, string]
+    message: Use Task.sleep(for:).
+  foreground_style:
+    regex: '\.foregroundColor\('
+    excluded_match_kinds: [comment, doccomment, string]
+    message: Use foregroundStyle(_:).
+  clip_shape:
+    regex: '\.cornerRadius\('
+    excluded_match_kinds: [comment, doccomment, string]
+    message: Use clipShape(.rect(cornerRadius:)).
+  navigation_stack:
+    regex: '\bNavigationView\b'
+    excluded_match_kinds: [comment, doccomment, string]
+    message: Use NavigationStack or NavigationSplitView.
+  tab_api:
+    regex: '\.tabItem\b'
+    excluded_match_kinds: [comment, doccomment, string]
+    message: Use the Tab API.
+  screen_bounds:
+    regex: '\bUIScreen\.main\b'
+    excluded_match_kinds: [comment, doccomment, string]
+    message: Measure the container with containerRelativeFrame, onGeometryChange or visualEffect.

@@ -28,45 +28,55 @@ extension SessionVault {
     }.1
   }
 
-  public func savePreferences(_ file: PreferenceFile, account: String, revision: Int, document: String)
+  public func savePreferences(
+    _ file: PreferenceFile, account: String, revision: Int, document: String
+  )
     async throws -> Int
   {
     try await store.draftWork { cache, owner in
       guard owner == account else { throw PrivateInboxError.mailboxInvalidated }
-      let commit = switch file {
-      case .inbox: cache.commitInboxPreferenceDocument
-      case .reading: cache.commitReadingPreferenceDocument
-      case .compose: cache.commitComposePreferenceDocument
-      case .blocked: cache.commitBlockedSenderDocument
+      let commit =
+        switch file {
+        case .inbox: cache.commitInboxPreferenceDocument
+        case .reading: cache.commitReadingPreferenceDocument
+        case .compose: cache.commitComposePreferenceDocument
+        case .blocked: cache.commitBlockedSenderDocument
+        }
+      do { return try commit(owner, revision, document) } catch PrivateInboxError.conflict {
+        throw WriteFailure.changed
       }
-      do { return try commit(owner, revision, document) }
-      catch PrivateInboxError.conflict { throw WriteFailure.changed }
     }.1
   }
 
   public func pullPreferences(_ file: PreferenceFile, account: String, profile: String) async throws
     -> (version: Int, updatedAt: Double, document: String)?
   {
-    func pull<R: SyncedRecord>(_ type: R.Type, _ sync: DraftSync) async throws -> (Int, Double, String)? {
+    func pull<R: SyncedRecord>(_ type: R.Type, _ sync: DraftSync) async throws -> (
+      Int, Double, String
+    )? {
       let id = try sync.identifier(type, profile)
       guard let session = sync.session else { throw RegistrationError.unavailable }
       guard let row = try await sync.backend.get(session, sync.product, id) else { return nil }
       guard row.payloadIdentifier == id else { throw WriteFailure.changed }
-      let bytes = try sync.ring.open(record: row.encryptedPayload, account: account,
+      let bytes = try sync.ring.open(
+        record: row.encryptedPayload, account: account,
         identifier: id, schemaVersion: R.schemaVersion)
       let record = try JSONDecoder().decode(R.self, from: bytes)
       guard record.id == profile, record.version > 0, record.version < Int.max,
-        let document = record.content else { throw WriteFailure.changed }
+        let document = record.content
+      else { throw WriteFailure.changed }
       return (record.version, row.updatedAt, document)
     }
     return try await drafts(account: account).remote { try await pull(file.record, $0) }
   }
 
-  public func pushPreferences(_ file: PreferenceFile, account: String, profile: String,
-    document: String, version: Int, expected: Double?) async throws -> Bool
-  {
+  public func pushPreferences(
+    _ file: PreferenceFile, account: String, profile: String,
+    document: String, version: Int, expected: Double?
+  ) async throws -> Bool {
     func push<R: SyncedRecord>(_ type: R.Type, _ sync: DraftSync) async throws -> Bool {
-      let result = try await sync.push(R(id: profile, version: version, content: document), expected: expected)
+      let result = try await sync.push(
+        R(id: profile, version: version, content: document), expected: expected)
       return result["committed"] as? Bool == true
     }
     return try await drafts(account: account).remote { try await push(file.record, $0) }

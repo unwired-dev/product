@@ -5,17 +5,21 @@ import MailDomain
 /// succeeds. File providers can upload a local-looking URL, so this service
 /// accepts only locations in the app's own on-device Documents directory.
 public enum LocalMailExport {
-  public static func save(in folder: URL, confirmedUnencrypted: Bool, using owner: AppleMailbox,
+  public static func save(
+    in folder: URL, confirmedUnencrypted: Bool, using owner: AppleMailbox,
     generate: @Sendable (any MailExportDestination) async throws -> MailExportRevisions
   ) async throws -> URL {
     guard confirmedUnencrypted else { throw MailboxFailure.invalidated }
-    let documents = try FileManager.default.url(for: .documentDirectory, in: .userDomainMask,
+    let documents = try FileManager.default.url(
+      for: .documentDirectory, in: .userDomainMask,
       appropriateFor: nil, create: false)
-    return try await save(in: folder, documents: documents, staging: owner.exportStaging(),
+    return try await save(
+      in: folder, documents: documents, staging: owner.exportStaging(),
       confirmedUnencrypted: confirmedUnencrypted, publish: owner.publishExport, generate: generate)
   }
 
-  static func save(in folder: URL, documents: URL, staging: URL, confirmedUnencrypted: Bool,
+  static func save(
+    in folder: URL, documents: URL, staging: URL, confirmedUnencrypted: Bool,
     publish: (MailExportRevisions, @Sendable () throws -> Void) async throws -> Void,
     generate: @Sendable (any MailExportDestination) async throws -> MailExportRevisions
   ) async throws -> URL {
@@ -25,18 +29,25 @@ public enum LocalMailExport {
     let manager = FileManager.default
     let root = documents.resolvingSymlinksInPath().standardizedFileURL
     let parent = folder.resolvingSymlinksInPath().standardizedFileURL
-    guard parent.pathComponents.starts(with: root.pathComponents) else { throw MailboxFailure.invalidated }
-    let values = try parent.resourceValues(forKeys: [.isDirectoryKey, .volumeIsLocalKey, .isUbiquitousItemKey])
-    guard values.isDirectory == true, values.volumeIsLocal == true, values.isUbiquitousItem != true else {
+    guard parent.pathComponents.starts(with: root.pathComponents) else {
+      throw MailboxFailure.invalidated
+    }
+    let values = try parent.resourceValues(forKeys: [
+      .isDirectoryKey, .volumeIsLocalKey, .isUbiquitousItemKey,
+    ])
+    guard values.isDirectory == true, values.volumeIsLocal == true, values.isUbiquitousItem != true
+    else {
       throw MailboxFailure.invalidated
     }
     try Task.checkCancellation()
     let name = "Unwired Mail " + UUID().uuidString
-    try manager.createDirectory(at: staging, withIntermediateDirectories: true,
+    try manager.createDirectory(
+      at: staging, withIntermediateDirectories: true,
       attributes: [.posixPermissions: 0o700])
     var temporary = staging.appendingPathComponent(name, isDirectory: true)
     let destination = parent.appendingPathComponent(name, isDirectory: true)
-    try manager.createDirectory(at: temporary, withIntermediateDirectories: false,
+    try manager.createDirectory(
+      at: temporary, withIntermediateDirectories: false,
       attributes: [.posixPermissions: 0o700])
     defer { try? manager.removeItem(at: temporary) }
     var attributes = URLResourceValues()
@@ -48,7 +59,8 @@ public enum LocalMailExport {
       try Task.checkCancellation()
       let manager = FileManager.default
       guard manager.fileExists(atPath: staged.appendingPathComponent("manifest.json").path),
-        parent.resolvingSymlinksInPath().path == parent.path else { throw MailboxFailure.invalidated }
+        parent.resolvingSymlinksInPath().path == parent.path
+      else { throw MailboxFailure.invalidated }
       try manager.moveItem(at: staged, to: destination)
     }
     return destination
@@ -58,7 +70,8 @@ public enum LocalMailExport {
     let url: URL
 
     func beginMailbox(_ number: Int) throws {
-      try FileManager.default.createDirectory(at: url.appendingPathComponent("mailbox-\(number)", isDirectory: true),
+      try FileManager.default.createDirectory(
+        at: url.appendingPathComponent("mailbox-\(number)", isDirectory: true),
         withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
     }
 

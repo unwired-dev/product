@@ -8,7 +8,8 @@ import Testing
 @testable import PrivateInbox
 
 extension PrivateInboxTests {
-  @Test @MainActor func clearingDownloadsPreservesListsOutgoingMailAndPresentedFiles() async throws {
+  @Test @MainActor func clearingDownloadsPreservesListsOutgoingMailAndPresentedFiles() async throws
+  {
     let service = "dev.unwired.registration.tests.\(UUID().uuidString)"
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     let keys = DeviceKeychain(service: service)
@@ -18,10 +19,12 @@ extension PrivateInboxTests {
     let google = SyntheticGoogleRegistrationProvider()
     google.scopes = [RegistrationStore.gmailScope]
     let queries = Mutex(0)
-    let store = google.store(keys: keys, mailCache: cache, deviceRevoked: { _ in
-      queries.withLock { $0 += 1 }
-      return false
-    })
+    let store = google.store(
+      keys: keys, mailCache: cache,
+      deviceRevoked: { _ in
+        queries.withLock { $0 += 1 }
+        return false
+      })
     defer {
       try? keys.remove("registration")
       try? DeviceKeychain(service: service + ".database").remove("encryption-key")
@@ -32,23 +35,29 @@ extension PrivateInboxTests {
     let id = MailboxConnection.id(subject: google.subject)
     let account = try store.mailboxAccount(id).productAccountId
     let session = SessionVault(store)
-    let access = try session.mailbox(account: account, connection: id, profile: try session.assignedProfile(id))
+    let access = try session.mailbox(
+      account: account, connection: id, profile: try session.assignedProfile(id))
     let list = #"{"messages":[{"id":"101"}],"pending":[{"id":"local"}]}"#
-    _ = try cache.commitMailbox(connection: id, address: google.address, subject: google.subject,
+    _ = try cache.commitMailbox(
+      connection: id, address: google.address, subject: google.subject,
       expectedRevision: 0, document: list)
     _ = try cache.commitDrafts(owner: account, expectedRevision: 0, document: "draft and outbox")
     _ = try cache.commitPinDocument(owner: account, expectedRevision: 0, document: "pinned thread")
-    _ = try cache.commitMessageBody(connection: id, address: google.address, subject: google.subject,
+    _ = try cache.commitMessageBody(
+      connection: id, address: google.address, subject: google.subject,
       id: "101", document: "contents", tier: .prefetched, protectedIds: [])
-    _ = try cache.commitMessageBody(connection: id, address: google.address, subject: google.subject,
+    _ = try cache.commitMessageBody(
+      connection: id, address: google.address, subject: google.subject,
       id: "102", document: "excluded", tier: .excluded, protectedIds: [])
-    let active = try await access.save(name: "open", bytes: Data("presentation".utf8), protecting: [])
+    let active = try await access.save(
+      name: "open", bytes: Data("presentation".utf8), protecting: [])
     let url = try await access.exportURL(active)
     let before = queries.withLock { $0 }
     let first = try await session.downloads(account: account)
     #expect(first.mailboxes[id]?.messages == 1)
     #expect(first.mailboxes[id]?.attachments == 0)
-    let loose = try cache.saveAttachment(connection: id, name: "file", bytes: Data([1, 2]), protectedFiles: [])
+    let loose = try cache.saveAttachment(
+      connection: id, name: "file", bytes: Data([1, 2]), protectedFiles: [])
     await #expect(throws: PrivateInboxError.conflict) {
       try await session.downloads(account: account, clearing: first)
     }
@@ -67,7 +76,8 @@ extension PrivateInboxTests {
     let cleared = try await session.downloads(account: account)
     #expect(cleared.mailboxes[id]?.bytes == 0)
     #expect(try await access.exportBody(id: "101") == nil)
-    let remaining = try cache.listMessageBodies(connection: id, address: google.address,
+    let remaining = try cache.listMessageBodies(
+      connection: id, address: google.address,
       subject: google.subject, ids: ["101", "102"])
     #expect(remaining.stored == ["102"] && remaining.excluded == ["102"])
     #expect(try cache.attachmentFile(connection: id, file: loose) == nil)
@@ -91,8 +101,10 @@ extension PrivateInboxTests {
     let id = MailboxConnection.id(subject: google.subject)
     let account = try store.mailboxAccount(id).productAccountId
     let session = SessionVault(store)
-    let mailbox = AppleMailbox(try session.mailbox(account: account, connection: id,
-      profile: session.assignedProfile(id)))
+    let mailbox = AppleMailbox(
+      try session.mailbox(
+        account: account, connection: id,
+        profile: session.assignedProfile(id)))
     let response = #"""
       {"sendAs":[
         {"sendAsEmail":"same@example.invalid","isPrimary":true},
@@ -109,14 +121,20 @@ extension PrivateInboxTests {
     #expect(google.gmailRequests.last?.path.hasSuffix("/settings/sendAs") == true)
     #expect(google.gmailMethods.last == "GET")
     #expect(google.gmailBodies.count == 1 && google.gmailBodies.allSatisfy { $0 == nil })
-    google.gmailResponse = (200, Data(response.replacingOccurrences(of: "same@", with: "foreign@").utf8))
+    google.gmailResponse = (
+      200, Data(response.replacingOccurrences(of: "same@", with: "foreign@").utf8)
+    )
     await #expect(throws: MailboxFailure.invalidated) { try await mailbox.acceptedGmailAliases() }
     for status in [401, 403] {
       google.gmailResponse = (status, Data())
-      await #expect(throws: MailboxFailure.authorizationRequired) { try await mailbox.acceptedGmailAliases() }
+      await #expect(throws: MailboxFailure.authorizationRequired) {
+        try await mailbox.acceptedGmailAliases()
+      }
     }
     for status in [403, 429, 503] {
-      google.gmailResponse = (status, Data(#"{"error":{"errors":[{"reason":"userRateLimitExceeded"}]}}"#.utf8))
+      google.gmailResponse = (
+        status, Data(#"{"error":{"errors":[{"reason":"userRateLimitExceeded"}]}}"#.utf8)
+      )
       await #expect(throws: MailboxFailure.unavailable) { try await mailbox.acceptedGmailAliases() }
     }
     google.gmailResponse = (200, Data(response.utf8))
@@ -141,10 +159,12 @@ extension PrivateInboxTests {
     google.scopes = [RegistrationStore.gmailScope]
     var revoked = false
     let queries = Mutex(0)
-    let store = google.store(keys: keys, mailCache: cache, deviceRevoked: { _ in
-      queries.withLock { $0 += 1 }
-      return revoked
-    })
+    let store = google.store(
+      keys: keys, mailCache: cache,
+      deviceRevoked: { _ in
+        queries.withLock { $0 += 1 }
+        return revoked
+      })
     _ = try await store.signIn()
     _ = try await store.authorizeGmail()
     let subject = google.subject
@@ -173,7 +193,8 @@ extension PrivateInboxTests {
     google.subject = "second-mailbox"
     _ = try await store.authorizeGmail(chooseAccount: true)
     let otherID = MailboxConnection.id(subject: google.subject)
-    let otherAccess = try GmailMailboxAccess(store: store, gate: gate, account: account, connection: otherID)
+    let otherAccess = try GmailMailboxAccess(
+      store: store, gate: gate, account: account, connection: otherID)
     let other = AppleMailbox(otherAccess)
     let empty = try await other.read()
     let otherRevision = try await other.commit(document: "{}", expectedRevision: empty.revision)
@@ -199,11 +220,15 @@ extension PrivateInboxTests {
     #expect(try Data(contentsOf: file) == before)
     #expect(try Data(contentsOf: otherFile) == otherBefore)
     let committed = try await adapter.commit(
-      document: "{}", expectedRevision: opened.revision, segments: ["page1": document], keep: ["page1"])
+      document: "{}", expectedRevision: opened.revision, segments: ["page1": document],
+      keep: ["page1"])
     await #expect(throws: PrivateInboxError.conflict) {
-      try await otherAccess.publishExport(revisions) { Issue.record("A stale mailbox was published") }
+      try await otherAccess.publishExport(revisions) {
+        Issue.record("A stale mailbox was published")
+      }
     }
-    let segment = try await store.openMailboxSegment(connection: id, name: "page1", generation: generation)
+    let segment = try await store.openMailboxSegment(
+      connection: id, name: "page1", generation: generation)
     #expect(segment["document"] as? String == document)
     #expect(try await adapter.segment("page1") == document)
     let encrypted = file.deletingLastPathComponent().appendingPathComponent("history/page1.enc")
@@ -247,39 +272,55 @@ extension PrivateInboxTests {
     await #expect(throws: MailboxFailure.unavailable) {
       try await adapter.commit(document: document, expectedRevision: committed)
     }
-    await #expect(throws: MailboxFailure.unavailable) { try await adapter.request(.modify(message, add: [], remove: ["INBOX"])) }
+    await #expect(throws: MailboxFailure.unavailable) {
+      try await adapter.request(.modify(message, add: [], remove: ["INBOX"]))
+    }
     try await session.verify(id)
 
     _ = try await adapter.request(.list(label: "INBOX", pageToken: "a+b"))
-    #expect(google.gmailRequests.last?.absoluteString.hasSuffix("labelIds=INBOX&maxResults=50&pageToken=a%2Bb") == true)
+    #expect(
+      google.gmailRequests.last?.absoluteString.hasSuffix(
+        "labelIds=INBOX&maxResults=50&pageToken=a%2Bb") == true)
     _ = try await adapter.request(.metadata(message))
-    #expect(google.gmailRequests.last?.absoluteString.contains("/messages/101?format=metadata&metadataHeaders=From") == true)
+    #expect(
+      google.gmailRequests.last?.absoluteString.contains(
+        "/messages/101?format=metadata&metadataHeaders=From") == true)
     _ = try await adapter.request(.body(message, part: nil))
-    #expect(google.gmailRequests.last?.absoluteString.hasSuffix("/messages/101?format=full") == true)
+    #expect(
+      google.gmailRequests.last?.absoluteString.hasSuffix("/messages/101?format=full") == true)
     _ = try await adapter.request(.body(message, part: "part_1"))
     #expect(google.gmailRequests.last?.path.hasSuffix("/messages/101/attachments/part_1") == true)
     _ = try await adapter.request(.history(after: "123"))
-    #expect(google.gmailRequests.last?.absoluteString.hasSuffix("/history?startHistoryId=123&maxResults=100") == true)
+    #expect(
+      google.gmailRequests.last?.absoluteString.hasSuffix(
+        "/history?startHistoryId=123&maxResults=100") == true)
     _ = try await adapter.request(.list(label: nil, pageToken: "a+b"))
-    #expect(google.gmailRequests.last?.absoluteString.hasSuffix("/messages?maxResults=100&pageToken=a%2Bb") == true)
-    google.gmailResponse = (200, Data(#"{"emailAddress":"wrong@example.test","historyId":"9"}"#.utf8))
+    #expect(
+      google.gmailRequests.last?.absoluteString.hasSuffix(
+        "/messages?maxResults=100&pageToken=a%2Bb") == true)
+    google.gmailResponse = (
+      200, Data(#"{"emailAddress":"wrong@example.test","historyId":"9"}"#.utf8)
+    )
     await #expect(throws: MailboxFailure.invalidated) { try await adapter.request(.profile) }
     google.gmailResponse = (200, Data(#"{"historyId":"7"}"#.utf8))
     let reply = try await adapter.request(.modify(message, add: [], remove: ["INBOX"]))
     #expect(reply.status == 200)
     #expect(google.gmailRequests.last?.path.hasSuffix("/messages/101/modify") == true)
     let body = try #require(google.gmailBodies.last ?? nil)
-    #expect(try JSONDecoder().decode([String: [String]].self, from: body) == [
-      "addLabelIds": [], "removeLabelIds": ["INBOX"],
-    ])
+    #expect(
+      try JSONDecoder().decode([String: [String]].self, from: body) == [
+        "addLabelIds": [], "removeLabelIds": ["INBOX"],
+      ])
     await #expect(throws: MailboxFailure.unavailable) {
-      try await adapter.request(.metadata(GmailMessageID(scope: adapter.scope, id: "101/attachments/a", threadId: "2")))
+      try await adapter.request(
+        .metadata(GmailMessageID(scope: adapter.scope, id: "101/attachments/a", threadId: "2")))
     }
     _ = try await adapter.request(.modify(message, add: ["INBOX"], remove: []))
     let undoBody = try #require(google.gmailBodies.last ?? nil)
-    #expect(try JSONDecoder().decode([String: [String]].self, from: undoBody) == [
-      "addLabelIds": ["INBOX"], "removeLabelIds": [],
-    ])
+    #expect(
+      try JSONDecoder().decode([String: [String]].self, from: undoBody) == [
+        "addLabelIds": ["INBOX"], "removeLabelIds": [],
+      ])
     // A provider subject can change while the address stays the same. Even the current
     // revision cannot authorize replacing that other owner's encrypted record.
     _ = try cache.commitMailbox(
@@ -288,7 +329,8 @@ extension PrivateInboxTests {
     let foreign = try Data(contentsOf: file)
     let replaced = try await store.openMailbox(id)
     #expect(replaced["document"] is NSNull)
-    let current = MailboxRevision(scope: adapter.scope, number: try #require(replaced["revision"] as? Int))
+    let current = MailboxRevision(
+      scope: adapter.scope, number: try #require(replaced["revision"] as? Int))
     await #expect(throws: MailboxFailure.invalidated) { try await adapter.read() }
     await #expect(throws: MailboxFailure.invalidated) {
       try await adapter.commit(document: "{}", expectedRevision: current)
@@ -305,12 +347,17 @@ extension PrivateInboxTests {
     #expect(try Data(contentsOf: file) == foreign)
     google.subject = subject
     _ = try await store.authorizeGmail(connection: id)
-    let replacement = AppleMailbox(try GmailMailboxAccess(
-      store: store, gate: gate, account: account, connection: id))
+    let replacement = AppleMailbox(
+      try GmailMailboxAccess(
+        store: store, gate: gate, account: account, connection: id))
     try store.markMailbox(id, access: "authorization")
-    await #expect(throws: MailboxFailure.invalidated) { try await adapter.request(.modify(message, add: [], remove: ["INBOX"])) }
+    await #expect(throws: MailboxFailure.invalidated) {
+      try await adapter.request(.modify(message, add: [], remove: ["INBOX"]))
+    }
     await #expect(throws: MailboxFailure.authorizationRequired) { try await replacement.read() }
-    await #expect(throws: MailboxFailure.authorizationRequired) { try await replacement.exportSnapshot() }
+    await #expect(throws: MailboxFailure.authorizationRequired) {
+      try await replacement.exportSnapshot()
+    }
     google.refreshFailure = RegistrationError.gmailUnavailable
     await #expect(throws: MailboxFailure.authorizationRequired) {
       try await other.request(.list(label: "INBOX", pageToken: nil))
@@ -339,7 +386,8 @@ extension PrivateInboxTests {
   let microsoft = SyntheticMicrosoftMailProvider()
   microsoft.scopes = ["Mail.ReadWrite", "Mail.Send", "User.Read"]
   let smtp = ControlledSmtp()
-  let (store, adapter, session) = fixture.device(microsoft: microsoft, imap: ControlledImap(), smtp: smtp)
+  let (store, adapter, session) = fixture.device(
+    microsoft: microsoft, imap: ControlledImap(), smtp: smtp)
   store.deliveryAllowed = { true }
   guard case .account(let signedIn) = try await session.signIn(.google) else {
     Issue.record("Missing account")
@@ -356,7 +404,8 @@ extension PrivateInboxTests {
   }
   let mailboxes = try adapter.localMailboxes()
   let connection = try #require(mailboxes.connections.first).id
-  let scope = try adapter.mailbox(account: account, connection: connection, profile: "default").scope
+  let scope = try adapter.mailbox(account: account, connection: connection, profile: "default")
+    .scope
   let alias = "work@example.invalid"
   var messages = [Data]()
   var status = 202
@@ -379,16 +428,22 @@ extension PrivateInboxTests {
   let primary = try adapter.identity(in: scope).address
   let identity = store.session
   store.session = nil
-  await #expect(throws: SessionFailure.staleAuthentication) { try await adapter.verifyAlias(alias, in: scope) }
+  await #expect(throws: SessionFailure.staleAuthentication) {
+    try await adapter.verifyAlias(alias, in: scope)
+  }
   let google = try #require(store.provider as? SyntheticGoogleRegistrationProvider)
   let expires = google.tokenExpiresAt
   google.tokenExpiresAt = 1
   store.session = try await store.productIdentity(.google, hint: nil)
-  await #expect(throws: SessionFailure.staleAuthentication) { try await adapter.verifyAlias(alias, in: scope) }
+  await #expect(throws: SessionFailure.staleAuthentication) {
+    try await adapter.verifyAlias(alias, in: scope)
+  }
   _ = try await store.renewIdentity()
   store.session = store.identity
   store.identity = nil
-  await #expect(throws: SessionFailure.staleAuthentication) { try await adapter.verifyAlias(alias, in: scope) }
+  await #expect(throws: SessionFailure.staleAuthentication) {
+    try await adapter.verifyAlias(alias, in: scope)
+  }
   google.tokenExpiresAt = expires
   store.session = identity
   for bad in [primary, "a@b.invalid\r\nBcc: other@example.invalid"] {
@@ -401,7 +456,10 @@ extension PrivateInboxTests {
   defer { fixture.onRevocationCheck = nil }
   await #expect(throws: SessionFailure.self) { try await interrupted.verify(interruptedCode) }
   fixture.onRevocationCheck = nil
-  #expect(fixture.backend.records[account.id, default: [:]].keys.allSatisfy { !$0.hasPrefix("mailbox-alias.") })
+  #expect(
+    fixture.backend.records[account.id, default: [:]].keys.allSatisfy {
+      !$0.hasPrefix("mailbox-alias.")
+    })
   let first = try await adapter.verifyAlias(alias, in: scope)
   let stale = try latestCode()
   let second = try await adapter.verifyAlias(alias, in: scope)
@@ -418,13 +476,16 @@ extension PrivateInboxTests {
   await #expect(throws: SessionFailure.self) { try await second.verify(code) }
   let aliases = try await adapter.manualAliases(in: scope)
   #expect(aliases == [alias])
-  let rows = fixture.backend.records[account.id, default: [:]].filter { $0.key.hasPrefix("mailbox-alias.") }
+  let rows = fixture.backend.records[account.id, default: [:]].filter {
+    $0.key.hasPrefix("mailbox-alias.")
+  }
   #expect(rows.count == 1)
   let row = try #require(rows.values.first)
   #expect(!row.payloadIdentifier.contains(alias))
   let sealed = try JSONEncoder().encode(row.encryptedPayload)
   #expect(sealed.range(of: Data(alias.utf8)) == nil)
-  #expect(!fixture.backend.records[account.id, default: [:]].keys.contains { $0.hasPrefix("draft.") })
+  #expect(
+    !fixture.backend.records[account.id, default: [:]].keys.contains { $0.hasPrefix("draft.") })
   // Relaunch can verify the device and mailbox without a renewable Product Sign-In.
   let (reopened, _, _) = fixture.device(reopening: store)
   reopened.verifiedMailboxes.insert(connection)
@@ -439,7 +500,8 @@ extension PrivateInboxTests {
   fixture.backend.records[account.id]?[row.payloadIdentifier] = nil
   let withdrawn = try await adapter.manualAliases(in: scope)
   #expect(withdrawn.isEmpty)
-  let afterWithdrawal = try await access.manualAliases(connection: connection, generation: generation)
+  let afterWithdrawal = try await access.manualAliases(
+    connection: connection, generation: generation)
   #expect(afterWithdrawal.isEmpty)
   fixture.backend.records[account.id]?[row.payloadIdentifier] = row
   let cancelled = try await adapter.verifyAlias(alias, in: scope)
@@ -455,7 +517,9 @@ extension PrivateInboxTests {
   let oldCode = try latestCode(for: "new@example.invalid")
   try store.markMailbox(connection, access: "authorization")
   await #expect(throws: SessionFailure.self) { try await old.verify(oldCode) }
-  #expect(fixture.backend.records[account.id, default: [:]].keys.filter { $0.hasPrefix("mailbox-alias.") }.count == 1)
+  #expect(
+    fixture.backend.records[account.id, default: [:]].keys.filter { $0.hasPrefix("mailbox-alias.") }
+      .count == 1)
 }
 
 @Test @MainActor func encryptedGraphMailboxAndInterruptedSend() async throws {
@@ -493,7 +557,8 @@ extension PrivateInboxTests {
     switch url.path {
     case "/v1.0/me/mailFolders": body = #"{"value":[]}"#
     case "/v1.0/me/mailFolders/inbox/messages":
-      body = #"{"value":[{"id":"Msg-1=","subject":"Private trip","receivedDateTime":"2026-12-01T00:00:00Z"}]}"#
+      body =
+        #"{"value":[{"id":"Msg-1=","subject":"Private trip","receivedDateTime":"2026-12-01T00:00:00Z"}]}"#
     case "/v1.0/me/mailFolders/inbox/messages/delta":
       body = #"{"value":[],"@odata.deltaLink":"\#(link)"}"#
     case "/v1.0/me/messages/Msg-1=":
@@ -505,11 +570,14 @@ extension PrivateInboxTests {
       #expect(GmailTransport.submissionAllowed?() == true)
       #expect(method == "POST")
       let data = try #require(bytes.flatMap { Data(base64Encoded: $0) })
-      messageID = String(decoding: data, as: UTF8.self).firstMatch(of: #/Message-ID: (<[^>]+>)/#).map { String($0.1) }
+      messageID = String(decoding: data, as: UTF8.self).firstMatch(of: #/Message-ID: (<[^>]+>)/#)
+        .map { String($0.1) }
       throw URLError(.networkConnectionLost)
     case "/v1.0/me/mailFolders/sentitems/messages":
       checks += 1
-      let filter = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "$filter" }
+      let filter = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first {
+        $0.name == "$filter"
+      }
       let expected = try #require(messageID)
       #expect(filter?.value == "internetMessageId eq '\(expected)'")
       body = checks == 1 ? #"{"value":[]}"# : #"{"value":[{"id":"Sent-1="}]}"#
@@ -531,7 +599,8 @@ extension PrivateInboxTests {
   let cached = try #require(await updates.next()?.rows.first)
   #expect(try await reopened.reader(cached, in: window).plainText == "Private itinerary")
   let directory = folder.appendingPathComponent("mailboxes/\(connection)/bodies")
-  let file = try #require(FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil).first)
+  let file = try #require(
+    FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil).first)
   func modified() throws -> Date? {
     try FileManager.default.attributesOfItem(atPath: file.path)[.modificationDate] as? Date
   }
@@ -550,12 +619,16 @@ extension PrivateInboxTests {
   try await collections.pin(match.pin, pinned: true)
   let pins = try await coordinator.project(.pins, pins: collections.pinned())
   #expect(pins.rows.map(\.id) == [match.id])
-  #expect(try await store.openSavedSearches()["document"] as? String == files.open(.searches).document)
+  #expect(
+    try await store.openSavedSearches()["document"] as? String == files.open(.searches).document)
   #expect(try await store.openPins()["document"] as? String == files.open(.pins).document)
   await coordinator.close()
   #expect(bodyReads == 1)
-  let encrypted = try Data(contentsOf: folder.appendingPathComponent("mailboxes/\(connection)/mailbox.enc"))
-  #expect(encrypted.range(of: Data("Private trip".utf8)) == nil && encrypted.range(of: Data(link.utf8)) == nil)
+  let encrypted = try Data(
+    contentsOf: folder.appendingPathComponent("mailboxes/\(connection)/mailbox.enc"))
+  #expect(
+    encrypted.range(of: Data("Private trip".utf8)) == nil
+      && encrypted.range(of: Data(link.utf8)) == nil)
   let stored = try await mailbox.read()
   #expect(try await store.openMailbox(connection)["document"] as? String == stored.document)
 
@@ -563,7 +636,8 @@ extension PrivateInboxTests {
   let repository = DraftRepository(access)
   let outbox = try repository.outbox()
   var draft = Draft(connection: connection, from: microsoft.address, updatedAt: 1)
-  draft.to = try JSONDecoder().decode([Draft.Recipient].self, from: Data(#"[{"address":"to@example.invalid"}]"#.utf8))
+  draft.to = try JSONDecoder().decode(
+    [Draft.Recipient].self, from: Data(#"[{"address":"to@example.invalid"}]"#.utf8))
   let revision = try await repository.create(draft, profile: "default")
   _ = try await outbox.admit(revision, profile: "default")
   try await expireUndoDelay(access)
@@ -590,7 +664,8 @@ extension PrivateInboxTests {
   }
   fixture.apple.state = .unavailable
   let login = AppleSession.imapLogin(.iCloud(address: "alex@icloud.com"), password: "synthetic")
-  guard case .account(let paused) = try await session.connectIMAP(login, for: signedIn.account) else {
+  guard case .account(let paused) = try await session.connectIMAP(login, for: signedIn.account)
+  else {
     Issue.record("Missing retained account")
     return
   }
@@ -612,7 +687,9 @@ extension PrivateInboxTests {
   let address = "alex@icloud.com"
   let login = AppleSession.imapLogin(.iCloud(address: address), password: "synthetic")
   let other = MailboxScope(account: "other", connection: "", epoch: nil, generation: "").account
-  await #expect(throws: SessionFailure.invalidIdentity) { try await session.connectIMAP(login, for: other) }
+  await #expect(throws: SessionFailure.invalidIdentity) {
+    try await session.connectIMAP(login, for: other)
+  }
   #expect(imap.requests().isEmpty)
 
   imap.failure = .offline
@@ -639,7 +716,8 @@ extension PrivateInboxTests {
 
   smtp.failure = nil
   imap.refusedUsername = "other@icloud.com"
-  let manual = IMAPSetup(address: address, host: "imap.mail.me.com", port: 993, username: "other@icloud.com",
+  let manual = IMAPSetup(
+    address: address, host: "imap.mail.me.com", port: 993, username: "other@icloud.com",
     smtpHost: "smtp.mail.me.com", smtpPort: 587, startTLS: true, smtpUsername: address)
   try await expectPaused(AppleSession.imapLogin(manual, password: "synthetic"), "imap-refused")
   #expect(imap.requests().count == 3 && smtp.logins().count == 1)
@@ -661,7 +739,9 @@ extension PrivateInboxTests {
   #expect(imap.requests().count == 8 && smtp.logins().count == 3)
   let saved = try #require(store.saved().connections.first)
   #expect(try saved.imap == ImapAccount(host: "imap.mail.me.com", port: 993, username: address))
-  #expect(try saved.smtp == SmtpAccount(host: "smtp.mail.me.com", port: 587, startTLS: true, username: address))
+  #expect(
+    try saved.smtp
+      == SmtpAccount(host: "smtp.mail.me.com", port: 587, startTLS: true, username: address))
   #expect(smtp.logins().last?.1 == "synthetic")
   #expect(saved.smtpCredential == nil)
 }
@@ -688,8 +768,10 @@ extension PrivateInboxTests {
   let account = signedIn.account
   let recovery = try #require(adapter.backupPrompt(account: account).recovery)
   _ = try await session.synchronize(.confirmBackup(String(recovery.suffix(4))), for: account)
-  let setup = IMAPSetup(address: "alex@example.invalid", host: "imap.example.invalid", port: 993,
-    username: "alex", smtpHost: "smtp.example.invalid", smtpPort: 465, startTLS: false, smtpUsername: "")
+  let setup = IMAPSetup(
+    address: "alex@example.invalid", host: "imap.example.invalid", port: 993,
+    username: "alex", smtpHost: "smtp.example.invalid", smtpPort: 465, startTLS: false,
+    smtpUsername: "")
   let login = AppleSession.imapLogin(setup, password: "original")
   guard case .account(let connected) = try await session.connectIMAP(login, for: account) else {
     Issue.record("Missing IMAP connection")
@@ -697,7 +779,9 @@ extension PrivateInboxTests {
   }
   let connection = try #require(connected.mailboxes.first?.id)
   #expect(connected.mailboxes.first?.access == .verified)
-  await #expect(throws: SessionFailure.unavailable) { try await session.connectIMAP(login, for: account) }
+  await #expect(throws: SessionFailure.unavailable) {
+    try await session.connectIMAP(login, for: account)
+  }
   #expect(imap.requests().count == 1 && smtp.logins().count == 1)
   let stale = try adapter.mailbox(account: account, connection: connection, profile: "default")
   imap.failure = .authentication
@@ -705,7 +789,8 @@ extension PrivateInboxTests {
     try await stale.imap(.open, session: "")
   }
   imap.failure = nil
-  try await adapter.repairIMAP(account: account, connection: connection, profile: "default", password: "replacement")
+  try await adapter.repairIMAP(
+    account: account, connection: connection, profile: "default", password: "replacement")
   await #expect(throws: MailboxFailure.invalidated) { try await stale.read() }
   let mailbox = try adapter.mailbox(account: account, connection: connection, profile: "default")
   let worker = MailboxWorker(mailbox: mailbox, profile: "default")
@@ -718,14 +803,17 @@ extension PrivateInboxTests {
   #expect(reader.body.plainText.contains("Body"))
   await reader.close()
   #expect(imap.requests().last?.1 == "replacement")
-  let encrypted = try Data(contentsOf: folder.appendingPathComponent("mailboxes/\(connection)/mailbox.enc"))
+  let encrypted = try Data(
+    contentsOf: folder.appendingPathComponent("mailboxes/\(connection)/mailbox.enc"))
   #expect(encrypted.range(of: Data("Synthetic Sender".utf8)) == nil)
   let access = try adapter.drafts(account: account)
   let repository = DraftRepository(access)
   let outbox = try repository.outbox()
   var draft = Draft(connection: connection, from: "alex@example.invalid", updatedAt: 1)
-  draft.to = try JSONDecoder().decode([Draft.Recipient].self, from: Data(#"[{"address":"to@example.invalid"}]"#.utf8))
-  draft.bcc = try JSONDecoder().decode([Draft.Recipient].self, from: Data(#"[{"address":"hidden@example.invalid"}]"#.utf8))
+  draft.to = try JSONDecoder().decode(
+    [Draft.Recipient].self, from: Data(#"[{"address":"to@example.invalid"}]"#.utf8))
+  draft.bcc = try JSONDecoder().decode(
+    [Draft.Recipient].self, from: Data(#"[{"address":"hidden@example.invalid"}]"#.utf8))
   let revision = try await repository.create(draft, profile: "default")
   _ = try await outbox.admit(revision, profile: "default")
   try await expireUndoDelay(access)
@@ -754,7 +842,9 @@ extension PrivateInboxTests {
     let epoch = try #require(registered.epoch)
     saved.profiles = try JSONSerialization.data(withJSONObject: [
       "profiles": [["id": "work", "name": "Work", "version": 1, "updatedAt": 1]],
-      "owners": [["profile": "work", "record": record, "epoch": epoch, "version": 1, "updatedAt": 1]],
+      "owners": [
+        ["profile": "work", "record": record, "epoch": epoch, "version": 1, "updatedAt": 1]
+      ],
     ])
     try store.save(saved)
   }
@@ -780,7 +870,8 @@ extension PrivateInboxTests {
   var rows = try #require(fields["outbox"] as? [[String: Any]])
   rows[0]["sendAt"] = 1
   fields["outbox"] = rows
-  _ = try await access.commit(String(decoding: JSONSerialization.data(withJSONObject: fields), as: UTF8.self),
+  _ = try await access.commit(
+    String(decoding: JSONSerialization.data(withJSONObject: fields), as: UTF8.self),
     expected: saved.revision, keep: [], consuming: nil, closingEmpty: nil)
 }
 
@@ -810,7 +901,8 @@ extension PrivateInboxTests {
   let repository = DraftRepository(access)
   let outbox = try repository.outbox()
   var draft = Draft(connection: id, from: "work@example.invalid", updatedAt: 1)
-  draft.to = try JSONDecoder().decode([Draft.Recipient].self, from: Data(#"[{"address":"to@example.invalid"}]"#.utf8))
+  draft.to = try JSONDecoder().decode(
+    [Draft.Recipient].self, from: Data(#"[{"address":"to@example.invalid"}]"#.utf8))
   let revision = try await repository.create(draft, profile: "default")
   let accepted = #"""
     {"sendAs":[{"sendAsEmail":"same@example.invalid","isPrimary":true},

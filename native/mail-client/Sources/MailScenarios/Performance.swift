@@ -7,7 +7,9 @@ public enum PerformanceInbox: String, CaseIterable {
   case outlook = "Outlook"
   case gmail = "Gmail"
 
-  public var address: String { self == .outlook ? "casey@example.invalid" : "other@example.invalid" }
+  public var address: String {
+    self == .outlook ? "casey@example.invalid" : "other@example.invalid"
+  }
 
   public var messageIDs: [String] {
     (1...(self == .outlook ? 126 : 128)).map { rawValue + String(format: "%03d", $0) }
@@ -20,9 +22,11 @@ public enum PerformanceInbox: String, CaseIterable {
       let number = id.suffix(3)
       let subject = "\(rawValue) update \(number)"
       let text = "\(subject) body. Nothing here came from a real mailbox."
-      let date = Date(timeIntervalSince1970: 1_758_000_000 - Double(index * 7200 + (self == .outlook ? 3600 : 0)))
+      let date = Date(
+        timeIntervalSince1970: 1_758_000_000 - Double(index * 7200 + (self == .outlook ? 3600 : 0)))
       rows.append([
-        "id": id, "threadId": id, "sender": "Sender \(number)", "address": "sender\(number)@example.invalid",
+        "id": id, "threadId": id, "sender": "Sender \(number)",
+        "address": "sender\(number)@example.invalid",
         "subject": subject, "preview": "\(subject) preview.", "receivedAt": date.ISO8601Format(),
         "unread": false, "labels": ["INBOX"],
       ])
@@ -41,5 +45,7 @@ extension PerformanceInbox: GmailTransport {
     MailboxScope(account: "performance", connection: rawValue, epoch: "1", generation: "1")
   }
 
-  public func request(_ request: GmailRequest) throws(MailboxFailure) -> GmailReply { throw .unavailable }
+  public func request(_ request: GmailRequest) throws(MailboxFailure) -> GmailReply {
+    throw .unavailable
+  }
 }

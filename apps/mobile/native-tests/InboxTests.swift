@@ -122,8 +122,10 @@ final class InboxTests: XCTestCase {
     XCTAssertTrue(title.waitForExistence(timeout: 10))
     // The row's status and its bar are one element.
     XCTAssertTrue(
-      app.otherElements.matching(NSPredicate(format: "label BEGINSWITH %@", "Downloading history ·"))
-        .firstMatch.waitForExistence(timeout: 10))
+      app.otherElements.matching(
+        NSPredicate(format: "label BEGINSWITH %@", "Downloading history ·")
+      )
+      .firstMatch.waitForExistence(timeout: 10))
     try audit(app, "Sync Status Details Progress")
     let done = app.buttons["Done"]
     if done.exists {
@@ -359,7 +361,8 @@ final class InboxTests: XCTestCase {
       app.buttons["Reply"].tap()
       XCTAssertTrue(app.buttons["Reply All"].waitForExistence(timeout: 5))
       // An element swipe is too short to dismiss; drag most of the way down the screen.
-      let grab = app.buttons["Reply All"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+      let grab = app.buttons["Reply All"].coordinate(
+        withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
       grab.press(
         forDuration: 0.1, thenDragTo: grab.withOffset(CGVector(dx: 0, dy: 400)),
         withVelocity: .fast, thenHoldForDuration: 0)
@@ -502,7 +505,8 @@ final class InboxTests: XCTestCase {
       exit.tap()
       XCTAssertTrue(welcome.waitForExistence(timeout: 15))
     }
-    let runner = ProcessInfo.processInfo.environment["UNWIRED_APPEARANCE"] == "light"
+    let runner =
+      ProcessInfo.processInfo.environment["UNWIRED_APPEARANCE"] == "light"
       ? XCUIDevice.Appearance.light : .dark
 
     // System and Comfortable are the defaults.
@@ -930,7 +934,8 @@ final class InboxTests: XCTestCase {
     XCTAssertTrue(
       app.buttons.matching(
         NSPredicate(
-          format: "label CONTAINS %@", "Rowan Hale. Garden plans for spring. In other@example.invalid")
+          format: "label CONTAINS %@",
+          "Rowan Hale. Garden plans for spring. In other@example.invalid")
       ).firstMatch.waitForExistence(timeout: 15))
     try profileSwitcherJourney(app)
     profileIsolationJourney(app)
@@ -1567,10 +1572,11 @@ final class InboxTests: XCTestCase {
       XCTAssertTrue(app.navigationBars["Profiles"].exists)
     } else {
       XCUIDevice.shared.orientation = .landscapeLeft
-      waitUntil({
-        app.windows.firstMatch.frame.width > app.windows.firstMatch.frame.height
-          && primary.frame.width > portraitWidth
-      }, timeout: 10)
+      waitUntil(
+        {
+          app.windows.firstMatch.frame.width > app.windows.firstMatch.frame.height
+            && primary.frame.width > portraitWidth
+        }, timeout: 10)
     }
     XCTAssertTrue(app.buttons["Add Profile…"].exists)
     let startup = app.buttons["Startup Profile"]
@@ -1618,10 +1624,11 @@ final class InboxTests: XCTestCase {
     try profileStyleJourney(app)
     if UIDevice.current.userInterfaceIdiom == .pad {
       XCUIDevice.shared.orientation = .portrait
-      waitUntil({
-        app.windows.firstMatch.frame.width < app.windows.firstMatch.frame.height
-          && primary.frame.width == portraitWidth
-      }, timeout: 10)
+      waitUntil(
+        {
+          app.windows.firstMatch.frame.width < app.windows.firstMatch.frame.height
+            && primary.frame.width == portraitWidth
+        }, timeout: 10)
     }
     app.buttons[settingsExit].tap()
     if UIDevice.current.userInterfaceIdiom == .phone {
@@ -1724,7 +1731,9 @@ final class InboxTests: XCTestCase {
       // The body's scroll view dismisses the keyboard interactively when dragged down.
       for _ in 0..<3 where keyboard.exists {
         composer.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35))
-          .press(forDuration: 0.1, thenDragTo: composer.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95)))
+          .press(
+            forDuration: 0.1,
+            thenDragTo: composer.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95)))
         _ = keyboard.waitForNonExistence(timeout: 3)
       }
       XCTAssertFalse(keyboard.exists)
@@ -1830,7 +1839,8 @@ final class InboxTests: XCTestCase {
     if UIDevice.current.userInterfaceIdiom == .pad {
       XCTAssertTrue(app.staticTexts["All Inboxes"].firstMatch.waitForExistence(timeout: 10))
     } else {
-      XCTAssertTrue(app.navigationBars.staticTexts["Inbox"].firstMatch.waitForExistence(timeout: 10))
+      XCTAssertTrue(
+        app.navigationBars.staticTexts["Inbox"].firstMatch.waitForExistence(timeout: 10))
     }
     revealSwitcher(app, app.buttons["All Inboxes"])
     XCTAssertTrue(app.buttons["Outbox"].waitForNonExistence(timeout: 10))
@@ -1920,7 +1930,8 @@ final class InboxTests: XCTestCase {
   // #2160: From opens the system menu, which checks the Draft's sender, and on iPhone Compose
   // actions opens one whose Discard still asks first.
   private func systemComposerMenus(_ app: XCUIApplication) {
-    let from = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Send from ")).firstMatch
+    let from = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Send from "))
+      .firstMatch
     XCTAssertTrue(from.waitForExistence(timeout: 10))
     let sender = from.label
     let button = from.frame
@@ -1963,8 +1974,10 @@ final class InboxTests: XCTestCase {
         .firstMatch
     }
     app.buttons["Send"].press(forDuration: 1.2)
-    let remind = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Remind Me to Send"))
-      .firstMatch
+    let remind = app.buttons.matching(
+      NSPredicate(format: "label BEGINSWITH %@", "Remind Me to Send")
+    )
+    .firstMatch
     XCTAssertTrue(remind.waitForExistence(timeout: 15))
     capture("Send menu")
     remind.tap()
@@ -1975,28 +1988,35 @@ final class InboxTests: XCTestCase {
     // is offered from Sunday to Thursday.
     XCTAssertTrue(labelled("Next Week, ").exists)
     XCTAssertEqual(
-      labelled("This Weekend, ").exists, (1...5).contains(Calendar.current.component(.weekday, from: Date())))
+      labelled("This Weekend, ").exists,
+      (1...5).contains(Calendar.current.component(.weekday, from: Date())))
     // #2147: the zone line names the zone in full, as the frames do, where Hermes formats it.
     // The line names the zone as it is at the selected Tomorrow Morning, 8:00.
     let zone = TimeZone.current
     let calendar = Calendar.current
-    let morning = calendar.date(
-      bySettingHour: 8, minute: 0, second: 0,
-      of: calendar.date(byAdding: .day, value: 1, to: Date()) ?? Date()
-    ) ?? Date()
-    let name = zone.localizedName(
-      for: zone.isDaylightSavingTime(for: morning) ? .daylightSaving : .standard,
-      locale: Locale(identifier: "en")
-    ) ?? zone.identifier
-    let city = String(zone.identifier.split(separator: "/").last ?? "").replacingOccurrences(of: "_", with: " ")
+    let morning =
+      calendar.date(
+        bySettingHour: 8, minute: 0, second: 0,
+        of: calendar.date(byAdding: .day, value: 1, to: Date()) ?? Date()
+      ) ?? Date()
+    let name =
+      zone.localizedName(
+        for: zone.isDaylightSavingTime(for: morning) ? .daylightSaving : .standard,
+        locale: Locale(identifier: "en")
+      ) ?? zone.identifier
+    let city = String(zone.identifier.split(separator: "/").last ?? "").replacingOccurrences(
+      of: "_", with: " ")
     let expected = "Times in \(name) (\(city))"
-    XCTAssertTrue(labelled(expected).exists, "Expected \"\(expected)\", found \"\(labelled("Times in ").label)\"")
+    XCTAssertTrue(
+      labelled(expected).exists,
+      "Expected \"\(expected)\", found \"\(labelled("Times in ").label)\"")
     if UIDevice.current.userInterfaceIdiom == .pad {
       // The popover selects Tomorrow Morning; Set Reminder sets it. #3157: the times are system
       // buttons, the chosen one selected.
       XCTAssertTrue(app.buttons["Cancel"].exists)
       XCTAssertTrue(
-        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Tomorrow Morning, ")).firstMatch
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Tomorrow Morning, "))
+          .firstMatch
           .isSelected)
       capture("Remind Me to Send popover")
       app.buttons["Set Reminder"].tap()
@@ -2004,11 +2024,14 @@ final class InboxTests: XCTestCase {
       capture("Remind Me to Send sheet")
       // #3135, #3077: the times are system buttons; a swipe released early from one sets nothing.
       XCTAssertTrue(
-        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Tomorrow Morning, ")).firstMatch
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Tomorrow Morning, "))
+          .firstMatch
           .exists)
       let rest = settledFrame(of: tomorrow)
-      swipeReleasedEarly(from: tomorrow.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
-      XCTAssertEqual(settledFrame(of: tomorrow), rest, "Remind Me to Send moved after a swipe released early")
+      swipeReleasedEarly(
+        from: tomorrow.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
+      XCTAssertEqual(
+        settledFrame(of: tomorrow), rest, "Remind Me to Send moved after a swipe released early")
       XCTAssertFalse(labelled("Reminder for ").exists, "A swipe released early set a reminder")
       tomorrow.tap()
     }
@@ -2016,7 +2039,8 @@ final class InboxTests: XCTestCase {
     XCTAssertTrue(banner.waitForExistence(timeout: 15))
     XCTAssertTrue(app.buttons["Change"].exists)
     XCTAssertTrue(app.buttons["Remove Reminder"].exists)
-    XCTAssertTrue(app.otherElements["composer-overlay"].exists, "Setting a reminder closed the composer")
+    XCTAssertTrue(
+      app.otherElements["composer-overlay"].exists, "Setting a reminder closed the composer")
     capture("Draft with a Send Reminder")
     if UIDevice.current.userInterfaceIdiom == .phone {
       // #3202, #3077: Change is a system button in the composer sheet; a swipe released early from
@@ -2026,9 +2050,11 @@ final class InboxTests: XCTestCase {
       let rest = settledFrame(of: sheet)
       swipeReleasedEarly(
         from: app.buttons["Change"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
-      XCTAssertEqual(settledFrame(of: sheet), rest, "The composer sheet moved after a swipe released early")
+      XCTAssertEqual(
+        settledFrame(of: sheet), rest, "The composer sheet moved after a swipe released early")
       XCTAssertFalse(
-        app.buttons["Choose Date and Time…"].exists, "A swipe released early from Change opened the times")
+        app.buttons["Choose Date and Time…"].exists,
+        "A swipe released early from Change opened the times")
     }
 
     // #2979: Change, then Choose Date and Time…, shows the system calendar from the stored
@@ -2044,11 +2070,13 @@ final class InboxTests: XCTestCase {
     // Day labels follow the device's date order: "Thursday 26 November" or "Thursday, November 26".
     let day = { (date: Date) in
       let format = Date.FormatStyle().month(.wide).day()
-      return picker.descendants(matching: .any).matching(NSPredicate(
-        format: "label ENDSWITH %@ OR label ENDSWITH %@",
-        date.formatted(format.locale(Locale(identifier: "en_US"))),
-        " " + date.formatted(format.locale(Locale(identifier: "en_GB")))
-      )).firstMatch
+      return picker.descendants(matching: .any).matching(
+        NSPredicate(
+          format: "label ENDSWITH %@ OR label ENDSWITH %@",
+          date.formatted(format.locale(Locale(identifier: "en_US"))),
+          " " + date.formatted(format.locale(Locale(identifier: "en_GB")))
+        )
+      ).firstMatch
     }
     let set = app.buttons["Set Reminder"]
     // The calendar shows tomorrow's month, so today is in it except on a month's last day.
@@ -2070,7 +2098,10 @@ final class InboxTests: XCTestCase {
     waitUntil { set.isEnabled }
     // The simulator delivers "\n" as a Return press; XCUIKeyboardKey.return ("\r") never arrives.
     app.typeKey("\n", modifierFlags: [])
-    XCTAssertTrue(labelled("Reminder for \(later.formatted(.dateTime.weekday(.abbreviated).locale(Locale(identifier: "en"))))").waitForExistence(timeout: 15))
+    XCTAssertTrue(
+      labelled(
+        "Reminder for \(later.formatted(.dateTime.weekday(.abbreviated).locale(Locale(identifier: "en"))))"
+      ).waitForExistence(timeout: 15))
     XCTAssertFalse(picker.exists)
     if UIDevice.current.userInterfaceIdiom == .phone {
       // #3202: a push button's tap leaves the keyboard up. The drag uncovers the button first; a
@@ -2255,7 +2286,8 @@ final class InboxTests: XCTestCase {
   private func invitationJourney(_ app: XCUIApplication) {
     connectAlternateMailbox(app)
     let row = app.buttons.matching(
-      NSPredicate(format: "label BEGINSWITH %@", "Unread. Lena Fischer. Invitation: Q4 roadmap review")
+      NSPredicate(
+        format: "label BEGINSWITH %@", "Unread. Lena Fischer. Invitation: Q4 roadmap review")
     ).firstMatch
     XCTAssertTrue(row.waitForExistence(timeout: 20))
     row.tap()
@@ -2295,7 +2327,9 @@ final class InboxTests: XCTestCase {
       ("Invitation: Hiring sync", "You can’t respond from here", false, "not your address"),
       ("Cancelled: Budget check-in", "This meeting was cancelled", false, "cancelled"),
       ("Invitation: Weekly design review", "applies to every meeting", true, "whole series"),
-      ("Updated invitation: Weekly design review on 20 Nov", "applies only to", true, "one meeting"),
+      (
+        "Updated invitation: Weekly design review on 20 Nov", "applies only to", true, "one meeting"
+      ),
       ("Updated series: Weekly design review", "can’t tell which meeting", false, "ambiguous"),
       ("Invitation: Daily launch check", "can’t read this invitation", false, "unreadable"),
     ] {
@@ -2580,8 +2614,10 @@ final class InboxTests: XCTestCase {
     // Drag into Crew 3 while Crew 4's full-body reply is held outside native registration custody.
     XCTAssertFalse(app.staticTexts["Crew 4, note 40."].exists)
     app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
-      .press(forDuration: 0.1, thenDragTo:
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
+      .press(
+        forDuration: 0.1,
+        thenDragTo:
+          app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
     let visibleText = (2...35).map { app.staticTexts["Crew 3, note \($0)."].firstMatch }
       .first { onScreen($0) && $0.frame.midY > window.midY }
     XCTAssertNotNil(visibleText)
@@ -2774,8 +2810,10 @@ final class InboxTests: XCTestCase {
     press("\n", in: app)
     XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 10))
     // #2372: the newest match sits directly under Top Results, above the rest's date section.
-    let results = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Top Results"))
-      .firstMatch
+    let results = app.staticTexts.matching(
+      NSPredicate(format: "label BEGINSWITH %@", "Top Results")
+    )
+    .firstMatch
     XCTAssertTrue(results.waitForExistence(timeout: 10))
     let divider = app.descendants(matching: .any)
       .matching(NSPredicate(format: "label == %@", "October 2025")).firstMatch
@@ -3182,7 +3220,7 @@ final class InboxTests: XCTestCase {
     // Focus: typing reaches the page only once its editable body holds keyboard focus.
     // The empty editor fills the page; focus its first paragraph rather than the blank center.
     // A tap can land before the page's editor takes focus on a loaded host; tap again then.
-    let firstParagraph = body.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
+    let firstParagraph = body.coordinate(withNormalizedOffset: CGVector.zero)
       .withOffset(CGVector(dx: 24, dy: 24))
     for _ in 0..<3 where !app.keyboards.firstMatch.exists {
       firstParagraph.tap()
@@ -3257,12 +3295,14 @@ final class InboxTests: XCTestCase {
     app.terminate()
     app.launch()
     showDrafts(app)
-    let draft = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Draft.")).firstMatch
+    let draft = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Draft."))
+      .firstMatch
     XCTAssertTrue(draft.waitForExistence(timeout: 20))
     draft.tap()
     XCTAssertTrue(app.webViews.textViews["Message body"].waitForExistence(timeout: 30))
     // The formatted, rewritten and translated body reopens as it was saved.
-    XCTAssertTrue(webText("Synthetic translation of local mail.", in: app).waitForExistence(timeout: 15))
+    XCTAssertTrue(
+      webText("Synthetic translation of local mail.", in: app).waitForExistence(timeout: 15))
     let reopened = XCTAttachment(screenshot: app.screenshot())
     reopened.name = "Evaluation Draft after relaunch"
     reopened.lifetime = .keepAlways
@@ -3285,7 +3325,9 @@ final class InboxTests: XCTestCase {
     let keyboard = app.keyboards.firstMatch
     for name in ["Format", "Add files"] + (writingTools ? ["Writing tools"] : []) {
       let control = app.buttons[name]
-      waitUntil { keyboard.exists && control.isHittable && control.frame.maxY <= keyboard.frame.minY }
+      waitUntil {
+        keyboard.exists && control.isHittable && control.frame.maxY <= keyboard.frame.minY
+      }
     }
   }
 
@@ -3328,8 +3370,10 @@ final class InboxTests: XCTestCase {
     let item = app.collectionViews.buttons[name]
     if item.exists {
       // A tap outside the system menu, above it, closes it.
-      item.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).withOffset(CGVector(dx: 0, dy: -60))
-        .tap()
+      item.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).withOffset(
+        CGVector(dx: 0, dy: -60)
+      )
+      .tap()
       XCTAssertTrue(item.waitForNonExistence(timeout: 5))
     }
     return selected
@@ -3337,7 +3381,9 @@ final class InboxTests: XCTestCase {
 
   // A control in a menu that `menu` opens, such as Writing tools or iPhone's Add files. On iPhone
   // the Format panel takes the menus' place, so it closes first.
-  private func menuControl(_ name: String, from menu: String, in app: XCUIApplication) -> XCUIElement {
+  private func menuControl(_ name: String, from menu: String, in app: XCUIApplication)
+    -> XCUIElement
+  {
     let control = app.buttons[name]
     if !control.exists {
       let closeFormat = app.buttons["Close Format"]
@@ -3370,7 +3416,9 @@ final class InboxTests: XCTestCase {
     for _ in 0..<3 where !selected() {
       app.webViews.staticTexts.firstMatch.doubleTap()
       _ = XCTWaiter.wait(
-        for: [XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in selected() }, object: nil)],
+        for: [
+          XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in selected() }, object: nil)
+        ],
         timeout: 10)
     }
     XCTAssertTrue(selected())
@@ -3405,7 +3453,8 @@ final class InboxTests: XCTestCase {
       XCTAssertEqual(search.value(forKey: "hasKeyboardFocus") as? Bool, true)
       XCTAssertLessThanOrEqual(search.frame.maxY, keyboard.frame.minY)
     }
-    let delete = { (count: Int) in String(repeating: XCUIKeyboardKey.delete.rawValue, count: count) }
+    let delete = { (count: Int) in String(repeating: XCUIKeyboardKey.delete.rawValue, count: count)
+    }
     // A cleared query leaves a blank list rather than the Inbox's rows.
     edit(delete(4), "")
     waitUntil { !topResults.exists }
@@ -3484,7 +3533,8 @@ final class InboxTests: XCTestCase {
   private func waitUntil(_ condition: @escaping () -> Bool, timeout: TimeInterval = 20) {
     let met = NSPredicate { _, _ in condition() }
     XCTAssertEqual(
-      XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: met, object: nil)], timeout: timeout),
+      XCTWaiter.wait(
+        for: [XCTNSPredicateExpectation(predicate: met, object: nil)], timeout: timeout),
       .completed)
   }
 
@@ -3521,18 +3571,31 @@ final class InboxTests: XCTestCase {
       self.formatControl("Bold", in: app).isSelected
         && self.formatSelected("Numbered List", in: app)
     }
-    assistanceRoundTrips(app, result: "Synthetic rewrite of local mail.", apply: "Replace your text with this rewrite", boldAfterApply: true) {
-      selectWord(app) { self.menuControl("Rewrite the selected text", from: "Writing tools", in: app).exists }
+    assistanceRoundTrips(
+      app, result: "Synthetic rewrite of local mail.", apply: "Replace your text with this rewrite",
+      boldAfterApply: true
+    ) {
+      selectWord(app) {
+        self.menuControl("Rewrite the selected text", from: "Writing tools", in: app).exists
+      }
       app.buttons["Rewrite the selected text"].tap()
     }
-    assistanceRoundTrips(app, result: "Synthetic rewrite of local mail.", apply: "Replace your text with this rewrite", boldAfterApply: false) {
+    assistanceRoundTrips(
+      app, result: "Synthetic rewrite of local mail.", apply: "Replace your text with this rewrite",
+      boldAfterApply: false
+    ) {
       app.webViews.textViews["Message body"].tap()
       let rewrite = menuControl("Rewrite the message body", from: "Writing tools", in: app)
       XCTAssertTrue(rewrite.waitForExistence(timeout: 15))
       rewrite.tap()
     }
-    assistanceRoundTrips(app, result: "Synthetic translation of local mail.", apply: "Replace the selected text with this translation", boldAfterApply: false) {
-      selectWord(app) { self.menuControl("Translate the selected text", from: "Writing tools", in: app).isEnabled }
+    assistanceRoundTrips(
+      app, result: "Synthetic translation of local mail.",
+      apply: "Replace the selected text with this translation", boldAfterApply: false
+    ) {
+      selectWord(app) {
+        self.menuControl("Translate the selected text", from: "Writing tools", in: app).isEnabled
+      }
       app.buttons["Translate the selected text"].tap()
       // On a loaded iPad the first tap on a language can be lost; choose it again until it applies.
       for _ in 0..<3 where !app.staticTexts["Synthetic translation of local mail."].exists {
@@ -3662,25 +3725,40 @@ final class InboxTests: XCTestCase {
       XCTAssertTrue(accept.waitForExistence(timeout: 15))
       accept.tap()
       waitUntil { app.webViews.staticTexts.allElementsBoundByIndex.map { $0.label } != original }
-      waitUntil { app.webViews.staticTexts.allElementsBoundByIndex.map { $0.label }.joined(separator: " ").contains(result) }
+      waitUntil {
+        app.webViews.staticTexts.allElementsBoundByIndex.map { $0.label }.joined(separator: " ")
+          .contains(result)
+      }
       let accepted = app.webViews.staticTexts.allElementsBoundByIndex.map { $0.label }
-      waitUntil { self.formatSelected("Numbered List", in: app) == numbered && self.formatControl("Bold", in: app).isSelected == boldAfterApply }
+      waitUntil {
+        self.formatSelected("Numbered List", in: app) == numbered
+          && self.formatControl("Bold", in: app).isSelected == boldAfterApply
+      }
       waitUntil { self.formatControl("Undo", in: app).isEnabled }
       formatControl("Undo", in: app).tap()
       waitUntil { app.webViews.staticTexts.allElementsBoundByIndex.map { $0.label } == original }
-      waitUntil { self.formatSelected("Numbered List", in: app) == numbered && self.formatControl("Bold", in: app).isSelected == originalBold }
+      waitUntil {
+        self.formatSelected("Numbered List", in: app) == numbered
+          && self.formatControl("Bold", in: app).isSelected == originalBold
+      }
       if !leaveUndone {
         waitUntil { self.formatControl("Redo", in: app).isEnabled }
         formatControl("Redo", in: app).tap()
         waitUntil { app.webViews.staticTexts.allElementsBoundByIndex.map { $0.label } == accepted }
-        waitUntil { self.formatSelected("Numbered List", in: app) == numbered && self.formatControl("Bold", in: app).isSelected == boldAfterApply }
+        waitUntil {
+          self.formatSelected("Numbered List", in: app) == numbered
+            && self.formatControl("Bold", in: app).isSelected == boldAfterApply
+        }
       }
       reopenDraft(app, titled: title)
       // The reopened page replaces any editor shown at launch once it has loaded.
       let expected = leaveUndone ? original : accepted
       waitUntil { app.webViews.staticTexts.allElementsBoundByIndex.map { $0.label } == expected }
       let expectedBold = leaveUndone ? originalBold : boldAfterApply
-      waitUntil { self.formatSelected("Numbered List", in: app) == numbered && self.formatControl("Bold", in: app).isSelected == expectedBold }
+      waitUntil {
+        self.formatSelected("Numbered List", in: app) == numbered
+          && self.formatControl("Bold", in: app).isSelected == expectedBold
+      }
     }
   }
 
@@ -3690,7 +3768,9 @@ final class InboxTests: XCTestCase {
       NSPredicate(format: "label CONTAINS %@", "Garden plans for spring")
     ).firstMatch
     // On iPhone the closed composer leaves the reader route; go back to the Inbox.
-    let back = app.buttons.matching(NSPredicate(format: "label == %@ OR label BEGINSWITH %@", "Back", "Back,")).firstMatch
+    let back = app.buttons.matching(
+      NSPredicate(format: "label == %@ OR label BEGINSWITH %@", "Back", "Back,")
+    ).firstMatch
     if !message.waitForExistence(timeout: 5), back.exists {
       back.tap()
     }
@@ -3711,15 +3791,18 @@ final class InboxTests: XCTestCase {
     }
     // The controls appear once the page has loaded and can take the accepted reply.
     waitUntil({ self.pageReady(app) }, timeout: 30)
-    let suggest = menuControl("Suggest a reply to the quoted message", from: "Writing tools", in: app)
+    let suggest = menuControl(
+      "Suggest a reply to the quoted message", from: "Writing tools", in: app)
     XCTAssertTrue(suggest.waitForExistence(timeout: 30))
     // Writing tools stay closed until a round trip opens them again.
     app.buttons["Writing tools"].tap()
     assistanceRoundTrips(
-      app, result: "Synthetic reply to local mail.", apply: "Replace your reply with this suggestion",
+      app, result: "Synthetic reply to local mail.",
+      apply: "Replace your reply with this suggestion",
       draft: "Garden plans for spring", numbered: false, boldAfterApply: false
     ) {
-      self.menuControl("Suggest a reply to the quoted message", from: "Writing tools", in: app).tap()
+      self.menuControl("Suggest a reply to the quoted message", from: "Writing tools", in: app)
+        .tap()
     }
     let reply = XCTAttachment(screenshot: app.screenshot())
     reply.name = "Evaluation editor reply suggestion"
@@ -3734,7 +3817,9 @@ final class InboxTests: XCTestCase {
   // relaunch keep its Draft Asset; the page shows the native thumbnail once its bytes verify.
   private func inlineImageJourney(_ app: XCUIApplication) {
     let newMessage = app.buttons["New Message"]
-    let back = app.buttons.matching(NSPredicate(format: "label == %@ OR label BEGINSWITH %@", "Back", "Back,")).firstMatch
+    let back = app.buttons.matching(
+      NSPredicate(format: "label == %@ OR label BEGINSWITH %@", "Back", "Back,")
+    ).firstMatch
     if !newMessage.waitForExistence(timeout: 5), back.exists {
       back.tap()
     }
@@ -3742,7 +3827,7 @@ final class InboxTests: XCTestCase {
     newMessage.tap()
     waitUntil({ self.pageReady(app) }, timeout: 30)
     let body = app.webViews.textViews["Message body"]
-    let firstParagraph = body.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
+    let firstParagraph = body.coordinate(withNormalizedOffset: CGVector.zero)
       .withOffset(CGVector(dx: 24, dy: 24))
     for _ in 0..<3 where !app.keyboards.firstMatch.exists {
       firstParagraph.tap()
@@ -3772,7 +3857,8 @@ final class InboxTests: XCTestCase {
     add(inserted)
     // The Inline Image becomes an Attachment from its chip's context menu, and back, each one edit
     // Undo and Redo step through.
-    let thumbnail = app.images.matching(NSPredicate(format: "label BEGINSWITH %@", "Inline image ")).firstMatch
+    let thumbnail = app.images.matching(NSPredicate(format: "label BEGINSWITH %@", "Inline image "))
+      .firstMatch
     XCTAssertTrue(thumbnail.waitForExistence(timeout: 30))
     let name = String(thumbnail.label.dropFirst("Inline image ".count))
     let chip = app.descendants(matching: .any)
@@ -4229,7 +4315,8 @@ final class InboxTests: XCTestCase {
       ]
       app.terminate()
       app.launch()
-      waitUntil({ app.buttons["Account"].exists || app.buttons["Back to Mailboxes"].exists },
+      waitUntil(
+        { app.buttons["Account"].exists || app.buttons["Back to Mailboxes"].exists },
         timeout: 30)
       showMailboxes()
       XCTAssertTrue(repair.waitForExistence(timeout: 20))
@@ -4854,6 +4941,8 @@ final class InboxTests: XCTestCase {
         "elementType": issue.element?.elementType.rawValue ?? -1,
         "label": issue.element?.label ?? "", "knownGap": gap ?? "",
       ]
+      // The line holds only strings and numbers.
+      // swiftlint:disable:next force_try
       let data = try! JSONSerialization.data(withJSONObject: line, options: .sortedKeys)
       print("ACCESSIBILITY " + String(decoding: data, as: UTF8.self))
       return gap != nil
@@ -5063,8 +5152,10 @@ final class InboxTests: XCTestCase {
       String(app.staticTexts["recovery-key"].label.suffix(4)),
       into: app.textFields["Last four characters"], in: app)
     app.buttons["Confirm Recovery Key"].tap()
-    let jordan = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Quarterly planning"))
-      .firstMatch
+    let jordan = app.buttons.matching(
+      NSPredicate(format: "label CONTAINS %@", "Quarterly planning")
+    )
+    .firstMatch
     XCTAssertTrue(jordan.waitForExistence(timeout: 30))
     // Each element lies inside the window, and no two overlap.
     func assertLaidOut(_ elements: [XCUIElement], line: UInt = #line) {
@@ -5075,7 +5166,8 @@ final class InboxTests: XCTestCase {
         return element.firstMatch.frame
       }
       for (index, frame) in frames.enumerated() {
-        XCTAssertTrue(window.insetBy(dx: -1, dy: -1).contains(frame), "\(elements[index])", line: line)
+        XCTAssertTrue(
+          window.insetBy(dx: -1, dy: -1).contains(frame), "\(elements[index])", line: line)
         for (other, next) in frames.enumerated().dropFirst(index + 1) {
           XCTAssertFalse(
             frame.insetBy(dx: 1, dy: 1).intersects(next),
@@ -5184,7 +5276,8 @@ final class InboxTests: XCTestCase {
         row("Quarterly planning"), row("Garden plans for spring"),
         app.buttons["Archivieren"], app.buttons["Antworten"], app.buttons["Mehr"],
         header("jordan@example.invalid", in: app),
-        app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "1. Oktober 2025")).firstMatch,
+        app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "1. Oktober 2025"))
+          .firstMatch,
         app.otherElements["Zusammenfassung · Auf dem Gerät"],
         app.buttons["Zusammenfassung ausblenden"], app.buttons["Diese Nachricht übersetzen"],
       ])
@@ -5293,7 +5386,8 @@ final class InboxTests: XCTestCase {
       let format = UIGraphicsImageRendererFormat()
       format.scale = image.scale
       format.preferredRange = .standard
-      let capture = image.imageOrientation == .up
+      let capture =
+        image.imageOrientation == .up
         ? XCTAttachment(screenshot: shot)
         : XCTAttachment(
           data: UIGraphicsImageRenderer(size: image.size, format: format).pngData { _ in
@@ -5782,7 +5876,8 @@ final class InboxTests: XCTestCase {
         attachScreen("\(sheet) after a swipe lowered the keyboard", of: app, to: self)
       }
       complete()
-      XCTAssertTrue(shown.waitForNonExistence(timeout: 5), "\(sheet) stayed after a completed swipe")
+      XCTAssertTrue(
+        shown.waitForNonExistence(timeout: 5), "\(sheet) stayed after a completed swipe")
       open()
       XCTAssertTrue(shown.waitForExistence(timeout: 10), "\(sheet) did not open again")
     }
@@ -5802,7 +5897,8 @@ final class InboxTests: XCTestCase {
       XCTAssertTrue(unread.waitForExistence(timeout: 10))
       XCTAssertTrue(unread.isSelected)
       _ = self.settledFrame(of: unread)
-      self.swipeReleasedEarly(from: unread.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
+      self.swipeReleasedEarly(
+        from: unread.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
       _ = self.settledFrame(of: unread)
       XCTAssertTrue(apply.exists, "A swipe released early from Unread closed the Filters sheet")
       XCTAssertTrue(unread.isSelected, "A swipe released early from Unread cleared it")
@@ -5935,7 +6031,8 @@ final class InboxTests: XCTestCase {
         } else {
           app.windows.firstMatch.coordinate(withNormalizedOffset: outside).tap()
         }
-        XCTAssertTrue(shown.waitForNonExistence(timeout: 5), "\(name) stayed open after one \(close)")
+        XCTAssertTrue(
+          shown.waitForNonExistence(timeout: 5), "\(name) stayed open after one \(close)")
       }
     }
     // The Filters popover sits on the bar at the bottom of the window; the Inbox journey covers
@@ -6085,8 +6182,10 @@ final class InboxTests: XCTestCase {
     export.tap()
     // Save to Files, in the app's own process, names the PDF after the subject.
     let named = app.descendants(matching: .any)
-      .matching(NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@",
-        "Garden plans for spring", "Garden plans for spring"))
+      .matching(
+        NSPredicate(
+          format: "label CONTAINS %@ OR value CONTAINS %@",
+          "Garden plans for spring", "Garden plans for spring"))
     let save = app.buttons.matching(NSPredicate(format: "label IN %@", ["Save", "Move"]))
       .firstMatch
     guard save.waitForExistence(timeout: 30) else {
@@ -6098,7 +6197,8 @@ final class InboxTests: XCTestCase {
     XCTAssertTrue(named.firstMatch.exists, app.debugDescription)
     save.tap()
     XCTAssertTrue(save.waitForNonExistence(timeout: 15))
-    XCTAssertFalse(app.staticTexts["This message couldn’t be exported"].waitForExistence(timeout: 3))
+    XCTAssertFalse(
+      app.staticTexts["This message couldn’t be exported"].waitForExistence(timeout: 3))
     // Files lists the saved PDF.
     files.launch()
     let saved = files.descendants(matching: .any)
@@ -6140,8 +6240,10 @@ final class InboxTests: XCTestCase {
       String(app.staticTexts["recovery-key"].label.suffix(4)),
       into: app.textFields["Last four characters"], in: app)
     app.buttons["Confirm Recovery Key"].tap()
-    let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Intro: Mara, meet Lena"))
-      .firstMatch
+    let row = app.buttons.matching(
+      NSPredicate(format: "label CONTAINS %@", "Intro: Mara, meet Lena")
+    )
+    .firstMatch
     XCTAssertTrue(row.waitForExistence(timeout: 30))
     // Landscape, as the approved frames draw it.
     rotate(app, to: .landscapeLeft)
@@ -6352,9 +6454,11 @@ final class InboxTests: XCTestCase {
     connectGmail(app)
     let garden = NSPredicate(format: "label CONTAINS %@", "Rowan Hale. Garden plans for spring")
     let row = app.buttons.matching(garden).firstMatch
-    let pinned = app.buttons.matching(NSCompoundPredicate(andPredicateWithSubpredicates: [
-      garden, NSPredicate(format: "label ENDSWITH %@", ". Pinned"),
-    ])).firstMatch
+    let pinned = app.buttons.matching(
+      NSCompoundPredicate(andPredicateWithSubpredicates: [
+        garden, NSPredicate(format: "label ENDSWITH %@", ". Pinned"),
+      ])
+    ).firstMatch
     let choose = { (name: String) in
       XCTAssertTrue(row.waitForExistence(timeout: 30))
       row.press(forDuration: 1.2)
@@ -6873,7 +6977,8 @@ final class InboxTests: XCTestCase {
   // Delete is left to Jest: XCUITest's typeKey delivers no Delete on the iOS 27 Simulator, not
   // even into a focused field.
   func testIPadOrganizeKeys() throws {
-    try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .pad, "iPhone's toolbar has no Delete or Pin")
+    try XCTSkipIf(
+      UIDevice.current.userInterfaceIdiom != .pad, "iPhone's toolbar has no Delete or Pin")
     continueAfterFailure = false
     let environment = ProcessInfo.processInfo.environment
     XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-declined")
@@ -6903,7 +7008,8 @@ final class InboxTests: XCTestCase {
     app.typeKey("e", modifierFlags: [])
     XCTAssertTrue(toast("Archived: “Garden plans for spring”").waitForExistence(timeout: 15))
     attachScreen("iPad Archive (E)", of: screen, to: self)
-    XCTAssertTrue(app.buttons["Rowan Hale. Garden plans for spring"].waitForNonExistence(timeout: 10))
+    XCTAssertTrue(
+      app.buttons["Rowan Hale. Garden plans for spring"].waitForNonExistence(timeout: 10))
 
     // The search field takes e and L as typing, and the open message stays.
     let welcome = app.buttons["test@example.invalid. Welcome to your synthetic Inbox"]
@@ -7287,7 +7393,8 @@ final class InboxTests: XCTestCase {
     let contracts = app.buttons["Contracts 2026"]
     XCTAssertTrue(contracts.waitForExistence(timeout: 20))
     // The section follows the Mailbox Connections, below the first screen.
-    let top = app.buttons["All Inboxes"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    let top = app.buttons["All Inboxes"].coordinate(
+      withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
     for _ in 0..<3 where !contracts.isHittable {
       top.press(forDuration: 0.05, thenDragTo: top.withOffset(CGVector(dx: 0, dy: -300)))
     }
@@ -7398,7 +7505,7 @@ final class InboxTests: XCTestCase {
     waitUntil({ self.pageReady(app) }, timeout: 30)
     // The empty editor fills the page; focus its first paragraph, again if a loaded host's first
     // tap lands before the page's editor takes focus.
-    let firstParagraph = body.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
+    let firstParagraph = body.coordinate(withNormalizedOffset: CGVector.zero)
       .withOffset(CGVector(dx: 24, dy: 24))
     for _ in 0..<3 where !app.keyboards.firstMatch.exists {
       firstParagraph.tap()
@@ -7529,7 +7636,8 @@ final class InboxTests: XCTestCase {
     let body = app.textViews.matching(NSPredicate(format: "label BEGINSWITH %@", "Message body"))
       .firstMatch
     // The editor ends above the keyboard's typing predictions, which `keyboard` leaves out.
-    let editor = app.scrollViews.containing(NSPredicate(format: "label == %@", "Subject")).firstMatch
+    let editor = app.scrollViews.containing(NSPredicate(format: "label == %@", "Subject"))
+      .firstMatch
     let writeBody = {
       app.buttons["New Message"].tap()
       XCTAssertTrue(to.waitForExistence(timeout: 15))
@@ -7625,7 +7733,7 @@ final class InboxTests: XCTestCase {
     waitUntil({ self.pageReady(app) }, timeout: 30)
     // The empty editor fills the page; focus its first paragraph, again if a loaded host's first
     // tap lands before the page's editor takes focus.
-    let firstParagraph = body.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
+    let firstParagraph = body.coordinate(withNormalizedOffset: CGVector.zero)
       .withOffset(CGVector(dx: 24, dy: 24))
     for _ in 0..<3 where !app.keyboards.firstMatch.exists {
       firstParagraph.tap()
@@ -7652,7 +7760,8 @@ final class InboxTests: XCTestCase {
     question.buttons["Save Draft"].tap()
     XCTAssertTrue(composer.waitForNonExistence(timeout: 15))
     showDrafts(app)
-    let draft = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Draft.")).firstMatch
+    let draft = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Draft."))
+      .firstMatch
     XCTAssertTrue(draft.waitForExistence(timeout: 20))
     draft.tap()
     XCTAssertTrue(body.waitForExistence(timeout: 30))
@@ -7863,7 +7972,8 @@ final class InboxTests: XCTestCase {
     XCTAssertTrue(composer.waitForNonExistence(timeout: 15))
     // The saved Draft is listed on the Drafts screen.
     showDrafts(app)
-    let draft = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Draft.")).firstMatch
+    let draft = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Draft."))
+      .firstMatch
     XCTAssertTrue(draft.waitForExistence(timeout: 20))
     draft.tap()
     XCTAssertTrue(body.waitForExistence(timeout: 15))
@@ -8307,7 +8417,7 @@ final class InboxTests: XCTestCase {
     waitUntil({ self.pageReady(app) }, timeout: 30)
     // The empty editor fills the page; focus its first paragraph, again if a loaded host's first
     // tap lands before the page's editor takes focus.
-    let firstParagraph = body.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
+    let firstParagraph = body.coordinate(withNormalizedOffset: CGVector.zero)
       .withOffset(CGVector(dx: 24, dy: 24))
     for _ in 0..<3 where !app.keyboards.firstMatch.exists {
       firstParagraph.tap()
@@ -8376,7 +8486,7 @@ final class InboxTests: XCTestCase {
     let body = app.webViews.textViews["Message body"]
     XCTAssertTrue(body.waitForExistence(timeout: 30))
     waitUntil({ self.pageReady(app) }, timeout: 30)
-    let firstParagraph = body.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
+    let firstParagraph = body.coordinate(withNormalizedOffset: CGVector.zero)
       .withOffset(CGVector(dx: 24, dy: 24))
     // Again if a loaded host's first tap lands before the page's editor takes focus.
     let focusBody = {
@@ -8450,11 +8560,12 @@ final class InboxTests: XCTestCase {
     types("71")
     saveOnClose(app)
     showDrafts(app)
-    let draft = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Draft.")).firstMatch
+    let draft = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Draft."))
+      .firstMatch
     XCTAssertTrue(draft.waitForExistence(timeout: 20))
     draft.tap()
     opensFocused("Draft editor page saved Draft with its body focused")
-    XCTAssertTrue((body.value as? String)?.contains("71") == true)
+    XCTAssertEqual((body.value as? String)?.contains("71"), true)
     // The unchanged Draft closes without asking.
     app.buttons["Close"].tap()
     waitUntil { app.webViews.count == 0 }
@@ -8536,7 +8647,8 @@ final class InboxTests: XCTestCase {
     XCTAssertTrue(line.waitForExistence(timeout: 10))
     let gap = { caption.frame.minY - line.frame.maxY }
     let placed = NSPredicate { _, _ in abs(gap() - (phone ? 12 : 16)) <= 3 }
-    _ = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: placed, object: nil)], timeout: 15)
+    _ = XCTWaiter.wait(
+      for: [XCTNSPredicateExpectation(predicate: placed, object: nil)], timeout: 15)
     XCTAssertEqual(gap(), phone ? 12 : 16, accuracy: 3)
     attachScreen("Draft editor page signature after the last line", of: app, to: self)
     // A last line in a list keeps the same gap: the list's bottom margin does not add to it.
@@ -8545,11 +8657,13 @@ final class InboxTests: XCTestCase {
     XCTAssertTrue(item.waitForExistence(timeout: 30))
     let listGap = { caption.frame.minY - item.frame.maxY }
     let listPlaced = NSPredicate { _, _ in abs(listGap() - (phone ? 12 : 16)) <= 3 }
-    _ = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: listPlaced, object: nil)], timeout: 15)
+    _ = XCTWaiter.wait(
+      for: [XCTNSPredicateExpectation(predicate: listPlaced, object: nil)], timeout: 15)
     XCTAssertEqual(listGap(), phone ? 12 : 16, accuracy: 3)
     saveOnClose(app)
     showDrafts(app)
-    let draft = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Draft.")).firstMatch
+    let draft = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Draft."))
+      .firstMatch
     XCTAssertTrue(draft.waitForExistence(timeout: 20))
     draft.tap()
     XCTAssertTrue(signature.waitForExistence(timeout: 30))
@@ -8585,7 +8699,8 @@ final class InboxTests: XCTestCase {
     waitUntil { self.formatSelected("Numbered List", in: app) }
     // The bar's last control lies whole within the format rail and the docked reply, in reach.
     let files = app.buttons["More Files and Templates"].firstMatch
-    let rails = app.scrollViews.containing(NSPredicate(format: "label == %@", "More Files and Templates"))
+    let rails = app.scrollViews.containing(
+      NSPredicate(format: "label == %@", "More Files and Templates"))
     waitUntil {
       files.isHittable && composer.frame.contains(files.frame)
         && rails.allElementsBoundByIndex.allSatisfy { $0.frame.contains(files.frame) }
@@ -8608,7 +8723,7 @@ final class InboxTests: XCTestCase {
     let body = app.webViews.textViews["Message body"]
     XCTAssertTrue(body.waitForExistence(timeout: 30))
     waitUntil({ self.pageReady(app) }, timeout: 30)
-    let firstParagraph = body.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
+    let firstParagraph = body.coordinate(withNormalizedOffset: CGVector.zero)
       .withOffset(CGVector(dx: 24, dy: 24))
     for _ in 0..<3 where !app.keyboards.firstMatch.exists {
       firstParagraph.tap()
@@ -8762,7 +8877,9 @@ final class InboxTests: XCTestCase {
     let oliver = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Oliver Park"))
       .firstMatch
     if !oliver.exists || !oliver.isHittable {
-      let back = app.buttons.matching(NSPredicate(format: "label == %@ OR label BEGINSWITH %@", "Back", "Back,")).firstMatch
+      let back = app.buttons.matching(
+        NSPredicate(format: "label == %@ OR label BEGINSWITH %@", "Back", "Back,")
+      ).firstMatch
       XCTAssertTrue(back.exists)
       back.tap()
       verifyCompactInboxHeader(app)
@@ -8840,7 +8957,8 @@ final class InboxTests: XCTestCase {
       let inboxes = hittable("All Inboxes")
       XCTAssertNotNil(inboxes)
       XCTAssertFalse(list.exists)
-      attachScreen("Mailboxes in the list's place at the largest text size, \(name)", of: app, to: self)
+      attachScreen(
+        "Mailboxes in the list's place at the largest text size, \(name)", of: app, to: self)
       if orientation == .portrait {
         // Searching from the window's bar shows the list again.
         let search = app.searchFields.firstMatch
@@ -8940,7 +9058,8 @@ final class InboxTests: XCTestCase {
     guard UIDevice.current.userInterfaceIdiom == .phone else { return }
     let bar = app.navigationBars.firstMatch
     XCTAssertTrue(bar.buttons["Back to Mailboxes"].waitForExistence(timeout: 10))
-    XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label == %@", "Back to Mailboxes")).count, 1)
+    XCTAssertEqual(
+      app.buttons.matching(NSPredicate(format: "label == %@", "Back to Mailboxes")).count, 1)
     let title = bar.staticTexts["Inbox"].firstMatch
     XCTAssertTrue(title.waitForExistence(timeout: 10))
     let subtitle = bar.staticTexts.matching(
@@ -8958,7 +9077,9 @@ final class InboxTests: XCTestCase {
   private func verifyCompactInboxScroll(_ app: XCUIApplication, first: XCUIElement) {
     guard UIDevice.current.userInterfaceIdiom == .phone else { return }
     let title = app.navigationBars.firstMatch.staticTexts["Inbox"].firstMatch
-    let filter = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Filter")).firstMatch
+    let filter = app.descendants(matching: .any).matching(
+      NSPredicate(format: "label == %@", "Filter")
+    ).firstMatch
     XCTAssertTrue(title.waitForExistence(timeout: 10))
     let top = settledFrame(of: first).minY
     let chrome = [title.frame, filter.frame]
@@ -8967,7 +9088,9 @@ final class InboxTests: XCTestCase {
     start.press(
       forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -200)),
       withVelocity: .slow, thenHoldForDuration: 0.5)
-    XCTContext.runActivity(named: "Dragged 200pt: first row moved \(top - first.frame.minY)pt") { _ in }
+    XCTContext.runActivity(named: "Dragged 200pt: first row moved \(top - first.frame.minY)pt") {
+      _ in
+    }
     XCTAssertEqual(top - first.frame.minY, 200, accuracy: 24)
     XCTAssertEqual([title.frame, filter.frame], chrome)
     let held = XCTAttachment(screenshot: app.screenshot())
@@ -9108,7 +9231,8 @@ final class InboxTests: XCTestCase {
       XCTAssertGreaterThan(row.frame.minX, landscape.minX + 44)
       XCTAssertLessThan(row.frame.maxX, landscape.maxX - 44)
       let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-      shot.name = "Mailboxes in \(orientation == .landscapeLeft ? "landscape left" : "landscape right")"
+      shot.name =
+        "Mailboxes in \(orientation == .landscapeLeft ? "landscape left" : "landscape right")"
       shot.lifetime = .keepAlways
       add(shot)
       // Establish portrait row geometry before the next rotation or the caller's tap.
@@ -9182,7 +9306,9 @@ final class InboxTests: XCTestCase {
   ) {
     guard UIDevice.current.userInterfaceIdiom == .phone else { return }
     let window = app.windows.firstMatch.frame
-    let onScreen = { text.exists && window.contains(CGPoint(x: text.frame.midX, y: text.frame.midY)) }
+    let onScreen = {
+      text.exists && window.contains(CGPoint(x: text.frame.midX, y: text.frame.midY))
+    }
     XCTAssertTrue(text.waitForExistence(timeout: 20))
     XCTAssertFalse(onScreen(), "The body fits on the screen")
     for _ in 0..<10 where !onScreen() {
@@ -9206,7 +9332,8 @@ final class InboxTests: XCTestCase {
   // #1365: a reopened iPhone reader scrolls to the screen's bottom edge beneath its floating
   // toolbar, which sits 2pt above the 34pt bottom safe area as the frames place it, and the body's
   // end scrolls clear of the toolbar.
-  private func verifyCompactReaderBottom(_ app: XCUIApplication, row: XCUIElement, end: XCUIElement) {
+  private func verifyCompactReaderBottom(_ app: XCUIApplication, row: XCUIElement, end: XCUIElement)
+  {
     let window = app.windows.firstMatch.frame
     let reply = app.buttons["Reply"]
     XCTAssertTrue(reply.waitForExistence(timeout: 20))
@@ -9221,7 +9348,8 @@ final class InboxTests: XCTestCase {
     }
     // A reopened HTML body is still opening when the toolbar appears.
     XCTAssertTrue(end.waitForExistence(timeout: 20))
-    let reader = app.scrollViews.containing(NSPredicate(format: "label == %@", end.label)).firstMatch
+    let reader = app.scrollViews.containing(NSPredicate(format: "label == %@", end.label))
+      .firstMatch
     XCTAssertEqual(reader.frame.maxY, window.maxY, accuracy: 1)
     let onScreen = { end.exists && window.contains(CGPoint(x: end.frame.midX, y: end.frame.midY)) }
     // Swipe until the body's end stops moving: the reader has scrolled to its end.
@@ -9465,8 +9593,10 @@ final class InboxTests: XCTestCase {
   // stays presented while the iPad rotates.
   private func verifyFilters(_ app: XCUIApplication) throws {
     let pad = UIDevice.current.userInterfaceIdiom == .pad
-    let toggle = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Filter"))
-      .firstMatch
+    let toggle = app.descendants(matching: .any).matching(
+      NSPredicate(format: "label == %@", "Filter")
+    )
+    .firstMatch
     XCTAssertTrue(toggle.waitForExistence(timeout: 10))
     toggle.tap()
     let unreadSummary = app.buttons["Filtered by Unread"]
@@ -9530,10 +9660,13 @@ final class InboxTests: XCTestCase {
       let window = app.windows.firstMatch.frame
       let control = toggle.frame
       let field = app.descendants(matching: .any)
-        .matching(NSPredicate(format: "label == %@", "Search senders and subjects")).firstMatch.frame
+        .matching(NSPredicate(format: "label == %@", "Search senders and subjects")).firstMatch
+        .frame
       let list = app.staticTexts["All Inboxes"].firstMatch.frame
       let popover = app.staticTexts["Filters"].firstMatch.frame
-      print("#2086 window \(window) control \(control) field \(field) list \(list) popover title \(popover)")
+      print(
+        "#2086 window \(window) control \(control) field \(field) list \(list) popover title \(popover)"
+      )
       XCTAssertGreaterThanOrEqual(control.minX, list.minX - 0.5)
       XCTAssertEqual((control.minX + field.maxX + 8) / 2, window.midX, accuracy: 2)
       XCTAssertEqual(popover.midX - 210, control.minX, accuracy: 1)

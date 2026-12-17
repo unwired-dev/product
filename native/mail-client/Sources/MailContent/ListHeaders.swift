@@ -12,15 +12,21 @@ package struct ActionHeaders: Codable, Sendable {
   private var correspondenceRead: Bool?
 
   package var correspondence: [String: String]? {
-    guard correspondenceRead == true || [replyTo, to, cc, date, inReplyTo, references].contains(where: { $0 != nil })
+    guard
+      correspondenceRead == true
+        || [replyTo, to, cc, date, inReplyTo, references].contains(where: { $0 != nil })
     else { return nil }
-    return ["from": from, "reply-to": replyTo, "to": to, "cc": cc, "date": date,
-      "message-id": messageId, "in-reply-to": inReplyTo, "references": references].compactMapValues { $0 }
+    return [
+      "from": from, "reply-to": replyTo, "to": to, "cc": cc, "date": date,
+      "message-id": messageId, "in-reply-to": inReplyTo, "references": references,
+    ].compactMapValues { $0 }
   }
 
   package init(_ fields: [String: [String]]) {
     func single(_ name: String) -> String? {
-      guard let values = fields[name], values.count == 1, values[0].utf8.count <= 65536 else { return nil }
+      guard let values = fields[name], values.count == 1, values[0].utf8.count <= 65536 else {
+        return nil
+      }
       return values[0]
     }
     correspondenceRead = true
@@ -43,13 +49,22 @@ package struct ActionHeaders: Codable, Sendable {
     for ch in value {
       if escaped { escaped = false; continue }
       if inside {
-        if ch == ">" { result.append(candidate); inside = false }
-        else if ch == "<" { return [] }
-        else if !ch.isWhitespace { candidate.append(ch) }
-      } else if ch == "\\" { escaped = true }
-      else if ch == "(" { depth += 1 }
-      else if ch == ")" { depth = max(0, depth - 1) }
-      else if depth == 0 && ch == "<" { candidate = ""; inside = true }
+        if ch == ">" {
+          result.append(candidate); inside = false
+        } else if ch == "<" {
+          return []
+        } else if !ch.isWhitespace {
+          candidate.append(ch)
+        }
+      } else if ch == "\\" {
+        escaped = true
+      } else if ch == "(" {
+        depth += 1
+      } else if ch == ")" {
+        depth = max(0, depth - 1)
+      } else if depth == 0 && ch == "<" {
+        candidate = ""; inside = true
+      }
     }
     return result
   }
@@ -57,19 +72,22 @@ package struct ActionHeaders: Codable, Sendable {
   private func mail(_ uri: String) -> UnsubscribeOffer.Method? {
     guard let match = uri.wholeMatch(of: #/(?i:mailto:)([^?,]+)(?:\?(.*))?/#),
       let address = match.1.removingPercentEncoding, sendable(address),
-      address.wholeMatch(of: #/[^@]+@(?:[a-zA-Z0-9-]+\.)+[a-zA-Z0-9-]{2,}/#) != nil else { return nil }
+      address.wholeMatch(of: #/[^@]+@(?:[a-zA-Z0-9-]+\.)+[a-zA-Z0-9-]{2,}/#) != nil
+    else { return nil }
     var values = [String: String]()
     for field in (match.2 ?? "").split(separator: "&") {
       let key = field.prefix { $0 != "=" }
       guard let name = key.removingPercentEncoding?.lowercased(),
-        let text = field[key.endIndex...].dropFirst().removingPercentEncoding else { return nil }
+        let text = field[key.endIndex...].dropFirst().removingPercentEncoding
+      else { return nil }
       if ["subject", "body"].contains(name), !text.isEmpty { values[name] = text }
     }
     return .mail(address: address, subject: values["subject"] ?? "", body: values["body"] ?? "")
   }
 
   package var offer: UnsubscribeOffer? {
-    guard listUnsubscribe != nil, [listId, from, listUnsubscribePost].allSatisfy({ ($0?.utf8.count ?? 0) <= 65536 })
+    guard listUnsubscribe != nil,
+      [listId, from, listUnsubscribePost].allSatisfy({ ($0?.utf8.count ?? 0) <= 65536 })
     else { return nil }
     let id = MIMEHeaders.unfolded(listId ?? "")
     let sender = MIMEHeaders.unfolded(from ?? "")
@@ -77,20 +95,36 @@ package struct ActionHeaders: Codable, Sendable {
       guard let index = header.lastIndex(of: "<") else { return "" }
       return header[..<index].trimmingCharacters(in: .whitespacesAndNewlines.union(["\""]))
     }
-    let address = sender.lastIndex(of: "<").map { String(sender[$0...].dropFirst().dropLast()) } ?? sender
-    guard let name = [phrase(id), phrase(sender), sendable(address) ? address : ""].first(where: { !$0.isEmpty })
+    let address =
+      sender.lastIndex(of: "<").map { String(sender[$0...].dropFirst().dropLast()) } ?? sender
+    guard
+      let name = [phrase(id), phrase(sender), sendable(address) ? address : ""].first(where: {
+        !$0.isEmpty
+      })
     else { return nil }
-    let raw = id.firstMatch(of: #/<([^<>]+)>\s*$/#)?.1.lowercased().replacing(#/\s*\.\s*/#, with: ".")
-    let identity = raw?.wholeMatch(of: #/[a-z0-9!#$%&'*+\-\/=?^_\x60{|}~]+(?:\.[a-z0-9!#$%&'*+\-\/=?^_\x60{|}~]+)+/#).map { String($0.output) }
+    let raw = id.firstMatch(of: #/<([^<>]+)>\s*$/#)?.1.lowercased().replacing(
+      #/\s*\.\s*/#, with: ".")
+    let identity = raw?.wholeMatch(
+      of: #/[a-z0-9!#$%&'*+\-\/=?^_\x60{|}~]+(?:\.[a-z0-9!#$%&'*+\-\/=?^_\x60{|}~]+)+/#
+    ).map { String($0.output) }
     let candidates = uris
-    if listUnsubscribePost?.trimmingCharacters(in: .whitespacesAndNewlines) == "List-Unsubscribe=One-Click" {
+    if listUnsubscribePost?.trimmingCharacters(in: .whitespacesAndNewlines)
+      == "List-Unsubscribe=One-Click"
+    {
       for uri in candidates {
-        guard let match = uri.wholeMatch(of: #/(?i:https:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)*)(?::([0-9]{1,5}))?(?:[\/?#][^\s\p{Cc}]*)?/#),
+        guard
+          let match = uri.wholeMatch(
+            of:
+              #/(?i:https:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)*)(?::([0-9]{1,5}))?(?:[\/?#][^\s\p{Cc}]*)?/#
+          ),
           (1...65535).contains(Int(match.1 ?? "443") ?? 0),
-          let url = URL(string: uri, encodingInvalidCharacters: false) else { continue }
+          let url = URL(string: uri, encodingInvalidCharacters: false)
+        else { continue }
         return .init(list: name, identity: identity, method: .oneClick(url))
       }
     }
-    return candidates.lazy.compactMap(mail).first.map { .init(list: name, identity: identity, method: $0) }
+    return candidates.lazy.compactMap(mail).first.map {
+      .init(list: name, identity: identity, method: $0)
+    }
   }
 }

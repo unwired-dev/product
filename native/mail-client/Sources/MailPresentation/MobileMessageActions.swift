@@ -16,9 +16,11 @@
     }
 
     var body: some View {
-      Button(scene.catalog.text(pinned ? "contextMenu.unpin" : "contextMenu.pin"),
-        systemImage: pinned ? "pin.slash" : "pin") { scene.setPin(row, pinned: !pinned) }
-        .disabled(scene.composer != nil)
+      Button(
+        scene.catalog.text(pinned ? "contextMenu.unpin" : "contextMenu.pin"),
+        systemImage: pinned ? "pin.slash" : "pin"
+      ) { scene.setPin(row, pinned: !pinned) }
+      .disabled(scene.composer != nil)
     }
   }
 
@@ -60,8 +62,10 @@
     }
 
     var body: some View {
-      if UIDevice.current.userInterfaceIdiom == .pad || ReaderPin(scene: scene) != nil || canMarkRead || canDelete
-        || reader.unsubscribe != nil || !reader.attachments.isEmpty {
+      if UIDevice.current.userInterfaceIdiom == .pad || ReaderPin(scene: scene) != nil
+        || canMarkRead || canDelete
+        || reader.unsubscribe != nil || !reader.attachments.isEmpty
+      {
         menu
       }
     }
@@ -70,26 +74,34 @@
       Menu("More", systemImage: "ellipsis") {
         if UIDevice.current.userInterfaceIdiom == .phone { ReaderPin(scene: scene) }
         if UIDevice.current.userInterfaceIdiom == .pad {
-          MessagePrintActions(scene: scene, print: {
-            perform { _ = try await reader.printMessage { page, _ in try await printPage(page) } }
-          }, export: exportPDF)
+          MessagePrintActions(
+            scene: scene,
+            print: {
+              perform { _ = try await reader.printMessage { page, _ in try await printPage(page) } }
+            }, export: exportPDF)
         }
         if let row = scene.inbox.selected, canMarkRead || canDelete {
           Section {
             if canMarkRead {
-              Button(row.message.unread ? "Mark as Read" : "Mark as Unread",
-                systemImage: row.message.unread ? "envelope" : "envelope.badge") {
+              Button(
+                row.message.unread ? "Mark as Read" : "Mark as Unread",
+                systemImage: row.message.unread ? "envelope" : "envelope.badge"
+              ) {
                 scene.inbox.change(.toggleRead, row.id)
               }
             }
             if scene.inbox.canSpam(row) {
               Button(scene.catalog.text("contextMenu.spam"), systemImage: "xmark.bin") {
-                guard scene.composer == nil, scene.inbox.presentation === reader, scene.inbox.selection == row.id else { return }
+                guard scene.composer == nil, scene.inbox.presentation === reader,
+                  scene.inbox.selection == row.id
+                else { return }
                 scene.inbox.change(.spam, row.id)
               }.disabled(scene.composer != nil)
             }
             if canDelete {
-              Button("Delete", systemImage: "trash", role: .destructive) { scene.inbox.change(.trash, row.id) }
+              Button("Delete", systemImage: "trash", role: .destructive) {
+                scene.inbox.change(.trash, row.id)
+              }
             }
           }
         }
@@ -98,7 +110,9 @@
         }
         ForEach(reader.attachments.indices, id: \.self) { i in
           Button(reader.attachments[i].name, systemImage: "square.and.arrow.up") {
-            perform { _ = try await reader.exportAttachment(at: i) { url, _ in try await share(url) } }
+            perform {
+              _ = try await reader.exportAttachment(at: i) { url, _ in try await share(url) }
+            }
           }.disabled(!reader.attachments[i].downloadable)
         }
       }
@@ -110,7 +124,8 @@
           perform {
             guard let outbox = scene.outbox else { return }
             let result = try await outbox.unsubscribe(reader) { offer, recipient in
-              reader.unsubscribe == offer && recipient == address && scene.inbox.presentation === reader
+              reader.unsubscribe == offer && recipient == address
+                && scene.inbox.presentation === reader
             }
             switch result {
             case .sent: notice = "Request sent"
@@ -121,11 +136,17 @@
             }
           }
         }
-      } message: { Text(confirmation) }
-      .alert(notice ?? "", isPresented: Binding(get: { notice != nil }, set: { if !$0 { notice = nil } })) {
+      } message: {
+        Text(confirmation)
+      }
+      .alert(
+        notice ?? "", isPresented: Binding(get: { notice != nil }, set: { if !$0 { notice = nil } })
+      ) {
         if let entry = request, entry.state == .waiting {
           Button("Undo") {
-            perform { try await scene.outbox?.undoRequest(entry, profile: scene.connection.profile) }
+            perform {
+              try await scene.outbox?.undoRequest(entry, profile: scene.connection.profile)
+            }
           }
         }
         Button("OK") { request = nil }
@@ -152,13 +173,16 @@
       }
     }
 
-    private func perform(failure: String = "Couldn’t complete the action", _ action: @escaping () async throws -> Void) {
+    private func perform(
+      failure: String = "Couldn’t complete the action", _ action: @escaping () async throws -> Void
+    ) {
       guard !busy, scene.inbox.presentation === reader else { return }
       busy = true
       Task {
         defer { busy = false }
-        do { try await action() }
-        catch { if scene.inbox.presentation === reader { notice = failure } }
+        do { try await action() } catch {
+          if scene.inbox.presentation === reader { notice = failure }
+        }
       }
     }
 
@@ -170,13 +194,18 @@
 
     private func share(_ url: URL) async throws -> Bool {
       guard scene.inbox.presentation === reader, let controller = anchor.window?.rootViewController,
-        controller.presentedViewController == nil else { throw CancellationError() }
+        controller.presentedViewController == nil
+      else { throw CancellationError() }
       let panel = UIActivityViewController(activityItems: [url], applicationActivities: nil)
       panel.popoverPresentationController?.sourceView = anchor
       panel.popoverPresentationController?.sourceRect = anchor.bounds
       return try await withCheckedThrowingContinuation { result in
         panel.completionWithItemsHandler = { _, completed, _, error in
-          if let error { result.resume(throwing: error) } else { result.resume(returning: completed) }
+          if let error {
+            result.resume(throwing: error)
+          } else {
+            result.resume(returning: completed)
+          }
         }
         controller.present(panel, animated: true)
       }
@@ -185,7 +214,8 @@
     private func saveCopy(_ file: URL) async throws -> Bool {
       guard scene.inbox.presentation === reader, UIApplication.shared.isProtectedDataAvailable,
         let controller = anchor.window?.rootViewController,
-        controller.presentedViewController == nil else { throw CancellationError() }
+        controller.presentedViewController == nil
+      else { throw CancellationError() }
       let picker = MessageSavePicker(forExporting: [file], asCopy: true)
       return await withCheckedContinuation { result in
         picker.completion = result
@@ -196,13 +226,19 @@
 
     private func printPage(_ page: String) async throws -> Bool {
       guard scene.inbox.presentation === reader, anchor.window != nil,
-        UIPrintInteractionController.isPrintingAvailable else { throw CancellationError() }
+        UIPrintInteractionController.isPrintingAvailable
+      else { throw CancellationError() }
       let panel = UIPrintInteractionController.shared
       panel.printFormatter = UIMarkupTextPrintFormatter(markupText: page)
       defer { panel.printFormatter = nil }
       return try await withCheckedThrowingContinuation { result in
-        let shown = panel.present(from: anchor.bounds, in: anchor, animated: true) { _, completed, error in
-          if let error { result.resume(throwing: error) } else { result.resume(returning: completed) }
+        let shown = panel.present(from: anchor.bounds, in: anchor, animated: true) {
+          _, completed, error in
+          if let error {
+            result.resume(throwing: error)
+          } else {
+            result.resume(returning: completed)
+          }
         }
         if !shown { result.resume(returning: false) }
       }
@@ -237,7 +273,9 @@
       result?.resume(returning: saved)
     }
 
-    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+    func documentPicker(
+      _ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]
+    ) {
       finish(!urls.isEmpty)
     }
     func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) { finish(false) }
@@ -292,9 +330,13 @@
       Task {
         defer { busy = false }
         do {
-          if let choice { status = try await outbox.respond(choice, to: reader) }
-          else if check { status = try await outbox.checkResponse(reader) }
-          else { status = try await outbox.invitationStatus(reader) }
+          if let choice {
+            status = try await outbox.respond(choice, to: reader)
+          } else if check {
+            status = try await outbox.checkResponse(reader)
+          } else {
+            status = try await outbox.invitationStatus(reader)
+          }
         } catch { failed = true }
       }
     }

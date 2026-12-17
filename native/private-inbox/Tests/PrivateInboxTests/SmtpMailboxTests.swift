@@ -133,7 +133,8 @@ extension PrivateInboxTests {
     func copies() async throws -> Double? {
       try await store.imapSearch(
         connection: id, address: "alex@example.invalid", generation: generation, session: session,
-        folder: "Sent", for: .messageId("m1.sentcopy1@example.invalid"), newest: 1)["total"] as? Double
+        folder: "Sent", for: .messageId("m1.sentcopy1@example.invalid"), newest: 1)["total"]
+        as? Double
     }
     #expect(try await copies() == 0)
     _ = try await store.imapAppend(
@@ -204,14 +205,16 @@ extension PrivateInboxTests {
         smtp, password: "synthetic-password", from: "alex@example.invalid",
         to: ["sam@example.invalid", "jo@example.invalid"], message: message)
     }
-    try await provider.verify(endpoint(ports[0], startTLS: false, "synthetic"), password: "synthetic-password")
+    try await provider.verify(
+      endpoint(ports[0], startTLS: false, "synthetic"), password: "synthetic-password")
     try await send(endpoint(ports[0], startTLS: false, "synthetic"))
     try await send(endpoint(ports[1], startTLS: true, "synthetic"))
     await #expect(throws: SmtpFailure.insecure) {
       try await send(endpoint(ports[2], startTLS: true, "synthetic"))
     }
     await #expect(throws: SmtpFailure.authentication) {
-      try await provider.verify(endpoint(ports[0], startTLS: false, "refused"), password: "synthetic-password")
+      try await provider.verify(
+        endpoint(ports[0], startTLS: false, "refused"), password: "synthetic-password")
     }
     await #expect(throws: SmtpFailure.offline) {
       try await send(endpoint(ports[0], startTLS: false, "busy"))
@@ -245,7 +248,8 @@ extension PrivateInboxTests {
     let copy = Data(
       ("From: alex@example.invalid\r\nBcc: jo@example.invalid\r\n"
         + "Message-ID: <m1.sentcopy1@example.invalid>\r\n"
-        + "Content-Type: multipart/mixed; boundary=\"=_sentcopy1\"\r\n\r\n--=_sentcopy1--\r\n").utf8)
+        + "Content-Type: multipart/mixed; boundary=\"=_sentcopy1\"\r\n\r\n--=_sentcopy1--\r\n").utf8
+    )
     // A session's Message-ID search finds no copy, the append stores one, and the search finds it.
     let sent = ImapSearchCriterion.messageId("m1.sentcopy1@example.invalid")
     let session = try await SwiftMailImap().open(imap, password: "synthetic-password")

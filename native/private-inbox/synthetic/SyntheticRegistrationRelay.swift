@@ -208,7 +208,8 @@
   @MainActor private func ask(_ operation: String, _ payload: [String: Any] = [:]) async throws
     -> [String: Any]
   {
-    guard let reply = try await UnwiredSyntheticRegistration.ask(operation, payload) as? [String: Any]
+    guard
+      let reply = try await UnwiredSyntheticRegistration.ask(operation, payload) as? [String: Any]
     else { throw RegistrationError.unavailable }
     return reply
   }
@@ -231,7 +232,9 @@
     guard let status = reply["status"] as? Int else { throw RegistrationError.unavailable }
     return (status, Data(try string(reply, "body").utf8))
   }
-  private func text(_ body: Data?) -> Any { body.flatMap { String(data: $0, encoding: .utf8) } ?? NSNull() }
+  private func text(_ body: Data?) -> Any {
+    body.flatMap { String(data: $0, encoding: .utf8) } ?? NSNull()
+  }
 
   @MainActor final class SyntheticGoogleProvider: GoogleRegistrationProvider {
     private func identity(_ reply: [String: Any]) throws -> GoogleRegistrationIdentity {
@@ -239,9 +242,12 @@
       return GoogleRegistrationIdentity(
         subject: subject, credential: Data(subject.utf8), idToken: "synthetic-identity",
         accessToken: "synthetic-mail-access",
-        scopes: Set(reply["scopes"] as? [String] ?? []), tokenExpiresAt: Date().timeIntervalSince1970 + 3600)
+        scopes: Set(reply["scopes"] as? [String] ?? []),
+        tokenExpiresAt: Date().timeIntervalSince1970 + 3600)
     }
-    func signIn(mail: Bool, hint: String?, settings: Bool) async throws -> GoogleRegistrationIdentity {
+    func signIn(mail: Bool, hint: String?, settings: Bool) async throws
+      -> GoogleRegistrationIdentity
+    {
       try identity(
         await ask("google.signIn", ["mail": mail, "hint": hint ?? NSNull(), "settings": settings]))
     }
@@ -293,10 +299,13 @@
         accessToken: "synthetic-graph-access",
         scopes: Set(reply["scopes"] as? [String] ?? []))
     }
-    func signIn(hint: String?, settings: MailboxSettingsAccess?) async throws -> MicrosoftMailIdentity {
+    func signIn(hint: String?, settings: MailboxSettingsAccess?) async throws
+      -> MicrosoftMailIdentity
+    {
       try identity(
         await ask(
-          "microsoft.signIn", ["hint": hint ?? NSNull(), "settings": settings?.rawValue ?? NSNull()]))
+          "microsoft.signIn",
+          ["hint": hint ?? NSNull(), "settings": settings?.rawValue ?? NSNull()]))
     }
     func refresh(_ credential: Data) async throws -> MicrosoftMailIdentity {
       try identity(await ask("microsoft.refresh"))

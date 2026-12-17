@@ -36,7 +36,8 @@ private struct Search: Codable, Equatable {
   var conflict: Bool?
 
   var valid: Bool {
-    !id.isEmpty && id.utf16.count <= 200 && !profile.isEmpty && view.view != nil && conflict != false
+    !id.isEmpty && id.utf16.count <= 200 && !profile.isEmpty && view.view != nil
+      && conflict != false
       && [name, query].allSatisfy { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
   }
 }
@@ -117,7 +118,9 @@ private struct Pins: Codable {
   var unpinned: [Removal]?
 
   func changes(_ connection: String) -> [Change] {
-    pins.filter { $0.connection == connection }.map { Change(thread: $0.thread, pinned: true, at: $0.pinnedAt) }
+    pins.filter { $0.connection == connection }.map {
+      Change(thread: $0.thread, pinned: true, at: $0.pinnedAt)
+    }
       + (unpinned ?? []).filter { $0.connection == connection }.map {
         Change(thread: $0.thread, pinned: false, at: $0.unpinnedAt)
       }
@@ -126,7 +129,9 @@ private struct Pins: Codable {
   mutating func merge(_ connection: String, _ changes: [Change]) {
     var latest = [String: Change]()
     for change in self.changes(connection) + changes {
-      if let old = latest[change.thread], old.at > change.at || old.at == change.at && !old.pinned { continue }
+      if let old = latest[change.thread], old.at > change.at || old.at == change.at && !old.pinned {
+        continue
+      }
       latest[change.thread] = change
     }
     pins.removeAll { $0.connection == connection }
@@ -135,7 +140,8 @@ private struct Pins: Codable {
       if change.pinned {
         pins.append(Pin(connection: connection, thread: change.thread, pinnedAt: change.at))
       } else {
-        unpinned?.append(Removal(connection: connection, thread: change.thread, unpinnedAt: change.at))
+        unpinned?.append(
+          Removal(connection: connection, thread: change.thread, unpinnedAt: change.at))
       }
     }
   }
@@ -163,13 +169,11 @@ private func decode<T: Codable>(_ type: T.Type, _ text: String) throws -> T {
     var pending = [CheckedContinuation<Void, Never>]()
 
     func acquire() async {
-      if busy { await withCheckedContinuation { pending.append($0) } }
-      else { busy = true }
+      if busy { await withCheckedContinuation { pending.append($0) } } else { busy = true }
     }
 
     func release() {
-      if pending.isEmpty { busy = false }
-      else { pending.removeFirst().resume() }
+      if pending.isEmpty { busy = false } else { pending.removeFirst().resume() }
     }
   }
 
@@ -182,18 +186,23 @@ private func decode<T: Codable>(_ type: T.Type, _ text: String) throws -> T {
     self.vault = vault
     self.profile = profile
     scopes = workers.filter {
-      $0.scope.account == vault.account && $0.owner.profile == profile && ($0.scope.profile ?? profile) == profile
+      $0.scope.account == vault.account && $0.owner.profile == profile
+        && ($0.scope.profile ?? profile) == profile
     }.map(\.scope)
   }
 
-  package static func forAccount(_ vault: any CollectionOperations, workers: [MailboxWorker]) -> [String: MailCollections] {
+  package static func forAccount(_ vault: any CollectionOperations, workers: [MailboxWorker])
+    -> [String: MailCollections]
+  {
     let writes = PinWrites()
-    let profiles = Set(workers.filter { $0.scope.account == vault.account }.map { $0.owner.profile })
-    return Dictionary(uniqueKeysWithValues: profiles.map { profile in
-      let store = MailCollections(vault, profile: profile, workers: workers)
-      store.writes = writes
-      return (profile, store)
-    })
+    let profiles = Set(
+      workers.filter { $0.scope.account == vault.account }.map { $0.owner.profile })
+    return Dictionary(
+      uniqueKeysWithValues: profiles.map { profile in
+        let store = MailCollections(vault, profile: profile, workers: workers)
+        store.writes = writes
+        return (profile, store)
+      })
   }
 
   private func read() async throws -> (Searches, Int) {
@@ -201,10 +210,12 @@ private func decode<T: Codable>(_ type: T.Type, _ text: String) throws -> T {
     let doc = try stored.document.map { try decode(Searches.self, $0) } ?? Searches()
     let bases = doc.synced ?? []
     guard doc.searches.allSatisfy(\.valid), Set(doc.searches.map(\.id)).count == doc.searches.count,
-      Set(bases.map(\.id)).count == bases.count, bases.allSatisfy({
+      Set(bases.map(\.id)).count == bases.count,
+      bases.allSatisfy({
         !$0.id.isEmpty && $0.version > 0 && $0.version < Int.max && !$0.write.isEmpty
           && ($0.search == nil || $0.search?.valid == true && $0.search?.id == $0.id)
-      }) else { throw SyncFailure.rejected }
+      })
+    else { throw SyncFailure.rejected }
     return (doc, stored.revision)
   }
 
@@ -212,13 +223,18 @@ private func decode<T: Codable>(_ type: T.Type, _ text: String) throws -> T {
     let (doc, _) = try await read()
     return doc.searches.compactMap { item in
       guard item.profile == profile, let view = item.view.view else { return nil }
-      return SavedSearch(account: vault.account, id: item.id, profile: profile, name: item.name, query: item.query,
-        view: view, pending: doc.synced?.first { $0.id == item.id }?.search != item, conflict: item.conflict == true)
+      return SavedSearch(
+        account: vault.account, id: item.id, profile: profile, name: item.name, query: item.query,
+        view: view, pending: doc.synced?.first { $0.id == item.id }?.search != item,
+        conflict: item.conflict == true)
     }
   }
 
-  public func save(name: String, query: String, view: MailView, replacing shown: SavedSearch? = nil) async throws {
-    let item = Search(id: shown?.id ?? UUID().uuidString, profile: profile, name: name, query: query,
+  public func save(name: String, query: String, view: MailView, replacing shown: SavedSearch? = nil)
+    async throws
+  {
+    let item = Search(
+      id: shown?.id ?? UUID().uuidString, profile: profile, name: name, query: query,
       view: StoredView(view), conflict: shown?.conflict == true ? true : nil)
     guard item.valid else { throw SyncFailure.rejected }
     try await change(shown, to: item)
@@ -232,7 +248,8 @@ private func decode<T: Codable>(_ type: T.Type, _ text: String) throws -> T {
       guard shown.account == vault.account, shown.profile == profile,
         let index = doc.searches.firstIndex(where: { $0.id == shown.id && $0.profile == profile }),
         doc.searches[index].name == shown.name, doc.searches[index].query == shown.query,
-        doc.searches[index].view.view == shown.view else { throw SyncFailure.changed }
+        doc.searches[index].view.view == shown.view
+      else { throw SyncFailure.changed }
       doc.searches.remove(at: index)
     }
     if let item { doc.searches.append(item) }
@@ -242,14 +259,19 @@ private func decode<T: Codable>(_ type: T.Type, _ text: String) throws -> T {
   public func pinned() async throws -> Set<MailboxProjection.PinID> {
     guard let text = try await vault.open(.pins).document else { return [] }
     let doc = try decode(Pins.self, text)
-    return Set(doc.pins.compactMap { pin in
-      guard let scope = scopes.first(where: { $0.connection.id == pin.connection }) else { return nil }
-      return .init(scope: scope, profile: profile, key: pin.thread)
-    })
+    return Set(
+      doc.pins.compactMap { pin in
+        guard let scope = scopes.first(where: { $0.connection.id == pin.connection }) else {
+          return nil
+        }
+        return .init(scope: scope, profile: profile, key: pin.thread)
+      })
   }
 
   public func pin(_ thread: MailboxProjection.PinID, pinned: Bool) async throws {
-    guard scopes.contains(thread.scope), thread.profile == profile, !thread.key.isEmpty else { throw SyncFailure.rejected }
+    guard scopes.contains(thread.scope), thread.profile == profile, !thread.key.isEmpty else {
+      throw SyncFailure.rejected
+    }
     await writes.acquire()
     defer { writes.release() }
     try Task.checkCancellation()
@@ -276,21 +298,28 @@ extension MailCollections {
         !record.write.isEmpty, !row.id.isEmpty, row.version > 0, row.version < Int.max,
         record.search == nil || record.search?.valid == true && record.search?.id == row.id
       else { skipped.insert(row.id); continue }
-      doc.adopt(.init(id: row.id, version: row.version, updatedAt: row.updatedAt,
-        search: record.search, write: record.write))
+      doc.adopt(
+        .init(
+          id: row.id, version: row.version, updatedAt: row.updatedAt,
+          search: record.search, write: record.write))
     }
     revision = try await vault.save(.searches, document: encoded(doc), expected: revision)
     for id in doc.ids.subtracting(skipped).sorted() {
       let item = doc.searches.first { $0.id == id }
       let base = doc.synced?.first { $0.id == id }
-      guard item != base?.search, (item?.profile ?? base?.search?.profile) == profile else { continue }
+      guard item != base?.search, (item?.profile ?? base?.search?.profile) == profile else {
+        continue
+      }
       let version = (base?.version ?? 0) + 1
       let record = Searches.Record(search: item, write: UUID().uuidString)
       // Record the write before transport. Reading our own lost reply must not fork a later edit.
       doc.sent = (doc.sent ?? []) + [.init(id: id, version: version, write: record.write)]
       revision = try await vault.save(.searches, document: encoded(doc), expected: revision)
-      guard let at = try await vault.push(.searches, id: id, version: version, content: encoded(record),
-        expected: base?.updatedAt) else { throw SyncFailure.changed }
+      guard
+        let at = try await vault.push(
+          .searches, id: id, version: version, content: encoded(record),
+          expected: base?.updatedAt)
+      else { throw SyncFailure.changed }
       doc.adopt(.init(id: id, version: version, updatedAt: at, search: item, write: record.write))
       revision = try await vault.save(.searches, document: encoded(doc), expected: revision)
     }
@@ -303,13 +332,17 @@ extension MailCollections {
     let updates = try await mergePins(known: known, pull: pull)
     var conflict = false
     for (record, prior) in updates {
-      if try await vault.push(.pins, id: record.connection, version: (prior?.version ?? 0) + 1,
-        content: encoded(record), expected: prior?.updatedAt) == nil { conflict = true }
+      let saved = try await vault.push(
+        .pins, id: record.connection, version: (prior?.version ?? 0) + 1,
+        content: encoded(record), expected: prior?.updatedAt)
+      if saved == nil { conflict = true }
     }
     if conflict { throw SyncFailure.changed }
   }
 
-  private func mergePins(known: Set<String>, pull: (records: [CollectionRecord], unreadable: [String])) async throws
+  private func mergePins(
+    known: Set<String>, pull: (records: [CollectionRecord], unreadable: [String])
+  ) async throws
     -> [(Pins.Record, CollectionRecord?)]
   {
     await writes.acquire()
@@ -325,7 +358,8 @@ extension MailCollections {
       if let row {
         guard row.version > 0, row.version < Int.max, let text = row.content,
           let record = try? decode(Pins.Record.self, text), record.connection == id,
-          record.changes.allSatisfy({ !$0.thread.isEmpty }) else { continue }
+          record.changes.allSatisfy({ !$0.thread.isEmpty })
+        else { continue }
         remote = record.changes
       }
       let local = doc.changes(id).sorted { $0.thread < $1.thread }
@@ -336,7 +370,9 @@ extension MailCollections {
         updates.append((.init(connection: id, changes: changes), row))
       }
     }
-    if changed { _ = try await vault.save(.pins, document: encoded(doc), expected: stored.revision) }
+    if changed {
+      _ = try await vault.save(.pins, document: encoded(doc), expected: stored.revision)
+    }
     return updates
   }
 }

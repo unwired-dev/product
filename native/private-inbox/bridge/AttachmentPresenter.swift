@@ -106,12 +106,14 @@ import Foundation
       self.ended = nil
       ended?(saved)
     }
-    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL])
-    { end(urls.first) }
+    func documentPicker(
+      _ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]
+    ) { end(urls.first) }
     func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) { end(nil) }
   }
 
-  @MainActor final class PreviewSource: NSObject, QLPreviewControllerDataSource,
+  @MainActor
+  final class PreviewSource: NSObject, QLPreviewControllerDataSource,
     @preconcurrency QLPreviewControllerDelegate
   {
     let url: URL

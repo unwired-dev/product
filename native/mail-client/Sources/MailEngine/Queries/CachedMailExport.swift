@@ -7,7 +7,8 @@ import MailDomain
 public enum CachedMailExport {
   private struct Manifest: Encodable {
     let format = "EML"
-    let content = "Cached plain text or message preview. Attachments and remote content are excluded."
+    let content =
+      "Cached plain text or message preview. Attachments and remote content are excluded."
     var mailboxes = [Mailbox]()
   }
 
@@ -18,7 +19,8 @@ public enum CachedMailExport {
     var previewsOnly = [Int]()
   }
 
-  public static func write(account: MailboxScope.Account,
+  public static func write(
+    account: MailboxScope.Account,
     mailboxes: [MailboxWorker], to destination: any MailExportDestination
   ) async throws -> MailExportRevisions {
     guard !mailboxes.isEmpty, mailboxes.allSatisfy({ $0.scope.account == account }),
@@ -28,8 +30,11 @@ public enum CachedMailExport {
     var snapshots = MailExportRevisions()
     for (index, item) in mailboxes.enumerated() {
       try Task.checkCancellation()
-      guard let source = item.mailbox as? any MailExportSource else { throw MailboxFailure.unavailable }
-      let (record, revision) = try await item.exportCachedMail(number: index + 1, from: source, to: destination)
+      guard let source = item.mailbox as? any MailExportSource else {
+        throw MailboxFailure.unavailable
+      }
+      let (record, revision) = try await item.exportCachedMail(
+        number: index + 1, from: source, to: destination)
       manifest.mailboxes.append(record)
       snapshots.append((source, revision))
     }
@@ -42,13 +47,16 @@ public enum CachedMailExport {
 }
 
 extension MailboxWorker {
-  fileprivate func exportCachedMail(number: Int, from source: any MailExportSource, to destination: any MailExportDestination)
+  fileprivate func exportCachedMail(
+    number: Int, from source: any MailExportSource, to destination: any MailExportDestination
+  )
     async throws -> (CachedMailExport.Mailbox, MailboxRevision)
   {
     let (address, base) = try await source.exportSnapshot()
     guard !address.isEmpty, address.rangeOfCharacter(from: .controlCharacters) == nil,
       base.revision.scope == scope, scope.profile == nil || scope.profile == owner.profile,
-      base.document != nil || base.revision.number == 0 else { throw MailboxFailure.invalidated }
+      base.document != nil || base.revision.number == 0
+    else { throw MailboxFailure.invalidated }
     let state: InboxState
     if imap != nil {
       var local = try IMAPState.decode(base.document)
@@ -64,7 +72,8 @@ extension MailboxWorker {
     coverage.folders = state.route(.pins, roles: [], choices: imap?.transport.imapChoices ?? [:])
     coverage.measure(state)
     coverage.revealed = coverage.pages
-    let rows = try await savedRows(state, window: UUID(), allFolders: true, scan: true, previous: nil,
+    let rows = try await savedRows(
+      state, window: UUID(), allFolders: true, scan: true, previous: nil,
       coverage: &coverage)
     guard coverage.failedFolders.isEmpty else { throw MailboxFailure.unavailable }
     var record = CachedMailExport.Mailbox(address: address, directory: "mailbox-\(number)")
@@ -82,7 +91,8 @@ extension MailboxWorker {
       let plain = text?.isEmpty == false ? text : nil
       record.messages += 1
       if plain == nil { record.previewsOnly.append(record.messages) }
-      let bytes = try savedMessage(message, plainText: plain, to: recipients("to"), cc: recipients("cc"))
+      let bytes = try savedMessage(
+        message, plainText: plain, to: recipients("to"), cc: recipients("cc"))
       try destination.write(bytes, as: .message(mailbox: number, number: record.messages))
     }
     return (record, base.revision)

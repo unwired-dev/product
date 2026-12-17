@@ -26,8 +26,7 @@ final class UnwiredAssistanceQualification: NSObject {
 
   // Starts a new evidence file and describes this device, without any identifier of it.
   @objc(begin:rejecter:)
-  func begin(_ resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock)
-  {
+  func begin(_ resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
     do {
       try Data().write(to: Self.evidence)
       resolve([

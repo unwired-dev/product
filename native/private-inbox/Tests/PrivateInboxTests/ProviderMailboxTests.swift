@@ -28,11 +28,14 @@ extension PrivateInboxTests {
       return Provider(
         name: name, address: address, password: password,
         imap: try ImapAccount(host: imap, port: 993, username: user),
-        smtp: try SmtpAccount(host: smtp, port: startTLS ? 587 : 465, startTLS: startTLS, username: address))
+        smtp: try SmtpAccount(
+          host: smtp, port: startTLS ? 587 : 465, startTLS: startTLS, username: address))
     }
     var providers = [
-      try provider("iCloud Mail", "ICLOUD", imap: "imap.mail.me.com", smtp: "smtp.mail.me.com", startTLS: true),
-      try provider("Seznam Email", "SEZNAM", imap: "imap.seznam.cz", smtp: "smtp.seznam.cz", startTLS: false),
+      try provider(
+        "iCloud Mail", "ICLOUD", imap: "imap.mail.me.com", smtp: "smtp.mail.me.com", startTLS: true),
+      try provider(
+        "Seznam Email", "SEZNAM", imap: "imap.seznam.cz", smtp: "smtp.seznam.cz", startTLS: false),
     ]
     // The test host's standard output never reaches the xcodebuild log; standard error does.
     func record(_ line: String) { FileHandle.standardError.write(Data("\(line)\n".utf8)) }
@@ -73,7 +76,9 @@ extension PrivateInboxTests {
     format.dateFormat = "EEE, dd MMM yyyy HH:mm:ss Z"
     let date = format.string(from: Date())
     func boundary(_ provider: Provider) -> String { "=_\(provider.name.prefix(6))\(token)" }
-    func messageId(_ provider: Provider) -> String { "\(provider.name.prefix(6))\(token)@unwired.dev" }
+    func messageId(_ provider: Provider) -> String {
+      "\(provider.name.prefix(6))\(token)@unwired.dev"
+    }
     func message(from sender: Provider, to recipient: Provider) -> Data {
       let mark = boundary(sender)
       let lines: [String] = [
@@ -95,9 +100,13 @@ extension PrivateInboxTests {
         func role(_ role: String) -> [String] {
           folders.filter { $0.attributes.contains("\\\(role)") }.map(\.name)
         }
-        let roles = ["Archive", "Drafts", "Junk", "Sent", "Trash"].map { "\($0): \(role($0).count)" }
+        let roles = ["Archive", "Drafts", "Junk", "Sent", "Trash"].map {
+          "\($0): \(role($0).count)"
+        }
         let capabilities = try await session.capabilities().map { $0.uppercased() }
-        record("\(provider.name): \(folders.count) folders, roles \(roles), capabilities \(capabilities.sorted())")
+        record(
+          "\(provider.name): \(folders.count) folders, roles \(roles), capabilities \(capabilities.sorted())"
+        )
         // Sending needs exactly one Sent folder, and organizing a Trash folder.
         let sent = role("Sent").count == 1 ? role("Sent").first : nil
         let trash = role("Trash").first

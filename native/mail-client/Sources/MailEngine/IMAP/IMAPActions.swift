@@ -13,7 +13,8 @@ extension IMAPState {
     let copied: Copy
 
     func matches(_ owner: MailboxOwner, source: String, target: String) -> Bool {
-      self.owner == owner && from.utf8.elementsEqual(source.utf8) && destination.utf8.elementsEqual(target.utf8)
+      self.owner == owner && from.utf8.elementsEqual(source.utf8)
+        && destination.utf8.elementsEqual(target.utf8)
     }
   }
 
@@ -61,17 +62,21 @@ extension IMAPState {
       guard message.valid, !id.isEmpty, attempts >= 0 else { return false }
       if action.flag != nil { return action.destination == nil && copied == nil }
       guard action.role != nil || [.move, .restore].contains(action.kind),
-        let destination = action.destination, !destination.isEmpty, destination != message.folder else { return false }
+        let destination = action.destination, !destination.isEmpty, destination != message.folder
+      else { return false }
       return copied.map { $0.uid > 0 && $0.uidValidity > 0 && attempts > 0 } ?? true
     }
   }
 
   private func canMove(to destination: String) -> Bool {
-    capabilities?.moves == true && folders.contains { $0.selectable && $0.name.utf8.elementsEqual(destination.utf8) }
+    capabilities?.moves == true
+      && folders.contains { $0.selectable && $0.name.utf8.elementsEqual(destination.utf8) }
   }
 
-  mutating func enqueue(_ action: GmailAction, id: UUID, message: Message, owner: MailboxOwner,
-    choices: [String: String] = [:], spamUndo: Bool = false) throws {
+  mutating func enqueue(
+    _ action: GmailAction, id: UUID, message: Message, owner: MailboxOwner,
+    choices: [String: String] = [:], spamUndo: Bool = false
+  ) throws {
     let kind = Pending.Change(action).kind
     if kind == .spam && (message.draft == true || folders.isDrafts(message.folder)) {
       throw MailboxFailure.invalidated
@@ -85,9 +90,12 @@ extension IMAPState {
     case .restore: destination = "INBOX"
     default: destination = role.flatMap(folders.resolving(choices).unique)
     }
-    var item = Intent(id: id.uuidString, action: .init(kind: kind, destination: destination),
+    var item = Intent(
+      id: id.uuidString, action: .init(kind: kind, destination: destination),
       message: message, attempts: 0, spamUndo: spamUndo ? true : nil, owner: owner)
-    guard item.valid, pending?.contains(where: { $0.message.id == message.id && $0.action.destination != nil }) != true
+    guard item.valid,
+      pending?.contains(where: { $0.message.id == message.id && $0.action.destination != nil })
+        != true
     else { throw MailboxFailure.invalidated }
     if let destination {
       guard canMove(to: destination) else { throw MailboxFailure.unavailable }
@@ -122,8 +130,11 @@ extension IMAPState {
     }
     for i in mailboxes.indices {
       guard let j = mailboxes[i].cache.messages.firstIndex(where: { $0.id == id }) else { continue }
-      if settlement.departed { mailboxes[i].cache.messages.remove(at: j) }
-      else { item.action.apply(to: &mailboxes[i].cache.messages[j]) }
+      if settlement.departed {
+        mailboxes[i].cache.messages.remove(at: j)
+      } else {
+        item.action.apply(to: &mailboxes[i].cache.messages[j])
+      }
     }
   }
 }
@@ -157,20 +168,25 @@ extension IMAPReader {
     let source = item.message
     return try await session { session in
       let selected: Selected
-      do { selected = try await session.read(.examine(source.folder)) }
-      catch IMAPFailure.missingFolder { return .refused }
+      do { selected = try await session.read(.examine(source.folder)) } catch IMAPFailure
+        .missingFolder
+      { return .refused }
       guard selected.uidValidity > 0 else { throw MailboxFailure.unavailable }
       guard selected.uidValidity == source.uidValidity else { return .refused }
       let reply: Flags = try await session.read(.flags([source.uid]))
       guard let current = reply.flags.first(where: { $0.uid == source.uid }) else { return .absent }
-      if current.flags.contains(where: { $0.lowercased() == "\\deleted" }) { throw MailboxFailure.unavailable }
+      if current.flags.contains(where: { $0.lowercased() == "\\deleted" }) {
+        throw MailboxFailure.unavailable
+      }
       return .partial
     }
   }
 
   // Commit a move attempt only once SELECT and LIST have confirmed its target.
   // Never replay it unless a durable COPYUID narrows the work to source deletion.
-  func apply(_ item: IMAPState.Intent, prepare: @Sendable () async throws -> Void) async throws -> Outcome {
+  func apply(_ item: IMAPState.Intent, prepare: @Sendable () async throws -> Void) async throws
+    -> Outcome
+  {
     if item.blocked {
       guard let reply = try await recovered(item) else { throw MailboxFailure.unavailable }
       return reply
@@ -187,9 +203,13 @@ extension IMAPReader {
       var missingCopy = false
       if let destination = item.action.destination {
         let listing = try await session.listing()
-        destinationValid = listing.folders.contains { $0.selectable && $0.name.utf8.elementsEqual(destination.utf8) }
-          && !(protectDrafts && (listing.folders.isDrafts(message.folder) || listing.folders.isDrafts(destination)))
-          && (item.action.role.map { listing.folders.resolving(transport.imapChoices).unique($0) == destination } ?? true)
+        destinationValid =
+          listing.folders.contains { $0.selectable && $0.name.utf8.elementsEqual(destination.utf8) }
+          && !(protectDrafts
+            && (listing.folders.isDrafts(message.folder) || listing.folders.isDrafts(destination)))
+          && (item.action.role.map {
+            listing.folders.resolving(transport.imapChoices).unique($0) == destination
+          } ?? true)
         if let copy = item.copied {
           if !capabilities.contains("UIDPLUS") { destinationValid = false }
           if destinationValid {
@@ -201,7 +221,9 @@ extension IMAPReader {
               destinationValid = current?.contains { $0.lowercased() == "\\deleted" } == false
             } catch IMAPFailure.missingFolder { destinationValid = false }
           }
-        } else if !destinationValid || capabilities.isDisjoint(with: ["MOVE", "UIDPLUS"]) { return .refused }
+        } else if !destinationValid || capabilities.isDisjoint(with: ["MOVE", "UIDPLUS"]) {
+          return .refused
+        }
       }
       let selected: Selected = try await session.read(.select(message.folder))
       guard selected.uidValidity == message.uidValidity else { return .refused }
@@ -215,7 +237,9 @@ extension IMAPReader {
       if !destinationValid {
         // STORE may have succeeded before UID EXPUNGE lost its reply. Keep the
         // COPYUID until resolved. Never remove another client's deletion flag.
-        if source.contains(where: { $0.lowercased() == "\\deleted" }) { throw MailboxFailure.unavailable }
+        if source.contains(where: { $0.lowercased() == "\\deleted" }) {
+          throw MailboxFailure.unavailable
+        }
         return missingCopy ? .refused : .partial
       }
       if let flag = item.action.flag {
@@ -228,15 +252,19 @@ extension IMAPReader {
         let _: Empty = try await session.read(.expunge(message.uid))
         // UID EXPUNGE can succeed after another client cleared the flag.
         guard let remaining = try await flags(message.uid) else { return .applied(copy) }
-        if remaining.contains(where: { $0.lowercased() == "\\deleted" }) { throw MailboxFailure.unavailable }
+        if remaining.contains(where: { $0.lowercased() == "\\deleted" }) {
+          throw MailboxFailure.unavailable
+        }
         return .partial
       }
       try await prepare()
       if capabilities.contains("MOVE") {
-        let reply: Receipt = try await session.read(.move(message.uid, to: destination, intent: item.id))
+        let reply: Receipt = try await session.read(
+          .move(message.uid, to: destination, intent: item.id))
         return .applied(reply.mapping)
       }
-      let reply: Receipt = try await session.read(.copy(message.uid, to: destination, intent: item.id))
+      let reply: Receipt = try await session.read(
+        .copy(message.uid, to: destination, intent: item.id))
       guard let copy = reply.mapping else { throw MailboxFailure.unavailable }
       return .copied(copy)
     }
@@ -245,32 +273,43 @@ extension IMAPReader {
 
 extension IMAPState {
   func permits(_ id: UUID, original: InboxMessage) -> Bool {
-    if pending?.contains(where: { $0.id == id.uuidString && $0.attempts == 0 }) == true { return true }
+    if pending?.contains(where: { $0.id == id.uuidString && $0.attempts == 0 }) == true {
+      return true
+    }
     guard let target = try? restoreTarget(original) else { return false }
     let folder = original.imapFolder
     return target.valid && canMove(to: folder) && target.folder != folder
       && pending?.contains { $0.message.id == target.id && $0.action.destination != nil } != true
   }
 
-  mutating func undo(_ id: UUID, original: InboxMessage, owner: MailboxOwner, spam: Bool) throws -> UUID? {
+  mutating func undo(_ id: UUID, original: InboxMessage, owner: MailboxOwner, spam: Bool) throws
+    -> UUID?
+  {
     if let index = pending?.firstIndex(where: { $0.id == id.uuidString && $0.attempts == 0 }) {
       pending?.remove(at: index)
       return nil
     }
     let message = try restoreTarget(original)
     let folder = original.imapFolder
-    let restore: GmailAction = folder == "INBOX" ? .restore(from: message.folder) : .move(to: folder, from: message.folder)
+    let restore: GmailAction =
+      folder == "INBOX" ? .restore(from: message.folder) : .move(to: folder, from: message.folder)
     let inverse = UUID()
     try enqueue(restore, id: inverse, message: message, owner: owner, spamUndo: spam)
     return inverse
   }
 
   private func restoreTarget(_ original: InboxMessage) throws -> Message {
-    guard let target = relocations?.last(where: { $0.from == original.id })?.to else { throw MailboxFailure.invalidated }
+    guard let target = relocations?.last(where: { $0.from == original.id })?.to else {
+      throw MailboxFailure.invalidated
+    }
     let parts = target.split(separator: ".", maxSplits: 2)
-    guard parts.count == 3, let validity = UInt32(parts[0]), let uid = UInt32(parts[1]) else { throw MailboxFailure.invalidated }
-    return Message(id: target, folder: String(parts[2]), uidValidity: validity, uid: uid,
-      sender: original.sender, address: original.address, subject: original.subject, preview: original.preview,
+    guard parts.count == 3, let validity = UInt32(parts[0]), let uid = UInt32(parts[1]) else {
+      throw MailboxFailure.invalidated
+    }
+    return Message(
+      id: target, folder: String(parts[2]), uidValidity: validity, uid: uid,
+      sender: original.sender, address: original.address, subject: original.subject,
+      preview: original.preview,
       receivedAt: original.receivedAt, unread: original.unread)
   }
 }

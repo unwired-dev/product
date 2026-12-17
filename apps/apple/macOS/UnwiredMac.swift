@@ -46,7 +46,9 @@ struct UnwiredMac: App {
       }
     }
 
-    nonisolated static func now() -> Double { Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) / 1e6 }
+    nonisolated static func now() -> Double {
+      Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) / 1e6
+    }
   }
 #endif
 
@@ -64,10 +66,14 @@ struct UnwiredMac: App {
 
     func applicationDidBecomeActive(_ notification: Notification) { session.activate() }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
-    func application(_ application: NSApplication, didRegisterForRemoteNotificationsWithDeviceToken token: Data) {
+    func application(
+      _ application: NSApplication, didRegisterForRemoteNotificationsWithDeviceToken token: Data
+    ) {
       session.registered(token)
     }
-    func application(_ application: NSApplication, didReceiveRemoteNotification payload: [String: Any]) {
+    func application(
+      _ application: NSApplication, didReceiveRemoteNotification payload: [String: Any]
+    ) {
       push(payload) { _ in }
     }
   }

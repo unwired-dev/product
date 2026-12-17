@@ -22,7 +22,8 @@ struct GraphReader: Sendable {
 
   static func resource(_ url: String) throws -> String {
     guard url.hasPrefix(root), url.utf8.count <= 16_384, !url.contains("#"),
-      !url.contains(where: \.isWhitespace), let query = url.firstIndex(of: "?"), url.index(after: query) < url.endIndex
+      !url.contains(where: \.isWhitespace), let query = url.firstIndex(of: "?"),
+      url.index(after: query) < url.endIndex
     else { throw MailboxFailure.unavailable }
     let path = String(url[..<query].dropFirst(root.count))
     return path.replacing(#/^mailfolders/#, with: "mailFolders")
@@ -48,7 +49,8 @@ struct GraphReader: Sendable {
   }
 
   func decode<T: Decodable>(_ reply: GmailReply, status: Int = 200) throws -> T {
-    guard reply.status == status, let value = try? JSONDecoder().decode(T.self, from: Data(reply.body.utf8))
+    guard reply.status == status,
+      let value = try? JSONDecoder().decode(T.self, from: Data(reply.body.utf8))
     else { throw MailboxFailure.unavailable }
     return value
   }
@@ -94,21 +96,29 @@ struct GraphReader: Sendable {
       if page.next != nil { limited = true }
       for folder in page.value {
         guard Self.valid(folder.id), !folder.id.hasPrefix("CATEGORY_"), !folder.displayName.isEmpty,
-          (folder.childFolderCount ?? 0) >= 0 else { throw MailboxFailure.unavailable }
+          (folder.childFolderCount ?? 0) >= 0
+        else { throw MailboxFailure.unavailable }
         guard seen.insert(folder.id).inserted else { limited = true; continue }
         let path = parent.path + [folder.displayName]
         if roles[folder.id] == nil {
-          labels.append(.init(id: folder.id, name: path.joined(separator: " / "), path: path, inboxPath: parent.inbox))
+          labels.append(
+            .init(
+              id: folder.id, name: path.joined(separator: " / "), path: path,
+              inboxPath: parent.inbox))
         }
         if (folder.childFolderCount ?? 0) > 0 {
           queue.append((Self.folders(folder.id), path, parent.inbox || roles[folder.id] == "INBOX"))
         }
       }
     }
-    return (labels.prefix(250).sorted { $0.name < $1.name }, limited || !queue.isEmpty || labels.count > 250)
+    return (
+      labels.prefix(250).sorted { $0.name < $1.name },
+      limited || !queue.isEmpty || labels.count > 250
+    )
   }
 
-  static let listed = "id,conversationId,receivedDateTime,subject,bodyPreview,from,isRead,categories,hasAttachments,isDraft"
+  static let listed =
+    "id,conversationId,receivedDateTime,subject,bodyPreview,from,isRead,categories,hasAttachments,isDraft"
   static let addressed = listed + ",toRecipients,ccRecipients,bccRecipients,sentDateTime"
   static func fields(_ view: String, history: Bool = false) -> String {
     if view == "SENT" { return addressed }
@@ -131,36 +141,49 @@ struct GraphReader: Sendable {
 
     func row(_ view: String) throws -> InboxMessage {
       func date(_ string: String) throws -> String {
-        guard let date = try? Date.ISO8601FormatStyle().parse(string) else { throw MailboxFailure.unavailable }
+        guard let date = try? Date.ISO8601FormatStyle().parse(string) else {
+          throw MailboxFailure.unavailable
+        }
         return date.ISO8601Format(.init(includingFractionalSeconds: true))
       }
       guard valid(id), valid(view) else { throw MailboxFailure.unavailable }
-      let address = from?.emailAddress.address?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+      let address =
+        from?.emailAddress.address?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
       let name = from?.emailAddress.name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-      let labels = [view] + (isRead == false ? ["UNREAD"] : []) + (categories ?? []).compactMap(GraphCategory.label)
+      let labels =
+        [view] + (isRead == false ? ["UNREAD"] : [])
+        + (categories ?? []).compactMap(GraphCategory.label)
       let recipients = (toRecipients ?? []) + (ccRecipients ?? []) + (bccRecipients ?? [])
       var seen = Set<String>()
       let addresses = recipients.compactMap { $0.emailAddress.address?.lowercased() }
         .filter { !$0.isEmpty && seen.insert($0).inserted }
       let list = internetMessageHeaders.map {
-        $0.first { $0.name.lowercased() == "list-id" }?.value.firstMatch(of: #/<([^<>\s]+)>/#)?.1.lowercased() ?? ""
+        $0.first { $0.name.lowercased() == "list-id" }?.value.firstMatch(of: #/<([^<>\s]+)>/#)?.1
+          .lowercased() ?? ""
       }
-      return try InboxMessage(id: id, threadId: conversationId == "" ? id : conversationId ?? id,
-        sender: name.isEmpty ? address : name, address: address, subject: subject ?? "", preview: bodyPreview ?? "",
-        receivedAt: date(receivedDateTime), labels: labels, recipients: view == "SENT" ? addresses : nil,
-        attachment: hasAttachments == true ? true : nil, list: list, draft: isDraft == true ? true : nil,
+      return try InboxMessage(
+        id: id, threadId: conversationId == "" ? id : conversationId ?? id,
+        sender: name.isEmpty ? address : name, address: address, subject: subject ?? "",
+        preview: bodyPreview ?? "",
+        receivedAt: date(receivedDateTime), labels: labels,
+        recipients: view == "SENT" ? addresses : nil,
+        attachment: hasAttachments == true ? true : nil, list: list,
+        draft: isDraft == true ? true : nil,
         sentAt: view == "SENT" ? date(sentDateTime ?? receivedDateTime) : nil)
     }
   }
 
-  func listing(_ view: String, roles: Roles, until: String? = nil, scan: String? = nil,
-    history: Bool = false, top: Int = 200)
+  func listing(
+    _ view: String, roles: Roles, until: String? = nil, scan: String? = nil,
+    history: Bool = false, top: Int = 200
+  )
     async throws -> (rows: [InboxMessage], next: String?)
   {
     let path = Self.path(view) + "/messages"
     let fields = Self.fields(view, history: history)
     let limit = history ? 50 : top
-    var url = scan ?? Self.root + path + "?$select=\(fields)&$orderby=receivedDateTime%20desc&$top=\(limit)"
+    var url =
+      scan ?? Self.root + path + "?$select=\(fields)&$orderby=receivedDateTime%20desc&$top=\(limit)"
       + (until.map { "&$filter=receivedDateTime%20le%20\($0)" } ?? "")
     var rows = [String: InboxMessage]()
     for _ in 0..<200 {
@@ -172,7 +195,10 @@ struct GraphReader: Sendable {
       for item in page.value { rows[item.id] = try item.row(view) }
       guard page.next != url else { throw MailboxFailure.unavailable }
       if history || page.next == nil || rows.count >= limit {
-        return (Array(rows.values.sorted(by: InboxMessage.newer).prefix(history ? rows.count : limit)), page.next)
+        return (
+          Array(rows.values.sorted(by: InboxMessage.newer).prefix(history ? rows.count : limit)),
+          page.next
+        )
       }
       guard let next = page.next else { throw MailboxFailure.unavailable }
       url = next
@@ -195,8 +221,10 @@ struct GraphReader: Sendable {
     if reply.status == 404 { throw Missing.folder }
     if link != nil && [400, 410].contains(reply.status) { return nil }
     let page: Page<ID> = try decode(reply)
-    guard page.next != url, let continuation = page.next ?? page.delta, (page.next == nil) != (page.delta == nil),
-      page.value.allSatisfy({ Self.valid($0.id) }) else { throw MailboxFailure.unavailable }
+    guard page.next != url, let continuation = page.next ?? page.delta,
+      (page.next == nil) != (page.delta == nil),
+      page.value.allSatisfy({ Self.valid($0.id) })
+    else { throw MailboxFailure.unavailable }
     try Self.check(continuation, path: path, roles: roles)
     return Delta(ids: Set(page.value.map(\.id)), link: continuation, final: page.next == nil)
   }

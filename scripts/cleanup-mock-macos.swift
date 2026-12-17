@@ -14,10 +14,12 @@ guard CommandLine.arguments.count == 2 else {
 }
 let identifier = CommandLine.arguments[1]
 guard identifier == Bundle.main.bundleIdentifier,
-  identifier.range(of: #"^dev\.unwired\.mock\.[0-9a-f]{32}$"#, options: .regularExpression) != nil else {
+  identifier.range(of: #"^dev\.unwired\.mock\.[0-9a-f]{32}$"#, options: .regularExpression) != nil
+else {
   fail("Refusing cleanup outside a Mock Mail Session")
 }
-let applications = NSRunningApplication.runningApplications(withBundleIdentifier: identifier).filter {
+let applications = NSRunningApplication.runningApplications(withBundleIdentifier: identifier).filter
+{
   $0.processIdentifier != ProcessInfo.processInfo.processIdentifier
 }
 for application in applications { application.forceTerminate() }
@@ -29,18 +31,20 @@ guard applications.allSatisfy({ $0.isTerminated }) else { fail("Mock app did not
 // Each service holds only this run's items: Inbox key, registration, Product Sync keys and records,
 // and error-reporting consent and identity.
 for service in [".private-inbox.database", ".google-registration", ".error-reporting"] {
-  let status = SecItemDelete([
-    kSecClass as String: kSecClassGenericPassword,
-    kSecAttrService as String: identifier + service,
-    kSecAttrSynchronizable as String: false,
-    kSecUseDataProtectionKeychain as String: true,
-  ] as CFDictionary)
+  let status = SecItemDelete(
+    [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: identifier + service,
+      kSecAttrSynchronizable as String: false,
+      kSecUseDataProtectionKeychain as String: true,
+    ] as CFDictionary)
   guard status == errSecSuccess || status == errSecItemNotFound else {
     fail("Mock Keychain cleanup failed: \(status)")
   }
 }
 do {
-  let support = try FileManager.default.url(for: .applicationSupportDirectory,
+  let support = try FileManager.default.url(
+    for: .applicationSupportDirectory,
     in: .userDomainMask, appropriateFor: nil, create: false)
   let directory = support.appendingPathComponent(identifier)
   if FileManager.default.fileExists(atPath: directory.path) {

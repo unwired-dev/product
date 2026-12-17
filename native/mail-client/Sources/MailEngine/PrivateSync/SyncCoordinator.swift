@@ -50,8 +50,9 @@ import MailDomain
         case .refresh: try await vault.reportActivity()
         case .recover:
           // Admission is complete. A later refresh can retry the report.
-          do { try await vault.reportActivity() }
-          catch let failure as SessionFailure where [.deleted, .revoked, .locked, .cancelled].contains(failure) {
+          do { try await vault.reportActivity() } catch let failure as SessionFailure
+            where [.deleted, .revoked, .locked, .cancelled].contains(failure)
+          {
             throw failure
           } catch is CancellationError { throw SessionFailure.cancelled } catch { return }
         default: break

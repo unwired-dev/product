@@ -29,8 +29,10 @@ extension SessionVault {
     }
   }
 
-  func pages(_ prefix: String, unreadable: ((String, Double) -> Void)? = nil,
-    consume: ([StoredPayload]) throws -> Void) async throws {
+  func pages(
+    _ prefix: String, unreadable: ((String, Double) -> Void)? = nil,
+    consume: ([StoredPayload]) throws -> Void
+  ) async throws {
     struct Page: Decodable {
       let page: [ListedPayload]
       let isDone: Bool

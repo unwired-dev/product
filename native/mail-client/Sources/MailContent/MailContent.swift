@@ -5,15 +5,23 @@ import MailDomain
 private func hidesText(_ style: String) -> Bool {
   let css = style.lowercased().replacing(#/\/\*[\s\S]*?\*\//#, with: "")
   for declaration in css.split(separator: ";") {
-    if declaration.prefixMatch(of: #/\s*(display\s*:\s*none|visibility\s*:\s*(hidden|collapse)|mso-hide\s*:\s*all)/#) != nil {
+    if declaration.prefixMatch(
+      of: #/\s*(display\s*:\s*none|visibility\s*:\s*(hidden|collapse)|mso-hide\s*:\s*all)/#) != nil
+    {
       return true
     }
-    guard let property = declaration.prefixMatch(of: #/\s*(?:font-size|opacity)\s*:\s*/#) else { continue }
+    guard let property = declaration.prefixMatch(of: #/\s*(?:font-size|opacity)\s*:\s*/#) else {
+      continue
+    }
     let value = declaration[property.range.upperBound...]
     // Units and percentages preserve the sign. Never evaluate CSS functions.
     if value.contains("(") || value.contains("\\") { return true }
-    if let number = value.prefixMatch(of: #/[+-]?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:e[+-]?[0-9]+)?/#),
-      let amount = Double(number.output), amount <= 0 { return true }
+    if let number = value.prefixMatch(
+      of: #/[+-]?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:e[+-]?[0-9]+)?/#),
+      let amount = Double(number.output), amount <= 0
+    {
+      return true
+    }
   }
   return false
 }
@@ -30,7 +38,8 @@ package func plainHTMLText(_ html: String) -> String? {
       case .element(let tag, let attributes, let children):
         guard attributes["hidden"] == nil else { continue }
         if let style = attributes["style"], hidesText(style) { continue }
-        let block = ["br", "hr", "p", "div", "li", "tr", "td", "blockquote", "h1", "h2", "h3"].contains(tag)
+        let block = ["br", "hr", "p", "div", "li", "tr", "td", "blockquote", "h1", "h2", "h3"]
+          .contains(tag)
         if block { reader.appendBreak() }
         visit(children)
         if block { reader.appendBreak() }
@@ -251,5 +260,6 @@ package func printedMessage(_ message: InboxMessage, body: ReaderBody) -> String
   if let rich = body.rich, let tag = rich.document.range(of: "<body>") {
     return rich.document[..<tag.upperBound] + heading + rich.document[tag.upperBound...]
   }
-  return "<!doctype html><meta charset=\"utf-8\">" + heading + "<pre>" + escaped(body.plainText) + "</pre>"
+  return "<!doctype html><meta charset=\"utf-8\">" + heading + "<pre>" + escaped(body.plainText)
+    + "</pre>"
 }

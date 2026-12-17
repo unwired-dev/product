@@ -966,7 +966,9 @@ extension PrivateInboxTests {
       ],
       [
         "kind": "sending", "profile": "work", "version": 1.0,
-        "identity": ["record": "draft.other", "epoch": "epoch-1", "address": "alex@example.invalid"],
+        "identity": [
+          "record": "draft.other", "epoch": "epoch-1", "address": "alex@example.invalid",
+        ],
       ],
     ] {
       #expect(throws: RegistrationError.unavailable) { try store.sealProfileRecord(malformed) }
@@ -1133,7 +1135,9 @@ extension PrivateInboxTests {
       ["kind": "profile", "id": "work", "version": 1.0, "name": ""],
       ["kind": "profile", "id": "work", "version": 1.0, "name": "Work", "color": ""],
       ["kind": "profile", "id": "work", "version": 1.0, "name": "Work", "icon": 1.0],
-      ["kind": "mailbox", "record": "draft.other", "epoch": "e", "version": 1.0, "profile": "work"],
+      [
+        "kind": "mailbox", "record": "draft.other", "epoch": "e", "version": 1.0, "profile": "work",
+      ],
       ["kind": "other", "id": "work", "version": 1.0],
     ] {
       #expect(throws: RegistrationError.unavailable) { try store.sealProfileRecord(malformed) }

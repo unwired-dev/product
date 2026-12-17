@@ -65,7 +65,9 @@ extension PrivateInboxTests {
           ("synthetic-other-mailbox", "other@example.invalid", "authorization"),
         ]))
     #expect(try await store.openMailbox(first)["document"] as? String == "first")
-    await #expect(throws: RegistrationError.gmailUnavailable) { _ = try await store.openMailbox(second) }
+    await #expect(throws: RegistrationError.gmailUnavailable) {
+      _ = try await store.openMailbox(second)
+    }
     google.gmailRequests = []
     await #expect(throws: RegistrationError.gmailUnavailable) {
       _ = try await store.gmail(
@@ -94,7 +96,9 @@ extension PrivateInboxTests {
       !FileManager.default.fileExists(
         atPath: directory.appendingPathComponent("mailboxes/\(second)").path))
     #expect(try await store.openMailbox(first)["document"] as? String == "first")
-    await #expect(throws: RegistrationError.unavailable) { try await store.flowRemoveMailbox(second) }
+    await #expect(throws: RegistrationError.unavailable) {
+      try await store.flowRemoveMailbox(second)
+    }
     await #expect(throws: RegistrationError.unavailable) {
       try await store.authorizeGmail(connection: second)
     }
@@ -154,11 +158,14 @@ extension PrivateInboxTests {
     #expect(try relaunched.load()?.connections.map(\.id) == [id])
     let restored = try await relaunched.restore()
     #expect(restored["kind"] == "connected")
-    #expect(try mailboxDisplay(restored["mailboxes"]) == mailboxList([(subject, "same@example.invalid", "connected")]))
+    #expect(
+      try mailboxDisplay(restored["mailboxes"])
+        == mailboxList([(subject, "same@example.invalid", "connected")]))
     #expect(try relaunched.load()?.mailbox == nil)
     #expect(
       try await relaunched.openMailbox(id)["document"] as? String == "saved with a pending change")
-    #expect(!FileManager.default.fileExists(atPath: directory.appendingPathComponent("mailbox.enc").path))
+    #expect(
+      !FileManager.default.fileExists(atPath: directory.appendingPathComponent("mailbox.enc").path))
     #expect(
       try await relaunched.openMessageBody(
         connection: id, address: "same@example.invalid", generation: relaunched.generation(subject),
@@ -175,10 +182,13 @@ extension PrivateInboxTests {
     google.address = "other@example.invalid"
     _ = try await relaunched.authorizeGmail(chooseAccount: true)
     _ = try await relaunched.flowRemoveMailbox(MailboxConnection.id(subject: google.subject))
-    #expect(FileManager.default.fileExists(atPath: directory.appendingPathComponent("mailbox.enc").path))
+    #expect(
+      FileManager.default.fileExists(atPath: directory.appendingPathComponent("mailbox.enc").path))
     _ = try await relaunched.flowRemoveMailbox(id)
-    #expect(!FileManager.default.fileExists(atPath: directory.appendingPathComponent("mailbox.enc").path))
-    #expect(!FileManager.default.fileExists(atPath: directory.appendingPathComponent("bodies").path))
+    #expect(
+      !FileManager.default.fileExists(atPath: directory.appendingPathComponent("mailbox.enc").path))
+    #expect(
+      !FileManager.default.fileExists(atPath: directory.appendingPathComponent("bodies").path))
     google.subject = subject
     google.address = "same@example.invalid"
     _ = try await relaunched.authorizeGmail()
@@ -217,7 +227,9 @@ extension PrivateInboxTests {
         provider: google, productSync: backend.backend,
         deviceRevoked: { product in backend.revoked.contains(product.trustedDeviceId) },
         mailCache: PrivateInboxStore(directory: directory, service: service),
-        connect: { identity, device, _ in try backend.connect("account-" + identity.subject, device: device) })
+        connect: { identity, device, _ in
+          try backend.connect("account-" + identity.subject, device: device)
+        })
     }
     let writer = store()
     _ = try await writer.signIn()
@@ -238,14 +250,20 @@ extension PrivateInboxTests {
     #expect(blocked["privateSyncPending"] == "mailbox")
     #expect(try writer.load()?.connections.isEmpty == true)
     #expect(try writer.load()?.mailboxCacheRemovals == [id])
-    #expect(FileManager.default.fileExists(atPath: directory.appendingPathComponent("mailboxes/\(id)").path))
-    await #expect(throws: RegistrationError.gmailUnavailable) { _ = try await writer.openMailbox(id) }
+    #expect(
+      FileManager.default.fileExists(
+        atPath: directory.appendingPathComponent("mailboxes/\(id)").path))
+    await #expect(throws: RegistrationError.gmailUnavailable) {
+      _ = try await writer.openMailbox(id)
+    }
     try FileManager.default.removeItem(at: lock)
     let resumed = try await store().restore()
     #expect(resumed["mailboxes"] == nil)
     #expect(resumed["privateSyncPending"] == nil)
     #expect(try writer.load()?.mailboxCacheRemovals == nil)
-    #expect(!FileManager.default.fileExists(atPath: directory.appendingPathComponent("mailboxes/\(id)").path))
+    #expect(
+      !FileManager.default.fileExists(
+        atPath: directory.appendingPathComponent("mailboxes/\(id)").path))
   }
 
   // Saved listings a push wake opens share one revocation query; each connection's failure stays
@@ -301,7 +319,9 @@ extension PrivateInboxTests {
       _ = try await store.openSavedMailboxes([first, second])
     }
     #expect(revocationQueries == 2)
-    await #expect(throws: RegistrationError.gmailUnavailable) { _ = try await store.openMailbox(first) }
+    await #expect(throws: RegistrationError.gmailUnavailable) {
+      _ = try await store.openMailbox(first)
+    }
   }
 
   // Mailbox descriptor synchronization moved to TypeScript
@@ -353,9 +373,11 @@ extension PrivateInboxTests {
     try FileManager.default.moveItem(
       at: directory.appendingPathComponent("mailboxes/\(legacy)/mailbox.enc"),
       to: directory.appendingPathComponent("mailbox.enc"))
-    #expect(try cache.listMessageBodies(
-      connection: legacy, address: "legacy@example.invalid", subject: "synthetic-legacy-mailbox",
-      ids: ["old"]).stored.isEmpty)
+    #expect(
+      try cache.listMessageBodies(
+        connection: legacy, address: "legacy@example.invalid", subject: "synthetic-legacy-mailbox",
+        ids: ["old"]
+      ).stored.isEmpty)
     try cache.retainMessageBodies(
       connection: current, address: "current@example.invalid", subject: "synthetic-current-mailbox",
       expectedRevision: 0, ids: ["new"], protectedIds: ["new"])
@@ -363,16 +385,22 @@ extension PrivateInboxTests {
       connection: legacy, address: "legacy@example.invalid", subject: "synthetic-legacy-mailbox")
     #expect(legacyCache["revision"] as? Int == 1)
     #expect(legacyCache["document"] as? String == "{}")
-    #expect(!FileManager.default.fileExists(atPath: directory.appendingPathComponent("bodies").path))
-    #expect(try cache.openMessageBody(
-      connection: current, address: "current@example.invalid", subject: "synthetic-current-mailbox",
-      id: "new") == text)
-    #expect(try cache.commitMessageBody(
-      connection: legacy, address: "legacy@example.invalid", subject: "synthetic-legacy-mailbox",
-      id: "adopted", document: text, tier: .opened, protectedIds: ["adopted"]))
-    #expect(try cache.openMessageBody(
-      connection: current, address: "current@example.invalid", subject: "synthetic-current-mailbox",
-      id: "new") == nil)
+    #expect(
+      !FileManager.default.fileExists(atPath: directory.appendingPathComponent("bodies").path))
+    #expect(
+      try cache.openMessageBody(
+        connection: current, address: "current@example.invalid",
+        subject: "synthetic-current-mailbox",
+        id: "new") == text)
+    #expect(
+      try cache.commitMessageBody(
+        connection: legacy, address: "legacy@example.invalid", subject: "synthetic-legacy-mailbox",
+        id: "adopted", document: text, tier: .opened, protectedIds: ["adopted"]))
+    #expect(
+      try cache.openMessageBody(
+        connection: current, address: "current@example.invalid",
+        subject: "synthetic-current-mailbox",
+        id: "new") == nil)
   }
 
   // Legacy adoption keeps bodies already saved for the connection. How connections from before
@@ -399,9 +427,10 @@ extension PrivateInboxTests {
       ("prefetched-to-opened", .prefetched, .opened),
     ]
     for (message, legacyTier, _) in collisions {
-      #expect(try cache.commitMessageBody(
-        connection: id, address: "legacy@example.invalid", subject: "synthetic-legacy-mailbox",
-        id: message, document: "old collision", tier: legacyTier, protectedIds: []))
+      #expect(
+        try cache.commitMessageBody(
+          connection: id, address: "legacy@example.invalid", subject: "synthetic-legacy-mailbox",
+          id: message, document: "old collision", tier: legacyTier, protectedIds: []))
     }
     let folder = directory.appendingPathComponent("mailboxes/\(id)")
     try FileManager.default.moveItem(
@@ -413,15 +442,17 @@ extension PrivateInboxTests {
       connection: id, address: "legacy@example.invalid", subject: "synthetic-legacy-mailbox",
       id: "new", document: "new body", tier: .opened, protectedIds: [])
     for (message, _, destinationTier) in collisions {
-      #expect(try cache.commitMessageBody(
-        connection: id, address: "legacy@example.invalid", subject: "synthetic-legacy-mailbox",
-        id: message, document: "destination body", tier: destinationTier, protectedIds: []))
+      #expect(
+        try cache.commitMessageBody(
+          connection: id, address: "legacy@example.invalid", subject: "synthetic-legacy-mailbox",
+          id: message, document: "destination body", tier: destinationTier, protectedIds: []))
     }
     #expect(
       try cache.openMailbox(
         connection: id, address: "legacy@example.invalid",
         subject: "synthetic-legacy-mailbox")["document"] as? String == "legacy document")
-    #expect(!FileManager.default.fileExists(atPath: directory.appendingPathComponent("bodies").path))
+    #expect(
+      !FileManager.default.fileExists(atPath: directory.appendingPathComponent("bodies").path))
     for (message, body) in [("old", "legacy body"), ("new", "new body")] {
       #expect(
         try cache.openMessageBody(
@@ -429,11 +460,14 @@ extension PrivateInboxTests {
           id: message) == body)
     }
     for (message, _, _) in collisions {
-      #expect(try cache.openMessageBody(
-        connection: id, address: "legacy@example.invalid", subject: "synthetic-legacy-mailbox",
-        id: message) == "destination body")
+      #expect(
+        try cache.openMessageBody(
+          connection: id, address: "legacy@example.invalid", subject: "synthetic-legacy-mailbox",
+          id: message) == "destination body")
     }
-    #expect(try FileManager.default.contentsOfDirectory(
-      at: folder.appendingPathComponent("bodies"), includingPropertiesForKeys: nil).count == 5)
+    #expect(
+      try FileManager.default.contentsOfDirectory(
+        at: folder.appendingPathComponent("bodies"), includingPropertiesForKeys: nil
+      ).count == 5)
   }
 }

@@ -4,7 +4,8 @@ import MailEngine
 import Testing
 
 @MainActor private final class NotificationFixture: NotificationOperations {
-  let scope = MailboxScope(account: "account", connection: "one", epoch: "now",
+  let scope = MailboxScope(
+    account: "account", connection: "one", epoch: "now",
     generation: "current", profile: "personal")
   var settings: NotificationSettings = (true, false, true)
   var rules: NotificationRules = (true, nil, nil)
@@ -18,24 +19,30 @@ import Testing
   func notificationSettings() async -> NotificationSettings { settings }
   func badges(profile: String) -> Bool { profile != "silent" }
   func setBadge(_ count: Int, account: String) async throws { counts.append(count) }
-  func post(in scope: MailboxScope, previews: Bool, archive: String, read: String,
-    alerts: (NotificationRules) -> MailBatch?) async throws
-  {
+  func post(
+    in scope: MailboxScope, previews: Bool, archive: String, read: String,
+    alerts: (NotificationRules) -> MailBatch?
+  ) async throws {
     guard let batch = alerts(rules) else { return }
     for alert in batch.alerts {
-      guard batch.permitted(submissionTimes.isEmpty ? .now : submissionTimes.removeFirst()) else { return }
+      guard batch.permitted(submissionTimes.isEmpty ? .now : submissionTimes.removeFirst()) else {
+        return
+      }
       mail.append(alert)
     }
   }
   func reminders(account: String) async throws -> StoredPreferences { (3, document) }
-  func schedule(_ alerts: [ReminderAlert], account: String, previews: Bool,
-    draftRevision: Int, reminderRevision: Int, permitted: ([ReminderAlert], String?) -> [ReminderAlert]) async throws
-  {
+  func schedule(
+    _ alerts: [ReminderAlert], account: String, previews: Bool,
+    draftRevision: Int, reminderRevision: Int,
+    permitted: ([ReminderAlert], String?) -> [ReminderAlert]
+  ) async throws {
     schedules.append(permitted(alerts, preferences))
   }
 
   func policy(_ drafts: DraftFixture) -> NotificationPolicy {
-    NotificationPolicy(self, account: scope.account, drafts: DraftRepository(drafts)) { key, values in
+    NotificationPolicy(self, account: scope.account, drafts: DraftRepository(drafts)) {
+      key, values in
       values["recipients"] ?? key
     }
   }
@@ -44,7 +51,8 @@ import Testing
 @Test @MainActor func onlyVisibleUnreadArrivalsExposeOptedInContent() async throws {
   let sink = NotificationFixture()
   let policy = sink.policy(DraftFixture())
-  let row = InboxMessage(id: "m", threadId: "t", sender: "", address: "from@example.org",
+  let row = InboxMessage(
+    id: "m", threadId: "t", sender: "", address: "from@example.org",
     subject: "private", preview: "", receivedAt: "", labels: ["INBOX", "UNREAD"],
     recipients: nil, attachment: nil, list: nil)
   var read = row, archived = row
@@ -80,9 +88,12 @@ import Testing
   let policy = sink.policy(DraftFixture())
   sink.rules.published = #"{"profile":"personal","fields":{"quietEnabled":{"value":true,"at":1}}}"#
   let day = Calendar.current.startOfDay(for: .now)
-  sink.submissionTimes = [21, 22].map { Calendar.current.date(bySettingHour: $0, minute: 0, second: 0, of: day)! }
+  sink.submissionTimes = [21, 22].map {
+    Calendar.current.date(bySettingHour: $0, minute: 0, second: 0, of: day)!
+  }
   let rows = ["one", "two"].map { id in
-    InboxMessage(id: id, threadId: id, sender: "", address: "from@example.org", subject: "", preview: "",
+    InboxMessage(
+      id: id, threadId: id, sender: "", address: "from@example.org", subject: "", preview: "",
       receivedAt: "", labels: ["INBOX", "UNREAD"], recipients: nil, attachment: nil, list: nil)
   }
   await policy.arrived(rows, in: sink.scope)
@@ -114,7 +125,8 @@ import Testing
 @Test @MainActor func quietSchedulesRespectProfileAndBothCopiesWithoutSuppressingBadges() async {
   let sink = NotificationFixture()
   let policy = sink.policy(DraftFixture())
-  let row = InboxMessage(id: "m", threadId: "t", sender: "", address: "from@example.org",
+  let row = InboxMessage(
+    id: "m", threadId: "t", sender: "", address: "from@example.org",
     subject: "private", preview: "", receivedAt: "", labels: ["INBOX", "UNREAD"],
     recipients: nil, attachment: nil, list: nil)
   let quiet = #"{"profile":"personal","fields":{"quietUntil":{"value":8640000000000000,"at":1}}}"#
@@ -124,8 +136,10 @@ import Testing
   sink.rules = (true, nil, quiet)
   await policy.arrived([row], in: sink.scope)
   let indefinite = quiet.replacingOccurrences(of: "8640000000000000", with: "null")
-  let schedule = #"{"profile":"personal","fields":{"quietEnabled":{"value":true,"at":1},"quietStart":{"value":420,"at":1}}}"#
-  let conflicted = schedule.replacingOccurrences(of: #""value":true"#,
+  let schedule =
+    #"{"profile":"personal","fields":{"quietEnabled":{"value":true,"at":1},"quietStart":{"value":420,"at":1}}}"#
+  let conflicted = schedule.replacingOccurrences(
+    of: #""value":true"#,
     with: #""value":false,"conflict":{"value":true,"at":2}"#)
   let invalid = schedule.replacingOccurrences(of: "420", with: "1440")
   for value in [indefinite, schedule, conflicted, invalid] {
@@ -148,7 +162,8 @@ import Testing
 @Test @MainActor func badgeWaitsForCountedProfilesAndClearsWhenDisabled() async {
   let sink = NotificationFixture()
   let policy = sink.policy(DraftFixture())
-  let silent = MailboxScope(account: "account", connection: "two", epoch: "b",
+  let silent = MailboxScope(
+    account: "account", connection: "two", epoch: "b",
     generation: "other", profile: "silent")
   await policy.reconcile(unread: [(sink.scope, 4), (silent, nil)])
   await policy.reconcile(unread: [(sink.scope, nil)])
@@ -186,7 +201,8 @@ import Testing
   var pulled = [String]()
   await policy.refreshReminderPreferences { profile in
     pulled.append(profile)
-    sink.preferences = #"{"profiles":[{"profile":"personal","fields":{"quietUntil":{"value":null,"at":1}}}]}"#
+    sink.preferences =
+      #"{"profiles":[{"profile":"personal","fields":{"quietUntil":{"value":null,"at":1}}}]}"#
   }
   #expect(pulled == ["personal"])
   await policy.reconcile(unread: [])
@@ -194,10 +210,12 @@ import Testing
   drafts.beforeRead = { throw DraftFailure.unavailable }
   await policy.reconcile(unread: [])
   #expect(sink.schedules.count == 3)
-  sink.preferences = #"{"profiles":[{"profile":"personal","fields":{"quietUntil":{"value":2222222222001,"at":1}}}]}"#
+  sink.preferences =
+    #"{"profiles":[{"profile":"personal","fields":{"quietUntil":{"value":2222222222001,"at":1}}}]}"#
   await policy.reconcile(unread: [])
   #expect(sink.schedules.last?.isEmpty == true)
-  sink.preferences = #"{"profiles":[{"profile":"personal","fields":{"quietUntil":{"value":2222222222000,"at":1}}}]}"#
+  sink.preferences =
+    #"{"profiles":[{"profile":"personal","fields":{"quietUntil":{"value":2222222222000,"at":1}}}]}"#
   await policy.reconcile(unread: [])
   #expect(sink.schedules.last?.count == 1)
   drafts.document = nil

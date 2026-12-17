@@ -64,7 +64,9 @@ final class BodyEditor: NSObject {
     mounted = false
     if model?.mobileOwner?.composer !== model { model?.tearDown() }
   }
-  func lock(_ locked: Bool) { view.isEditable = !locked && model?.draft.body.supportsNativeEditing == true }
+  func lock(_ locked: Bool) {
+    view.isEditable = !locked && model?.draft.body.supportsNativeEditing == true
+  }
 
   func changed() {
     model?.assistance?.cancel()
@@ -97,7 +99,8 @@ final class BodyEditor: NSObject {
         $0.body = body
         if let subject { $0.subject = subject }
       }
-      editor.replace(body: current.body, subject: subject == nil ? nil : current.subject, caret: previous)
+      editor.replace(
+        body: current.body, subject: subject == nil ? nil : current.subject, caret: previous)
     }
     let range = NSRange(location: caret, length: 0)
     #if os(macOS)
@@ -124,9 +127,13 @@ final class BodyEditor: NSObject {
       return editor.view
     }
     func updateNSView(_ view: NSTextView, context: Context) {}
-    static func dismantleNSView(_ view: NSTextView, coordinator: BodyEditor) { coordinator.unmount() }
-    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSTextView, context: Context) -> CGSize? {
-      guard let width = proposal.width, let container = nsView.textContainer, let layout = nsView.layoutManager
+    static func dismantleNSView(_ view: NSTextView, coordinator: BodyEditor) {
+      coordinator.unmount()
+    }
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSTextView, context: Context) -> CGSize?
+    {
+      guard let width = proposal.width, let container = nsView.textContainer,
+        let layout = nsView.layoutManager
       else { return nil }
       container.containerSize = CGSize(width: width, height: .greatestFiniteMagnitude)
       layout.ensureLayout(for: container)
@@ -146,8 +153,11 @@ final class BodyEditor: NSObject {
       return editor.view
     }
     func updateUIView(_ view: UITextView, context: Context) {}
-    static func dismantleUIView(_ view: UITextView, coordinator: BodyEditor) { coordinator.unmount() }
-    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UITextView, context: Context) -> CGSize? {
+    static func dismantleUIView(_ view: UITextView, coordinator: BodyEditor) {
+      coordinator.unmount()
+    }
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UITextView, context: Context) -> CGSize?
+    {
       guard let width = proposal.width else { return nil }
       return uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
     }

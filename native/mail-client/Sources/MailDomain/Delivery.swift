@@ -51,9 +51,10 @@ public struct DeliveryMailbox: Equatable, Sendable {
   public let provider: DeliveryProvider
   public let access: SessionMailbox.Access
 
-  package init(connection: String, address: String, epoch: String, generation: String,
-    provider: DeliveryProvider, access: SessionMailbox.Access)
-  {
+  package init(
+    connection: String, address: String, epoch: String, generation: String,
+    provider: DeliveryProvider, access: SessionMailbox.Access
+  ) {
     self.provider = provider
     self.connection = connection
     self.address = address
@@ -77,11 +78,15 @@ public enum Submission: Sendable {
   func rememberAliases(_ current: [String], for mailbox: DeliveryMailbox) async throws -> [String]
   func verify(_ mailbox: DeliveryMailbox) async throws
   func claim(_ id: String, from mailbox: DeliveryMailbox) async throws -> Bool
-  func prepare(_ message: FrozenMessage, messageId: String, files: [GraphDraftFile],
-    from mailbox: DeliveryMailbox) async -> Submission
+  func prepare(
+    _ message: FrozenMessage, messageId: String, files: [GraphDraftFile],
+    from mailbox: DeliveryMailbox
+  ) async -> Submission
   func discard(_ messageId: String, from mailbox: DeliveryMailbox) async throws -> Bool
-  func submit(_ message: FrozenMessage, prepared: String?, from mailbox: DeliveryMailbox,
-    permitted: @escaping @MainActor () -> Bool) async -> Submission
+  func submit(
+    _ message: FrozenMessage, prepared: String?, from mailbox: DeliveryMailbox,
+    permitted: @escaping @MainActor () -> Bool
+  ) async -> Submission
   func graphSent(_ mailbox: DeliveryMailbox, url: String) async throws -> GmailReply
   func sent(_ mailbox: DeliveryMailbox, message: String?) async throws -> GmailReply
 }
@@ -100,9 +105,12 @@ public enum DeliveryProvider: String, Sendable {
 }
 
 @MainActor public protocol SMTPDelivery: DeliveryOperations {
-  func smtp(_ message: FrozenMessage, recipients: [String], from mailbox: DeliveryMailbox,
-    permitted: @escaping @MainActor () -> Bool) async -> Submission
+  func smtp(
+    _ message: FrozenMessage, recipients: [String], from mailbox: DeliveryMailbox,
+    permitted: @escaping @MainActor () -> Bool
+  ) async -> Submission
   func imap(_ mailbox: DeliveryMailbox) throws -> any IMAPTransport
-  func append(_ message: FrozenMessage, folder: String, session: String, from mailbox: DeliveryMailbox,
+  func append(
+    _ message: FrozenMessage, folder: String, session: String, from mailbox: DeliveryMailbox,
     permitted: @escaping @MainActor () -> Bool) async throws
 }

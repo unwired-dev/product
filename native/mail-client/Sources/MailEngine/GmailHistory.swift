@@ -56,7 +56,9 @@ struct GmailHistory: Codable, Sendable {
     // either end of a completed pass. Never scan the whole archive for one page.
     // A cumulative list already merges newer IDs. It must not depend on a
     // preceding segment that may be missing from the local store.
-    let upper = index == 0 || includingNewerChanges ? nil : try await segments[index - 1].read(from: store).last
+    let upper =
+      index == 0 || includingNewerChanges
+      ? nil : try await segments[index - 1].read(from: store).last
     let lower = index + 1 >= segments.count && displayed.complete == true ? nil : rows.last
     var merged = Dictionary(rows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
     let stored = merged.keys
@@ -64,22 +66,29 @@ struct GmailHistory: Codable, Sendable {
       merged[change.id] = nil
       guard let row = change.message,
         upper.map({ InboxMessage.newer($0, row) }) != false,
-        lower.map({ !InboxMessage.newer($0, row) }) != false else { continue }
+        lower.map({ !InboxMessage.newer($0, row) }) != false
+      else { continue }
       merged[row.id] = row
     }
     // An overlay-only row loses its authority when that change disappears.
-    return merged.values.sorted(by: InboxMessage.newer).map { ($0, stored.contains($0.id) ? segment?.name : nil) }
+    return merged.values.sorted(by: InboxMessage.newer).map {
+      ($0, stored.contains($0.id) ? segment?.name : nil)
+    }
   }
 
   var names: Set<String> { Set((current.segments + (previous?.segments ?? [])).map(\.name)) }
   var foldDue: Bool {
-    folding != nil || (reconcilingThrough == nil && previous == nil
-      && changes.count - (held ?? 0) >= 200 && (!current.segments.isEmpty || current.complete == true))
+    folding != nil
+      || (reconcilingThrough == nil && previous == nil
+        && changes.count - (held ?? 0) >= 200
+        && (!current.segments.isEmpty || current.complete == true))
   }
 
   var valid: Bool {
     let segments = current.segments + (previous?.segments ?? [])
-    return segments.allSatisfy { $0.count >= 0 && $0.name.wholeMatch(of: #/[a-z0-9]{1,32}/#) != nil }
+    return segments.allSatisfy {
+      $0.count >= 0 && $0.name.wholeMatch(of: #/[a-z0-9]{1,32}/#) != nil
+    }
       && names.count == segments.count && (0...changes.count).contains(reconcilingThrough ?? 0)
       && (0...changes.count).contains(folding?.through ?? 0)
       && (0...current.segments.count).contains(folding?.segment ?? 0)
@@ -100,25 +109,31 @@ struct GmailHistory: Codable, Sendable {
   mutating func record(_ ids: Set<String>, rows: [InboxMessage]) {
     guard !ids.isEmpty else { return }
     let frozen = folding?.through ?? reconcilingThrough ?? 0
-    let retained = changes.enumerated().filter { $0.offset < frozen || !ids.contains($0.element.id) }
+    let retained = changes.enumerated().filter {
+      $0.offset < frozen || !ids.contains($0.element.id)
+    }
     if let held {
       let count = retained.prefix { $0.offset < held }.count
       self.held = count == 0 ? nil : count
     }
-    let found = Dictionary(uniqueKeysWithValues: rows.filter { $0.inView("ALL_MAIL") }.map { ($0.id, $0) })
+    let found = Dictionary(
+      uniqueKeysWithValues: rows.filter { $0.inView("ALL_MAIL") }.map { ($0.id, $0) })
     changes = retained.map(\.element) + ids.sorted().map { Change(id: $0, message: found[$0]) }
     bodies?.removeAll { ids.contains($0) && found[$0] == nil }
     reconciling?.removeAll { ids.contains($0) && found[$0] == nil }
   }
 
-  private func write(_ rows: [InboxMessage], into files: inout [String: String]) throws -> [Segment] {
+  private func write(_ rows: [InboxMessage], into files: inout [String: String]) throws -> [Segment]
+  {
     guard !rows.isEmpty else { return [] }
     let name = UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "")
     files[name] = String(decoding: try JSONEncoder().encode(rows), as: UTF8.self)
     return [Segment(name: name, count: rows.count)]
   }
 
-  mutating func append(_ page: GmailReader.Page, from store: any GmailHistoryStore) async throws -> [String: String] {
+  mutating func append(_ page: GmailReader.Page, from store: any GmailHistoryStore) async throws
+    -> [String: String]
+  {
     var files = [String: String]()
     let rows = page.rows.filter { $0.inView("ALL_MAIL") }
     let ids = Set(rows.map(\.id))
@@ -133,7 +148,9 @@ struct GmailHistory: Codable, Sendable {
     return files
   }
 
-  mutating func appendGraph(_ rows: [InboxMessage], token: String?, complete: Bool) throws -> [String: String] {
+  mutating func appendGraph(_ rows: [InboxMessage], token: String?, complete: Bool) throws
+    -> [String: String]
+  {
     var files = [String: String]()
     current.segments += try write(rows, into: &files)
     if complete || token != nil { advance(ids: Set(rows.map(\.id)), token: token) }
@@ -178,11 +195,14 @@ struct GmailHistory: Codable, Sendable {
       }
       if let oldest, let newest = cursor.newest {
         for row in updates.values.compactMap(\.message)
-        where InboxMessage.newer(row, oldest) && row.receivedAt <= newest && found.insert(row.id).inserted {
+        where InboxMessage.newer(row, oldest) && row.receivedAt <= newest
+          && found.insert(row.id).inserted
+        {
           merged.append(row)
         }
       }
-      kept += merged == rows ? [segment] : try write(merged.sorted(by: InboxMessage.newer), into: &files)
+      kept +=
+        merged == rows ? [segment] : try write(merged.sorted(by: InboxMessage.newer), into: &files)
     }
     if remaining.count > 20 {
       cursor.segment = kept.count
@@ -194,10 +214,15 @@ struct GmailHistory: Codable, Sendable {
     var first = [InboxMessage](), last = [InboxMessage](), pending = [Change]()
     changes.removeFirst(cursor.through)
     let later = Set(changes.map(\.id))
-    for row in updates.values.compactMap(\.message).sorted(by: InboxMessage.newer) where !found.contains(row.id) {
-      if row.receivedAt > (cursor.newest ?? "") { first.append(row) }
-      else if current.complete == true || row.receivedAt == oldest?.receivedAt { last.append(row) }
-      else if !later.contains(row.id) { pending.append(Change(id: row.id, message: row)) }
+    for row in updates.values.compactMap(\.message).sorted(by: InboxMessage.newer)
+    where !found.contains(row.id) {
+      if row.receivedAt > (cursor.newest ?? "") {
+        first.append(row)
+      } else if current.complete == true || row.receivedAt == oldest?.receivedAt {
+        last.append(row)
+      } else if !later.contains(row.id) {
+        pending.append(Change(id: row.id, message: row))
+      }
     }
     current.segments = try write(first, into: &files) + kept + write(last, into: &files)
     held = pending.isEmpty ? nil : pending.count

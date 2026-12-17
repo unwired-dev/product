@@ -49,9 +49,11 @@ import Testing
     }
   }
 
-  func device(reopening previous: RegistrationStore? = nil, cache: PrivateInboxStore? = nil,
+  func device(
+    reopening previous: RegistrationStore? = nil, cache: PrivateInboxStore? = nil,
     microsoft: SyntheticMicrosoftMailProvider? = nil, imap: any ImapProvider = SwiftMailImap(),
-    smtp: any SmtpProvider = SwiftMailSmtp()) -> (
+    smtp: any SmtpProvider = SwiftMailSmtp()
+  ) -> (
     RegistrationStore, AppleSession, SessionCoordinator
   ) {
     let keys =
@@ -61,7 +63,8 @@ import Testing
     google.scopes = [RegistrationStore.gmailScope]
     let store = RegistrationStore(
       keys: keys, deployment: "https://synthetic.example.invalid", clientID: "synthetic-client",
-      provider: google, apple: apple, microsoft: microsoft, imap: imap, smtp: smtp, productSync: backend.backend,
+      provider: google, apple: apple, microsoft: microsoft, imap: imap, smtp: smtp,
+      productSync: backend.backend,
       deviceRevoked: { [self] in
         onRevocationCheck?()
         return backend.revoked.contains($0.trustedDeviceId)
@@ -138,7 +141,9 @@ import Testing
     case "productAccount:getKeyRotationProposal":
       if proposal == nil { return (200, Data(#"{"status":"success","value":null}"#.utf8)) }
       #expect(args["proposalId"] as? String == proposal)
-      value = ["keyEpoch": backend.epoch(account), "recoveryKeyCurrent": removalKeyCurrent] as [String: Any]
+      value =
+        ["keyEpoch": backend.epoch(account), "recoveryKeyCurrent": removalKeyCurrent]
+        as [String: Any]
     case "productAccount:listTrustedDevices":
       value = (backend.devices[account] ?? []).map {
         [
@@ -157,13 +162,20 @@ import Testing
     case "/product-sync/recovery-material":
       replacements += 1
       let expected = try #require(args["expectedUpdatedAt"] as? Double)
-      #expect(Set(args.keys) == ["trustedDeviceId", "trustedDeviceCredential", "expectedUpdatedAt",
-        "encryptedPayload", "recoveryVerifier"])
-      let candidate = try JSONDecoder().decode(EncryptedPayload.self,
+      #expect(
+        Set(args.keys) == [
+          "trustedDeviceId", "trustedDeviceCredential", "expectedUpdatedAt",
+          "encryptedPayload", "recoveryVerifier",
+        ])
+      let candidate = try JSONDecoder().decode(
+        EncryptedPayload.self,
         from: JSONSerialization.data(withJSONObject: #require(args["encryptedPayload"])))
-      let local = try JSONDecoder().decode(ProductSyncVault.self,
+      let local = try JSONDecoder().decode(
+        ProductSyncVault.self,
         from: #require(try keys.read("product-sync." + account)))
-      guard case .proposed(_, let saved, let revision) = local.replacement else { throw RegistrationError.unavailable }
+      guard case .proposed(_, let saved, let revision) = local.replacement else {
+        throw RegistrationError.unavailable
+      }
       #expect(revision == expected)
       #expect(saved == candidate)
       if let replacementStatus {
@@ -188,9 +200,13 @@ import Testing
         recoveryUnavailable = true
         throw URLError(.timedOut)
       }
-      return (200, try JSONEncoder().encode(StoredPayload(
-        payloadIdentifier: "product-account-recovery-v1",
-        encryptedPayload: #require(backend.recovery[account]), updatedAt: recoveryRevision)))
+      return (
+        200,
+        try JSONEncoder().encode(
+          StoredPayload(
+            payloadIdentifier: "product-account-recovery-v1",
+            encryptedPayload: #require(backend.recovery[account]), updatedAt: recoveryRevision))
+      )
     case "/trusted-devices/revoke":
       let target = try #require(args["trustedDeviceToRevokeId"] as? String)
       if delayRemoval {
@@ -246,7 +262,8 @@ import Testing
       let writes = try #require(args["writes"] as? [[String: Any]])
       let rows = try writes.map(row)
       if let interveningRecord {
-        backend.records[account, default: [:]][interveningRecord.payloadIdentifier] = interveningRecord
+        backend.records[account, default: [:]][interveningRecord.payloadIdentifier] =
+          interveningRecord
         self.interveningRecord = nil
       }
       let checks = try #require(args["checks"] as? [[String: Any]])
@@ -282,7 +299,9 @@ import Testing
 
 extension PrivateInboxTests {
   @Test(arguments: [true, false]) @MainActor
-  func interruptedLegacyReplacementResumesAgainstTheSameConfirmedWrapper(superseded: Bool) async throws {
+  func interruptedLegacyReplacementResumesAgainstTheSameConfirmedWrapper(superseded: Bool)
+    async throws
+  {
     let fixture = SyncFixture()
     defer { fixture.cleanup() }
     let (store, adapter, session) = fixture.device()
@@ -320,7 +339,9 @@ extension PrivateInboxTests {
     #expect(try store.publishedVault().replacement == nil)
   }
 
-  @Test @MainActor func replacementRetriesTheSameEnvelopeWhileTheFirstRequestCanStillCommit() async throws {
+  @Test @MainActor func replacementRetriesTheSameEnvelopeWhileTheFirstRequestCanStillCommit()
+    async throws
+  {
     let fixture = SyncFixture()
     defer { fixture.cleanup() }
     let (store, adapter, session) = fixture.device()
@@ -334,7 +355,9 @@ extension PrivateInboxTests {
     var displayed: String?
     let replace = SessionCoordinator.SyncCommand.replaceRecoveryKey { displayed = $0 }
     fixture.delayReplacement = true
-    await #expect(throws: SessionFailure.offline) { try await session.synchronize(replace, for: account) }
+    await #expect(throws: SessionFailure.offline) {
+      try await session.synchronize(replace, for: account)
+    }
     #expect(displayed == nil)
     #expect(try store.publishedVault().holdsUnsettledKeys)
     fixture.delayReplacement = false
@@ -343,7 +366,9 @@ extension PrivateInboxTests {
     _ = try await restarted.synchronize(replace, for: account)
     let winner = try #require(fixture.delayedEnvelope)
     let key = try RecoveryKey(parsing: #require(displayed))
-    #expect(try KeyRingEnvelope.openRecovery(winner, key: key, account: account.id) == store.publishedVault().ring)
+    #expect(
+      try KeyRingEnvelope.openRecovery(winner, key: key, account: account.id)
+        == store.publishedVault().ring)
     #expect(fixture.replacements == 2 && fixture.recoveryRevision == 2)
   }
 
@@ -358,16 +383,22 @@ extension PrivateInboxTests {
     let account = active.account
     let old = try #require(adapter.backupPrompt(account: account).recovery)
     _ = try await session.synchronize(.confirmBackup(String(old.suffix(4))), for: account)
-    let replace = SessionCoordinator.SyncCommand.replaceRecoveryKey { _ in Issue.record("Unexpected key") }
+    let replace = SessionCoordinator.SyncCommand.replaceRecoveryKey { _ in
+      Issue.record("Unexpected key")
+    }
     fixture.replacementStatus = 401
-    await #expect(throws: SessionFailure.staleAuthentication) { try await session.synchronize(replace, for: account) }
+    await #expect(throws: SessionFailure.staleAuthentication) {
+      try await session.synchronize(replace, for: account)
+    }
     #expect(try store.publishedVault().replacement == nil)
     fixture.replacementStatus = 403
     #expect(try await session.synchronize(replace, for: account) == .signedOut(.revoked))
     #expect(try store.loadVault(account.id) == nil)
   }
 
-  @Test @MainActor func replacementNeedsFreshMatchingSignInAndNeverOverwritesANewerKeyOnRetry() async throws {
+  @Test @MainActor func replacementNeedsFreshMatchingSignInAndNeverOverwritesANewerKeyOnRetry()
+    async throws
+  {
     let fixture = SyncFixture()
     defer { fixture.cleanup() }
     let (store, adapter, session) = fixture.device()
@@ -382,7 +413,9 @@ extension PrivateInboxTests {
     let replace = SessionCoordinator.SyncCommand.replaceRecoveryKey { displayed = $0 }
     let original = fixture.apple.subject
     fixture.apple.subject = "another-apple-id"
-    await #expect(throws: SessionFailure.invalidIdentity) { try await session.synchronize(replace, for: account) }
+    await #expect(throws: SessionFailure.invalidIdentity) {
+      try await session.synchronize(replace, for: account)
+    }
     #expect(fixture.replacements == 0 && displayed == nil)
     fixture.apple.subject = original
     _ = try await session.synchronize(replace, for: account)
@@ -395,7 +428,9 @@ extension PrivateInboxTests {
     await #expect(throws: SessionFailure.unavailable) {
       try await session.synchronize(.confirmBackup(String(first.suffix(4))), for: account)
     }
-    await #expect(throws: SyncFailure.changed) { try await session.synchronize(replace, for: account) }
+    await #expect(throws: SyncFailure.changed) {
+      try await session.synchronize(replace, for: account)
+    }
     #expect(fixture.replacements == 1 && displayed == nil)
     #expect(fixture.backend.recovery[account.id] == newer)
     await #expect(throws: SessionFailure.backupRequired) { try await session.signOut() }
@@ -417,16 +452,22 @@ extension PrivateInboxTests {
     let ring = try creator.publishedVault().ring
     var displayed: String?
     let replace = SessionCoordinator.SyncCommand.replaceRecoveryKey { displayed = $0 }
-    await #expect(throws: SessionFailure.backupRequired) { try await session.synchronize(replace, for: account) }
+    await #expect(throws: SessionFailure.backupRequired) {
+      try await session.synchronize(replace, for: account)
+    }
     #expect(fixture.replacements == 0)
     _ = try await session.synchronize(.confirmBackup(String(old.suffix(4))), for: account)
     fixture.rejectReplacement = true
-    await #expect(throws: SyncFailure.changed) { try await session.synchronize(replace, for: account) }
+    await #expect(throws: SyncFailure.changed) {
+      try await session.synchronize(replace, for: account)
+    }
     #expect(try creator.publishedVault().replacement == nil)
     #expect(try creator.publishedVault().recoveryKey == RecoveryKey(parsing: old).bytes)
     fixture.rejectReplacement = false
     fixture.loseReplacementReply = true
-    await #expect(throws: SessionFailure.offline) { try await session.synchronize(replace, for: account) }
+    await #expect(throws: SessionFailure.offline) {
+      try await session.synchronize(replace, for: account)
+    }
     #expect(displayed == nil)
     #expect(try adapter.backupPrompt(account: account).recovery == nil)
     let pending = try #require(creator.publishedVault().replacement)
@@ -444,7 +485,9 @@ extension PrivateInboxTests {
     let key = try RecoveryKey(parsing: #require(displayed))
     #expect(key.bytes == bytes && fixture.replacements == 2)
     #expect(try KeyRingEnvelope.openRecovery(envelope, key: key, account: account.id) == ring)
-    #expect(fixture.backend.verifiers[account.id] == KeyRingEnvelope.recoveryVerifier(key, account: account.id))
+    #expect(
+      fixture.backend.verifiers[account.id]
+        == KeyRingEnvelope.recoveryVerifier(key, account: account.id))
     await #expect(throws: SessionFailure.unavailable) {
       try await restarted.synchronize(.confirmBackup(""), for: account)
     }
@@ -473,9 +516,10 @@ extension PrivateInboxTests {
     let other = try ring.identifier("device", peer)
     backend.devices[account.id, default: []].append(peer)
     func report(_ device: String, kind: String = "mac", at: Double = 1000) throws -> StoredPayload {
-      try fixture.row(store.sealProfileRecord([
-        "kind": "device", "device": device, "version": 1, "deviceKind": kind, "activeAt": at,
-      ]))
+      try fixture.row(
+        store.sealProfileRecord([
+          "kind": "device", "device": device, "version": 1, "deviceKind": kind, "activeAt": at,
+        ]))
     }
     func otherDevice() async throws -> TrustedDeviceSummary? {
       try await engine.devices(for: account).trusted.first { $0.id == peer }
@@ -485,7 +529,8 @@ extension PrivateInboxTests {
     let prior = try report(id)
     backend.records[account.id, default: [:]][own] = prior
     backend.records[account.id]?[other] = StoredPayload(
-      payloadIdentifier: other, encryptedPayload: prior.encryptedPayload, updatedAt: prior.updatedAt)
+      payloadIdentifier: other, encryptedPayload: prior.encryptedPayload, updatedAt: prior.updatedAt
+    )
     let unreadable = try #require(try await otherDevice())
     #expect(unreadable.kind == nil && unreadable.activeAt == nil)
     backend.records[account.id]?[other] = try report(peer)
@@ -512,7 +557,9 @@ extension PrivateInboxTests {
   }
 
   @Test(arguments: [true, false], [true, false]) @MainActor
-  func authorizedDevicesRecoverAndRotateAcrossRestart(retryBeforeRestart: Bool, loseDeviceKey: Bool) async throws {
+  func authorizedDevicesRecoverAndRotateAcrossRestart(retryBeforeRestart: Bool, loseDeviceKey: Bool)
+    async throws
+  {
     let fixture = SyncFixture()
     defer { fixture.cleanup() }
     let (creator, adapter, engine) = fixture.device()
@@ -591,7 +638,8 @@ extension PrivateInboxTests {
     let firstKey = try #require(adapter.backupPrompt(account: account).recovery)
     fixture.targetLeavesDuringRemoval = true
     await #expect(throws: SyncFailure.changed) {
-      try await engine.synchronize(.confirmRevocation(String(firstKey.suffix(4)), proposal: first.proposal), for: account)
+      try await engine.synchronize(
+        .confirmRevocation(String(firstKey.suffix(4)), proposal: first.proposal), for: account)
     }
     #expect(try adapter.preparedRemoval(account: account) == nil)
     fixture.targetLeavesDuringRemoval = false
@@ -602,15 +650,18 @@ extension PrivateInboxTests {
     #expect(prepared.device == target && !prepared.submitted)
     let entry = String(replacement.suffix(4))
     await #expect(throws: SyncFailure.changed) {
-      try await engine.synchronize(.confirmRevocation(entry, proposal: cancelled.proposal), for: account)
+      try await engine.synchronize(
+        .confirmRevocation(entry, proposal: cancelled.proposal), for: account)
     }
     await #expect(throws: SyncFailure.rejected) {
-      try await engine.synchronize(.confirmRevocation("", proposal: prepared.proposal), for: account)
+      try await engine.synchronize(
+        .confirmRevocation("", proposal: prepared.proposal), for: account)
     }
     #expect(fixture.proposal == nil)
     fixture.delayRemoval = loseDeviceKey
     await #expect(throws: SessionFailure.offline) {
-      try await engine.synchronize(.confirmRevocation(entry, proposal: prepared.proposal), for: account)
+      try await engine.synchronize(
+        .confirmRevocation(entry, proposal: prepared.proposal), for: account)
     }
     if loseDeviceKey {
       // Another admission changes the roster temporarily. Its sign-out can
@@ -618,14 +669,16 @@ extension PrivateInboxTests {
       fixture.backend.devices[account.id]?.append("temporary")
       fixture.recoveryUnavailable = true
       await #expect(throws: SessionFailure.offline) {
-        try await engine.synchronize(.confirmRevocation(entry, proposal: prepared.proposal), for: account)
+        try await engine.synchronize(
+          .confirmRevocation(entry, proposal: prepared.proposal), for: account)
       }
       fixture.recoveryUnavailable = false
       // The service retains the signed-out target. Only surviving devices
       // count toward the envelope set of the outstanding removal.
       if retryBeforeRestart { fixture.backend.devices[account.id]?.removeAll { $0 == target } }
       await #expect(throws: SessionFailure.unavailable) {
-        try await engine.synchronize(.confirmRevocation(entry, proposal: prepared.proposal), for: account)
+        try await engine.synchronize(
+          .confirmRevocation(entry, proposal: prepared.proposal), for: account)
       }
       #expect(try adapter.preparedRemoval(account: account)?.proposal == prepared.proposal)
       fixture.backend.devices[account.id]?.removeAll { $0 == "temporary" }
@@ -637,9 +690,10 @@ extension PrivateInboxTests {
     #expect(fixture.rotations[target] == nil)
     if retryBeforeRestart {
       var current: Bool?
-      _ = try await engine.synchronize(.confirmRevocation(entry, proposal: prepared.proposal) {
-        current = $0
-      }, for: account)
+      _ = try await engine.synchronize(
+        .confirmRevocation(entry, proposal: prepared.proposal) {
+          current = $0
+        }, for: account)
       #expect(current == true)
       #expect(try adapter.preparedRemoval(account: account) == nil)
     }
@@ -665,7 +719,9 @@ extension PrivateInboxTests {
         _ = try await restarted.synchronize(for: account)
       } else {
         fixture.loseAdmissionReply = true
-        await #expect(throws: SessionFailure.offline) { try await restarted.synchronize(for: account) }
+        await #expect(throws: SessionFailure.offline) {
+          try await restarted.synchronize(for: account)
+        }
         fixture.loseAdmissionReply = false
         let (_, _, reconnected) = fixture.device(reopening: reopened)
         _ = try await reconnected.restore()
@@ -674,7 +730,8 @@ extension PrivateInboxTests {
     }
     let notice = try restored.supersededRemoval(account: account)
     #expect(notice == (retryBeforeRestart ? nil : prepared.proposal))
-    #expect(try restored.supersededRemoval(account: account, acknowledging: cancelled.proposal) == notice)
+    #expect(
+      try restored.supersededRemoval(account: account, acknowledging: cancelled.proposal) == notice)
     _ = try restored.supersededRemoval(account: account, acknowledging: prepared.proposal)
     #expect(try restored.supersededRemoval(account: account) == nil)
     let ring = try #require(second.loadVault(account.id)?.ring)
@@ -736,7 +793,9 @@ extension PrivateInboxTests {
     _ = try await engine.signIn(.google)
     let backend = fixture.backend
     backend.beforeList = { account, prefix in
-      guard prefix == "mailbox.", let id = backend.records[account]?.keys.first(where: { $0.hasPrefix("mailbox.") }) else { return }
+      guard prefix == "mailbox.",
+        let id = backend.records[account]?.keys.first(where: { $0.hasPrefix("mailbox.") })
+      else { return }
       backend.beforeList = nil
       let payload = try store.sealMailboxDescriptor(
         id, ["address": "same@example.invalid", "provider": "gmail", "epoch": "replacement"])
@@ -766,8 +825,10 @@ extension PrivateInboxTests {
     _ = try await engine.signIn(.google)
     _ = try await engine.authorize(.gmail)
     let local = try #require(adapter.localMailboxes().connections.first)
-    let first = AppleMailbox(try GmailMailboxAccess(
-      store: store, gate: RegistrationOperationGate(), account: fixture.account, connection: local.id))
+    let first = AppleMailbox(
+      try GmailMailboxAccess(
+        store: store, gate: RegistrationOperationGate(), account: fixture.account,
+        connection: local.id))
     let account = first.scope.account
     let document = """
       {"version":1,"checkpoint":{"kind":"current","historyId":"1"},"messages":[
@@ -785,13 +846,15 @@ extension PrivateInboxTests {
       store.sealProfileRecord(["kind": "profile", "id": "work", "name": "Work", "version": 1]))
     fixture.backend.records[account.id]?[profile.payloadIdentifier] = profile
     await #expect(throws: SyncFailure.changed) {
-      try await engine.synchronize(.move(first.scope.connection, from: "default", to: "work"), for: account)
+      try await engine.synchronize(
+        .move(first.scope.connection, from: "default", to: "work"), for: account)
     }
     #expect(try adapter.assignedProfile(local.id) == "default")
-    let owner = try fixture.row(store.sealProfileRecord([
-      "kind": "mailbox", "record": local.record, "epoch": #require(local.epoch),
-      "profile": "work", "version": 1,
-    ]))
+    let owner = try fixture.row(
+      store.sealProfileRecord([
+        "kind": "mailbox", "record": local.record, "epoch": #require(local.epoch),
+        "profile": "work", "version": 1,
+      ]))
     fixture.backend.records[account.id]?[owner.payloadIdentifier] = owner
     _ = try await engine.synchronize(for: account)
     let moved = try adapter.mailbox(account: account, connection: local.id, profile: "work")
@@ -818,38 +881,52 @@ extension PrivateInboxTests {
     let account = active.account
     let local = try #require(adapter.localMailboxes().connections.first)
     let epoch = try #require(local.epoch)
-    let scope = try adapter.mailbox(account: account, connection: local.id, profile: "default").scope
+    let scope = try adapter.mailbox(account: account, connection: local.id, profile: "default")
+      .scope
     let address = try adapter.identity(in: scope).address
-    let choose = SessionCoordinator.SyncCommand.chooseSender(scope, address: address, replacing: nil)
-    let competing = try fixture.row(store.sealProfileRecord([
-      "kind": "sending", "profile": "default", "version": 1,
-      "identity": ["record": "mailbox.elsewhere", "epoch": "another", "address": "other@example.test"],
-    ]))
+    let choose = SessionCoordinator.SyncCommand.chooseSender(
+      scope, address: address, replacing: nil)
+    let competing = try fixture.row(
+      store.sealProfileRecord([
+        "kind": "sending", "profile": "default", "version": 1,
+        "identity": [
+          "record": "mailbox.elsewhere", "epoch": "another", "address": "other@example.test",
+        ],
+      ]))
     switch change {
     case "unresolved":
       fixture.backend.records[account.id]?[competing.payloadIdentifier] = competing
     case "renamed":
-      let payload = try store.sealMailboxDescriptor(local.record, [
-        "provider": "gmail", "address": "renamed@example.test", "epoch": epoch,
-      ])
+      let payload = try store.sealMailboxDescriptor(
+        local.record,
+        [
+          "provider": "gmail", "address": "renamed@example.test", "epoch": epoch,
+        ])
       fixture.backend.records[account.id]?[local.record] = try fixture.row([
         "payloadIdentifier": local.record, "encryptedPayload": payload,
       ])
     case "assignment":
-      fixture.interveningRecord = try fixture.row(store.sealProfileRecord([
-        "kind": "mailbox", "record": local.record, "profile": "work", "version": 1, "epoch": epoch,
-      ]))
+      fixture.interveningRecord = try fixture.row(
+        store.sealProfileRecord([
+          "kind": "mailbox", "record": local.record, "profile": "work", "version": 1,
+          "epoch": epoch,
+        ]))
     default:
       let previous = try #require(fixture.backend.records[account.id]?[local.record])
-      fixture.interveningRecord = StoredPayload(payloadIdentifier: local.record,
+      fixture.interveningRecord = StoredPayload(
+        payloadIdentifier: local.record,
         encryptedPayload: previous.encryptedPayload, updatedAt: previous.updatedAt + 1)
     }
-    await #expect(throws: SyncFailure.changed) { try await session.synchronize(choose, for: account) }
+    await #expect(throws: SyncFailure.changed) {
+      try await session.synchronize(choose, for: account)
+    }
     let result = fixture.backend.records[account.id]?[competing.payloadIdentifier]
     #expect(result?.encryptedPayload == (change == "unresolved" ? competing.encryptedPayload : nil))
   }
 
-  @Test @MainActor func defaultSenderRequiresTheDisplayedMailboxAndCurrentProfileChoice() async throws {
+  @Test @MainActor func defaultSenderRequiresTheDisplayedMailboxAndCurrentProfileChoice()
+    async throws
+  {
     let fixture = SyncFixture()
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     let service = "dev.unwired.sender." + directory.lastPathComponent
@@ -858,7 +935,8 @@ extension PrivateInboxTests {
       try? DeviceKeychain(service: service + ".database").remove("encryption-key")
       try? FileManager.default.removeItem(at: directory)
     }
-    let (store, adapter, session) = fixture.device(cache: PrivateInboxStore(directory: directory, service: service))
+    let (store, adapter, session) = fixture.device(
+      cache: PrivateInboxStore(directory: directory, service: service))
     guard case .account(let active) = try await session.signIn(.google) else {
       Issue.record("Missing first account")
       return
@@ -869,14 +947,18 @@ extension PrivateInboxTests {
     let mailbox = try adapter.mailbox(account: account, connection: local.id, profile: "default")
     let scope = mailbox.scope
     let address = try adapter.identity(in: scope).address
-    let choose = SessionCoordinator.SyncCommand.chooseSender(scope, address: address, replacing: nil)
+    let choose = SessionCoordinator.SyncCommand.chooseSender(
+      scope, address: address, replacing: nil)
     await #expect(throws: SyncFailure.changed) {
-      try await session.synchronize(.chooseSender(scope, address: "alias@example.test", replacing: nil), for: account)
+      try await session.synchronize(
+        .chooseSender(scope, address: "alias@example.test", replacing: nil), for: account)
     }
-    let moved = MailboxScope(account: account.id, connection: local.id, epoch: local.epoch,
+    let moved = MailboxScope(
+      account: account.id, connection: local.id, epoch: local.epoch,
       generation: scope.generation, profile: "work")
     await #expect(throws: SyncFailure.changed) {
-      try await session.synchronize(.chooseSender(moved, address: address, replacing: nil), for: account)
+      try await session.synchronize(
+        .chooseSender(moved, address: address, replacing: nil), for: account)
     }
     #expect(try adapter.defaultSenders(account: account).isEmpty)
     let editing = try SessionVault(store).drafts(account: account.id)
@@ -888,24 +970,32 @@ extension PrivateInboxTests {
     #expect(saved.connection == local.id && saved.address == address)
     // Another device changed the default after Settings opened. Don't overwrite its choice.
     let other = "earlier@example.test"
-    let row = try fixture.row(store.sealProfileRecord([
-      "kind": "sending", "profile": "default", "version": 2,
-      "identity": ["record": local.record, "epoch": #require(local.epoch), "address": other],
-    ]))
+    let row = try fixture.row(
+      store.sealProfileRecord([
+        "kind": "sending", "profile": "default", "version": 2,
+        "identity": ["record": local.record, "epoch": #require(local.epoch), "address": other],
+      ]))
     fixture.backend.records[account.id]?[row.payloadIdentifier] = row
-    await #expect(throws: SyncFailure.changed) { try await session.synchronize(choose, for: account) }
+    await #expect(throws: SyncFailure.changed) {
+      try await session.synchronize(choose, for: account)
+    }
     #expect(try adapter.defaultSenders(account: account)["default"]?.address == other)
     let previous = try adapter.senderRevisions(account: account)["default"]
-    _ = try await session.synchronize(.chooseSender(scope, address: address, replacing: previous), for: account)
+    _ = try await session.synchronize(
+      .chooseSender(scope, address: address, replacing: previous), for: account)
     #expect(try adapter.defaultSenders(account: account)["default"]?.address == address)
     var changed = try store.saved()
     changed.update(local.id) { $0.authorizationNeeded = true }
     try store.save(changed)
-    await #expect(throws: SyncFailure.changed) { try await session.synchronize(choose, for: account) }
+    await #expect(throws: SyncFailure.changed) {
+      try await session.synchronize(choose, for: account)
+    }
   }
 
   @Test(arguments: [false, true])
-  @MainActor func profileDefaultSurvivesReauthorizationButNotMailboxReplacement(alias: Bool) async throws {
+  @MainActor func profileDefaultSurvivesReauthorizationButNotMailboxReplacement(alias: Bool)
+    async throws
+  {
     let fixture = SyncFixture()
     defer { fixture.cleanup() }
     let (store, adapter, session) = fixture.device()
@@ -920,10 +1010,11 @@ extension PrivateInboxTests {
     let primary = try #require(store.saved().connection(local.id)?.receipt.address)
     let address = alias ? "different@example.invalid" : primary
     func choice(_ version: Int) throws -> StoredPayload {
-      try fixture.row(store.sealProfileRecord([
-        "kind": "sending", "profile": "default", "version": version,
-        "identity": ["record": local.record, "epoch": epoch, "address": address],
-      ]))
+      try fixture.row(
+        store.sealProfileRecord([
+          "kind": "sending", "profile": "default", "version": version,
+          "identity": ["record": local.record, "epoch": epoch, "address": address],
+        ]))
     }
     let row = try choice(2)
     let key = row.payloadIdentifier
@@ -940,7 +1031,9 @@ extension PrivateInboxTests {
     #expect(try original.defaultSenders().isEmpty)
     #expect(try vault.drafts(account: fixture.account).defaultSenders().isEmpty)
     fixture.backend.records[fixture.account]?[key] = try choice(1)
-    await #expect(throws: SyncFailure.changed) { try await session.synchronize(for: active.account) }
+    await #expect(throws: SyncFailure.changed) {
+      try await session.synchronize(for: active.account)
+    }
     #expect(try vault.drafts(account: fixture.account).defaultSenders().isEmpty)
     fixture.backend.records[fixture.account]?[key] = row
     _ = try await session.synchronize(for: active.account)
@@ -956,7 +1049,9 @@ extension PrivateInboxTests {
     #expect(try vault.drafts(account: fixture.account).defaultSenders().isEmpty)
   }
 
-  @Test @MainActor func gmailAliasHistoryRecognizesWithdrawnSendersOnlyForTheOriginalMailbox() async throws {
+  @Test @MainActor func gmailAliasHistoryRecognizesWithdrawnSendersOnlyForTheOriginalMailbox()
+    async throws
+  {
     let fixture = SyncFixture()
     defer { fixture.cleanup() }
     let (store, adapter, session) = fixture.device()
@@ -967,9 +1062,12 @@ extension PrivateInboxTests {
     let access = try vault.drafts(account: fixture.account)
     let generation = store.mailboxGeneration(local.id).uuidString
     let address = "past@example.invalid"
-    let names = try await access.rememberAliases(connection: local.id, generation: generation, current: [address])
+    let names = try await access.rememberAliases(
+      connection: local.id, generation: generation, current: [address])
     #expect(names == [address])
-    let rows = fixture.backend.records[fixture.account, default: [:]].filter { $0.key.hasPrefix("mailbox-alias.") }
+    let rows = fixture.backend.records[fixture.account, default: [:]].filter {
+      $0.key.hasPrefix("mailbox-alias.")
+    }
     #expect(rows.count == 1)
     let row = try #require(rows.values.first)
     #expect(!row.payloadIdentifier.contains(address))
@@ -978,17 +1076,21 @@ extension PrivateInboxTests {
     var saved = try store.saved()
     saved.update(local.id) { $0.aliasHistory = nil }
     try store.save(saved)
-    let restored = try await access.rememberAliases(connection: local.id, generation: generation, current: [])
+    let restored = try await access.rememberAliases(
+      connection: local.id, generation: generation, current: [])
     #expect(restored == [address])
     #expect(try access.previousAliases(local.id) == [address])
     let active = address.uppercased()
-    let updated = try await access.rememberAliases(connection: local.id, generation: generation, current: [active])
+    let updated = try await access.rememberAliases(
+      connection: local.id, generation: generation, current: [active])
     #expect(updated == [active])
     store.session = nil
     let fresh = "local@example.invalid"
-    _ = try? await access.rememberAliases(connection: local.id, generation: generation, current: [fresh])
+    _ = try? await access.rememberAliases(
+      connection: local.id, generation: generation, current: [fresh])
     let (reopened, _, _) = fixture.device(reopening: store)
-    let history = try SessionVault(reopened).drafts(account: fixture.account).previousAliases(local.id)
+    let history = try SessionVault(reopened).drafts(account: fixture.account).previousAliases(
+      local.id)
     #expect(Set(history) == [active, fresh])
     await #expect(throws: PrivateInboxError.mailboxInvalidated) {
       try await access.manualAliases(connection: local.id, generation: generation)
@@ -1009,14 +1111,21 @@ extension PrivateInboxTests {
     let epoch = try #require(local.epoch)
     let vault = SessionVault(store)
     let access = try vault.drafts(account: fixture.account)
-    let generation = try vault.mailbox(account: fixture.account, connection: local.id, profile: "default").generation
+    let generation = try vault.mailbox(
+      account: fixture.account, connection: local.id, profile: "default"
+    ).generation
     func enabled() async throws -> Bool {
-      try await access.notificationRules(connection: local.id, epoch: epoch,
-        generation: generation, profile: "default").enabled
+      try await access.notificationRules(
+        connection: local.id, epoch: epoch,
+        generation: generation, profile: "default"
+      ).enabled
     }
     #expect(try await !enabled())
-    func choice(_ change: (enabled: Bool, version: Int)? = nil) async throws -> (enabled: Bool, version: Int) {
-      try await access.notificationChoice(connection: local.id, epoch: epoch,
+    func choice(_ change: (enabled: Bool, version: Int)? = nil) async throws -> (
+      enabled: Bool, version: Int
+    ) {
+      try await access.notificationChoice(
+        connection: local.id, epoch: epoch,
         generation: generation, profile: "default", change: change)
     }
     let initial = try await choice()
@@ -1030,9 +1139,12 @@ extension PrivateInboxTests {
     #expect(try await enabled())
     let original = try #require(fixture.backend.records[fixture.account]?[local.record])
     for (removed, incarnation) in [(true, epoch), (false, "replacement")] {
-      let payload = try store.sealMailboxDescriptor(local.record, [
-        "address": "same@example.invalid", "provider": "gmail", "epoch": incarnation, "removed": removed,
-      ])
+      let payload = try store.sealMailboxDescriptor(
+        local.record,
+        [
+          "address": "same@example.invalid", "provider": "gmail", "epoch": incarnation,
+          "removed": removed,
+        ])
       fixture.backend.records[fixture.account]?[local.record] = try fixture.row([
         "payloadIdentifier": local.record, "encryptedPayload": payload,
       ])
@@ -1040,9 +1152,10 @@ extension PrivateInboxTests {
     }
     fixture.backend.records[fixture.account]?[local.record] = original
     #expect(try await enabled())
-    let move = try fixture.row(store.sealProfileRecord([
-      "kind": "mailbox", "record": local.record, "epoch": epoch, "version": 1, "profile": "work",
-    ]))
+    let move = try fixture.row(
+      store.sealProfileRecord([
+        "kind": "mailbox", "record": local.record, "epoch": epoch, "version": 1, "profile": "work",
+      ]))
     fixture.backend.records[fixture.account]?[move.payloadIdentifier] = move
     #expect(try await !enabled())
     store.forgetMailboxAccess()
@@ -1062,7 +1175,8 @@ extension PrivateInboxTests {
         account: fixture.account, connection: local.id))
     let account = old.scope.account
     let models = AppleAssistance()
-    let consent = AssistanceSettings(try adapter.assistance(account: account), model: models, translation: models)
+    let consent = AssistanceSettings(
+      try adapter.assistance(account: account), model: models, translation: models)
     #expect(!consent.enabled(profile: "default", mailbox: old.scope))
     try consent.setEnabled(true, profile: "default")
     #expect(consent.enabled(profile: "default", mailbox: old.scope))
@@ -1085,7 +1199,9 @@ extension PrivateInboxTests {
     fixture.backend.beforeList = { _, prefix in
       guard prefix == "profile." else { return }
       fixture.backend.beforeList = nil
-      try store.recordProfiles(["owners": [], "profiles": [["id": "draft", "pending": "Personal"]]])
+      try store.recordProfiles([
+        "owners": [], "profiles": [["id": "draft", "pending": "Personal"]],
+      ])
     }
     let winner = try owner("other", 2)
     fixture.conflict = winner
@@ -1120,9 +1236,13 @@ extension PrivateInboxTests {
     let access = try adapter.mailbox(account: account, connection: local.id, profile: "work")
     #expect(!consent.enabled(profile: "default", mailbox: old.scope))
     // A move invalidates the old handle. Its failed Off must survive the next local save.
-    _ = try store.setMailAssistance(owner: account.id, profiles: ["default"], privateCloud: ["default"])
-    #expect(throws: AssistanceFailure.unavailable) { try consent.setEnabled(false, profile: "default") }
-    let fresh = AssistanceSettings(try adapter.assistance(account: account), model: models,
+    _ = try store.setMailAssistance(
+      owner: account.id, profiles: ["default"], privateCloud: ["default"])
+    #expect(throws: AssistanceFailure.unavailable) {
+      try consent.setEnabled(false, profile: "default")
+    }
+    let fresh = AssistanceSettings(
+      try adapter.assistance(account: account), model: models,
       translation: models, replacing: consent)
     #expect(!fresh.enabled(profile: "work", mailbox: access.scope))
     try fresh.setEnabled(true, profile: "default")
@@ -1146,10 +1266,14 @@ extension PrivateInboxTests {
     let services = ["a", "b"].map { "dev.unwired.settings.\(directory.lastPathComponent).\($0)" }
     defer {
       fixture.cleanup()
-      for service in services { try? DeviceKeychain(service: service + ".database").remove("encryption-key") }
+      for service in services {
+        try? DeviceKeychain(service: service + ".database").remove("encryption-key")
+      }
       try? FileManager.default.removeItem(at: directory)
     }
-    let caches = services.map { PrivateInboxStore(directory: directory.appendingPathComponent($0), service: $0) }
+    let caches = services.map {
+      PrivateInboxStore(directory: directory.appendingPathComponent($0), service: $0)
+    }
     let (store, adapter, first) = fixture.device(cache: caches[0])
     guard case .account(let session) = try await first.signIn(.google) else {
       Issue.record("Missing account")
@@ -1187,7 +1311,9 @@ extension PrivateInboxTests {
     try await a.selection(.quietUntil, profile: work, setting: .quietUntil(nil))
     try await b.selection(.previewLines, profile: "default", setting: .previewLines(3))
     try await b.selection(.groupByThread, profile: "default", setting: .groupByThread(false))
-    await #expect(throws: SessionFailure.unavailable) { try await a.synchronize(.inbox, profile: "default") }
+    await #expect(throws: SessionFailure.unavailable) {
+      try await a.synchronize(.inbox, profile: "default")
+    }
     fixture.backend.offline = false
     fixture.loseProfileReply = true
     await #expect(throws: SessionFailure.offline) { try await a.publishProfiles() }
@@ -1201,7 +1327,8 @@ extension PrivateInboxTests {
     try a.saveProfile(editing: #require(a.profiles().first), name: "Work", color: "blue", icon: nil)
     #expect(try a.profiles().first?.color == "blue")
     // The original write becomes visible only after the retry has refreshed.
-    let created = try #require(fixture.backend.records[account.id]?.keys.first { $0.hasPrefix("profile.") })
+    let created = try #require(
+      fixture.backend.records[account.id]?.keys.first { $0.hasPrefix("profile.") })
     fixture.conflict = fixture.backend.records[account.id]?.removeValue(forKey: created)
     await #expect(throws: SyncFailure.changed) { try await a.publishProfiles() }
     #expect(try a.profiles().first?.color == "blue")
@@ -1209,7 +1336,8 @@ extension PrivateInboxTests {
     try await b.publishProfiles()
     let original = try #require(b.profiles().first)
     #expect(original.name == "Work" && original.color == "blue")
-    try a.saveProfile(editing: #require(a.profiles().first), name: "Office", color: "red", icon: nil)
+    try a.saveProfile(
+      editing: #require(a.profiles().first), name: "Office", color: "red", icon: nil)
     try b.saveProfile(editing: original, name: "Team", color: "blue", icon: "star")
     try await b.publishProfiles()
     try await a.publishProfiles()
@@ -1233,11 +1361,14 @@ extension PrivateInboxTests {
     fixture.loseProfileReply = true
     await #expect(throws: SessionFailure.offline) { try await a.publishProfiles() }
     fixture.loseProfileReply = false
-    try a.saveProfile(editing: #require(a.profiles().first), name: "Office", color: "red", icon: "star")
+    try a.saveProfile(
+      editing: #require(a.profiles().first), name: "Office", color: "red", icon: "star")
     try await a.publishProfiles()
     try await b.publishProfiles()
     let restoredProfile = try #require(b.profiles().first)
-    #expect(restoredProfile.name == "Office" && restoredProfile.color == "red" && restoredProfile.icon == "star")
+    #expect(
+      restoredProfile.name == "Office" && restoredProfile.color == "red"
+        && restoredProfile.icon == "star")
     try await a.selection(.previewLines, profile: work, setting: .previewLines(1))
     fixture.backend.beforePut = { _, _ in
       fixture.backend.beforePut = nil
@@ -1265,7 +1396,9 @@ extension PrivateInboxTests {
       fixture.backend.beforePut = nil
       throw RegistrationError.unavailable
     }
-    await #expect(throws: SessionFailure.unavailable) { try await a.synchronize(.inbox, profile: work) }
+    await #expect(throws: SessionFailure.unavailable) {
+      try await a.synchronize(.inbox, profile: work)
+    }
     #expect(try await a.selection(.quietEnd, profile: work).choice == .quietEnd(480))
     #expect(try await a.selection(.quietStart, profile: work).pending)
     try await a.synchronize(.inbox, profile: work)
@@ -1279,33 +1412,42 @@ extension PrivateInboxTests {
     try await b.synchronize(.inbox, profile: work)
     try await a.synchronize(.inbox, profile: work)
     let scheduleConflict = try await a.selection(.quietEnd, profile: work)
-    #expect(scheduleConflict.choice == .quietEnd(540) && scheduleConflict.competing == .quietEnd(600))
-    try await a.selection(.quietEnd, profile: work, setting: .quietEnd(600), resolving: scheduleConflict)
+    #expect(
+      scheduleConflict.choice == .quietEnd(540) && scheduleConflict.competing == .quietEnd(600))
+    try await a.selection(
+      .quietEnd, profile: work, setting: .quietEnd(600), resolving: scheduleConflict)
     try await a.synchronize(.inbox, profile: work)
     try await b.synchronize(.inbox, profile: "default")
     try await a.synchronize(.inbox, profile: "default")
     let (_, reopened, _) = fixture.device(reopening: store, cache: caches[0])
     let restored = PreferenceStore(reopened, account: account)
     let conflict = try await restored.selection(.previewLines, profile: "default")
-    #expect(conflict.choice == .previewLines(1) && conflict.competing == .previewLines(3) && conflict.pending)
-    #expect(try await restored.selection(.groupByThread, profile: "default").choice == .groupByThread(false))
+    #expect(
+      conflict.choice == .previewLines(1) && conflict.competing == .previewLines(3)
+        && conflict.pending)
+    #expect(
+      try await restored.selection(.groupByThread, profile: "default").choice
+        == .groupByThread(false))
     try await b.selection(.previewLines, profile: "default", setting: .previewLines(2))
     try await b.synchronize(.inbox, profile: "default")
     try await a.synchronize(.inbox, profile: "default")
     await #expect(throws: SyncFailure.changed) {
-      try await a.selection(.previewLines, profile: "default", setting: .previewLines(1), resolving: conflict)
+      try await a.selection(
+        .previewLines, profile: "default", setting: .previewLines(1), resolving: conflict)
     }
     await #expect(throws: SyncFailure.changed) { try await a.setPreviewLines(1) }
     let latest = try await a.selection(.previewLines, profile: "default")
     #expect(latest.competing == .previewLines(2))
-    try await a.selection(.previewLines, profile: "default", setting: .previewLines(1), resolving: latest)
+    try await a.selection(
+      .previewLines, profile: "default", setting: .previewLines(1), resolving: latest)
     try await a.synchronize(.inbox, profile: "default")
     try await b.synchronize(.inbox, profile: "default")
     #expect(try await b.selection(.previewLines, profile: "default").choice == .previewLines(1))
     try await a.setPreviewLines(3)
     #expect(try await a.selection(.previewLines, profile: work).choice == .previewLines(3))
     #expect(try await a.selection(.previewLines, profile: "default").choice == .previewLines(3))
-    let domain = PreferenceStore.Block.domain("@Example.org", subdomains: true, exempt: ["Safe@example.org"])
+    let domain = PreferenceStore.Block.domain(
+      "@Example.org", subdomains: true, exempt: ["Safe@example.org"])
     try await a.setBlocked(true, sender: domain, profile: work)
     try await a.synchronize(.blocked, profile: work)
     try await b.synchronize(.blocked, profile: work)
@@ -1319,7 +1461,9 @@ extension PrivateInboxTests {
     try await replay.setBlocked(true, sender: domain, profile: work)
     try await a.synchronize(.blocked, profile: work)
     #expect(try await a.blocks(profile: work).isEmpty)
-    let encrypted = try Data(contentsOf: directory.appendingPathComponent(services[0]).appendingPathComponent("blocked-senders.enc"))
+    let encrypted = try Data(
+      contentsOf: directory.appendingPathComponent(services[0]).appendingPathComponent(
+        "blocked-senders.enc"))
     #expect(!String(decoding: encrypted, as: UTF8.self).contains("example.org"))
     #expect(!fixture.backend.records[account.id, default: [:]].keys.contains { $0.contains(work) })
     try await a.selection(.markRead, profile: work, setting: .markRead(.manually))
@@ -1356,7 +1500,9 @@ extension PrivateInboxTests {
       try store.save(switched)
       throw RegistrationError.revoked
     }
-    await #expect(throws: SessionFailure.self) { try await a.synchronize(.inbox, profile: "default") }
+    await #expect(throws: SessionFailure.self) {
+      try await a.synchronize(.inbox, profile: "default")
+    }
     #expect(fixture.backend.beforePut == nil)
     #expect(try store.saved().product?.trustedDeviceId == replacement?.trustedDeviceId)
     #expect(try store.loadVault(account.id) != nil)

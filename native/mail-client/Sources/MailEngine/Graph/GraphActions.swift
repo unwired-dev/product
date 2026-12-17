@@ -23,8 +23,10 @@ public struct GraphCategory: Decodable, Sendable {
     guard !name.isEmpty, name.utf16.count <= 255,
       !name.unicodeScalars.contains(where: {
         [.control, .lineSeparator, .paragraphSeparator].contains($0.properties.generalCategory)
-      }) else { return nil }
-    return "CATEGORY_" + Data(name.utf8).base64EncodedString()
+      })
+    else { return nil }
+    return "CATEGORY_"
+      + Data(name.utf8).base64EncodedString()
       .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
       .replacingOccurrences(of: "=", with: "")
   }
@@ -35,13 +37,16 @@ public struct GraphCategory: Decodable, Sendable {
       .replacingOccurrences(of: "_", with: "/")
     value += String(repeating: "=", count: (4 - value.utf8.count % 4) % 4)
     guard let bytes = Data(base64Encoded: value), let name = String(data: bytes, encoding: .utf8),
-      self.label(name) == label else { return nil }
+      self.label(name) == label
+    else { return nil }
     return name
   }
 }
 
 extension InboxMessage {
-  var isLegacySentDraft: Bool { draft == nil && labels.contains("SENT") && recipients?.isEmpty == true }
+  var isLegacySentDraft: Bool {
+    draft == nil && labels.contains("SENT") && recipients?.isEmpty == true
+  }
 }
 
 extension Pending.Change {
@@ -62,7 +67,8 @@ extension Pending.Change {
         && (add + remove).allSatisfy { GraphCategory.name($0) != nil }
     case .move, .restore:
       if kind == .restore, remove == ["SPAM"], add.count == 1 {
-        return GraphReader.valid(add[0]) && !["DRAFT", "SPAM", "TRASH"].contains(add[0]) && !add[0].hasPrefix("CATEGORY_")
+        return GraphReader.valid(add[0]) && !["DRAFT", "SPAM", "TRASH"].contains(add[0])
+          && !add[0].hasPrefix("CATEGORY_")
       }
       return add.count == 1 && remove.count <= 1 && add != remove
         && (kind == .restore ? add == ["INBOX"] : GraphReader.roles[add[0]] == nil)
@@ -86,16 +92,21 @@ extension GraphReader {
     let categories: [String]
   }
 
-  func membership(_ message: InboxMessage, roles: Roles, change: Pending.Change? = nil,
-    protectingDrafts: Bool = false) async throws -> [String]? {
+  func membership(
+    _ message: InboxMessage, roles: Roles, change: Pending.Change? = nil,
+    protectingDrafts: Bool = false
+  ) async throws -> [String]? {
     let id = message.id
     func placement(_ reply: GmailReply) throws -> Placement {
       let value: Placement = try decode(reply, status: reply.status == 201 ? 201 : 200)
-      guard value.id == id, Self.valid(value.parentFolderId) else { throw MailboxFailure.unavailable }
+      guard value.id == id, Self.valid(value.parentFolderId) else {
+        throw MailboxFailure.unavailable
+      }
       return value
     }
     func current() async throws -> GmailReply {
-      try await request(.read(Self.root + "messages/\(id)?$select=id,parentFolderId,isRead,categories,isDraft"))
+      try await request(
+        .read(Self.root + "messages/\(id)?$select=id,parentFolderId,isRead,categories,isDraft"))
     }
     let reply: GmailReply
     if let change {
@@ -111,10 +122,13 @@ extension GraphReader {
         let before = try await current()
         if before.status == 404 { return nil }
         var names = try placement(before).categories
-        guard let label = (change.add + change.remove).first, let name = GraphCategory.name(label) else { return nil }
+        guard let label = (change.add + change.remove).first, let name = GraphCategory.name(label)
+        else { return nil }
         if change.kind == .label {
           if !names.contains(name) { names.append(name) }
-        } else { names.removeAll { $0 == name } }
+        } else {
+          names.removeAll { $0 == name }
+        }
         guard names.allSatisfy({ GraphCategory.label($0) != nil }) else { return nil }
         operation = .categories(message: id, names: names)
       }
@@ -140,18 +154,23 @@ extension GraphReader {
     for word in query.split(whereSeparator: \.isWhitespace) {
       let lower = word.lowercased()
       if lower == "has:attachment" { terms.append("hasAttachments:true"); continue }
-      if let match = lower.wholeMatch(of: #/(after|before):([0-9]{4})([-\/])([0-9]{1,2})\3([0-9]{1,2})/#),
-        let month = Int(match.4), let day = Int(match.5) {
+      if let match = lower.wholeMatch(
+        of: #/(after|before):([0-9]{4})([-\/])([0-9]{1,2})\3([0-9]{1,2})/#),
+        let month = Int(match.4), let day = Int(match.5)
+      {
         let date = String(format: "%@-%02d-%02d", String(match.2), month, day)
         if let parsed = try? Date.ISO8601FormatStyle().parse(date + "T00:00:00Z"),
-          parsed.ISO8601Format().hasPrefix(date) {
+          parsed.ISO8601Format().hasPrefix(date)
+        {
           days.append((match.1 == "after" ? "received>=" : "received<") + date)
           continue
         }
       }
       terms.append(String(word))
     }
-    if !days.isEmpty { terms.append(days.count > 1 ? "(" + days.joined(separator: " AND ") + ")" : days[0]) }
+    if !days.isEmpty {
+      terms.append(days.count > 1 ? "(" + days.joined(separator: " AND ") + ")" : days[0])
+    }
     return terms.joined(separator: " ")
   }
 
@@ -161,7 +180,8 @@ extension GraphReader {
       .replacingOccurrences(of: "\"", with: "\\\"")
     guard let term = "\"\(escaped)\"".addingPercentEncoding(withAllowedCharacters: .alphanumerics)
     else { throw MailboxFailure.unavailable }
-    var url = Self.root + "messages?$search=\(term)&$select=\(Self.addressed),parentFolderId&$top=50"
+    var url =
+      Self.root + "messages?$search=\(term)&$select=\(Self.addressed),parentFolderId&$top=50"
     var rows = [String: InboxMessage]()
     var visited = Set<String>()
     for _ in 0..<200 {
@@ -169,7 +189,9 @@ extension GraphReader {
       let page: Page<Message> = try decode(await request(.read(url)))
       try Self.check(page.next, path: "messages")
       for item in page.value {
-        guard let parent = item.parentFolderId, Self.valid(parent) else { throw MailboxFailure.unavailable }
+        guard let parent = item.parentFolderId, Self.valid(parent) else {
+          throw MailboxFailure.unavailable
+        }
         rows[item.id] = try item.row(roles[parent] ?? parent)
       }
       guard let next = page.next, rows.count < 1000 else {

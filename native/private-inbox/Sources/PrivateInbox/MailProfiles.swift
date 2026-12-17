@@ -8,8 +8,8 @@ struct MailProfileRecord: Codable, Equatable {
   let id: String
   let version: Int
   let name: String?
-  var color: String? = nil
-  var icon: String? = nil
+  var color: String?
+  var icon: String?
 }
 
 // The Mail Profile that owns one incarnation of a Mailbox Connection, named by its descriptor's
@@ -118,7 +118,8 @@ extension RegistrationStore {
           let enabled = value["enabled"] as? Bool
         else { return nil }
         self = .notifications(
-          MailboxNotificationsRecord(record: record, epoch: epoch, version: version, enabled: enabled))
+          MailboxNotificationsRecord(
+            record: record, epoch: epoch, version: version, enabled: enabled))
       } else if kind == "folders" {
         guard let record = value["record"] as? String, record.hasPrefix("mailbox."),
           let epoch = value["epoch"] as? String, !epoch.isEmpty
@@ -163,7 +164,8 @@ extension RegistrationStore {
         } else if value["identity"] != nil {
           return nil
         }
-        self = .sending(ProfileSendingRecord(profile: profile, version: version, identity: identity))
+        self = .sending(
+          ProfileSendingRecord(profile: profile, version: version, identity: identity))
       } else if kind == "signature" {
         guard let record = value["record"] as? String, record.hasPrefix("mailbox."),
           let epoch = value["epoch"] as? String, !epoch.isEmpty,
@@ -367,7 +369,7 @@ extension RegistrationStore {
       }
       return try opened.identifier(vault.ring) == identifier ? try opened.object() : nil
     }
-    return try records.map { try open($0) ?? NSNull() }
+    return try records.map { record -> Any in try open(record) ?? NSNull() }
   }
 
   // Saves TypeScript's Profile state in the protected registration, independently of replaceable

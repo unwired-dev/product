@@ -16,7 +16,8 @@ struct StagedExportTests {
       return false
     }
     let copy = try #require(shown)
-    #expect(!saved && !FileManager.default.fileExists(atPath: copy.deletingLastPathComponent().path))
+    #expect(
+      !saved && !FileManager.default.fileExists(atPath: copy.deletingLastPathComponent().path))
     let completed = try await withMessagePDF(Data(), subject: "") { file in
       shown = file
       #expect(file.lastPathComponent == "Message.pdf")
@@ -33,7 +34,9 @@ struct StagedExportTests {
       Issue.record("Expected cancellation")
     } catch is CancellationError {}
     let cancelled = try #require(shown)
-    #expect(cancelled != copy && !FileManager.default.fileExists(atPath: cancelled.deletingLastPathComponent().path))
+    #expect(
+      cancelled != copy
+        && !FileManager.default.fileExists(atPath: cancelled.deletingLastPathComponent().path))
   }
 
   // A staged Recovery Key is readable by this user only, in its own folder under the export root,

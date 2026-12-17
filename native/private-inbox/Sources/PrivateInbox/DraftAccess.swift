@@ -16,7 +16,8 @@ import Foundation
       else { throw PrivateInboxError.mailboxInvalidated }
       device = product.trustedDeviceId
       profiles = try saved.accessProfiles()
-      connections = Dictionary(saved.connections.map { ($0.id, $0.epoch) }, uniquingKeysWith: { first, _ in first })
+      connections = Dictionary(
+        saved.connections.map { ($0.id, $0.epoch) }, uniquingKeysWith: { first, _ in first })
     }
   }
 
@@ -33,7 +34,9 @@ import Foundation
   }
 
   private func validate() throws {
-    guard try Owner(store, account: account) == owner else { throw PrivateInboxError.mailboxInvalidated }
+    guard try Owner(store, account: account) == owner else {
+      throw PrivateInboxError.mailboxInvalidated
+    }
   }
 
   public func profile(_ connection: String) throws -> String {
@@ -63,13 +66,19 @@ import Foundation
   }
 
   public func saveUnsubscribeRequests(_ document: String, expected: Int) async throws {
-    _ = try await local { try $0.commitUnsubscribeRequestDocument(owner: $1, expectedRevision: expected, document: document) }
+    _ = try await local {
+      try $0.commitUnsubscribeRequestDocument(
+        owner: $1, expectedRevision: expected, document: document)
+    }
   }
 
-  public func receivingAddress(connection: String, generation: String, epoch: String?) throws -> String {
+  public func receivingAddress(connection: String, generation: String, epoch: String?) throws
+    -> String
+  {
     try validate()
     guard let mailbox = try store.saved().connection(connection), mailbox.epoch == epoch,
-      store.mailboxGeneration(connection).uuidString == generation else { throw PrivateInboxError.mailboxInvalidated }
+      store.mailboxGeneration(connection).uuidString == generation
+    else { throw PrivateInboxError.mailboxInvalidated }
     return mailbox.receipt.address
   }
 
@@ -78,16 +87,21 @@ import Foundation
       return "failed"
     #else
       let budget = RemoteContentBudget(bytes: 1024 * 1024)
-      let fetcher = RemoteContentFetcher(exchange: { [self] destination in
-        guard await current(connection, generation: generation) else { throw RemoteContentError.unavailable }
-        return try await RemoteTransport(budget: budget).exchange(destination)
-      }, budget: budget)
+      let fetcher = RemoteContentFetcher(
+        exchange: { [self] destination in
+          guard await current(connection, generation: generation) else {
+            throw RemoteContentError.unavailable
+          }
+          return try await RemoteTransport(budget: budget).exchange(destination)
+        }, budget: budget)
       return await OneClickUnsubscribe(fetcher: fetcher).send(url).rawValue
     #endif
   }
 
   private func current(_ connection: String, generation: String) -> Bool {
-    guard !Task.isCancelled, (try? validate()) != nil, (try? store.saved().connection(connection)) != nil else { return false }
+    guard !Task.isCancelled, (try? validate()) != nil,
+      (try? store.saved().connection(connection)) != nil
+    else { return false }
     return store.mailboxGeneration(connection).uuidString == generation
   }
 
@@ -95,24 +109,31 @@ import Foundation
     try await local { try $0.openSendReminderDocument(owner: $1) }
   }
 
-  public func notificationRules(connection: String, epoch: String, generation: String, profile: String)
+  public func notificationRules(
+    connection: String, epoch: String, generation: String, profile: String
+  )
     async throws -> (enabled: Bool, published: String?)
   {
-    let result = try await notifications(connection: connection, epoch: epoch,
+    let result = try await notifications(
+      connection: connection, epoch: epoch,
       generation: generation, profile: profile, delivery: true, change: nil)
     return (result?.enabled == true, result?.published)
   }
 
-  public func notificationChoice(connection: String, epoch: String, generation: String, profile: String,
+  public func notificationChoice(
+    connection: String, epoch: String, generation: String, profile: String,
     change: (enabled: Bool, version: Int)?
   ) async throws -> (enabled: Bool, version: Int) {
-    guard let result = try await notifications(connection: connection, epoch: epoch,
-      generation: generation, profile: profile, delivery: false, change: change)
+    guard
+      let result = try await notifications(
+        connection: connection, epoch: epoch,
+        generation: generation, profile: profile, delivery: false, change: change)
     else { throw PrivateInboxError.mailboxInvalidated }
     return (result.enabled, result.version)
   }
 
-  private func notifications(connection: String, epoch: String, generation: String, profile: String,
+  private func notifications(
+    connection: String, epoch: String, generation: String, profile: String,
     delivery: Bool, change: (enabled: Bool, version: Int)?
   ) async throws -> (enabled: Bool, version: Int, published: String?)? {
     try validate()
@@ -122,8 +143,10 @@ import Foundation
       try store.profile(of: mailbox, saved: saved) == profile
     else { throw PrivateInboxError.mailboxInvalidated }
     return try await remote { sync in
-      try await sync.notificationChoice(mailbox: mailbox, epoch: epoch, profile: profile,
-        saved: saved.profiles, delivery: delivery, change: change) {
+      try await sync.notificationChoice(
+        mailbox: mailbox, epoch: epoch, profile: profile,
+        saved: saved.profiles, delivery: delivery, change: change
+      ) {
         try validate()
         guard store.mailboxGeneration(connection).uuidString == generation else {
           throw PrivateInboxError.mailboxInvalidated
@@ -135,16 +158,21 @@ import Foundation
   public func withNotificationAccess(_ work: () async throws -> Void) async throws {
     try await gate.perform {
       try validate()
-      guard try store.draftOwner().0.isProtectedDataAvailable() else { throw PrivateInboxError.locked }
+      guard try store.draftOwner().0.isProtectedDataAvailable() else {
+        throw PrivateInboxError.locked
+      }
       try Task.checkCancellation()
       try await work()
     }
   }
 
-  public func commit(_ document: String, expected: Int, keep: [String], consuming: String?,
-    closingEmpty: (id: String, tokens: Set<String>)? = nil) async throws -> Int {
+  public func commit(
+    _ document: String, expected: Int, keep: [String], consuming: String?,
+    closingEmpty: (id: String, tokens: Set<String>)? = nil
+  ) async throws -> Int {
     try await local {
-      try $0.commitDraftDocument(owner: $1, expectedRevision: expected, document: document,
+      try $0.commitDraftDocument(
+        owner: $1, expectedRevision: expected, document: document,
         keep: keep, consuming: consuming, closingEmpty: closingEmpty)
     }
   }
@@ -154,7 +182,9 @@ import Foundation
   }
 
   public func journal(id: String, document: String, assets: [String]) async throws -> String {
-    try await local { try $0.writeCheckpoint(owner: $1, id: id, document: document, assets: assets) }
+    try await local {
+      try $0.writeCheckpoint(owner: $1, id: id, document: document, assets: assets)
+    }
   }
 
   public func forget(id: String, token: String) async throws {
@@ -172,7 +202,8 @@ import Foundation
     // The session durably records the placeholder first. Journal and document
     // references already protect the bytes, including across relaunch.
     try await local {
-      try $0.importDraftAsset(owner: $1, id: id, bytes: bytes, pending: false, immutable: true).digest
+      try $0.importDraftAsset(owner: $1, id: id, bytes: bytes, pending: false, immutable: true)
+        .digest
     }
   }
 
@@ -182,8 +213,10 @@ import Foundation
 
   // Never hold registration across transport. Recheck the initiating device before
   // accepting a reply or processing a revocation, including for a lazy download.
-  func remote<T>(signedIn: Bool = true, requireProof: Bool = false,
-    _ work: (DraftSync) async throws -> T) async throws -> T {
+  func remote<T>(
+    signedIn: Bool = true, requireProof: Bool = false,
+    _ work: (DraftSync) async throws -> T
+  ) async throws -> T {
     try await gate.perform {
       try validate()
       let sync = try store.draftSync(owner: account, signedIn: signedIn)
@@ -231,9 +264,12 @@ import Foundation
     try await remote { try await $0.readRecords(DraftRecord.self, known: known) }
   }
 
-  public func push(id: String, version: Int, draft: String?, expected: Double?) async throws -> Double? {
+  public func push(id: String, version: Int, draft: String?, expected: Double?) async throws
+    -> Double?
+  {
     try await remote {
-      try await $0.writeRecord(DraftRecord(id: id, version: version, draft: draft), expected: expected)
+      try await $0.writeRecord(
+        DraftRecord(id: id, version: version, draft: draft), expected: expected)
     }
   }
 }
@@ -251,37 +287,48 @@ private struct VerifiedAliasRecord: SyncedRecord {
 }
 
 extension DraftAccess {
-  private func aliasScope(_ connection: String, generation: String, gmail: Bool = false) throws -> String {
+  private func aliasScope(_ connection: String, generation: String, gmail: Bool = false) throws
+    -> String
+  {
     _ = try verified(connection, generation: generation)
-    guard let mailbox = try store.saved().connection(connection), (mailbox.receipt.mailProvider == .gmail) == gmail,
-      let epoch = mailbox.epoch, mailbox.published == true else { throw PrivateInboxError.mailboxInvalidated }
+    guard let mailbox = try store.saved().connection(connection),
+      (mailbox.receipt.mailProvider == .gmail) == gmail,
+      let epoch = mailbox.epoch, mailbox.published == true
+    else { throw PrivateInboxError.mailboxInvalidated }
     let record = try store.publishedVault().ring.identifier("mailbox", mailbox.receipt.account)
     return record + "\n" + epoch + "\n"
   }
 
   private func requireAliasSession() throws {
     let saved = try store.saved()
-    guard let session = store.session, session.provider == saved.provider, session.subject == saved.subject,
+    guard let session = store.session, session.provider == saved.provider,
+      session.subject == saved.subject,
       let expiry = session.tokenExpiresAt, expiry > Date().timeIntervalSince1970
     else { throw RegistrationError.staleAuthentication }
     _ = try store.draftSync(owner: account)
   }
 
-  private func publishAlias(_ alias: String, connection: String, generation: String, token: UUID) async throws {
+  private func publishAlias(_ alias: String, connection: String, generation: String, token: UUID)
+    async throws
+  {
     let scope = try aliasScope(connection, generation: generation)
     let id = scope + alias.lowercased()
     try await remote { sync in
       try Task.checkCancellation()
       let record = VerifiedAliasRecord(id: id, version: 1, content: alias)
       try requireAliasSession()
-      guard store.aliasChallenges[connection] == token, try aliasScope(connection, generation: generation) == scope else {
+      guard store.aliasChallenges[connection] == token,
+        try aliasScope(connection, generation: generation) == scope
+      else {
         throw PrivateInboxError.mailboxInvalidated
       }
       if try await sync.writeRecord(record, expected: nil) == nil {
         let read = try await sync.readRecords(VerifiedAliasRecord.self, known: [id])
-        guard read.records.contains(where: {
-          $0.id == id && $0.version == 1 && $0.draft?.lowercased() == alias.lowercased()
-        }) else { throw PrivateInboxError.conflict }
+        guard
+          read.records.contains(where: {
+            $0.id == id && $0.version == 1 && $0.draft?.lowercased() == alias.lowercased()
+          })
+        else { throw PrivateInboxError.conflict }
       }
     }
     _ = try aliasScope(connection, generation: generation)
@@ -320,7 +367,8 @@ extension DraftAccess {
   private static func aliases(_ records: [Record], in scope: String) -> [String] {
     records.compactMap { row -> String? in
       guard row.version == 1, let alias = row.draft, RegistrationStore.envelopeAddress(alias),
-        row.id == scope + alias.lowercased() else { return nil }
+        row.id == scope + alias.lowercased()
+      else { return nil }
       return alias
     }.sorted()
   }
@@ -328,13 +376,16 @@ extension DraftAccess {
   public func previousAliases(_ connection: String) throws -> [String] {
     try validate()
     guard let mailbox = try store.saved().connection(connection),
-      let history = mailbox.aliasHistory, history.epoch == mailbox.epoch else { return [] }
+      let history = mailbox.aliasHistory, history.epoch == mailbox.epoch
+    else { return [] }
     return history.addresses
   }
 
   // An old Gmail definition can identify a reply, but only the live Send As
   // list authorizes delivery. Manual proofs are already published on verification.
-  public func rememberAliases(connection: String, generation: String, current: [String]) async throws -> [String] {
+  public func rememberAliases(connection: String, generation: String, current: [String])
+    async throws -> [String]
+  {
     guard let sender = try sender(connection), sender.generation == generation else {
       throw PrivateInboxError.mailboxInvalidated
     }
@@ -344,14 +395,18 @@ extension DraftAccess {
       try await gate.perform {
         _ = try verified(connection, generation: generation, provider: sender.provider)
         var saved = try store.saved()
-        guard saved.connection(connection)?.epoch == sender.epoch else { throw PrivateInboxError.mailboxInvalidated }
+        guard saved.connection(connection)?.epoch == sender.epoch else {
+          throw PrivateInboxError.mailboxInvalidated
+        }
         let previous = try previousAliases(connection)
         var seen = Set<String>()
         let known = (current + previous + learned).filter {
           RegistrationStore.envelopeAddress($0) && seen.insert($0.lowercased()).inserted
         }
         if known != previous {
-          saved.update(connection) { $0.aliasHistory = .init(epoch: sender.epoch, addresses: known) }
+          saved.update(connection) {
+            $0.aliasHistory = .init(epoch: sender.epoch, addresses: known)
+          }
           try store.save(saved)
         }
         return known
@@ -367,7 +422,8 @@ extension DraftAccess {
       for alias in current where !published.contains(alias.lowercased()) {
         try Task.checkCancellation()
         guard RegistrationStore.envelopeAddress(alias),
-          try aliasScope(connection, generation: generation, gmail: true) == scope else {
+          try aliasScope(connection, generation: generation, gmail: true) == scope
+        else {
           throw PrivateInboxError.mailboxInvalidated
         }
         let record = VerifiedAliasRecord(id: scope + alias.lowercased(), version: 1, content: alias)
@@ -398,7 +454,9 @@ extension DraftAccess {
     }
 
     private func current() throws -> String {
-      guard access.store.aliasChallenges[connection] == token else { throw PrivateInboxError.mailboxInvalidated }
+      guard access.store.aliasChallenges[connection] == token else {
+        throw PrivateInboxError.mailboxInvalidated
+      }
       return try access.verified(connection, generation: generation)
     }
 
@@ -415,21 +473,28 @@ extension DraftAccess {
         date.locale = Locale(identifier: "en_US_POSIX")
         date.timeZone = .gmt
         date.dateFormat = "EEE, dd MMM yyyy HH:mm:ss Z"
-        let text = ["From: \(alias)", "To: \(alias)", "Date: \(date.string(from: Date()))",
-          "Message-ID: <\(UUID().uuidString)@unwired.invalid>", "Subject: Unwired Mail verification code",
-          "Content-Type: text/plain; charset=us-ascii", "", code, ""].joined(separator: "\r\n")
+        let text = [
+          "From: \(alias)", "To: \(alias)", "Date: \(date.string(from: Date()))",
+          "Message-ID: <\(UUID().uuidString)@unwired.invalid>",
+          "Subject: Unwired Mail verification code",
+          "Content-Type: text/plain; charset=us-ascii", "", code, "",
+        ].joined(separator: "\r\n")
         let permitted: @MainActor () -> Bool = { [self] in
-          !Task.isCancelled && (try? current()) == address && (try? access.requireAliasSession()) != nil
+          !Task.isCancelled && (try? current()) == address
+            && (try? access.requireAliasSession()) != nil
         }
         switch sender.provider {
         case .gmail: throw PrivateInboxError.mailboxInvalidated
         case .imap:
-          _ = try await access.store.imapSend(segments: [["text": text]], recipients: [alias],
+          _ = try await access.store.imapSend(
+            segments: [["text": text]], recipients: [alias],
             connection: connection, address: address, generation: generation, verifying: alias,
             permitted: permitted)
         case .microsoftGraph:
-          let reply = try await access.store.graphSend(segments: [["text": text]],
-            connection: connection, address: address, generation: generation, permitted: permitted, gate: access.gate)
+          let reply = try await access.store.graphSend(
+            segments: [["text": text]],
+            connection: connection, address: address, generation: generation, permitted: permitted,
+            gate: access.gate)
           guard reply["status"] as? Int == 202 else { throw RegistrationError.unavailable }
         }
         try Task.checkCancellation()
@@ -448,19 +513,25 @@ extension DraftAccess {
       guard input == code else { return false }
       self.code = nil
       defer { cancel() }
-      try await access.publishAlias(alias, connection: connection, generation: generation, token: token)
+      try await access.publishAlias(
+        alias, connection: connection, generation: generation, token: token)
       return true
     }
 
     public func cancel() {
       code = nil
-      if access.store.aliasChallenges[connection] == token { access.store.aliasChallenges[connection] = nil }
+      if access.store.aliasChallenges[connection] == token {
+        access.store.aliasChallenges[connection] = nil
+      }
     }
   }
 
-  public func startVerification(connection: String, generation: String, alias: String) async throws -> AliasChallenge {
+  public func startVerification(connection: String, generation: String, alias: String) async throws
+    -> AliasChallenge
+  {
     _ = try aliasScope(connection, generation: generation)
-    let candidate = AliasChallenge(access: self, connection: connection, generation: generation, alias: alias)
+    let candidate = AliasChallenge(
+      access: self, connection: connection, generation: generation, alias: alias)
     store.aliasChallenges[connection] = candidate.token
     do {
       try await candidate.send()
@@ -479,14 +550,17 @@ extension DraftAccess {
     try validate()
     let saved = try store.saved()
     guard let data = saved.profiles,
-      let sending = try JSONDecoder().decode(Preferences.self, from: data).sending else { return [:] }
+      let sending = try JSONDecoder().decode(Preferences.self, from: data).sending
+    else { return [:] }
     var defaults = [String: (connection: String, address: String)]()
     for mailbox in saved.connections {
       let profile = try store.profile(of: mailbox, saved: saved)
       guard let identity = sending.first(where: { $0.profile == profile })?.identity,
         identity.epoch == mailbox.epoch,
-        identity.address == mailbox.receipt.address || RegistrationStore.envelopeAddress(identity.address),
-        try store.publishedVault().ring.identifier("mailbox", mailbox.receipt.account) == identity.record
+        identity.address == mailbox.receipt.address
+          || RegistrationStore.envelopeAddress(identity.address),
+        try store.publishedVault().ring.identifier("mailbox", mailbox.receipt.account)
+          == identity.record
       else { continue }
       defaults[profile] = (mailbox.id, identity.address)
     }
@@ -494,17 +568,24 @@ extension DraftAccess {
   }
 
   public func sender(_ id: String) throws -> (
-    address: String, epoch: String, generation: String, verified: Bool, refused: Bool, provider: MailProvider
+    address: String, epoch: String, generation: String, verified: Bool, refused: Bool,
+    provider: MailProvider
   )? {
     try validate()
     guard let mailbox = try store.saved().connection(id) else { return nil }
     guard mailbox.receipt.mailProvider != .imap || mailbox.smtp != nil else { return nil }
-    return (mailbox.receipt.address, mailbox.epoch ?? "legacy", store.mailboxGeneration(id).uuidString,
-      store.verifiedMailboxes.contains(id), mailbox.authorizationNeeded == true, mailbox.receipt.mailProvider)
+    return (
+      mailbox.receipt.address, mailbox.epoch ?? "legacy", store.mailboxGeneration(id).uuidString,
+      store.verifiedMailboxes.contains(id), mailbox.authorizationNeeded == true,
+      mailbox.receipt.mailProvider
+    )
   }
 
-  private func verified(_ connection: String, generation: String, provider: MailProvider? = nil) throws -> String {
-    guard let sender = try sender(connection), sender.generation == generation, sender.verified, !sender.refused,
+  private func verified(_ connection: String, generation: String, provider: MailProvider? = nil)
+    throws -> String
+  {
+    guard let sender = try sender(connection), sender.generation == generation, sender.verified,
+      !sender.refused,
       provider == nil || sender.provider == provider
     else { throw PrivateInboxError.mailboxInvalidated }
     return sender.address
@@ -543,15 +624,19 @@ extension DraftAccess {
       guard permitted() else { throw RegistrationError.unavailable }
       // gmailSend checks trust before and after renewal and permission at the
       // request boundary. Preserve an answer even if the scope has since closed.
-      let reply = try await store.gmailSend(segments: values(segments), threadId: thread,
-        connection: connection, address: address, generation: generation, permitted: permitted, gate: gate)
+      let reply = try await store.gmailSend(
+        segments: values(segments), threadId: thread,
+        connection: connection, address: address, generation: generation, permitted: permitted,
+        gate: gate)
       guard let status = reply["status"] as? Int, let body = reply["body"] as? String
       else { throw PrivateInboxError.deliveryUnknown }
       return (status, body)
     }
   }
 
-  public func sent(connection: String, generation: String, message: String?) async throws -> (status: Int, body: String) {
+  public func sent(connection: String, generation: String, message: String?) async throws -> (
+    status: Int, body: String
+  ) {
     try await gate.perform {
       let address = try verified(connection, generation: generation, provider: .gmail)
       if message == nil {
@@ -560,14 +645,23 @@ extension DraftAccess {
       }
       let path: String, query: [URLQueryItem]
       if let message {
-        guard message.wholeMatch(of: #/[a-zA-Z0-9]{1,100}/#) != nil else { throw PrivateInboxError.invalidStore }
+        guard message.wholeMatch(of: #/[a-zA-Z0-9]{1,100}/#) != nil else {
+          throw PrivateInboxError.invalidStore
+        }
         path = "messages/" + message
-        query = [URLQueryItem(name: "format", value: "metadata"), URLQueryItem(name: "metadataHeaders", value: "Content-Type")]
+        query = [
+          URLQueryItem(name: "format", value: "metadata"),
+          URLQueryItem(name: "metadataHeaders", value: "Content-Type"),
+        ]
       } else {
         path = "messages"
-        query = [URLQueryItem(name: "labelIds", value: "SENT"), URLQueryItem(name: "maxResults", value: "20")]
+        query = [
+          URLQueryItem(name: "labelIds", value: "SENT"),
+          URLQueryItem(name: "maxResults", value: "20"),
+        ]
       }
-      let reply = try await store.gmail(path: path, query: query, connection: connection,
+      let reply = try await store.gmail(
+        path: path, query: query, connection: connection,
         address: address, generation: generation, gate: gate)
       _ = try verified(connection, generation: generation, provider: .gmail)
       guard let status = reply["status"] as? Int, let body = reply["body"] as? String
@@ -578,7 +672,9 @@ extension DraftAccess {
 }
 
 extension DraftAccess {
-  public typealias GraphFile = (id: String, digest: String, name: String, type: String, contentId: String?)
+  public typealias GraphFile = (
+    id: String, digest: String, name: String, type: String, contentId: String?
+  )
 
   public enum GraphDelivery {
     case send([Segment], prepared: String?)
@@ -598,35 +694,42 @@ extension DraftAccess {
       case .send(let segments, let prepared):
         guard permitted() else { throw RegistrationError.unavailable }
         if let draft = prepared {
-          reply = try await store.graphSendDraft(draft: draft, connection: connection,
+          reply = try await store.graphSendDraft(
+            draft: draft, connection: connection,
             address: address, generation: generation, permitted: permitted, gate: gate)
         } else {
-          reply = try await store.graphSend(segments: values(segments), connection: connection,
+          reply = try await store.graphSend(
+            segments: values(segments), connection: connection,
             address: address, generation: generation, permitted: permitted, gate: gate)
         }
       case .prepare(let segments, let messageId, let files):
         let attachments: [Any] = files.map { file in
-          var item: [String: Any] = ["asset": ["id": file.id, "digest": file.digest],
-            "name": file.name, "type": file.type]
+          var item: [String: Any] = [
+            "asset": ["id": file.id, "digest": file.digest],
+            "name": file.name, "type": file.type,
+          ]
           item["contentId"] = file.contentId
           return item
         }
-        reply = try await store.graphPrepare(segments: values(segments), messageId: messageId,
+        reply = try await store.graphPrepare(
+          segments: values(segments), messageId: messageId,
           files: attachments, connection: connection, address: address, generation: generation)
       case .discard(let messageId):
-        reply = try await store.graphDiscard(messageId: messageId, connection: connection,
+        reply = try await store.graphDiscard(
+          messageId: messageId, connection: connection,
           address: address, generation: generation)
       case .sent(let url):
         try await store.prepareMailbox(connection)
         _ = try verified(connection, generation: generation, provider: .microsoftGraph)
-        reply = try await store.graph(url: url, connection: connection, address: address,
+        reply = try await store.graph(
+          url: url, connection: connection, address: address,
           generation: generation, gate: gate)
         _ = try verified(connection, generation: generation, provider: .microsoftGraph)
       }
       // Never discard a handoff answer when the mailbox changes mid-flight.
       guard let status = reply["status"] as? Int, let body = reply["body"] as? String
       else { throw PrivateInboxError.deliveryUnknown }
-      if (status == 401 || status == 403),
+      if status == 401 || status == 403,
         (try? verified(connection, generation: generation, provider: .microsoftGraph)) == address
       {
         try? store.markMailbox(connection, access: "authorization")
@@ -638,22 +741,27 @@ extension DraftAccess {
 
 extension DraftAccess {
   // Reuse the local account handle so device, assignment and connection changes retire consent reads.
-  public func assistanceEnabled(profile: String, connection: String?, generation: String?) throws -> Bool {
+  public func assistanceEnabled(profile: String, connection: String?, generation: String?) throws
+    -> Bool
+  {
     try validate()
     if let connection {
       guard try store.saved().connection(connection) != nil,
         store.mailboxGeneration(connection).uuidString == generation,
-        try self.profile(connection) == profile else { throw PrivateInboxError.mailboxInvalidated }
+        try self.profile(connection) == profile
+      else { throw PrivateInboxError.mailboxInvalidated }
     }
     let choice = try store.mailAssistance()
-    return choice["owner"] as? String == account && (choice["profiles"] as? [String])?.contains(profile) == true
+    return choice["owner"] as? String == account
+      && (choice["profiles"] as? [String])?.contains(profile) == true
   }
 
   public func saveAssistance(enabling profile: String?, withdrawing: Set<String>) throws {
     try validate()
     let choice = try store.mailAssistance()
     guard choice["owner"] as? String == account, var profiles = choice["profiles"] as? [String],
-      var cloud = choice["privateCloud"] as? [String] else { throw PrivateInboxError.mailboxInvalidated }
+      var cloud = choice["privateCloud"] as? [String]
+    else { throw PrivateInboxError.mailboxInvalidated }
     profiles.removeAll { withdrawing.contains($0) }
     cloud.removeAll { withdrawing.contains($0) }
     if let profile, !profiles.contains(profile) { profiles.append(profile) }
@@ -664,30 +772,36 @@ extension DraftAccess {
 extension DraftAccess {
   public func imap(connection: String, generation: String) throws -> GmailMailboxAccess {
     _ = try verified(connection, generation: generation, provider: .imap)
-    return try GmailMailboxAccess(store: store, gate: gate, account: account, connection: connection, provider: .imap)
+    return try GmailMailboxAccess(
+      store: store, gate: gate, account: account, connection: connection, provider: .imap)
   }
 
-  public func smtp(_ segments: [Segment], recipients: [String], connection: String, generation: String,
-    permitted: @escaping @MainActor () -> Bool) async throws
-  {
+  public func smtp(
+    _ segments: [Segment], recipients: [String], connection: String, generation: String,
+    permitted: @escaping @MainActor () -> Bool
+  ) async throws {
     try await gate.perform {
       let address = try verified(connection, generation: generation, provider: .imap)
       do {
-        _ = try await store.imapSend(segments: values(segments), recipients: recipients,
+        _ = try await store.imapSend(
+          segments: values(segments), recipients: recipients,
           connection: connection, address: address, generation: generation, permitted: permitted)
-      } catch SmtpFailure.authentication { throw RegistrationError.gmailUnavailable }
-      catch SmtpFailure.rejected { throw Refusal.rejected }
+      } catch SmtpFailure.authentication {
+        throw RegistrationError.gmailUnavailable
+      } catch SmtpFailure.rejected { throw Refusal.rejected }
     }
   }
 
   public enum Refusal: Error { case rejected }
 
-  public func append(_ segments: [Segment], folder: String, session: String, connection: String, generation: String,
-    permitted: @escaping @MainActor () -> Bool) async throws
-  {
+  public func append(
+    _ segments: [Segment], folder: String, session: String, connection: String, generation: String,
+    permitted: @escaping @MainActor () -> Bool
+  ) async throws {
     try await gate.perform {
       let address = try verified(connection, generation: generation, provider: .imap)
-      _ = try await store.imapAppend(connection: connection, address: address, generation: generation,
+      _ = try await store.imapAppend(
+        connection: connection, address: address, generation: generation,
         session: session, folder: folder, segments: values(segments), permitted: permitted)
     }
   }
@@ -709,13 +823,18 @@ extension DraftAccess {
   public func save(_ file: Collection, document: String, expected: Int) async throws -> Int {
     try await local { cache, owner in
       switch file {
-      case .searches: try cache.commitSavedSearchDocument(owner: owner, expectedRevision: expected, document: document)
-      case .pins: try cache.commitPinDocument(owner: owner, expectedRevision: expected, document: document)
+      case .searches:
+        try cache.commitSavedSearchDocument(
+          owner: owner, expectedRevision: expected, document: document)
+      case .pins:
+        try cache.commitPinDocument(owner: owner, expectedRevision: expected, document: document)
       }
     }
   }
 
-  public func pull(_ file: Collection, known: [String]) async throws -> (records: [Record], unreadable: [String]) {
+  public func pull(_ file: Collection, known: [String]) async throws -> (
+    records: [Record], unreadable: [String]
+  ) {
     try await remote { sync in
       switch file {
       case .searches: try await sync.readRecords(SavedSearchRecord.self, known: known)
@@ -724,13 +843,17 @@ extension DraftAccess {
     }
   }
 
-  public func push(_ file: Collection, id: String, version: Int, content: String, expected: Double?) async throws -> Double? {
+  public func push(_ file: Collection, id: String, version: Int, content: String, expected: Double?)
+    async throws -> Double?
+  {
     try await remote { sync in
       switch file {
       case .searches:
-        try await sync.writeRecord(SavedSearchRecord(id: id, version: version, content: content), expected: expected)
+        try await sync.writeRecord(
+          SavedSearchRecord(id: id, version: version, content: content), expected: expected)
       case .pins:
-        try await sync.writeRecord(PinsRecord(id: id, version: version, content: content), expected: expected)
+        try await sync.writeRecord(
+          PinsRecord(id: id, version: version, content: content), expected: expected)
       }
     }
   }

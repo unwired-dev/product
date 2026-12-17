@@ -2,16 +2,22 @@ import MailDomain
 
 extension IMAPSetup {
   public static func iCloud(address: String) -> Self {
-    Self(address: address, host: "imap.mail.me.com", port: 993, username: String(address.prefix { $0 != "@" }),
+    Self(
+      address: address, host: "imap.mail.me.com", port: 993,
+      username: String(address.prefix { $0 != "@" }),
       smtpHost: "smtp.mail.me.com", smtpPort: 587, startTLS: true, smtpUsername: address)
   }
 }
 
 extension IMAPLogin {
-  @MainActor fileprivate func verify(_ vault: any SessionOperations, account: MailboxScope.Account) async throws {
+  @MainActor fileprivate func verify(_ vault: any SessionOperations, account: MailboxScope.Account)
+    async throws
+  {
     do {
       try await connect(vault, account, setup.username)
-    } catch SessionFailure.imapRefused where setup == .iCloud(address: setup.address) && setup.username != setup.address {
+    } catch SessionFailure.imapRefused
+      where setup == .iCloud(address: setup.address) && setup.username != setup.address
+    {
       try Task.checkCancellation()
       try await connect(vault, account, setup.address)
     }
@@ -26,7 +32,8 @@ extension IMAPLogin {
   public init(_ vault: any SessionOperations) { self.vault = vault }
 
   private func perform(
-    restoring: Bool = false, removing: Removal? = nil, _ operation: (SessionState) async throws -> SessionState
+    restoring: Bool = false, removing: Removal? = nil,
+    _ operation: (SessionState) async throws -> SessionState
   ) async throws -> SessionState {
     // Activation may arrive during a cache write. Only interactive commands compete for a prompt.
     if restoring { await vault.beginRestoration() } else { try vault.beginCommand() }
@@ -161,13 +168,19 @@ extension IMAPLogin {
   }
 
   // Both consent and password setup require the original, admitted Product Account.
-  private func confirmSetup(_ account: AccountSession, replacing connection: String? = nil) async throws -> AccountSession? {
+  private func confirmSetup(_ account: AccountSession, replacing connection: String? = nil)
+    async throws -> AccountSession?
+  {
     do {
       try await reconfirm(account.provider)
-    } catch let failure as SessionFailure where [.unavailable, .offline, .invalidIdentity].contains(failure) {
-      if failure == .offline, account.mailboxes.contains(where: {
-        $0.id != connection && $0.access != .authorizationRequired
-      }) {
+    } catch let failure as SessionFailure
+      where [.unavailable, .offline, .invalidIdentity].contains(failure)
+    {
+      if failure == .offline,
+        account.mailboxes.contains(where: {
+          $0.id != connection && $0.access != .authorizationRequired
+        })
+      {
         throw failure
       }
       try vault.forgetAccess()
@@ -175,13 +188,17 @@ extension IMAPLogin {
       return nil
     }
     guard case .account(let confirmed) = try vault.state(), !confirmed.pendingDevice,
-      confirmed.account == account.account else { throw SessionFailure.unavailable }
+      confirmed.account == account.account
+    else { throw SessionFailure.unavailable }
     return confirmed
   }
 
-  public func connectIMAP(_ login: IMAPLogin, for account: MailboxScope.Account) async throws -> SessionState {
+  public func connectIMAP(_ login: IMAPLogin, for account: MailboxScope.Account) async throws
+    -> SessionState
+  {
     try await perform { state in
-      guard case .account(let current) = state, current.account == account, !current.pendingDevice else {
+      guard case .account(let current) = state, current.account == account, !current.pendingDevice
+      else {
         throw SessionFailure.invalidIdentity
       }
       try await vault.retryCleanup()
@@ -189,7 +206,9 @@ extension IMAPLogin {
       do {
         try await login.verify(vault, account: account)
       } catch let failure as SessionFailure {
-        guard confirmed.mailboxes.allSatisfy({ $0.access == .authorizationRequired }) else { throw failure }
+        guard confirmed.mailboxes.allSatisfy({ $0.access == .authorizationRequired }) else {
+          throw failure
+        }
         switch failure {
         case .imapRefused, .imapInsecure, .smtpRefused, .smtpInsecure, .cancelled:
           try vault.pauseSetup(failure.rawValue)
@@ -213,7 +232,9 @@ extension IMAPLogin {
         guard account.mailboxes.contains(where: { $0.id == connection && $0.consent == provider })
         else { throw SessionFailure.unavailable }
       }
-      guard let confirmed = try await confirmSetup(account, replacing: connection) else { return try vault.state() }
+      guard let confirmed = try await confirmSetup(account, replacing: connection) else {
+        return try vault.state()
+      }
       let suggest =
         provider == .gmail && !chooseAccount && account.mailboxes.isEmpty
         && account.provider == .google
@@ -339,7 +360,8 @@ extension SessionCoordinator {
         guard !current.pendingDevice else { throw SessionFailure.unavailable }
         try await renewSignIn(current.provider)
         guard case .account(let active) = try vault.state(), active.account == account,
-          !active.pendingDevice else { throw SessionFailure.invalidIdentity }
+          !active.pendingDevice
+        else { throw SessionFailure.invalidIdentity }
       case .recover(let entry):
         guard vault.readsAsRecoveryKey(entry) else { throw SyncFailure.rejected }
         if current.provider == .apple {
@@ -350,7 +372,9 @@ extension SessionCoordinator {
       case .refresh where current.pendingDevice && current.provider == .google:
         try await reconfirm(.google)
       case .chooseSender(let scope, _, _):
-        guard !current.pendingDevice, scope.account == account else { throw SessionFailure.invalidIdentity }
+        guard !current.pendingDevice, scope.account == account else {
+          throw SessionFailure.invalidIdentity
+        }
         if current.provider == .google { try await reconfirm(.google) }
       default: break
       }
@@ -382,8 +406,10 @@ extension SessionCoordinator {
       where [.deleted, .revoked, .locked, .cancelled].contains(failure)
     {
       throw failure
-    } catch is CancellationError { throw SessionFailure.cancelled } catch
-    { /* Local mailbox access survives an unavailable sync. Explicit refresh reports the failure. */
+    } catch is CancellationError {
+      throw SessionFailure.cancelled
+    } catch {
+      // Local mailbox access survives an unavailable sync. Explicit refresh reports the failure.
     }
     return try vault.state()
   }

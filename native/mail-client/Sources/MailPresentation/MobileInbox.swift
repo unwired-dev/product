@@ -29,7 +29,8 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
       UIColor(MailColors(scheme: traits.userInterfaceStyle == .dark ? .dark : .light).accent)
     }
     control.setTitleTextAttributes([.foregroundColor: UIColor.white], for: .selected)
-    control.setTitleTextAttributes([.foregroundColor: UIColor.label.withAlphaComponent(0.85)], for: .normal)
+    control.setTitleTextAttributes(
+      [.foregroundColor: UIColor.label.withAlphaComponent(0.85)], for: .normal)
   }()
 
   private extension MobileScene {
@@ -59,9 +60,10 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
     @FocusState private var focused: Bool
     @AppStorage("dev.unwired.preference.command-palette-hint") private var hint = ""
 
-    public init(scene: MobileScene, @ViewBuilder account: @escaping () -> Account,
-      render: @escaping (ReaderBody.Rich, Binding<Bool>) -> Document)
-    {
+    public init(
+      scene: MobileScene, @ViewBuilder account: @escaping () -> Account,
+      render: @escaping (ReaderBody.Rich, Binding<Bool>) -> Document
+    ) {
       _ = searchAppearance
       self.scene = scene
       self.account = account
@@ -81,28 +83,40 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
       return HStack(spacing: spacing) {
         if !scene.searching {
           FilterControl(scene: scene, compact: compact)
-            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { filterWidth = $0 }
+            .onGeometryChange(for: CGFloat.self) {
+              $0.size.width
+            } action: {
+              filterWidth = $0
+            }
         }
         if compact && filtered {
           Spacer(minLength: 0)
-          Button { scene.navigate(.search) } label: {
+          Button {
+            scene.navigate(.search)
+          } label: {
             Label("Search", systemImage: "magnifyingglass").labelStyle(.iconOnly)
               .foregroundStyle(colors.primary)
               .frame(width: diameter, height: diameter).glassEffect(in: Circle())
           }
         } else {
           HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass").font(.subheadline).foregroundStyle(colors.secondary)
-              .accessibilityHidden(true)
-            TextField("Search", text: $scene.query, prompt: Text("Search").foregroundColor(colors.secondary))
-              .font(compact ? .body : .subheadline)
-              .foregroundStyle(colors.primary)
-              .padding(.leading, compact && scene.searching ? 3 : 0)
-              .focused($focused)
-              .autocorrectionDisabled().textInputAutocapitalization(.never)
-              .commandHeader(scene)
+            Image(systemName: "magnifyingglass").font(.subheadline).foregroundStyle(
+              colors.secondary
+            )
+            .accessibilityHidden(true)
+            TextField(
+              "Search", text: $scene.query, prompt: Text("Search").foregroundStyle(colors.secondary)
+            )
+            .font(compact ? .body : .subheadline)
+            .foregroundStyle(colors.primary)
+            .padding(.leading, compact && scene.searching ? 3 : 0)
+            .focused($focused)
+            .autocorrectionDisabled().textInputAutocapitalization(.never)
+            .commandHeader(scene)
           }
-          .padding(.horizontal, 16).frame(maxWidth: compact ? .infinity : fieldWidth, minHeight: diameter)
+          .padding(.horizontal, 16).frame(
+            maxWidth: compact ? .infinity : fieldWidth, minHeight: diameter
+          )
           .glassEffect()
         }
         if !compact { Spacer(minLength: 0) }
@@ -128,85 +142,101 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
       .padding(.trailing, compact ? 28 : 16)
       .padding(.bottom, focused ? 12 : max(-6, (compact ? 28 : 18) - bottomInset))
       .background {
-        LinearGradient(colors: [.clear, colors.content.opacity(0.94), colors.content],
-          startPoint: .top, endPoint: .bottom)
-          .padding(.leading, compact ? 0 : scene.sidebarWidth)
-          .padding(.top, compact ? -60 : -16).ignoresSafeArea(edges: .bottom).allowsHitTesting(false)
+        LinearGradient(
+          colors: [.clear, colors.content.opacity(0.94), colors.content],
+          startPoint: .top, endPoint: .bottom
+        )
+        .padding(.leading, compact ? 0 : scene.sidebarWidth)
+        .padding(.top, compact ? -60 : -16).ignoresSafeArea(edges: .bottom).allowsHitTesting(false)
       }
     }
 
     private var mailboxWindow: some View {
-      MailWindow(model: scene.inbox, connections: scene.connections,
+      MailWindow(
+        model: scene.inbox, connections: scene.connections,
         connection: Binding(get: { scene.index }, set: scene.choose), render: render,
-        settings: { AnyView(account()) })
-        .id(ObjectIdentifier(scene.inbox))
-        .allowsHitTesting(!scene.palette)
-        .safeAreaInset(edge: .bottom) {
-          if let entry = scene.undo {
-            HStack {
-              Text("Sending…")
-              Button("Undo") { scene.undoSend(entry) }.frame(minHeight: 44)
-            }.padding(.horizontal, 18).glassEffect()
-              .task(id: entry.id) {
-                let remaining = entry.sendAt / 1000 - Date.now.timeIntervalSince1970
-                do { try await Task.sleep(for: .seconds(max(0, remaining))) } catch { return }
-                if entry == scene.undo { scene.undo = nil }
-              }
-          }
+        settings: account
+      )
+      .id(ObjectIdentifier(scene.inbox))
+      .allowsHitTesting(!scene.palette)
+      .safeAreaInset(edge: .bottom) {
+        if let entry = scene.undo {
+          HStack {
+            Text("Sending…")
+            Button("Undo") { scene.undoSend(entry) }.frame(minHeight: 44)
+          }.padding(.horizontal, 18).glassEffect()
+            .task(id: entry.id) {
+              let remaining = entry.sendAt / 1000 - Date.now.timeIntervalSince1970
+              do { try await Task.sleep(for: .seconds(max(0, remaining))) } catch { return }
+              if entry == scene.undo { scene.undo = nil }
+            }
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-          if !scene.account, scene.composer?.placement(compact: scene.compact) == .card
-            || (scene.composer == nil && (size != .compact || scene.inbox.selection == nil)) {
-            searchBar
-              .allowsHitTesting(!scene.palette)
-          }
+      }
+      .safeAreaInset(edge: .bottom, spacing: 0) {
+        if !scene.account,
+          scene.composer?.placement(compact: scene.compact) == .card
+            || (scene.composer == nil && (size != .compact || scene.inbox.selection == nil))
+        {
+          searchBar
+            .allowsHitTesting(!scene.palette)
         }
-        .coordinateSpace(name: "mail-window")
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { windowWidth = $0 }
-        .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { bottomInset = $0 }
-        .onChange(of: focused) {
-          scene.searchFocused = focused
-          if focused { scene.searching = true }
+      }
+      .coordinateSpace(name: "mail-window")
+      .onGeometryChange(for: CGFloat.self) {
+        $0.size.width
+      } action: {
+        windowWidth = $0
+      }
+      .onGeometryChange(for: CGFloat.self) {
+        $0.safeAreaInsets.bottom
+      } action: {
+        bottomInset = $0
+      }
+      .onChange(of: focused) {
+        scene.searchFocused = focused
+        if focused { scene.searching = true }
+      }
+      .onChange(of: scene.searching) { focused = scene.searching }
+      .onChange(of: size, initial: true) {
+        if scene.compact != (size == .compact) { scene.editingFilters = false }
+        scene.compact = size == .compact
+      }
+      .onAppear {
+        guard !started else { return }
+        started = true
+        scene.restore(mailbox: mailbox, message: reader, unifiedProfile: unifiedProfile)
+      }
+      .onChange(of: scene.inbox.loadedQuery, initial: true) { scene.loaded() }
+      .onChange(of: scene.inbox.snapshot?.coverage.map(\.scope)) {
+        if scene.allInboxes, let snapshot = scene.inbox.snapshot {
+          scene.reconcileFilter(visible: snapshot.coverage.map(\.scope))
         }
-        .onChange(of: scene.searching) { focused = scene.searching }
-        .onChange(of: size, initial: true) {
-          if scene.compact != (size == .compact) { scene.editingFilters = false }
-          scene.compact = size == .compact
-        }
-        .onAppear {
-          guard !started else { return }
-          started = true
-          scene.restore(mailbox: mailbox, message: reader, unifiedProfile: unifiedProfile)
-        }
-        .onChange(of: scene.inbox.loadedQuery, initial: true) { scene.loaded() }
-        .onChange(of: scene.inbox.snapshot?.coverage.map(\.scope)) {
-          if scene.allInboxes, let snapshot = scene.inbox.snapshot {
-            scene.reconcileFilter(visible: snapshot.coverage.map(\.scope))
-          }
-        }
-        .onChange(of: scene.allInboxes) {
-          unifiedProfile = scene.allInboxes ? scene.connection.profileBookmark : nil
-          mailbox = scene.connection.bookmark()
-          reader = nil
-        }
-        .onChange(of: scene.index) {
-          mailbox = scene.connection.bookmark()
-          reader = nil
-        }
-        .onChange(of: scene.inbox.selection) {
-          if scene.compact && scene.inbox.selection != nil { focused = false }
-          let owner = scene.readerMailbox ?? scene.connection
-          mailbox = owner.bookmark()
-          reader = scene.inbox.selection.map { owner.bookmark($0.message) }
-        }
+      }
+      .onChange(of: scene.allInboxes) {
+        unifiedProfile = scene.allInboxes ? scene.connection.profileBookmark : nil
+        mailbox = scene.connection.bookmark()
+        reader = nil
+      }
+      .onChange(of: scene.index) {
+        mailbox = scene.connection.bookmark()
+        reader = nil
+      }
+      .onChange(of: scene.inbox.selection) {
+        if scene.compact && scene.inbox.selection != nil { focused = false }
+        let owner = scene.readerMailbox ?? scene.connection
+        mailbox = owner.bookmark()
+        reader = scene.inbox.selection.map { owner.bookmark($0.message) }
+      }
     }
 
     public var body: some View {
       mailboxWindow
-        .fullScreenCover(isPresented: Binding(
-          get: { scene.presentsSettingsCover },
-          set: { scene.account = $0 }
-        )) {
+        .fullScreenCover(
+          isPresented: Binding(
+            get: { scene.presentsSettingsCover },
+            set: { scene.account = $0 }
+          )
+        ) {
           account().commandsOverlay(scene, sheet: true)
         }
         .sheet(isPresented: $scene.draftList) { DraftList(scene: scene) }
@@ -216,13 +246,21 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
         .task(id: phase == .active ? scene.connection.profileBookmark : nil) {
           if phase == .active { await scene.pins.reconnect() }
         }
-        .alert(scene.pinError ?? "", isPresented: Binding(get: { scene.pinError != nil }, set: { if !$0 { scene.pinError = nil } })) {
+        .alert(
+          scene.pinError ?? "",
+          isPresented: Binding(
+            get: { scene.pinError != nil }, set: { if !$0 { scene.pinError = nil } })
+        ) {
           Button("OK") {}
         }
         .composer($scene.composer, readerWidth: scene.readerWidth, catalog: scene.catalog)
-        .onChange(of: scene.composer == nil) { if scene.composer == nil { scene.finishNavigation() } }
+        .onChange(of: scene.composer == nil) {
+          if scene.composer == nil { scene.finishNavigation() }
+        }
         .onChange(of: scene.palette) { if scene.palette { hint = "seen" } }
-        .onChange(of: scene.composer?.question) { if scene.composer?.question == true { scene.palette = false } }
+        .onChange(of: scene.composer?.question) {
+          if scene.composer?.question == true { scene.palette = false }
+        }
         .task(id: scene.recoveryProfile) {
           recovery = nil
           if let profile = scene.recoveryProfile, let draft = await scene.recovery(in: profile) {
@@ -230,11 +268,13 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
           }
         }
         .alert(item: $recovery) { offer in
-          Alert(title: Text(scene.catalog.text("drafts.recover.title")),
+          Alert(
+            title: Text(scene.catalog.text("drafts.recover.title")),
             message: Text(scene.catalog.text("drafts.recover.detail")),
             primaryButton: .default(Text(scene.catalog.text("drafts.recover.restore"))) {
               scene.answerRecovery(id: offer.id, profile: offer.profile, restore: true)
-            }, secondaryButton: .destructive(Text(scene.catalog.text("drafts.recover.discard"))) {
+            },
+            secondaryButton: .destructive(Text(scene.catalog.text("drafts.recover.discard"))) {
               scene.answerRecovery(id: offer.id, profile: offer.profile, restore: false)
             })
         }
@@ -280,14 +320,19 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
     var diameter: CGFloat?
 
     var body: some View {
-      Button { scene.open() } label: {
+      Button {
+        scene.open()
+      } label: {
         let label = Label("New Message", systemImage: "square.and.pencil").labelStyle(.iconOnly)
         if let diameter {
           label.frame(width: diameter, height: diameter).glassEffect(in: Circle())
-        } else { label }
+        } else {
+          label
+        }
       }
-        .keyboardShortcut("n")
-        .disabled(scene.opening || scene.composer != nil || scene.palette || scene.newMessageSender == nil)
+      .keyboardShortcut("n")
+      .disabled(
+        scene.opening || scene.composer != nil || scene.palette || scene.newMessageSender == nil)
     }
   }
 
@@ -346,7 +391,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
         scene.palette = true
       } label: {
         HStack(spacing: 10) {
-          Image(systemName: "command").font(.footnote)
+          Image(systemName: "command").accessibilityHidden(true).font(.footnote)
           if compactReader || !scene.compact {
             Text("Commands").lineLimit(1)
             Spacer(minLength: 0)
@@ -356,10 +401,15 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
         .font(.subheadline).foregroundStyle(colors.secondary)
         .padding(.leading, composer ? 13 : 14).padding(.trailing, 8)
         .frame(width: compactReader ? 200 : nil)
-        .frame(maxWidth: scene.compact ? nil : (scene.account ? 300 : 278), minHeight: composer ? 32.2 : 36)
+        .frame(
+          maxWidth: scene.compact ? nil : (scene.account ? 300 : 278),
+          minHeight: composer ? 32.2 : 36
+        )
         .glassEffect()
         .opacity(scene.palette && scene.commandSource == id ? 0 : 1)
-        .anchorPreference(key: CommandAnchor.self, value: .bounds) { [.init(id: id, bounds: $0, composer: composer)] }
+        .anchorPreference(key: CommandAnchor.self, value: .bounds) {
+          [.init(id: id, bounds: $0, composer: composer)]
+        }
         .frame(minHeight: 44).contentShape(Rectangle())
       }
       .buttonStyle(.plain).accessibilityLabel("Open Command Palette")
@@ -370,18 +420,23 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
     func commandHeader(_ scene: MobileScene?, inset: CGFloat = 0) -> some View {
       padding(.vertical, inset).frame(minHeight: 44)
         .contentShape(Rectangle())
-        .simultaneousGesture(DragGesture(minimumDistance: 16, coordinateSpace: .global).onChanged { value in
-          if value.translation.height >= 24, value.translation.height > abs(value.translation.width) {
-            scene?.palette = true
+        .simultaneousGesture(
+          DragGesture(minimumDistance: 16, coordinateSpace: .global).onChanged { value in
+            if value.translation.height >= 24,
+              value.translation.height > abs(value.translation.width)
+            {
+              scene?.palette = true
+            }
           }
-        })
+        )
         .accessibilityAction(named: "Open Command Palette") { scene?.palette = true }
         .padding(.vertical, -inset)
     }
 
     func commandsOverlay(_ scene: MobileScene, sheet: Bool) -> some View {
       let active = (scene.composer?.sheet == true || scene.presentsSettingsCover) == sheet
-      return self
+      return
+        self
         .accessibilityHidden(scene.palette && active)
         .background {
           if active && !scene.palette && !scene.editingFilters {
@@ -399,9 +454,11 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
                 return !frame.isEmpty && viewport.intersects(frame)
               }
               let source = visible.first { $0.id == scene.commandSource } ?? visible.last
-              CommandPalette(scene: scene, anchor: source.map { proxy[$0.bounds] }, size: proxy.size,
-                composer: source?.composer == true)
-                .onAppear { if scene.commandSource == nil { scene.commandSource = source?.id } }
+              CommandPalette(
+                scene: scene, anchor: source.map { proxy[$0.bounds] }, size: proxy.size,
+                composer: source?.composer == true
+              )
+              .onAppear { if scene.commandSource == nil { scene.commandSource = source?.id } }
             }
           }
         }
@@ -436,38 +493,69 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
 
     private var commands: [Command] {
       var rows = [Command]()
-      func add(_ group: String, _ title: String, _ symbol: String, _ shortcut: String? = nil, enabled: Bool = true, run: @escaping () -> Void) {
-        rows.append(Command(group: group, title: title, symbol: symbol, shortcut: shortcut, action: enabled ? run : nil))
+      func add(
+        _ group: String, _ title: String, _ symbol: String, _ shortcut: String? = nil,
+        enabled: Bool = true, run: @escaping () -> Void
+      ) {
+        rows.append(
+          Command(
+            group: group, title: title, symbol: symbol, shortcut: shortcut,
+            action: enabled ? run : nil))
       }
       if scene.composer == nil && !scene.account {
         let current = target != nil && inbox.selection == target
-        let group = current ? "Selected Message · " + (inbox.selected?.message.subject ?? "") : "Selected Message"
+        let group =
+          current
+          ? "Selected Message · " + (inbox.selected?.message.subject ?? "") : "Selected Message"
         let ready = current && scene.canRespond
-        add(group, "Reply", "arrowshape.turn.up.left", "R", enabled: ready) { scene.respond(.reply) }
-        if ready { add(group, "Reply All", "arrowshape.turn.up.left.2", "⇧R") { scene.respond(.replyAll) } }
-        add(group, "Forward", "arrowshape.turn.up.right", "F", enabled: ready) { scene.respond(.forward) }
-        add(group, "Archive", "archivebox", "E", enabled: current && inbox.canArchive) { inbox.archive() }
-        if current, let target, !inbox.readOnly, let row = inbox.selected,
-          inbox.snapshot?.canTrash(row) == true {
-          add(group, "Delete", "trash", "⌫", enabled: !inbox.saving) { inbox.change(.trash, target) }
+        add(group, "Reply", "arrowshape.turn.up.left", "R", enabled: ready) {
+          scene.respond(.reply)
         }
-        rows.append(Command(group: group, title: scene.catalog.text("commands.move"), symbol: "folder",
-          shortcut: nil, action: nil, keywords: scene.catalog.text("commands.keywords.move")))
+        if ready {
+          add(group, "Reply All", "arrowshape.turn.up.left.2", "⇧R") { scene.respond(.replyAll) }
+        }
+        add(group, "Forward", "arrowshape.turn.up.right", "F", enabled: ready) {
+          scene.respond(.forward)
+        }
+        add(group, "Archive", "archivebox", "E", enabled: current && inbox.canArchive) {
+          inbox.archive()
+        }
+        if current, let target, !inbox.readOnly, let row = inbox.selected,
+          inbox.snapshot?.canTrash(row) == true
+        {
+          add(group, "Delete", "trash", "⌫", enabled: !inbox.saving) {
+            inbox.change(.trash, target)
+          }
+        }
+        rows.append(
+          Command(
+            group: group, title: scene.catalog.text("commands.move"), symbol: "folder",
+            shortcut: nil, action: nil, keywords: scene.catalog.text("commands.keywords.move")))
         if current, let row = inbox.selected, let pinned = scene.pins.state(row) {
           let action = pinned ? "unpin" : "pin"
-          rows.append(Command(group: group, title: scene.catalog.text("contextMenu." + action),
-            symbol: pinned ? "pin.slash" : "pin", shortcut: "⇧L", action: { scene.setPin(row, pinned: !pinned) },
-            keywords: scene.catalog.text("commands.keywords." + action)))
+          rows.append(
+            Command(
+              group: group, title: scene.catalog.text("contextMenu." + action),
+              symbol: pinned ? "pin.slash" : "pin", shortcut: "⇧L",
+              action: { scene.setPin(row, pinned: !pinned) },
+              keywords: scene.catalog.text("commands.keywords." + action)))
         }
         if current, let target, !inbox.readOnly, let row = inbox.selected, inbox.canMarkRead(row) {
           let unread = row.message.unread
-          add(group, unread ? "Mark as Read" : "Mark as Unread", unread ? "envelope" : "envelope.badge", "⇧⌘U") {
+          add(
+            group, unread ? "Mark as Read" : "Mark as Unread",
+            unread ? "envelope" : "envelope.badge", "⇧⌘U"
+          ) {
             inbox.change(.toggleRead, target)
           }
         }
-        let coveringReader = current && scene.compact && UIDevice.current.userInterfaceIdiom == .phone
-        add("App", "New Message", "square.and.pencil", "⌘N",
-          enabled: scene.newMessageSender != nil && !scene.opening && (!scene.searching || coveringReader)) { scene.open() }
+        let coveringReader =
+          current && scene.compact && UIDevice.current.userInterfaceIdiom == .phone
+        add(
+          "App", "New Message", "square.and.pencil", "⌘N",
+          enabled: scene.newMessageSender != nil && !scene.opening
+            && (!scene.searching || coveringReader)
+        ) { scene.open() }
       }
       add("App", "Search Mail", "magnifyingglass", "⌘F") {
         scene.navigate(.search)
@@ -475,29 +563,40 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
       add("Go To", "Inbox", "tray") { scene.navigate(.inbox) }
       add("Go To", scene.catalog.text("inbox.allInboxes"), "tray.2") { scene.navigate(.allInboxes) }
       add("Go To", "Drafts", "doc") { scene.navigate(.drafts) }
-      if scene.hasSettings && !scene.account { add("Go To", scene.catalog.text("settings.title"), "gearshape") { scene.navigate(.account) } }
+      if scene.hasSettings && !scene.account {
+        add("Go To", scene.catalog.text("settings.title"), "gearshape") { scene.navigate(.account) }
+      }
       return rows.filter { commandMatches(query, title: $0.title, keywords: $0.keywords) }
     }
 
     private func run(_ row: Command) {
-      guard let action = commands.first(where: { $0.title == row.title && $0.group == row.group })?.action else { return }
+      guard
+        let action = commands.first(where: { $0.title == row.title && $0.group == row.group })?
+          .action
+      else { return }
       scene.palette = false
       action()
     }
 
     private func field(_ rows: [Command]) -> some View {
       HStack(spacing: 12) {
-        Image(systemName: "command").font(.footnote).foregroundStyle(scene.compact ? colors.secondary : colors.primary)
-          .padding(.trailing, scene.compact || composer ? 0 : 10)
-        TextField("Type a command", text: $query,
-          prompt: Text("Type a command").foregroundColor(colors.secondary))
-          .focused($focused)
-          .autocorrectionDisabled().textInputAutocapitalization(.never)
-          .onSubmit {
-            if showsSelection && rows.indices.contains(highlight) { run(rows[highlight]) }
-          }
+        Image(systemName: "command").font(.footnote).foregroundStyle(
+          scene.compact ? colors.secondary : colors.primary
+        )
+        .padding(.trailing, scene.compact || composer ? 0 : 10)
+        TextField(
+          "Type a command", text: $query,
+          prompt: Text("Type a command").foregroundStyle(colors.secondary)
+        )
+        .focused($focused)
+        .autocorrectionDisabled().textInputAutocapitalization(.never)
+        .onSubmit {
+          if showsSelection && rows.indices.contains(highlight) { run(rows[highlight]) }
+        }
         if !scene.compact {
-          Button { scene.palette = false } label: {
+          Button {
+            scene.palette = false
+          } label: {
             KeyCap("esc").foregroundStyle(colors.secondary)
               .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
           }.buttonStyle(.plain).accessibilityLabel("Close").keyboardShortcut(.cancelAction)
@@ -519,29 +618,45 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
             ForEach(rows.indices, id: \.self) { i in
               let row = rows[i]
               if i == 0 || rows[i - 1].group != row.group {
-                if i > 0 { colors.rule.frame(height: 1).padding(.horizontal, compact ? 14 : 10).padding(.vertical, compact ? 6 : 5) }
+                if i > 0 {
+                  colors.rule.frame(height: 1).padding(.horizontal, compact ? 14 : 10).padding(
+                    .vertical, compact ? 6 : 5)
+                }
                 Text(row.group).font(.footnote.weight(.semibold)).foregroundStyle(colors.secondary)
                   .lineLimit(1).frame(maxWidth: .infinity, minHeight: 18, alignment: .leading)
-                  .padding(.horizontal, compact ? 14 : 12).padding(.top, 10).padding(.bottom, compact ? 2 : 4)
+                  .padding(.horizontal, compact ? 14 : 12).padding(.top, 10).padding(
+                    .bottom, compact ? 2 : 4)
               }
               let selected = showsSelection && i == highlight
-              Button { run(row) } label: {
+              Button {
+                run(row)
+              } label: {
                 HStack(spacing: compact ? 12 : 10) {
                   Image(systemName: row.symbol).font(compact ? .body : .subheadline)
-                    .imageScale(row.symbol == "arrowshape.turn.up.left.2" || row.symbol == "tray.2" ? .small : .medium)
-                    .frame(width: compact ? 26 : 22, height: compact ? 24 : 20).accessibilityHidden(true)
+                    .imageScale(
+                      row.symbol == "arrowshape.turn.up.left.2" || row.symbol == "tray.2"
+                        ? .small : .medium
+                    )
+                    .frame(width: compact ? 26 : 22, height: compact ? 24 : 20).accessibilityHidden(
+                      true)
                   Text(row.title)
                   Spacer()
                   if row.action == nil {
-                    Text(row.group == "App" ? "Not available" :
-                      scene.catalog.text(target == nil ? "commands.selectConversation" : "commands.unavailable"))
-                      .font(.caption)
+                    Text(
+                      row.group == "App"
+                        ? "Not available"
+                        : scene.catalog.text(
+                          target == nil ? "commands.selectConversation" : "commands.unavailable")
+                    )
+                    .font(.caption)
                   } else if !compact, let shortcut = row.shortcut {
-                    Text(shortcut).foregroundStyle(selected ? .white : colors.secondary).padding(.trailing, 4)
+                    Text(shortcut).foregroundStyle(selected ? .white : colors.secondary).padding(
+                      .trailing, 4)
                   }
                 }
                 .font(compact ? .body : .subheadline)
-                .padding(.horizontal, compact ? 12 : 10).frame(minHeight: 44).contentShape(Rectangle())
+                .padding(.horizontal, compact ? 12 : 10).frame(minHeight: 44).contentShape(
+                  Rectangle())
               }
               .disabled(row.action == nil).buttonStyle(.plain)
               .accessibilityAddTraits(selected ? .isSelected : [])
@@ -550,7 +665,11 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
               .id(i)
             }
           }.padding(.horizontal, 8).padding(.top, compact ? 2 : 8)
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
+            .onGeometryChange(for: CGFloat.self) {
+              $0.size.height
+            } action: {
+              contentHeight = $0
+            }
         }
         .onChange(of: highlight) { reader.scrollTo(highlight) }
       }
@@ -579,7 +698,9 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
             KeyCap("esc")
             Text("Close")
             Spacer()
-          }.font(.caption).foregroundStyle(colors.secondary).padding(.horizontal, 20).padding(.top, 6).padding(.bottom, 15)
+          }.font(.caption).foregroundStyle(colors.secondary).padding(.horizontal, 20).padding(
+            .top, 6
+          ).padding(.bottom, 15)
         }
       }
     }
@@ -612,8 +733,11 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
               .background {
                 colors.content.frame(height: height).clipShape(Capsule()).glassEffect()
                   .overlay {
-                    Capsule().stroke(colors.accent.opacity(scheme == .dark ? 0.28 : 0.32), lineWidth: 3)
-                      .padding(.leading, -2).padding(.trailing, composer ? -2 : -10).padding(.vertical, -2)
+                    Capsule().stroke(
+                      colors.accent.opacity(scheme == .dark ? 0.28 : 0.32), lineWidth: 3
+                    )
+                    .padding(.leading, -2).padding(.trailing, composer ? -2 : -10).padding(
+                      .vertical, -2)
                   }
               }
             panel(rows)
@@ -623,13 +747,16 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
           }.offset(x: x, y: y - inset)
         }
       }
-      .onAppear { target = inbox.selection; focused = true }
+      .onAppear {
+        target = inbox.selection; focused = true
+      }
       .onChange(of: enabled, initial: true) { highlight = enabled.first ?? -1 }
       .onChange(of: query) { highlight = enabled.first ?? -1 }
       .onKeyPress(keys: [.upArrow, .downArrow]) { press in
         guard let position = enabled.firstIndex(of: highlight) else { return .ignored }
         navigating = true
-        highlight = enabled[(position + (press.key == .upArrow ? -1 : 1) + enabled.count) % enabled.count]
+        highlight =
+          enabled[(position + (press.key == .upArrow ? -1 : 1) + enabled.count) % enabled.count]
         return .handled
       }
       .background {

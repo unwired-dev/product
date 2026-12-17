@@ -30,7 +30,10 @@ import Testing
     let value: Any =
       switch request.path {
       case "pushRelay:verifyGmailWatch":
-        ["routeId": "route-" + (request.args["opaqueConnectionId"] as? String ?? ""), "verified": verified]
+        [
+          "routeId": "route-" + (request.args["opaqueConnectionId"] as? String ?? ""),
+          "verified": verified,
+        ]
       case "pushRelay:shouldStopGmailWatch": stopsWatch
       case "pushRelay:removeGmailConnection":
         ["hasRemainingGmailConnections": remainingConnections, "removed": true]
@@ -122,16 +125,20 @@ extension PrivateInboxTests {
     #expect(relay.requests.map(\.endpoint) == [.mutation, .action, .action])
     for request in relay.requests {
       #expect(request.args["trustedDeviceId"] as? String == "synthetic-device")
-      #expect(request.args["trustedDeviceCredential"] as? String == String(repeating: "a", count: 64))
+      #expect(
+        request.args["trustedDeviceCredential"] as? String == String(repeating: "a", count: 64))
     }
     #expect(relay.requests[0].args["apnsToken"] as? String == "0a1b2c")
     #expect(relay.requests[0].args["apnsEnvironment"] as? String == "sandbox")
-    #expect(relay.requests[1].args["gmailIdentityToken"] as? String == "synthetic-id-token-" + subject)
+    #expect(
+      relay.requests[1].args["gmailIdentityToken"] as? String == "synthetic-id-token-" + subject)
     #expect(relay.requests[1].args["opaqueConnectionId"] as? String == relayConnection)
     #expect(relay.requests[2].args["historyId"] as? String == "4242")
     #expect(relay.requests[2].args["opaqueConnectionId"] as? String == relayConnection)
     // The watch covers the Inbox alone, published to the configured topic.
-    #expect(google.gmailRequests == [URL(string: "https://gmail.googleapis.com/gmail/v1/users/me/watch")!])
+    #expect(
+      google.gmailRequests == [URL(string: "https://gmail.googleapis.com/gmail/v1/users/me/watch")!]
+    )
     let body = try #require(google.gmailBodies.last.flatMap { $0 })
     let request = try #require(try JSONSerialization.jsonObject(with: body) as? [String: Any])
     #expect(request["labelIds"] as? [String] == ["INBOX"])
@@ -229,7 +236,8 @@ extension PrivateInboxTests {
     }
   }
 
-  @Test @MainActor func removingAMailboxStopsItsWatchRemovesItsRouteAndDropsItsWakes() async throws {
+  @Test @MainActor func removingAMailboxStopsItsWatchRemovesItsRouteAndDropsItsWakes() async throws
+  {
     let microsoft = SyntheticMicrosoftMailProvider()
     microsoft.subject = subject
     let (store, google, relay, keys) = pushDevice(microsoft: microsoft)
@@ -270,7 +278,8 @@ extension PrivateInboxTests {
         "pushRelay:unregisterDevice",
       ])
     #expect(relay.requests[1].args["opaqueConnectionId"] as? String == relayConnection)
-    #expect(google.gmailRequests == [URL(string: "https://gmail.googleapis.com/gmail/v1/users/me/stop")!])
+    #expect(
+      google.gmailRequests == [URL(string: "https://gmail.googleapis.com/gmail/v1/users/me/stop")!])
     #expect(try store.saved().connection(id) == nil)
     #expect(try store.saved().pushDevice == nil)
     #expect(try store.mailboxRoutes(now: 0)["routes"] as? [String: String] == [:])
@@ -292,7 +301,9 @@ extension PrivateInboxTests {
     relay.requests = []
     try await store.routeMailboxes(device: nil, topic: topic, now: 0)
     #expect(
-      relay.requests.map(\.path) == ["pushRelay:removeGmailConnection", "pushRelay:unregisterDevice"])
+      relay.requests.map(\.path) == [
+        "pushRelay:removeGmailConnection", "pushRelay:unregisterDevice",
+      ])
     #expect(try store.saved().pushRouteRemovals == [])
 
     // Sign-out and deletion stop each routed watch before the backend removes this device.
@@ -311,7 +322,8 @@ extension PrivateInboxTests {
     google.gmailRequests = []
     google.gmailResponse = (204, Data())
     try await store.stopMailboxWatches()
-    #expect(google.gmailRequests == [URL(string: "https://gmail.googleapis.com/gmail/v1/users/me/stop")!])
+    #expect(
+      google.gmailRequests == [URL(string: "https://gmail.googleapis.com/gmail/v1/users/me/stop")!])
     // The callback cannot restart that watch between the flow's stop and removal-intent calls.
     relay.requests = []
     google.gmailRequests = []
@@ -324,7 +336,9 @@ extension PrivateInboxTests {
     google.gmailResponse = watch(historyId: "3", expiration: 1_000_000_000)
     google.gmailRequests = []
     try await store.routeMailboxes(device: device, topic: topic, now: 0)
-    #expect(google.gmailRequests == [URL(string: "https://gmail.googleapis.com/gmail/v1/users/me/watch")!])
+    #expect(
+      google.gmailRequests == [URL(string: "https://gmail.googleapis.com/gmail/v1/users/me/watch")!]
+    )
     #expect(try store.mailboxRoutes(now: 0)["complete"] as? Bool == true)
     // Purging drops every waiting wake.
     store.wakes.receive(["provider": "gmail", "routeId": route]) { results.append($0) }
@@ -357,16 +371,21 @@ extension PrivateInboxTests {
     saved.update(id) { $0.credential = credential }
     try store.save(saved)
     try await store.stopMailboxWatches()
-    #expect(google.gmailRequests == [URL(string: "https://gmail.googleapis.com/gmail/v1/users/me/stop")!])
+    #expect(
+      google.gmailRequests == [URL(string: "https://gmail.googleapis.com/gmail/v1/users/me/stop")!])
     relay.requests = []
     _ = try await store.flowRemoveMailbox(id)
-    #expect(relay.requests.map(\.path) == [
-      "pushRelay:shouldStopGmailWatch", "pushRelay:removeGmailConnection", "pushRelay:unregisterDevice",
-    ])
+    #expect(
+      relay.requests.map(\.path) == [
+        "pushRelay:shouldStopGmailWatch", "pushRelay:removeGmailConnection",
+        "pushRelay:unregisterDevice",
+      ])
     #expect(try store.saved().pushDevice == nil)
   }
 
-  @Test @MainActor func offlineRemovalDefersRelayDeletionUntilItsTombstoneIsAcknowledged() async throws {
+  @Test @MainActor func offlineRemovalDefersRelayDeletionUntilItsTombstoneIsAcknowledged()
+    async throws
+  {
     let backend = SyntheticProductSyncBackend()
     let (store, google, relay, keys) = pushDevice(sync: backend)
     let account = "account-" + subject
@@ -398,14 +417,17 @@ extension PrivateInboxTests {
     try store.recordMailboxChanges(connections: [], settledRemovals: [identifier])
     #expect(try store.saved().mailboxRemovals == nil)
     try await store.removeQueuedPushRoutes()
-    #expect(relay.requests.map(\.path) == [
-      "pushRelay:shouldStopGmailWatch", "pushRelay:removeGmailConnection", "pushRelay:unregisterDevice",
-    ])
+    #expect(
+      relay.requests.map(\.path) == [
+        "pushRelay:shouldStopGmailWatch", "pushRelay:removeGmailConnection",
+        "pushRelay:unregisterDevice",
+      ])
     #expect(try store.saved().pushRouteRemovals == [])
     #expect(try store.saved().pushDevice == nil)
   }
 
-  @Test @MainActor func synchronizedRemovalStopsTheWatchBeforeDiscardingItsCredential() async throws {
+  @Test @MainActor func synchronizedRemovalStopsTheWatchBeforeDiscardingItsCredential() async throws
+  {
     let backend = SyntheticProductSyncBackend()
     let (store, google, relay, keys) = pushDevice(sync: backend)
     let account = "account-" + subject
@@ -424,15 +446,19 @@ extension PrivateInboxTests {
     // Another device removed it; synchronization purges the connection here.
     try await store.purgeMailbox(MailboxConnection.id(subject: subject))
     #expect(try store.saved().connections.isEmpty)
-    #expect(google.gmailRequests == [URL(string: "https://gmail.googleapis.com/gmail/v1/users/me/stop")!])
-    #expect(relay.requests.map(\.path) == [
-      "pushRelay:shouldStopGmailWatch", "pushRelay:removeGmailConnection", "pushRelay:unregisterDevice",
-    ])
+    #expect(
+      google.gmailRequests == [URL(string: "https://gmail.googleapis.com/gmail/v1/users/me/stop")!])
+    #expect(
+      relay.requests.map(\.path) == [
+        "pushRelay:shouldStopGmailWatch", "pushRelay:removeGmailConnection",
+        "pushRelay:unregisterDevice",
+      ])
     #expect(try store.saved().pushDevice == nil)
     #expect(try store.saved().pushRouteRemovals?.isEmpty != false)
   }
 
-  @Test @MainActor func wakeQueueHandsJavaScriptOnlyTheRouteAndCompletesEachWakeOnce() async throws {
+  @Test @MainActor func wakeQueueHandsJavaScriptOnlyTheRouteAndCompletesEachWakeOnce() async throws
+  {
     let wakes = PushWakes(deadline: .milliseconds(50))
     var results: [String] = []
     // Only a Gmail hint naming a route waits for JavaScript.
@@ -473,6 +499,7 @@ extension PrivateInboxTests {
     #expect((await current)?.route == "route-c")
 
     // A development profile selects the APNs sandbox; a build without one uses production.
-    #expect(PushDevice(token: Data([0x0a, 0xff])) == PushDevice(token: "0aff", environment: "production"))
+    #expect(
+      PushDevice(token: Data([0x0a, 0xff])) == PushDevice(token: "0aff", environment: "production"))
   }
 }

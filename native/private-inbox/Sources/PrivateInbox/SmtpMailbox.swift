@@ -174,7 +174,8 @@ extension RegistrationStore {
     _ = try mailboxAccount(id)
     guard permitted(), deliveryAllowed() else { throw RegistrationError.unavailable }
     if let alias, recipients != [alias] { throw RegistrationError.unavailable }
-    try await smtp.send(account, password: password, from: alias ?? address, to: recipients, message: message)
+    try await smtp.send(
+      account, password: password, from: alias ?? address, to: recipients, message: message)
     return ["accepted": true]
   }
 }

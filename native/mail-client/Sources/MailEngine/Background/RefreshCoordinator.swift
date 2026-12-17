@@ -13,7 +13,8 @@ import MailDomain
 
   public func matches(account: MailboxScope.Account, scopes: [MailboxScope]) -> Bool {
     guard !retired, drafts.vault.accountID == account.id, workers.map(\.scope) == scopes,
-      let first = scopes.first else { return false }
+      let first = scopes.first
+    else { return false }
     // Draft access also checks the Trusted Device and Profile ownership.
     return (try? drafts.vault.profile(first.connection.id)) == first.profile
   }
@@ -38,12 +39,13 @@ import MailDomain
   private var dirty = false
   public private(set) var progress = [String: MailboxProjection.Coverage]()
 
-  public init(outbox: OutboxProcessor, workers: [MailboxWorker],
+  public init(
+    outbox: OutboxProcessor, workers: [MailboxWorker],
     hold: @escaping (@escaping @MainActor () -> Void) -> Bool,
     release: @escaping () -> Void, route: @escaping (String) -> String?,
     refreshReminderPreferences: @escaping () async -> Void = {},
-    reconcile: @escaping ([(MailboxScope, Int?)]) async -> Void)
-  {
+    reconcile: @escaping ([(MailboxScope, Int?)]) async -> Void
+  ) {
     self.outbox = outbox
     self.workers = workers.filter { $0.scope.account.id == outbox.repository.vault.accountID }
     self.hold = hold
@@ -71,7 +73,9 @@ import MailDomain
     revision = number
     if entries.contains(where: { $0.state != .failed && $0.state != .unknown }) {
       if active && !held && !spent { acquire() }
-    } else if held && resuming == 0 { finishHold() }
+    } else if held && resuming == 0 {
+      finishHold()
+    }
   }
 
   private func acquire() {
@@ -107,8 +111,11 @@ import MailDomain
     await outbox.resume(coalescing: true)
     let saved = try? await outbox.repository.read()
     resuming -= 1
-    if let saved { pending(saved.revision, saved.document) }
-    else if !active && resuming == 0 { expire() }
+    if let saved {
+      pending(saved.revision, saved.document)
+    } else if !active && resuming == 0 {
+      expire()
+    }
     return saved != nil && !retired && (active || !spent)
   }
 
@@ -127,7 +134,9 @@ import MailDomain
         let worker = workers.first(where: { $0.scope.connection.id == id })
       else { return .ignored }
       tasks = [refresh(worker, signal: .push(hint))]
-    } else { tasks = workers.map { refresh($0) } }
+    } else {
+      tasks = workers.map { refresh($0) }
+    }
     var result = Result.synchronized
     for task in tasks {
       let outcome = await task.value
@@ -158,7 +167,9 @@ import MailDomain
       }
       repeat {
         guard !retired else { return .ignored }
-        if case .push(let hint) = pendingSignal.removeValue(forKey: id), route(hint) != id { return .ignored }
+        if case .push(let hint) = pendingSignal.removeValue(forKey: id), route(hint) != id {
+          return .ignored
+        }
         var status = progress[id] ?? .init(scope: scope)
         status.refreshing = true
         status.syncFailure = nil
@@ -179,9 +190,10 @@ import MailDomain
   }
 
   // A cache-only start can end IDLE or backfill. The next poll restarts only finished work.
-  private func observe(_ key: Observation, priority: TaskPriority? = nil,
-    _ work: @escaping @MainActor () async -> Void)
-  {
+  private func observe(
+    _ key: Observation, priority: TaskPriority? = nil,
+    _ work: @escaping @MainActor () async -> Void
+  ) {
     guard observers[key] == nil else { return }
     observers[key] = Task(priority: priority) { [weak self] in
       await work()
@@ -225,12 +237,14 @@ import MailDomain
 
   /// Only the opaque identifiers in the delivered notification are authoritative.
   /// The worker resolves the current row and revalidates it inside queue intake.
-  public func perform(_ action: Action, account: String, connection: String, epoch: String,
-    message: String) async throws
-  {
+  public func perform(
+    _ action: Action, account: String, connection: String, epoch: String,
+    message: String
+  ) async throws {
     guard !retired, !epoch.isEmpty, !message.isEmpty,
       let worker = workers.first(where: {
-        $0.scope.account.id == account && $0.scope.connection.id == connection && $0.scope.connection.epoch == epoch
+        $0.scope.account.id == account && $0.scope.connection.id == connection
+          && $0.scope.connection.epoch == epoch
       })
     else { throw MailboxFailure.invalidated }
     try await worker.notification(action, message: message)

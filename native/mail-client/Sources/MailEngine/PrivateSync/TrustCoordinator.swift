@@ -70,7 +70,9 @@ import MailDomain
         settled(receipt.current)
         return
       }
-      guard try await vault.activateRemoval(entry, proposal: proposal) else { throw SyncFailure.changed }
+      guard try await vault.activateRemoval(entry, proposal: proposal) else {
+        throw SyncFailure.changed
+      }
       guard let receipt = try await vault.catchUp(), receipt.proposal == proposal
       else { throw SessionFailure.unavailable }
       settled(receipt.current)

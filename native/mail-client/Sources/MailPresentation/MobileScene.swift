@@ -17,7 +17,8 @@ nonisolated public enum MailDestination: Equatable, Sendable {
     } else {
       guard let connection = notification["connection"] as? String, !connection.isEmpty,
         let epoch = notification["epoch"] as? String, !epoch.isEmpty,
-        let message = notification["message"] as? String, !message.isEmpty else { return nil }
+        let message = notification["message"] as? String, !message.isEmpty
+      else { return nil }
       self = .message(account: account, connection: connection, epoch: epoch, message: message)
     }
   }
@@ -41,7 +42,8 @@ extension Draft.Sender {
       draft.enter(recipients.joined(separator: ", "), in: field, finish: true)
     }
     draft.subject = values("subject").first?.replacing(#/\R+/#, with: " ") ?? ""
-    draft.body = Draft.paragraphs((values("body").first ?? "").replacingOccurrences(of: "\u{fffc}", with: ""))
+    draft.body = Draft.paragraphs(
+      (values("body").first ?? "").replacingOccurrences(of: "\u{fffc}", with: ""))
     return draft
   }
 }
@@ -76,7 +78,9 @@ struct InboxFilter: Equatable {
   var excluded = Set<MailboxScope>()
   var active: Bool { unread || today || !excluded.isEmpty }
 
-  func includes(_ message: InboxMessage, now: Date, calendar: Calendar = .autoupdatingCurrent) -> Bool {
+  func includes(_ message: InboxMessage, now: Date, calendar: Calendar = .autoupdatingCurrent)
+    -> Bool
+  {
     guard !unread || message.unread else { return false }
     guard today else { return true }
     guard let received = message.received else { return false }
@@ -122,9 +126,9 @@ struct InboxFilter: Equatable {
         requested = false
         for (profile, store) in stores {
           if values[profile] == nil { await load(store, profile: profile) }
-          do { try await store.synchronizePins() }
-          catch SyncFailure.changed { try? await store.synchronizePins() }
-          catch { /* The next account poll retries from the durable document. */ }
+          do { try await store.synchronizePins() } catch SyncFailure.changed {
+            try? await store.synchronizePins()
+          } catch { /* The next account poll retries from the durable document. */  }
           await load(store, profile: profile)
         }
       }
@@ -133,7 +137,8 @@ struct InboxFilter: Equatable {
     await task.value
   }
 
-  func set(_ row: MailboxProjection.Row, pinned: Bool, in mailboxes: [InboxConnection]) async throws {
+  func set(_ row: MailboxProjection.Row, pinned: Bool, in mailboxes: [InboxConnection]) async throws
+  {
     guard mailboxes.contains(where: { $0.worker.scope == row.id.thread.scope }) else {
       throw MailboxFailure.invalidated
     }
@@ -161,9 +166,12 @@ struct InboxFilter: Equatable {
 
   func setPin(_ row: MailboxProjection.Row, pinned: Bool) {
     Task {
-      guard !retired, inbox.snapshot?.rows.contains(where: { $0.id == row.id }) == true else { return }
-      do { try await pins.set(row, pinned: pinned, in: profileMailboxes) }
-      catch { pinError = catalog.text(pinned ? "pins.pinFailed" : "pins.unpinFailed") }
+      guard !retired, inbox.snapshot?.rows.contains(where: { $0.id == row.id }) == true else {
+        return
+      }
+      do { try await pins.set(row, pinned: pinned, in: profileMailboxes) } catch {
+        pinError = catalog.text(pinned ? "pins.pinFailed" : "pins.unpinFailed")
+      }
     }
   }
 
@@ -191,7 +199,8 @@ struct InboxFilter: Equatable {
   var draftList = false
   var readerWidth: CGFloat = 0
   let hasSettings: Bool
-  public typealias SavePDF = @MainActor (Data, String, @MainActor (URL) async throws -> Bool) async throws -> Bool
+  public typealias SavePDF =
+    @MainActor (Data, String, @MainActor (URL) async throws -> Bool) async throws -> Bool
   let savePDF: SavePDF?
   var hasAccount: Bool { outbox != nil }
   var query = ""
@@ -209,7 +218,9 @@ struct InboxFilter: Equatable {
     }
   }
   var profileMailboxes: [InboxConnection] {
-    connections.filter { $0.worker.scope.account == connection.worker.scope.account && $0.profile == connection.profile }
+    connections.filter {
+      $0.worker.scope.account == connection.worker.scope.account && $0.profile == connection.profile
+    }
   }
   private(set) var allInboxes = false
   var combined: Bool { allInboxes || searchAll }
@@ -223,9 +234,15 @@ struct InboxFilter: Equatable {
 
   private func replaceInbox() {
     inbox.select(nil)
-    inbox = combined ? InboxModel(workers: profileMailboxes.map(\.worker), preferences: preferences) : connection.model()
-    if let previous = notices[connection.profileBookmark] { inbox.notices = previous }
-    else { notices[connection.profileBookmark] = inbox.notices }
+    inbox =
+      combined
+      ? InboxModel(workers: profileMailboxes.map(\.worker), preferences: preferences)
+      : connection.model()
+    if let previous = notices[connection.profileBookmark] {
+      inbox.notices = previous
+    } else {
+      notices[connection.profileBookmark] = inbox.notices
+    }
     inbox.transfer = transfer
   }
 
@@ -252,16 +269,21 @@ struct InboxFilter: Equatable {
     return defaultSenders[activeProfile] ?? profileMailboxes.first(where: \.canSend)?.sender
   }
 
-  public var sendingConnections: [(scope: MailboxScope, sender: Draft.Sender, provider: String, aliases: [Draft.Sender])] {
+  public var sendingConnections:
+    [(scope: MailboxScope, sender: Draft.Sender, provider: String, aliases: [Draft.Sender])]
+  {
     profileMailboxes.filter(\.canSend).map {
       ($0.worker.scope, $0.sender, $0.providerLabel ?? $0.address, aliases[$0.worker.scope] ?? [])
     }
   }
 
-  public func chooseDefault(_ scope: MailboxScope, replacing revision: String?,
-    synchronize: (SessionCoordinator.SyncCommand) -> Void) {
+  public func chooseDefault(
+    _ scope: MailboxScope, replacing revision: String?,
+    synchronize: (SessionCoordinator.SyncCommand) -> Void
+  ) {
     guard !retired, senderRevisions != nil,
-      let choice = sendingConnections.first(where: { $0.scope == scope }) else { return }
+      let choice = sendingConnections.first(where: { $0.scope == scope })
+    else { return }
     if outbox == nil {
       defaultSenders[activeProfile] = choice.sender
     } else {
@@ -270,13 +292,17 @@ struct InboxFilter: Equatable {
   }
 
   var senderProfileName: String {
-    if let profile = try? preferences?.profiles().first(where: { $0.id == activeProfile }) { return profile.name }
+    if let profile = try? preferences?.profiles().first(where: { $0.id == activeProfile }) {
+      return profile.name
+    }
     return hasAccount ? catalog.text("profiles.primary") : "Personal"
   }
 
   public func senderDescription(_ sender: Draft.Sender) -> String {
-    guard let mailbox = profileMailboxes.first(where: { $0.sender.connection == sender.connection }),
-      var provider = mailbox.providerLabel else { return "" }
+    guard
+      let mailbox = profileMailboxes.first(where: { $0.sender.connection == sender.connection }),
+      var provider = mailbox.providerLabel
+    else { return "" }
     if mailbox.sender.address != sender.address {
       provider = catalog.text("drafts.aliasProvider", values: ["provider": provider])
     }
@@ -310,7 +336,9 @@ struct InboxFilter: Equatable {
   }
 
   func mailboxLabel(for id: MailboxProjection.ID) -> String? {
-    guard combined, let mailbox = profileMailboxes.first(where: { $0.worker.scope == id.thread.scope }) else { return nil }
+    guard combined,
+      let mailbox = profileMailboxes.first(where: { $0.worker.scope == id.thread.scope })
+    else { return nil }
     return catalog.text("inbox.inMailbox", values: ["mailbox": mailbox.address])
   }
   var failure = false
@@ -323,11 +351,13 @@ struct InboxFilter: Equatable {
   private var requested: (id: String, thread: Bool)?
   private var restored: String?
 
-  public init(connections: [InboxConnection], drafts: DraftRepository, outbox: OutboxProcessor?,
-    defaultSenders: [String: Draft.Sender] = [:], catalog: InterfaceCatalog, preferences: PreferenceStore? = nil,
+  public init(
+    connections: [InboxConnection], drafts: DraftRepository, outbox: OutboxProcessor?,
+    defaultSenders: [String: Draft.Sender] = [:], catalog: InterfaceCatalog,
+    preferences: PreferenceStore? = nil,
     pins: MobilePins = MobilePins(), settings: Bool = false, savePDF: SavePDF? = nil,
-    transfer: (@Sendable () -> any RemoteImages)? = nil)
-  {
+    transfer: (@Sendable () -> any RemoteImages)? = nil
+  ) {
     precondition(!connections.isEmpty && connections.allSatisfy { $0.workers.count == 1 })
     self.connections = connections
     self.pins = pins
@@ -338,9 +368,12 @@ struct InboxFilter: Equatable {
     hasSettings = outbox != nil || settings
     self.catalog = catalog
     self.transfer = transfer
-    let initial = outbox == nil ? 0 : connections.firstIndex {
-      $0.profile == Self.startupProfile(account: $0.worker.scope.account.id)
-    } ?? 0
+    let initial =
+      outbox == nil
+      ? 0
+      : connections.firstIndex {
+        $0.profile == Self.startupProfile(account: $0.worker.scope.account.id)
+      } ?? 0
     index = initial
     inbox = connections[initial].model()
     notices[connections[initial].profileBookmark] = inbox.notices
@@ -361,14 +394,16 @@ struct InboxFilter: Equatable {
     for item in connections {
       let scope = item.worker.scope
       if let sender = values[item.profile], sender.connection == item.sender.connection,
-        sender != item.sender, knownAliases[scope]?.contains(sender) != true {
+        sender != item.sender, knownAliases[scope]?.contains(sender) != true
+      {
         knownAliases[scope, default: []].append(sender)
       }
     }
   }
 
   private static func startupProfile(account: String) -> String {
-    UserDefaults.standard.string(forKey: "dev.unwired.preference.startup-profile:\(account)") ?? "default"
+    UserDefaults.standard.string(forKey: "dev.unwired.preference.startup-profile:\(account)")
+      ?? "default"
   }
 
   public func checkpoint() {
@@ -393,7 +428,9 @@ struct InboxFilter: Equatable {
     }) {
       switchTo(target, unified: unifiedProfile != nil)
       restored = message
-    } else if let unifiedProfile, let target = connections.firstIndex(where: { $0.profileBookmark == unifiedProfile }) {
+    } else if let unifiedProfile,
+      let target = connections.firstIndex(where: { $0.profileBookmark == unifiedProfile })
+    {
       switchTo(target, unified: true)
     }
   }
@@ -403,23 +440,32 @@ struct InboxFilter: Equatable {
     let connection = connection
     if let requested {
       self.requested = nil
-      let row = snapshot.rows.first { requested.thread ? $0.id.thread.thread == requested.id : $0.id.message == requested.id }
+      let row = snapshot.rows.first {
+        requested.thread ? $0.id.thread.thread == requested.id : $0.id.message == requested.id
+      }
       inbox.select(row?.id)
       failure = row == nil
     } else if let restored {
       self.restored = nil
-      inbox.select(snapshot.rows.first { $0.id.thread.scope == connection.worker.scope && connection.bookmark($0.id.message) == restored }?.id)
+      inbox.select(
+        snapshot.rows.first {
+          $0.id.thread.scope == connection.worker.scope
+            && connection.bookmark($0.id.message) == restored
+        }?.id)
     }
   }
 
   var showsCurrentResults: Bool {
-    inbox.loadedQuery == query && (!searching || !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+    inbox.loadedQuery == query
+      && (!searching || !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
   }
 
   func visibleRows(_ rows: [MailboxProjection.Row], now: Date) -> [MailboxProjection.Row] {
     guard showsCurrentResults else { return [] }
     guard filtering && !searching else { return rows }
-    return rows.filter { !filter.excluded.contains($0.id.thread.scope) && filter.includes($0.message, now: now) }
+    return rows.filter {
+      !filter.excluded.contains($0.id.thread.scope) && filter.includes($0.message, now: now)
+    }
   }
 
   func applyFilter(_ value: InboxFilter) {
@@ -451,7 +497,8 @@ struct InboxFilter: Equatable {
   }
 
   enum Route {
-    case mailbox(Int), inbox, allInboxes, search, drafts, account, sendingIdentities, incoming(MailDestination)
+    case mailbox(Int), inbox, allInboxes, search, drafts, account, sendingIdentities, incoming(
+      MailDestination)
   }
 
   func choose(_ target: Int) {
@@ -493,9 +540,13 @@ struct InboxFilter: Equatable {
       if !allInboxes { switchTo(index, unified: true) } else { searching = false }
     case .inbox, .search:
       inbox.select(nil)
-      if case .search = route { searching = true }
-      else if allInboxes { switchTo(index) }
-      else { searching = false }
+      if case .search = route {
+        searching = true
+      } else if allInboxes {
+        switchTo(index)
+      } else {
+        searching = false
+      }
     case .account: account = true
     case .sendingIdentities:
       showSendingIdentities = true
@@ -508,10 +559,13 @@ struct InboxFilter: Equatable {
   private func handle(_ destination: MailDestination) {
     switch destination {
     case .message(let account, let connection, let epoch, let message):
-      guard let target = connections.firstIndex(where: {
-        let scope = $0.worker.scope
-        return scope.account.id == account && scope.connection.id == connection && scope.connection.epoch == epoch
-      }) else { failure = true; return }
+      guard
+        let target = connections.firstIndex(where: {
+          let scope = $0.worker.scope
+          return scope.account.id == account && scope.connection.id == connection
+            && scope.connection.epoch == epoch
+        })
+      else { failure = true; return }
       reveal(target, message)
     case .reminder(let account, let id):
       guard account == connection.worker.scope.account.id else { failure = true; return }
@@ -525,8 +579,13 @@ struct InboxFilter: Equatable {
         let candidates = connections.indices.filter {
           connections[$0].worker.scope.account.id == owner && connections[$0].profile == profile
         }
-        let sender = defaultSenders[profile] ?? candidates.map { connections[$0] }.first(where: \.canSend)?.sender
-        guard let sender, let target = candidates.first(where: { connections[$0].sender.connection == sender.connection }) ?? candidates.first
+        let sender =
+          defaultSenders[profile]
+          ?? candidates.map { connections[$0] }.first(where: \.canSend)?.sender
+        guard let sender,
+          let target = candidates.first(where: {
+            connections[$0].sender.connection == sender.connection
+          }) ?? candidates.first
         else { throw DraftFailure.unavailable }
         let draft = try sender.message(link: url)
         switchTo(target)
@@ -544,22 +603,27 @@ struct InboxFilter: Equatable {
   // Expo Router's message and thread links. Legacy links address the Default Profile.
   private func follow(_ url: URL) {
     guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
-      parts.user == nil, parts.password == nil, parts.port == nil else { failure = true; return }
+      parts.user == nil, parts.password == nil, parts.port == nil
+    else { failure = true; return }
     if (parts.host ?? "").isEmpty && parts.path.isEmpty { show(.inbox); return }
     let items = parts.queryItems ?? []
     let path = parts.percentEncodedPath.split(separator: "/")
     let selectedProfile = items.first { $0.name == "profileId" }
     let legacy = connection.worker.scope.profile == nil ? "personal" : "default"
     let profile = selectedProfile == nil ? legacy : selectedProfile?.value
-    guard let profile, !profile.isEmpty, let kind = parts.host, ["message", "thread"].contains(kind),
+    guard let profile, !profile.isEmpty, let kind = parts.host,
+      ["message", "thread"].contains(kind),
       path.count == 1, let id = path[0].removingPercentEncoding, !id.isEmpty,
       Set(items.map(\.name)).count == items.count,
       let mailbox = items.first(where: { $0.name == "mailbox" })?.value,
-      items.allSatisfy({ $0.name == "mailbox" || ($0.name == "profileId" && $0.value == profile)
-        || ($0.name == "folder" && $0.value == "INBOX") }),
+      items.allSatisfy({
+        $0.name == "mailbox" || ($0.name == "profileId" && $0.value == profile)
+          || ($0.name == "folder" && $0.value == "INBOX")
+      }),
       let target = connections.firstIndex(where: {
         $0.profile == profile && $0.worker.scope.connection.id == mailbox
-      }) else { failure = true; return }
+      })
+    else { failure = true; return }
     reveal(target, id, thread: kind == "thread")
   }
 
@@ -579,29 +643,39 @@ struct InboxFilter: Equatable {
 
   var canRespond: Bool {
     // Do not choose the primary sender while the first alias lookup is still in flight.
-    guard let mailbox = readerMailbox, mailbox.canSend, aliases[mailbox.worker.scope] != nil else { return false }
+    guard let mailbox = readerMailbox, mailbox.canSend, aliases[mailbox.worker.scope] != nil else {
+      return false
+    }
     return inbox.body != nil && (!hasAccount || inbox.presentation?.correspondence != nil)
       && !opening && composer == nil
   }
 
   func respond(_ kind: Draft.Response.Kind) {
-    guard canRespond, let mailbox = readerMailbox, let message = inbox.selected?.message, let body = inbox.body else { return }
+    guard canRespond, let mailbox = readerMailbox, let message = inbox.selected?.message,
+      let body = inbox.body
+    else { return }
     let reader = inbox.presentation
     if kind == .forward, reader?.attachmentFailure != nil { failure = true; return }
     // The search index may include Bcc. Only the opened body supplies correspondence headers.
     var headers = reader?.correspondence ?? [:]
     if headers["from"] == nil { headers["from"] = message.address }
-    let identities = profileMailboxes.flatMap { [$0.sender] + (knownAliases[$0.worker.scope] ?? []) }
+    let identities = profileMailboxes.flatMap {
+      [$0.sender] + (knownAliases[$0.worker.scope] ?? [])
+    }
     let sender = mailbox.sender.receiving(headers, among: identities)
-    let draft = sender.response(kind, message: message.id, thread: message.threadId,
-      subject: message.subject, headers: headers, received: message.receivedAt, readable: body.plainText,
+    let draft = sender.response(
+      kind, message: message.id, thread: message.threadId,
+      subject: message.subject, headers: headers, received: message.receivedAt,
+      readable: body.plainText,
       identities: identities.map(\.address), files: reader?.attachments ?? [])
     let files = kind == .forward ? reader.map { $0.attachments.map($0.forwardedFile) } : nil
     open(new: draft, forwarding: files)
   }
 
   var recoveryProfile: String? {
-    guard !retired, !opening, composer == nil, !account, !draftList, !editingFilters, !palette, !failure else { return nil }
+    guard !retired, !opening, composer == nil, !account, !draftList, !editingFilters, !palette,
+      !failure
+    else { return nil }
     return connection.profile
   }
 
@@ -621,21 +695,25 @@ struct InboxFilter: Equatable {
     Task {
       defer { opening = false }
       guard !retired, connection.profile == profile, composer == nil else { return }
-      do { try await drafts.discardRecovery(id: id, profile: profile) }
-      catch { failure = true }
+      do { try await drafts.discardRecovery(id: id, profile: profile) } catch { failure = true }
     }
   }
 
-  func open(new: Draft? = nil, id: String? = nil, recovering: Bool = false, reminder: Bool = false,
-    forwarding: [@Sendable () async throws -> Data]? = nil) {
+  func open(
+    new: Draft? = nil, id: String? = nil, recovering: Bool = false, reminder: Bool = false,
+    forwarding: [@Sendable () async throws -> Data]? = nil
+  ) {
     guard !retired, !opening, composer == nil else { return }
     let draft = new ?? (id == nil ? newMessageSender?.message() : nil)
     if id == nil {
       guard let draft else { return }
       let sender = Draft.Sender(connection: draft.connection, address: draft.from)
-      guard sender == defaultSenders[connection.profile] || profileMailboxes.contains(where: {
-        $0.canSend && ($0.sender == sender || knownAliases[$0.worker.scope]?.contains(sender) == true)
-      })
+      guard
+        sender == defaultSenders[connection.profile]
+          || profileMailboxes.contains(where: {
+            $0.canSend
+              && ($0.sender == sender || knownAliases[$0.worker.scope]?.contains(sender) == true)
+          })
       else { return }
     }
     opening = true
@@ -645,7 +723,8 @@ struct InboxFilter: Equatable {
         if reminder, let id {
           // A reminder may arrive in a different Profile from the one on screen.
           var visited = Set<String>()
-          for (target, item) in connections.enumerated() where visited.insert(item.profile).inserted {
+          for (target, item) in connections.enumerated() where visited.insert(item.profile).inserted
+          {
             if try await drafts.list(profile: item.profile).contains(where: { $0.draft.id == id }) {
               guard !retired else { return }
               switchTo(target)
@@ -663,11 +742,13 @@ struct InboxFilter: Equatable {
           session = try await drafts.open(id: value.draft.id, profile: profile)
         }
         guard !retired else { return }
-        composer = ComposerModel(session: session, senders: senders, assistance: connection.assistance,
-          compact: compact) { [weak self] revision in
-            guard let self, !retired, let outbox else { throw DraftFailure.unavailable }
-            undo = try await outbox.admit(revision, profile: profile)
-          }
+        composer = ComposerModel(
+          session: session, senders: senders, assistance: connection.assistance,
+          compact: compact
+        ) { [weak self] revision in
+          guard let self, !retired, let outbox else { throw DraftFailure.unavailable }
+          undo = try await outbox.admit(revision, profile: profile)
+        }
         composer?.mobileOwner = self
         composer?.onKeepEditing = { [weak self] in self?.pending = nil }
         if let forwarding, let composer, let assets = new?.attachments {

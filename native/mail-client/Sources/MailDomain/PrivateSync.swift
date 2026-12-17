@@ -5,7 +5,9 @@ public struct TrustedDeviceSummary: Sendable, Identifiable {
   public let activeAt: Double?
   public let current: Bool
 
-  public init(id: String, name: String, kind: String?, registeredAt: Double, activeAt: Double?, current: Bool) {
+  public init(
+    id: String, name: String, kind: String?, registeredAt: Double, activeAt: Double?, current: Bool
+  ) {
     self.id = id
     self.name = name
     self.kind = kind
@@ -86,5 +88,7 @@ public typealias SyncedDescriptor = (
   func reportActivity() async throws
   func assignedProfile(_ connection: String) throws -> String
   func assign(_ connection: String, to profile: String) async throws -> Bool
-  func chooseSender(_ scope: MailboxScope, address: String, descriptorRevision: Double, replacing: String?) async throws
+  func chooseSender(
+    _ scope: MailboxScope, address: String, descriptorRevision: Double, replacing: String?)
+    async throws
 }
