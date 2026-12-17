@@ -945,8 +945,12 @@ Each `DesktopWindow` binds a `MacInbox` to one Profile. Menu validation and
 dispatch resolve the key window again for each action. The reader and Command
 Palette share that window’s selection. A selection change invalidates the
 open palette. Reply uses the receiving mailbox, even when All Inboxes has a
-different default sender. Move checks the destination against that mailbox
-again before enqueueing. Draft commands use the window’s active editor.
+different default sender. The Swift Mac composer quotes plain text. Forward
+requires a complete attachment list and is unavailable for messages with
+resolved inline images. The reader checks again after loading response
+metadata so a newly resolved image cannot disappear from the forwarded copy.
+Move checks the destination against the receiving mailbox again before
+enqueueing. Draft commands use the window’s active editor.
 
 Expand and Return pass a saved revision
 to a new editor. A refused transfer leaves the source editable and Retry

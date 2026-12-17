@@ -3,6 +3,10 @@ import MailContent
 import MailDomain
 @testable import MailEngine
 import Testing
+#if os(macOS)
+  import Observation
+  @testable import MailPresentation
+#endif
 
 private let invitation = """
   BEGIN:VCALENDAR
@@ -200,6 +204,38 @@ extension Gmail: GmailSource {
   }
   #expect(await letters.rawReads == 1)
 }
+
+#if os(macOS)
+  @Test(.timeLimit(.minutes(1)), arguments: [false, true])
+  @MainActor func macForwardCannotDropResolvedInlineImages(cached: Bool) async throws {
+    let letters = Letters()
+    await letters.oldImageBody()
+    if cached {
+      let reader = try await letters.open()
+      await reader.close()
+      await letters.offline()
+    }
+    let worker = MailboxWorker(mailbox: letters, profile: "personal")
+    let home = InboxConnection(address: "home@example.org", worker: worker) {}
+    let inbox = try #require(MacInbox(profile: "personal", connections: [home]))
+    let subscription = Task { await inbox.observe() }
+    defer { subscription.cancel() }
+    for await ready in Observations({ inbox.model.snapshot != nil }) where ready { break }
+    let id = try #require(inbox.model.snapshot?.rows.first?.id)
+    inbox.model.select(id)
+    for await ready in Observations({ inbox.model.body != nil }) where ready { break }
+    // A legacy cache may resolve the image only when the response loads fresh headers.
+    #expect(inbox.allows(.forward) == !cached)
+    await #expect(throws: DraftFailure.unavailable) {
+      _ = try await inbox.response(.forward, selection: id) { letters }
+    }
+    #expect(inbox.allows(.reply))
+    let (reply, source) = try await inbox.response(.reply, selection: id) { letters }
+    await source.close()
+    #expect(source.body.rich?.inlineImages.count == 1 && source.attachments.isEmpty)
+    #expect(reply.response?.kind == .reply)
+  }
+#endif
 
 @Test func allDayDurationAcceptsLeadingZeros() throws {
   let day = invitation.replacingOccurrences(of: "DTSTART;TZID=Pacific Standard Time:20261103T120000",

@@ -60,6 +60,11 @@
     let selected: Selection?
   }
 
+  private extension ReaderBody {
+    // The native composer cannot retain the positions of resolved images in quoted text.
+    var canForwardAsText: Bool { rich?.inlineImages.isEmpty != false }
+  }
+
   /// Window-local command validation and dispatch use the same subscription as the reader.
   @Observable public final class MacInbox {
     public enum Command: String, CaseIterable {
@@ -139,7 +144,8 @@
       else { throw DraftFailure.stale }
       let reader = try await coordinator.responseReader(selection, transfer: transfer)
       guard coordinator === model.window, selectedID == selection,
-        let headers = reader.responseFields, kind != .forward || reader.attachmentInventoryComplete
+        let headers = reader.responseFields,
+        kind != .forward || (allows(.forward) && reader.attachmentInventoryComplete && reader.body.canForwardAsText)
       else { await reader.close(); throw DraftFailure.unavailable }
       let sender = Draft.Sender(connection: selection.thread.scope.connection.id, address: address)
       let draft = sender.response(kind, message: message.id, thread: message.threadId.isEmpty ? nil : message.threadId,
@@ -259,6 +265,7 @@
       case .reply, .replyAll, .forward:
         model.body != nil && selectedID.map { sendable.contains($0.thread.scope.connection.id) } == true
           && selectedMessage?.draft != true
+          && (command != .forward || model.body?.canForwardAsText == true)
       case .toggleRead: model.canToggleRead
       case .moveTo: !model.saving && !destinations.isEmpty
       case .pin: !pinning && pins != nil && selectedID != nil
