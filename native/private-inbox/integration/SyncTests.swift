@@ -144,7 +144,7 @@ import Testing
       let candidate = try JSONDecoder().decode(EncryptedPayload.self,
         from: JSONSerialization.data(withJSONObject: #require(args["encryptedPayload"])))
       let local = try JSONDecoder().decode(ProductSyncVault.self,
-        from: #require(keys.read("product-sync." + account)))
+        from: #require(try keys.read("product-sync." + account)))
       guard case .proposed(_, let saved) = local.replacement else { throw RegistrationError.unavailable }
       #expect(saved == candidate)
       if !rejectReplacement {

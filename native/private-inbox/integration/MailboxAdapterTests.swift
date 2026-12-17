@@ -374,13 +374,20 @@ extension PrivateInboxTests {
   #expect(imap.requests().count == 3 && smtp.logins().count == 1)
   imap.failure = .insecure
   try await expectPaused(login, "imap-insecure")
+  imap.failure = .changed
+  try await expectPaused(login, "imap-offline")
+  guard case .account(let retry) = try await restored.restore() else {
+    Issue.record("Missing restored IMAP failure")
+    return
+  }
+  #expect(retry.setupReason == "imap-offline")
   imap.failure = nil
   smtp.failure = SmtpFailure.insecure
   try await expectPaused(login, "smtp-insecure")
   smtp.failure = nil
   imap.refusedUsername = "alex"
   _ = try await session.connectIMAP(login, for: account)
-  #expect(imap.requests().count == 7 && smtp.logins().count == 3)
+  #expect(imap.requests().count == 8 && smtp.logins().count == 3)
   let saved = try #require(store.saved().connections.first)
   #expect(try saved.imap == ImapAccount(host: "imap.mail.me.com", port: 993, username: address))
   #expect(try saved.smtp == SmtpAccount(host: "smtp.mail.me.com", port: 587, startTLS: true, username: address))
