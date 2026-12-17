@@ -176,3 +176,24 @@ func rewriteDetectsPartialLinkedAddresses(label: String, suffix: String, href: S
   #expect(check.changes.first?.label == label)
   #expect(check.changes.first?.original == (href.hasPrefix("mailto:") ? label : href))
 }
+
+@Test(arguments: [
+  ("", "https://example.org", "/"),
+  ("https://", "example.org/", ""),
+  ("https://", "example.org", "/"),
+  ("https://", "example.org", "/."),
+])
+func rewriteKeepsWholeWebRootsAcrossFormatting(prefix: String, label: String, suffix: String) throws
+{
+  var body = Draft.paragraphs("Open " + prefix)
+  var address = try #require(Draft.paragraphs(label).first?.spans?.first)
+  address.link = "https://example.org/"
+  body[0].spans?.append(address)
+  if !suffix.isEmpty {
+    body[0].spans?.append(try #require(Draft.paragraphs(suffix).first?.spans?.first))
+  }
+  let check = try DraftDetailCheck(
+    body, selection: 0..<body.text.utf16.count, result: "Visit " + prefix + label + suffix)
+  #expect(check.kept == ["https://example.org/"])
+  #expect(check.changes.isEmpty)
+}

@@ -105,29 +105,33 @@ package struct DraftDetailCheck: Equatable, Sendable {
       offset += block.spans == nil ? 2 : 1
       for (href, start, label) in links {
         let end = start + label.utf16.count
-        var shown = [Detail]()
-        while let match = matches.first, match.range.location < end {
-          matches.removeFirst()
-          guard match.range.location >= start, match.kind == .link || match.kind == .email else {
-            continue
-          }
-          let raw = (text as NSString).substring(with: match.range)
-          let value = match.kind == .link ? trimmed(raw) : raw
-          if match.range.location + value.utf16.count <= end {
-            shown.append(Detail(match.kind, value))
-          }
-        }
+        matches = matches.drop(while: { NSMaxRange($0.range) <= start })
+        let addresses = matches.prefix(while: { $0.range.location < end })
         if href.hasPrefix("mailto:"), !href.contains("?") {
           let email = Detail(.email, String(href.dropFirst(7)), label: label)
-          if !shown.contains(where: { $0.key == email.key }) { found.append(email) }
+          let visible = addresses.contains { kind, range in
+            kind == .email && range.location >= start && NSMaxRange(range) <= end
+              && Detail(.email, (text as NSString).substring(with: range)).key == email.key
+          }
+          if !visible { found.append(email) }
         } else {
           let bare = href.replacing(#/(?i)^https?:[/][/]/#, with: "")
           var forms = [href, bare]
           if bare.wholeMatch(of: #/[^/?#]+[/]/#) != nil {
             forms += [String(href.dropLast()), String(bare.dropLast())]
           }
-          let visible = shown.contains { detail in
-            detail.kind == .link && forms.contains { $0.utf8.elementsEqual(detail.value.utf8) }
+          // The scheme and root slash may sit outside the link. Both the entire
+          // address and its linked portion must still describe the destination.
+          func matchesForm(_ value: String) -> Bool {
+            forms.contains { $0.utf8.elementsEqual(value.utf8) }
+          }
+          let visible = addresses.contains { kind, range in
+            guard kind == .link else { return false }
+            let token = trimmed((text as NSString).substring(with: range))
+            let written = NSRange(location: range.location, length: token.utf16.count)
+            let linked = NSIntersectionRange(written, NSRange(start..<end))
+            return linked.length > 0 && matchesForm(token)
+              && matchesForm((text as NSString).substring(with: linked))
           }
           if trimmed(href) != href || !visible {
             found.append(Detail(.link, href, label: label))
