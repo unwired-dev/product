@@ -90,4 +90,27 @@
     let position = try #require(offset)
     #expect(abs(position - 450) <= 2)
   }
+
+  @Test(.timeLimit(.minutes(1))) @MainActor
+  func messageZoomKeepsTheVisiblePointOfAnImageBesideText() async throws {
+    let view = try await loadedMessage("<p>Invoice</p>")
+    _ = try await view.callAsyncJavaScript(
+      """
+      const image = document.createElement('img');
+      image.width = 80;
+      image.height = 1200;
+      document.body.replaceChildren(image, 'Invoice');
+      """, contentWorld: .defaultClient)
+    try await MessageLayout.apply(to: view, scale: 2, fitWide: true)
+    _ = try await view.callAsyncJavaScript(
+      "window.scrollTo(0, 1200)", contentWorld: .defaultClient)
+    for scale in [2.5, 2.0] {
+      try await MessageLayout.apply(to: view, scale: scale, fitWide: true)
+      let offset =
+        try await view.callAsyncJavaScript(
+          "return window.scrollY", contentWorld: .defaultClient) as? Double
+      let position = try #require(offset)
+      #expect(abs(position - 600 * scale) <= 2)
+    }
+  }
 #endif

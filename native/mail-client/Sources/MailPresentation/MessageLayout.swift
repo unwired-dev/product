@@ -17,8 +17,13 @@ public enum MessageLayout {
           if (range?.startContainer.nodeType !== Node.TEXT_NODE ||
               range.startOffset >= range.startContainer.length) continue;
           range.setEnd(range.startContainer, range.startOffset + 1);
-          // A caret can be in the leading above a glyph without intersecting its ink.
-          if (range.getBoundingClientRect().height) { mark = range; break; }
+          // Allow line leading, but not text on a tall image’s distant baseline.
+          const rect = range.getBoundingClientRect();
+          const leading = rect.height / 2;
+          if (rect.height && rect.top <= 1 + leading && rect.bottom >= 1 - leading) {
+            mark = range;
+            break;
+          }
         }
         // When the top row has no text, preserve the same fraction of the visible element.
         const anchor = mark ?? element;
