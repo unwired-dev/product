@@ -18,11 +18,15 @@ extension InboxMessage {
 
 extension InterfaceCatalog {
   func rowDate(_ date: Date, now: Date, calendar: Calendar = .autoupdatingCurrent) -> (visible: String, spoken: String) {
-    let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: date),
-      to: calendar.startOfDay(for: now)).day ?? 0
-    var style = Date.FormatStyle(locale: locale, calendar: calendar, timeZone: calendar.timeZone)
+    // Use each instant’s own offset so a midnight transition still advances the local date.
+    let zone = calendar.timeZone
+    func localDay(_ instant: Date) -> Int {
+      let seconds = instant.timeIntervalSince1970 + Double(zone.secondsFromGMT(for: instant))
+      return Int(floor(seconds / 86_400))
+    }
+    var style = Date.FormatStyle(locale: locale, calendar: calendar, timeZone: zone)
     let spoken = date.formatted(style.weekday(.wide).year().month(.wide).day().hour().minute())
-    switch days {
+    switch localDay(now) - localDay(date) {
     case ...0: style = style.hour().minute()
     case 1: return (text("inbox.yesterday"), spoken)
     case 2..<7: style = style.weekday(.wide)

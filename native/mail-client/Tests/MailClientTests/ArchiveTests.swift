@@ -269,6 +269,17 @@
     #expect(try stamp("2026-03-08T04:55:00Z").visible == "Saturday")
     #expect(try stamp("2026-03-03T05:30:00Z").visible == "Tuesday")
     #expect(try stamp("2026-03-02T05:30:00Z").visible.contains("Mar"))
+
+    // Santiago skips midnight on September 6. The next local day starts 23 hours later.
+    calendar.timeZone = try #require(TimeZone(identifier: "America/Santiago"))
+    let arrival = try Date("2026-09-06T04:30:00Z", strategy: .iso8601)
+    func onDay(_ day: String) throws -> String {
+      let now = try Date("2026-09-\(day)T03:30:00Z", strategy: .iso8601)
+      return catalog.rowDate(arrival, now: now, calendar: calendar).visible
+    }
+    #expect(try onDay("07") == "Yesterday")
+    #expect(try onDay("08") == "Sunday")
+    #expect(try onDay("13").contains("Sep"))
   }
 
   @Test @MainActor func inboxFilterCombinesUnreadWithTheLocalCalendarDay() throws {
