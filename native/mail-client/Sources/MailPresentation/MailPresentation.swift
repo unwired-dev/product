@@ -217,7 +217,7 @@ import Observation
         guard self.window === window else { return }
         failed = !outcome.failures.isEmpty
         await refresh(window)
-        if self.window === window, loadedQuery?.isEmpty == false { await window.settleSearch(in: scope) }
+        if self.window === window { await window.settleActions(in: scope) }
       } catch {
         guard self.window === window else { return }
         failed = true

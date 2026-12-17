@@ -353,7 +353,7 @@ extension SearchCoordinator {
 
   // A queued action and its provider acknowledgement publish different revisions.
   // Don't enable the next action against a result from before the acknowledgement.
-  package func settleSearch(in changed: MailboxScope?) async {
+  package func settleActions(in changed: MailboxScope?) async {
     guard let observer, !closed else { return }
     for scope in sources.keys where changed == nil || changed == scope { observer.yield(.rescan(scope)) }
     let id = UUID()
@@ -402,6 +402,7 @@ extension SearchCoordinator {
       let filter = query.isEmpty ? nil : SavedQuery(query)
       for await update in updates {
         try check(token)
+        let usesSnapshot = filter == nil && view == .inboxes && pages == 0
         let reload: [MailboxScope]
         switch update {
         case .settled(let id):
@@ -420,12 +421,12 @@ extension SearchCoordinator {
           }
           continue
         case .rescan(let scope):
-          guard filter != nil else { continue }
+          guard !usesSnapshot else { continue }
           reload = [scope]
         case .snapshot(let snapshot):
           let scope = snapshot.revision.scope
           if snapshot.coverage.failure == .deviceRevoked { throw await revoke() }
-          if snapshot.coverage.failure != nil || (filter == nil && view == .inboxes && pages == 0) {
+          if snapshot.coverage.failure != nil || usesSnapshot {
             parts[scope] = .init(inbox: snapshot, profile: profile)
             reload = []
           } else { reload = [scope] }

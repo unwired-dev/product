@@ -517,7 +517,7 @@ struct MailWindow<Document: View>: View {
               let next = rows.indices.contains(index + 1) ? rows[index + 1].message : nil
               messageRow(row, separator: next.map { !showDays || $0.day == day } ?? searching)
             }
-            if let page = snapshot.nextPage {
+            if !searching, let page = snapshot.nextPage {
               Color.clear.frame(height: 0).accessibilityHidden(true)
                 .task(id: page) { await model.showOlder(page) }
             }

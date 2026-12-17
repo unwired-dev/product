@@ -121,6 +121,28 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   #expect(list.snapshot?.syncStatus == results.syncStatus)
 }
 
+@Test(.timeLimit(.minutes(1))) @MainActor func pagedInboxSettlesActionsBeforeReenablingRows() async throws {
+  let store = Gmail(count: 240)
+  let worker = await store.worker()
+  try await worker.refresh()
+  let list = InboxModel(workers: [worker])
+  let browsing = Task { await list.observe(profile: "personal") }
+  defer { browsing.cancel() }
+  try await waitFor { list.snapshot != nil }
+  let page = try #require(list.snapshot?.nextPage)
+  await list.showOlder(page)
+  try await waitFor { list.snapshot?.coverage.first?.revealed == 1 }
+  let id = try #require(list.snapshot?.rows.first?.id)
+  for unread in [false, true] {
+    list.change(.toggleRead, id)
+    try await waitFor { !list.saving }
+    try #require(!list.actionFailed)
+    let snapshot = try #require(list.snapshot)
+    #expect(snapshot.rows.first { $0.id == id }?.message.unread == unread)
+    #expect(try await store.read().revision.number == snapshot.coverage.first?.revision)
+  }
+}
+
 @Test(.timeLimit(.minutes(1))) @MainActor func historyFollowsTheWindowAndProfile() async throws {
   let a = Gmail(count: 310), b = Gmail(count: 1)
   let personal = [await a.worker(), await b.worker()]
@@ -939,6 +961,21 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
   try await reopened.set(one, pinned: false, in: mailboxes)
   #expect(reopened.state(one) == false)
   await window.close()
+}
+
+@Test @MainActor func rejectedPinDoesNotBlockAnotherMailboxInTheSameProfile() async throws {
+  let first = Offline("one"), second = Offline("two")
+  let workers = [first.worker(), second.worker()]
+  let vault = Collections(first.scope)
+  let store = MailCollections(vault, profile: "personal", workers: workers)
+  for worker in workers {
+    try await store.pin(.init(scope: worker.scope, profile: "personal", key: "shared"), pinned: true)
+  }
+  vault.rejectNext = true
+  await #expect(throws: SyncFailure.changed) { try await store.synchronizePins() }
+  #expect(vault.records[.pins]?.count == 1)
+  try await store.synchronizePins()
+  #expect(Set(vault.records[.pins, default: []].map(\.id)) == ["one", "two"])
 }
 
 @Test(.timeLimit(.minutes(1))) @MainActor func mobilePinsRetryOfflineProfilesAndEditsDuringPush() async throws {

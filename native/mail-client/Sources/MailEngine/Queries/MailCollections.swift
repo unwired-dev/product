@@ -301,10 +301,12 @@ extension MailCollections {
     let known = Set(scopes.map(\.connection.id))
     let pull = try await vault.pull(.pins, known: Array(known))
     let updates = try await mergePins(known: known, pull: pull)
+    var conflict = false
     for (record, prior) in updates {
-      guard try await vault.push(.pins, id: record.connection, version: (prior?.version ?? 0) + 1,
-        content: encoded(record), expected: prior?.updatedAt) != nil else { throw SyncFailure.changed }
+      if try await vault.push(.pins, id: record.connection, version: (prior?.version ?? 0) + 1,
+        content: encoded(record), expected: prior?.updatedAt) == nil { conflict = true }
     }
+    if conflict { throw SyncFailure.changed }
   }
 
   private func mergePins(known: Set<String>, pull: (records: [CollectionRecord], unreadable: [String])) async throws
