@@ -550,6 +550,8 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
     var snapshots = window.snapshots.makeAsyncIterator()
     let snapshot = try #require(await snapshots.next())
     #expect(snapshot.rows.count == 1 && snapshot.pending == 0 && snapshot.cacheOnly)
+    let saved = try await other.saved(.inboxes, in: window, query: SavedQuery(""), pins: [])
+    #expect(saved.cacheOnly && saved.rows.count == 1)
     await #expect(throws: MailboxFailure.invalidated) { try await other.reconnect() }
     #expect(await moved.changes.isEmpty)
   }

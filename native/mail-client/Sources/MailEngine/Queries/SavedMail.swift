@@ -106,10 +106,7 @@ extension MailboxWorker {
       }
       result.rows.append(.init(row, scope: scope, profile: owner.profile, savedBody: available))
     }
-    if scan {
-      let fresh = try await mailbox.read()
-      guard fresh.revision == base.revision, fresh.cacheOnly == base.cacheOnly else { throw MailboxFailure.conflict }
-    }
+    if scan { try await validateScan(base) }
     if !coverage.failedFolders.isEmpty || folders.isEmpty || coverage.dropped || state.labelsLimited == true
       || state.isGraph && !Set(folders).isSubset(of: (state.graphHistory?.folders ?? []).map(\.folder))
       || graph == nil && imap == nil && (folders.contains("SPAM") || folders.contains("TRASH")) {

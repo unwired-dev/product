@@ -308,17 +308,18 @@
     let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: url) }
     try seed(url, target: "132")
-    let connections = ["first", "second", "work", "other"].map { id in
+    let connections = ["z", "a", "work", "other"].map { id in
       let profile = id == "work" ? "work" : "personal"
       let owner = MailboxScope(account: id == "other" ? "other" : "test", connection: id,
         epoch: "1", generation: "g", profile: profile)
       let provider = ArchiveTranscript(scope: owner, target: "132", replies: [])
       let mailbox = Mailbox(scope: owner, provider: provider, url: url)
-      return InboxConnection(address: id + "@example.org", worker: MailboxWorker(mailbox: mailbox, profile: profile),
-        canSend: id != "first") {}
+      return InboxConnection(address: id + "@example.org", worker: MailboxWorker(mailbox: mailbox, profile: profile)) {}
     }
+    let catalog = URL(filePath: #filePath).deletingLastPathComponent()
+      .appending(path: "../../../../packages/localization/catalogs.bundle").standardizedFileURL
     let scene = MobileScene(connections: connections, drafts: DraftRepository(DraftFixture()),
-      outbox: nil, catalog: InterfaceCatalog())
+      outbox: nil, catalog: InterfaceCatalog(directory: catalog))
     scene.navigate(.search)
     scene.query = "before:2026/12/16"
     scene.searchAll = true
@@ -327,14 +328,17 @@
     defer { observing.cancel() }
     while results.snapshot == nil { try await Task.sleep(for: .milliseconds(5)) }
     let rows = try #require(results.snapshot).rows
-    #expect(rows.map { $0.id.thread.scope.connection.id } == ["first", "second"])
+    #expect(rows.map { $0.id.thread.scope.connection.id } == ["z", "a"])
+    #expect(scene.newMessageSender?.connection == "z")
     results.select(rows.last?.id)
+    #expect(scene.newMessageSender?.connection == "a")
+    #expect(scene.mailboxLabel(for: try #require(results.selection)) == "In a@example.org")
     while results.body == nil && !results.readerFailed { try await Task.sleep(for: .milliseconds(5)) }
     try #require(scene.canRespond)
     scene.respond(.reply)
     while scene.opening { try await Task.sleep(for: .milliseconds(5)) }
-    #expect(scene.composer?.draft.from == "second@example.org")
-    #expect(scene.composer?.draft.connection == "second")
+    #expect(scene.composer?.draft.from == "a@example.org")
+    #expect(scene.composer?.draft.connection == "a")
     scene.searching = false
     #expect(!scene.searchAll && scene.readerMailbox == nil && scene.index == 0 && scene.inbox !== results)
     scene.retire()

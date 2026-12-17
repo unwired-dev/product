@@ -59,6 +59,7 @@ struct BodyAdmission: Sendable {
   let revision: MailboxRevision
   let inbox: [InboxMessage]
   let now: Int64
+  let changed: @Sendable () async -> Void
 
   func save(_ body: CachedBody, in store: any WritableBodyStore) async throws {
     // Match message-body.ts recentWorkingSet. The cached Inbox is capped at 200 rows.
@@ -73,6 +74,7 @@ struct BodyAdmission: Sendable {
     do {
       try await store.cache(String(decoding: data, as: UTF8.self), id: body.id,
         protectedIDs: protectedIDs, revision: revision)
+      await changed()
     } catch MailboxFailure.conflict { } // Each window revalidates the row before presentation.
   }
 }

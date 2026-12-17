@@ -220,7 +220,7 @@
         } else { label }
       }
         .keyboardShortcut("n")
-        .disabled(scene.opening || scene.composer != nil || !scene.connection.canSend)
+        .disabled(scene.opening || scene.composer != nil || scene.newMessageSender == nil)
     }
   }
 
@@ -384,12 +384,15 @@
           if let row = inbox.selected, inbox.snapshot?.canTrash(row) == true {
             add(group, "Delete", "trash") { inbox.change(.trash, target) }
           }
-          let unread = inbox.selected?.message.unread == true
-          add(group, unread ? "Mark as Read" : "Mark as Unread", unread ? "envelope" : "envelope.badge") {
-            inbox.change(.toggleRead, target)
+          if let row = inbox.selected, inbox.canMarkRead(row) {
+            let unread = row.message.unread
+            add(group, unread ? "Mark as Read" : "Mark as Unread", unread ? "envelope" : "envelope.badge") {
+              inbox.change(.toggleRead, target)
+            }
           }
         }
-        add("App", "New Message", "square.and.pencil", "⌘N", enabled: scene.connection.canSend && !scene.opening && !scene.searching) { scene.open() }
+        add("App", "New Message", "square.and.pencil", "⌘N",
+          enabled: scene.newMessageSender != nil && !scene.opening && (!scene.searching || current)) { scene.open() }
       }
       add("App", "Search Mail", "magnifyingglass", "⌘F") {
         scene.navigate(.search)

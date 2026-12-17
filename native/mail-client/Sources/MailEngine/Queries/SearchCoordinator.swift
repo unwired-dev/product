@@ -24,7 +24,8 @@ public actor SearchCoordinator {
   }
 
   private enum Update: Sendable {
-    case subscribe(MailboxWorker.Inbox)
+    case subscribe(Source)
+    case rescan(MailboxScope)
     case snapshot(MailboxWorker.Snapshot)
   }
 
@@ -334,6 +335,10 @@ public actor SearchCoordinator {
 }
 
 extension SearchCoordinator {
+  package func recheckBodies(in scope: MailboxScope) {
+    observer?.yield(.rescan(scope))
+  }
+
   /// Live Inbox subscriptions for both pilot hosts. Keep accepting commits from the other windows.
   package func observeInboxes(query: String = "", _ show: @MainActor @Sendable (MailboxProjection, Bool) -> Void) async throws {
     guard observer == nil else { throw MailboxFailure.conflict }
@@ -348,7 +353,7 @@ extension SearchCoordinator {
     }
     var failures = [MailboxScope: MailboxProjection.Coverage]()
     for worker in workers {
-      do { sink.yield(.subscribe(try await open(worker, token: token).inbox)) }
+      do { sink.yield(.subscribe(try await open(worker, token: token))) }
       catch MailboxFailure.deviceRevoked {
         throw await revoke()
       } catch {
@@ -365,41 +370,56 @@ extension SearchCoordinator {
       var latest = [MailboxScope: MailboxWorker.Snapshot]()
       let filter = query.isEmpty ? nil : SavedQuery(query)
       var matches = [MailboxScope: MailboxProjection]()
+      let rank = Dictionary(uniqueKeysWithValues: workers.enumerated().map { ($0.element.scope, $0.offset) })
       for await update in updates {
         try check(token)
         switch update {
-        case .subscribe(let inbox):
+        case .subscribe(let source):
+          let inbox = source.inbox
           guard subscribed.insert(inbox.id).inserted else { continue }
+          let scope = source.worker.scope
+          if filter != nil {
+            await source.worker.observeBodies(in: inbox) { sink.yield(.rescan(scope)) }
+          }
           group.addTask {
-            for await snapshot in inbox.snapshots { sink.yield(.snapshot(snapshot)) }
+            for await snapshot in inbox.snapshots {
+              sink.yield(filter == nil ? .snapshot(snapshot) : .rescan(scope))
+            }
             sink.finish()
           }
+          continue
         case .snapshot(let snapshot):
           let scope = snapshot.revision.scope
           failures[scope] = nil
-          if let filter {
-            guard let source = sources[scope] else { throw MailboxFailure.invalidated }
-            do {
-              matches[scope] = try await readSaved(.inboxes, from: source, query: filter, pins: [], token: token)
-            } catch MailboxFailure.conflict {
-              // A newer publication overtook the scan. Consume it without closing this window.
-              continue
-            } catch MailboxFailure.deviceRevoked {
-              throw await revoke()
-            }
-            guard matches.count + failures.count == workers.count else { continue }
-            try check(token)
-            current.rows = matches.values.flatMap(\.rows).sorted(by: MailboxProjection.Row.newer)
-            current.coverage = matches.values.flatMap(\.coverage) + failures.values
-          } else {
-            latest[scope] = snapshot
-            guard latest.count + failures.count == workers.count else { continue }
-            current = MailboxProjection(inboxes: Array(latest.values), profile: profile, failures: Array(failures.values))
+          latest[scope] = snapshot
+          guard latest.count + failures.count == workers.count else { continue }
+          current = MailboxProjection(inboxes: Array(latest.values), profile: profile, failures: Array(failures.values))
+        case .rescan(let scope):
+          guard let filter, let source = sources[scope] else { continue }
+          do {
+            matches[scope] = try await readSaved(.inboxes, from: source, query: filter, pins: [], token: token)
+            failures[scope] = nil
+          } catch MailboxFailure.deviceRevoked {
+            throw await revoke()
+          } catch MailboxFailure.conflict {
+            matches[scope] = nil
+            var coverage = MailboxProjection.Coverage(scope: scope)
+            coverage.failure = .conflict
+            failures[scope] = coverage
           }
-          let ready = await canUndo()
+          guard matches.count + failures.count == workers.count else { continue }
           try check(token)
-          await show(current, ready)
+          current.rows = matches.values.flatMap(\.rows).sorted {
+            if $0.id.receivedAt != $1.id.receivedAt { return $0.id.receivedAt > $1.id.receivedAt }
+            let left = $0.id.thread.scope, right = $1.id.thread.scope
+            if left != right { return rank[left, default: 0] < rank[right, default: 0] }
+            return $0.id.message < $1.id.message
+          }
+          current.coverage = matches.values.flatMap(\.coverage) + failures.values
         }
+        let ready = await canUndo()
+        try check(token)
+        await show(current, ready)
       }
     }
     try check(token)
@@ -413,7 +433,7 @@ extension SearchCoordinator {
         try await worker.reconnect()
         if let observer, sources[worker.scope] == nil {
           let source = try await open(worker, token: request)
-          observer.yield(.subscribe(source.inbox))
+          observer.yield(.subscribe(source))
         }
       } catch MailboxFailure.deviceRevoked {
         throw await revoke()

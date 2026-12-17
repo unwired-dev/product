@@ -276,6 +276,12 @@ struct MailWindow<Document: View>: View {
   }
 
   private func refresh() async {
+    #if os(iOS)
+      if mobile?.searchAll == true {
+        attempt += 1
+        return
+      }
+    #endif
     await connections[connection].reconnect()
     await model.reconnect()
   }
@@ -365,11 +371,14 @@ struct MailWindow<Document: View>: View {
             #endif
             Text(subtitle).font(scale == 1 ? .subheadline : .footnote).foregroundStyle(colors.secondary)
           }
-          if model.readOnly {
+          if model.readOnly && !snapshot.coverage.isEmpty {
             Text("Read only until refreshed").font(.caption)
           }
           if model.actionFailed {
             Text("Couldn’t update Inbox").font(.caption)
+            #if os(iOS)
+              if searching { Button("Try Again") { attempt += 1 }.frame(minHeight: 44) }
+            #endif
           }
           if snapshot.pending > 0 {
             Text("\(snapshot.pending) waiting to sync").font(.caption)
@@ -414,7 +423,7 @@ struct MailWindow<Document: View>: View {
               } else if rows.isEmpty, let mobile, mobile.showsCurrentResults {
                 if !searching && !snapshot.rows.isEmpty {
                   Text(mobile.catalog.text("filters.emptyDetail")).foregroundStyle(colors.secondary).padding()
-                } else if !mobile.query.isEmpty {
+                } else if !mobile.query.isEmpty && !model.actionFailed {
                   ContentUnavailableView.search(text: mobile.query)
                 }
               }
@@ -508,6 +517,8 @@ struct MailWindow<Document: View>: View {
     let rowHeight: CGFloat = scale > 1 && !selected && separator ? 69 : 68
     var label = (message.unread ? "Unread, " : "") + message.sender + ", " + message.subject
     #if os(iOS)
+      let mailbox = mobile?.mailboxLabel(for: row.id)
+      if let mailbox { label += ", " + mailbox }
       if let mobile, mobile.searching, let saved = row.savedBody {
         label += ", " + mobile.catalog.text(saved ? "search.saved" : "search.download")
       }
@@ -530,6 +541,9 @@ struct MailWindow<Document: View>: View {
           }
           .frame(minHeight: compact ? 22 : nil)
           resultText(message.subject).frame(minHeight: compact ? 20 : nil)
+          #if os(iOS)
+            if let mailbox { Text(mailbox).font(.footnote).foregroundStyle(selected ? .white : colors.secondary) }
+          #endif
           Text(message.preview).foregroundStyle(selected ? .white : colors.secondary)
             .frame(minHeight: compact ? 20 : nil)
         }
@@ -555,8 +569,10 @@ struct MailWindow<Document: View>: View {
       .contextMenu {
         Button("Open", systemImage: "envelope.open") { model.select(row.id) }
         if !model.readOnly {
-          Button(message.unread ? "Mark as Read" : "Mark as Unread", systemImage: "envelope") {
-            model.change(.toggleRead, row.id)
+          if model.canMarkRead(row) {
+            Button(message.unread ? "Mark as Read" : "Mark as Unread", systemImage: "envelope") {
+              model.change(.toggleRead, row.id)
+            }
           }
           if model.snapshot?.canTrash(row) == true {
             Button("Delete", systemImage: "trash", role: .destructive) { model.change(.trash, row.id) }

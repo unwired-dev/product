@@ -15,8 +15,10 @@
     var body: some View {
       Menu("More", systemImage: "ellipsis") {
         if let id = scene.inbox.selection, !scene.inbox.readOnly {
-          Button(scene.inbox.selected?.message.unread == true ? "Mark as Read" : "Mark as Unread") {
-            scene.inbox.change(.toggleRead, id)
+          if let row = scene.inbox.selected, scene.inbox.canMarkRead(row) {
+            Button(row.message.unread ? "Mark as Read" : "Mark as Unread") {
+              scene.inbox.change(.toggleRead, id)
+            }
           }
           if let row = scene.inbox.selected, scene.inbox.snapshot?.canTrash(row) == true {
             Button("Delete", systemImage: "trash", role: .destructive) { scene.inbox.change(.trash, id) }

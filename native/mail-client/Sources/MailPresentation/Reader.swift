@@ -56,6 +56,11 @@ struct Reader<Document: View>: View {
             if !compact { Text(message.address).foregroundStyle(colors.secondary) }
           }
           .frame(minHeight: compact ? 22 : nil)
+          #if os(iOS)
+            if let id = model.selection, let label = mobile?.mailboxLabel(for: id) {
+              Text(label).font(caption).foregroundStyle(colors.secondary)
+            }
+          #endif
           if let recipients = message.recipients {
             Text((compact ? "to " : "To: ") + recipients.joined(separator: ", "))
               .font(caption).foregroundStyle(colors.secondary)

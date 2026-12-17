@@ -58,20 +58,35 @@ import MailDomain
     self.now = now
   }
 
+  private static func shown(_ fields: Fields, connection: String) -> Bool {
+    guard let section = fields["sectionShown:" + connection] else { return true }
+    guard let value = section["value"] as? NSNumber, CFGetTypeID(value) == CFBooleanGetTypeID()
+    else { return false }
+    return value.boolValue && section["conflict"] == nil
+  }
+
+  package func visibleInboxes(_ workers: [MailboxWorker], profile: String) async throws -> [MailboxWorker] {
+    let local = try await localPreferences(.inbox, profile: profile)
+    return try Self.visibleInboxes(workers, account: account, profile: profile, document: local.document)
+  }
+
+  static func visibleInboxes(_ workers: [MailboxWorker], account: String, profile: String, document: String?) throws
+    -> [MailboxWorker]
+  {
+    let fields = try WorkflowPreferences(document, profile: profile).fields
+    return workers.filter {
+      $0.scope.account.id == account && $0.owner.profile == profile && shown(fields, connection: $0.scope.connection.id)
+    }
+  }
+
   // Either copy can contain a hide the other device has not seen yet.
   static func visible(_ rules: NotificationRules, profile: String, connection: String) -> Bool {
-    func shown(_ fields: Fields) -> Bool {
-      guard let section = fields["sectionShown:" + connection] else { return true }
-      guard let value = section["value"] as? NSNumber, CFGetTypeID(value) == CFBooleanGetTypeID()
-      else { return false }
-      return value.boolValue && section["conflict"] == nil
-    }
     do {
-      guard try shown(WorkflowPreferences(rules.local, profile: profile).fields) else { return false }
+      guard try shown(WorkflowPreferences(rules.local, profile: profile).fields, connection: connection) else { return false }
       guard let published = rules.published else { return true }
       let record = try WorkflowPreferences.object(published)
       guard record["profile"] as? String == profile else { return false }
-      return try shown(WorkflowPreferences.checked(record))
+      return try shown(WorkflowPreferences.checked(record), connection: connection)
     } catch { return false }
   }
 

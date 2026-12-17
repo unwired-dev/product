@@ -95,6 +95,7 @@ public actor MailboxWorker {
   let owner: MailboxOwner
   private let now: @Sendable () -> Int64
   private var windows: [UUID: AsyncStream<Snapshot>.Continuation] = [:]
+  private var bodyObservers = [UUID: @Sendable () -> Void]()
   private var searches = [UUID: UUID]()
   private var undoable = [UUID: Undo]()
   private var undoInFlight = Set<UUID>()
@@ -184,9 +185,25 @@ public actor MailboxWorker {
   public func close(_ inbox: Inbox) { close(inbox.id) }
 
   private func close(_ id: UUID) {
+    bodyObservers[id] = nil
     windows.removeValue(forKey: id)?.finish()
     searches[id] = nil
     undoable[id] = nil
+  }
+
+  func observeBodies(in inbox: Inbox, changed: @escaping @Sendable () -> Void) {
+    if windows[inbox.id] != nil { bodyObservers[inbox.id] = changed }
+  }
+
+  private func bodiesChanged() {
+    // Admission may evict other bodies without changing the mailbox revision.
+    for changed in bodyObservers.values { changed() }
+  }
+
+  func validateScan(_ base: MailboxDocument) async throws {
+    // Display-only reads suppress a previous Profile's pending operations.
+    let fresh = try await read(displayOnly: true).0
+    guard fresh.revision == base.revision, fresh.cacheOnly == base.cacheOnly else { throw MailboxFailure.conflict }
   }
 
   func savedState(_ view: MailView, in inbox: Inbox) async throws -> (MailboxDocument, InboxState, MailboxProjection.Coverage) {
@@ -350,7 +367,9 @@ public actor MailboxWorker {
   private func admission(for match: InboxMessage?, in state: InboxState, revision: MailboxRevision) -> BodyAdmission? {
     if let match, !state.messages.contains(where: match.identifies),
       state.views?.contains(where: { $0.messages.contains(where: match.identifies) }) != true { return nil }
-    return BodyAdmission(revision: revision, inbox: state.projected, now: now())
+    return BodyAdmission(revision: revision, inbox: state.projected, now: now()) { [weak self] in
+      await self?.bodiesChanged()
+    }
   }
 
   // The request belongs to this connection. A refresh may replace one subscriber's

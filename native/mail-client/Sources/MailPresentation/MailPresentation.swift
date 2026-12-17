@@ -5,6 +5,7 @@ import Observation
 /// Create one per scene. A selection never crosses a subscription boundary.
 @Observable final class InboxModel {
   private let workers: [MailboxWorker]
+  private let preferences: PreferenceStore?
   private var window: SearchCoordinator?
   private var reader: Task<Void, Never>?
   private(set) var loadedQuery: String?
@@ -25,8 +26,10 @@ import Observation
 
   private(set) var assistance: AssistanceSession?
 
-  init(workers: [MailboxWorker], readOnly: Bool = false, assistance settings: AssistanceSettings? = nil) {
+  init(workers: [MailboxWorker], readOnly: Bool = false, assistance settings: AssistanceSettings? = nil,
+    preferences: PreferenceStore? = nil) {
     self.workers = workers
+    self.preferences = preferences
     comparison = readOnly
     if let settings, workers.count == 1, let worker = workers.first, let profile = worker.scope.profile {
       assistance = settings.session(profile: profile, mailbox: worker.scope) { [weak self] in
@@ -46,17 +49,34 @@ import Observation
   var canUndo: Bool { archived && canChange }
   private var canChange: Bool { !saving && !readOnly }
 
+  func canMarkRead(_ row: MailboxProjection.Row) -> Bool {
+    canChange && row.message.draft != true && snapshot?.coverage.contains {
+      $0.scope == row.id.thread.scope && !$0.cacheOnly && $0.failure == nil
+    } == true
+  }
+
   func observe(profile: String, query: String = "") async {
+    guard !Task.isCancelled else { return }
+    let previous = window
+    reset()
+    unavailable = false
+    await previous?.close()
     let coordinator: SearchCoordinator
     do {
       guard let account = workers.first?.scope.account else { throw MailboxFailure.unavailable }
-      coordinator = try SearchCoordinator(account: account, profile: profile, workers: workers)
-    } catch { unavailable = true; return }
-    let previous = window
-    reset()
+      let eligible = try await preferences?.visibleInboxes(workers, profile: profile) ?? workers
+      try Task.checkCancellation()
+      if eligible.isEmpty {
+        snapshot = MailboxProjection()
+        loadedQuery = query
+        return
+      }
+      coordinator = try SearchCoordinator(account: account, profile: profile, workers: eligible)
+    } catch {
+      if !Task.isCancelled { unavailable = true }
+      return
+    }
     window = coordinator
-    unavailable = false
-    await previous?.close()
     do {
       try await coordinator.observeInboxes(query: query) { [weak self] value, ready in
         guard let self, window === coordinator else { return }
@@ -75,8 +95,8 @@ import Observation
   }
 
   private func reset() {
-    select(nil)
     window = nil
+    select(nil)
     snapshot = nil
     loadedQuery = nil
     saving = false
@@ -85,6 +105,9 @@ import Observation
   }
 
   func select(_ id: MailboxProjection.ID?) {
+    if let window, let query = loadedQuery, !query.isEmpty, let scope = (id ?? selection)?.thread.scope {
+      Task { await window.recheckBodies(in: scope) }
+    }
     assistance?.cancel()
     readerFailed = false
     reader?.cancel()
@@ -136,7 +159,8 @@ import Observation
   }
 
   func change(_ action: SearchCoordinator.Action, _ id: MailboxProjection.ID) {
-    guard canChange, snapshot?.rows.contains(where: { $0.id == id }) == true else { return }
+    guard canChange, let row = snapshot?.rows.first(where: { $0.id == id }),
+      action != .toggleRead || canMarkRead(row) else { return }
     lastChange = action
     apply { window in
       try await window.select([id])

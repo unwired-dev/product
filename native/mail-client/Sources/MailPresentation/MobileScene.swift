@@ -82,6 +82,7 @@ struct InboxFilter: Equatable {
   let drafts: DraftRepository
   let catalog: InterfaceCatalog
   private let transfer: (@Sendable () -> any RemoteImages)?
+  private let preferences: PreferenceStore?
   let outbox: OutboxProcessor?
   private(set) var index = 0
   private(set) var inbox: InboxModel
@@ -115,13 +116,27 @@ struct InboxFilter: Equatable {
     didSet {
       guard oldValue != searchAll else { return }
       inbox.select(nil)
-      inbox = searchAll ? InboxModel(workers: profileMailboxes.map(\.worker)) : connection.model()
+      inbox = searchAll ? InboxModel(workers: profileMailboxes.map(\.worker), preferences: preferences) : connection.model()
       inbox.transfer = transfer
     }
   }
   var readerMailbox: InboxConnection? {
     guard let id = inbox.selection else { return nil }
     return profileMailboxes.first { $0.worker.scope == id.thread.scope }
+  }
+  var newMessageSender: Draft.Sender? {
+    let source = readerMailbox ?? connection
+    if source.canSend { return source.sender }
+    let mailboxes = profileMailboxes
+    if let preferred = mailboxes.first(where: \.preferred) {
+      return preferred.canSend ? preferred.sender : nil
+    }
+    return mailboxes.first(where: \.canSend)?.sender
+  }
+
+  func mailboxLabel(for id: MailboxProjection.ID) -> String? {
+    guard searchAll, let mailbox = profileMailboxes.first(where: { $0.worker.scope == id.thread.scope }) else { return nil }
+    return catalog.text("inbox.inMailbox", values: ["mailbox": mailbox.address])
   }
   var failure = false
   var undo: OutboxEntry?
@@ -134,10 +149,11 @@ struct InboxFilter: Equatable {
   private var restored: String?
 
   public init(connections: [InboxConnection], drafts: DraftRepository, outbox: OutboxProcessor?,
-    catalog: InterfaceCatalog, transfer: (@Sendable () -> any RemoteImages)? = nil)
+    catalog: InterfaceCatalog, preferences: PreferenceStore? = nil, transfer: (@Sendable () -> any RemoteImages)? = nil)
   {
     precondition(!connections.isEmpty && connections.allSatisfy { $0.workers.count == 1 })
     self.connections = connections
+    self.preferences = preferences
     self.drafts = drafts
     self.outbox = outbox
     self.catalog = catalog
@@ -382,9 +398,11 @@ struct InboxFilter: Equatable {
   func open(new: Draft? = nil, id: String? = nil, recovering: Bool = false, reminder: Bool = false,
     forwarding: [@Sendable () async throws -> Data]? = nil) {
     guard !retired, !opening, composer == nil else { return }
-    if let new {
-      guard profileMailboxes.contains(where: { $0.canSend && $0.worker.scope.connection.id == new.connection }) else { return }
-    } else if id == nil && !connection.canSend { return }
+    let draft = new ?? (id == nil ? newMessageSender?.message() : nil)
+    if id == nil {
+      guard let draft, profileMailboxes.contains(where: { $0.canSend && $0.worker.scope.connection.id == draft.connection })
+      else { return }
+    }
     opening = true
     Task { [self] in
       defer { opening = false }
@@ -405,7 +423,8 @@ struct InboxFilter: Equatable {
         if let id {
           session = try await drafts.open(id: id, profile: profile, restoring: recovering)
         } else {
-          let value = try await drafts.create(new ?? connection.sender.message(), profile: profile)
+          guard let draft else { return }
+          let value = try await drafts.create(draft, profile: profile)
           session = try await drafts.open(id: value.draft.id, profile: profile)
         }
         guard !retired else { return }

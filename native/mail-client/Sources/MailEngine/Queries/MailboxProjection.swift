@@ -15,6 +15,8 @@ extension MailboxWorker.Row {
 }
 
 public struct MailboxProjection: Sendable {
+  package init() {}
+
   public struct ThreadID: Sendable, Hashable {
     public let scope: MailboxScope
     public let profile, thread: String

@@ -189,6 +189,7 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
 @MainActor func liveSearchKeepsMatchesInNewestFirstOrder(acrossMailboxes: Bool) async throws {
   let first = Gmail(count: 6), second = Gmail(count: 2)
   for index in 1...6 { await first.received(String(index), at: (index % 2) * 86400 + index) }
+  await first.received("4", at: 2)
   var workers = [await first.worker()]
   if acrossMailboxes { workers.append(await second.worker()) }
   for worker in workers { try await worker.refresh() }
@@ -196,17 +197,43 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   let observing = Task { await model.observe(profile: "personal", query: "is:unread") }
   defer { observing.cancel() }
   try await waitFor { model.snapshot != nil }
-  let initial = acrossMailboxes ? 8 : 6
+  let expected = ["5", "3", "1", "6", "2", "4"] + (acrossMailboxes ? ["2", "1"] : [])
   for offset in 0..<3 {
     let rows = try #require(model.snapshot?.rows)
-    #expect(rows.count == initial - offset)
-    #expect(rows.map(\.id) == rows.sorted(by: MailboxProjection.Row.newer).map(\.id))
+    #expect(rows.map(\.id.message) == Array(expected.dropFirst(offset)))
     #expect(rows.allSatisfy { $0.message.unread })
     let row = try #require(rows.first)
     model.change(.toggleRead, row.id)
     try await waitFor { !model.saving && (model.unavailable || model.snapshot?.rows.count == rows.count - 1) }
     try #require(!model.unavailable)
   }
+}
+
+@Test @MainActor func widenedSearchWaitsForReadableVisibilityPreferences() throws {
+  let workers = [Offline("hidden").worker(), Offline("shown").worker(), Offline("other", account: "elsewhere").worker()]
+  let document = #"{"profiles":[{"profile":"personal","fields":{"sectionShown:hidden":{"value":false,"at":1}}}]}"#
+  let visible = try PreferenceStore.visibleInboxes(workers, account: "test", profile: "personal", document: document)
+  #expect(visible.map { $0.scope.connection.id } == ["shown"])
+  #expect(throws: SyncFailure.rejected) {
+    try PreferenceStore.visibleInboxes(workers, account: "test", profile: "personal", document: "{}")
+  }
+}
+
+@Test(.timeLimit(.minutes(1))) @MainActor func widenedSearchChecksReadAccessPerMailbox() async throws {
+  let live = Gmail(count: 1, account: "test")
+  let worker = await live.worker()
+  try await worker.refresh()
+  let offline = Offline("offline")
+  let model = InboxModel(workers: [worker, offline.worker()])
+  let observing = Task { await model.observe(profile: "personal", query: "is:unread") }
+  defer { observing.cancel() }
+  try await waitFor { model.snapshot != nil }
+  let rows = try #require(model.snapshot).rows
+  let cached = try #require(rows.first { $0.id.thread.scope == offline.scope })
+  let online = try #require(rows.first { $0.id.thread.scope == worker.scope })
+  #expect(!model.canMarkRead(cached) && model.canMarkRead(online))
+  model.change(.toggleRead, cached.id)
+  #expect(!model.saving)
 }
 
 @Test(.timeLimit(.minutes(1))) @MainActor func windowsCanUndoSeparateArchives() async throws {
@@ -330,6 +357,26 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
 }
 
 #if os(macOS)
+  @Test(.timeLimit(.minutes(1))) @MainActor func liveSearchTracksBodyAdmissionInAnotherWindow() async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    try await store.command("bodies")
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let model = InboxModel(workers: [worker])
+    let search = Task { await model.observe(profile: "personal", query: "subject:Styled") }
+    defer { search.cancel() }
+    try await waitFor { model.snapshot != nil }
+    let first = try #require(model.snapshot?.rows.first)
+    try #require(first.savedBody == false)
+    let other = try SearchCoordinator(account: store.scope.account, profile: "personal", workers: [worker])
+    _ = try await other.project(.inboxes)
+    _ = try await other.reader(first.id)
+    try await waitFor { model.snapshot?.rows.first?.savedBody == true }
+    #expect(model.selection == nil && model.loadedQuery == "subject:Styled")
+    await other.close()
+  }
+
   @Test func graphMoveSupersedesAnotherWindowsRestore() async throws {
     let store = try Outlook()
     let worker = MailboxWorker(mailbox: store, profile: "personal")

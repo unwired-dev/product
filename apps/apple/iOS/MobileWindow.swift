@@ -187,9 +187,10 @@
             return InboxConnection(address: identity.address, worker: worker, canSend: identity.canSend,
               preferred: identity.preferred, assistance: session.assistance) {}
           }
-          guard !connections.isEmpty else { return }
+          guard let first = runtime.workers.first else { return }
           scene = MobileScene(connections: connections, drafts: runtime.drafts, outbox: runtime.outbox,
-            catalog: session.catalog, transfer: { AppleRemoteImages() })
+            catalog: session.catalog, preferences: PreferenceStore(adapter, account: first.scope.account),
+            transfer: { AppleRemoteImages() })
         } catch { unavailable = true }
       #else
         Task {
