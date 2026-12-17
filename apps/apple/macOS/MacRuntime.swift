@@ -29,7 +29,11 @@ import Observation
             throw MailboxFailure.unavailable
           }
           let profiles = Set(workers.map { $0.scope.profile ?? "personal" })
-          mail = MacMail(refresh: refresh, connections: connections,
+          let identities = zip(workers, connections).map { worker, connection in
+            MacIdentity(profile: worker.scope.profile ?? "personal", id: worker.scope.connection.id,
+              address: connection.address, available: true, chosen: false)
+          }
+          mail = MacMail(refresh: refresh, connections: connections, identities: identities,
             profiles: ["personal": "Personal", "work": "Work"].filter { profiles.contains($0.key) },
             startupProfile: "personal", places: storage.places)
         } catch {
@@ -77,7 +81,7 @@ import Observation
         }
         let available = Set(refresh.workers.compactMap(\.scope.profile))
         guard let first = refresh.workers.first?.scope.profile else { mail = nil; return }
-        mail = MacMail(refresh: refresh, connections: connections, profiles: profiles.filter { available.contains($0.key) },
+        mail = MacMail(refresh: refresh, connections: connections, identities: windows.identities, profiles: profiles.filter { available.contains($0.key) },
           startupProfile: available.contains("default") ? "default" : first,
           places: windows.places, assistance: session.assistance)
       } catch { mail = nil }
@@ -85,10 +89,13 @@ import Observation
   #endif
 }
 
-@MainActor final class MacMail {
-  fileprivate let refresh: RefreshCoordinator
+@MainActor @Observable final class MacMail {
+  private(set) var version = 0
+  var recovering = false
+  let refresh: RefreshCoordinator
   fileprivate let assistance: AssistanceSettings?
   let connections: [InboxConnection]
+  let identities: [MacIdentity]
   let profiles: [String: String]
   private let fallback: String
   private var startupKey: String {
@@ -106,48 +113,58 @@ import Observation
   }
   private let places: MacWindowPlaces
 
-  fileprivate init(refresh: RefreshCoordinator, connections: [InboxConnection], profiles: [String: String],
+  fileprivate init(refresh: RefreshCoordinator, connections: [InboxConnection], identities: [MacIdentity], profiles: [String: String],
     startupProfile: String, places: MacWindowPlaces, assistance: AssistanceSettings? = nil)
   {
     self.refresh = refresh
     self.connections = connections
+    self.identities = identities
     self.profiles = profiles
     fallback = startupProfile
     self.places = places
     self.assistance = assistance
+    refresh.outgoingChanged = { [weak self] in self?.version += 1 }
   }
 
   func profile(_ connection: InboxConnection) -> String {
     connection.workers.first?.scope.profile ?? "personal"
   }
 
-  func composer(connection: String, revision: DraftRevision?, window: Bool,
+  func composer(connection: String, existing: Draft?, restoring: Bool = false, window: Bool,
     expand: ((DraftRevision) async throws -> Void)?) async throws -> ComposerModel
   {
     guard MacRuntime.shared.mail === self,
-      let source = connections.first(where: { $0.workers.first?.scope.connection.id == connection })
+      let source = identities.first(where: { $0.id == connection })
     else { throw DraftFailure.stale }
-    let owner = profile(source)
-    let senders = connections.compactMap { item -> Draft.Sender? in
-      guard profile(item) == owner, let worker = item.workers.first else { return nil }
-      return Draft.Sender(connection: worker.scope.connection.id, address: item.address)
+    let owner = source.profile
+    let senders = identities.filter { $0.profile == owner && $0.available }.map {
+      Draft.Sender(connection: $0.id, address: $0.address)
     }
     let draft: Draft
-    if let revision {
-      guard senders.contains(where: {
-        $0.connection == revision.draft.connection && $0.address == revision.draft.from
-      }) else { throw DraftFailure.stale }
-      draft = revision.draft
+    if let existing {
+      guard existing.connection == connection else { throw DraftFailure.stale }
+      draft = existing
     } else {
+      guard source.available || source.chosen else { throw DraftFailure.unavailable }
       let sender = Draft.Sender(connection: connection, address: source.address)
       draft = try await refresh.drafts.create(sender.message(), profile: owner).draft
     }
-    let editor = try await refresh.drafts.open(id: draft.id, profile: owner)
+    let editor = try await refresh.drafts.open(id: draft.id, profile: owner, restoring: restoring)
     guard MacRuntime.shared.mail === self, editor.value == draft else { throw DraftFailure.stale }
     return ComposerModel(session: editor, senders: senders, assistance: assistance, window: window, expand: expand) {
       [weak self] revision in
       guard let self, MacRuntime.shared.mail === self else { throw DraftFailure.stale }
-      _ = try await self.refresh.outbox.admit(revision, profile: owner)
+      let entry = try await self.refresh.outbox.admit(revision, profile: owner)
+      guard MacRuntime.shared.mail === self else { return }
+      let app = UnwiredMac.shared
+      var targets = app.inboxes.filter { $0.mail === self && $0.inbox?.profile == owner }
+      if targets.isEmpty {
+        let target = app.make(.inbox)
+        target.select(owner)
+        target.show()
+        targets = [target]
+      }
+      for target in targets { target.inbox?.outgoing?.admitted(entry) }
     }
   }
 

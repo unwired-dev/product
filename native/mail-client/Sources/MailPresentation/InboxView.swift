@@ -191,7 +191,11 @@ struct MailWindow<Document: View>: View {
             .fontWeight(.semibold).foregroundStyle(colors.secondary)
             .padding(.leading, 8).padding(.top, 14).padding(.bottom, 4)
           ForEach(connections.indices, id: \.self) { index in
+            #if os(macOS)
+            let active = desktop?.outgoing?.folder == nil && index == connection
+            #else
             let active = index == connection
+            #endif
             Button {
               connection = index
             } label: {
@@ -209,6 +213,9 @@ struct MailWindow<Document: View>: View {
             .buttonStyle(.plain)
             .accessibilityAddTraits(active ? .isSelected : [])
           }
+          #if os(macOS)
+            desktop?.outgoing?.sidebar
+          #endif
         }
         .font(scale == 1 ? .body : .subheadline)
         .foregroundStyle(colors.primary)
@@ -222,14 +229,27 @@ struct MailWindow<Document: View>: View {
         }
       #endif
     } content: {
-      list().navigationSplitViewColumnWidth(340 * scale)
+      #if os(macOS)
+        if let outgoing = desktop?.outgoing, outgoing.folder != nil { outgoing.list }
+        else { list().navigationSplitViewColumnWidth(340) }
+      #else
+        list().navigationSplitViewColumnWidth(340 * scale)
+      #endif
     } detail: {
-      detail()
+      #if os(macOS)
+        if let outgoing = desktop?.outgoing, outgoing.folder != nil { outgoing.detail }
+        else { detail() }
+      #else
+        detail()
+      #endif
     }
     .navigationSplitViewStyle(.balanced)
   }
 
   private func refresh() async {
+    #if os(macOS)
+      if let desktop { await desktop.refresh(); return }
+    #endif
     await connections[connection].reconnect()
     await model.reconnect()
   }
@@ -317,7 +337,12 @@ struct MailWindow<Document: View>: View {
         .safeAreaInset(edge: .bottom) {
           if model.canUndo {
             HStack(spacing: 16) {
-              Label("Archived", systemImage: "archivebox")
+              #if os(macOS)
+                if model.trashed { Label("Moved to Trash", systemImage: "trash") }
+                else { Label("Archived", systemImage: "archivebox") }
+              #else
+                Label("Archived", systemImage: "archivebox")
+              #endif
               Button("Undo") { model.restore() }.keyboardShortcut("z")
             }
             .fontWeight(.semibold).padding(.horizontal, 18)

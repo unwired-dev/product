@@ -98,15 +98,18 @@ private let sender = Draft.Sender(connection: "home", address: "me@example.org",
     let vault = DraftFixture()
     let model = try await openComposer(vault)
     model.editor.view.string = "Last native edit"
-    await model.returnToInbox { _ in throw DraftFailure.unavailable }
-    #expect(!model.closed && model.editor.view.isEditable)
-    model.editor.view.string = "Edited after refusal"
     var received: DraftSession?
+    var attempts = 0
     await model.returnToInbox { saved in
+      attempts += 1
+      if attempts == 1 { throw DraftFailure.unavailable }
       let target = try await DraftRepository(vault).open(id: saved.draft.id, profile: "personal")
       #expect(target.value == saved.draft)
       received = target
     }
+    #expect(!model.closed && model.editor.view.isEditable)
+    model.editor.view.string = "Edited after refusal"
+    await model.retrySave()
     #expect(model.closed && received?.value.body.text == "Edited after refusal")
   }
 

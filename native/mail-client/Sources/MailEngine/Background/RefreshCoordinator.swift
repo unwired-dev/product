@@ -9,6 +9,7 @@ import MailDomain
   public enum Action: Sendable { case archive, read }
   public let outbox: OutboxProcessor
   public let workers: [MailboxWorker]
+  public var outgoingChanged: (() -> Void)?
   public var drafts: DraftRepository { outbox.repository }
 
   public func matches(account: MailboxScope.Account, scopes: [MailboxScope]) -> Bool {
@@ -51,6 +52,7 @@ import MailDomain
     outbox.activeMailbox = { [workers = self.workers] scope in workers.first { $0.scope == scope } }
     outbox.repository.committed = { [weak self] revision, document, draftsChanged in
       self?.pending(revision, document)
+      self?.outgoingChanged?()
       if draftsChanged { Task { await self?.updateNotifications() } }
     }
   }

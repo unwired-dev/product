@@ -1,0 +1,189 @@
+#if os(macOS)
+  import MailDomain
+  import MailEngine
+  import SwiftUI
+
+  /// A window owns selection only. Admission, recovery and Undo use the account's one repository.
+  @Observable public final class MacOutgoing {
+    enum Folder { case drafts, outbox }
+    private let profile: String
+    private let runtime: RefreshCoordinator
+    private let catalog: InterfaceCatalog
+    private let open: (Draft) -> Void
+    private(set) var drafts = [Draft]()
+    private(set) var entries = [OutboxEntry]()
+    var folder: Folder? { didSet { selection = nil } }
+    private var selection: String?
+    private var refused: OutboxEntry?
+    private var returning = Set<String>()
+    private var failed = false
+    private var generation = 0
+
+    public init(profile: String, runtime: RefreshCoordinator, catalog: InterfaceCatalog,
+      open: @escaping (Draft) -> Void)
+    {
+      self.profile = profile
+      self.runtime = runtime
+      self.catalog = catalog
+      self.open = open
+    }
+
+    public func reload() async {
+      generation += 1
+      let request = generation
+      do {
+        let saved = try await runtime.drafts.list(profile: profile)
+        let pending = try await runtime.outbox.list(profile: profile)
+        guard generation == request, !Task.isCancelled else { return }
+        drafts = saved.map(\.draft).sorted { $0.updatedAt > $1.updatedAt }
+        entries = pending
+        if let refused, !pending.contains(refused) { self.refused = nil }
+        if pending.isEmpty && folder == .outbox { folder = nil }
+        failed = false
+      } catch {
+        guard generation == request, !Task.isCancelled else { return }
+        drafts = []
+        entries = []
+        failed = true
+      }
+    }
+
+    public func admitted(_ entry: OutboxEntry) {
+      generation += 1
+      drafts.removeAll { $0.id == entry.id }
+      if !entries.contains(where: { $0.id == entry.id }) { entries.append(entry) }
+      failed = false
+    }
+
+    func undo(_ entry: OutboxEntry) async {
+      guard editable(entry), entries.contains(entry), returning.insert(entry.id).inserted else { return }
+      defer { returning.remove(entry.id) }
+      do {
+        let restored = try await runtime.outbox.undo(entry, profile: profile)
+        open(restored)
+      } catch { refused = entry }
+      await reload()
+    }
+
+    private func editable(_ entry: OutboxEntry) -> Bool {
+      entry.editable && [.waiting, .queued, .failed].contains(entry.state)
+    }
+
+    private func title(_ draft: Draft) -> String {
+      draft.subject.isEmpty ? catalog.text("drafts.noSubject") : draft.subject
+    }
+
+    private func recipients(_ draft: Draft) -> String {
+      let names = (draft.to + draft.cc + draft.bcc).map { $0.name ?? $0.address }
+      return names.isEmpty ? catalog.text("drafts.noRecipients") : names.joined(separator: ", ")
+    }
+
+    private func status(_ entry: OutboxEntry) -> String {
+      switch entry.state {
+      case .queued: catalog.text("outbox.queued.offline_unlisted")
+      case .failed: catalog.text("outbox.notice.failed")
+      case .unknown: catalog.text("outbox.notice.unknown")
+      default: catalog.text("outbox.state." + entry.state.rawValue)
+      }
+    }
+
+    private func item(_ target: Folder, _ label: String, _ symbol: String, _ count: Int) -> some View {
+      Button { self.folder = target } label: {
+        HStack {
+          Label(self.catalog.text(label), systemImage: symbol)
+          Spacer()
+          if count > 0 { Text(String(count)).foregroundStyle(.secondary) }
+        }.padding(.horizontal, 8).frame(minHeight: 28).contentShape(Rectangle())
+          .background(folder == target ? Color.primary.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 6))
+      }.buttonStyle(.plain).accessibilityAddTraits(folder == target ? .isSelected : [])
+    }
+
+    @ViewBuilder var sidebar: some View {
+      item(.drafts, "drafts.heading", "doc", drafts.count)
+      if !entries.isEmpty { item(.outbox, "outbox.heading", "tray.and.arrow.up", entries.count) }
+    }
+
+    private var summary: String {
+      if folder == .drafts { return catalog.text("drafts.count", count: drafts.count) }
+      let attention = entries.filter { [.failed, .unknown].contains($0.state) }.count
+      let waiting = catalog.text("outbox.waiting", count: entries.count - attention)
+      guard attention > 0 else { return waiting }
+      return catalog.text("outbox.summary", values: [
+        "waiting": waiting, "attention": catalog.text("outbox.attention", count: attention)
+      ])
+    }
+
+    private func row(_ draft: Draft, entry: OutboxEntry? = nil) -> some View {
+      HStack {
+        Button {
+          self.selection = draft.id
+          if entry == nil { self.open(draft) }
+        } label: {
+          VStack(alignment: .leading, spacing: 4) {
+            Text(self.recipients(draft)).fontWeight(.semibold)
+            Text(self.title(draft))
+            Text(entry.map(self.status) ?? self.catalog.text("drafts.from", values: ["from": draft.from]))
+              .foregroundStyle(.secondary)
+          }.lineLimit(1).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+        }.buttonStyle(.plain)
+        if let entry, editable(entry) {
+          Button(catalog.text(entry.state == .waiting ? "outbox.undo" : "outbox.edit")) {
+            Task { await self.undo(entry) }
+          }.disabled(returning.contains(entry.id))
+        }
+      }.padding(12).background(selection == draft.id ? Color.primary.opacity(0.1) : .clear)
+    }
+
+    var list: some View {
+      VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: 6) {
+          Text(catalog.text(folder == .drafts ? "drafts.heading" : "outbox.heading")).font(.title3.bold())
+          Text(summary).font(.caption).foregroundStyle(.secondary)
+        }.padding(14)
+        Divider()
+        if failed {
+          Text(catalog.text("drafts.listFailed")).padding()
+          Button(catalog.text("outbox.tryAgain")) { Task { await self.reload() } }.padding()
+        } else if folder == .drafts && drafts.isEmpty {
+          ContentUnavailableView(catalog.text("drafts.empty"), systemImage: "doc",
+            description: Text(catalog.text("drafts.emptyDetail")))
+        } else {
+          ScrollView {
+            LazyVStack(spacing: 0) {
+              if folder == .drafts {
+                ForEach(drafts, id: \.id) { self.row($0); Divider() }
+              } else {
+                ForEach(entries, id: \.id) { self.row($0.draft, entry: $0); Divider() }
+              }
+            }
+          }
+        }
+        Spacer(minLength: 0)
+        if let refused, folder == .outbox {
+          HStack {
+            Text(catalog.text("outbox.notReturned", values: ["subject": title(refused.draft)]))
+            Button(catalog.text("outbox.tryAgain")) { Task { await self.undo(refused) } }
+          }.padding()
+        }
+      }.navigationSplitViewColumnWidth(340)
+    }
+
+    @ViewBuilder var detail: some View {
+      let entry = entries.first { $0.id == selection }
+      if let draft = folder == .drafts ? drafts.first(where: { $0.id == selection }) : entry?.draft {
+        ScrollView {
+          VStack(alignment: .leading, spacing: 12) {
+            Text(title(draft)).font(.title.bold())
+            Text(catalog.text("drafts.from", values: ["from": draft.from]))
+            Text(recipients(draft)).foregroundStyle(.secondary)
+            if let entry { Text(status(entry)).fontWeight(.semibold) }
+            Text(draft.body.map { $0.spans?.map(\.text).joined() ?? "" }.joined(separator: "\n"))
+              .font(.title3).textSelection(.enabled)
+          }.frame(maxWidth: .infinity, alignment: .leading).padding(40)
+        }
+      } else {
+        Text("No Thread Selected").font(.title3).foregroundStyle(.secondary)
+      }
+    }
+  }
+#endif

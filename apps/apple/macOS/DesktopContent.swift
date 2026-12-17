@@ -17,7 +17,9 @@ struct DesktopContent: View {
         GeometryReader { bounds in
           Group {
             if let inbox = host.inbox {
-              inbox.view { IsolatedDocument(rich: $0, fallback: $1) }
+              inbox.view { IsolatedDocument(rich: $0, fallback: $1, overrideZoom: inbox.zoom) }
+                .task(id: current.version) { await inbox.outgoing?.reload() }
+                .id(ObjectIdentifier(inbox))
             } else {
               Color.clear
             }
@@ -78,6 +80,7 @@ private struct InboxBar: View {
           .labelStyle(.iconOnly).buttonStyle(.plain)
       }
     }
+    .disabled(!inbox.allows(.search))
     .padding(.horizontal, 12).frame(maxWidth: 400, minHeight: 40).glassEffect()
     .frame(maxWidth: .infinity)
     .overlay(alignment: .trailing) {

@@ -13,6 +13,7 @@ import Observation
   let senders: [Draft.Sender]
   let templates: [Draft.Template]
   private let admit: (DraftRevision) async throws -> Void
+  private var retryHandoff: ((DraftRevision) async throws -> Void)?
   private let expand: ((DraftRevision) async throws -> Void)?
   private let opening: Placement
   private let openedID: String
@@ -211,6 +212,7 @@ import Observation
 
   public func keepEditing() { question = false }
   public func tearDown() {
+    retryHandoff = nil
     assistance?.cancel()
     detached = true
     question = false
@@ -228,10 +230,15 @@ import Observation
     await perform(.save, handoff: receive)
   }
 
+  func retrySave() async {
+    await perform(.save, handoff: retryHandoff)
+  }
+
   private func perform(_ action: Action, handoff: ((DraftRevision) async throws -> Void)?) async {
     guard !busy, !closed, !detached, !Task.isCancelled else { return }
     assistance?.cancel()
     question = false
+    retryHandoff = nil
     guard reading.isEmpty else { problem = .attachment; return }
     problem = nil
     // Read the native control synchronously, including input newer than its delegate callback.
@@ -282,6 +289,11 @@ import Observation
         return
       }
       closed = true
-    } catch { if !detached { problem = failure } }
+    } catch {
+      if !detached {
+        if failure == .save(.save) { retryHandoff = handoff }
+        problem = failure
+      }
+    }
   }
 }

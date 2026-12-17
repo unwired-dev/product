@@ -211,6 +211,30 @@ import Testing
   }
 }
 
+#if os(macOS)
+  @Test @MainActor func macOutboxUndoRestoresOnlyTheSendingProfilesDraft() async throws {
+    let vault = DeliveryFixture()
+    let entry = try await vault.admit()
+    let runtime = RefreshCoordinator(outbox: vault.reopen(), workers: [], hold: { _ in false },
+      release: {}, route: { _ in nil }, reconcile: { _ in })
+    defer { runtime.retire() }
+    var opened = [Draft]()
+    let personal = MacOutgoing(profile: "personal", runtime: runtime, catalog: InterfaceCatalog()) { opened.append($0) }
+    let work = MacOutgoing(profile: "work", runtime: runtime, catalog: InterfaceCatalog()) { opened.append($0) }
+    await work.reload()
+    await work.undo(entry)
+    #expect(work.entries.isEmpty && opened.isEmpty)
+    await personal.reload()
+    #expect(personal.entries == [entry] && personal.drafts.isEmpty)
+    personal.folder = .outbox
+    await personal.undo(entry)
+    #expect(personal.entries.isEmpty && personal.folder == nil)
+    #expect(opened == [entry.draft] && personal.drafts == opened)
+    await work.reload()
+    #expect(work.drafts.isEmpty && vault.submissions.isEmpty)
+  }
+#endif
+
 @Test @MainActor func retryAfterPeerAdmissionCannotSendAConflictCopy() async throws {
   #if os(macOS)
     _ = NSApplication.shared

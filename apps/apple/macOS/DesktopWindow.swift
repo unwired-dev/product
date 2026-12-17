@@ -78,10 +78,21 @@ import SwiftUI
     preservingPlace = place != nil && restored == nil
   }
 
-  private func select(_ id: String, place: MacPlace? = nil) {
+  func select(_ id: String, place: MacPlace? = nil) {
     guard let mail, mail === MacRuntime.shared.mail, mail.profiles[id] != nil else { return }
     let connections = mail.connections.filter { mail.profile($0) == id }
-    guard let next = MacInbox(profile: id, connections: connections, restoring: place) else { return }
+    let identities = mail.identities.filter { $0.profile == id }
+    let outgoing = MacOutgoing(profile: id, runtime: mail.refresh, catalog: catalog) { [weak self, weak mail] draft in
+      guard let self, self.mail === mail, profile == id else { return }
+      Task {
+        guard await self.finishDraft(), self.profile == id, self.mail === mail else { return }
+        do { try await self.openDraft(connection: draft.connection, existing: draft) }
+        catch { self.showFailure() }
+      }
+    }
+    guard let next = MacInbox(profile: id, connections: connections,
+      sendable: identities.filter(\.available).map(\.id), defaultSender: identities.first(where: \.chosen)?.id,
+      outgoing: outgoing, restoring: place) else { return }
     next.profiles = mail.profiles
     next.compose = { [weak self] in self?.newMessage() }
     next.commands = { [weak self] in self?.palette.toggle() }
@@ -100,6 +111,41 @@ import SwiftUI
     preservingPlace = false
     inbox = next
     profile = id
+    recover()
+  }
+
+  func windowDidBecomeKey(_ notification: Notification) { recover() }
+
+  private func recover() {
+    guard window.isKeyWindow, let mail, let inbox, !blocked, composer == nil, !mail.recovering else { return }
+    mail.recovering = true
+    Task {
+      defer { mail.recovering = false }
+      do {
+        let drafts = mail.refresh.drafts
+        for draft in try await drafts.recovered(profile: inbox.profile) {
+          guard window.isKeyWindow, self.inbox === inbox, !blocked, composer == nil,
+            mail === MacRuntime.shared.mail else { return }
+          let alert = NSAlert()
+          alert.messageText = catalog.text("drafts.recover.title")
+          alert.informativeText = catalog.text("drafts.recover.detail")
+          let restore = alert.addButton(withTitle: catalog.text("drafts.recover.restore"))
+          alert.window.defaultButtonCell = restore.cell as? NSButtonCell
+          restore.keyEquivalent = "\u{1b}"
+          alert.addButton(withTitle: catalog.text("drafts.recover.discard")).keyEquivalent = ""
+          let action = await alert.beginSheetModal(for: window)
+          guard self.inbox === inbox, mail === MacRuntime.shared.mail, !closed else { return }
+          if action == .alertSecondButtonReturn {
+            try await drafts.discardRecovery(id: draft.id, profile: inbox.profile)
+          } else {
+            try await openDraft(connection: draft.connection, existing: draft, restoring: true)
+            break
+          }
+        }
+      } catch {
+        if self.inbox === inbox { showFailure() }
+      }
+    }
   }
 
   func savePlace() {
@@ -128,19 +174,17 @@ import SwiftUI
     pendingMessage = false
     Task {
       guard await finishDraft(), self.inbox === inbox else { return }
-      do { try await openDraft(connection: connection, revision: nil) }
+      do { try await openDraft(connection: connection) }
       catch { showFailure() }
     }
   }
 
-  private func openDraft(connection: String, revision: DraftRevision?) async throws {
+  private func openDraft(connection: String, existing: Draft? = nil, restoring: Bool = false) async throws {
     guard !blocked, composer == nil, let mail, mail === MacRuntime.shared.mail,
-      let profile, mail.connections.contains(where: {
-        mail.profile($0) == profile && $0.workers.first?.scope.connection.id == connection
-      }) else { throw DraftFailure.unavailable }
+      let profile, mail.identities.contains(where: { $0.profile == profile && $0.id == connection }) else { throw DraftFailure.unavailable }
     working = true
     defer { working = false }
-    let editor = try await mail.composer(connection: connection, revision: revision, window: false) {
+    let editor = try await mail.composer(connection: connection, existing: existing, restoring: restoring, window: false) {
       [weak self] saved in
       guard let self else { throw DraftFailure.unavailable }
       try await self.expand(saved)
@@ -155,7 +199,7 @@ import SwiftUI
 
   private func expand(_ saved: DraftRevision) async throws {
     guard let mail, mail === MacRuntime.shared.mail else { throw DraftFailure.stale }
-    let editor = try await mail.composer(connection: saved.draft.connection, revision: saved, window: true, expand: nil)
+    let editor = try await mail.composer(connection: saved.draft.connection, existing: saved.draft, window: true, expand: nil)
     guard self.mail === mail, mail === MacRuntime.shared.mail, !closed else {
       editor.tearDown()
       throw DraftFailure.stale
@@ -189,7 +233,7 @@ import SwiftUI
   func editorClosed(_ editor: ComposerModel) {
     guard editor === composer, editor.closed, !working else { return }
     composer = nil
-    if kind == .composer { window.close() }
+    if kind == .composer { window.close() } else { recover() }
   }
 
   private func ask(_ title: String, detail: String, actions: [String]) async -> Int {
@@ -228,13 +272,13 @@ import SwiftUI
           guard other.closed else { return false }
           destination.editorClosed(other)
         }
-        await editor.returnToInbox { saved in
-          guard !self.closed, self.mail === MacRuntime.shared.mail else { throw DraftFailure.stale }
+        await editor.returnToInbox { [weak self] saved in
+          guard let self, !self.closed, self.mail === MacRuntime.shared.mail else { throw DraftFailure.stale }
           let target = destination ?? self.app.make(.inbox)
           if destination == nil { target.select(profile) }
           guard target.profile == profile, target.mail === self.mail else { throw DraftFailure.stale }
           target.show()
-          try await target.openDraft(connection: saved.draft.connection, revision: saved)
+          try await target.openDraft(connection: saved.draft.connection, existing: saved.draft)
         }
       } else {
         await editor.perform(.discard)

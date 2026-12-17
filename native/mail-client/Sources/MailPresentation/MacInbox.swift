@@ -33,6 +33,9 @@
 
     public let profile: String
     let connections: [InboxConnection]
+    public let outgoing: MacOutgoing?
+    private let sendable: [String]
+    private let defaultSender: String?
     private var index: Int
     private var pending: MacPlace.Selection?
     private(set) var model: InboxModel
@@ -42,21 +45,31 @@
     public var switchProfile: (String) -> Void = { _ in }
     public var settings: () -> Void = {}
     public var commands: () -> Void = {}
-    public var zoomable: Bool { model.body?.rich != nil }
+    public var zoom: Int? {
+      get { model.zoom }
+      set { if zoomable { model.zoom = newValue } }
+    }
+    public var zoomable: Bool { outgoing?.folder == nil && model.body?.rich != nil }
     public var compose: () -> Void = {}
     public var printMessage: () -> Void = {}
     public var invalidatePlace: () -> Void = {}
 
-    public init?(profile: String, connections: [InboxConnection], restoring place: MacPlace? = nil) {
+    public init?(profile: String, connections: [InboxConnection], sendable: [String]? = nil,
+      defaultSender: String? = nil, outgoing: MacOutgoing? = nil, restoring place: MacPlace? = nil) {
       guard let account = connections.first?.workers.first?.scope.account, !profile.isEmpty,
         connections.allSatisfy({ connection in
           guard connection.workers.count == 1, let worker = connection.workers.first else { return false }
           return worker.scope.account == account && (worker.scope.profile ?? "personal") == profile
         }) else { return nil }
       self.profile = profile
+      self.outgoing = outgoing
+      self.sendable = sendable ?? connections.compactMap { $0.workers.first?.scope.connection.id }
+      self.defaultSender = defaultSender
       let items = [InboxConnection(readOnlyInboxes: connections)] + connections
       self.connections = items
       let saved = place?.profile == profile ? place : nil
+      if saved?.view.drafts == true { outgoing?.folder = .drafts }
+      if saved?.view.outbox == true { outgoing?.folder = .outbox }
       let restored = saved?.view.mailbox.flatMap { mailbox in
         connections.firstIndex { $0.workers.first?.scope.connection.id == mailbox }.map { $0 + 1 }
       }
@@ -70,17 +83,26 @@
     }
 
     public var place: MacPlace? {
+      if let folder = outgoing?.folder {
+        return MacPlace(profile: profile, view: .init(mailbox: nil, outbox: folder == .outbox, drafts: folder == .drafts),
+          selected: nil)
+      }
       guard let snapshot = model.snapshot else { return nil }
       let selected = model.selection.map { id in
         MacPlace.Selection(mailbox: id.thread.scope.connection.id, id: id.message,
           epoch: id.thread.scope.connection.epoch, receivedAt: id.receivedAt,
           pages: snapshot.coverage.first { $0.scope == id.thread.scope }?.revealed)
       }
-      return MacPlace(profile: profile, view: .init(mailbox: index == 0 ? nil : sender), selected: selected)
+      return MacPlace(profile: profile, view: .init(mailbox: mailbox), selected: selected)
+    }
+
+    private var mailbox: String? {
+      index == 0 ? nil : connections[index].workers.first?.scope.connection.id
     }
 
     public var sender: String? {
-      model.selection?.thread.scope.connection.id ?? connections[index].workers.first?.scope.connection.id
+      if outgoing?.folder == nil, let mailbox { return sendable.contains(mailbox) ? mailbox : nil }
+      return defaultSender ?? sendable.first
     }
 
     func observe() async {
@@ -109,6 +131,7 @@
     }
 
     func choose(_ next: Int) {
+      outgoing?.folder = nil
       guard next != index, connections.indices.contains(next) else { return }
       index = next
       reload()
@@ -123,7 +146,8 @@
     }
 
     public func allows(_ command: Command) -> Bool {
-      switch command {
+      if outgoing?.folder != nil && command != .newMessage && command != .allInboxes { return false }
+      return switch command {
       case .newMessage: sender != nil && model.snapshot != nil
       case .allInboxes: true
       case .refresh, .search: model.snapshot != nil
@@ -136,18 +160,21 @@
       }
     }
 
+    func refresh() async {
+      guard allows(.refresh) else { return }
+      let current = model
+      let selected = index == 0 ? connections.dropFirst() : connections[index...index]
+      for connection in selected { await connection.reconnect() }
+      if model === current { await current.reconnect() }
+    }
+
     public func run(_ command: Command) {
       guard allows(command) else { return }
       switch command {
       case .newMessage: compose()
       case .allInboxes: choose(0)
       case .search: searchRequest += 1
-      case .refresh:
-        let selected = index == 0 ? connections.dropFirst() : connections[index...index]
-        Task { [model] in
-          for connection in selected { await connection.reconnect() }
-          await model.reconnect()
-        }
+      case .refresh: Task { await refresh() }
       case .nextMessage: model.select(adjacent(1))
       case .previousMessage: model.select(adjacent(-1))
       case .archive: model.archive()

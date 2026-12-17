@@ -864,6 +864,31 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
     #expect(restored.model.selection == older.id)
   }
 
+  @Test(.timeLimit(.minutes(1))) @MainActor func macSelectionKeepsProfileSenderAndRefreshesAllMailboxes() async throws {
+    var refreshed = [String]()
+    let home = InboxConnection(address: "home@example.org", worker: Offline("home").worker()) { refreshed.append("home") }
+    let other = InboxConnection(address: "other@example.org", worker: Offline("other").worker()) { refreshed.append("other") }
+    let inbox = try #require(MacInbox(profile: "personal", connections: [home, other],
+      sendable: ["home", "other"], defaultSender: "other"))
+    let subscription = Task { await inbox.observe() }
+    defer { subscription.cancel() }
+    try await waitFor { inbox.model.snapshot != nil }
+    let row = try #require(inbox.model.snapshot?.rows.first { $0.id.thread.scope.connection.id == "home" })
+    inbox.model.select(row.id)
+    #expect(inbox.sender == "other")
+    inbox.model.zoom = 150
+    inbox.model.select(nil)
+    #expect(inbox.model.zoom == nil)
+    await inbox.refresh()
+    #expect(refreshed == ["home", "other"])
+    inbox.choose(1)
+    #expect(inbox.sender == "home")
+    let fallback = try #require(MacInbox(profile: "personal", connections: [home, other], sendable: ["other"]))
+    #expect(fallback.sender == "other")
+    fallback.choose(1)
+    #expect(fallback.sender == nil)
+  }
+
   @Test(.timeLimit(.minutes(1))) @MainActor func macWindowsRestoreOnlyTheirOwnSelection() async throws {
     let home = InboxConnection(address: "home@example.org", worker: Offline("home").worker()) {}
     let work = InboxConnection(address: "work@example.org", worker: Offline("work", profile: "work").worker()) {}

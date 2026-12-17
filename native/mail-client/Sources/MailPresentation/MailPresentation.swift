@@ -16,6 +16,10 @@ import Observation
   private var failed = false
   var actionFailed: Bool { failed || snapshot?.needsAttention == true }
   private var archived = false
+  #if os(macOS)
+    var zoom: Int?
+    private(set) var trashed = false
+  #endif
   private let comparison: Bool
   var readOnly: Bool { comparison || snapshot?.cacheOnly != false }
 
@@ -95,6 +99,9 @@ import Observation
     readerFailed = false
     reader?.cancel()
     body = nil
+    #if os(macOS)
+      if selection != id { zoom = nil }
+    #endif
     selection = id
     guard let window, let id, selected != nil else {
       selection = nil
@@ -134,7 +141,7 @@ import Observation
 
   func change(_ action: SearchCoordinator.Action) {
     guard canChange, let selection else { return }
-    apply { window in
+    apply(action) { window in
       try await window.select([selection])
       return try await window.apply(action)
     }
@@ -145,7 +152,7 @@ import Observation
     apply { try await $0.undo() }
   }
 
-  private func apply(_ change: @escaping (SearchCoordinator) async throws -> SearchCoordinator.Outcome) {
+  private func apply(_ action: SearchCoordinator.Action? = nil, change: @escaping (SearchCoordinator) async throws -> SearchCoordinator.Outcome) {
     guard let window else { return }
     saving = true
     failed = false
@@ -154,6 +161,9 @@ import Observation
       do {
         let outcome = try await change(window)
         guard self.window === window else { return }
+        #if os(macOS)
+          if outcome.changed > 0 { trashed = action == .trash }
+        #endif
         failed = !outcome.failures.isEmpty
         await refresh(window)
       } catch {

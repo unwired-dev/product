@@ -927,7 +927,15 @@ Quit checks each editor’s final native text before it retires the runtime.
 Each `DesktopWindow` binds a `MacInbox` to one Profile. Menu validation and
 dispatch resolve the key window again for each action. The reader and Command
 Palette share that window’s selection. Expand and Return pass a saved revision
-to a new editor. A refused transfer leaves the source editable.
+to a new editor. A refused transfer leaves the source editable and Retry
+repeats the transfer. Zoom belongs to the selected message in that window.
+
+All Inboxes uses the Profile’s [Default Sending Identity](../drafts.md#composing)
+independently of the selected message. The sidebar opens saved Drafts and
+the Profile’s pending Outbox entries. Undo returns the message to Drafts
+before opening the editor. On launch the key Inbox offers Restore or Discard
+for unsaved changes in its Profile. Other windows observe the same committed
+changes without starting another delivery processor.
 
 AppKit restores Inbox windows by opaque UUID. The Product Account’s encrypted
 [window places](../../packages/mail-core/src/profile-windows.ts) keep at most

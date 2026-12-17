@@ -118,10 +118,11 @@ extension UnwiredMac: NSMenuItemValidation {
     case "undo" where editing: NSApp.sendAction(Selector(("undo:")), to: nil, from: item)
     case "zoomIn", "zoomOut", "actualSize":
       let levels = [50, 75, 85, 100, 115, 125, 150, 175, 200, 250, 300]
-      let defaults = UserDefaults.standard
-      let index = levels.firstIndex(of: defaults.integer(forKey: "UnwiredMessageZoom")) ?? 3
+      guard let inbox = key?.inbox else { return }
+      let level = inbox.zoom ?? UserDefaults.standard.integer(forKey: "UnwiredMessageZoom")
+      let index = levels.firstIndex(of: level) ?? 3
       let next = name == "actualSize" ? 3 : index + (name == "zoomIn" ? 1 : -1)
-      if levels.indices.contains(next) { defaults.set(levels[next], forKey: "UnwiredMessageZoom") }
+      if levels.indices.contains(next) { inbox.zoom = levels[next] }
     case "newMessage" where key?.kind != .inbox: showInbox().newMessage()
     default:
       if let action = MacInbox.Command(rawValue: name) { key?.inbox?.run(action) }

@@ -196,7 +196,7 @@ private struct ComposeForm: View {
             switch problem {
             case .save(.discard):
               Button(label("templates.tryAgain") + " — " + label("discardDraft"), role: .destructive) { perform(.discard) }
-            case .save(.save): Button(label("saveDraft")) { perform(.save) }
+            case .save(.save): Button(label("saveDraft")) { Task { await model.retrySave() } }
             case .save(.close), .moved: Button(label("close")) { perform(.close) }
             default: EmptyView()
             }

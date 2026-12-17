@@ -102,8 +102,21 @@ private struct ProfileState {
         readable = false
         continue
       }
-      let definition = fields.removeValue(forKey: "kind") as? String == "profile"
+      let kind = fields.removeValue(forKey: "kind") as? String
       fields["updatedAt"] = row.updatedAt
+      if kind == "sending" {
+        guard let profile = fields["profile"] as? String, !profile.isEmpty,
+          let version = fields["version"] as? Int, version > 0 else { readable = false; continue }
+        var sending = state["sending"] as? [Fields] ?? []
+        if let index = sending.firstIndex(where: { $0["profile"] as? String == profile }) {
+          guard version > (sending[index]["version"] as? Int ?? 0) else { continue }
+          sending[index] = fields
+        } else { sending.append(fields) }
+        state["sending"] = sending
+        changed = true
+        continue
+      }
+      let definition = kind == "profile"
       let key = definition ? "id" : "record"
       guard Self.valid(fields, definition: definition), let id = fields[key] as? String,
         let version = fields["version"] as? Int
@@ -183,7 +196,7 @@ extension SessionVault {
       ["capabilityVersion": 1])
     guard !fence.fenced else { throw RegistrationError.unavailable }
     var readable = true
-    for prefix in ["profile.", "mailbox-profile."] {
+    for prefix in ["profile.", "mailbox-profile.", "profile-sending."] {
       try await pages(prefix) { rows in
         if try !ProfileState.learn(rows, store: store) { readable = false }
       }

@@ -3,12 +3,28 @@
   import MailDomain
   import PrivateInbox
 
+  public struct MacIdentity {
+    public let profile, id, address: String
+    public let available, chosen: Bool
+
+    public init(profile: String, id: String, address: String, available: Bool, chosen: Bool) {
+      self.profile = profile
+      self.id = id
+      self.address = address
+      self.available = available
+      self.chosen = chosen
+    }
+  }
+
   extension AppleSession {
     public func macWindows(account: MailboxScope.Account) throws -> (
-      places: MacWindowPlaces, address: (MailboxScope) throws -> String
+      places: MacWindowPlaces, identities: [MacIdentity], address: (MailboxScope) throws -> String
     ) {
       let access = try read { try vault.drafts(account: account.id) }
-      return (MacWindowPlaces(open: access.windowPlaces, commit: access.saveWindowPlaces), { scope in
+      let identities = try access.sendingIdentities().map {
+        MacIdentity(profile: $0.profile, id: $0.id, address: $0.address, available: $0.available, chosen: $0.chosen)
+      }
+      return (MacWindowPlaces(open: access.windowPlaces, commit: access.saveWindowPlaces), identities, { scope in
         guard scope.account == account, try access.profile(scope.connection.id) == scope.profile
         else { throw MailboxFailure.invalidated }
         return try access.receivingAddress(connection: scope.connection.id,

@@ -59,6 +59,24 @@ import Foundation
   }
 
   #if os(macOS)
+    public func sendingIdentities() throws -> [(profile: String, id: String, address: String, available: Bool, chosen: Bool)] {
+      struct Choices: Decodable { let sending: [ProfileSendingRecord]? }
+      try validate()
+      let saved = try store.saved()
+      let choices = try saved.profiles.flatMap { try JSONDecoder().decode(Choices.self, from: $0).sending } ?? []
+      return try saved.connections.map { mailbox in
+        let profile = try store.profile(of: mailbox, saved: saved)
+        let identity = choices.first { $0.profile == profile }?.identity
+        let address = mailbox.receipt.address
+        let available = mailbox.authorizationNeeded != true && (mailbox.receipt.mailProvider != .imap || mailbox.smtp != nil)
+        let chosen: Bool
+        if let identity, identity.epoch == mailbox.epoch, identity.address == address {
+          chosen = try store.publishedVault().ring.identifier("mailbox", mailbox.receipt.account) == identity.record
+        } else { chosen = false }
+        return (profile, mailbox.id, address, available, chosen)
+      }
+    }
+
     // AppKit may request the last place synchronously during termination.
     public func windowPlaces() throws -> (revision: Int, document: String?) {
       try validate()
