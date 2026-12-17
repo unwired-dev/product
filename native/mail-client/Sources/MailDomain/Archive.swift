@@ -10,6 +10,7 @@ public enum MailExportFile: Sendable {
 }
 
 public protocol MailExportDestination: Sendable {
+  func beginMailbox(_ number: Int) throws
   func write(_ bytes: Data, as file: MailExportFile) throws
 }
 

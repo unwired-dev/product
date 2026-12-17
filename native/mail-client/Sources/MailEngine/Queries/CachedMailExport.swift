@@ -70,6 +70,7 @@ extension MailboxWorker {
       coverage: &coverage)
     guard coverage.failedFolders.isEmpty else { throw MailboxFailure.unavailable }
     var record = CachedMailExport.Mailbox(address: address, directory: "mailbox-\(number)")
+    try destination.beginMailbox(number)
     for id in rows.keys.sorted() {
       try Task.checkCancellation()
       guard let message = rows[id]?.message else { continue }

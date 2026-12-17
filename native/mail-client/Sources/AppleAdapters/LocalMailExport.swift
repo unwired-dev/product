@@ -50,16 +50,17 @@ public enum LocalMailExport {
   private struct Folder: MailExportDestination {
     let url: URL
 
+    func beginMailbox(_ number: Int) throws {
+      try FileManager.default.createDirectory(at: url.appendingPathComponent("mailbox-\(number)", isDirectory: true),
+        withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+    }
+
     func write(_ bytes: Data, as file: MailExportFile) throws {
       let output: URL
       switch file {
       case .manifest: output = url.appendingPathComponent("manifest.json")
       case .message(let mailbox, let number):
         let directory = url.appendingPathComponent("mailbox-\(mailbox)", isDirectory: true)
-        if number == 1 {
-          try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
-            attributes: [.posixPermissions: 0o700])
-        }
         output = directory.appendingPathComponent("\(number).eml")
       }
       var options: Data.WritingOptions = [.withoutOverwriting]
@@ -67,6 +68,7 @@ public enum LocalMailExport {
         options.insert(.completeFileProtection)
       #endif
       try bytes.write(to: output, options: options)
+      try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: output.path)
     }
   }
 }

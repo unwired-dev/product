@@ -31,6 +31,12 @@ import Testing
     let root = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try manager.createDirectory(at: root, withIntermediateDirectories: false)
     defer { try? manager.removeItem(at: root) }
+    let empty = IMAPFixture()
+    let initial = try await LocalMailExport.save(in: root, documents: root, confirmedUnencrypted: true) { output in
+      try await CachedMailExport.write(account: empty.scope.account,
+        mailboxes: [MailboxWorker(mailbox: empty, profile: "personal")], to: output)
+    }
+    #expect(try manager.contentsOfDirectory(atPath: initial.appendingPathComponent("mailbox-1").path).isEmpty)
     let export = try await LocalMailExport.save(in: root, documents: root, confirmedUnencrypted: true) { output in
       try await CachedMailExport.write(account: imap.scope.account, mailboxes: workers, to: output)
     }
@@ -114,6 +120,8 @@ private actor OfflineMail: MailboxStore, MailExportSource {
     let location = export.appendingPathComponent(mailbox.directory)
     for index in 1...mailbox.messages {
       let bytes = try Data(contentsOf: location.appendingPathComponent("\(index).eml"))
+      let permissions = try manager.attributesOfItem(atPath: location.appendingPathComponent("\(index).eml").path)
+      #expect(permissions[.posixPermissions] as? Int == 0o600)
       let raw = String(decoding: bytes, as: UTF8.self)
       #expect(!raw.contains("private-generation"))
       #expect(raw.contains("X-Unwired-Preview-Only: yes") == mailbox.previewsOnly.contains(index))
@@ -134,6 +142,7 @@ private actor OfflineMail: MailboxStore, MailExportSource {
   }
   await #expect(throws: CancellationError.self) {
     try await LocalMailExport.save(in: folder, documents: root, confirmedUnencrypted: true) { output in
+      try output.beginMailbox(1)
       try output.write(Data("partial".utf8), as: .message(mailbox: 1, number: 1))
       throw CancellationError()
     }
