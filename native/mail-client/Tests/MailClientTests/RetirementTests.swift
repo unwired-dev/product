@@ -168,7 +168,7 @@
         Reference("apps/apple/macOS/UnwiredMac.swift", "MacRuntime.shared.start()"),
         Reference("apps/apple/macOS/MacRuntime.swift", "try await pilotConnections()"),
         Reference("apps/apple/macOS/DesktopContent.swift", "inbox.view {"),
-        Reference("\(client)/Sources/MailPresentation/MacInbox.swift", "MailWindow(model: model"),
+        Reference("\(client)/Sources/MailPresentation/MacInbox.swift", "MailWindow("),
         Reference("apps/apple/Shared/PilotScene.swift", "InboxView(connections: mailboxes)"),
         Reference("\(client)/Sources/MailPresentation/InboxView.swift", "model.showOlder(page)"),
         Reference("apps/mobile/src/mailbox-folders.tsx", "function useSearchedHistory("),
