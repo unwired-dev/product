@@ -173,15 +173,17 @@ struct GmailReader: Sendable {
     return try await payload.download(file, fetch: fetch)
   }
 
-  func body(_ message: InboxMessage) async throws -> (CachedBody, complete: Bool) {
+  func body(_ message: InboxMessage) async throws -> (CachedBody, interruption: MailboxFailure?) {
     let (payload, fetch) = try await parts(message)
     let files = try payload.attachments()
     let html = try await payload.text("text/html", fetch: fetch)
     var text = try await payload.text("text/plain", fetch: fetch)
-    var calendarPending = false
+    var interruption: MailboxFailure?
     var calendar: String?
     do { calendar = try await payload.text("text/calendar", fetch: fetch) }
-    catch MailboxFailure.unavailable { calendarPending = true }
+    catch MailboxFailure.unavailable { interruption = .unavailable }
+    catch MailboxFailure.gmailLimit(let until) { interruption = .gmailLimit(until: until) }
+    let calendarPending = interruption != nil
     var references = [String]()
     let fallback = readerBody(html: html, text: text) { cid in references.append(cid); return nil }
     if fallback.rich == nil, fallback.plainText.isEmpty {
@@ -192,22 +194,30 @@ struct GmailReader: Sendable {
     var images = CachedBody.Images()
     var budget = ImageBudget(), remaining = 20 * 1024 * 1024
     for cid in references {
+      if case .gmailLimit = interruption { imagesPending = true; break }
       do {
         guard let (type, data) = try await payload.image(cid, remaining: &remaining, fetch: fetch),
           let image = budget.admit(data, declared: type) else { images.refused.append(cid); continue }
         images.admitted.append(.init(contentId: cid, mimeType: type, data: data.base64EncodedString(),
           width: image.width, height: image.height))
-      } catch MailboxFailure.unavailable { imagesPending = true }
+      } catch MailboxFailure.unavailable {
+        imagesPending = true
+        interruption = .unavailable
+      } catch MailboxFailure.gmailLimit(let until) {
+        imagesPending = true
+        interruption = .gmailLimit(until: until)
+        break
+      }
     }
     guard fallback.rich != nil || text != nil || calendar != nil
       || (!imagesPending && !images.admitted.isEmpty) || (!calendarPending && !files.isEmpty)
-    else { throw MailboxFailure.unavailable }
+    else { throw interruption ?? MailboxFailure.unavailable }
     // As in inbox-store.ts, missing images or attachment metadata allow a later
     // open to retry optional parts without losing the text on an offline restart.
     let body = CachedBody(version: 2, id: message.id, text: text, html: html, excluded: nil,
       images: imagesPending || references.isEmpty ? nil : images,
       attachments: calendarPending ? nil : files, calendar: calendar, headers: payload.headers)
-    return (body, !imagesPending && !calendarPending)
+    return (body, interruption)
   }
 
   func profile() async throws -> Profile {

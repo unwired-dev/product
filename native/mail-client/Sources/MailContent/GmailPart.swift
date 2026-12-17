@@ -78,9 +78,7 @@ package struct GmailPart: Decodable, Sendable {
       // Count the whole subtree, but never traverse an ambiguous container or
       // promote a later child into the first position of a signed message.
       let declarations = (fields["content-type"] ?? []) + [type ?? ""]
-      let attachedMessage = declarations.contains {
-        MIMEHeaders.unfolded($0).lowercased().prefixMatch(of: #/\s*message/rfc822(?:[;\s]|$)/#) != nil
-      }
+      let attachedMessage = declarations.contains(where: MIMEHeaders.declaresMessage)
       var neutral = ["content-type": ["application/octet-stream"]]
       let ordinary = children.isEmpty && !attachedMessage
       if ordinary, let disposition = fields["content-disposition"],

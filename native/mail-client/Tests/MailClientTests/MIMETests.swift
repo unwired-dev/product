@@ -54,6 +54,29 @@ private func mime(_ text: String) throws -> MIMEMessage {
   #expect(await store.bodyRequests == 3)
 }
 
+@Test func gmailStopsOptionalReadsAtQuotaAndKeepsText() async throws {
+  let store = Gmail(count: 1)
+  let worker = await store.worker()
+  try await worker.refresh()
+  let inbox = try await worker.open(profile: "personal")
+  var snapshots = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await snapshots.next()?.rows.first)
+  let html = Data(#"<p>Hi</p><img src="cid:local">"#.utf8)
+  await store.supplyMessage("""
+    {"id":"1","threadId":"1","payload":{"mimeType":"multipart/mixed","parts":[
+      {"mimeType":"text/html","body":{"size":\(html.count),"data":"\(html.base64EncodedString())"}},
+      {"mimeType":"text/calendar","body":{"size":12,"attachmentId":"limited"}},
+      {"mimeType":"image/png","headers":[{"name":"Content-ID","value":"<local>"}],
+       "body":{"size":42,"attachmentId":"must-not-fetch"}}
+    ]}}
+    """)
+  #expect(try await worker.reader(row, in: inbox).plainText == "Hi")
+  await #expect(throws: MailboxFailure.gmailLimit(until: nil)) { try await worker.backfillStep() }
+  await store.useCache(true)
+  #expect(try await worker.reader(row, in: inbox).plainText == "Hi")
+  #expect(await store.bodyRequests == 2)
+}
+
 @Test func gmailFallbackLeavesImagesUnresolvedForRollback() async throws {
   let store = Gmail(count: 1)
   let worker = await store.worker()
@@ -87,6 +110,8 @@ private func mime(_ text: String) throws -> MIMEMessage {
        "parts":[{"mimeType":"application/pdf","filename":"nested.pdf","body":{"size":3}}]},
       {"mimeType":"application/pdf","filename":"message.eml","body":{"size":1},
        "headers":[{"name":"Content-Type","value":"(attached) MESSAGE/RFC822"}]},
+      {"mimeType":"application/pdf","filename":"forwarded.eml","body":{"size":1},
+       "headers":[{"name":"Content-Type","value":"message/rfc822; name=\\\"broken"}]},
       {"mimeType":"application/pdf","filename":"outer.pdf","body":{"size":5},
        "headers":[{"name":"Content-Type","value":"application/pdf"},{"name":"Content-Type","value":"text/plain"}]}
     ]}}

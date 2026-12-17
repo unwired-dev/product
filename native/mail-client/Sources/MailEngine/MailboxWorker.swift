@@ -461,7 +461,11 @@ public actor MailboxWorker {
     try Task.checkCancellation()
     guard mailbox is any GmailTransport, !latest.cacheOnly, try await !read(displayOnly: true).0.cacheOnly
     else { throw MailboxFailure.unavailable }
-    let (body, complete) = try await gmail.body(message)
+    let (body, interruption) = try await gmail.body(message)
+    if case .gmailLimit(let until) = interruption {
+      pauseGmail(until: until)
+      if !windows.isEmpty { _ = await savedInbox() }
+    }
     try Task.checkCancellation()
     let (base, state) = try await read(displayOnly: true)
     guard !base.cacheOnly, !latest.cacheOnly, base.revision.number == latest.revision else {
@@ -470,7 +474,7 @@ public actor MailboxWorker {
     if let store = mailbox as? any WritableBodyStore,
       let current = admission(for: message, in: state, revision: base.revision) {
       // A retry with incomplete resources must not replace an earlier copy.
-      if !complete, let saved = try await CachedBody.read(mailbox, id: message.id, readOnly: true) { return saved }
+      if interruption != nil, let saved = try await CachedBody.read(mailbox, id: message.id, readOnly: true) { return saved }
       try await current.save(body, in: store)
       guard !latest.cacheOnly else { throw MailboxFailure.invalidated }
     }

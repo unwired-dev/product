@@ -12,6 +12,12 @@ package struct MIMEHeaders {
     return (try? Field.withoutComments(joined)) ?? (forDisplay ? joined : "")
   }
 
+  // A malformed filename parameter cannot turn a forwarded message into a file.
+  static func declaresMessage(_ value: String) -> Bool {
+    guard let token = try? Field.withoutComments(value, tokenOnly: true) else { return true }
+    return token.lowercased().prefixMatch(of: #/\s*message/rfc822(?:\s|$)/#) != nil
+  }
+
   let type, encoding: String
   let charset, boundary, filename, contentID: String?
   let attached, inline: Bool
@@ -102,12 +108,13 @@ package struct MIMEHeaders {
       }
     }
 
-    static func withoutComments(_ value: String) throws -> String {
+    static func withoutComments(_ value: String, tokenOnly: Bool = false) throws -> String {
       var result = ""
       var depth = 0
       var quoted = false
       var escaped = false
       for scalar in value.unicodeScalars {
+        if tokenOnly, scalar == ";", depth == 0, !quoted { break }
         if escaped {
           escaped = false
         } else if scalar == "\\", quoted || depth > 0 {
