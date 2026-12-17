@@ -173,17 +173,19 @@ extension DraftRepository {
     if let synchronizing { return try await synchronizing.value }
     let task = Task {
       defer { synchronizing = nil }
+      var pending = syncWarnings
       do {
         repeat {
           requested = false
           for attempt in 0..<3 {
-            if try await pass() { break }
+            if try await pass(&pending) { break }
             if attempt == 2 { throw DraftFailure.stale }
           }
         } while requested
       } catch {
         // A save can join a suspended transfer after it took its snapshot.
-        if let latest = try? await read() { syncWarnings = latest.document.unconfirmed }
+        // If that read fails too, the last established set still stands.
+        syncWarnings = (try? await read())?.document.unconfirmed ?? pending
         throw error
       }
     }
@@ -191,14 +193,15 @@ extension DraftRepository {
     try await task.value
   }
 
-  private func pass() async throws -> Bool {
+  private func pass(_ pending: inout Set<String>) async throws -> Bool {
     let current = try await read().document
+    pending = current.unconfirmed
     let known = Set(current.drafts.map(\.id) + current.synced.map(\.id))
     let pull = try await vault.pull(known: Array(known))
     let (_, (merged, remaining)) = try await update { document in
       (try document.merge(pull), document.unconfirmed)
     }
-    var pending = remaining
+    pending = remaining
     for (original, copy) in merged.moved { follow(original, to: copy) }
     var published = merged.published
     // Publish preserved copies before retiring their originals.

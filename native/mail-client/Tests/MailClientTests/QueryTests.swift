@@ -1107,6 +1107,23 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
     #expect(outbox.draftWarnings([draft]).isEmpty)
   }
 
+  @Test @MainActor func macDraftBadgeKeepsWarningWhenRecoveryReadFails() async throws {
+    let vault = DeliveryFixture()
+    let outbox = vault.reopen()
+    let drafts = outbox.repository
+    let draft = try vault.draft()
+    _ = try await drafts.create(draft, profile: "personal")
+    vault.beforePull = {
+      vault.beforeRead = { throw DraftFailure.invalid }
+      throw DraftFailure.unavailable
+    }
+    await #expect(throws: DraftFailure.unavailable) { try await drafts.synchronize() }
+    #expect(vault.beforeRead == nil)
+    #expect(outbox.draftWarnings([draft]) == [draft.id])
+    try await drafts.synchronize()
+    #expect(outbox.draftWarnings([draft]).isEmpty)
+  }
+
   @Test @MainActor func macReaderDistinguishesDatesWithinLastWeek() throws {
     let source = URL(filePath: #filePath).deletingLastPathComponent()
       .appending(path: "../../../../packages/localization/catalogs.bundle").standardizedFileURL
