@@ -11,6 +11,8 @@ struct Reader<Document: View>: View {
   private var colors: MailColors { MailColors(scheme: scheme) }
   #if os(iOS)
     @Environment(MobileScene.self) private var mobile: MobileScene?
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.verticalSizeClass) private var height
     @State private var actionAnchor = UIView()
     @AppStorage("UnwiredMessageZoom") private var storedZoom = 100
     private var zoom: MessageZoom { model.messageZoom ?? MessageZoom(storedZoom) }
@@ -48,6 +50,16 @@ struct Reader<Document: View>: View {
     #endif
   }
 
+  // An invitation scrolls with the prompt where a pinned one could leave it no room.
+  private var pinsImagePrompt: Bool {
+    #if os(iOS)
+      compact && asksForImages
+        && !(hasInvitation && (typeSize.isAccessibilitySize || height == .compact))
+    #else
+      false
+    #endif
+  }
+
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
       Text(message.subject)
@@ -63,11 +75,11 @@ struct Reader<Document: View>: View {
           .commandHeader(mobile, inset: compact ? 0 : 8)
         #endif
       #if os(iOS)
-        if compact && asksForImages {
+        if pinsImagePrompt {
           imagePrompt.padding(.horizontal, -16).padding(.top, 12).padding(.bottom, 22)
         }
       #endif
-      if compact && !hasInvitation && !asksForImages {
+      if compact && !hasInvitation && !pinsImagePrompt {
         Text("1 Message").font(.subheadline).foregroundStyle(colors.secondary)
           .padding(.top, 28).padding(.bottom, 30)
       }
@@ -100,7 +112,7 @@ struct Reader<Document: View>: View {
       }
       .font(sender)
       #if os(iOS)
-        .padding(.top, compact ? (hasInvitation && !asksForImages ? 36 : 0) : 20)
+        .padding(.top, compact ? (hasInvitation && !pinsImagePrompt ? 36 : 0) : 20)
         .padding(.bottom, compact ? 10 : 16)
       #else
         .padding(.top, 16).padding(.bottom, 13)
@@ -119,7 +131,7 @@ struct Reader<Document: View>: View {
                 MobileInvitation(reader: reader, scene: mobile, mailbox: mailbox, compact: compact)
                   .id(ObjectIdentifier(reader))
                 if let rich = body.rich, !fallback {
-                  if !compact { imagePrompt }
+                  if !pinsImagePrompt { imagePrompt }
                   document(rich).containerRelativeFrame(.vertical)
                 } else {
                   plain(body)
@@ -266,7 +278,7 @@ struct Reader<Document: View>: View {
     if let rich = body.rich, !fallback {
       #if os(iOS)
         VStack(alignment: .leading, spacing: compact ? 10 : 20) {
-          if !compact { imagePrompt }
+          if !pinsImagePrompt { imagePrompt }
           document(rich)
         }
       #else
@@ -303,11 +315,8 @@ struct Reader<Document: View>: View {
             model.loadImages(for: images.reader)
           } label: {
             Text(mobile.catalog.text("messageBody.loadImages")).fontWeight(.semibold)
-              .foregroundStyle(colors.primary)
-              .padding(.horizontal, compact ? 2 : 4).frame(minHeight: compact ? 18 : 22)
           }
-          .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).controlSize(.small)
-          .tint(colors.track)
+          .buttonStyle(BannerButton(compact: compact, colors: colors))
         }
         .font(compact ? .footnote : .subheadline)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -344,3 +353,22 @@ struct Reader<Document: View>: View {
       .disabled(!model.canArchive)
   }
 }
+
+#if os(iOS)
+  /// The approved banner capsule is 28pt tall, or 32pt on iPad. Its touch target stays 44pt.
+  private struct BannerButton: ButtonStyle {
+    let compact: Bool
+    let colors: MailColors
+
+    func makeBody(configuration: Configuration) -> some View {
+      let reach: CGFloat = compact ? 8 : 6
+      configuration.label
+        .foregroundStyle(colors.primary)
+        .padding(.horizontal, compact ? 12 : 13.8).padding(.vertical, 4)
+        .frame(minHeight: compact ? 28 : 32)
+        .background(colors.track, in: .capsule)
+        .opacity(configuration.isPressed ? 0.6 : 1)
+        .padding(.vertical, reach).contentShape(.rect).padding(.vertical, -reach)
+    }
+  }
+#endif

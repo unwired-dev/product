@@ -110,9 +110,13 @@ public final class RemoteImageHost: NSObject, WKScriptMessageHandler {
       root.setProperty('--image-label', JSON.stringify(label));
       root.setProperty('--image-icon', 'url(data:image/png;base64,' + icon + ')');
       document.querySelectorAll('[data-remote]').forEach((slot) => {
+        // The declared size is a minimum, so a long description or larger text still fits.
         const { width, height } = slot.dataset;
-        if (width) slot.style.width = 'min(100%, ' + width + 'px)';
-        if (height) slot.style.height = Math.min(height, 2000) + 'px';
+        if (width) slot.style.minWidth = 'min(100%, ' + width + 'px)';
+        if (height) slot.style.minHeight = Math.min(height, 2000) + 'px';
+        const small = width < 120 || height < 48;
+        slot.toggleAttribute('data-small', small);
+        slot.toggleAttribute('data-large', Boolean(height) && !small);
         remoteObserver.observe(slot);
       });
       window.onresize?.();
@@ -196,6 +200,7 @@ public final class RemoteImageHost: NSObject, WKScriptMessageHandler {
       const image = document.createElement('img');
       image.alt = slot.textContent;
       image.style.maxWidth = '100%';
+      if (slot.dataset.width) image.style.width = slot.dataset.width + 'px';
       image.src = source;
       await image.decode();
       if (withdrawals !== remoteWithdrawals) return;

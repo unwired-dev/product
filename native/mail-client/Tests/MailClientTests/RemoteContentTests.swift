@@ -57,7 +57,7 @@ import WebKit
     let body = readerBody(
       html: """
         <p>Plan</p><img src='https://images.example/near'>
-        <img src='https://images.example/near' alt='Map'>\(stops)
+        <img src='https://images.example/near' alt='Map' width='120' height='60'>\(stops)
         <img src='https://images.example/far' alt='Tram'>
         """, text: nil)
     let images = Images()
@@ -115,9 +115,21 @@ import WebKit
     try await wait(for: ["image", "image", "image"])
     #expect(await images.paths == ["/near", "/far"])
 
+    // The declared size holds the space before, during and after loading.
+    func width(_ selector: String) async throws -> Double? {
+      try await view.callAsyncJavaScript(
+        "return document.querySelector(selector)?.getBoundingClientRect().width",
+        arguments: ["selector": selector], contentWorld: .defaultClient) as? Double
+    }
+    #expect(try await width("[data-remote='1'] img") == 120)
+
     // Never restores every description. Asking again needs consent again.
     host.update(RemoteImageAccess(reader: reader, policy: .never, consent: false, withdrawals: 0))
     try await wait(for: ["", "Map", "Tram"])
+    let held = try await view.callAsyncJavaScript(
+      "return document.querySelector('[data-remote=\"1\"]').style.minHeight",
+      contentWorld: .defaultClient)
+    #expect(held as? String == "60px")
     host.update(RemoteImageAccess(reader: reader, policy: .ask, consent: false, withdrawals: 0))
     try await Task.sleep(for: .milliseconds(200))
     #expect(try await shown() == ["", "Map", "Tram"])
