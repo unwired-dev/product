@@ -322,7 +322,8 @@
     #expect(!inbox.messages.isEmpty)
     #expect(inbox.views?.map(\.label) == ["ARCHIVED"])
     if fixture == .personal {
-      #expect(inbox.messages[1].id == "132" && !inbox.messages[1].unread)
+      #expect(inbox.messages[1].id == "132" && inbox.messages[1].unread)
+      #expect(inbox.messages[8].sender == "Revolut" && !inbox.messages[8].unread)
       #expect(inbox.messages.count { $0.unread } == 12)
     }
     let empty = try fixture.seed(trace: trace, empty: true)
@@ -422,14 +423,16 @@
     let provider = try fixture.provider(trace: trace, directory: directory)
     let id = GmailMessageID(scope: fixture.scope, id: "132", threadId: "original")
     let moved = try await provider.request(.modify(id, add: ["Label_1"], remove: ["INBOX"]))
-    #expect(moved.body.contains("Label_1") && !moved.body.contains("INBOX"))
+    #expect(
+      moved.body.contains("UNREAD") && moved.body.contains("Label_1")
+        && !moved.body.contains("INBOX"))
     let work = try MacInboxFixture.work.provider(trace: trace, directory: directory)
     await #expect(throws: MailboxFailure.invalidated) { try await work.request(.metadata(id)) }
     let reopened = try fixture.provider(trace: trace, directory: directory)
     #expect(try await reopened.request(.metadata(id)).body.contains("Label_1"))
     let undone = try await reopened.request(.modify(id, add: ["INBOX"], remove: ["Label_1"]))
     #expect(
-      !undone.body.contains("UNREAD") && undone.body.contains("INBOX")
+      undone.body.contains("UNREAD") && undone.body.contains("INBOX")
         && !undone.body.contains("Label_1"))
   }
 

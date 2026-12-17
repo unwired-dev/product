@@ -285,9 +285,9 @@ import Observation
   func designConnections(trace: PilotTrace, identifier: String, design: String) async throws
     -> [InboxConnection]
   {
-    // Earlier synthetic caches have no Archive view.
+    // Earlier synthetic caches have Lisbon read and Revolut unread.
     let empty = design == "no-mail"
-    let name = identifier + (empty ? ".design-no-mail-v2" : ".design-v4")
+    let name = identifier + (empty ? ".design-no-mail-v2" : ".design-v5")
     let directory = URL.applicationSupportDirectory.appending(path: name)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     var connections = [InboxConnection]()

@@ -240,8 +240,9 @@ styles) so the file stays editable.
   the selected Draft editable beside it on Mac and iPad. On iPhone, where Drafts is
   the last row of Mailboxes, selecting a Draft opens the composer as a sheet, per
   the [composer requirements](docs/product/messages-and-delivery.md). Drafts shows a badge only
-  when a Draft is offline or needs action, styled in `status/warning` to
-  distinguish it from unread counts, and the main screen's status capsule
+  when a Draft is offline or needs action. The amber `status/warning` badge counts
+  only those Drafts. Hide it when all Drafts are available and need no action.
+  The main screen's status capsule
   says when Drafts are not synced, as the approved #1269–#1276 and
   [2026-11-30 design review](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=2764-3596)
   frames show.
@@ -609,7 +610,11 @@ form accessories, keyboards, status bar).
   and [Dark](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=694-72695)).
   Rows are 28pt with an SF Symbol, the name, a disabled reason in secondary text
   or a chevron for a picker, highlighted in the accent fill; section headers read
-  Selected Message · subject, App and Go To, and a footer names the keys. iPhone
+  Selected Message · subject, App and Go To, and a footer names the keys.
+  An unread selection keeps its dot and offers Mark as Read, as in the
+  [Light](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=111-27859)
+  and [Dark](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=112-29563)
+  Mac frames. A read selection offers Mark as Unread. iPhone
   and iPad show a panel attached to the top with the input, Cancel and 44pt rows;
   iPad keeps the command input in the Inbox heading and in the reader and
   composer headers too; a compact window's reader shows it in the navigation

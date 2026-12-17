@@ -11,6 +11,8 @@
     let catalog: InterfaceCatalog
     private let open: (Draft) -> Void
     private(set) var drafts = [Draft]()
+    private var warnings = Set<String>()
+    var draftBadge: Int { warnings.count }
     private(set) var entries = [OutboxEntry]()
     var outboxEmptied: (() -> Void)?
     var folder: Folder? { didSet { selection = nil } }
@@ -38,6 +40,7 @@
         let pending = try await runtime.outbox.list(profile: profile)
         guard generation == request, !Task.isCancelled else { return }
         drafts = saved.map(\.draft).sorted { $0.updatedAt > $1.updatedAt }
+        warnings = runtime.outbox.draftWarnings(drafts)
         entries = pending
         if let refused, !pending.contains(refused) { self.refused = nil }
         if pending.isEmpty && folder == .outbox {
@@ -48,6 +51,7 @@
       } catch {
         guard generation == request, !Task.isCancelled else { return }
         drafts = []
+        warnings = []
         entries = []
         failed = true
       }
@@ -56,6 +60,7 @@
     public func admitted(_ entry: OutboxEntry) {
       generation += 1
       drafts.removeAll { $0.id == entry.id }
+      warnings.remove(entry.id)
       if !entries.contains(where: { $0.id == entry.id }) { entries.append(entry) }
       failed = false
     }
@@ -94,16 +99,25 @@
       }
     }
 
-    private func item(_ target: Folder, _ label: String, _ symbol: String, _ count: Int)
+    private func item(
+      _ target: Folder, _ label: String, _ symbol: String, _ count: Int, colors: MailColors
+    )
       -> some View
     {
       Button {
         self.folder = target
       } label: {
         HStack {
-          Label(self.catalog.text(label), systemImage: symbol)
+          Label {
+            Text(self.catalog.text(label))
+          } icon: {
+            Image(systemName: symbol).foregroundStyle(colors.ink).accessibilityHidden(true)
+          }
           Spacer()
-          if count > 0 { Text(String(count)).foregroundStyle(.secondary) }
+          if count > 0 {
+            Text(count, format: .number).foregroundStyle(
+              target == .drafts ? colors.warning : colors.secondary)
+          }
         }.padding(.horizontal, 8).frame(minHeight: 28).contentShape(Rectangle())
           .background(
             folder == target ? Color.primary.opacity(0.12) : .clear,
@@ -111,9 +125,11 @@
       }.buttonStyle(.plain).accessibilityAddTraits(folder == target ? .isSelected : [])
     }
 
-    @ViewBuilder var sidebar: some View {
-      item(.drafts, "drafts.heading", "doc", drafts.count)
-      if !entries.isEmpty { item(.outbox, "outbox.heading", "tray.and.arrow.up", entries.count) }
+    @ViewBuilder func sidebar(colors: MailColors) -> some View {
+      item(.drafts, "drafts.heading", "doc", draftBadge, colors: colors)
+      if !entries.isEmpty {
+        item(.outbox, "outbox.heading", "tray.and.arrow.up", entries.count, colors: colors)
+      }
     }
 
     private var summary: String {

@@ -996,6 +996,31 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
     #expect(!runtime.matches(account: account, scopes: []))
   }
 
+  @Test @MainActor func macDraftBadgeCountsOnlyOfflineOrActionableDrafts() async throws {
+    let vault = DeliveryFixture()
+    let runtime = RefreshCoordinator(
+      outbox: vault.reopen(), workers: [], hold: { _ in false },
+      release: {}, route: { _ in nil }, reconcile: { _ in })
+    defer { runtime.retire() }
+    let outgoing = MacOutgoing(profile: "personal", runtime: runtime, catalog: InterfaceCatalog()) {
+      _ in
+    }
+    let draft = try vault.draft()
+    _ = try await runtime.drafts.create(draft, profile: "personal")
+    await outgoing.reload()
+    #expect(outgoing.drafts.count == 1 && outgoing.draftBadge == 0)
+    vault.access = .cached
+    await outgoing.reload()
+    #expect(outgoing.draftBadge == 1)
+    vault.access = .verified
+    _ = try await runtime.drafts.create(draft.copyForConflict(), profile: "personal")
+    await outgoing.reload()
+    #expect(outgoing.drafts.count == 2 && outgoing.draftBadge == 1)
+    vault.removed = true
+    await outgoing.reload()
+    #expect(outgoing.draftBadge == 2)
+  }
+
   @Test @MainActor func macEmptyOutboxReturnsToAllInboxes() async throws {
     let vault = DeliveryFixture()
     let runtime = RefreshCoordinator(

@@ -62,6 +62,7 @@ public struct MailColors {
   var unread: Color { token(0x3A3D44, 0x7A7E88) }
   var rule: Color { token(0xE5E5E5, 0x353535) }
   var monogram: Color { token(0x15171B, 0x6A6E78) }
+  var warning: Color { token(0x9A5B00, 0xFFB340) }
   func profile(_ name: String) -> Color {
     switch name {
     case "blue": token(0x0A58CA, 0x3B6FD6)
@@ -299,7 +300,7 @@ struct MailWindow<Document: View>: View {
       .navigationTitle("")
       #if os(macOS)
         .safeAreaInset(edge: .bottom) {
-          desktop?.sidebarActions
+          desktop?.sidebarActions(colors: colors)
         }
       #endif
     } content: {

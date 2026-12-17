@@ -110,7 +110,7 @@ public struct PilotTrace: Decodable, Sendable {
   }
 
   var designUnreadIDs: Set<String> {
-    Set((0..<min(messages, 17)).filter { ![1, 2, 4, 5, 7].contains($0) }.map(messageID))
+    Set((0..<min(messages, 17)).filter { ![2, 4, 5, 7, 8].contains($0) }.map(messageID))
   }
 
   // Each scripted command is one second apart. Archive and Undo run in the same process.

@@ -486,14 +486,16 @@
       .padding(.top, 6).padding(.bottom, 2)
     }
 
-    var sidebarActions: some View {
+    func sidebarActions(colors: MailColors) -> some View {
       VStack(alignment: .leading, spacing: 6) {
         Divider()
-        outgoing?.sidebar
+        outgoing?.sidebar(colors: colors)
         Button(action: settings) {
-          Label(
-            outgoing?.catalog.text("native.settingsTitle") ?? "Settings", systemImage: "gearshape"
-          )
+          Label {
+            Text(outgoing?.catalog.text("native.settingsTitle") ?? "Settings")
+          } icon: {
+            Image(systemName: "gearshape").foregroundStyle(colors.ink).accessibilityHidden(true)
+          }
           .padding(.horizontal, 8).frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
           .contentShape(Rectangle())
         }.buttonStyle(.plain)
