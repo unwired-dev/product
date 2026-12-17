@@ -13,6 +13,40 @@ affected tests pass, the build prints no warnings beyond the
 If you changed code that also compiles for iOS, the iOS pilot build must pass
 too.
 
+## Load Xcode's skills
+
+Xcode 27 ships agent skills for Apple APIs. Load the one that matches the work
+before you start:
+
+- **SwiftUI views** and their performance: `swiftui-specialist`. SwiftUI APIs
+  new in the 2027 releases, or build errors from them: `swiftui-whats-new-27`.
+- **Text a person sees**, such as formatters, plurals, right-to-left layout and
+  longer translations: `localization`.
+- **Accessibility audits:** `accessibility-voiceover-specialist`,
+  `accessibility-dynamic-type-specialist` and
+  `accessibility-sufficient-contrast-specialist`.
+- **Layout** across window sizes, split view and Stage Manager:
+  `app-resizability`.
+- **Tests** you write or change: `modernize-tests`.
+- **Hangs and slow code:** `xctrace`.
+
+Where a skill and these guides differ, the guides win:
+
+- **Strings** come from the shared catalogs through `InterfaceCatalog`
+  ([SwiftUI conventions](swiftui.md#state-and-data-flow)), not from String
+  Catalogs (`.xcstrings`).
+- **Colors** come from `MailColors`. A contrast fix that changes a color changes
+  DESIGN.md and waits for
+  [design approval](implementation-review.md#design-approval).
+- **Tests:** migrate an XCTest suite to Swift Testing only when the task asks.
+- **Xcode tools:** the skills name Xcode MCP tools such as `XcodeRead`. Use your
+  own file tools when those are absent, and keep building with the commands in
+  [Build and test fast](#build-and-test-fast).
+
+If the skills are not listed, link each folder under
+`$(xcrun agent plugin path --plugin-format claude)/skills` into your agent's
+skills directory, or start a session with `xcrun mcpbridge run-agent claude`.
+
 ## Isolation depends on the target
 
 The same source means different things in different targets. `MailPresentation`
