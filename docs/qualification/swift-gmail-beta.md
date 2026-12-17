@@ -37,9 +37,12 @@ separate. A passing storage probe cannot certify a signed app or Gmail.
    debugger attached, without mock launch arguments or logging breakpoints.
    Use an isolated installation and keep another Trusted Device available.
    Keep the debugger's variable view and all mail inside the protected
-   environment. Use breakpoint hits at `vault.claim` and `vault.submit` to
-   count attempts. Check ownership on the isolated deployment and actual
-   copies in Gmail separately. A call alone cannot prove acceptance.
+   environment. Track local attempts at `vault.claim` and `vault.submit`.
+   Check confirmed ownership on the isolated deployment. For upload starts,
+   break at `task.resume()` in [BoundedResponse.data](../../native/private-inbox/Sources/PrivateInbox/GmailMailbox.swift)
+   after the permission check. Count only POST tasks for
+   `/upload/gmail/v1/users/me/messages/send` that you let resume, including
+   on relaunch. Check acceptance and actual copies in Gmail separately.
 
 ## Exercise each host
 
@@ -66,8 +69,12 @@ separate. A passing storage probe cannot certify a signed app or Gmail.
 
 ## Interrupt separate attempts
 
-Use a fresh Draft for every row. Set a source breakpoint in the linked
-function, then use **Stop** in Xcode at the indicated point. Disable the
+Use a fresh Draft for each interruption. For the autosave case, wait for
+attachment import to finish before enabling the breakpoint. Make the final
+edit, then wait for its checkpoint. Earlier checkpoints can contain only an
+importing placeholder.
+
+Use **Stop** in Xcode at the indicated source breakpoint. Disable that
 breakpoint and run the same installation twice without reinstalling, clearing
 storage or pressing Send again. Check both launches and the protected provider
 state. Mark a missed breakpoint as untested.
@@ -98,8 +105,9 @@ state. Mark a missed breakpoint as untested.
 
 Record one row per host and case on [#4282](https://github.com/unwired-dev/product/issues/4282).
 Include UTC date, revision, lockfile hash, host class, OS, Xcode, signing mode,
-case, pass/fail/blocked, claim and upload counts, intended delivery counts,
-MIME and byte comparison results, Sent count and both relaunch outcomes.
+case, pass/fail/blocked, local attempts, confirmed claims, upload starts,
+actual delivery counts, MIME and byte comparison results, Sent count and both
+relaunch outcomes.
 Use only applicable fields. Keep identifiers, addresses, headers, boundaries,
 content, keys, credentials, debugger output and screenshots out of evidence.
 Clean up only this run's test messages, downloads and grants inside the
