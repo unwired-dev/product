@@ -37,7 +37,70 @@ reviews:
         tokens, mail content, or decrypted Private Sync data that can be logged,
         persisted outside approved device-local storage, or cross a documented
         privacy boundary. Require focused tests for changed behavior and failure
-        paths.
+        paths. Apply docs/agents/swift.md for module boundaries, identity,
+        concurrency and durable state.
+
+    - path: '{native/mail-client/Package.swift,apps/apple/imports.json,apps/apple/create-project.rb}'
+      instructions: |
+        Check the target graph against the allowed imports in
+        docs/architecture/swift-client-architecture.md and apps/apple/imports.json.
+        Flag a new dependency or edge without a stated reason, MailEngine gaining
+        AppleAdapters or PrivateInbox, a production product exposing
+        MailScenarios, and a change to one of these files without the matching
+        change to the others.
+
+    - path: 'native/mail-client/Sources/MailDomain/**/*.swift'
+      instructions: |
+        Keep values immutable and Sendable. Flag SDK, UI or storage types,
+        credentials, keys, tokens and mutable reference graphs. Identifiers need
+        distinct types and connection incarnation; IMAP UIDs also need folder and
+        UIDVALIDITY. Flag a protocol at a boundary that does not vary.
+
+    - path: 'native/mail-client/Sources/MailContent/**/*.swift'
+      instructions: |
+        Treat all input as untrusted and bounded. Flag network or file access,
+        WebKit, credentials, resource fetching and unbounded parsing. Return a
+        specific refusal rather than silently degrading content.
+
+    - path: 'native/mail-client/Sources/MailEngine/**/*.swift'
+      instructions: |
+        The engine owns policy. Flag imports of AppleAdapters or PrivateInbox,
+        writes or publications after a suspension without rechecking session
+        generation, ownership and operation identity, a second writer of the
+        Draft and Outbox document, dropped commands or delivery results, generic
+        retries of a conflict or uncertain submission, and a resend after a
+        provider may have accepted the message. Keep provider cursors inside
+        their reader.
+
+    - path: 'native/mail-client/Sources/AppleAdapters/**/*.swift'
+      instructions: |
+        Adapters convert types, connect cancellation and translate errors into
+        typed locked, conflict, ownership and storage outcomes. Flag policy
+        decisions, write retries, raw keys or credentials returned to the engine,
+        and the vault's internal registration store becoming public.
+
+    - path: 'native/mail-client/Sources/MailPresentation/**/*.swift'
+      instructions: |
+        Flag imports of adapter or vault code, state shared across scenes that
+        belongs to one scene, and late results published after a handle was
+        retired. The reader shows sanitized output only, with content JavaScript
+        disabled, and never shares a script channel with the editor.
+
+    - path: 'apps/apple/**/*.swift'
+      instructions: |
+        Only Shared/ constructs the production graph. Flag service locators,
+        process-wide mutable view models, scenes receiving the adapter
+        collection, MailScenarios outside test configurations, and Mac commands
+        that act on a window other than the key window.
+
+    - path: 'native/private-inbox/**/*.swift'
+      instructions: |
+        This is the vault. Flag imports of the mail-client package, raw keys or
+        credentials crossing to callers, secrets acknowledged before they are
+        stored durably, a new database, plaintext index or credential cache, and
+        changes to the file and key contracts in
+        docs/architecture/private-inbox-storage.md. Under bridge/, keep the
+        existing React Native restrictions and transient input exceptions.
 
     - path: 'packages/convex/convex/**/*.ts'
       instructions: |
@@ -124,6 +187,12 @@ reviews:
       enabled: true
     osvScanner:
       enabled: true
+
+knowledge_base:
+  code_guidelines:
+    filePatterns:
+      - files: 'docs/agents/swift.md, .patterns/swift-docs.md'
+        applyTo: 'native/**/*.swift, apps/apple/**/*.swift'
 
 chat:
   art: false

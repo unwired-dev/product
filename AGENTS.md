@@ -36,6 +36,7 @@ delegating. Deliver with the global `full-stop` skill.
 - Write TypeScript by the [Effect conventions](docs/agents/effect.md) and, for
   services, [Define Effect services](docs/agents/effect-services.md). Before
   writing Effect code, read `node_modules/effect/AGENTS.md` and the guides it links.
+- Write Swift by the [Swift architecture rules](docs/agents/swift.md).
 - When changing product terminology or `GLOSSARY.md`, follow the
   [domain documentation policy](docs/agents/domain.md).
 - Put temporary probes in `scratchpad/`, run TypeScript with plain Node 24,
