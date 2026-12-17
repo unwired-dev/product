@@ -219,6 +219,13 @@
     let ids = tablet ? ["apartments", "132", "booking", "october"] : ["132", "booking", "reply", "tram"]
     #expect(matches.map(\.id) == ids)
     #expect(matches.allSatisfy { search.bodies[$0.id] != nil })
+    for seed in [inbox, search, other] {
+      for (id, value) in seed.bodies {
+        let body = try JSONDecoder().decode(CachedBody.self, from: Data(value.utf8))
+        #expect(body.id == id && body.presentation().complete)
+        #expect(body.headers?.correspondence?["from"] != nil)
+      }
+    }
 
     let vault = ScenarioDrafts()
     let repository = DraftRepository(vault)

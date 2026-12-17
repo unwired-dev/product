@@ -31,14 +31,18 @@ public enum MobileMailbox: String, Sendable {
       else { throw MailboxFailure.unavailable }
       if !read { unread.insert(id) }
       let ana = id == "132"
+      let from = ana ? "ana.kovac@gmail.com" : "sender\(example.rawValue)@example.test"
+      let to = "Mara Novak <\(address)>, Jonas Weber <jonas@example.test>"
       rows.append([
         "id": id, "threadId": ana ? "original" : id, "sender": sender,
-        "address": ana ? "ana.kovac@gmail.com" : "sender\(example.rawValue)@example.test",
+        "address": from,
         "subject": subject ?? title, "recipients": ["Mara Novak", "Jonas Weber"], "preview": text,
         "receivedAt": date.ISO8601Format(), "unread": !read, "labels": read ? ["INBOX"] : ["INBOX", "UNREAD"],
       ])
       let paragraphs = ana ? PilotTrace.paragraphs : [text]
+      // The offline transcript cannot fetch missing correspondence or file metadata.
       bodies[id] = try json(["version": 2, "id": id, "text": paragraphs.joined(separator: "\n\n"),
+        "headers": ["from": from, "to": to, "messageId": "<\(id)@example.test>"], "attachments": [],
         "html": paragraphs.map { "<p>\($0)</p>" }.joined()])
     }
 
