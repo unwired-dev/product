@@ -467,7 +467,12 @@ struct MailWindow<Document: View>: View {
           if model.actionFailed {
             Text("Couldn’t update Inbox").font(.caption)
             #if os(iOS)
-              if searching { Button("Try Again") { attempt += 1 }.frame(minHeight: 44) }
+              if searching {
+                Button("Try Again") {
+                  model.acknowledgeFailure()
+                  attempt += 1
+                }.frame(minHeight: 44)
+              }
             #endif
           }
           if snapshot.pending > 0 {

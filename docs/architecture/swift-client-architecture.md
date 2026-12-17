@@ -186,11 +186,13 @@ prompt. The [existing protocol](private-product-sync.md) and Convex routes are u
   proof can supply missing keys. PrivateInbox saves the ring before admission
   or rotation acknowledgement. A submitted removal survives a lost reply.
   Recovery Key replacement requires fresh Product Sign-In. PrivateInbox
-  saves a proposal in the device-only Keychain before submitting the newly
-  wrapped existing ring and verifier. A lost response triggers an exact
-  wrapper check. If that check also fails, sign-out and device approval
-  remain blocked. An authenticated retry can show the same winning key
-  without another write. Confirmation checks the final group and re-reads
+  saves the proposed key, wrapper and expected revision in the device-only
+  Keychain before submitting the wrapped existing ring and verifier. After a
+  lost response, seeing the old revision still leaves the proposal pending.
+  An authenticated retry reads the winner or repeats the same conditional
+  write. A device missing its encryption key can recover an exact winner
+  after fresh sign-in and device proof, but cannot publish a replacement.
+  Confirmation checks the final group and re-reads
   the authoritative wrapper before retiring the proposal.
   The Trusted Devices list takes membership and registration dates from
   the roster. Only [sealed device reports](../adr/devices.md#adr-0079-report-a-trusted-devices-kind-and-last-activity-in-sealed-records)

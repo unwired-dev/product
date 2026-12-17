@@ -102,12 +102,13 @@ struct ProductSyncVault: Codable {
 
   // The only copy of a Recovery Key not yet backed up, or a removal whose outcome is unknown.
   var holdsUnsettledKeys: Bool {
-    replacement != nil || (recoveryKey != nil && !recoveryKeyConfirmed) || revocation?.submitted == true
+    (replacement != nil && replacement != .superseded)
+      || (recoveryKey != nil && !recoveryKeyConfirmed) || revocation?.submitted == true
   }
 }
 
 enum RecoveryReplacement: Codable, Equatable {
-  case proposed(key: Data, envelope: EncryptedPayload)
+  case proposed(key: Data, envelope: EncryptedPayload, expectedUpdatedAt: Double?)
   // Another device won after an uncertain or unconfirmed write. A fresh
   // replacement is allowed, but the prior confirmed key is no longer current.
   case superseded

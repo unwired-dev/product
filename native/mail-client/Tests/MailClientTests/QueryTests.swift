@@ -826,6 +826,12 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
   try await waitFor { list.snapshot?.pending == 0 }
   #expect(list.actionFailed)
   #expect(await gmail.effects == 0)
+  let reopened = Task { await list.observe(profile: "personal", query: "is:unread") }
+  defer { reopened.cancel() }
+  try await waitFor { list.loadedQuery == "is:unread" }
+  #expect(list.actionFailed)
+  list.acknowledgeFailure()
+  #expect(!list.actionFailed)
 }
 
 @Test func spamUndoRejectionOnlyReachesItsOriginatingWindow() async throws {

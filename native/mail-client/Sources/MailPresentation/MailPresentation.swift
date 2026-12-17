@@ -148,10 +148,14 @@ import Observation
     }
   }
 
-  func reconnect() async {
-    guard let window else { return }
+  func acknowledgeFailure() {
     notices.spamRejected = false
     failed = false
+  }
+
+  func reconnect() async {
+    guard let window else { return }
+    acknowledgeFailure()
     await refresh(window)
   }
 
@@ -221,8 +225,7 @@ import Observation
     _ change: @escaping (SearchCoordinator) async throws -> SearchCoordinator.Outcome) {
     guard let window else { return }
     saving = true
-    notices.spamRejected = false
-    failed = false
+    acknowledgeFailure()
     Task {
       defer { if self.window === window { saving = false } }
       do {

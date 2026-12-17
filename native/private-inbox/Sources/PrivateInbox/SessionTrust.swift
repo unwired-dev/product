@@ -20,13 +20,17 @@ extension SessionVault {
     else { throw RegistrationError.unavailable }
     let account = product.productAccountId
     let vault = try store.loadVault(account)
+    let hasDeviceKey = try store.keys.read(store.deviceKeyAccount(account)) != nil
+    // A superseded key cannot unlock anything. Once the device key has
+    // gone there is no replacement to save before requesting admission.
+    let needsBackup = vault?.replacement != nil && (hasDeviceKey || vault?.replacement != .superseded)
     return Trust(
       pending: product.pending == true, initialized: product.productSyncMaterialInitialized,
-      deviceKey: try store.keys.read(store.deviceKeyAccount(account)) != nil,
+      deviceKey: hasDeviceKey,
       enrolling: try store.loadEnrollment(product) != nil, epoch: vault?.ring.current,
       published: vault?.published == true,
-      backupRequired: vault?.recoveryKeyConfirmed == false || vault?.replacement != nil,
-      replacing: vault?.replacement != nil,
+      backupRequired: vault?.recoveryKeyConfirmed == false || needsBackup,
+      replacing: needsBackup,
       removalSubmitted: vault?.revocation?.submitted)
   }
 
@@ -73,7 +77,7 @@ extension SessionVault {
   public func confirmBackup(_ entry: String) async throws {
     let vault = try store.publishedVault()
     guard let pending = vault.replacement else { return try store.confirmRecoveryKey(entry) }
-    guard case .proposed(let key, let envelope) = pending, try RecoveryKey(bytes: key).confirms(entry)
+    guard case .proposed(let key, let envelope, _) = pending, try RecoveryKey(bytes: key).confirms(entry)
     else { throw RegistrationError.recoveryKeyMismatch }
     let current = try await recovery()
     var latest = try replacementVault(pending, account: vault.productAccountId)
@@ -245,60 +249,88 @@ extension SessionVault {
     return vault
   }
 
-  // Only an explicit, freshly authenticated command may show this key. If the
-  // reply was lost, retry reads the winner before considering another write.
+  // A read of the old revision cannot rule out a late commit. Only retry
+  // the saved envelope, verifier and revision, never a new key at that revision.
   public func replaceRecoveryKey() async throws -> String {
     let current = try await recovery()
     var vault = try store.publishedVault()
     let account = vault.productAccountId
-    guard vault.recoveryKeyConfirmed, vault.revocation == nil,
-      current.encryptedPayload.keyVersion == vault.ring.current,
-      try store.keys.read(store.deviceKeyAccount(account)) != nil else { throw RegistrationError.unavailable }
-    if case .proposed(let key, let envelope) = vault.replacement {
-      guard current.encryptedPayload == envelope else {
-        vault.replacement = current.encryptedPayload == vault.recoveryEnvelope ? nil : .superseded
-        try store.saveVault(vault)
-        throw WriteFailure.changed
+    guard vault.recoveryKeyConfirmed, vault.revocation == nil else { throw RegistrationError.unavailable }
+    let previous = vault.replacement
+    let key: RecoveryKey
+    let envelope: EncryptedPayload
+    if let previous, case .proposed(let bytes, let saved, let expected) = previous {
+      key = try RecoveryKey(bytes: bytes)
+      envelope = saved
+      if current.encryptedPayload == saved || current.updatedAt != expected {
+        return try resolveReplacement(previous, account: account, winner: current)
       }
-      return try RecoveryKey(bytes: key).display
+    } else {
+      key = .generate()
+      envelope = try KeyRingEnvelope.recovery(vault.ring, key: key, account: account)
     }
-
-    let key = RecoveryKey.generate()
-    let envelope = try KeyRingEnvelope.recovery(vault.ring, key: key, account: account)
-    let proposal = RecoveryReplacement.proposed(key: key.bytes, envelope: envelope)
+    guard current.encryptedPayload.keyVersion == vault.ring.current,
+      envelope.keyVersion == vault.ring.current,
+      try store.keys.read(store.deviceKeyAccount(account)) != nil else { throw RegistrationError.unavailable }
+    let proposal = RecoveryReplacement.proposed(key: key.bytes, envelope: envelope, expectedUpdatedAt: current.updatedAt)
     let arguments: [String: Any] = [
       "expectedUpdatedAt": current.updatedAt, "encryptedPayload": try object(envelope),
       "recoveryVerifier": KeyRingEnvelope.recoveryVerifier(key, account: account),
     ]
     try Task.checkCancellation()
-    let previous = vault.replacement
-    vault.replacement = proposal
-    try store.saveVault(vault)
-    let winner: StoredPayload?
+    if previous != proposal {
+      vault.replacement = proposal
+      try store.saveVault(vault)
+    }
+    let response: (Int, Data)
     do {
-      let (status, data) = try await request(.action, "/product-sync/recovery-material", arguments)
-      switch status {
-      case 200:
-        let row = try JSONDecoder().decode(StoredPayload.self, from: data)
-        guard row.payloadIdentifier == current.payloadIdentifier else { throw RegistrationError.unavailable }
-        winner = row
-      case 400, 401, 403, 409: winner = nil
-      default: throw RegistrationError.unavailable
-      }
+      response = try await request(.action, "/product-sync/recovery-material", arguments)
     } catch let error as RegistrationError where error.endsAccess {
       throw error
     } catch {
       _ = try replacementVault(proposal, account: account)
-      winner = try await recovery()
+      let readback = try await recovery()
+      guard readback.updatedAt > current.updatedAt else { throw error }
+      return try resolveReplacement(proposal, account: account, winner: readback)
     }
-    var latest = try replacementVault(proposal, account: account)
-    guard winner?.encryptedPayload == envelope else {
-      latest.replacement = previous
-      try store.saveVault(latest)
+    let (status, data) = response
+    switch status {
+    case 200:
+      let winner = try JSONDecoder().decode(StoredPayload.self, from: data)
+      guard winner.payloadIdentifier == current.payloadIdentifier else { throw RegistrationError.unavailable }
+      return try resolveReplacement(proposal, account: account, winner: winner)
+    case 400, 401, 403, 409:
+      // A refusal only settles this request. A prior attempt may still commit.
+      if previous != proposal {
+        var held = try replacementVault(proposal, account: account)
+        held.replacement = previous
+        try store.saveVault(held)
+      }
+      if status == 401 { throw RegistrationError.staleAuthentication }
+      if status == 403 {
+        struct Failure: Decodable { let code: String }
+        let code = try? JSONDecoder().decode(Failure.self, from: data).code
+        throw code.flatMap { RegistrationStore.backendErrors[$0] } ?? RegistrationError.unavailable
+      }
+      throw WriteFailure.changed
+    default: throw RegistrationError.unavailable
+    }
+  }
+
+  private func resolveReplacement(
+    _ proposal: RecoveryReplacement, account: String, winner: StoredPayload
+  ) throws -> String {
+    var held = try replacementVault(proposal, account: account)
+    guard case .proposed(let bytes, let envelope, let expected) = proposal else { throw WriteFailure.changed }
+    guard winner.encryptedPayload == envelope else {
+      if let expected, winner.updatedAt > expected {
+        held.replacement = .superseded
+        try store.saveVault(held)
+      }
       throw WriteFailure.changed
     }
-    guard latest.ring.current == envelope.keyVersion else { throw WriteFailure.changed }
-    return key.display
+    guard held.ring.current == envelope.keyVersion else { throw WriteFailure.changed }
+    return try RecoveryKey(bytes: bytes).display
   }
 
   public func readsAsRecoveryKey(_ entry: String) -> Bool { store.readsAsRecoveryKey(entry) }

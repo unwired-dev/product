@@ -14,6 +14,11 @@ import MailDomain
     let trust = TrustCoordinator(vault: vault)
     // A lost device key only permits replay of a previously confirmed proposal.
     let state = try vault.trust()
+    // Product Sign-In and device proof can recover the exact committed
+    // wrapper. The vault forbids a write without the device encryption key.
+    if case .replaceRecoveryKey = command, !state.deviceKey, state.replacing {
+      return try await trust.perform(command)
+    }
     if case .confirmRevocation = command, !state.deviceKey, state.removalSubmitted == true {
       try await vault.catchUp()
       try await trust.perform(command)

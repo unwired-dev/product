@@ -149,7 +149,8 @@ import Testing
         from: JSONSerialization.data(withJSONObject: #require(args["encryptedPayload"])))
       let local = try JSONDecoder().decode(ProductSyncVault.self,
         from: #require(try keys.read("product-sync." + account)))
-      guard case .proposed(_, let saved) = local.replacement else { throw RegistrationError.unavailable }
+      guard case .proposed(_, let saved, let revision) = local.replacement else { throw RegistrationError.unavailable }
+      #expect(revision == expected)
       #expect(saved == candidate)
       if let replacementStatus {
         return (replacementStatus, Data(#"{"code":"TRUSTED_DEVICE_REVOKED"}"#.utf8))
@@ -345,7 +346,7 @@ extension PrivateInboxTests {
     #expect(displayed == nil)
     #expect(try adapter.backupPrompt(account: account).recovery == nil)
     let pending = try #require(creator.publishedVault().replacement)
-    guard case .proposed(let bytes, let envelope) = pending else {
+    guard case .proposed(let bytes, let envelope, _) = pending else {
       Issue.record("Lost proposal")
       return
     }
