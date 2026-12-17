@@ -323,7 +323,8 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
     init(_ title: String) { self.title = title }
 
     var body: some View {
-      Text(title).font(.caption.weight(.medium)).padding(.horizontal, 7).frame(minWidth: 31, minHeight: 19)
+      Text(title).font(.caption.weight(.medium)).lineLimit(1).fixedSize()
+        .padding(.horizontal, 7).frame(minWidth: 31, minHeight: 19)
         .background(MailColors(scheme: scheme).primary.opacity(0.07), in: .rect(cornerRadius: 5))
     }
   }
@@ -331,6 +332,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
   struct CommandInput: View {
     let scene: MobileScene
     var composer = false
+    var compactReader = false
     @State private var id = UUID()
     @Environment(\.colorScheme) private var scheme
 
@@ -342,7 +344,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
       } label: {
         HStack(spacing: 10) {
           Image(systemName: "command").font(.footnote)
-          if !scene.compact {
+          if compactReader || !scene.compact {
             Text("Commands").lineLimit(1)
             Spacer(minLength: 0)
           }
@@ -350,6 +352,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
         }
         .font(.subheadline).foregroundStyle(colors.secondary)
         .padding(.leading, composer ? 13 : 14).padding(.trailing, 8)
+        .frame(width: compactReader ? 200 : nil)
         .frame(maxWidth: scene.compact ? nil : (scene.account ? 300 : 278), minHeight: composer ? 32.2 : 36)
         .glassEffect()
         .opacity(scene.palette && scene.commandSource == id ? 0 : 1)

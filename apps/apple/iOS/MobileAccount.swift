@@ -48,7 +48,7 @@
       } actions: {
         Button(text("common.retry"), action: retry)
           .font(.footnote).buttonStyle(.bordered).controlSize(.large).tint(colors.ink)
-          .padding(.top, 16)
+          .padding(.top, message == nil ? 16 : 0)
       }
       .background(colors.content.ignoresSafeArea())
     }
@@ -158,6 +158,8 @@
       } description: { Text(detail) } actions: { Button(text("common.retry"), action: retry) }
     }
 
+    @ScaledMetric(relativeTo: .title2) private var signInTitleSize: CGFloat = 25
+
     private var signIn: some View {
       GeometryReader { proxy in
         HStack(spacing: 0) {
@@ -165,41 +167,47 @@
             VStack(alignment: .leading, spacing: 10) {
               Spacer()
               Circle().fill(Color(red: 194/255, green: 65/255, blue: 42/255)).frame(width: 14, height: 14)
-              Text(text("onboarding.brand.name")).font(.title2)
+              Text(text("onboarding.brand.name")).font(.system(size: signInTitleSize))
               Text(text("onboarding.brand.tagline")).font(.subheadline)
             }
-            .foregroundStyle(.white).padding(48)
+            .foregroundStyle(.white)
+            .padding(.horizontal, min(64, proxy.size.width * 0.053))
+            .padding(.bottom, min(117, proxy.size.height * 0.15))
             .frame(width: min(460, proxy.size.width * 0.38), alignment: .leading)
             .background(Color(red: 21/255, green: 23/255, blue: 27/255), in: .rect(cornerRadius: 24))
-            .padding(16)
+            .padding(.leading, 16).padding(.vertical, 16)
+            .ignoresSafeArea(edges: .bottom)
           }
           ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-              Text("Sign in to Unwired").font(regular ? .title2 : .largeTitle.bold()).accessibilityAddTraits(.isHeader)
-              Text(text("onboarding.signIn.description")).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: regular ? 14 : 12) {
+              VStack(alignment: .leading, spacing: regular ? 14 : 10) {
+                Text("Sign in to Unwired").font(regular ? .system(size: signInTitleSize) : .largeTitle.bold())
+                  .foregroundStyle(colors.primary).accessibilityAddTraits(.isHeader)
+                Text(text("onboarding.signIn.description")).font(bodyFont).foregroundStyle(colors.secondary)
+              }.padding(.horizontal, regular ? 0 : 8)
               if case .interrupted = state {
                 Button(text("common.retry"), action: retry)
               }
-              Spacer(minLength: 44)
+              if !regular { Spacer(minLength: 44) }
               AppleButton(dark: scheme == .dark, regular: regular) { perform { try await $0.signIn(.apple) } }
-                .id(scheme).frame(height: regular ? 46 : 52)
+                .id(scheme).frame(height: regular ? 46 : 52).padding(.top, regular ? 32 : 0)
               Button {
                 perform { try await $0.signIn(.google) }
               } label: {
-                Text("Continue with Google").font(.headline)
+                Text("Continue with Google").font(regular ? .subheadline : .headline).foregroundStyle(colors.primary)
                   .frame(maxWidth: .infinity, minHeight: regular ? 46 : 52)
-                  .background(regular ? Color(uiColor: .secondarySystemBackground) : .clear,
+                  .background(regular ? colors.quiet : .clear,
                     in: .rect(cornerRadius: regular ? 7 : 26))
                   .overlay(RoundedRectangle(cornerRadius: regular ? 7 : 26).stroke(.quaternary))
               }.buttonStyle(.plain)
-              Text(text("onboarding.signIn.finePrint")).font(.footnote).foregroundStyle(.secondary)
+              Text(text("onboarding.signIn.finePrint")).font(regular ? .caption : .footnote).foregroundStyle(colors.secondary)
                 .multilineTextAlignment(regular ? .leading : .center)
                 .padding(.top, regular ? 28 : 0)
             }
-            .frame(maxWidth: regular ? 368 : .infinity, minHeight: regular ? 0 : max(0, proxy.size.height - 126))
-            .padding(.horizontal, 24).padding(.top, regular ? 24 : 90).padding(.bottom, 36)
+            .frame(maxWidth: regular ? 368 : .infinity, minHeight: regular ? 0 : max(0, proxy.size.height - 129))
+            .padding(.horizontal, 16).padding(.top, regular ? 16 : 90).padding(.bottom, regular ? 24 : 39)
             .frame(maxWidth: .infinity, minHeight: proxy.size.height)
-          }
+          }.padding(.trailing, regular ? 16 : 0)
         }
       }.background(colors.content.ignoresSafeArea()).toolbarVisibility(.hidden, for: .navigationBar)
     }
@@ -257,7 +265,7 @@
       Button(action: action) {
         Text(text(key)).font(.footnote.weight(.semibold)).foregroundStyle(.white)
           .frame(maxWidth: .infinity, minHeight: regular ? 44 : 50)
-          .background(colors.accent, in: .capsule)
+          .background(colors.accent, in: .rect(cornerRadius: regular ? 7 : 25))
       }.buttonStyle(.plain)
     }
 
@@ -274,6 +282,7 @@
           if let code {
             enrollmentField("privateSync.enrollment-pending") {
               Text(displayedCode(code)).font(.title2.weight(.medium)).lineSpacing(3)
+                .foregroundStyle(colors.primary)
                 .multilineTextAlignment(.center).privacySensitive().fixedSize(horizontal: false, vertical: true)
                 .frame(minHeight: regular ? 109 : 227)
             }
@@ -309,7 +318,7 @@
         HStack {
           Text(text("settings.signOut"))
           Spacer()
-          Button(text("settings.signOutButton")) { signingOut = true }.buttonStyle(.bordered)
+          Button(text("settings.signOutButton")) { signingOut = true }.buttonStyle(.bordered).tint(colors.ink)
         }.frame(minHeight: regular ? 55 : 62)
         Divider()
         Button(text("settings.delete"), role: .destructive) { deleting = true }
@@ -554,10 +563,10 @@
       }
     }
 
-    private func caption(_ title: String, _ detail: String) -> some View {
+    private func caption(_ title: String, _ detail: String, warning: Bool = false) -> some View {
       VStack(alignment: .leading, spacing: 2) {
         Text(title)
-        Text(detail).font(.footnote).foregroundStyle(colors.secondary)
+        Text(detail).font(.footnote).foregroundStyle(warning ? colors.warning : colors.secondary)
       }.padding(.vertical, 10).frame(minHeight: regular ? 61 : 68, alignment: .leading)
     }
 
@@ -670,7 +679,7 @@
           HStack(spacing: 12) {
             Image(systemName: "at").frame(width: regular ? 20 : 24).foregroundStyle(colors.ink)
             caption(data.address, [data.provider, data.profile, regular && !repair ? "" : data.status]
-              .filter { !$0.isEmpty }.joined(separator: " · "))
+              .filter { !$0.isEmpty }.joined(separator: " · "), warning: repair)
             Spacer(minLength: 0)
             if repair, let provider = mailbox.consent, provider != .microsoft || microsoft {
               Button(text("mailboxes.signIn")) { perform { try await $0.authorize(provider, connection: mailbox.id) } }
@@ -838,7 +847,11 @@
     @Environment(\.scenePhase) private var phase
     @Environment(\.colorScheme) private var scheme
     @Environment(\.openURL) private var openURL
-    @AppStorage("dev.unwired.notification-badge") private var badge = "off"
+    #if PILOT_TESTING
+      @State private var badge = "inbox"
+    #else
+      @AppStorage("dev.unwired.notification-badge") private var badge = "off"
+    #endif
     @AppStorage("dev.unwired.notification-sound") private var sound = "default"
     @AppStorage("dev.unwired.notification-previews") private var previews = true
     @State private var permission: UNAuthorizationStatus?
@@ -869,7 +882,7 @@
               Text("Sender and Subject").tag(true)
               Text(text("notifications.newMail")).tag(false)
             }
-          }.disabled(!allowed)
+          }.tint(AccountColors().accent).disabled(!allowed)
         }
         #if REGISTRATION
           Section {

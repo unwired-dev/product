@@ -48,7 +48,8 @@ public nonisolated struct MailColors {
   }
 
   public var content: Color { token(0xFFFFFF, 0x1E1E1E) }
-  var primary: Color { (scheme == .light ? Color.black : .white).opacity(0.85) }
+  public var primary: Color { (scheme == .light ? Color.black : .white).opacity(0.85) }
+  public var warning: Color { token(0x9A5B00, 0xFFB340) }
   public var secondary: Color { token(0x4F4F54, 0xB0B0B5) }
   public var quiet: Color { scheme == .light ? .black.opacity(0.05) : .white.opacity(0.06) }
   var filterSheet: Color { token(0xF8F8F8, 0x1A1A1A) }

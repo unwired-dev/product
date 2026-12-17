@@ -238,6 +238,7 @@ private struct ComposeForm: View {
             Spacer()
             if let mobile, UIDevice.current.userInterfaceIdiom == .pad { CommandInput(scene: mobile) }
           }.padding(.horizontal)
+            .padding(.top, mobile?.compact == true && UIDevice.current.userInterfaceIdiom == .pad ? 6 : 0)
         }
       #else
         standardHeader

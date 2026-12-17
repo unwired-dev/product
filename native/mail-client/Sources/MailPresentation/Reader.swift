@@ -145,7 +145,7 @@ struct Reader<Document: View>: View {
         if let mobile {
           if compact || narrow {
             if compact && UIDevice.current.userInterfaceIdiom == .pad {
-              ToolbarItem(placement: .topBarLeading) { CommandInput(scene: mobile) }
+              ToolbarItem(placement: .topBarLeading) { CommandInput(scene: mobile, compactReader: true) }
             }
             ToolbarItem(placement: compact ? .bottomBar : .topBarTrailing) {
               let pin = UIDevice.current.userInterfaceIdiom == .phone ? ReaderPin(scene: mobile) : nil
