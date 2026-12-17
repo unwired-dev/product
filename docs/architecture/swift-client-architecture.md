@@ -612,30 +612,30 @@ Keep failures and skipped steps visible. A safety failure blocks sign-off.
    on iPhone and iPad Simulators and a development-signed Mac. Verify
    [gmailFromRegistrationThroughDelivery](../../native/private-inbox/integration/GmailBetaTests.swift)
    ran on each. It uses the Keychain, encrypted files and native text control.
-   Google, Convex and Gmail replies are synthetic. A history arrival opens
-   without a seeded body. A cache-only miss makes no Gmail request or
-   credential refresh. A verified open reads a separate text part and lists a
-   file before Download. Reopening the stores offline recovers the body and file
-   metadata, then a further restart recovers one queued Archive.
-   Undo restores the Draft. After the claim service recovers, one MIME upload
-   carries To, Cc, Bcc, the final edit and attachment bytes. A lost reply
-   stays unknown until a restart finds the uploaded boundary in Sent.
+   Google, Convex and Gmail replies are synthetic. A failed refresh restores
+   cache-only access. A miss cannot renew credentials or fetch mail. After
+   verification, search finds the history arrival and the reader fetches its
+   separate text part and lists a file before Download. Offline restore reads
+   both body and file metadata from the encrypted cache. After verification,
+   Archive survives a Gmail outage and restart.
+   Undo restores the Draft. Reopening after a claim outage permits one MIME
+   upload with To, Cc, Bcc, both alternatives, the final edit and attachment
+   bytes. After a lost reply, the next session matches the uploaded boundary
+   in Sent. Another restart must retain one receipt without a second upload.
+   These restarts rebuild services in the same process.
 3. Keep the [signed Inbox journey](../native-journeys.md#swift-inbox-pilot)
-   for visible WebKit and process relaunch checks. The storage test rebuilds
-   the session in process. The registration build only handles callbacks and
-   restoration, and the pilot selects synthetic mail. Neither currently routes
-   a person through sign-in, a fresh Gmail body fetch and Send.
-4. On integrated signed builds, an authorized operator runs
-   [protected OAuth](../google-registration.md#protected-real-oauth-qualification)
-   and [Gmail checks](../gmail-inbox.md#protected-gmail-qualification) with the
-   [dedicated accounts](../gmail-provider-test-tenant.md). On each host verify
-   later-device lockout before recovery, offline Archive across quit, and
-   [delivery](../outbox.md#verification) across termination during autosave,
-   claim and handoff. Confirm Undo delivers nothing, revocation after claim
-   prevents submission, and a lost answer causes no resend. Check actual
-   recipients, Bcc privacy, MIME alternatives, attachment bytes and one Sent
-   copy. If the boundary cannot be verified, the outcome must stay unknown.
-   Return only [redacted evidence](../adr/testing.md#adr-0041-broker-provider-compatibility-through-protected-workflows).
+   separate for visible WebKit and process relaunch checks. The Debug
+   `--testing` build and its Archive trace still serve that comparison.
+   `UNWIRED_LIFECYCLE_PATH` selects the warm-cache workloads on
+   [mobile](../../apps/mobile/native-tests/performance/WarmCache.swift) and
+   [Mac](../native-journeys.md#swift-mac-warm-cache-comparison). Retire those
+   fixtures and switches only when the replacement hosts cover the same
+   comparisons and the [last-consumer audit](https://github.com/unwired-dev/product/issues/4300)
+   clears them. The separate `--registration` build owns real callbacks.
+4. An authorized operator runs the [signed Gmail checklist](../qualification/swift-gmail-beta.md)
+   on each integrated host. Only this step can verify real consent, physical
+   lock and unlock, process death during delivery, recipient copies and Gmail
+   Sent evidence. Record the results against [#4282](https://github.com/unwired-dev/product/issues/4282).
 
 ### Pilot Inbox worker
 

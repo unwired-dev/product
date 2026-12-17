@@ -18,7 +18,8 @@
     case scopedCommit, lockedStore, restart, singleEffect, passiveDocument, plainFallback
     case imapReset, imapIdle, imapMove, passwordRepair, hiddenBcc, lostAppend, smtpEvidence
     case graphCheckpoint, graphMove, graphSearch, graphFiles, graphBodyCache, graphHandoff, graphPreparation
-    case gmailBodyCache, gmailBodyOwner
+    case gmailOfflineRestore, gmailSearchOpen, gmailBodyCache, gmailBodyOwner
+    case gmailComposerUndo, gmailClaimRestart, gmailSentReceipt
     case historyExpiry, backfillRestart, moveRecovery, blockedQueue, pageExpiry
     case labelRecovery, remoteConsent, sendAuthorization, noResubmission, gmailDelivery
     case originalBytes, attachmentRead, repeatedHeaders, scopedCID, remoteWithdrawal
@@ -322,11 +323,13 @@
         Reference("\(core)/src/registration-flow.ts", "function createRegistrationFlow("),
         Reference("\(core)/src/registration-native.ts", "function nativeSteps("),
         Reference(registration, "func signInIdentity("), Reference(registration, "func call("),
+        maintained("registration-flow", "composes the vault flow with the shared store through registration, offline restore and sign-out"),
         maintained("registration-flow", "links after verifying both identities and opens the account from either provider"),
         maintained("registration-removal-flow", "signs out only after unregistering and never before the Recovery Key is backed up"),
       ],
       owner: Reference("\(client)/Sources/MailEngine/Session/SessionCoordinator.swift", "class SessionCoordinator"),
       scenarios: [
+        Scenario(test: gmailBeta, covers: [.gmailOfflineRestore]),
         Scenario(test: Reference(sessions, "func sessionRestoresWithoutGrantingOrLinkingByAddress("),
           covers: [.identitySeparation]),
         Scenario(test: Reference(sessions, "func unansweredDeletionFencesEveryNewCommand("),
@@ -360,13 +363,14 @@
         Reference("\(core)/src/gmail-reader.ts", "function createGmailReader("),
         Reference("\(core)/src/gmail-history.ts", "export const foldStep"),
         Reference("\(core)/src/gmail-actions.ts", "export const gmailAction"),
+        maintained("gmail-inbox", "opens a cache-only mailbox without using unverified provider access"),
         maintained("gmail-inbox", "lists again after Gmail expires the history, keeping cached mail visible"),
         maintained("gmail-history", "resumes an interrupted backfill after relaunch without rewinding or duplicating mail"),
         maintained("gmail-history", "rejects a queued move of older mail when Gmail recreates the label under the same name"),
       ],
       owner: Reference("\(client)/Sources/MailEngine/GmailReader.swift", "struct GmailReader:"),
       scenarios: [
-        Scenario(test: gmailBeta, covers: [.gmailBodyCache]),
+        Scenario(test: gmailBeta, covers: [.gmailSearchOpen, .gmailBodyCache]),
         Scenario(test: Reference(gmailBeta.path, "func gmailRejectsBodyAfterProfileMove("), covers: [.gmailBodyOwner]),
         Scenario(test: Reference(gmail, "func expiredHistoryRetainsCacheAndCommitsArrivalsOnce("),
           covers: [.historyExpiry]),
@@ -384,10 +388,13 @@
         [
           Reference("apps/\(host)/src/composer.tsx", "function Composer("),
           Reference("apps/\(host)/src/evaluation-composer.tsx", "function DraftComposer("),
+          Reference("apps/\(host)/test/send.test.tsx",
+            "it('sends from the composer after the Undo Send Window, and Undo returns the Draft to edit'"),
         ]
       },
       owner: Reference("\(client)/Sources/MailPresentation/ComposerModel.swift", "final class ComposerModel"),
       scenarios: [
+        Scenario(test: gmailBeta, covers: [.gmailComposerUndo]),
         Scenario(test: Reference(composer, "func replyAllAndForwardKeepTheReceivingMailboxAndSeparateCorrespondence("),
           covers: [.composeResponse]),
         Scenario(test: Reference(composer, "func immediateCloseThenSaveReadsNativeInputAndRefusalKeepsEditing("),
@@ -510,6 +517,7 @@
         Reference("\(client)/Sources/MailContent/OutgoingMessage.swift", "func freezeMessage("),
         Reference("\(client)/Sources/MailEngine/Delivery/DeliveryReconciler.swift", "struct DeliveryReconciler"),
         Reference("native/private-inbox/Sources/PrivateInbox/DeliveryExecution.swift", "class DeliveryExecution"),
+        maintained("outbox", "keeps a message queued while its claim is unreachable or uncertain, then sends it once"),
         maintained(
           "outbox-recovery",
           "retains unknown for conflicting Sent evidence and a failed check, without resubmission"),
@@ -532,7 +540,7 @@
           test: Reference("native/private-inbox/integration/DraftRepositoryTests.swift",
             "func encryptedOutboxFencesExpiryAndRevocationDuringRenewal("),
           covers: [.sendAuthorization]),
-        Scenario(test: gmailBeta, covers: [.gmailDelivery]),
+        Scenario(test: gmailBeta, covers: [.gmailClaimRestart, .gmailDelivery, .gmailSentReceipt]),
         // Retained by both maintained hosts until Swift delivery and rollback are qualified.
         Scenario(
           test: maintained(
