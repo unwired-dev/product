@@ -750,6 +750,7 @@ extension RegistrationStore {
 
   // Deleting is always allowed, including after a removal or another verification.
   func discardAttachment(connection: String, file: String) async throws {
+    defer { presentedAttachments.remove(file) }
     guard let mailCache else { return }
     try await mailCache.perform { try $0.discardAttachment(connection: connection, file: file) }
   }

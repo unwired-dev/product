@@ -63,16 +63,18 @@ import Foundation
       try Task.checkCancellation()
       try validate()
       let connection = self.connection
+      let protected = files.union(store.presentedAttachments)
       let file = try await store.bodyWork(
         connection: connection, address: owner.address, generation: generation, verified: true,
         discard: { try $0.discardAttachment(connection: connection, file: $1) }
       ) { cache, _ in
         try cache.saveAttachment(
-          connection: connection, name: name, bytes: bytes, protectedFiles: files)
+          connection: connection, name: name, bytes: bytes, protectedFiles: protected)
       }
       do {
         try Task.checkCancellation()
         try validate()
+        store.presentedAttachments.insert(file)
         return file
       } catch {
         try await discard(file)

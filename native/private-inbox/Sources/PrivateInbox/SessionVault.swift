@@ -55,6 +55,26 @@ import Foundation
     try DraftAccess(store: store, gate: gate, account: account)
   }
 
+  public func downloads(account: String, clearing confirmed: PrivateInboxStore.Downloads? = nil)
+    async throws -> PrivateInboxStore.Downloads
+  {
+    try await gate.perform {
+      let saved = try store.saved()
+      guard saved.product?.productAccountId == account else { throw PrivateInboxError.mailboxInvalidated }
+      let identities = saved.connections.reduce(into: [String: (address: String, subject: String)]()) {
+        $0[$1.id] = ($1.receipt.address, $1.receipt.subject)
+      }
+      let generations = Dictionary(uniqueKeysWithValues: identities.keys.map { ($0, store.mailboxGeneration($0)) })
+      let protected = store.presentedAttachments
+      return try await store.draftWork { cache, owner in
+        guard owner == account else { throw PrivateInboxError.mailboxInvalidated }
+        try Task.checkCancellation()
+        return try cache.downloads(owner: owner, connections: identities, generations: generations,
+          protected: protected, clearing: confirmed)
+      }.1
+    }
+  }
+
   public func mailbox(account: String, connection: String, profile: String) throws -> GmailMailboxAccess {
     guard let provider = try store.load()?.connection(connection)?.receipt.mailProvider else { throw PrivateInboxError.mailboxInvalidated }
     let access = try GmailMailboxAccess(store: store, gate: gate, account: account, connection: connection,

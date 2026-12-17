@@ -9,4 +9,6 @@ Account & Devices shows when each trusted device was last active using encrypted
 
 Set quiet hours for a Mail Profile on iPhone or iPad. New mail and reminder alerts pause during those hours while mail and badge counts keep updating.
 
+The Swift storage service can measure and clear downloaded mail without deleting message lists, Pins, Drafts, the Outbox or changes waiting to sync.
+
 The Swift export service can save cached mail as readable EML files with a JSON manifest. It requires confirmation that the files will be unencrypted and never requests missing mail from a server.

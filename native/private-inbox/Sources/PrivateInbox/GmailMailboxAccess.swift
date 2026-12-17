@@ -309,14 +309,16 @@ extension GmailMailboxAccess {
     do {
       return try await perform(preflight: false) {
         let connection = self.connection
+        let protected = files.union(store.presentedAttachments)
         let file = try await store.bodyWork(
           connection: connection, address: owner.address, generation: generation, verified: true,
           discard: { try $0.discardAttachment(connection: connection, file: $1) }
         ) { cache, _ in
-          try cache.saveAttachment(connection: connection, name: name, bytes: bytes, protectedFiles: files)
+          try cache.saveAttachment(connection: connection, name: name, bytes: bytes, protectedFiles: protected)
         }
         saved = file
         try Task.checkCancellation()
+        store.presentedAttachments.insert(file)
         return file
       }
     } catch {

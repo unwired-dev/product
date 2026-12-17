@@ -8,6 +8,77 @@ import Testing
 @testable import PrivateInbox
 
 extension PrivateInboxTests {
+  @Test @MainActor func clearingDownloadsPreservesListsOutgoingMailAndPresentedFiles() async throws {
+    let service = "dev.unwired.registration.tests.\(UUID().uuidString)"
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let keys = DeviceKeychain(service: service)
+    let available = Mutex(true)
+    let cache = PrivateInboxStore(
+      directory: directory, service: service, protectedDataAvailable: { available.withLock { $0 } })
+    let google = SyntheticGoogleRegistrationProvider()
+    google.scopes = [RegistrationStore.gmailScope]
+    let queries = Mutex(0)
+    let store = google.store(keys: keys, mailCache: cache, deviceRevoked: { _ in
+      queries.withLock { $0 += 1 }
+      return false
+    })
+    defer {
+      try? keys.remove("registration")
+      try? DeviceKeychain(service: service + ".database").remove("encryption-key")
+      try? FileManager.default.removeItem(at: directory)
+    }
+    _ = try await store.signIn()
+    _ = try await store.authorizeGmail()
+    let id = MailboxConnection.id(subject: google.subject)
+    let account = try store.mailboxAccount(id).productAccountId
+    let session = SessionVault(store)
+    let access = try session.mailbox(account: account, connection: id, profile: try session.assignedProfile(id))
+    let list = #"{"messages":[{"id":"101"}],"pending":[{"id":"local"}]}"#
+    _ = try cache.commitMailbox(connection: id, address: google.address, subject: google.subject,
+      expectedRevision: 0, document: list)
+    _ = try cache.commitDrafts(owner: account, expectedRevision: 0, document: "draft and outbox")
+    _ = try cache.commitPinDocument(owner: account, expectedRevision: 0, document: "pinned thread")
+    _ = try cache.commitMessageBody(connection: id, address: google.address, subject: google.subject,
+      id: "101", document: "contents", tier: .prefetched, protectedIds: [])
+    _ = try cache.commitMessageBody(connection: id, address: google.address, subject: google.subject,
+      id: "102", document: "excluded", tier: .excluded, protectedIds: [])
+    let active = try await access.save(name: "open", bytes: Data("presentation".utf8), protecting: [])
+    let url = try await access.exportURL(active)
+    let before = queries.withLock { $0 }
+    let first = try await session.downloads(account: account)
+    #expect(first.mailboxes[id]?.messages == 1)
+    #expect(first.mailboxes[id]?.attachments == 0)
+    let loose = try cache.saveAttachment(connection: id, name: "file", bytes: Data([1, 2]), protectedFiles: [])
+    await #expect(throws: PrivateInboxError.conflict) {
+      try await session.downloads(account: account, clearing: first)
+    }
+    let shown = try await session.downloads(account: account)
+    #expect(shown.mailboxes[id]?.attachments == 1)
+    #expect(shown.mailboxes[id]?.bytes == 8 + 28 + 2)
+    await #expect(throws: PrivateInboxError.mailboxInvalidated) {
+      try await session.downloads(account: "foreign", clearing: shown)
+    }
+    available.withLock { $0 = false }
+    await #expect(throws: PrivateInboxError.locked) {
+      try await session.downloads(account: account, clearing: shown)
+    }
+    available.withLock { $0 = true }
+    _ = try await session.downloads(account: account, clearing: shown)
+    let cleared = try await session.downloads(account: account)
+    #expect(cleared.mailboxes[id]?.bytes == 0)
+    #expect(try await access.exportBody(id: "101") == nil)
+    let remaining = try cache.listMessageBodies(connection: id, address: google.address,
+      subject: google.subject, ids: ["101", "102"])
+    #expect(remaining.stored == ["102"] && remaining.excluded == ["102"])
+    #expect(try cache.attachmentFile(connection: id, file: loose) == nil)
+    #expect(try Data(contentsOf: url) == Data("presentation".utf8))
+    #expect(try await access.exportSnapshot().snapshot.document == list)
+    #expect(try cache.openDraftDocument(owner: account).document == "draft and outbox")
+    #expect(try cache.openPinDocument(owner: account).document == "pinned thread")
+    #expect(queries.withLock { $0 } == before)
+    try await access.discard(active)
+  }
+
   @Test @MainActor func swiftAndBridgeShareOneEncryptedMailbox() async throws {
     let service = "dev.unwired.registration.tests.\(UUID().uuidString)"
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

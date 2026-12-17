@@ -410,6 +410,7 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
   // A native callback purged custody; the shared flow still needs to present its removal notice.
   var pushRegistrationFailure: RegistrationError?
   var cacheOnlyMailboxes: Set<String> = []
+  var presentedAttachments: Set<String> = []
   // Only the current explicit consent can recreate a tombstone it encounters for the first time.
   var newlyAuthorizedMailboxes: Set<String> = []
   // The latest verified Product Sign-In in this process; Apple tokens cannot be renewed silently.

@@ -254,6 +254,19 @@ exercise regional and plural fallback and withdrawal during capture. The [mobile
 and [#4291](https://github.com/unwired-dev/product/issues/4291) own interactive host
 parity and [#4292](https://github.com/unwired-dev/product/issues/4292) owns rollback qualification.
 
+### Downloaded copies
+
+The Swift storage service counts encrypted message bodies and downloaded
+attachments by mailbox. It excludes files in use by native presentations
+and markers for messages without a stored body. Search uses the existing
+mailbox and body stores without a separate index.
+
+Clearing requires the inventory the person confirmed. The vault checks the
+account, connection generations, mailbox owners and files again under the
+registration gate and storage lock. A stale inventory requires another look.
+Only downloadable copies are removed. Message lists, Pins, pending changes,
+Drafts and the Outbox stay on the device.
+
 ### Export cached mail
 
 The [launch amendment](../adr/0069-expand-the-apple-launch-to-power-user-mail.md#export-cached-mail-on-the-device-2026-12-17)

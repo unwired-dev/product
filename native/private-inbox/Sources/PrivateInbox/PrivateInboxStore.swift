@@ -1279,6 +1279,65 @@ public final class PrivateInboxStore: @unchecked Sendable {
     let size: Int
   }
 
+  // Only list files the person can clear. The store has no separate search
+  // index. Search reads mailbox metadata and these encrypted body files.
+  public struct Downloads: Sendable, Equatable {
+    public struct Mailbox: Sendable, Equatable {
+      public let messages, attachments, bytes: Int
+    }
+
+    public let mailboxes: [String: Mailbox]
+    fileprivate let owner: String
+    fileprivate let generations: [String: UUID]
+    fileprivate let files: [URL: Date]
+  }
+
+  func downloads(owner: String, connections: [String: (address: String, subject: String)],
+    generations: [String: UUID], protected: Set<String>, clearing confirmed: Downloads?
+  ) throws -> Downloads {
+    try transaction {
+      var totals = [String: Downloads.Mailbox]()
+      var files = [URL: Date]()
+      let downloaded = try attachmentFiles().filter {
+        !protected.contains($0.url.deletingLastPathComponent().lastPathComponent)
+      }
+      for (id, identity) in connections {
+        let mailbox = try readMailbox(
+          file: try connectionPath(id, "mailbox.enc"), authenticating: mailboxAssociatedData)
+        if let mailbox, mailbox.address != identity.address || mailbox.subject != identity.subject {
+          throw PrivateInboxError.mailboxInvalidated
+        }
+        let messages = try bodies(id).filter {
+          $0.tier != .excluded && $0.file.pathExtension == $0.tier.rawValue
+        }
+        let items = downloaded.filter {
+          $0.url.deletingLastPathComponent().deletingLastPathComponent().lastPathComponent == id
+        }
+        guard mailbox != nil || (messages.isEmpty && items.isEmpty) else {
+          throw PrivateInboxError.mailboxInvalidated
+        }
+        var bytes = 0
+        for body in messages {
+          files[body.file] = body.read
+          bytes += body.size
+        }
+        for item in items {
+          files[item.url.deletingLastPathComponent()] = item.date
+          bytes += item.size
+        }
+        totals[id] = .init(messages: messages.count, attachments: items.count, bytes: bytes)
+      }
+      try Task.checkCancellation()
+      let inventory = Downloads(mailboxes: totals, owner: owner, generations: generations, files: files)
+      if let confirmed {
+        guard confirmed == inventory else { throw PrivateInboxError.conflict }
+        try requireProtectedData()
+        try removeURLs(Array(files.keys))
+      }
+      return inventory
+    }
+  }
+
   // One connection's bodies, or with none named, every connection's: the limit is device-wide.
   private func bodies(_ connection: String? = nil) throws -> [BodyEntry] {
     let keys: [URLResourceKey] = [.contentModificationDateKey, .fileSizeKey]

@@ -1,6 +1,26 @@
 import MailDomain
 import PrivateInbox
 
+extension AppleSession {
+  public struct Downloads: Sendable {
+    fileprivate let inventory: PrivateInboxStore.Downloads
+
+    public var mailboxes: [String: (messages: Int, attachments: Int, bytes: Int)] {
+      inventory.mailboxes.mapValues { ($0.messages, $0.attachments, $0.bytes) }
+    }
+  }
+
+  public func downloads(account: MailboxScope.Account) async throws -> Downloads {
+    try await run { Downloads(inventory: try await vault.downloads(account: account.id)) }
+  }
+
+  public func clearDownloads(account: MailboxScope.Account, confirmed: Downloads) async throws {
+    try await run {
+      _ = try await vault.downloads(account: account.id, clearing: confirmed.inventory)
+    }
+  }
+}
+
 private extension PreferenceFile {
   var file: SessionVault.PreferenceFile {
     switch self {
