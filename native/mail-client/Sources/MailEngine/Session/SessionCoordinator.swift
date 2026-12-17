@@ -1,5 +1,12 @@
 import MailDomain
 
+extension IMAPSetup {
+  public static func iCloud(address: String) -> Self {
+    Self(address: address, host: "imap.mail.me.com", port: 993, username: String(address.prefix { $0 != "@" }),
+      smtpHost: "smtp.mail.me.com", smtpPort: 587, startTLS: true, smtpUsername: address)
+  }
+}
+
 // One coordinator per application. Reject a competing interaction instead of queueing a
 // second prompt that could run against a different registration.
 @MainActor public final class SessionCoordinator {
@@ -140,6 +147,22 @@ import MailDomain
       }
     }
     return try vault.state()
+  }
+
+  public func connectIMAP(_ login: IMAPLogin, for account: MailboxScope.Account) async throws -> SessionState {
+    try await perform { state in
+      guard case .account(let current) = state, current.account == account, !current.pendingDevice else {
+        throw SessionFailure.invalidIdentity
+      }
+      try await vault.retryCleanup()
+      let setup = login.setup
+      do {
+        try await login.connect(vault, account, setup.username)
+      } catch SessionFailure.imapRefused where setup.host == "imap.mail.me.com" && setup.username != setup.address {
+        try await login.connect(vault, account, setup.address)
+      }
+      return try await synchronizeIfAvailable()
+    }
   }
 
   public func authorize(

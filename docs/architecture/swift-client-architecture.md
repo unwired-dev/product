@@ -341,6 +341,13 @@ host adds a separate Graph client or changes release routing.
 
 ### IMAP and SMTP
 
+For a new connection, bind the reviewed endpoints and transient form passwords
+with `AppleSession.imapLogin`. Pass that operation and the expected Product
+Account to `SessionCoordinator.connectIMAP`. The admitted device verifies
+both logins before saving either credential. An iCloud IMAP authentication
+refusal permits one retry with the full address. An existing connection
+requires explicit password repair. The setup screens are still pending.
+
 Open the assigned Profile through `AppleSession.mailbox`. The shared worker
 uses [IMAPReader](../../native/mail-client/Sources/MailEngine/IMAP/IMAPReader.swift)
 with the existing [PrivateInbox sessions](../../native/private-inbox/Sources/PrivateInbox/ImapSessions.swift).

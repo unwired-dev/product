@@ -1,5 +1,38 @@
 import Foundation
 
+public struct IMAPSetup: Sendable, Equatable {
+  public let address, host, username, smtpHost, smtpUsername: String
+  public let port, smtpPort: Int
+  public let startTLS: Bool
+
+  public init(address: String, host: String, port: Int, username: String,
+    smtpHost: String, smtpPort: Int, startTLS: Bool, smtpUsername: String)
+  {
+    self.address = address.trimmingCharacters(in: .whitespacesAndNewlines)
+    self.host = host.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    self.port = port
+    let incoming = username.trimmingCharacters(in: .whitespacesAndNewlines)
+    self.username = incoming.isEmpty ? self.address : incoming
+    self.smtpHost = smtpHost.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    self.smtpPort = smtpPort
+    self.startTLS = startTLS
+    let outgoing = smtpUsername.trimmingCharacters(in: .whitespacesAndNewlines)
+    self.smtpUsername = outgoing.isEmpty ? self.username : outgoing
+  }
+}
+
+/// Only endpoints are visible to the engine. The form hands its transient
+/// passwords directly to the adapter that will verify the reviewed endpoints.
+public struct IMAPLogin {
+  package let setup: IMAPSetup
+  package let connect: @MainActor (any SessionOperations, MailboxScope.Account, String) async throws -> Void
+
+  package init(_ setup: IMAPSetup, connect: @escaping @MainActor (any SessionOperations, MailboxScope.Account, String) async throws -> Void) {
+    self.setup = setup
+    self.connect = connect
+  }
+}
+
 // Requests are scoped to one registered mailbox. Only the vault sees the credentials.
 public enum IMAPRequest: Sendable {
   case open, capabilities, list

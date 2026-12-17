@@ -193,6 +193,24 @@ import Foundation
 }
 
 extension SessionVault {
+  // SessionCoordinator holds the installation gate for both logins. Adding a
+  // mailbox must not replace an existing connection or silently repair it.
+  public func connectIMAP(account: String, address: String, host: String, port: Int, username: String,
+    password: String, smtpHost: String, smtpPort: Int, startTLS: Bool, smtpUsername: String, smtpPassword: String?) async throws
+  {
+    let saved = try store.saved()
+    let incoming = try ImapAccount(host: host, port: port, username: username)
+    let outgoing = try SmtpAccount(host: smtpHost, port: smtpPort, startTLS: startTLS, username: smtpUsername)
+    let receipt = GmailRegistrationReceipt(subject: incoming.subject, address: address, provider: .imap)
+    guard let product = saved.product, product.productAccountId == account, product.pending != true,
+      saved.accountRemoval == nil, saved.connection(MailboxConnection.id(receipt)) == nil
+    else { throw RegistrationError.unavailable }
+    try await store.requireTrustedDevice(product)
+    try Task.checkCancellation()
+    _ = try await store.connectImap(address: address, account: incoming, password: password,
+      smtp: outgoing, smtpPassword: smtpPassword)
+  }
+
   // A password repair can renew only this connection's already reviewed
   // endpoints. Legacy receive-only accounts still need full endpoint setup.
   public func repairIMAP(account: String, connection: String, profile: String,

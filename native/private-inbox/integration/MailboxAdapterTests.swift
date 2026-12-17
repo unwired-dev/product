@@ -307,6 +307,43 @@ extension PrivateInboxTests {
   #expect(submissions == 1 && checks == 2)
 }
 
+@Test @MainActor func firstIMAPLoginRequiresBothServersAndRetriesOnlyICloudRefusal() async throws {
+  let fixture = SyncFixture()
+  defer { fixture.cleanup() }
+  let imap = ControlledImap()
+  let smtp = ControlledSmtp()
+  let (store, _, session) = fixture.device(imap: imap, smtp: smtp)
+  guard case .account(let signedIn) = try await session.signIn(.google) else {
+    Issue.record("Missing account")
+    return
+  }
+  let account = signedIn.account
+  let address = "alex@icloud.com"
+  let login = AppleSession.imapLogin(.iCloud(address: address), password: "synthetic")
+  let other = MailboxScope(account: "other", connection: "", epoch: nil, generation: "").account
+  await #expect(throws: SessionFailure.invalidIdentity) { try await session.connectIMAP(login, for: other) }
+  #expect(imap.requests().isEmpty)
+
+  imap.failure = .offline
+  await #expect(throws: SessionFailure.offline) { try await session.connectIMAP(login, for: account) }
+  #expect(imap.requests().count == 1 && smtp.logins().isEmpty)
+  imap.failure = nil
+  smtp.failure = SmtpFailure.authentication
+  await #expect(throws: SessionFailure.unavailable) { try await session.connectIMAP(login, for: account) }
+  #expect(imap.requests().count == 2 && smtp.logins().count == 1)
+  #expect(try store.saved().connections.isEmpty)
+
+  smtp.failure = nil
+  imap.refusedUsername = "alex"
+  _ = try await session.connectIMAP(login, for: account)
+  #expect(imap.requests().count == 4 && smtp.logins().count == 2)
+  let saved = try #require(store.saved().connections.first)
+  #expect(try saved.imap == ImapAccount(host: "imap.mail.me.com", port: 993, username: address))
+  #expect(try saved.smtp == SmtpAccount(host: "smtp.mail.me.com", port: 587, startTLS: true, username: address))
+  #expect(smtp.logins().last?.1 == "synthetic")
+  #expect(saved.smtpCredential == nil)
+}
+
 @Test @MainActor func encryptedIMAPRepairAndSMTPFiling() async throws {
   let fixture = SyncFixture()
   let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -329,13 +366,17 @@ extension PrivateInboxTests {
   let account = signedIn.account
   let recovery = try #require(adapter.backupPrompt(account: account).recovery)
   _ = try await session.synchronize(.confirmBackup(String(recovery.suffix(4))), for: account)
-  func connect(_ password: String) async throws -> String {
-    let reply = try await store.connectImap(address: "alex@example.invalid",
-      account: ImapAccount(host: "imap.example.invalid", port: 993, username: "alex"), password: password,
-      smtp: SmtpAccount(host: "smtp.example.invalid", port: 465, startTLS: false, username: "alex"), smtpPassword: nil)
-    return try #require(reply["connection"] as? String)
+  let setup = IMAPSetup(address: "alex@example.invalid", host: "imap.example.invalid", port: 993,
+    username: "alex", smtpHost: "smtp.example.invalid", smtpPort: 465, startTLS: false, smtpUsername: "")
+  let login = AppleSession.imapLogin(setup, password: "original")
+  guard case .account(let connected) = try await session.connectIMAP(login, for: account) else {
+    Issue.record("Missing IMAP connection")
+    return
   }
-  let connection = try await connect("original")
+  let connection = try #require(connected.mailboxes.first?.id)
+  #expect(connected.mailboxes.first?.access == .verified)
+  await #expect(throws: SessionFailure.unavailable) { try await session.connectIMAP(login, for: account) }
+  #expect(imap.requests().count == 1 && smtp.logins().count == 1)
   let stale = try adapter.mailbox(account: account, connection: connection, profile: "default")
   imap.failure = .authentication
   await #expect(throws: MailboxFailure.authorizationRequired) {

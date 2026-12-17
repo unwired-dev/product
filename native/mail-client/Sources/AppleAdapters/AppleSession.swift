@@ -162,6 +162,17 @@ import PrivateInbox
 }
 
 extension AppleSession {
+  public static func imapLogin(_ setup: IMAPSetup, password: String, smtpPassword: String? = nil) -> IMAPLogin {
+    IMAPLogin(setup) { operations, account, username in
+      guard let session = operations as? AppleSession else { throw SessionFailure.unavailable }
+      try await session.run {
+        try await session.vault.connectIMAP(account: account.id, address: setup.address, host: setup.host,
+          port: setup.port, username: username, password: password, smtpHost: setup.smtpHost,
+          smtpPort: setup.smtpPort, startTLS: setup.startTLS, smtpUsername: setup.smtpUsername, smtpPassword: smtpPassword)
+      }
+    }
+  }
+
   public func repairIMAP(account: MailboxScope.Account, connection: String, profile: String,
     password: String, smtpPassword: String? = nil) async throws
   {
