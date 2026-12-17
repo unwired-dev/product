@@ -122,25 +122,12 @@ enum DeliveryAnswer {
         let id = try? JSONDecoder().decode(Accepted.self, from: Data(reply.body.utf8)).id
         self = provider == .imap ? .accepted : .sent(id == "" ? nil : id)
       case 429: self = .queued(.rateLimited)
-      case 403 where provider == .gmail && Self.rateLimited(reply.body): self = .queued(.rateLimited)
+      case 403 where provider == .gmail && reply.gmailLimit != nil: self = .queued(.rateLimited)
       case 401, 403: self = .failed(.authorization)
       case 413: self = .failed(.tooLarge)
       case 400...499: self = .failed(.refused)
       default: self = .unknown
       }
     }
-  }
-
-  private static func rateLimited(_ body: String) -> Bool {
-    struct Response: Decodable {
-      struct Failure: Decodable {
-        struct Item: Decodable { let reason: String }
-        let errors: [Item]
-      }
-      let error: Failure
-    }
-    guard let errors = try? JSONDecoder().decode(Response.self, from: Data(body.utf8)).error.errors,
-      !errors.isEmpty else { return false }
-    return errors.allSatisfy { ["dailyLimitExceeded", "rateLimitExceeded", "userRateLimitExceeded"].contains($0.reason) }
   }
 }

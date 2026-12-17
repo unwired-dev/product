@@ -7,13 +7,6 @@ import MailDomain
   public enum Wake: Sendable { case foreground, background, push(String) }
   public enum Result: Sendable { case synchronized, ignored, failed }
   public enum Action: Sendable { case archive, read }
-  public struct Progress: Sendable {
-    public let scope: MailboxScope
-    public let coverage: MailboxWorker.Coverage?
-    public fileprivate(set) var refreshing: Bool
-    public let failure: MailboxFailure?
-  }
-
   public let outbox: OutboxProcessor
   public let workers: [MailboxWorker]
   public var drafts: DraftRepository { outbox.repository }
@@ -42,7 +35,7 @@ import MailDomain
   private var resuming = 0
   private var reconciling: Task<Void, Never>?
   private var dirty = false
-  public private(set) var progress = [String: Progress]()
+  public private(set) var progress = [String: MailboxProjection.Coverage]()
 
   public init(outbox: OutboxProcessor, workers: [MailboxWorker],
     hold: @escaping (@escaping @MainActor () -> Void) -> Bool,
@@ -137,9 +130,9 @@ import MailDomain
       let outcome = await task.value
       if outcome != .synchronized { result = outcome }
     }
-    guard !retired, !Task.isCancelled else { return .failed }
+    guard !retired else { return .failed }
     await updateNotifications()
-    return result
+    return Task.isCancelled ? .failed : result
   }
 
   private func refresh(_ worker: MailboxWorker, signal: Signal? = nil) -> Task<Result, Never> {
@@ -157,15 +150,15 @@ import MailDomain
       repeat {
         guard !retired else { return .ignored }
         if case .push(let hint) = pendingSignal.removeValue(forKey: id), route(hint) != id { return .ignored }
-        progress[id] = Progress(scope: scope, coverage: progress[id]?.coverage, refreshing: true, failure: nil)
+        var status = progress[id] ?? .init(scope: scope)
+        status.refreshing = true
+        status.syncFailure = nil
+        progress[id] = status
         do {
-          try await worker.refresh(allowBackfill: { false })
-          try Task.checkCancellation()
-          try await worker.reconnect()
+          try await worker.scheduledRefresh()
         } catch {
           if pendingSignal[id] == nil {
-            progress[id] = Progress(scope: scope, coverage: nil, refreshing: false,
-              failure: error as? MailboxFailure ?? .unavailable)
+            progress[id]?.syncFailure = error as? MailboxFailure ?? .unavailable
             return .failed
           }
         }
@@ -252,14 +245,11 @@ import MailDomain
         for worker in workers {
           let scope = worker.scope
           let id = scope.connection.id
-          let saved: (coverage: MailboxWorker.Coverage, unread: Int)?
-          var failure: MailboxFailure?
-          do { saved = try await worker.savedInbox() }
-          catch { saved = nil; failure = error as? MailboxFailure ?? .unavailable }
+          let saved = await worker.savedInbox()
           guard !retired else { return }
-          progress[id] = Progress(scope: scope, coverage: saved?.coverage, refreshing: running[id] != nil,
-            failure: failure ?? progress[id]?.failure)
-          unread.append((scope, saved?.unread))
+          progress[id] = saved.coverage
+          progress[id]?.refreshing = running[id] != nil
+          unread.append((scope, saved.unread))
         }
         if !dirty { await reconcile(unread) }
       }

@@ -1,9 +1,46 @@
 import Foundation
 import MailDomain
 
+extension MailboxProjection.Coverage {
+  // History progress describes the provider pass. The scrollable pass can be older
+  // during replacement. A query may cover less than the provider has downloaded.
+  mutating func measure(_ state: InboxState) {
+    var covered = true
+    if let current = state.imap {
+      (downloaded, total, complete) = current.progress
+      for folder in folders {
+        guard let pass = current.pass(folder) else { covered = false; continue }
+        pages = max(pages, pass.segments.count)
+      }
+    } else if let history = state.graphHistory {
+      (downloaded, total, complete) = history.progress(limited: state.labelsLimited == true)
+      let selected = history.folders.filter { folders.contains($0.folder) }
+      covered = selected.count == folders.count
+      pages = selected.map { $0.history.displayed.segments.count }.max() ?? 0
+    } else if let history = state.history {
+      downloaded = history.current.segments.reduce(0) { $0 + $1.count }
+      total = history.total
+      complete = history.current.complete == true
+      covered = !folders.contains("SPAM") && !folders.contains("TRASH")
+      if covered || folders.contains("ALL_MAIL") { pages = history.displayed.segments.count }
+    }
+    downloading = !complete && (state.history != nil || state.graphHistory != nil || state.imap?.history != nil)
+    complete = complete && covered && !folders.isEmpty && !dropped && failedFolders.isEmpty && state.labelsLimited != true
+  }
+}
+
+extension IMAPState {
+  func pass(_ folder: String) -> History? {
+    guard let pass = history?.first(where: { $0.folder.utf8.elementsEqual(folder.utf8) }),
+      cache(folder).map({ $0.uidValidity == pass.uidValidity }) != false else { return nil }
+    return pass
+  }
+}
+
 extension MailboxWorker {
   /// One revision for the requested windows, history, overlays and saved bodies.
-  func saved(_ view: MailView, in inbox: Inbox, query: SavedQuery?, pins: Set<String>) async throws
+  func saved(_ view: MailView, in inbox: Inbox, query: SavedQuery?, pins: Set<String>,
+    pages: Int = 0, previous: MailboxProjection? = nil) async throws
     -> MailboxProjection
   {
     let (base, state, initial) = try await savedState(view, in: inbox)
@@ -11,17 +48,22 @@ extension MailboxWorker {
     let folders = coverage.folders
     if coverage.dropped && query != nil { throw MailboxFailure.invalidated }
     let scan = query != nil || view == .pins
+    coverage.revision = base.revision.number
+    coverage.revealed = scan ? coverage.pages : min(coverage.pages, pages)
     var candidates = [String: Row]()
+    var start = 0
+    if !scan, let previous, let prior = previous.coverage.first, prior.revision == coverage.revision,
+      prior.revealed > 0, prior.cacheOnly == coverage.cacheOnly, prior.folders == folders, prior.failedFolders.isEmpty {
+      start = min(prior.revealed, coverage.revealed)
+      for row in previous.rows { candidates[row.message.id] = row.source }
+    }
     let store = mailbox as? any GmailHistoryStore
     if let current = state.imap {
-      let progress = current.progress
-      (coverage.downloaded, coverage.total, coverage.complete) = progress
       for folder in folders {
         let cache = current.cache(folder)
         var saved = [String: IMAPState.Message]()
-        if scan, let pass = current.history?.first(where: { $0.folder.utf8.elementsEqual(folder.utf8) }),
-          cache == nil || pass.uidValidity == cache?.uidValidity {
-          for index in pass.segments.indices {
+        if let pass = current.pass(folder) {
+          for index in pass.segments.indices.prefix(coverage.revealed).dropFirst(start) {
             try Task.checkCancellation()
             do {
               guard let store else { throw MailboxFailure.unavailable }
@@ -37,37 +79,43 @@ extension MailboxWorker {
         }
       }
     } else {
-      if let history = state.graphHistory {
-        (coverage.downloaded, coverage.total, coverage.complete) = history.progress(limited: state.labelsLimited == true)
-      } else if let history = state.history {
-        coverage.downloaded = history.current.segments.reduce(0) { $0 + $1.count }
-        coverage.total = history.total
-        coverage.complete = history.current.complete == true
-      }
       func include(_ message: InboxMessage, folder: String?) {
         guard message.left != true, view == .pins || folders.contains(where: message.inView) else { return }
         candidates[message.id] = Row(window: inbox.id, message: message, folder: folder,
           searchRevision: base.revision.number)
       }
-      var changed = [String: Set<String>]()
-      if scan {
+      var changed = [String: [String: GmailHistory.Change]]()
+      if scan || coverage.revealed > 0 {
         var histories: [(GmailHistory, String?)] = []
         if let history = state.history { histories.append((history, nil)) }
         for pass in state.graphHistory?.folders ?? [] where folders.contains(pass.folder) {
           histories.append((pass.history, pass.folder))
         }
         for (history, folder) in histories {
-          // Search the replacement pass and out-of-page changes before they are scrollable.
           var saved = [String: InboxMessage]()
-          for segment in (history.previous?.segments ?? []) + history.current.segments {
-            try Task.checkCancellation()
-            do {
-              guard let store else { throw MailboxFailure.unavailable }
-              for row in try await segment.read(from: store) { saved[row.id] = row }
-            } catch MailboxFailure.unavailable, is DecodingError { coverage.failedFolders.insert(folder ?? "ALL_MAIL") }
+          let key = folder ?? "ALL_MAIL"
+          if scan {
+            // Search both passes and out-of-page changes before they are scrollable.
+            for segment in (history.previous?.segments ?? []) + history.current.segments {
+              try Task.checkCancellation()
+              do {
+                guard let store else { throw MailboxFailure.unavailable }
+                for row in try await segment.read(from: store) { saved[row.id] = row }
+              } catch MailboxFailure.unavailable, is DecodingError { coverage.failedFolders.insert(key) }
+            }
+            for change in history.changes { saved[change.id] = change.message }
+          } else {
+            for index in history.displayed.segments.indices.prefix(coverage.revealed).dropFirst(start) {
+              try Task.checkCancellation()
+              do {
+                guard let store else { throw MailboxFailure.unavailable }
+                for (row, _) in try await history.page(index, from: store, includingNewerChanges: true) {
+                  saved[row.id] = row
+                }
+              } catch MailboxFailure.unavailable, is DecodingError { coverage.failedFolders.insert(key) }
+            }
           }
-          changed[folder ?? "ALL_MAIL"] = Set(history.changes.map(\.id))
-          for change in history.changes { saved[change.id] = change.message }
+          changed[key] = Dictionary(history.changes.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
           for row in saved.values { include(state.project(row), folder: folder) }
         }
       }
@@ -76,7 +124,11 @@ extension MailboxWorker {
         // Gmail records a move to Spam or Trash as a departure from All Mail.
         let key = state.isGraph || folder == "TRASH" || folder == "SPAM" ? folder : "ALL_MAIL"
         let overlaid = changed[key]
-        for row in rows where overlaid?.contains(row.id) != true { include(row, folder: folder) }
+        for row in rows {
+          if let change = overlaid?[row.id] {
+            if let updated = change.message { include(state.project(updated), folder: folder) }
+          } else { include(row, folder: folder) }
+        }
       }
       for saved in state.views ?? [] where !state.isGraph || folders.contains(saved.label) {
         includeCached(saved.messages.map(state.project), folder: saved.label)
@@ -106,12 +158,8 @@ extension MailboxWorker {
       }
       result.rows.append(.init(row, scope: scope, profile: owner.profile, savedBody: available))
     }
-    if scan { try await validateScan(base) }
-    if !coverage.failedFolders.isEmpty || folders.isEmpty || coverage.dropped || state.labelsLimited == true
-      || state.isGraph && !Set(folders).isSubset(of: (state.graphHistory?.folders ?? []).map(\.folder))
-      || graph == nil && imap == nil && (folders.contains("SPAM") || folders.contains("TRASH")) {
-      coverage.complete = false
-    }
+    if scan || coverage.revealed > 0 { try await validateScan(base) }
+    if !coverage.failedFolders.isEmpty { coverage.complete = false }
     result.coverage = [coverage]
     return result
   }

@@ -18,7 +18,7 @@ import Observation
   private(set) var saving = false
   private(set) var readerFailed = false
   private var failed = false
-  var actionFailed: Bool { failed || snapshot?.coverage.contains { $0.failure != nil } == true }
+  var actionFailed: Bool { failed || snapshot?.needsAttention == true }
   private var archived = false
   private(set) var lastChange = SearchCoordinator.Action.archive
   private let comparison: Bool
@@ -45,9 +45,11 @@ import Observation
 
   var selected: MailboxProjection.Row? { snapshot?.rows.first { $0.id == selection } }
   var unread: Int { snapshot?.unread ?? 0 }
-  var canArchive: Bool { canChange && selected.map { snapshot?.canArchive($0.id) == true } == true }
+  var canArchive: Bool { canChange && selected.map { snapshot?.canArchive($0) == true } == true }
   var canUndo: Bool { archived && canChange }
   private var canChange: Bool { !saving && !readOnly }
+
+  func showOlder(_ page: MailboxProjection.Page) async { await window?.showOlder(page) }
 
   func canMarkRead(_ row: MailboxProjection.Row) -> Bool {
     canChange && row.message.draft != true && snapshot?.coverage.contains {
@@ -55,7 +57,9 @@ import Observation
     } == true
   }
 
-  func observe(profile: String, query: String = "") async {
+  func observe(profile: String, view: MailView = .inboxes, pins: Set<MailboxProjection.PinID> = [],
+    query: String = "") async
+  {
     guard !Task.isCancelled else { return }
     let previous = window
     reset()
@@ -78,7 +82,7 @@ import Observation
     }
     window = coordinator
     do {
-      try await coordinator.observeInboxes(query: query) { [weak self] value, ready in
+      try await coordinator.observe(view, pins: pins, query: query) { [weak self] value, ready in
         guard let self, window === coordinator else { return }
         let subject = selected?.message.subject
         snapshot = value

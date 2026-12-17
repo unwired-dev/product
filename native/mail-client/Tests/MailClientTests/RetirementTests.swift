@@ -9,6 +9,8 @@
     case unsupportedInvite, responseRecovery, imapAnswer, oneClick, requestUndo, staleReader, cancelledExport
     case writerExclusion, latestRollback, incompatibleUpgrade
     case scopedSearch, partialCoverage, groupedUndo, savedConflicts, pinnedHistory
+    case windowHistory, historyGap, mixedFailures, combinedProgress, limitRecovery, refreshRecovery, backfillCancellation
+    case automaticLimits, backfillLimits, queueLimits, concurrentLimits, unsentAttempt, supersededRead
     case combinedWake, staleNotification, executionExpiry, alertPrivacy, badgeCoverage, reminderOwnership
     case offlineConflict, profileSettings, blockedSender, languageFallback, withdrawal, redaction
     case authorizedRecovery, rotationRecovery, revokedRead, profileAssignment
@@ -138,6 +140,12 @@
       ]),
     Workflow(
       inputs: [
+        Reference("apps/mobile/src/sync-status.tsx", "const syncStatusOf ="),
+        Reference("apps/macos/src/sync-status.tsx", "const syncStatusOf ="),
+        Reference("apps/apple/iOS/UnwiredMobile.swift", "PilotScene()"),
+        Reference("apps/apple/macOS/UnwiredMac.swift", "PilotScene()"),
+        Reference("apps/apple/Shared/PilotScene.swift", "InboxView(connections: mailboxes)"),
+        Reference("\(client)/Sources/MailPresentation/InboxView.swift", "model.showOlder(page)"),
         Reference("apps/mobile/src/mailbox-folders.tsx", "function useSearchedHistory("),
         Reference("apps/macos/src/mailbox-folders.tsx", "function useSearchedHistory("),
         Reference("\(core)/src/mailbox-views.ts", "const unifiedFolders ="),
@@ -148,6 +156,19 @@
       ],
       owner: Reference("\(client)/Sources/MailEngine/Queries/SearchCoordinator.swift", "actor SearchCoordinator"),
       scenarios: [
+        Scenario(test: Reference(queries, "func historyFollowsTheWindowAndProfile("), covers: [.windowHistory]),
+        Scenario(test: Reference(queries, "func historyContinuesPastMissingSegments("), covers: [.historyGap]),
+        Scenario(test: Reference(queries, "func backfillLimitSurvivesAStorageLock("), covers: [.limitRecovery]),
+        Scenario(test: Reference(queries, "func automaticGmailRetriesWaitLongerUntilManualRecovery("), covers: [.automaticLimits]),
+        Scenario(test: Reference(queries, "func backfillWaitSurvivesSuccessfulInboxRefresh("), covers: [.backfillLimits]),
+        Scenario(test: Reference(queries, "func queueWaitSurvivesPartialDrain("), covers: [.queueLimits]),
+        Scenario(test: Reference(queries, "func queuedWriteExtendsConcurrentBackfillLimit("), covers: [.concurrentLimits]),
+        Scenario(test: Reference(queries, "func pauseDuringWritePreparationDoesNotSpendAnAttempt("), covers: [.unsentAttempt]),
+        Scenario(test: Reference(queries, "func supersededReadKeepsTheNewerInbox("), covers: [.supersededRead]),
+        Scenario(test: Reference(queries, "func cancelledBackfillKeepsTheOpenReader("), covers: [.backfillCancellation]),
+        Scenario(test: Reference(queries, "func refreshPublishesProgressAndClearsRecoveredBackfill("), covers: [.refreshRecovery]),
+        Scenario(test: Reference(queries, "func gmailPauseCannotHideStorageFailure("), covers: [.mixedFailures]),
+        Scenario(test: Reference(queries, "func combinedHistoryCountsOnlyIncompletePasses("), covers: [.combinedProgress]),
         Scenario(test: Reference(queries, "func partialHistoryKeepsMetadataAndDisclosesCoverage("), covers: [.partialCoverage]),
         Scenario(test: Reference(queries, "func providerMatchesStaySeparateAndScoped("), covers: [.scopedSearch]),
         Scenario(test: Reference(queries, "func groupedUndoStaysInItsWindow("), covers: [.groupedUndo]),

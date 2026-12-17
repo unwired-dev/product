@@ -517,6 +517,10 @@ struct MailWindow<Document: View>: View {
               let next = rows.indices.contains(index + 1) ? rows[index + 1].message : nil
               messageRow(row, separator: next.map { !showDays || $0.day == day } ?? searching)
             }
+            if let page = snapshot.nextPage {
+              Color.clear.frame(height: 0).accessibilityHidden(true)
+                .task(id: page) { await model.showOlder(page) }
+            }
           }.padding(.horizontal, compact ? 16 : 6 * scale)
         }
         .refreshable { await refresh() }
@@ -678,7 +682,7 @@ struct MailWindow<Document: View>: View {
           if model.snapshot?.canTrash(row) == true {
             Button("Delete", systemImage: "trash", role: .destructive) { model.change(.trash, row.id) }
           }
-          if model.snapshot?.canArchive(row.id) == true {
+          if model.snapshot?.canArchive(row) == true {
             Button("Archive", systemImage: "archivebox") { model.change(.archive, row.id) }
           }
         }

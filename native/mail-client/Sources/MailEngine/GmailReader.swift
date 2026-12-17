@@ -26,6 +26,30 @@ extension InboxMessage {
   }
 }
 
+extension GmailReply {
+  // Match mailbox-read.ts. An arbitrary mention of a quota in an error is not a usage limit.
+  var gmailLimit: MailboxFailure? {
+    guard status == 429 || status == 403 else { return nil }
+    struct Response: Decodable {
+      struct Failure: Decodable {
+        struct Item: Decodable { let reason: String }
+        let errors: [Item]?
+        let message: String?
+      }
+      let error: Failure
+    }
+    let failure = try? JSONDecoder().decode(Response.self, from: Data(body.utf8)).error
+    if status == 403 {
+      guard let errors = failure?.errors, !errors.isEmpty,
+        errors.allSatisfy({ ["dailyLimitExceeded", "rateLimitExceeded", "userRateLimitExceeded"].contains($0.reason) })
+      else { return nil }
+    }
+    let instant = failure?.message?.firstMatch(of: #/Retry after (\d{4}-\d{2}-\d{2}T\S+?(?:Z|[+-]\d{2}:\d{2}))/#)?.1
+    let date = instant.flatMap { try? Date.ISO8601FormatStyle().parse(String($0)) }
+    return .gmailLimit(until: date.map { Int64(($0.timeIntervalSince1970 * 1000).rounded()) })
+  }
+}
+
 struct GmailReader: Sendable {
   let transport: any GmailTransport
   let reads: ReadScheduler
@@ -114,10 +138,8 @@ struct GmailReader: Sendable {
   }
 
   private func decode<T: Decodable>(_ reply: GmailReply) throws -> T {
-    if reply.status == 401 { throw MailboxFailure.authorizationRequired }
-    if reply.status == 403,
-      !["usageLimits", "rateLimitExceeded", "userRateLimitExceeded", "dailyLimitExceeded", "quotaExceeded"]
-        .contains(where: reply.body.contains) { throw MailboxFailure.authorizationRequired }
+    if let limit = reply.gmailLimit { throw limit }
+    if reply.status == 401 || reply.status == 403 { throw MailboxFailure.authorizationRequired }
     guard reply.status == 200,
       let value = try? JSONDecoder().decode(T.self, from: Data(reply.body.utf8))
     else { throw MailboxFailure.unavailable }
