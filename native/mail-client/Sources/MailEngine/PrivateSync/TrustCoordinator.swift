@@ -76,7 +76,7 @@ import MailDomain
       settled(receipt.current)
     case .cancelRevocation(let proposal):
       try vault.discardRemoval(proposal: proposal)
-    case .refresh, .recover, .confirmBackup, .move: break
+    case .refresh, .recover, .confirmBackup, .move, .chooseSender: break
     }
   }
 }

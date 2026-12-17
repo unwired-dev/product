@@ -172,7 +172,7 @@ struct InboxFilter: Equatable {
   let catalog: InterfaceCatalog
   private let transfer: (@Sendable () -> any RemoteImages)?
   private let preferences: PreferenceStore?
-  private let defaultSenders: [String: Draft.Sender]
+  private var defaultSenders: [String: Draft.Sender]
   private var aliases: [MailboxScope: [Draft.Sender]] = [:]
   private var knownAliases: [MailboxScope: [Draft.Sender]] = [:]
   let outbox: OutboxProcessor?
@@ -240,7 +240,26 @@ struct InboxFilter: Equatable {
     } else if !allInboxes {
       return connection.canSend ? connection.sender : nil
     }
-    return defaultSenders[connection.profile] ?? profileMailboxes.first(where: \.canSend)?.sender
+    return profileSender
+  }
+
+  public var profileSender: Draft.Sender? {
+    defaultSenders[activeProfile] ?? profileMailboxes.first(where: \.canSend)?.sender
+  }
+
+  public var sendingConnections: [(scope: MailboxScope, sender: Draft.Sender, provider: String, aliases: [Draft.Sender])] {
+    profileMailboxes.filter(\.canSend).map {
+      ($0.worker.scope, $0.sender, $0.providerLabel ?? $0.address, aliases[$0.worker.scope] ?? [])
+    }
+  }
+
+  public func chooseDefault(_ scope: MailboxScope, synchronize: (SessionCoordinator.SyncCommand) -> Void) {
+    guard !retired, let choice = sendingConnections.first(where: { $0.scope == scope }) else { return }
+    if outbox == nil {
+      defaultSenders[activeProfile] = choice.sender
+    } else {
+      synchronize(.chooseSender(scope, address: choice.sender.address, replacing: defaultSenders[activeProfile]))
+    }
   }
 
   var senderProfileName: String {
@@ -248,13 +267,13 @@ struct InboxFilter: Equatable {
     return hasAccount ? catalog.text("profiles.primary") : "Personal"
   }
 
-  func senderDescription(_ sender: Draft.Sender) -> String {
+  public func senderDescription(_ sender: Draft.Sender) -> String {
     guard let mailbox = profileMailboxes.first(where: { $0.sender.connection == sender.connection }),
       var provider = mailbox.providerLabel else { return "" }
     if mailbox.sender.address != sender.address {
       provider = catalog.text("drafts.aliasProvider", values: ["provider": provider])
     }
-    if sender == (defaultSenders[activeProfile] ?? profileMailboxes.first(where: \.canSend)?.sender) {
+    if sender == profileSender {
       provider = catalog.text("drafts.defaultIdentity", values: ["provider": provider])
     }
     return provider

@@ -790,6 +790,51 @@ extension PrivateInboxTests {
     #expect(try await moved.read().document == queued.document)
   }
 
+  @Test @MainActor func defaultSenderRequiresTheDisplayedMailboxAndCurrentProfileChoice() async throws {
+    let fixture = SyncFixture()
+    defer { fixture.cleanup() }
+    let (store, adapter, session) = fixture.device()
+    guard case .account(let active) = try await session.signIn(.google) else {
+      Issue.record("Missing first account")
+      return
+    }
+    let account = active.account
+    _ = try await session.authorize(.gmail)
+    let local = try #require(adapter.localMailboxes().connections.first)
+    let mailbox = try adapter.mailbox(account: account, connection: local.id, profile: "default")
+    let scope = mailbox.scope
+    let address = try adapter.identity(in: scope).address
+    let choose = SessionCoordinator.SyncCommand.chooseSender(scope, address: address, replacing: nil)
+    await #expect(throws: SyncFailure.changed) {
+      try await session.synchronize(.chooseSender(scope, address: "alias@example.test", replacing: nil), for: account)
+    }
+    let moved = MailboxScope(account: account.id, connection: local.id, epoch: local.epoch,
+      generation: scope.generation, profile: "work")
+    await #expect(throws: SyncFailure.changed) {
+      try await session.synchronize(.chooseSender(moved, address: address, replacing: nil), for: account)
+    }
+    #expect(try adapter.defaultSenders(account: account).isEmpty)
+    _ = try await session.synchronize(choose, for: account)
+    let saved = try #require(adapter.defaultSenders(account: account)["default"])
+    #expect(saved.connection == local.id && saved.address == address)
+    // Another device changed the default after Settings opened. Don't overwrite its choice.
+    let other = "earlier@example.test"
+    let row = try fixture.row(store.sealProfileRecord([
+      "kind": "sending", "profile": "default", "version": 2,
+      "identity": ["record": local.record, "epoch": #require(local.epoch), "address": other],
+    ]))
+    fixture.backend.records[account.id]?[row.payloadIdentifier] = row
+    await #expect(throws: SyncFailure.changed) { try await session.synchronize(choose, for: account) }
+    #expect(try adapter.defaultSenders(account: account)["default"]?.address == other)
+    let previous = Draft.Sender(connection: local.id, address: other)
+    _ = try await session.synchronize(.chooseSender(scope, address: address, replacing: previous), for: account)
+    #expect(try adapter.defaultSenders(account: account)["default"]?.address == address)
+    var changed = try store.saved()
+    changed.update(local.id) { $0.authorizationNeeded = true }
+    try store.save(changed)
+    await #expect(throws: SyncFailure.changed) { try await session.synchronize(choose, for: account) }
+  }
+
   @Test(arguments: [false, true])
   @MainActor func profileDefaultSurvivesReauthorizationButNotMailboxReplacement(alias: Bool) async throws {
     let fixture = SyncFixture()

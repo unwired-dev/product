@@ -35,7 +35,7 @@ import MailDomain
     }
     // A completed trust command must not be retried because of a later mailbox failure.
     switch command {
-    case .refresh, .move, .recover: break
+    case .refresh, .move, .recover, .chooseSender: break
     default: return try await trust.perform(command)
     }
     for attempt in 0...1 {

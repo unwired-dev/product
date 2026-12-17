@@ -969,28 +969,60 @@
           if scopes.isEmpty { Button(text("common.retry"), action: retry) }
         #endif
       }
-      let senders = defaultSenders(account)
-      if !senders.isEmpty {
-        group("Sending") {
-          ForEach(senders.keys.sorted(), id: \.self) { profile in
-            if let address = senders[profile] {
-              LabeledContent {
-                Text(address).foregroundStyle(colors.secondary)
-              } label: {
-                caption("Default Sending Connection", profiles(account).first { $0.id == profile }?.name ?? "")
+      if let scene { sendingSettings(scene, account) }
+    }
+
+    @ViewBuilder private func sendingSettings(_ scene: MobileScene, _ account: AccountSession) -> some View {
+      let choices = scene.sendingConnections
+      if let current = scene.profileSender {
+        let selected = choices.first { $0.sender == current }
+        let title = text("mailboxes.defaultConnection")
+        group(text("mailboxes.sending")) {
+          HStack {
+            caption(title, regular ? text("mailboxes.defaultDetail")
+              : text("mailboxes.defaultAddress", ["address": current.address]))
+            Spacer(minLength: 0)
+            Picker(selection: Binding(get: { selected?.scope }, set: { scope in
+              guard let scope else { return }
+              scene.chooseDefault(scope) { command in
+                perform { try await $0.synchronize(command, for: account.account) }
               }
+            })) {
+              if selected == nil { Text(current.address).tag(MailboxScope?.none).disabled(true) }
+              ForEach(choices, id: \.scope) { choice in
+                VStack {
+                  Text(choice.sender.address)
+                  Text(scene.senderDescription(choice.sender))
+                }
+                .tag(Optional(choice.scope))
+                .disabled(!account.mailboxes.contains { $0.id == choice.sender.connection && $0.access == .verified })
+              }
+            } label: {
+              Text(title)
+            } currentValueLabel: {
+              Text(regular ? current.address : selected?.provider ?? current.address)
+            }
+            .pickerStyle(.menu).labelsHidden().disabled(choices.isEmpty)
+          }
+        }
+      }
+      let aliases = choices.flatMap { choice in
+        choice.aliases.map { (sender: $0, primary: choice.sender.address) }
+      }
+      if !aliases.isEmpty {
+        group(text("mailboxes.identities")) {
+          ForEach(aliases.indices, id: \.self) { index in
+            if index != 0 { Divider() }
+            HStack {
+              caption(aliases[index].sender.address, text("mailboxes.aliasOf", ["address": aliases[index].primary]))
+              Spacer()
+              Text(text("mailboxes.verified")).foregroundStyle(colors.secondary)
             }
           }
         }
       }
-    }
-
-    private func defaultSenders(_ account: AccountSession) -> [String: String] {
-      #if REGISTRATION
-        return (try? session.adapter?.defaultSenders(account: account.account).mapValues(\.address)) ?? [:]
-      #else
-        return ["default": "mara.novak@gmail.com"]
-      #endif
+      Text(text("mailboxes.allowSending")).font(.footnote).foregroundStyle(colors.secondary)
+        .padding(.horizontal, regular ? 14 : 16)
     }
 
     private func assistanceToggle(_ settings: AssistanceSettings, profile: String, name: String) -> some View {

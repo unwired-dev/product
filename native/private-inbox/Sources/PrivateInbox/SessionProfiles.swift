@@ -238,6 +238,29 @@ extension SessionVault {
     return try await commitProfiles(records)
   }
 
+  public func chooseSender(_ connection: String, account: String, profile: String, epoch: String,
+    generation: String, address: String, replacing: (connection: String, address: String)?) async throws
+  {
+    let access = try drafts(account: account)
+    let saved = try store.saved()
+    guard let mailbox = saved.connection(connection), try store.profile(of: mailbox, saved: saved) == profile,
+      let sender = try access.sender(connection), sender.epoch == epoch, sender.generation == generation,
+      sender.address == address, sender.verified, !sender.refused
+    else { throw WriteFailure.changed }
+    let previous = try access.defaultSenders()[profile]
+    if previous?.connection == connection, previous?.address == address { return }
+    guard previous?.connection == replacing?.connection, previous?.address == replacing?.address
+    else { throw WriteFailure.changed }
+    let state = try ProfileState(saved.profiles)
+    let current = (state.state["sending"] as? [ProfileState.Fields])?.first { $0["profile"] as? String == profile }
+    let record = try store.publishedVault().ring.identifier("mailbox", mailbox.receipt.account)
+    let choice: ProfileState.Fields = [
+      "kind": "sending", "profile": profile,
+      "identity": ["record": record, "epoch": epoch, "address": address],
+    ]
+    guard try await commitProfiles([(choice, current)]) else { throw WriteFailure.changed }
+  }
+
   private func commitProfiles(_ records: [(ProfileState.Fields, ProfileState.Fields?)]) async throws -> Bool {
     struct Reply: Decodable {
       let committed: Bool

@@ -422,6 +422,14 @@
     "deletion": "Deletion could not be confirmed. Your Unwired account may already be deleted. Retry deletion when you are online to confirm it and finish removing local account data."
   },
   "mailboxes": {
+    "sending": "Sending",
+    "defaultConnection": "Default Sending Connection",
+    "defaultDetail": "Used for new messages when no thread is selected.",
+    "defaultAddress": "Sends from {{address}} when no thread is selected.",
+    "identities": "Sending Identities",
+    "aliasOf": "Alias of {{address}}",
+    "verified": "Verified",
+    "allowSending": "Allow access to a sending account to add its primary address.",
     "title": "Mailboxes",
     "back": "Back to Mailboxes",
     "description": "Each mailbox keeps its own access and saved mail on this device. The Inbox shows them together or one at a time.",
