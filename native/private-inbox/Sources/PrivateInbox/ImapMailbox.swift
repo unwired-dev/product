@@ -77,14 +77,14 @@ struct ImapEnvelope: Sendable, Equatable {
   // The addresses in its To, Cc and Bcc, with each group's members.
   let recipients: [String]
   // Keep References in order so mail-core can skip malformed IDs when choosing the Thread.
-  var messageId: String? = nil
-  var inReplyTo: String? = nil
+  var messageId: String?
+  var inReplyTo: String?
   var references: [String] = []
   // Its top-level Content-Type fields, from which mail-core reads whether it has an attachment.
   var contentTypes: [String] = []
   // Its List-Id fields, from which mail-core reads its mailing list; nil where the read left its
   // fields out.
-  var listIds: [String]? = nil
+  var listIds: [String]?
 }
 
 // A message's Content-Type and Content-Disposition fields, unfolded, read without its body.

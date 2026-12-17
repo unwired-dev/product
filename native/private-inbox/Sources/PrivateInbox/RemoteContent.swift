@@ -380,9 +380,12 @@ struct RemoteTransport: Sendable {
     guard let port = NWEndpoint.Port(rawValue: destination.port) else {
       throw RemoteContentError.refused
     }
-    let host: NWEndpoint.Host =
-      (destination.address as? IPv4Address).map { .ipv4($0) }
-      ?? .ipv6(destination.address as! IPv6Address)
+    let host: NWEndpoint.Host
+    switch destination.address {
+    case let address as IPv4Address: host = .ipv4(address)
+    case let address as IPv6Address: host = .ipv6(address)
+    default: throw RemoteContentError.refused
+    }
     let connection = NWConnection(to: .hostPort(host: host, port: port), using: parameters)
     let exchange = Exchange(connection: connection, request: destination.request, budget: budget)
     let deadline = ContinuousClock.now.advanced(by: min(timeout, budget?.timeLeft ?? timeout))

@@ -87,7 +87,7 @@ public struct InboxView<Document: View>: View {
 }
 
 private struct MailWindow<Document: View>: View {
-  @State var model: InboxModel
+  @State private var model: InboxModel
   let connections: [InboxConnection]
   @Binding var connection: Int
   let render: (ReaderBody.Rich, Binding<Bool>) -> Document
@@ -104,6 +104,16 @@ private struct MailWindow<Document: View>: View {
   #endif
 
   private var colors: MailColors { MailColors(scheme: scheme) }
+
+  init(
+    model: InboxModel, connections: [InboxConnection], connection: Binding<Int>,
+    render: @escaping (ReaderBody.Rich, Binding<Bool>) -> Document
+  ) {
+    _model = State(initialValue: model)
+    self.connections = connections
+    _connection = connection
+    self.render = render
+  }
 
   var body: some View {
     Group {
@@ -182,7 +192,7 @@ private struct MailWindow<Document: View>: View {
               connection = index
             } label: {
               HStack {
-                Image(systemName: "tray").foregroundStyle(colors.ink)
+                Image(systemName: "tray").foregroundStyle(colors.ink).accessibilityHidden(true)
                 Text(connections[index].address).fontWeight(active ? .semibold : .regular)
               }
               .padding(.horizontal, 8)

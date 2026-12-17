@@ -70,8 +70,8 @@ public struct Draft: Codable, Equatable, Sendable {
           && link == nil && color == nil && background == nil && font == nil && size == nil
       }
       if let link, link.wholeMatch(of: #/(?i:https?://|mailto:|tel:)[^\s\p{Cc}]+/#) == nil { return false }
-      for value in [color, background].compactMap(\.self) {
-        if value.wholeMatch(of: #/#[0-9a-f]{6}/#) == nil { return false }
+      for value in [color, background].compactMap(\.self) where value.wholeMatch(of: #/#[0-9a-f]{6}/#) == nil {
+        return false
       }
       if let font {
         let family = #"(?:[\p{L}\p{N}_-]+(?: [\p{L}\p{N}_-]+)*|"[^"\\\p{Cc}]+")"#

@@ -373,9 +373,9 @@ extension PrivateInboxTests {
     let (timedOut, timedOutEvaluation) = stalled(timeout: .seconds(1))
     await #expect(throws: RemoteContentError.unavailable) { try await timedOut.value }
     #expect(started.duration(to: clock.now) < .seconds(5))
-    #expect(await timedOutEvaluation.first { _ in true } != nil)
+    #expect(await timedOutEvaluation.contains { _ in true })
     let (cancelled, cancelledEvaluation) = stalled(timeout: .seconds(30))
-    #expect(await cancelledEvaluation.first { _ in true } != nil)
+    #expect(await cancelledEvaluation.contains { _ in true })
     started = clock.now
     cancelled.cancel()
     await #expect(throws: CancellationError.self) { try await cancelled.value }
@@ -571,8 +571,11 @@ private final class ImageServer: @unchecked Sendable {
       let identity = entry[kSecImportItemIdentity as String]
     else { throw RemoteContentError.unavailable }
     let tls = NWProtocolTLS.Options()
+    // SecIdentity is a CoreFoundation type: `as?` always succeeds, so the compiler rejects it.
+    // swiftlint:disable:next force_cast
+    let secIdentity = identity as! SecIdentity
     sec_protocol_options_set_local_identity(
-      tls.securityProtocolOptions, sec_identity_create(identity as! SecIdentity)!)
+      tls.securityProtocolOptions, sec_identity_create(secIdentity)!)
     let parameters = NWParameters(tls: tls, tcp: NWProtocolTCP.Options())
     parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: .any)
     listener = try NWListener(using: parameters)

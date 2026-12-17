@@ -343,7 +343,7 @@ extension DraftAccess {
       // Never discard a handoff answer when the mailbox changes mid-flight.
       guard let status = reply["status"] as? Int, let body = reply["body"] as? String
       else { throw PrivateInboxError.deliveryUnknown }
-      if (status == 401 || status == 403),
+      if status == 401 || status == 403,
         (try? verified(connection, generation: generation, provider: .microsoftGraph)) == address
       {
         try? store.markMailbox(connection, access: "authorization")

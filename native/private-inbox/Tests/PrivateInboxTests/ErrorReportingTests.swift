@@ -96,8 +96,8 @@ private final class ReportingHTTP: @unchecked Sendable {
 
 private final class ReportingHTTPProtocol: URLProtocol, @unchecked Sendable {
   static let recording = ReportingHTTP()
-  override class func canInit(with request: URLRequest) -> Bool { true }
-  override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+  override static func canInit(with request: URLRequest) -> Bool { true }
+  override static func canonicalRequest(for request: URLRequest) -> URLRequest { request }
   override func startLoading() {
     if Self.recording.accept(request) { return }
     let (reply, status, failure) = Self.recording.response()

@@ -3,8 +3,8 @@ import Sentry
 
 // This session is local to the collector. Never register this protocol globally or use mailSession.
 private final class ReportingBlockedProtocol: URLProtocol, @unchecked Sendable {
-  override class func canInit(with request: URLRequest) -> Bool { true }
-  override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+  override static func canInit(with request: URLRequest) -> Bool { true }
+  override static func canonicalRequest(for request: URLRequest) -> URLRequest { request }
   override func startLoading() {
     client?.urlProtocol(self, didFailWithError: URLError(.cancelled))
   }

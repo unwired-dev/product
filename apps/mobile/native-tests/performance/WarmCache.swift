@@ -1,4 +1,3 @@
-
 // Appended to InboxTests.swift only for the signed, physical-device runner.
 extension InboxTests {
   func testDeviceWarmCache() throws {

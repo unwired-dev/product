@@ -93,8 +93,8 @@ struct AppleRegistrationIdentity {
   // Possibly a private relay address; display and contact information only.
   let email: String?
   // Single-use proof Convex exchanges and revokes when the Product Account is deleted.
-  var authorizationCode: String? = nil
-  var tokenExpiresAt: Double? = nil
+  var authorizationCode: String?
+  var tokenExpiresAt: Double?
 }
 
 enum AppleCredentialState {
@@ -109,8 +109,8 @@ struct ProductSignInIdentity {
   let credential: Data
   let contactEmail: String?
   // Sign in with Apple only: lets Convex revoke this authorization when deleting the account.
-  var authorizationCode: String? = nil
-  var tokenExpiresAt: Double? = nil
+  var authorizationCode: String?
+  var tokenExpiresAt: Double?
 }
 
 // The Mail Provider a Mailbox Connection reads, named as TypeScript and Product Sync name it.
@@ -125,7 +125,7 @@ public enum MailProvider: String, Codable, Sendable {
 struct GmailRegistrationReceipt: Codable {
   let subject: String
   let address: String
-  var provider: MailProvider? = nil
+  var provider: MailProvider?
 
   var mailProvider: MailProvider { provider ?? .gmail }
   // The provider account, unique across providers; Product Sync names the descriptor by it.
@@ -139,12 +139,12 @@ struct ProductRegistrationReceipt: Codable {
   let trustedDeviceId: String
   let trustedDeviceCredential: String
   // A Pending Device has no Product Account operations beyond its own admission and removal.
-  var pending: Bool? = nil
+  var pending: Bool?
   // Every Sign-In Provider that opens the Product Account; absent in records before linking.
-  var signInProviders: [SignInProvider]? = nil
+  var signInProviders: [SignInProvider]?
   // As reported by the latest connect; absent means unknown, which never permits creating keys
   // and reports setup as pending until the next connect.
-  var productSyncMaterialInitialized: Bool? = nil
+  var productSyncMaterialInitialized: Bool?
 }
 
 // Convex's reply to productAccount:connect. A device the account has not admitted connects as a

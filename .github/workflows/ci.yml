@@ -112,3 +112,20 @@ jobs:
           format: sarif
           gate: new-only
           changed-since: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+
+  swiftlint:
+    name: SwiftLint
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Keep the image version equal to swiftlint in .mise.toml.
+      - name: Lint Swift
+        run: >-
+          docker run --rm -v "$PWD:$PWD" -w "$PWD"
+          ghcr.io/realm/swiftlint:0.65.1@sha256:f47e083201e47a136cda5ae847595bfe00226c444ca226fa74fa5dc648a9b057
+          swiftlint lint --strict --reporter github-actions-logging

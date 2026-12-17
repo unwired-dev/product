@@ -8,11 +8,11 @@ struct MailboxConnection: Codable {
   var credential: Data
   var receipt: GmailRegistrationReceipt
   // Present for a Standards-Based Mailbox Connection; its receipt's subject names this account.
-  var imap: ImapAccount? = nil
+  var imap: ImapAccount?
   // Its SMTP endpoint, once verified; connections saved before SMTP receive only until then.
-  var smtp: SmtpAccount? = nil
+  var smtp: SmtpAccount?
   // A separate SMTP password; without one SMTP uses `credential`.
-  var smtpCredential: Data? = nil
+  var smtpCredential: Data?
   // Gmail refused this mailbox's grant; nothing reaches it until it is authorized again.
   var authorizationNeeded: Bool?
   // The synchronized descriptor's epoch this authorization belongs to. A new epoch means the
@@ -49,7 +49,7 @@ struct MailboxRemoval: Codable {
   let subject: String
   let address: String
   let epoch: String?
-  var provider: MailProvider? = nil
+  var provider: MailProvider?
 
   var receipt: GmailRegistrationReceipt {
     GmailRegistrationReceipt(subject: subject, address: address, provider: provider)

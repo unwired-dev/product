@@ -41,8 +41,8 @@ private final class GmailHTTPProbe: @unchecked Sendable {
 }
 private final class ControlledGmailHTTP: URLProtocol, @unchecked Sendable {
   static let probe = GmailHTTPProbe()
-  override class func canInit(with request: URLRequest) -> Bool { true }
-  override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+  override static func canInit(with request: URLRequest) -> Bool { true }
+  override static func canonicalRequest(for request: URLRequest) -> URLRequest { request }
   override func startLoading() {
     Self.probe.record(request)
     let query = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems ?? []

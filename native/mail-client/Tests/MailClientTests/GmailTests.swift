@@ -137,6 +137,8 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore {
 
   func request(_ request: GmailRequest) async throws(MailboxFailure) -> GmailReply {
     func json(_ data: [String: Any]) -> GmailReply {
+      // The fixtures hold only JSON values.
+      // swiftlint:disable:next force_try
       GmailReply(status: 200, body: String(decoding: try! JSONSerialization.data(withJSONObject: data), as: UTF8.self))
     }
     func metadata(_ id: String) -> GmailReply {

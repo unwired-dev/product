@@ -326,7 +326,6 @@ struct SavedSearchRecord: SyncedRecord, Equatable {
     return bytes
   }
 
-
 }
 
 extension RegistrationStore {

@@ -5,10 +5,9 @@ import MailDomain
 /// Inspect locally. Preserve the exact vetted destination for confirmation and handoff.
 package func inspect(_ link: (text: String, href: String)) -> LinkInspection {
   var reasons = Set<LinkInspection.Warning>()
-  for value in [link.text, link.href.removingPercentEncoding ?? link.href] {
-    if value.unicodeScalars.contains(where: { $0.properties.isBidiControl }) {
-      reasons.insert(.direction)
-    }
+  for value in [link.text, link.href.removingPercentEncoding ?? link.href]
+  where value.unicodeScalars.contains(where: { $0.properties.isBidiControl }) {
+    reasons.insert(.direction)
   }
   if let address = URLComponents(string: link.href), let host = address.host?.lowercased() {
     if address.user != nil || address.password != nil { reasons.insert(.credentials) }

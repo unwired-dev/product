@@ -177,7 +177,7 @@
       let messages = try current()
       return switch read {
       case .uids(let uids): messages.filter { uids.contains($0.uid) }
-      case .from(let uid): messages.filter { $0.uid >= uid }.suffix(1).map { $0 }
+      case .from(let uid): Array(messages.filter { $0.uid >= uid }.suffix(1))
       case .newest(let count, _): Array(messages.suffix(count))
       }
     }

@@ -3987,7 +3987,6 @@ final class WindowTests: XCTestCase {
     app.terminate()
   }
 
-
   // Signs the registration-draft-editor build in with Google and confirms the Recovery Key, which
   // opens the Inbox.
   private func draftEditorSignIn(_ first: XCUIElement) {
@@ -5574,7 +5573,7 @@ final class WindowTests: XCTestCase {
       // selection at the end again, where the Link control is unavailable.
       let windows = (0..<20).map { index -> (start: Double, end: Double) in
         let start = uptime()
-        if index % 2 == 0 {
+        if index.isMultiple(of: 2) {
           app.typeKey(.leftArrow, modifierFlags: .shift)
           waitUntil { addLink.isEnabled }
         } else {
@@ -5626,7 +5625,7 @@ final class WindowTests: XCTestCase {
         let commit = try XCTUnwrap(
           shown.first {
             ($0.uptime ?? 0) >= pressed && ($0.uptime ?? 0) <= sample.1.end
-              && $0.linkable == (index % 2 == 0)
+              && $0.linkable == index.isMultiple(of: 2)
           }, "No mount showed sample \(index) of \(group.name)")
         return try XCTUnwrap(commit.uptime) - pressed
       }.sorted()
@@ -8774,8 +8773,9 @@ final class WindowTests: XCTestCase {
   }
 
   private func json(_ object: [String: Any]) -> String {
-    String(
-      decoding: try! JSONSerialization.data(withJSONObject: object, options: .sortedKeys),
-      as: UTF8.self)
+    // Callers pass only JSON values.
+    // swiftlint:disable:next force_try
+    let data = try! JSONSerialization.data(withJSONObject: object, options: .sortedKeys)
+    return String(decoding: data, as: UTF8.self)
   }
 }

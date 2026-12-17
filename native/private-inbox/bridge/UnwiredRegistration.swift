@@ -51,9 +51,9 @@ import os
     static func present(
       _ contents: String, from origin: PresentationOrigin, ended: @escaping () -> Void
     ) -> Bool {
-      guard let window = origin.window, window.isVisible, window.attachedSheet == nil
+      guard let window = origin.window, window.isVisible, window.attachedSheet == nil,
+        let info = NSPrintInfo.shared.copy() as? NSPrintInfo
       else { return false }
-      let info = NSPrintInfo.shared.copy() as! NSPrintInfo
       info.horizontalPagination = .fit
       info.verticalPagination = .fit
       info.isVerticallyCentered = false
@@ -2736,7 +2736,11 @@ extension UnwiredRegistration {
           options: [.localOnly: true, .expirationDate: Date(timeIntervalSinceNow: 120)])
         resolve(NSNull())
       #else
-        RecoveryKeyPasteboard.copy(key) ? resolve(NSNull()) : reject("unavailable", nil, nil)
+        if RecoveryKeyPasteboard.copy(key) {
+          resolve(NSNull())
+        } else {
+          reject("unavailable", nil, nil)
+        }
       #endif
     }
   }

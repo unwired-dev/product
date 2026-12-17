@@ -163,7 +163,7 @@ struct InboxState: Codable, Sendable {
     else { throw MailboxFailure.unavailable }
     for item in state.pending ?? [] {
       guard item.owner.account == owner.account, item.owner.connection == owner.connection,
-        item.owner.epoch == owner.epoch, (graph ? item.action.graphValid : item.action.valid), (0...item.attempts.count).contains(item.retryFrom ?? 0)
+        item.owner.epoch == owner.epoch, graph ? item.action.graphValid : item.action.valid, (0...item.attempts.count).contains(item.retryFrom ?? 0)
       else { throw MailboxFailure.invalidated }
       try state.validate(item.message)
     }

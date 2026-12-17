@@ -8,8 +8,8 @@ struct MailProfileRecord: Codable, Equatable {
   let id: String
   let version: Int
   let name: String?
-  var color: String? = nil
-  var icon: String? = nil
+  var color: String?
+  var icon: String?
 }
 
 // The Mail Profile that owns one incarnation of a Mailbox Connection, named by its descriptor's

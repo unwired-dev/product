@@ -20,8 +20,8 @@ private final class MicrosoftHTTPProbe: @unchecked Sendable {
 }
 private final class ControlledMicrosoftHTTP: URLProtocol, @unchecked Sendable {
   static let probe = MicrosoftHTTPProbe()
-  override class func canInit(with request: URLRequest) -> Bool { true }
-  override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+  override static func canInit(with request: URLRequest) -> Bool { true }
+  override static func canonicalRequest(for request: URLRequest) -> URLRequest { request }
   override func startLoading() {
     Self.probe.record(request)
     let url = request.url!

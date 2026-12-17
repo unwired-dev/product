@@ -7,8 +7,9 @@ the targets, allowed imports, actors and build commands; read the module
 contract of each target you change.
 
 Swift work is done when every package you touched builds with its tests, the
-affected tests pass and the build prints no warnings. If you changed code that
-also compiles for iOS, the iOS pilot build must pass too.
+affected tests pass, the build prints no warnings and
+[SwiftLint](#swiftlint) passes. If you changed code that also compiles for iOS,
+the iOS pilot build must pass too.
 
 ## Isolation depends on the target
 
@@ -85,6 +86,22 @@ one of two reasons: the compiler reports a false positive, or the code
 deliberately keeps an API. Add a comment naming the reason. `PrivateInbox`
 keeps `DeprecatedDeclaration` as a warning for one deprecated iOS call; add no
 new deprecated calls.
+
+## SwiftLint
+
+[`.swiftlint.yml`](../../.swiftlint.yml) checks every Swift file in the
+repository, and the SwiftLint job in CI fails on any violation. Its custom rules
+flag the replaced APIs in the table above and in the SwiftUI conventions.
+
+- **Run:** `mise exec -- swiftlint lint --strict` from the repository root.
+  `mise exec -- swiftlint --fix` corrects the rules it can; review what it
+  changed.
+- **Fix the code:** disable a rule only on one line, with
+  `// swiftlint:disable:next <rule>`, where the code is right as written, such as
+  a cast to a CoreFoundation type. The comment above it says why.
+- **New rules:** enable a rule only if it can tell right code from wrong
+  without types. `empty_count`, for one, flags `XCUIElementQuery.count`, which
+  has no `isEmpty`.
 
 ## Build and test fast
 

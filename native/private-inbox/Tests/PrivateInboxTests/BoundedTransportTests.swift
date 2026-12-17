@@ -9,8 +9,8 @@ import Testing
 private final class BoundedTransportHTTP: URLProtocol, @unchecked Sendable {
   static let seen = Mutex<[URL]>([])
   static let oversized = BackendHTTP.limit + 1
-  override class func canInit(with request: URLRequest) -> Bool { true }
-  override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+  override static func canInit(with request: URLRequest) -> Bool { true }
+  override static func canonicalRequest(for request: URLRequest) -> URLRequest { request }
   override func startLoading() {
     let url = request.url!
     Self.seen.withLock { $0.append(url) }

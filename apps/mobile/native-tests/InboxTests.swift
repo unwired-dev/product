@@ -3182,7 +3182,7 @@ final class InboxTests: XCTestCase {
     // Focus: typing reaches the page only once its editable body holds keyboard focus.
     // The empty editor fills the page; focus its first paragraph rather than the blank center.
     // A tap can land before the page's editor takes focus on a loaded host; tap again then.
-    let firstParagraph = body.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
+    let firstParagraph = body.coordinate(withNormalizedOffset: CGVector.zero)
       .withOffset(CGVector(dx: 24, dy: 24))
     for _ in 0..<3 where !app.keyboards.firstMatch.exists {
       firstParagraph.tap()
@@ -3742,7 +3742,7 @@ final class InboxTests: XCTestCase {
     newMessage.tap()
     waitUntil({ self.pageReady(app) }, timeout: 30)
     let body = app.webViews.textViews["Message body"]
-    let firstParagraph = body.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
+    let firstParagraph = body.coordinate(withNormalizedOffset: CGVector.zero)
       .withOffset(CGVector(dx: 24, dy: 24))
     for _ in 0..<3 where !app.keyboards.firstMatch.exists {
       firstParagraph.tap()
@@ -4854,6 +4854,8 @@ final class InboxTests: XCTestCase {
         "elementType": issue.element?.elementType.rawValue ?? -1,
         "label": issue.element?.label ?? "", "knownGap": gap ?? "",
       ]
+      // The line holds only strings and numbers.
+      // swiftlint:disable:next force_try
       let data = try! JSONSerialization.data(withJSONObject: line, options: .sortedKeys)
       print("ACCESSIBILITY " + String(decoding: data, as: UTF8.self))
       return gap != nil
@@ -7398,7 +7400,7 @@ final class InboxTests: XCTestCase {
     waitUntil({ self.pageReady(app) }, timeout: 30)
     // The empty editor fills the page; focus its first paragraph, again if a loaded host's first
     // tap lands before the page's editor takes focus.
-    let firstParagraph = body.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
+    let firstParagraph = body.coordinate(withNormalizedOffset: CGVector.zero)
       .withOffset(CGVector(dx: 24, dy: 24))
     for _ in 0..<3 where !app.keyboards.firstMatch.exists {
       firstParagraph.tap()
@@ -7625,7 +7627,7 @@ final class InboxTests: XCTestCase {
     waitUntil({ self.pageReady(app) }, timeout: 30)
     // The empty editor fills the page; focus its first paragraph, again if a loaded host's first
     // tap lands before the page's editor takes focus.
-    let firstParagraph = body.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
+    let firstParagraph = body.coordinate(withNormalizedOffset: CGVector.zero)
       .withOffset(CGVector(dx: 24, dy: 24))
     for _ in 0..<3 where !app.keyboards.firstMatch.exists {
       firstParagraph.tap()
@@ -8307,7 +8309,7 @@ final class InboxTests: XCTestCase {
     waitUntil({ self.pageReady(app) }, timeout: 30)
     // The empty editor fills the page; focus its first paragraph, again if a loaded host's first
     // tap lands before the page's editor takes focus.
-    let firstParagraph = body.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
+    let firstParagraph = body.coordinate(withNormalizedOffset: CGVector.zero)
       .withOffset(CGVector(dx: 24, dy: 24))
     for _ in 0..<3 where !app.keyboards.firstMatch.exists {
       firstParagraph.tap()
@@ -8376,7 +8378,7 @@ final class InboxTests: XCTestCase {
     let body = app.webViews.textViews["Message body"]
     XCTAssertTrue(body.waitForExistence(timeout: 30))
     waitUntil({ self.pageReady(app) }, timeout: 30)
-    let firstParagraph = body.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
+    let firstParagraph = body.coordinate(withNormalizedOffset: CGVector.zero)
       .withOffset(CGVector(dx: 24, dy: 24))
     // Again if a loaded host's first tap lands before the page's editor takes focus.
     let focusBody = {
@@ -8454,7 +8456,7 @@ final class InboxTests: XCTestCase {
     XCTAssertTrue(draft.waitForExistence(timeout: 20))
     draft.tap()
     opensFocused("Draft editor page saved Draft with its body focused")
-    XCTAssertTrue((body.value as? String)?.contains("71") == true)
+    XCTAssertEqual((body.value as? String)?.contains("71"), true)
     // The unchanged Draft closes without asking.
     app.buttons["Close"].tap()
     waitUntil { app.webViews.count == 0 }
@@ -8608,7 +8610,7 @@ final class InboxTests: XCTestCase {
     let body = app.webViews.textViews["Message body"]
     XCTAssertTrue(body.waitForExistence(timeout: 30))
     waitUntil({ self.pageReady(app) }, timeout: 30)
-    let firstParagraph = body.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
+    let firstParagraph = body.coordinate(withNormalizedOffset: CGVector.zero)
       .withOffset(CGVector(dx: 24, dy: 24))
     for _ in 0..<3 where !app.keyboards.firstMatch.exists {
       firstParagraph.tap()

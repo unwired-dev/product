@@ -184,8 +184,8 @@ extension PrivateInboxTests {
 private final class AttachmentHTTP: URLProtocol, @unchecked Sendable {
   static let started = AsyncStream<Void>.makeStream()
   static let stopped = AsyncStream<Void>.makeStream()
-  override class func canInit(with request: URLRequest) -> Bool { true }
-  override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+  override static func canInit(with request: URLRequest) -> Bool { true }
+  override static func canonicalRequest(for request: URLRequest) -> URLRequest { request }
   override func startLoading() {
     let headers = request.url!.lastPathComponent == "length" ? ["Content-Length": "4"] : [:]
     let response = HTTPURLResponse(

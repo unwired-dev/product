@@ -119,8 +119,8 @@ struct MailboxDescriptor: Codable, Equatable {
   let provider: String
   let address: String
   // Renewed whenever the connection is added after a removal, or first published.
-  var epoch: String? = nil
-  var removed: Bool? = nil
+  var epoch: String?
+  var removed: Bool?
 }
 
 extension RegistrationStore {
