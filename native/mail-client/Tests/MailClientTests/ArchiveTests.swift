@@ -293,6 +293,7 @@
     let owner = MailboxOwner(fixture.scope, profile: fixture.rawValue)
     let inbox = try InboxState.decode(seed.document, owner: owner, graph: false)
     #expect(!inbox.messages.isEmpty)
+    #expect(inbox.views?.map(\.label) == ["ARCHIVED"])
     if fixture == .personal {
       #expect(inbox.messages[1].id == "132" && !inbox.messages[1].unread)
       #expect(inbox.messages.count { $0.unread } == 12)
@@ -301,6 +302,71 @@
     #expect(try InboxState.decode(empty.document, owner: owner, graph: false).messages.isEmpty)
     #expect(empty.bodies.isEmpty)
     #expect(inbox.labels?.map(\.name) == (fixture == .personal ? ["Receipts", "Travel"] : ["Family"]))
+  }
+
+  @Test func macPilotSeedsDraftsOnlyForThePopulatedDesignAccount() throws {
+    let file = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../Fixtures/archive-v1.json")
+    let trace = try JSONDecoder().decode(PilotTrace.self, from: Data(contentsOf: file))
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    let empty = try MacInboxFixture.allCases.map { try $0.provider(trace: trace, directory: directory, empty: true).scope }
+    let populated = MacInboxFixture.allCases.map(\.scope)
+    #expect(Set(empty.map(\.account)).isDisjoint(with: populated.map(\.account)))
+    #expect(MacInboxFixture.draftScopes(for: empty) == empty)
+    #expect(!MacInboxFixture.seedsDrafts(for: empty))
+    #expect(!MacInboxFixture.seedsDrafts(for: PerformanceInbox.allCases.map(\.scope)))
+    #expect(!MacInboxFixture.seedsDrafts(for: [MacInboxFixture.personal.scope]))
+    #expect(MacInboxFixture.seedsDrafts(for: populated))
+  }
+
+  @Test(.timeLimit(.minutes(1))) @MainActor func macArchiveDestinationFollowsOnlyTheSelectedConnection() async throws {
+    let file = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../Fixtures/archive-v1.json")
+    let trace = try JSONDecoder().decode(PilotTrace.self, from: Data(contentsOf: file))
+    let seed = try MacInboxFixture.personal.seed(trace: trace)
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    var accounts = [InboxConnection]()
+    for name in ["one", "two"] {
+      let url = directory.appending(path: name)
+      try JSONEncoder().encode(Mailbox.File(revision: 0, document: seed.document)).write(to: url)
+      let owner = scope(name)
+      let provider = ArchiveTranscript(scope: owner, target: "132", replies: [.ok])
+      let mailbox = Mailbox(scope: owner, provider: provider, url: url)
+      let worker = MailboxWorker(mailbox: mailbox, profile: "personal")
+      let subscription = try await worker.open(profile: "personal")
+      let row = try #require(try await snapshot(subscription).rows.first { $0.message.id == "132" })
+      _ = try await worker.archive(row, in: subscription)
+      try await worker.reconnect()
+      await worker.close(subscription)
+      accounts.append(InboxConnection(address: name, worker: worker) {})
+    }
+
+    let inbox = try #require(MacInbox(profile: "personal", connections: accounts))
+    #expect(!inbox.allows(.goToArchive))
+    let watch = Task { await inbox.observe() }
+    defer { watch.cancel() }
+    while inbox.model.snapshot == nil { try await Task.sleep(for: .milliseconds(5)) }
+    let id = try #require(inbox.model.snapshot?.rows.first { $0.id.thread.scope.connection.id == "two" }?.id)
+    inbox.model.select(id)
+    inbox.run(.goToArchive)
+    #expect(inbox.showingArchive && inbox.selectedID == nil)
+    let archive = Task { await inbox.observe() }
+    defer { archive.cancel() }
+    while inbox.place == nil { try await Task.sleep(for: .milliseconds(5)) }
+    let rows = try #require(inbox.model.snapshot?.rows)
+    #expect(rows.map(\.message.id) == ["132"])
+    let archived = try #require(rows.first?.id)
+    #expect(archived.thread.scope.connection.id == "two")
+    inbox.model.select(archived)
+    let place = try #require(inbox.place)
+    #expect(place.view.mailbox == "two" && place.view.folder == "ARCHIVED")
+    let restored = try #require(MacInbox(profile: "personal", connections: accounts, restoring: place))
+    let reopened = Task { await restored.observe() }
+    defer { reopened.cancel() }
+    while restored.model.snapshot == nil { try await Task.sleep(for: .milliseconds(5)) }
+    #expect(restored.showingArchive && restored.selectedID == archived)
+    restored.choose(2)
+    #expect(!restored.showingArchive)
   }
 
   @Test func macPilotMoveAndUndoStayOnTheSelectedConnectionAcrossRelaunch() async throws {

@@ -980,29 +980,6 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
     #expect(fallback.sender == nil)
   }
 
-  @Test(.timeLimit(.minutes(1))) @MainActor func macArchiveDestinationFollowsOnlyTheSelectedConnection() async throws {
-    let accounts = ["one", "two"].map { InboxConnection(address: $0, worker: Offline($0).worker()) {} }
-    let inbox = try #require(MacInbox(profile: "personal", connections: accounts))
-    #expect(!inbox.allows(.goToArchive))
-    let watch = Task { await inbox.observe() }
-    defer { watch.cancel() }
-    try await waitFor { inbox.model.snapshot != nil }
-    let id = try #require(inbox.model.snapshot?.rows.first { $0.id.thread.scope.connection.id == "two" }?.id)
-    inbox.model.select(id)
-    inbox.run(.goToArchive)
-    #expect(inbox.showingArchive && inbox.selectedID == nil)
-    let archive = Task { await inbox.observe() }
-    defer { archive.cancel() }
-    try await waitFor { inbox.place != nil }
-    let place = try #require(inbox.place)
-    #expect(place.view.mailbox == "two" && place.view.folder == "ARCHIVED")
-    #expect(inbox.model.snapshot?.rows.isEmpty == true)
-    let restored = try #require(MacInbox(profile: "personal", connections: accounts, restoring: place))
-    #expect(restored.showingArchive)
-    restored.choose(2)
-    #expect(!restored.showingArchive)
-  }
-
   @Test(.timeLimit(.minutes(1))) @MainActor func macWindowsRestoreOnlyTheirOwnSelection() async throws {
     let home = InboxConnection(address: "home@example.org", worker: Offline("home").worker()) {}
     let work = InboxConnection(address: "work@example.org", worker: Offline("work", profile: "work").worker()) {}

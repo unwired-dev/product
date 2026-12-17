@@ -188,10 +188,10 @@ public struct PilotTrace: Decodable, Sendable {
       }
       bodies[id] = try json(body)
     }
-    var document: [String: Any] = [
+    if let fixture { return (try fixture.document(rows), bodies) }
+    let document: [String: Any] = [
       "version": 1, "messages": rows, "checkpoint": ["kind": "current", "historyId": "1"],
     ]
-    if let fixture { document["labels"] = fixture.labels }
     return (try json(document), bodies)
   }
 

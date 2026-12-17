@@ -21,12 +21,12 @@ import Observation
         do {
           let connections = try await pilotConnections().filter { $0.workers.count == 1 }
           let workers = connections.flatMap(\.workers)
-          let draftScopes = MacInboxFixture.draftScopes(for: workers.map(\.scope))
+          let scopes = workers.map(\.scope)
+          let draftScopes = MacInboxFixture.draftScopes(for: scopes)
           let storage = try MacPilotDrafts(mailboxes: zip(workers, connections).map { ($0.scope, $1.address) },
             draftScopes: draftScopes)
           let repository = DraftRepository(storage)
-          if ProcessInfo.processInfo.environment["UNWIRED_MAC_DESIGN"] == "1",
-            try await storage.read().document == nil {
+          if MacInboxFixture.seedsDrafts(for: scopes), try await storage.read().document == nil {
             let sender = Draft.Sender(connection: "personal", address: MacInboxFixture.personal.address)
             for subject in ["Saturday dinner", "Photos from the wedding"] {
               var draft = sender.message()
@@ -249,16 +249,17 @@ import Observation
   import MailScenarios
 
   func designConnections(trace: PilotTrace, identifier: String, design: String) async throws -> [InboxConnection] {
-    // Earlier synthetic caches contain provider-only keys rejected by the mailbox decoder.
-    let name = identifier + (design == "no-mail" ? ".design-no-mail" : ".design-v3")
+    // Earlier synthetic caches have no Archive view.
+    let empty = design == "no-mail"
+    let name = identifier + (empty ? ".design-no-mail-v2" : ".design-v4")
     let directory = URL.applicationSupportDirectory.appending(path: name)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     var connections = [InboxConnection]()
     for (index, fixture) in MacInboxFixture.allCases.enumerated() {
       if fixture == .work && design == "empty" { continue }
-      let provider = try fixture.provider(trace: trace, directory: directory)
+      let provider = try fixture.provider(trace: trace, directory: directory, empty: empty)
       let store = PilotMailbox(provider: provider, directory: directory, identifier: name, slot: index)
-      let seed = try fixture.seed(trace: trace, empty: design == "no-mail")
+      let seed = try fixture.seed(trace: trace, empty: empty)
       try await store.prepare(seed: seed.document, bodies: seed.bodies)
       await store.reconnect()
       let worker = MailboxWorker(mailbox: store, profile: fixture.rawValue)
