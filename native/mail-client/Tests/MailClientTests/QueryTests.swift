@@ -986,6 +986,7 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
     await inbox.observe()
     await outgoing.reload()
     #expect(inbox.noMailboxes && !inbox.allows(.newMessage) && !inbox.allows(.refresh))
+    #expect(!inbox.canEditSearch(focused: true))
     #expect(inbox.place?.profile == "personal" && outgoing.drafts == [draft])
     #expect(try await runtime.drafts.recovered(profile: "work").isEmpty)
     #expect(try await runtime.drafts.recovered(profile: "personal") == [edited])
@@ -1143,6 +1144,8 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
     await watch.value
     #expect(first.model.snapshot == nil && second.model.selection != nil)
     first.search("subject:returned")
+    #expect(first.canEditSearch(focused: true))
+    #expect(!first.canEditSearch(focused: false) && !first.allows(.refresh))
     let search = Task { await first.observe() }
     defer { search.cancel() }
     try await waitFor { first.model.snapshot != nil }

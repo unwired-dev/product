@@ -274,6 +274,11 @@
       }
     }
 
+    // Replacing results must not disable the active field and drop keyboard focus.
+    public func canEditSearch(focused: Bool) -> Bool {
+      outgoing?.folder == nil && !noMailboxes && (focused || model.snapshot != nil)
+    }
+
     public func search(_ text: String) {
       guard text != query else { return }
       query = text
@@ -322,7 +327,8 @@
       case .moveTo: !model.saving && !destinations.isEmpty
       case .pin: !pinning && pins != nil && selectedID != nil
       case .zoomIn, .zoomOut, .actualSize: zoomable
-      case .refresh, .search: model.snapshot != nil
+      case .refresh: model.snapshot != nil
+      case .search: canEditSearch(focused: false)
       case .nextMessage: adjacent(1) != nil
       case .previousMessage: adjacent(-1) != nil
       case .archive: model.canArchive

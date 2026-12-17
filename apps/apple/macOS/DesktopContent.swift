@@ -164,7 +164,7 @@ private struct InboxBar: View {
           .labelStyle(.iconOnly).buttonStyle(.plain)
       }
     }
-    .disabled(!inbox.allows(.search))
+    .disabled(!inbox.canEditSearch(focused: focused))
     .padding(.horizontal, 14).frame(maxWidth: 400, minHeight: 40).glassEffect()
     .frame(maxWidth: .infinity)
     .overlay(alignment: .trailing) {
