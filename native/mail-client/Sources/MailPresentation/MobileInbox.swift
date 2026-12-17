@@ -70,7 +70,10 @@
             focused = false
             scene.searching = false
           } label: {
-            Text("Cancel").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+            Image(systemName: "xmark")
+              .font(compact ? .body : .title3)
+              .frame(width: diameter, height: diameter)
+              .contentShape(Circle()).glassEffect(in: Circle())
           }
           .accessibilityLabel(scene.catalog.text("search.close"))
         } else {
