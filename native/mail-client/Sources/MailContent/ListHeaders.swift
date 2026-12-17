@@ -26,6 +26,11 @@ package struct ActionHeaders: Codable, Sendable {
     listUnsubscribePost = single("list-unsubscribe-post")
   }
 
+  package var responseFields: [String: String] {
+    ["from": from, "reply-to": replyTo, "to": to, "cc": cc, "date": date,
+      "in-reply-to": inReplyTo, "references": references, "message-id": messageId].compactMapValues { $0 }
+  }
+
   private var uris: [String] {
     guard let value = listUnsubscribe, value.utf8.count <= 65536 else { return [] }
     var result = [String](), candidate = "", depth = 0, escaped = false, inside = false

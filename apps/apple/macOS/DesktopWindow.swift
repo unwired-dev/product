@@ -1,4 +1,5 @@
 import AppKit
+import AppleAdapters
 import MailDomain
 import MailEngine
 import MailPresentation
@@ -21,7 +22,39 @@ import SwiftUI
   private var pendingMessage = false
   private var printing: MessagePrint?
   var composer: ComposerModel?
-  var palette = false
+  var moveSelection: MailboxProjection.ID?
+  private weak var previousFocus: NSResponder?
+  var palette = false {
+    didSet {
+      guard palette != oldValue else { return }
+      if palette {
+        previousFocus = window.firstResponder
+      } else {
+        moveSelection = nil
+        if let previousFocus, window.isKeyWindow { window.makeFirstResponder(previousFocus) }
+        previousFocus = nil
+      }
+    }
+  }
+
+  func run(_ action: MacInbox.Command) {
+    guard allows(action), let inbox else { return }
+    if composer != nil && (action == .allInboxes || action == .drafts) {
+      Task {
+        guard await finishDraft(), self.inbox === inbox, allows(action) else { return }
+        inbox.run(action)
+      }
+    } else {
+      inbox.run(action)
+    }
+  }
+
+  private func openMovePicker() {
+    guard allows(.moveTo), let selection = inbox?.selectedID else { return }
+    moveSelection = selection
+    palette = true
+  }
+
   var shortcuts = false
   var settingsSection = "mailboxes"
 
@@ -95,6 +128,10 @@ import SwiftUI
       sendable: identities.filter(\.available).map(\.id), defaultSender: identities.first(where: \.chosen)?.id,
       outgoing: outgoing, restoring: place) else { return }
     next.profiles = mail.profiles
+    next.collections = MailCollections(mail.collections, profile: id, workers: connections.flatMap(\.workers))
+    next.pinsChanged = { [weak mail] in mail?.pinsChanged() }
+    next.respond = { [weak self] in self?.respond($0) }
+    next.moveTo = { [weak self] in self?.openMovePicker() }
     next.compose = { [weak self] in self?.newMessage() }
     next.commands = { [weak self] in self?.palette.toggle() }
     next.settings = { UnwiredMac.shared.showSettings() }
@@ -186,6 +223,26 @@ import SwiftUI
       guard await finishDraft(), self.inbox === inbox else { return }
       do { try await openDraft(.new(connection)) }
       catch { showFailure() }
+    }
+  }
+
+  private func respond(_ kind: Draft.Response.Kind) {
+    guard !blocked, let inbox, let selected = inbox.selectedID else { return }
+    Task {
+      guard await finishDraft(), self.inbox === inbox, selected == inbox.selectedID, !blocked else { return }
+      working = true
+      do {
+        let (draft, reader) = try await inbox.response(kind, selection: selected) { AppleRemoteImages() }
+        working = false
+        defer { Task { await reader.close() } }
+        guard self.inbox === inbox, selected == inbox.selectedID else { return }
+        try await openDraft(.response(draft))
+        guard let editor = composer, editor.draft.id == draft.id else { return }
+        await editor.importForwardedFiles(draft.attachments ?? [], from: reader)
+      } catch {
+        working = false
+        if self.inbox === inbox { showFailure("commands.unavailable") }
+      }
     }
   }
 
@@ -321,10 +378,10 @@ import SwiftUI
     return true
   }
 
-  private func showFailure() {
+  private func showFailure(_ key: String = "drafts.saveBlocked") {
     guard !closed, window.attachedSheet == nil else { return }
     let alert = NSAlert()
-    alert.messageText = catalog.text("drafts.saveBlocked")
+    alert.messageText = catalog.text(key)
     alert.beginSheetModal(for: window)
   }
 

@@ -943,7 +943,12 @@ Quit checks each editor’s final native text before it retires the runtime.
 
 Each `DesktopWindow` binds a `MacInbox` to one Profile. Menu validation and
 dispatch resolve the key window again for each action. The reader and Command
-Palette share that window’s selection. Expand and Return pass a saved revision
+Palette share that window’s selection. A selection change invalidates the
+open palette. Reply uses the receiving mailbox, even when All Inboxes has a
+different default sender. Move checks the destination against that mailbox
+again before enqueueing. Draft commands use the window’s active editor.
+
+Expand and Return pass a saved revision
 to a new editor. A refused transfer leaves the source editable and Retry
 repeats the transfer. Zoom belongs to the selected message in that window.
 

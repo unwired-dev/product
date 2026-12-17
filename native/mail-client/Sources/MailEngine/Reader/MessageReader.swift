@@ -20,6 +20,7 @@ public actor MessageReader {
     var scope: MailboxScope { worker.scope }
   }
   nonisolated let context: Context?
+  package nonisolated let responseFields: [String: String]
   nonisolated let messageID: String?
   public nonisolated let invitation: Invitation?
   public nonisolated let unreadableInvitation: Bool
@@ -62,6 +63,7 @@ public actor MessageReader {
     unreadableInvitation = calendar != nil && invitation == nil
     var fields = headers
     if fields?.from == nil { fields?.from = sender }
+    responseFields = fields?.responseFields ?? [:]
     unsubscribe = fields?.offer
     self.body = body
     self.sender = sender
@@ -184,7 +186,11 @@ public actor MessageReader {
     withdraw()
   }
 
-  public func download(at index: Int, protecting files: Set<String> = []) async throws -> String {
+  package func attachmentBytes(at index: Int) async throws -> Data {
+    try await withAttachment(at: index) { $0 }
+  }
+
+  private func withAttachment<T: Sendable>(at index: Int, consume: (Data) async throws -> T) async throws -> T {
     try check()
     guard let downloads, attachments.indices.contains(index) else {
       throw MailboxFailure.unavailable
@@ -193,7 +199,6 @@ public actor MessageReader {
     guard descriptor.downloadable, downloading[descriptor.locator] == nil else {
       throw MailboxFailure.unavailable
     }
-    let source = downloads.store
     let task = Task {
       try await requireCurrent()
       return try await downloads.fetch(descriptor)
@@ -206,13 +211,20 @@ public actor MessageReader {
       task.cancel()
     }
     try await requireCurrent()
-    let file = try await source.save(name: descriptor.name, bytes: bytes, protecting: files)
-    do {
-      try await requireCurrent()
-      return file
-    } catch {
-      try await source.discard(file)
-      throw error
+    return try await consume(bytes)
+  }
+
+  public func download(at index: Int, protecting files: Set<String> = []) async throws -> String {
+    try await withAttachment(at: index) { bytes in
+      guard let source = downloads?.store else { throw MailboxFailure.unavailable }
+      let file = try await source.save(name: attachments[index].name, bytes: bytes, protecting: files)
+      do {
+        try await requireCurrent()
+        return file
+      } catch {
+        try await source.discard(file)
+        throw error
+      }
     }
   }
 

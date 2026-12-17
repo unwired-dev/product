@@ -243,6 +243,15 @@ public actor MailboxWorker {
       result.dropped = result.folders.first?.utf8.elementsEqual(requested.utf8) != true
     }
     result.cacheOnly = cacheOnly
+    if let imapState = state.imap {
+      if imapState.capabilities?.moves == true {
+        result.destinations = imapState.folders.resolving(choices).filter(\.selectable).map {
+          GmailLabel(id: $0.name, name: $0.name)
+        }
+      }
+    } else {
+      result.destinations = state.labels ?? []
+    }
     result.pending = state.imap?.pending?.count ?? state.pending?.count ?? 0
     result.failedFolders = failedFolders
     result.paused = paused || gmailPause != nil

@@ -224,12 +224,27 @@ public actor SearchCoordinator {
     }
   }
 
+  package func responseReader(_ id: MailboxProjection.ID,
+    transfer: @escaping @Sendable () -> any RemoteImages) async throws -> MessageReader
+  {
+    let token = request
+    guard let source = sources[id.thread.scope], let row = current.rows.first(where: { $0.id == id })
+    else { throw MailboxFailure.invalidated }
+    do {
+      let reader = try await source.worker.presentation(row.source, in: source.inbox, transfer: transfer)
+      try check(token)
+      return reader
+    } catch MailboxFailure.deviceRevoked {
+      throw await revoke()
+    }
+  }
+
   public func select(_ ids: Set<MailboxProjection.ID>) throws {
     guard !changing, ids.isSubset(of: current.rows.map(\.id)) else { throw MailboxFailure.invalidated }
     selection = ids
   }
 
-  public enum Action: Sendable { case archive, trash, toggleRead }
+  public enum Action: Sendable, Equatable { case archive, trash, toggleRead, move(String) }
   public struct Outcome: Sendable {
     public internal(set) var changed = 0
     public internal(set) var hasUndo = false
@@ -244,6 +259,10 @@ public actor SearchCoordinator {
     switch action {
     case .archive: change = .archive
     case .trash: change = .trash
+    case .move(let destination):
+      guard selected.count == 1, let row = selected.first, current.destinations(for: row).contains(where: { $0.id == destination })
+      else { return nil }
+      change = .move(to: destination, from: "INBOX")
     case .toggleRead:
       let markRead = selected.contains { $0.message.unread }
       if markRead { selected.removeAll { !$0.message.unread } }

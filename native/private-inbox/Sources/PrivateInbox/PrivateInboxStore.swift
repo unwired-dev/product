@@ -1631,6 +1631,14 @@ final class ImportedAssets: @unchecked Sendable {
       store = PrivateInboxStore(directory: URL.applicationSupportDirectory.appending(path: name), service: name)
     }
 
+    public func pins() async throws -> (revision: Int, document: String?) {
+      try await store.perform { try $0.openPinDocument(owner: owner) }
+    }
+
+    public func savePins(_ document: String, expected: Int) async throws -> Int {
+      try await store.perform { try $0.commitPinDocument(owner: owner, expectedRevision: expected, document: document) }
+    }
+
     public func windowPlaces() throws -> (revision: Int, document: String?) {
       try store.openWindowPlaceDocument(owner: owner)
     }

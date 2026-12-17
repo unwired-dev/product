@@ -97,7 +97,7 @@ public struct PilotTrace: Decodable, Sendable {
   let messages: Int
 
   private func messageID(_ index: Int) -> String { index == 1 ? target : "m\(index)" }
-  private var unreadIDs: Set<String> {
+  var unreadIDs: Set<String> {
     Set((0..<min(messages, 15)).filter { ![2, 4, 5].contains($0) }.map(messageID))
   }
 
@@ -120,7 +120,9 @@ public struct PilotTrace: Decodable, Sendable {
       scope: scope, target: target, replies: scenario.replies, file: file, unread: unreadIDs)
   }
 
-  public func seed() throws -> (document: String, bodies: [String: String]) {
+  public func seed() throws -> (document: String, bodies: [String: String]) { try seed(for: nil) }
+
+  func seed(for fixture: MacInboxFixture?) throws -> (document: String, bodies: [String: String]) {
     let examples = [
       ("Tomáš Dvořák", "Smlouva k bytu na Vinohradech", "Dobrý den, posílám upravenou verzi smlouvy. Prosím o kontrolu článku 4 a 7."),
       ("Ana Kovač", "Lisbon weekend — final plan", "Flights are booked! Here is the plan for Friday, and one thing I need from you before Wednesday."),
@@ -156,11 +158,22 @@ public struct PilotTrace: Decodable, Sendable {
         "labels": unread ? ["INBOX", "UNREAD"] : ["INBOX"],
       ])
       let html = index == 1 ? letter : "<p>\(text)</p>"
-      bodies[id] = try json(["version": 2, "id": id, "html": html, "text": index == 1 ? paragraphs.joined(separator: "\n\n") : text])
+      var body: [String: Any] = ["version": 2, "id": id, "html": html,
+        "text": index == 1 ? paragraphs.joined(separator: "\n\n") : text]
+      if let fixture {
+        body["headers"] = [
+          "from": index == 1 ? "Ana Kovač <ana.kovac@gmail.com>" : "sender\(index)@example.test",
+          "to": index == 1 ? "\(fixture.address), Jonas Weber <jonas@example.test>" : fixture.address,
+        ]
+        body["attachments"] = [String]()
+      }
+      bodies[id] = try json(body)
     }
-    return (try json([
+    var document: [String: Any] = [
       "version": 1, "messages": rows, "checkpoint": ["kind": "current", "historyId": "1"],
-    ]), bodies)
+    ]
+    if let fixture { document["labels"] = fixture.labels }
+    return (try json(document), bodies)
   }
 
   private func json(_ value: [String: Any]) throws -> String {

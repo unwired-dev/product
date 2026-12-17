@@ -94,6 +94,25 @@ private let sender = Draft.Sender(connection: "home", address: "me@example.org",
     return model
   }
 
+  @Test @MainActor func draftCommandsUseOnlyTheirOwnEditorAndConfirmDeletion() async throws {
+    let vault = DraftFixture()
+    let editor = try await openComposer(vault)
+    let other = try await openComposer(vault)
+    #expect(!editor.allows(.send))
+    editor.run(.copies)
+    #expect(editor.copies && !editor.allows(.copies))
+    #expect(!other.copies)
+    editor.run(.attach)
+    #expect(editor.picking && !other.picking)
+    editor.run(.discard)
+    #expect(!editor.confirmingDiscard)
+    editor.picking = false
+    editor.run(.discard)
+    #expect(editor.confirmingDiscard && !editor.closed)
+    #expect(!other.confirmingDiscard)
+    #expect(try await DraftRepository(vault).list(profile: "personal").count == 2)
+  }
+
   @Test @MainActor func reopenedDraftKeepsRemovedSenderUntilExplicitReplacement() async throws {
     let replacement = Draft.Sender(connection: "other", address: "another@example.org")
     var draft = sender.message()

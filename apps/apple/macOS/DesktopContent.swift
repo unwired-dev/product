@@ -11,14 +11,17 @@ struct DesktopContent: View {
       if host.kind == .settings {
         DesktopSettings(mail: current, catalog: catalog, selection: $host.settingsSection)
           .toolbar {
-            Button(catalog.text("commands.open"), systemImage: "command") { host.palette.toggle() }
+            MacCommandButton(catalog: catalog) { host.palette.toggle() }
           }
       } else if let current, current === host.mail {
         GeometryReader { bounds in
           Group {
             if let inbox = host.inbox {
               inbox.view { IsolatedDocument(rich: $0, fallback: $1, overrideZoom: inbox.zoom) }
-                .task(id: current.version) { await inbox.outgoing?.reload() }
+                .task(id: current.version) {
+                  await inbox.outgoing?.reload()
+                  await inbox.refreshPins()
+                }
                 .id(ObjectIdentifier(inbox))
             } else {
               Color.clear
@@ -42,10 +45,17 @@ struct DesktopContent: View {
       }
     }
     .onChange(of: current.map(ObjectIdentifier.init), initial: true) { host.connect(current) }
-    .overlay(alignment: .top) {
+    .overlayPreferenceValue(MacCommandAnchor.self) { anchor in
       if host.palette {
-        Color.clear.contentShape(Rectangle()).onTapGesture { host.palette = false }
-        CommandPanel(host: host).padding(.top, 8)
+        GeometryReader { bounds in
+          Color.clear.contentShape(Rectangle()).onTapGesture { host.palette = false }
+          let source = anchor.map { bounds[$0] }
+          let width = min(460, bounds.size.width - 16)
+          let x = min(max(8, source?.minX ?? (bounds.size.width - width - 16)), bounds.size.width - width - 8)
+          let y = max(4, source?.minY ?? 6)
+          CommandPanel(host: host, height: max(80, bounds.size.height - y - 100))
+            .frame(width: width).offset(x: x, y: y)
+        }
       }
     }
     .sheet(isPresented: $host.shortcuts) { ShortcutSheet(catalog: catalog) }
@@ -88,79 +98,6 @@ private struct InboxBar: View {
         .buttonStyle(.glass).disabled(!inbox.allows(.newMessage))
     }
     .padding(16)
-  }
-}
-
-private struct CommandPanel: View {
-  @Bindable var host: DesktopWindow
-  @State private var search = ""
-  @State private var selected = 0
-  @FocusState private var focused: Bool
-  private var catalog: InterfaceCatalog { UnwiredMac.shared.catalog }
-
-  private struct Entry {
-    let title: String
-    let enabled: Bool
-    let run: () -> Void
-  }
-
-  private var matches: [Entry] {
-    var entries: [Entry] = []
-    if let editor = host.composer {
-      entries.append(Entry(title: catalog.text("drafts.send"), enabled: editor.canSend) {
-        Task { await editor.perform(.send) }
-      })
-    }
-    if host.inbox != nil {
-      entries += MacInbox.Command.allCases.map { command in
-        Entry(title: catalog.text("native." + command.rawValue), enabled: host.allows(command)) {
-          if host.allows(command) { host.inbox?.run(command) }
-        }
-      }
-    }
-    entries.append(Entry(title: catalog.text("native.showInbox"), enabled: true) { UnwiredMac.shared.showInbox() })
-    entries.append(Entry(title: catalog.text("native.settings"), enabled: true) { UnwiredMac.shared.showSettings() })
-    return entries.filter { search.isEmpty || $0.title.localizedCaseInsensitiveContains(search) }
-  }
-
-  private func invoke(_ entry: Entry) {
-    guard entry.enabled else { return }
-    host.palette = false
-    entry.run()
-  }
-
-  var body: some View {
-    let rows = matches
-    VStack(alignment: .leading, spacing: 4) {
-      HStack {
-        Image(systemName: "command").accessibilityHidden(true)
-        TextField(catalog.text("commands.placeholder"), text: $search)
-          .textFieldStyle(.plain)
-          .focused($focused)
-          .onExitCommand { host.palette = false }
-          .onChange(of: search) { selected = 0 }
-          .onSubmit { if rows.indices.contains(selected) { invoke(rows[selected]) } }
-          .onKeyPress(.downArrow) { selected = max(0, min(rows.count - 1, selected + 1)); return .handled }
-          .onKeyPress(.upArrow) { selected = max(0, selected - 1); return .handled }
-        Button(catalog.text("commands.close"), systemImage: "xmark") { host.palette = false }.labelStyle(.iconOnly)
-      }.padding(8)
-      Divider()
-      if rows.isEmpty { Text(catalog.text("commands.empty")).foregroundStyle(.secondary).padding(8) }
-      ForEach(rows.indices, id: \.self) { index in
-        let entry = rows[index]
-        Button { invoke(entry) } label: {
-          Text(entry.title).padding(.horizontal, 8).frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
-            .background(index == selected ? Color.primary.opacity(0.1) : .clear, in: .rect(cornerRadius: 6))
-            .contentShape(Rectangle())
-        }
-        .disabled(!entry.enabled)
-        .onHover { if $0 { selected = index } }
-        .accessibilityAddTraits(index == selected ? .isSelected : [])
-      }
-    }
-    .buttonStyle(.plain)
-    .padding(8).frame(width: 460).glassEffect(in: .rect(cornerRadius: 12))
-    .onAppear { focused = true }
   }
 }
 

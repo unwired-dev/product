@@ -78,6 +78,7 @@ public struct MailboxProjection: Sendable {
     var revision: Int?
     package internal(set) var revealed = 0
     public internal(set) var pending = 0
+    var destinations = [GmailLabel]()
     var canArchive = false
     var canTrash = false
     var excludedFromTrash = Set<String>()
@@ -191,6 +192,13 @@ extension MailboxProjection {
   package func canArchive(_ row: Row) -> Bool {
     row.message.draft != true && row.message.inView("INBOX")
       && coverage.contains { $0.scope == row.id.thread.scope && !$0.cacheOnly && $0.canArchive }
+  }
+
+  package func destinations(for row: Row) -> [GmailLabel] {
+    guard row.message.draft != true, row.message.inView("INBOX"),
+      let status = coverage.first(where: { $0.scope == row.id.thread.scope }),
+      !status.cacheOnly, status.failure == nil else { return [] }
+    return status.destinations.filter { $0.id != "INBOX" && !row.message.labels.contains($0.id) }
   }
 
   package func canTrash(_ row: Row) -> Bool {

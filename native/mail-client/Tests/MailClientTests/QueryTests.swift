@@ -45,7 +45,7 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
     if id == "old" { throw MailboxFailure.unavailable }
     if id == "older" { return nil }
     if id == "new" { return #"{"version":2,"id":"new","excluded":true,"text":"invoice"}"# }
-    return #"{"version":2,"id":"returned","text":"plain","html":"<p>Invoice</p><p hidden>private</p>"}"#
+    return #"{"version":2,"id":"returned","headers":{"from":"oliver@example.org","to":"home@example.org, guest@example.org"},"attachments":[],"text":"plain","html":"<p>Invoice</p><p hidden>private</p>"}"#
   }
 
   func commit(document: String, expectedRevision: MailboxRevision) throws(MailboxFailure) -> MailboxRevision {
@@ -920,13 +920,27 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
       sendable: ["home", "other"], defaultSender: "other"))
     let subscription = Task { await inbox.observe() }
     defer { subscription.cancel() }
-    try await waitFor { inbox.model.snapshot != nil }
-    let row = try #require(inbox.model.snapshot?.rows.first { $0.id.thread.scope.connection.id == "home" })
+    try await waitFor { inbox.model.snapshot?.coverage.count == 2 }
+    let row = try #require(inbox.model.snapshot?.rows.first {
+      $0.id.thread.scope.connection.id == "home" && $0.id.message == "returned"
+    })
     inbox.model.select(row.id)
+    try await waitFor { inbox.allows(.replyAll) }
     #expect(inbox.sender == "other")
+    #expect(!inbox.allows(.toggleRead) && !inbox.allows(.moveTo))
+    struct NoTransfer: RemoteImages {
+      func image(_ url: URL) async throws(MailboxFailure) -> Data? { nil }
+    }
+    let (reply, reader) = try await inbox.response(.replyAll, selection: row.id) { NoTransfer() }
+    await reader.close()
+    #expect(reply.connection == "home" && reply.from == "home@example.org")
+    #expect(reply.to.map(\.address) == ["oliver@example.org", "guest@example.org"])
     inbox.model.zoom = 150
     inbox.model.select(nil)
     #expect(inbox.model.zoom == nil)
+    await #expect(throws: DraftFailure.stale) {
+      _ = try await inbox.response(.reply, selection: row.id) { NoTransfer() }
+    }
     await inbox.refresh()
     #expect(refreshed == ["home", "other"])
     inbox.choose(1)

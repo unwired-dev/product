@@ -37,7 +37,7 @@ import Observation
           }
           mail = MacMail(refresh: refresh, connections: connections, identities: identities,
             profiles: ["personal": "Personal", "work": "Work"].filter { profiles.contains($0.key) },
-            startupProfile: "personal", places: storage.places)
+            startupProfile: "personal", places: storage.places, collections: storage)
         } catch {
           if !Task.isCancelled { bootstrap = nil }
         }
@@ -83,7 +83,7 @@ import Observation
         }
         // Drafts from removed mailboxes still belong to the Default Profile.
         mail = MacMail(refresh: refresh, connections: connections, identities: windows.identities,
-          profiles: profiles, startupProfile: "default", places: windows.places, assistance: session.assistance)
+          profiles: profiles, startupProfile: "default", places: windows.places, collections: try adapter.collections(account: account), assistance: session.assistance)
       } catch { mail = nil }
     }
   #endif
@@ -93,6 +93,7 @@ import Observation
   private(set) var version = 0
   enum Recovery { case idle, checking, pending }
   var recovery = Recovery.idle
+  let collections: any CollectionOperations
   let refresh: RefreshCoordinator
   fileprivate let assistance: AssistanceSettings?
   let connections: [InboxConnection]
@@ -115,8 +116,9 @@ import Observation
   private let places: MacWindowPlaces
 
   fileprivate init(refresh: RefreshCoordinator, connections: [InboxConnection], identities: [MacIdentity], profiles: [String: String],
-    startupProfile: String, places: MacWindowPlaces, assistance: AssistanceSettings? = nil)
+    startupProfile: String, places: MacWindowPlaces, collections: any CollectionOperations, assistance: AssistanceSettings? = nil)
   {
+    self.collections = collections
     self.refresh = refresh
     self.connections = connections
     self.identities = identities
@@ -131,8 +133,11 @@ import Observation
     connection.workers.first?.scope.profile ?? "personal"
   }
 
+  func pinsChanged() { version += 1 }
+
   enum DraftSource {
     case new(String)
+    case response(Draft)
     case existing(Draft, restoring: Bool = false)
   }
 
@@ -150,6 +155,11 @@ import Observation
       // The repository checks Profile ownership even after the From mailbox is removed.
       draft = saved
       restoring = recover
+    case .response(let response):
+      guard senders.contains(where: { $0.connection == response.connection && $0.address == response.from })
+      else { throw DraftFailure.unavailable }
+      draft = try await refresh.drafts.create(response, profile: owner).draft
+      restoring = false
     case .new(let connection):
       guard let identity = identities.first(where: { $0.profile == owner && $0.id == connection }),
         identity.available || identity.chosen else { throw DraftFailure.unavailable }

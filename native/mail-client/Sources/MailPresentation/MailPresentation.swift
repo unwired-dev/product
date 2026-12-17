@@ -5,7 +5,7 @@ import Observation
 /// Create one per scene. A selection never crosses a subscription boundary.
 @Observable final class InboxModel {
   private let workers: [MailboxWorker]
-  private var window: SearchCoordinator?
+  private(set) var window: SearchCoordinator?
   private var reader: Task<Void, Never>?
   private(set) var snapshot: MailboxProjection?
   private(set) var selection: MailboxProjection.ID?
@@ -17,8 +17,13 @@ import Observation
   var actionFailed: Bool { failed || snapshot?.needsAttention == true }
   private var archived = false
   #if os(macOS)
+    var canToggleRead: Bool {
+      guard canChange, let selected, selected.message.draft != true else { return false }
+      return snapshot?.coverage.contains { $0.scope == selected.id.thread.scope && !$0.cacheOnly && $0.failure == nil } == true
+    }
+    func actionRefused() { failed = true }
     var zoom: Int?
-    private(set) var trashed = false
+    private(set) var lastChange: SearchCoordinator.Action?
   #endif
   private let comparison: Bool
   var readOnly: Bool { comparison || snapshot?.cacheOnly != false }
@@ -162,7 +167,7 @@ import Observation
         let outcome = try await change(window)
         guard self.window === window else { return }
         #if os(macOS)
-          if outcome.changed > 0 { trashed = action == .trash }
+          if outcome.changed > 0 { lastChange = action }
         #endif
         failed = !outcome.failures.isEmpty
         await refresh(window)

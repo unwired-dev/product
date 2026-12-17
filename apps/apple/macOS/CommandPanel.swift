@@ -1,0 +1,269 @@
+import MailEngine
+import MailPresentation
+import SwiftUI
+
+struct CommandPanel: View {
+  @Bindable var host: DesktopWindow
+  let height: CGFloat
+  @State private var search = ""
+  @State private var selected = 0
+  @FocusState private var focused: Bool
+  @Environment(\.colorScheme) private var scheme
+  private var catalog: InterfaceCatalog { UnwiredMac.shared.catalog }
+
+  private struct Entry {
+    let section, title, hint, symbol: String
+    var disabled = false
+    var destructive = false
+    var picker = false
+    let run: () -> Void
+  }
+
+  private static let symbols = [
+    "drafts.send": "paperplane", "commands.attach": "paperclip", "commands.copies": "person.2",
+    "drafts.discardDraft": "trash", "native.reply": "arrowshape.turn.up.left",
+    "native.replyAll": "arrowshape.turn.up.left.2", "native.forward": "arrowshape.turn.up.right",
+    "native.archive": "archivebox", "native.delete": "trash", "commands.move": "folder",
+    "message.markRead": "envelope.open", "message.markUnread": "envelope.badge",
+    "contextMenu.pin": "pin", "contextMenu.unpin": "pin.slash",
+    "native.zoomIn": "plus.magnifyingglass", "native.zoomOut": "minus.magnifyingglass",
+    "native.actualSize": "1.magnifyingglass", "native.newMessage": "square.and.pencil",
+    "commands.search": "magnifyingglass", "native.allInboxes": "tray.2", "drafts.heading": "doc",
+    "native.settingsTitle": "gearshape", "commands.inbox": "tray",
+  ]
+
+  @State private var stale = false
+
+  private var entries: [Entry] {
+    guard !stale else { return [] }
+    var rows = [Entry]()
+    func add(_ section: String, _ key: String, _ hint: String = "", words: String? = nil,
+      disabled: Bool = false, destructive: Bool = false, picker: Bool = false, run: @escaping () -> Void)
+    {
+      let title = catalog.text(key)
+      let keywords = words.map { catalog.text("commands.keywords." + $0) } ?? ""
+      guard matches(title + " " + keywords) else { return }
+      rows.append(Entry(section: section, title: title, hint: hint, symbol: Self.symbols[key] ?? "command",
+        disabled: disabled,
+        destructive: destructive, picker: picker, run: run))
+    }
+
+    if let target = host.moveSelection {
+      guard let inbox = host.inbox, target == inbox.selectedID else { return [] }
+      for folder in inbox.destinations where matches(folder.name) {
+        rows.append(Entry(section: inbox.receivingAddress ?? "", title: folder.name, hint: "", symbol: "folder") {
+          guard host.inbox === inbox else { return }
+          inbox.move(folder, selection: target)
+        })
+      }
+      return rows
+    }
+
+    if let editor = host.composer {
+      let subject = editor.draft.subject
+      let section = subject.isEmpty ? catalog.text("commands.draft")
+        : catalog.text("commands.draftWith", values: ["subject": subject])
+      func draft(_ command: ComposerModel.Command, _ key: String, _ keywords: String, _ hint: String = "") {
+        guard editor.allows(command) else { return }
+        add(section, key, hint, words: keywords, destructive: command == .discard) {
+          if host.composer === editor { editor.run(command) }
+        }
+      }
+      draft(.send, "drafts.send", "send", "⌘ Return")
+      draft(.attach, "commands.attach", "attach")
+      draft(.copies, "commands.copies", "copies")
+      draft(.discard, "drafts.discardDraft", "discard")
+    }
+    guard host.kind != .composer else { return rows }
+    let go = catalog.text("commands.navigation")
+    if let inbox = host.inbox {
+      let message = inbox.selectedMessage
+      let target = inbox.selectedID
+      let section = message.map { catalog.text("commands.selectionWith", values: ["subject": $0.subject]) }
+        ?? catalog.text("commands.selection")
+      let reason = catalog.text(message == nil ? "commands.selectConversation" : "commands.unavailable")
+      func command(_ action: MacInbox.Command, _ key: String, _ hint: String, _ word: String?,
+        in group: String? = nil, always: Bool = false)
+      {
+        let enabled = host.allows(action)
+        guard enabled || always else { return }
+        add(group ?? section, key, enabled ? hint : reason, words: word, disabled: !enabled, picker: action == .moveTo) {
+          guard host.inbox === inbox, host.allows(action), group != nil || inbox.selectedID == target else { return }
+          host.run(action)
+        }
+      }
+      command(.reply, "native.reply", "R", "reply", always: true)
+      command(.replyAll, "native.replyAll", "⇧R", "replyAll")
+      command(.forward, "native.forward", "F", "forward", always: true)
+      command(.archive, "native.archive", "E", "archive", always: true)
+      command(.delete, "native.delete", "⌫", "trash")
+      command(.moveTo, "commands.move", "V", "move", always: true)
+      let unread = message?.unread == true
+      command(.toggleRead, unread ? "message.markRead" : "message.markUnread", "", unread ? "read" : "unread")
+      command(.pin, inbox.pinned ? "contextMenu.unpin" : "contextMenu.pin", "⇧L", inbox.pinned ? "unpin" : "pin")
+      command(.zoomIn, "native.zoomIn", "⌘+", "zoomIn")
+      command(.zoomOut, "native.zoomOut", "⌘−", "zoomOut")
+      command(.actualSize, "native.actualSize", "⌘0", "actualSize")
+      let app = catalog.text("commands.app")
+      command(.newMessage, "native.newMessage", "⌘N", "compose", in: app)
+      command(.search, "commands.search", "⌘F", "search", in: app)
+      command(.allInboxes, "native.allInboxes", "⌘1", "inbox", in: go)
+      command(.drafts, "drafts.heading", "", nil, in: go)
+      add(go, "native.settingsTitle", "⌘,", words: "account") { UnwiredMac.shared.showSettings() }
+    } else {
+      add(go, "commands.inbox", "⇧⌘0", words: "inbox") { UnwiredMac.shared.showInbox() }
+    }
+    return rows
+  }
+
+  private func matches(_ text: String) -> Bool {
+    func words(_ input: String) -> [Substring] {
+      input.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: catalog.locale)
+        .split { !$0.isLetter && !$0.isNumber }
+    }
+    let candidates = words(text)
+    return words(search).allSatisfy { term in
+      candidates.contains { word in
+        guard word.first == term.first else { return false }
+        var rest = word
+        for letter in term {
+          guard let index = rest.firstIndex(of: letter) else { return false }
+          rest = rest[rest.index(after: index)...]
+        }
+        return true
+      }
+    }
+  }
+
+  private func invoke(_ entry: Entry) {
+    guard !entry.disabled, host.window.isKeyWindow, !host.blocked else { return }
+    if entry.picker { search = ""; focused = true } else { host.palette = false }
+    entry.run()
+  }
+
+  private func escape() {
+    if host.moveSelection != nil { host.moveSelection = nil; search = ""; focused = true }
+    else { host.palette = false }
+  }
+
+  private func hint(_ key: String, _ action: String) -> some View {
+    HStack(spacing: 5) {
+      Text(catalog.text("commands.keys." + key)).padding(.horizontal, 5).padding(.vertical, 2)
+        .background(.quaternary, in: .rect(cornerRadius: 4))
+      Text(catalog.text("commands.keys." + action))
+    }
+  }
+
+  var body: some View {
+    let rows = entries
+    let groups = rows.indices.filter { $0 == 0 || rows[$0].section != rows[$0 - 1].section }
+    let moving = host.moveSelection != nil
+    let standalone = host.kind == .composer
+    VStack(alignment: .leading, spacing: 6) {
+      HStack(spacing: 8) {
+        Image(systemName: "command").accessibilityHidden(true)
+        if moving {
+          Text(catalog.text("commands.moveChip")).foregroundStyle(.white)
+            .padding(.horizontal, 8).padding(.vertical, 2).background(accent, in: .rect(cornerRadius: 5))
+        }
+        TextField(catalog.text(moving ? "commands.chooseFolder" : "commands.placeholder"), text: $search)
+          .textFieldStyle(.plain)
+          .focused($focused)
+          .onExitCommand(perform: escape)
+          .onSubmit { if rows.indices.contains(selected) { invoke(rows[selected]) } }
+          .onKeyPress(.downArrow) { step(rows, by: 1); return .handled }
+          .onKeyPress(.upArrow) { step(rows, by: -1); return .handled }
+        if !standalone {
+          Button(catalog.text("commands.escape"), action: escape).font(.caption)
+            .padding(3).background(.quaternary, in: .rect(cornerRadius: 4))
+        }
+      }
+      .padding(.horizontal, 12).frame(width: standalone ? 184 : 302, height: standalone ? 32 : 36)
+      .glassEffect().overlay(Capsule().stroke(.secondary.opacity(0.45), lineWidth: 3))
+      VStack(alignment: .leading, spacing: 6) {
+        if moving {
+          HStack {
+            Button(action: escape) { Label(catalog.text("commands.back"), systemImage: "chevron.left") }
+              .padding(.horizontal, 8).frame(height: 24).background(.quaternary, in: .rect(cornerRadius: 6))
+            Text(catalog.text("commands.moveOne")).fontWeight(.semibold)
+            Spacer()
+            Text(host.inbox?.selectedMessage?.subject ?? "").font(.caption).foregroundStyle(.secondary)
+          }.lineLimit(1).padding(.horizontal, 4)
+          Divider().padding(.horizontal, 8)
+        }
+        if rows.isEmpty { Text(catalog.text(stale ? "commands.gone" : "commands.empty")).foregroundStyle(.secondary).padding(8) }
+        else {
+          ScrollViewReader { proxy in
+            ScrollView {
+              VStack(alignment: .leading, spacing: 0) {
+                ForEach(rows.indices, id: \.self) { i in
+                  if groups.contains(i) {
+                    if i != 0 { Divider().padding(.horizontal, 8).frame(height: 12) }
+                    Text(rows[i].section).lineLimit(1).font(.caption.weight(.semibold))
+                      .foregroundStyle(.secondary).padding(.horizontal, 10).frame(height: 24)
+                  }
+                  row(rows[i], at: i).id(i)
+                }
+              }
+            }
+            .frame(height: min(moving ? height - 38 : height, CGFloat(rows.count * 28 + groups.count * 36 - 12)))
+            .onChange(of: selected) { proxy.scrollTo(selected) }
+          }
+        }
+        Divider().padding(.horizontal, 8)
+        HStack(spacing: 14) {
+          hint("arrows", "select")
+          hint("return", moving ? "move" : "run")
+          hint("escape", moving ? "back" : "close")
+        }.font(.caption).foregroundStyle(.secondary).padding(.horizontal, 10).frame(height: 20)
+      }
+      .padding(6).glassEffect(in: .rect(cornerRadius: 12)).shadow(color: .black.opacity(0.16), radius: 12, y: 5)
+    }
+    .buttonStyle(.plain)
+    .onAppear { focused = true }
+    .onChange(of: rows.map { $0.title + $0.hint }, initial: true) {
+      selected = rows.firstIndex { !$0.disabled } ?? 0
+    }
+    .onChange(of: host.inbox?.selectedID) { stale = true }
+    .onChange(of: host.inbox.map(ObjectIdentifier.init)) { stale = true }
+    .onChange(of: host.composer.map(ObjectIdentifier.init)) { stale = true }
+  }
+
+  private func step(_ rows: [Entry], by direction: Int) {
+    guard !rows.isEmpty else { return }
+    var next = selected
+    for _ in rows {
+      next = (next + direction + rows.count) % rows.count
+      if !rows[next].disabled { selected = next; return }
+    }
+  }
+
+  private var accent: Color {
+    scheme == .light ? Color(red: 58/255, green: 61/255, blue: 68/255)
+      : Color(red: 106/255, green: 110/255, blue: 120/255)
+  }
+
+  private func row(_ entry: Entry, at index: Int) -> some View {
+    let active = index == selected && !entry.disabled
+    let spoken = entry.hint.replacingOccurrences(of: "⌘", with: catalog.text("shortcuts.key.command") + " ")
+      .replacingOccurrences(of: "⇧", with: catalog.text("shortcuts.key.shift") + " ")
+      .replacingOccurrences(of: "⌫", with: catalog.text("shortcuts.key.delete"))
+    return Button { invoke(entry) } label: {
+      HStack(spacing: 10) {
+        Image(systemName: entry.symbol).frame(width: 14)
+        Text(entry.title).lineLimit(1)
+        Spacer()
+        Text(entry.hint).foregroundStyle(active ? Color.white : .secondary)
+        if entry.picker { Image(systemName: "chevron.right") }
+      }
+      .padding(.horizontal, 10).frame(height: 28).contentShape(Rectangle())
+      .foregroundStyle(active ? Color.white : entry.destructive ? .red : .primary)
+      .background(active ? accent : .clear, in: .rect(cornerRadius: 6))
+    }
+    .accessibilityLabel(entry.title)
+    .accessibilityValue(spoken)
+    .disabled(entry.disabled)
+    .onHover { if $0 && !entry.disabled { selected = index } }
+    .accessibilityAddTraits(active ? .isSelected : [])
+  }
+}

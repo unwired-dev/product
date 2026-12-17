@@ -4,7 +4,8 @@
   import PrivateInbox
 
   /// Local transactions use the real vault. Synthetic Gmail never leaves the process.
-  @MainActor public struct MacPilotDrafts: DeliveryOperations {
+  @MainActor public struct MacPilotDrafts: DeliveryOperations, CollectionOperations {
+    public let account: MailboxScope.Account
     public let accountID: String
     public let isCurrent = true
     private let store: PilotDraftStore
@@ -16,9 +17,28 @@
         draftScopes.allSatisfy({ $0.account == account }),
         mailboxes.allSatisfy({ draftScopes.contains($0.scope) }) else { throw DraftFailure.invalid }
       self.draftScopes = draftScopes
+      self.account = account
       accountID = account.id
       store = try PilotDraftStore(owner: account.id)
       self.mailboxes = mailboxes
+    }
+
+    public func open(_ file: MailCollection) async throws -> StoredPreferences {
+      guard file == .pins else { throw DraftFailure.unavailable }
+      return try await store.pins()
+    }
+
+    public func save(_ file: MailCollection, document: String, expected: Int) async throws -> Int {
+      guard file == .pins else { throw DraftFailure.unavailable }
+      return try await store.savePins(document, expected: expected)
+    }
+
+    public func pull(_ file: MailCollection, known: [String]) throws -> (records: [CollectionRecord], unreadable: [String]) {
+      throw DraftFailure.unavailable
+    }
+
+    public func push(_ file: MailCollection, id: String, version: Int, content: String, expected: Double?) throws -> Double? {
+      throw DraftFailure.unavailable
     }
 
     public var places: MacWindowPlaces {

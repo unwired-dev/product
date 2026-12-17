@@ -285,6 +285,28 @@
     #expect(session.state == .idle)
   }
 
+  @Test func macPilotMoveAndUndoStayOnTheSelectedConnectionAcrossRelaunch() async throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let file = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../Fixtures/archive-v1.json")
+    let trace = try JSONDecoder().decode(PilotTrace.self, from: Data(contentsOf: file))
+    let fixture = MacInboxFixture.personal
+    let seed = try fixture.seed(trace: trace)
+    let cached = try JSONDecoder().decode(CachedBody.self, from: Data(try #require(seed.bodies["132"]).utf8))
+    #expect(cached.headers?.responseFields["to"]?.contains(fixture.address) == true)
+    let provider = try fixture.provider(trace: trace, directory: directory)
+    let id = GmailMessageID(scope: fixture.scope, id: "132", threadId: "original")
+    let moved = try await provider.request(.modify(id, add: ["Label_1"], remove: ["INBOX"]))
+    #expect(moved.body.contains("Label_1") && !moved.body.contains("INBOX"))
+    let work = try MacInboxFixture.work.provider(trace: trace, directory: directory)
+    await #expect(throws: MailboxFailure.invalidated) { try await work.request(.metadata(id)) }
+    let reopened = try fixture.provider(trace: trace, directory: directory)
+    #expect(try await reopened.request(.metadata(id)).body.contains("Label_1"))
+    let undone = try await reopened.request(.modify(id, add: ["INBOX"], remove: ["Label_1"]))
+    #expect(undone.body.contains("UNREAD") && undone.body.contains("INBOX") && !undone.body.contains("Label_1"))
+  }
+
   @Test func signedTraceKeepsUnreadThroughLostRepliesAndRestart() async throws {
     let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     let fixture = URL(filePath: #filePath).deletingLastPathComponent()

@@ -3,6 +3,41 @@
   import MailEngine
   import SwiftUI
 
+  public struct MacCommandAnchor: PreferenceKey {
+    public static var defaultValue: Anchor<CGRect>? { nil }
+    public static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
+      value = nextValue() ?? value
+    }
+  }
+
+  public struct MacCommandButton: View {
+    private let catalog: InterfaceCatalog
+    private let compact: Bool
+    private let action: () -> Void
+
+    public init(catalog: InterfaceCatalog, compact: Bool = false, action: @escaping () -> Void) {
+      self.catalog = catalog
+      self.compact = compact
+      self.action = action
+    }
+
+    public var body: some View {
+      Button(action: action) {
+        HStack(spacing: 10) {
+          Image(systemName: "command")
+          if !compact { Text(catalog.text("commands.open")) }
+          Spacer(minLength: 0)
+          Text(catalog.text("commands.shortcut")).font(.caption)
+            .padding(3).background(.quaternary, in: .rect(cornerRadius: 4))
+        }
+        .padding(.horizontal, 12).frame(width: compact ? 75 : 240, height: compact ? 32 : 36)
+      }
+      .buttonStyle(.plain).glassEffect().help(catalog.text("commands.openPalette"))
+      .accessibilityLabel(catalog.text("commands.open"))
+      .anchorPreference(key: MacCommandAnchor.self, value: .bounds) { $0 }
+    }
+  }
+
   /// Encoded only in the account's encrypted window-places document.
   public struct MacPlace: Codable, Equatable {
     struct View: Codable, Equatable {
@@ -29,6 +64,7 @@
   @Observable public final class MacInbox {
     public enum Command: String, CaseIterable {
       case newMessage, search, refresh, nextMessage, previousMessage, allInboxes, archive, delete, undo, print
+      case reply, replyAll, forward, toggleRead, drafts, pin, moveTo, zoomIn, zoomOut, actualSize
     }
 
     public let profile: String
@@ -46,12 +82,70 @@
     public var settings: () -> Void = {}
     public var manageProfiles: () -> Void = {}
     public var commands: () -> Void = {}
+    public var moveTo: () -> Void = {}
     public var zoom: Int? {
       get { model.zoom }
       set { if zoomable { model.zoom = newValue } }
     }
     public var zoomable: Bool { outgoing?.folder == nil && model.body?.rich != nil }
     public var compose: () -> Void = {}
+    public var respond: (Draft.Response.Kind) -> Void = { _ in }
+    public var collections: MailCollections?
+    public var pinsChanged: () -> Void = {}
+    private var pins: Set<MailboxProjection.PinID>?
+    private var pinning = false
+    public var selectedID: MailboxProjection.ID? { outgoing?.folder == nil ? model.selected?.id : nil }
+    public var selectedMessage: InboxMessage? { outgoing?.folder == nil ? model.selected?.message : nil }
+    public var pinned: Bool { model.selected.map { pins?.contains($0.pin) == true } ?? false }
+    public var destinations: [GmailLabel] {
+      guard let row = model.selected, selectedID != nil else { return [] }
+      return model.snapshot?.destinations(for: row) ?? []
+    }
+    public var receivingAddress: String? {
+      guard let scope = selectedID?.thread.scope else { return nil }
+      return connections.dropFirst().first { $0.workers.first?.scope == scope }?.address
+    }
+
+    public func refreshPins() async {
+      guard let collections else { return }
+      let updated = try? await collections.pinned()
+      if !Task.isCancelled { pins = updated }
+    }
+
+    private func togglePin() {
+      guard let collections, let thread = model.selected?.pin else { return }
+      let add = !pinned
+      pinning = true
+      Task {
+        defer { pinning = false }
+        do {
+          try await collections.pin(thread, pinned: add)
+          pinsChanged()
+        } catch { model.actionRefused() }
+      }
+    }
+
+    public func move(_ destination: GmailLabel, selection: MailboxProjection.ID) {
+      guard selectedID == selection, allows(.moveTo), destinations.contains(destination) else { return }
+      model.change(.move(destination.id))
+    }
+
+    public func response(_ kind: Draft.Response.Kind, selection: MailboxProjection.ID,
+      transfer: @escaping @Sendable () -> any RemoteImages
+    ) async throws -> (Draft, MessageReader) {
+      guard let coordinator = model.window, let address = receivingAddress, selectedID == selection,
+        let message = selectedMessage, sendable.contains(selection.thread.scope.connection.id)
+      else { throw DraftFailure.stale }
+      let reader = try await coordinator.responseReader(selection, transfer: transfer)
+      guard coordinator === model.window, selectedID == selection,
+        kind != .forward || (reader.attachmentFailure == nil && (message.attachment != true || !reader.attachments.isEmpty))
+      else { await reader.close(); throw DraftFailure.unavailable }
+      let sender = Draft.Sender(connection: selection.thread.scope.connection.id, address: address)
+      let draft = sender.response(kind, message: message.id, thread: message.threadId.isEmpty ? nil : message.threadId,
+        subject: message.subject, headers: reader.responseFields, received: message.receivedAt,
+        readable: reader.body.plainText, identities: connections.dropFirst().map(\.address), files: reader.attachments)
+      return (draft, reader)
+    }
     public var printMessage: () -> Void = {}
     public var invalidatePlace: () -> Void = {}
 
@@ -154,10 +248,18 @@
     }
 
     public func allows(_ command: Command) -> Bool {
-      if outgoing?.folder != nil && command != .newMessage && command != .allInboxes { return false }
+      if outgoing?.folder != nil && command != .newMessage && command != .allInboxes && command != .drafts { return false }
       return switch command {
       case .newMessage: sender != nil && model.snapshot != nil
       case .allInboxes: true
+      case .drafts: outgoing != nil
+      case .reply, .replyAll, .forward:
+        model.body != nil && selectedID.map { sendable.contains($0.thread.scope.connection.id) } == true
+          && selectedMessage?.draft != true
+      case .toggleRead: model.canToggleRead
+      case .moveTo: !model.saving && !destinations.isEmpty
+      case .pin: !pinning && pins != nil && selectedID != nil
+      case .zoomIn, .zoomOut, .actualSize: zoomable
       case .refresh, .search: model.snapshot != nil
       case .nextMessage: adjacent(1) != nil
       case .previousMessage: adjacent(-1) != nil
@@ -180,6 +282,19 @@
       guard allows(command) else { return }
       switch command {
       case .newMessage: compose()
+      case .reply: respond(.reply)
+      case .replyAll: respond(.replyAll)
+      case .forward: respond(.forward)
+      case .toggleRead: model.change(.toggleRead)
+      case .moveTo: moveTo()
+      case .drafts: outgoing?.folder = .drafts
+      case .pin: togglePin()
+      case .zoomIn, .zoomOut, .actualSize:
+        let levels = [50, 75, 85, 100, 115, 125, 150, 175, 200, 250, 300]
+        let current = zoom ?? UserDefaults.standard.integer(forKey: "UnwiredMessageZoom")
+        let index = levels.firstIndex(of: current) ?? 3
+        let next = command == .actualSize ? 3 : index + (command == .zoomIn ? 1 : -1)
+        if levels.indices.contains(next) { zoom = levels[next] }
       case .allInboxes: choose(0)
       case .search: searchRequest += 1
       case .refresh: Task { await refresh() }
@@ -237,7 +352,7 @@
     }
 
     @ViewBuilder var toolbar: some View {
-      Button("Commands", systemImage: "command", action: commands).help("Commands (⌘K)")
+      if let catalog = outgoing?.catalog { MacCommandButton(catalog: catalog, action: commands) }
       Menu("More", systemImage: "ellipsis") {
         Button("Print…", systemImage: "printer") { self.run(.print) }.disabled(!allows(.print))
       }

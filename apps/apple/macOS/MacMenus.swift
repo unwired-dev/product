@@ -37,6 +37,12 @@ extension UnwiredMac: NSMenuItemValidation {
     file.addItem(.separator())
     item(file, "print", "p", #selector(command(_:)))
 
+    item(file, "reply", "r", #selector(command(_:)), [], hidden: true)
+    item(file, "replyAll", "r", #selector(command(_:)), [.shift], hidden: true)
+    item(file, "forward", "f", #selector(command(_:)), [], hidden: true)
+    item(file, "moveTo", "v", #selector(command(_:)), [], hidden: true)
+    item(file, "pin", "l", #selector(command(_:)), [.shift], hidden: true)
+
     let edit = menu("edit")
     item(edit, "undo", "z", #selector(command(_:)))
     edit.addItem(.separator())
@@ -95,11 +101,10 @@ extension UnwiredMac: NSMenuItemValidation {
     case "commands": return key != nil
     case "keyboardShortcuts": return key?.inbox != nil
     case "undo" where editing: return NSApp.target(forAction: Selector(("undo:"))) != nil
-    case "zoomIn", "zoomOut", "actualSize": return key?.inbox?.zoomable == true
     case "newMessage" where key?.kind != .inbox: return inboxes.first?.blocked != true
     default:
       guard let action = MacInbox.Command(rawValue: name), let key,
-        !item.keyEquivalentModifierMask.isEmpty || (!editing && !key.palette) else { return false }
+        item.keyEquivalentModifierMask.contains(.command) || (!editing && !key.palette) else { return false }
       return key.allows(action)
     }
   }
@@ -116,16 +121,9 @@ extension UnwiredMac: NSMenuItemValidation {
     case "commands": key?.palette.toggle()
     case "keyboardShortcuts": key?.shortcuts = true
     case "undo" where editing: NSApp.sendAction(Selector(("undo:")), to: nil, from: item)
-    case "zoomIn", "zoomOut", "actualSize":
-      let levels = [50, 75, 85, 100, 115, 125, 150, 175, 200, 250, 300]
-      guard let inbox = key?.inbox else { return }
-      let level = inbox.zoom ?? UserDefaults.standard.integer(forKey: "UnwiredMessageZoom")
-      let index = levels.firstIndex(of: level) ?? 3
-      let next = name == "actualSize" ? 3 : index + (name == "zoomIn" ? 1 : -1)
-      if levels.indices.contains(next) { inbox.zoom = levels[next] }
     case "newMessage" where key?.kind != .inbox: showInbox().newMessage()
     default:
-      if let action = MacInbox.Command(rawValue: name) { key?.inbox?.run(action) }
+      if let action = MacInbox.Command(rawValue: name) { key?.run(action) }
     }
   }
 }

@@ -349,8 +349,12 @@ struct MailWindow<Document: View>: View {
           if model.canUndo {
             HStack(spacing: 16) {
               #if os(macOS)
-                if model.trashed { Label("Moved to Trash", systemImage: "trash") }
-                else { Label("Archived", systemImage: "archivebox") }
+                switch model.lastChange {
+                case .trash: Label("Moved to Trash", systemImage: "trash")
+                case .archive: Label("Archived", systemImage: "archivebox")
+                case .move: Label("Moved", systemImage: "folder")
+                default: EmptyView()
+                }
               #else
                 Label("Archived", systemImage: "archivebox")
               #endif

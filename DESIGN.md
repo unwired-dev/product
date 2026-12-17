@@ -603,8 +603,10 @@ form accessories, keyboards, status bar).
   end of the Inbox reader's row, beside its glass groups, and 32pt at the trailing
   end of the Settings title row and in the New Message toolbar, where it is 75pt
   wide and drops the "Commands" label so the window title has room; open,
-  it becomes the focused query with an esc key cap and a 460pt glass panel with
-  the menu shadow beneath it.
+  it becomes the focused query with a 460pt glass panel and menu shadow beneath it.
+  The focused query shows an esc key cap except in the standalone New Message
+  window, where only the footer shows esc ([Light](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=694-72524)
+  and [Dark](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=694-72695)).
   Rows are 28pt with an SF Symbol, the name, a disabled reason in secondary text
   or a chevron for a picker, highlighted in the accent fill; section headers read
   Selected Message · subject, App and Go To, and a footer names the keys. iPhone

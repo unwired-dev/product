@@ -33,9 +33,43 @@ import Observation
   @ObservationIgnored lazy var editor = BodyEditor(self)
 
   public var draft: Draft { session.value }
+  var copies: Bool {
+    draft.copies == true || !draft.cc.isEmpty || !draft.bcc.isEmpty || draft.entries?.cc != nil || draft.entries?.bcc != nil
+  }
+  var picking = false
+  var confirmingDiscard = false
+  func showCopies() { edit { $0.copies = true } }
+
   public var sheet: Bool { opening == .sheet }
   #if os(macOS)
+    public func importForwardedFiles(_ assets: [DraftAsset], from reader: MessageReader) async {
+      guard draft.response?.kind == .forward else { return }
+      for (index, asset) in assets.enumerated() {
+        await importForwardedFile(asset) { try await reader.attachmentBytes(at: index) }
+      }
+    }
+
     public var commands: (() -> Void)?
+    public enum Command: CaseIterable { case send, attach, copies, discard }
+
+    public func allows(_ command: Command) -> Bool {
+      guard !busy, !closed, !detached, !question, !picking, !confirmingDiscard else { return false }
+      switch command {
+      case .send: return canSend
+      case .copies: return !copies
+      case .attach, .discard: return true
+      }
+    }
+
+    public func run(_ command: Command) {
+      guard allows(command) else { return }
+      switch command {
+      case .send: Task { await perform(.send) }
+      case .attach: picking = true
+      case .copies: showCopies()
+      case .discard: confirmingDiscard = true
+      }
+    }
   #endif
   var canExpand: Bool { expand != nil }
 
