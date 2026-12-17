@@ -112,7 +112,10 @@ transport and known native exit gaps.
   ([#3734](https://github.com/unwired-dev/product/issues/3734)); the Mac's
   [Draft editor page](draft-editor-evaluation.md) composer does the same, focusing its
   page body once the page is ready ([#3878](https://github.com/unwired-dev/product/issues/3878)).
-  The floating search and New Message bar hides while composing. On Mac,
+  The floating search and New Message bar hides while composing except behind
+  the [regular iPad card](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3137-797).
+  There the dimmed sidebar and Thread list stay usable, and New Message
+  remains disabled while the window has a Draft open. On Mac,
   **Search Mail** reveals it without closing the Draft; New Message remains
   available through the Command Palette and asks before switching the
   editor.

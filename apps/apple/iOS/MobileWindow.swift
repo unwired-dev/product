@@ -89,6 +89,8 @@
       @State private var offer: MailboxScope?
       @State private var notificationFailed = false
     #else
+      private let mode = Bundle.main.object(forInfoDictionaryKey: "UnwiredMobileFixtures") as? String
+
       private struct OfflineImages: RemoteImages {
         func image(_ url: URL) async throws(MailboxFailure) -> Data? { nil }
       }
@@ -123,7 +125,7 @@
             #if REGISTRATION
               account
             #else
-              EmptyView()
+              MobileAccount.fixture("settings")
             #endif
           } render: { rich, fallback in
             IsolatedDocument(rich: rich, fallback: fallback)
@@ -139,7 +141,11 @@
           #if REGISTRATION
             if installation.ready { account } else { ProgressView() }
           #else
-            ProgressView().task { load() }
+            if let mode, ["signin", "pending", "connect"].contains(mode) {
+              MobileAccount.fixture(mode)
+            } else {
+              ProgressView().task { load() }
+            }
           #endif
         }
       }
@@ -237,10 +243,10 @@
           do {
             let mailboxes = try await connections()
             guard !mailboxes.isEmpty else { throw MailboxFailure.unavailable }
-            let fixture = Bundle.main.object(forInfoDictionaryKey: "UnwiredMobileFixtures") != nil
             let offline: @Sendable () -> any RemoteImages = { OfflineImages() }
             scene = MobileScene(connections: mailboxes, drafts: Self.drafts, outbox: nil, catalog: InterfaceCatalog(),
-              pins: Self.pins, transfer: fixture ? offline : nil)
+              pins: Self.pins, settings: mode == "settings", transfer: mode == nil ? nil : offline)
+            if mode == "settings" { scene?.account = true }
           } catch { unavailable = true }
         }
       #endif

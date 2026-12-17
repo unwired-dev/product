@@ -121,6 +121,7 @@ import Testing
       value = (backend.devices[account] ?? []).map {
         [
           "id": $0,
+          "displayName": "Test iPhone", "platform": "ios", "lastSeenAt": backend.clock,
           "deviceEncryptionPublicKey": backend.deviceKeys[$0]?.base64EncodedString() as Any,
         ]
       }
@@ -211,7 +212,11 @@ extension PrivateInboxTests {
     _ = try await approval.synchronize(for: account)
     #expect(try second.saved().product?.trustedDeviceId != expired)
     let code = try #require(enrolled.backupPrompt(account: account).enrollment)
-    let id = try #require(try await engine.devices(for: account).pending.first)
+    let roster = try await engine.devices(for: account)
+    let id = try #require(roster.pending.first)
+    let current = try #require(roster.trusted.first(where: { $0.current }))
+    #expect(current.id == (try creator.saved().product?.trustedDeviceId))
+    #expect(current.name == "Test iPhone" && current.platform == "ios")
     fixture.backend.beforeList = { _, _ in throw RegistrationError.unavailable }
     _ = try await engine.synchronize(.approve(request: id, code: code), for: account)
     fixture.backend.beforeList = nil

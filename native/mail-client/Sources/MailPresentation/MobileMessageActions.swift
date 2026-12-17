@@ -3,6 +3,25 @@
   import MailEngine
   import SwiftUI
 
+  struct ReaderPin: View {
+    let scene: MobileScene
+    let row: MailboxProjection.Row
+    let pinned: Bool
+
+    init?(scene: MobileScene) {
+      guard let row = scene.inbox.selected, let pinned = scene.pins.state(row) else { return nil }
+      self.scene = scene
+      self.row = row
+      self.pinned = pinned
+    }
+
+    var body: some View {
+      Button(scene.catalog.text(pinned ? "contextMenu.unpin" : "contextMenu.pin"),
+        systemImage: pinned ? "pin.slash" : "pin") { scene.setPin(row, pinned: !pinned) }
+        .disabled(scene.composer != nil)
+    }
+  }
+
   struct MobileMessageActions: View {
     let scene: MobileScene
     let reader: MessageReader
@@ -24,7 +43,7 @@
     }
 
     var body: some View {
-      if UIDevice.current.userInterfaceIdiom == .pad || canMarkRead || canDelete
+      if UIDevice.current.userInterfaceIdiom == .pad || ReaderPin(scene: scene) != nil || canMarkRead || canDelete
         || reader.unsubscribe != nil || !reader.attachments.isEmpty {
         menu
       }
@@ -32,6 +51,7 @@
 
     private var menu: some View {
       Menu("More", systemImage: "ellipsis") {
+        if UIDevice.current.userInterfaceIdiom == .phone { ReaderPin(scene: scene) }
         if UIDevice.current.userInterfaceIdiom == .pad {
           Section {
             Button(scene.catalog.text("reading.print"), systemImage: "printer") {

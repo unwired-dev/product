@@ -56,13 +56,8 @@ struct Reader<Document: View>: View {
             if !compact { Text(message.address).foregroundStyle(colors.secondary) }
           }
           .frame(minHeight: compact ? 22 : nil)
-          #if os(iOS)
-            if let id = model.selection, let label = mobile?.mailboxLabel(for: id) {
-              Text(label).font(caption).foregroundStyle(colors.secondary)
-            }
-          #endif
-          if let recipients = message.recipients {
-            Text((compact ? "to " : "To: ") + recipients.joined(separator: ", "))
+          if let addressLine {
+            Text(addressLine)
               .font(caption).foregroundStyle(colors.secondary)
               .frame(minHeight: compact ? 18 : nil)
           }
@@ -111,6 +106,9 @@ struct Reader<Document: View>: View {
         if let mobile, UIDevice.current.userInterfaceIdiom == .pad,
           !mobile.palette, !mobile.account, !mobile.draftList, !mobile.editingFilters, !mobile.searchFocused, !mobile.failure,
           mobile.composer == nil, !mobile.opening, let row = model.selected {
+          if model.canArchive {
+            Button("Archive") { model.archive() }.keyboardShortcut("e", modifiers: []).hiddenShortcut()
+          }
           if mobile.canRespond {
             Button("Reply") { mobile.respond(.reply) }.keyboardShortcut("r", modifiers: []).hiddenShortcut()
             Button("Reply All") { mobile.respond(.replyAll) }.keyboardShortcut("r", modifiers: .shift).hiddenShortcut()
@@ -150,9 +148,12 @@ struct Reader<Document: View>: View {
               ToolbarItem(placement: .topBarLeading) { CommandInput(scene: mobile) }
             }
             ToolbarItem(placement: compact ? .bottomBar : .topBarTrailing) {
+              let pin = UIDevice.current.userInterfaceIdiom == .phone ? ReaderPin(scene: mobile) : nil
               Menu("Reply", systemImage: "arrowshape.turn.up.left") {
-                responses(mobile)
-              }.disabled(!mobile.canRespond)
+                responses(mobile).disabled(!mobile.canRespond)
+                pin
+              }
+              .disabled(!mobile.canRespond && pin == nil)
             }
           } else {
             if let row = model.selected, !model.readOnly, model.snapshot?.canTrash(row) == true {
@@ -168,11 +169,9 @@ struct Reader<Document: View>: View {
             }
             ToolbarSpacer(.fixed, placement: .topBarTrailing)
           }
-          if let row = model.selected, let pinned = mobile.pins.state(row) {
+          if UIDevice.current.userInterfaceIdiom == .pad {
             ToolbarItem(placement: compact ? .bottomBar : .topBarTrailing) {
-              Button(mobile.catalog.text(pinned ? "contextMenu.unpin" : "contextMenu.pin"),
-                systemImage: pinned ? "pin.fill" : "pin") { mobile.setPin(row, pinned: !pinned) }
-                .disabled(mobile.composer != nil)
+              ReaderPin(scene: mobile)
             }
           }
           if let reader = model.presentation {
@@ -199,12 +198,24 @@ struct Reader<Document: View>: View {
     }
   #endif
 
+  private var addressLine: String? {
+    let recipients = message.recipients.map { (compact ? "to " : "To: ") + $0.joined(separator: ", ") }
+    #if os(iOS)
+      if let id = model.selection, let label = mobile?.mailboxLabel(for: id) {
+        guard let recipients else { return label }
+        return compact ? label + "\n" + recipients : recipients + " · " + label
+      }
+    #endif
+    return recipients
+  }
+
   private var archive: some View {
     Button("Archive", systemImage: "archivebox") { model.archive() }
       #if os(iOS)
-        .disabled(mobile?.composer != nil || mobile?.searchFocused == true || mobile?.palette == true || mobile?.editingFilters == true)
+        .disabled(mobile?.composer != nil)
+      #else
+        .keyboardShortcut("e", modifiers: [])
       #endif
-      .keyboardShortcut("e", modifiers: [])
       .disabled(!model.canArchive)
   }
 }

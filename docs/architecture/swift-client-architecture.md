@@ -764,6 +764,14 @@ second mailbox for widening the search. The iPad uses one mailbox for the
 scope-free search state. Neither variant supplies registration, provider
 delivery or access to personal files.
 
+The same testing flag accepts `settings`, `pending`, `signin` and `connect`.
+Each has its own mock bundle identifier. Settings starts over the populated
+Inbox and uses sample devices and connections. Pending shows the design
+example’s approval code and the empty Recovery Key field. These builds do
+not contact an identity provider, request notification permission or submit
+enrollment or removal commands. Use the registration configuration for live
+account operations.
+
 Run the [signed journey](../native-journeys.md#swift-inbox-pilot) separately from the
 package replay. The controlled session does not qualify live authorization, release
 performance or an upgrade. Retain the maintained lists, reader hosts, WebView dependencies,
@@ -943,6 +951,17 @@ It cannot submit messages or import personal files.
 | [Inbox](../../apps/mobile/src/inbox.tsx) and [command palette](../../apps/mobile/src/command-palette.tsx)                                                            | [MobileInbox](../../native/mail-client/Sources/MailPresentation/MobileInbox.swift) keeps selection, search, commands and navigation in the window. Use Command-K, swipe down on the phone header or use Commands on iPad. Command-F focuses saved mail search. Long press a message for actions.                                                                     |
 | [Composer](../../apps/mobile/src/composer.tsx) and cancellation                                                                                                      | One [composer host](../../native/mail-client/Sources/MailPresentation/Composer.swift) surrounds the compact stack and regular columns. It keeps the editor across size changes. A route out of an edited Draft asks to save, discard or keep editing. Checkpoints use the account journal.                                                                           |
 | Account and system permission presentation                                                                                                                           | [MobileAccount](../../apps/apple/iOS/MobileAccount.swift) anchors sign-in and consent in the initiating window. Device notification authorization and the encrypted choice for each mailbox are separate. [Message actions](../../native/mail-client/Sources/MailPresentation/MobileMessageActions.swift) present native sharing and printing.                       |
+
+Settings opens in the iPhone navigation stack or in an iPad workspace
+with a searchable sidebar. Account & Devices shows the signed-in identity,
+the trusted device roster and account removal controls. Email Accounts
+shows mailbox access, configured sending defaults and consent actions.
+Notifications separates device authorization from mailbox choices.
+Privacy & Data holds the on-device assistance controls. The Swift pilot
+does not yet offer every maintained Settings destination, alias verification,
+Recovery Key replacement or quiet schedules. While a device is pending,
+the approval code is available only in the active scene. Leaving the scene
+clears the Recovery Key entry.
 
 Filter starts with unread mail. Tap **Filtered by** to edit Unread and Only
 Mail from Today, then apply the choices or dismiss to cancel. The list uses

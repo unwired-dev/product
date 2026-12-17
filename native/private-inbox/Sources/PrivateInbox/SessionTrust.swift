@@ -120,6 +120,8 @@ extension SessionVault {
   private struct Device: Decodable {
     let id: String
     let deviceEncryptionPublicKey: String?
+    let displayName, platform: String
+    let lastSeenAt: Double
   }
 
   private func pending() async throws -> [Pending] {
@@ -130,8 +132,22 @@ extension SessionVault {
     try await result(.query, "productAccount:listTrustedDevices")
   }
 
-  public func roster() async throws -> (pending: [String], trusted: [String]) {
-    (try await pending().map(\.pendingDeviceId), try await devices().map(\.id))
+  public func roster() async throws -> (
+    pending: [String], trusted: [(id: String, name: String, platform: String, lastSeenAt: Double, current: Bool)]
+  ) {
+    guard let product = try store.saved().product else { throw RegistrationError.unavailable }
+    let requests = try await pending()
+    let trusted = try await devices()
+    return (requests.map(\.pendingDeviceId), trusted.map {
+      ($0.id, $0.displayName, $0.platform, $0.lastSeenAt, $0.id == product.trustedDeviceId)
+    })
+  }
+
+  public func contactEmail(account: String) throws -> String? {
+    let saved = try store.saved()
+    guard saved.accountRemoval == nil, saved.product?.productAccountId == account,
+      saved.product?.pending != true else { throw RegistrationError.unavailable }
+    return saved.contactEmail
   }
 
   public func answer(_ id: String, code: String?) async throws {

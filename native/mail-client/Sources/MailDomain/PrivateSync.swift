@@ -1,3 +1,17 @@
+public struct TrustedDeviceSummary: Sendable, Identifiable {
+  public let id, name, platform: String
+  public let lastSeenAt: Double
+  public let current: Bool
+
+  public init(id: String, name: String, platform: String, lastSeenAt: Double, current: Bool) {
+    self.id = id
+    self.name = name
+    self.platform = platform
+    self.lastSeenAt = lastSeenAt
+    self.current = current
+  }
+}
+
 public struct DeviceTrust: Sendable {
   public let pending: Bool
   public let initialized: Bool?
@@ -47,7 +61,7 @@ public typealias SyncedDescriptor = (
   func confirmAdmission() async throws -> Bool
   func readsAsRecoveryKey(_ entry: String) -> Bool
   func recover(_ entry: String) async throws
-  func roster() async throws -> (pending: [String], trusted: [String])
+  func roster() async throws -> (pending: [String], trusted: [TrustedDeviceSummary])
   func answer(_ id: String, code: String?) async throws
   func catchUp() async throws
   func prepareRemoval(_ target: String) async throws

@@ -131,9 +131,10 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
 
     private var mailboxWindow: some View {
       MailWindow(model: scene.inbox, connections: scene.connections,
-        connection: Binding(get: { scene.index }, set: scene.choose), render: render)
+        connection: Binding(get: { scene.index }, set: scene.choose), render: render,
+        settings: { AnyView(account()) })
         .id(ObjectIdentifier(scene.inbox))
-        .disabled(scene.palette || scene.composer?.placement(compact: scene.compact) == .card)
+        .allowsHitTesting(!scene.palette)
         .safeAreaInset(edge: .bottom) {
           if let entry = scene.undo {
             HStack {
@@ -148,8 +149,10 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
           }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-          if scene.composer == nil && (size != .compact || scene.inbox.selection == nil) {
+          if !scene.account, scene.composer?.placement(compact: scene.compact) == .card
+            || (scene.composer == nil && (size != .compact || scene.inbox.selection == nil)) {
             searchBar
+              .allowsHitTesting(!scene.palette)
           }
         }
         .coordinateSpace(name: "mail-window")
@@ -194,7 +197,10 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
 
     public var body: some View {
       mailboxWindow
-        .sheet(isPresented: $scene.account) {
+        .fullScreenCover(isPresented: Binding(
+          get: { UIDevice.current.userInterfaceIdiom == .pad && scene.account },
+          set: { scene.account = $0 }
+        )) {
           account().commandsOverlay(scene, sheet: true)
         }
         .sheet(isPresented: $scene.draftList) { DraftList(scene: scene) }
@@ -272,7 +278,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
         } else { label }
       }
         .keyboardShortcut("n")
-        .disabled(scene.opening || scene.composer != nil || scene.newMessageSender == nil)
+        .disabled(scene.opening || scene.composer != nil || scene.palette || scene.newMessageSender == nil)
     }
   }
 
@@ -338,7 +344,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
         }
         .font(.subheadline).foregroundStyle(colors.secondary)
         .padding(.leading, composer ? 13 : 14).padding(.trailing, 8)
-        .frame(maxWidth: scene.compact ? nil : 278, minHeight: composer ? 32.2 : 36)
+        .frame(maxWidth: scene.compact ? nil : (scene.account ? 300 : 278), minHeight: composer ? 32.2 : 36)
         .glassEffect()
         .opacity(scene.palette && scene.commandSource == id ? 0 : 1)
         .anchorPreference(key: CommandAnchor.self, value: .bounds) { [.init(id: id, bounds: $0, composer: composer)] }
@@ -362,7 +368,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
     }
 
     func commandsOverlay(_ scene: MobileScene, sheet: Bool) -> some View {
-      let active = (scene.composer?.sheet == true || scene.account) == sheet
+      let active = (scene.composer?.sheet == true || (scene.account && UIDevice.current.userInterfaceIdiom == .pad)) == sheet
       return self
         .accessibilityHidden(scene.palette && active)
         .background {
@@ -457,7 +463,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
       add("Go To", "Inbox", "tray") { scene.navigate(.inbox) }
       add("Go To", scene.catalog.text("inbox.allInboxes"), "tray.2") { scene.navigate(.allInboxes) }
       add("Go To", "Drafts", "doc") { scene.navigate(.drafts) }
-      if scene.hasAccount && !scene.account { add("Go To", "Account", "person.crop.circle") { scene.navigate(.account) } }
+      if scene.hasSettings && !scene.account { add("Go To", scene.catalog.text("settings.title"), "gearshape") { scene.navigate(.account) } }
       return rows.filter { commandMatches(query, title: $0.title, keywords: $0.keywords) }
     }
 
@@ -578,7 +584,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
             .background {
               UnevenRoundedRectangle(bottomLeadingRadius: 32, bottomTrailingRadius: 32)
                 .fill(colors.content).ignoresSafeArea(edges: .top)
-                .shadow(color: .black.opacity(0.22), radius: 20, y: 12)
+                .shadow(color: .black.opacity(0.18), radius: 15, y: 10)
             }
         } else {
           let width = min(460, max(0, size.width - 16))

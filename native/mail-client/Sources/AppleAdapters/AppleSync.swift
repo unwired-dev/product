@@ -27,8 +27,14 @@ extension AppleSession: PrivateSyncOperations {
   public func recover(_ entry: String) async throws {
     try await run { try await vault.recover(entry) }
   }
-  public func roster() async throws -> (pending: [String], trusted: [String]) {
-    try await run(vault.roster)
+  public func roster() async throws -> (pending: [String], trusted: [TrustedDeviceSummary]) {
+    let roster = try await run(vault.roster)
+    return (roster.pending, roster.trusted.map {
+      TrustedDeviceSummary(id: $0.id, name: $0.name, platform: $0.platform, lastSeenAt: $0.lastSeenAt, current: $0.current)
+    })
+  }
+  public func contactEmail(account: MailboxScope.Account) throws -> String? {
+    try read { try vault.contactEmail(account: account.id) }
   }
   public func answer(_ id: String, code: String?) async throws {
     try await run { try await vault.answer(id, code: code) }

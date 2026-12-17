@@ -37,7 +37,8 @@ extension InterfaceCatalog {
 }
 
 // Shared mail-core content and graphite tokens, in sRGB.
-nonisolated struct MailColors {
+public nonisolated struct MailColors {
+  public init(scheme: ColorScheme) { self.scheme = scheme }
   let scheme: ColorScheme
   private func token(_ light: Int, _ dark: Int) -> Color {
     let rgb = scheme == .light ? light : dark
@@ -46,18 +47,18 @@ nonisolated struct MailColors {
       blue: Double(rgb & 255) / 255)
   }
 
-  var content: Color { token(0xFFFFFF, 0x1E1E1E) }
+  public var content: Color { token(0xFFFFFF, 0x1E1E1E) }
   var primary: Color { (scheme == .light ? Color.black : .white).opacity(0.85) }
-  var secondary: Color { token(0x4F4F54, 0xB0B0B5) }
-  var quiet: Color { scheme == .light ? .black.opacity(0.05) : .white.opacity(0.06) }
+  public var secondary: Color { token(0x4F4F54, 0xB0B0B5) }
+  public var quiet: Color { scheme == .light ? .black.opacity(0.05) : .white.opacity(0.06) }
   var filterSheet: Color { token(0xF8F8F8, 0x1A1A1A) }
   var filterRow: Color { token(0xEBEBEB, 0x272727) }
   var commandField: Color { token(0xF2F2F2, 0x2B2B2B) }
-  var accent: Color { token(0x3A3D44, 0x6A6E78) }
-  var ink: Color { token(0x3A3D44, 0xC8CBD2) }
+  public var accent: Color { token(0x3A3D44, 0x6A6E78) }
+  public var ink: Color { token(0x3A3D44, 0xC8CBD2) }
   var unread: Color { token(0x3A3D44, 0x7A7E88) }
   var rule: Color { token(0xE5E5E5, 0x353535) }
-  var monogram: Color { token(0x15171B, 0x6A6E78) }
+  public var monogram: Color { token(0x15171B, 0x6A6E78) }
   var avatar: Color { token(0xF1F1F4, 0x2C2C2E) }
   var avatarEdge: Color { token(0xD8D8DB, 0x424243) }
 }
@@ -123,6 +124,7 @@ struct MailWindow<Document: View>: View {
   @Binding var connection: Int
   let render: (ReaderBody.Rich, Binding<Bool>) -> Document
   #if os(iOS)
+    var settings: (() -> AnyView)?
     @Environment(MobileScene.self) private var mobile: MobileScene?
     @State private var today = Date.now
     @AppStorage("dev.unwired.preference.command-palette-hint") private var hint = ""
@@ -176,6 +178,12 @@ struct MailWindow<Document: View>: View {
                 get: { model.selected != nil }, set: { if !$0 { model.select(nil) } }
               )
             ) { detail() }
+            #if os(iOS)
+              .navigationDestination(isPresented: Binding(
+                get: { UIDevice.current.userInterfaceIdiom == .phone && mobile?.account == true },
+                set: { mobile?.account = $0 }
+              )) { settings?() }
+            #endif
         }
       } else {
         #if os(iOS)
@@ -285,7 +293,7 @@ struct MailWindow<Document: View>: View {
               mobileMenu
             }
             .font(.subheadline).padding(.horizontal, 29)
-            .padding(.bottom, mobile.hasAccount ? 0 : 34)
+            .padding(.bottom, mobile.hasSettings ? 0 : 34)
           }
         }
       #endif
@@ -327,8 +335,8 @@ struct MailWindow<Document: View>: View {
       if let mobile {
         Button("Drafts", systemImage: "doc") { mobile.navigate(.drafts) }
           .frame(minHeight: 44)
-        if mobile.hasAccount {
-          Button("Account", systemImage: "person.crop.circle") { mobile.navigate(.account) }
+        if mobile.hasSettings {
+          Button(mobile.catalog.text("settings.title"), systemImage: "gearshape") { mobile.navigate(.account) }
             .frame(minHeight: 44)
         }
       }
@@ -408,11 +416,13 @@ struct MailWindow<Document: View>: View {
       let stacked = type.isAccessibilitySize
       let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12)) : AnyLayout(HStackLayout(spacing: 12))
       return layout {
-        Image(systemName: "hand.draw").font(.title3).foregroundStyle(colors.ink)
+        Image(systemName: "hand.draw").font(.body).foregroundStyle(colors.ink)
           .frame(width: 26).accessibilityHidden(true)
         VStack(alignment: .leading, spacing: 2) {
           Text(catalog.text("commands.hint")).font(.subheadline.weight(.semibold))
+            .frame(minHeight: 40, alignment: .leading)
           Text(catalog.text("commands.hintDetail")).font(.footnote).foregroundStyle(colors.secondary)
+            .frame(minHeight: 36, alignment: .leading)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
@@ -438,6 +448,7 @@ struct MailWindow<Document: View>: View {
       #else
         let rows = snapshot.rows
         let searching = false
+        let showHint = false
         let showDays = true
       #endif
       VStack(alignment: .leading, spacing: 0) {
@@ -466,7 +477,7 @@ struct MailWindow<Document: View>: View {
         #if os(iOS)
           .padding(.top, searching || showHint || (!compact && mobile != nil) ? 0 : 11)
         #endif
-        .padding(.bottom, searching ? (compact ? 4 : 3) : 10).padding(.horizontal, 14 * scale)
+        .padding(.bottom, searching ? (compact ? 4 : 3) : (showHint ? 8 : 10)).padding(.horizontal, 14 * scale)
         #if os(iOS)
           if searching, let mobile, !mobile.allInboxes, mobile.profileMailboxes.count > 1 {
             @Bindable var scene = mobile
@@ -533,6 +544,9 @@ struct MailWindow<Document: View>: View {
               case .toggleRead: Label("Read Status Changed", systemImage: "envelope")
               }
               Button("Undo") { model.restore() }.keyboardShortcut("z")
+                #if os(iOS)
+                  .disabled(mobile?.palette == true || mobile?.composer != nil)
+                #endif
             }
             .fontWeight(.semibold).padding(.horizontal, 18)
             .frame(minHeight: 48).glassEffect().padding(.bottom, 12)

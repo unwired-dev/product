@@ -182,6 +182,7 @@ struct InboxFilter: Equatable {
   public var account = false
   var draftList = false
   var readerWidth: CGFloat = 0
+  let hasSettings: Bool
   var hasAccount: Bool { outbox != nil }
   var query = ""
   var filter = InboxFilter()
@@ -248,7 +249,7 @@ struct InboxFilter: Equatable {
 
   public init(connections: [InboxConnection], drafts: DraftRepository, outbox: OutboxProcessor?,
     defaultSenders: [String: Draft.Sender] = [:], catalog: InterfaceCatalog, preferences: PreferenceStore? = nil,
-    pins: MobilePins = MobilePins(), transfer: (@Sendable () -> any RemoteImages)? = nil)
+    pins: MobilePins = MobilePins(), settings: Bool = false, transfer: (@Sendable () -> any RemoteImages)? = nil)
   {
     precondition(!connections.isEmpty && connections.allSatisfy { $0.workers.count == 1 })
     self.connections = connections
@@ -257,6 +258,7 @@ struct InboxFilter: Equatable {
     self.defaultSenders = defaultSenders
     self.drafts = drafts
     self.outbox = outbox
+    hasSettings = outbox != nil || settings
     self.catalog = catalog
     self.transfer = transfer
     let initial = outbox == nil ? 0 : connections.firstIndex {

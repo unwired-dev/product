@@ -263,9 +263,9 @@ extension SessionCoordinator {
   }
 
   public func devices(for account: MailboxScope.Account) async throws -> (
-    pending: [String], trusted: [String]
+    pending: [String], trusted: [TrustedDeviceSummary]
   ) {
-    var devices: (pending: [String], trusted: [String])?
+    var devices: (pending: [String], trusted: [TrustedDeviceSummary])?
     _ = try await perform { state in
       guard case .account(let current) = state, current.account == account, !current.pendingDevice
       else { throw SessionFailure.invalidIdentity }
