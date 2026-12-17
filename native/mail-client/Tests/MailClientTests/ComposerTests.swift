@@ -94,6 +94,17 @@ private let sender = Draft.Sender(connection: "home", address: "me@example.org",
     return model
   }
 
+  @Test @MainActor func reopenedDraftKeepsRemovedSenderUntilExplicitReplacement() async throws {
+    let replacement = Draft.Sender(connection: "other", address: "another@example.org")
+    var draft = sender.message()
+    draft.enter("guest@example.org", in: .to, finish: true)
+    let model = try await openComposer(DraftFixture(), draft: draft, senders: [replacement])
+    #expect(model.draft.from == sender.address && model.sendProblem == .sender)
+    model.choose(replacement)
+    #expect(model.draft.from == replacement.address && model.canSend)
+    model.tearDown()
+  }
+
   @Test @MainActor func unsuccessfulWindowReturnLeavesTheDraftEditable() async throws {
     let vault = DraftFixture()
     let model = try await openComposer(vault)
@@ -109,6 +120,9 @@ private let sender = Draft.Sender(connection: "home", address: "me@example.org",
     }
     #expect(!model.closed && model.editor.view.isEditable)
     model.editor.view.string = "Edited after refusal"
+    model.editor.changed()
+    #expect(model.draft.body.text == "Edited after refusal")
+    try #require(model.notice == .save(.save))
     await model.retrySave()
     #expect(model.closed && received?.value.body.text == "Edited after refusal")
   }

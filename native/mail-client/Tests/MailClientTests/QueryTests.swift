@@ -864,6 +864,23 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
     #expect(restored.model.selection == older.id)
   }
 
+  @Test @MainActor func macEmptyOutboxReturnsToAllInboxes() async throws {
+    let vault = DeliveryFixture()
+    let runtime = RefreshCoordinator(outbox: vault.reopen(), workers: [], hold: { _ in false },
+      release: {}, route: { _ in nil }, reconcile: { _ in })
+    defer { runtime.retire() }
+    let outgoing = MacOutgoing(profile: "personal", runtime: runtime, catalog: InterfaceCatalog()) { _ in }
+    let home = InboxConnection(address: "home@example.org", worker: Offline("home").worker()) {}
+    let other = InboxConnection(address: "other@example.org", worker: Offline("other").worker()) {}
+    let inbox = try #require(MacInbox(profile: "personal", connections: [home, other],
+      defaultSender: "other", outgoing: outgoing))
+    inbox.choose(1)
+    #expect(inbox.sender == "home")
+    outgoing.folder = .outbox
+    await outgoing.reload()
+    #expect(outgoing.folder == nil && inbox.sender == "other")
+  }
+
   @Test(.timeLimit(.minutes(1))) @MainActor func macSelectionKeepsProfileSenderAndRefreshesAllMailboxes() async throws {
     var refreshed = [String]()
     let home = InboxConnection(address: "home@example.org", worker: Offline("home").worker()) { refreshed.append("home") }

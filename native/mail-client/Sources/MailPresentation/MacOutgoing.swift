@@ -12,6 +12,7 @@
     private let open: (Draft) -> Void
     private(set) var drafts = [Draft]()
     private(set) var entries = [OutboxEntry]()
+    var outboxEmptied: (() -> Void)?
     var folder: Folder? { didSet { selection = nil } }
     private var selection: String?
     private var refused: OutboxEntry?
@@ -38,7 +39,10 @@
         drafts = saved.map(\.draft).sorted { $0.updatedAt > $1.updatedAt }
         entries = pending
         if let refused, !pending.contains(refused) { self.refused = nil }
-        if pending.isEmpty && folder == .outbox { folder = nil }
+        if pending.isEmpty && folder == .outbox {
+          folder = nil
+          outboxEmptied?()
+        }
         failed = false
       } catch {
         guard generation == request, !Task.isCancelled else { return }

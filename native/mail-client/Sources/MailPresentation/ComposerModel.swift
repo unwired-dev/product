@@ -111,7 +111,7 @@ import Observation
       var next = draft
       try change(&next)
       try apply(next)
-      problem = nil
+      problem = retryHandoff == nil ? nil : .save(.save)
     } catch { problem = .editor }
   }
 
@@ -238,7 +238,7 @@ import Observation
     guard !busy, !closed, !detached, !Task.isCancelled else { return }
     assistance?.cancel()
     question = false
-    retryHandoff = nil
+    retryHandoff = handoff
     guard reading.isEmpty else { problem = .attachment; return }
     problem = nil
     // Read the native control synchronously, including input newer than its delegate callback.
@@ -283,6 +283,7 @@ import Observation
           try await expand(saved)
         }
         if let handoff { try await handoff(saved) }
+        retryHandoff = nil
         // The action succeeded. A cleanup error must never make Send available again.
         closed = true
         try? await session.close(.saved)
@@ -290,10 +291,7 @@ import Observation
       }
       closed = true
     } catch {
-      if !detached {
-        if failure == .save(.save) { retryHandoff = handoff }
-        problem = failure
-      }
+      if !detached { problem = failure }
     }
   }
 }

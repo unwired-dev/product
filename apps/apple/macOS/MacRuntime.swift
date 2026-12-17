@@ -130,24 +130,31 @@ import Observation
     connection.workers.first?.scope.profile ?? "personal"
   }
 
-  func composer(connection: String, existing: Draft?, restoring: Bool = false, window: Bool,
+  enum DraftSource {
+    case new(String)
+    case existing(Draft, restoring: Bool = false)
+  }
+
+  func composer(_ source: DraftSource, profile owner: String, window: Bool,
     expand: ((DraftRevision) async throws -> Void)?) async throws -> ComposerModel
   {
-    guard MacRuntime.shared.mail === self,
-      let source = identities.first(where: { $0.id == connection })
-    else { throw DraftFailure.stale }
-    let owner = source.profile
+    guard MacRuntime.shared.mail === self, profiles[owner] != nil else { throw DraftFailure.stale }
     let senders = identities.filter { $0.profile == owner && $0.available }.map {
       Draft.Sender(connection: $0.id, address: $0.address)
     }
     let draft: Draft
-    if let existing {
-      guard existing.connection == connection else { throw DraftFailure.stale }
-      draft = existing
-    } else {
-      guard source.available || source.chosen else { throw DraftFailure.unavailable }
-      let sender = Draft.Sender(connection: connection, address: source.address)
+    let restoring: Bool
+    switch source {
+    case .existing(let saved, let recover):
+      // The repository checks Profile ownership even after the From mailbox is removed.
+      draft = saved
+      restoring = recover
+    case .new(let connection):
+      guard let identity = identities.first(where: { $0.profile == owner && $0.id == connection }),
+        identity.available || identity.chosen else { throw DraftFailure.unavailable }
+      let sender = Draft.Sender(connection: connection, address: identity.address)
       draft = try await refresh.drafts.create(sender.message(), profile: owner).draft
+      restoring = false
     }
     let editor = try await refresh.drafts.open(id: draft.id, profile: owner, restoring: restoring)
     guard MacRuntime.shared.mail === self, editor.value == draft else { throw DraftFailure.stale }

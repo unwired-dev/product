@@ -80,6 +80,7 @@
         pending = saved.selected
       }
       model = InboxModel(workers: items[start].workers, assistance: items[start].assistance)
+      outgoing?.outboxEmptied = { [weak self] in self?.choose(0) }
     }
 
     public var place: MacPlace? {
