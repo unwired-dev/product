@@ -190,7 +190,7 @@ import Observation
     guard canChange, let row = snapshot?.rows.first(where: { $0.id == id }),
       action != .toggleRead || canMarkRead(row) else { return }
     lastChange = action
-    apply { window in
+    apply(in: id.thread.scope) { window in
       try await window.select([id])
       return try await window.apply(action)
     }
@@ -201,7 +201,8 @@ import Observation
     apply { try await $0.undo() }
   }
 
-  private func apply(_ change: @escaping (SearchCoordinator) async throws -> SearchCoordinator.Outcome) {
+  private func apply(in scope: MailboxScope? = nil,
+    _ change: @escaping (SearchCoordinator) async throws -> SearchCoordinator.Outcome) {
     guard let window else { return }
     saving = true
     failed = false
@@ -212,6 +213,7 @@ import Observation
         guard self.window === window else { return }
         failed = !outcome.failures.isEmpty
         await refresh(window)
+        if self.window === window, loadedQuery?.isEmpty == false { await window.settleSearch(in: scope) }
       } catch {
         guard self.window === window else { return }
         failed = true

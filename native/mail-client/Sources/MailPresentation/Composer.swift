@@ -189,8 +189,8 @@ private struct ComposeForm: View {
       let colors = MailColors(scheme: scheme)
       return VStack(spacing: 0) {
         HStack(spacing: 11.5) {
-          close.labelStyle(.iconOnly).frame(width: 40, height: 44)
-          Text(label("newMessage")).fontWeight(.semibold).lineLimit(1)
+          close.labelStyle(.iconOnly).buttonBorderShape(.circle).controlSize(.large).frame(width: 40, height: 44)
+          Text(draft.response == nil ? label("newMessage") : title).fontWeight(.semibold).lineLimit(1)
             .frame(maxWidth: .infinity)
           CommandInput(scene: scene, composer: true).frame(width: 200)
           senderMenu(card: true).buttonStyle(.plain).frame(maxWidth: 247.7).layoutPriority(1)
@@ -401,11 +401,11 @@ private struct ComposeForm: View {
       if card {
         HStack(spacing: 7) {
           Text(label("fromLabel")).foregroundStyle(colors.secondary)
-          Text(draft.from).lineLimit(1).truncationMode(.middle)
-          Spacer(minLength: 0)
+          Text(draft.from).lineLimit(1).truncationMode(.middle).minimumScaleFactor(0.9)
+            .frame(maxWidth: .infinity, alignment: .leading)
           Image(systemName: "chevron.up.chevron.down").font(.caption2).foregroundStyle(colors.secondary)
         }
-        .padding(.horizontal, 12).frame(minHeight: 32.2)
+        .padding(.leading, 12).padding(.trailing, 9).frame(minHeight: 32.2)
         .background(colors.primary.opacity(0.07), in: .rect(cornerRadius: 6))
         .frame(minHeight: 44).contentShape(Rectangle())
       } else {

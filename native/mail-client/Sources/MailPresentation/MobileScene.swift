@@ -52,7 +52,12 @@ extension InboxConnection {
   // Scene restoration lives outside the vault. Never write an address, query or mail identifier there.
   func bookmark(_ message: String? = nil) -> String {
     let scope = worker.scope
-    let fields = [scope.account.id, profile, scope.connection.id, scope.connection.epoch, message]
+    return digest([scope.account.id, profile, scope.connection.id, scope.connection.epoch, message])
+  }
+
+  var profileBookmark: String { digest([worker.scope.account.id, profile]) }
+
+  private func digest(_ fields: [String?]) -> String {
     guard let bytes = try? JSONEncoder().encode(fields) else { return "" }
     return Data(SHA256.hash(data: bytes)).base64EncodedString()
   }
@@ -199,10 +204,16 @@ struct InboxFilter: Equatable {
     inbox.select(nil)
   }
 
-  func restore(mailbox: String?, message: String?, unified: Bool = false) {
-    guard !routed, composer == nil, !opening, let mailbox, let target = connections.firstIndex(where: { $0.bookmark() == mailbox }) else { return }
-    switchTo(target, unified: unified)
-    restored = message
+  func restore(mailbox: String?, message: String?, unifiedProfile: String? = nil) {
+    guard !routed, composer == nil, !opening else { return }
+    if let target = connections.firstIndex(where: {
+      $0.bookmark() == mailbox && (unifiedProfile == nil || $0.profileBookmark == unifiedProfile)
+    }) {
+      switchTo(target, unified: unifiedProfile != nil)
+      restored = message
+    } else if let unifiedProfile, let target = connections.firstIndex(where: { $0.profileBookmark == unifiedProfile }) {
+      switchTo(target, unified: true)
+    }
   }
 
   func loaded() {
@@ -230,9 +241,18 @@ struct InboxFilter: Equatable {
   }
 
   func applyFilter(_ value: InboxFilter) {
-    filter = value.active ? value : InboxFilter()
+    filter = value
     filtering = value.active
+    reconcileFilter(visible: filterMailboxes.map(\.worker.scope))
     editingFilters = false
+  }
+
+  func reconcileFilter(visible: [MailboxScope]) {
+    filter.excluded.formIntersection(visible.count > 1 ? visible : [])
+    if !filter.active {
+      filtering = false
+      filter = InboxFilter()
+    }
   }
 
   private func switchTo(_ target: Int, unified: Bool = false) {
@@ -241,7 +261,7 @@ struct InboxFilter: Equatable {
     restored = nil
     searching = false
     if target != index || unified != allInboxes {
-      undo = nil
+      if connections[target].profileBookmark != connection.profileBookmark { undo = nil }
       index = target
       allInboxes = unified
       replaceInbox()

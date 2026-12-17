@@ -337,11 +337,14 @@ struct MailWindow<Document: View>: View {
     Menu("Mailboxes", systemImage: "tray") {
       #if os(iOS)
         mobileMenu
-        if let mobile {
-          Button(mobile.catalog.text("inbox.allInboxes"), systemImage: "tray.2") { mobile.navigate(.allInboxes) }
-        }
-        ForEach(connections.indices, id: \.self) { index in
-          Button(connections[index].address) { connection = index }
+        let selection = Binding<Int?>(
+          get: { mobile?.allInboxes == true ? nil : connection },
+          set: { if let index = $0 { connection = index } else { mobile?.navigate(.allInboxes) } })
+        Picker("Inbox", selection: selection) {
+          if let mobile { Text(mobile.catalog.text("inbox.allInboxes")).tag(nil as Int?) }
+          ForEach(connections.indices, id: \.self) { index in
+            Text(connections[index].address).tag(Optional(index))
+          }
         }
       #else
         Picker("Inbox", selection: $connection) {

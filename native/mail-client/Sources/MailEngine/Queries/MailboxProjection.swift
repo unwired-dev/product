@@ -140,7 +140,6 @@ extension MailboxProjection {
       status.complete = inbox.complete && inbox.failedFolders.isEmpty
       coverage.append(status)
     }
-    rows.sort(by: Row.newer)
   }
 
   package func canTrash(_ row: Row) -> Bool {

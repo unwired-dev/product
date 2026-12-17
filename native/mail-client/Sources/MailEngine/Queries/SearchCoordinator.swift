@@ -26,10 +26,12 @@ public actor SearchCoordinator {
   private enum Update: Sendable {
     case subscribe(Source)
     case rescan(MailboxScope)
+    case settled(UUID)
     case snapshot(MailboxWorker.Snapshot)
   }
 
   private var observer: AsyncStream<Update>.Continuation?
+  private var refreshes = [UUID: CheckedContinuation<Void, Never>]()
   private let workers: [MailboxWorker]
   private nonisolated let account: MailboxScope.Account
   private let profile: String
@@ -339,6 +341,18 @@ extension SearchCoordinator {
     observer?.yield(.rescan(scope))
   }
 
+  // A queued action and its provider acknowledgement publish different revisions.
+  // Don't enable the next action against a result from before the acknowledgement.
+  package func settleSearch(in changed: MailboxScope?) async {
+    guard let observer, !closed else { return }
+    for scope in sources.keys where changed == nil || changed == scope { observer.yield(.rescan(scope)) }
+    let id = UUID()
+    await withCheckedContinuation { continuation in
+      refreshes[id] = continuation
+      if case .terminated = observer.yield(.settled(id)) { refreshes.removeValue(forKey: id)?.resume() }
+    }
+  }
+
   /// Live Inbox subscriptions for both pilot hosts. Keep accepting commits from the other windows.
   package func observeInboxes(query: String = "", _ show: @MainActor @Sendable (MailboxProjection, Bool) -> Void) async throws {
     guard observer == nil else { throw MailboxFailure.conflict }
@@ -350,6 +364,8 @@ extension SearchCoordinator {
     defer {
       observer = nil
       sink.finish()
+      for continuation in refreshes.values { continuation.resume() }
+      refreshes.removeAll()
     }
     var failures = [MailboxScope: MailboxProjection.Coverage]()
     for worker in workers {
@@ -374,6 +390,9 @@ extension SearchCoordinator {
       for await update in updates {
         try check(token)
         switch update {
+        case .settled(let id):
+          refreshes.removeValue(forKey: id)?.resume()
+          continue
         case .subscribe(let source):
           let inbox = source.inbox
           guard subscribed.insert(inbox.id).inserted else { continue }
@@ -409,13 +428,14 @@ extension SearchCoordinator {
           }
           guard matches.count + failures.count == workers.count else { continue }
           try check(token)
-          current.rows = matches.values.flatMap(\.rows).sorted {
-            if $0.id.receivedAt != $1.id.receivedAt { return $0.id.receivedAt > $1.id.receivedAt }
-            let left = $0.id.thread.scope, right = $1.id.thread.scope
-            if left != right { return rank[left, default: 0] < rank[right, default: 0] }
-            return $0.id.message < $1.id.message
-          }
+          current.rows = matches.values.flatMap(\.rows)
           current.coverage = matches.values.flatMap(\.coverage) + failures.values
+        }
+        current.rows.sort {
+          if $0.id.receivedAt != $1.id.receivedAt { return $0.id.receivedAt > $1.id.receivedAt }
+          let left = $0.id.thread.scope, right = $1.id.thread.scope
+          if left != right { return rank[left, default: 0] < rank[right, default: 0] }
+          return $0.id.message < $1.id.message
         }
         let ready = await canUndo()
         try check(token)

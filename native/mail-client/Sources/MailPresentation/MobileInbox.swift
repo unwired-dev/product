@@ -39,7 +39,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
     @Environment(\.horizontalSizeClass) private var size
     @Environment(\.colorScheme) private var scheme
     @SceneStorage("mailbox") private var mailbox: String?
-    @SceneStorage("unified") private var unified = false
+    @SceneStorage("unifiedProfile") private var unifiedProfile: String?
     @SceneStorage("reader") private var reader: String?
     private struct Recovery: Identifiable {
       let id, profile: String
@@ -128,7 +128,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
       }
     }
 
-    public var body: some View {
+    private var mailboxWindow: some View {
       MailWindow(model: scene.inbox, connections: scene.connections,
         connection: Binding(get: { scene.index }, set: scene.choose), render: render)
         .id(ObjectIdentifier(scene.inbox))
@@ -166,11 +166,16 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
         .onAppear {
           guard !started else { return }
           started = true
-          scene.restore(mailbox: mailbox, message: reader, unified: unified)
+          scene.restore(mailbox: mailbox, message: reader, unifiedProfile: unifiedProfile)
         }
         .onChange(of: scene.inbox.loadedQuery, initial: true) { scene.loaded() }
+        .onChange(of: scene.inbox.snapshot?.coverage.map(\.scope)) {
+          if scene.allInboxes, let snapshot = scene.inbox.snapshot {
+            scene.reconcileFilter(visible: snapshot.coverage.map(\.scope))
+          }
+        }
         .onChange(of: scene.allInboxes) {
-          unified = scene.allInboxes
+          unifiedProfile = scene.allInboxes ? scene.connection.profileBookmark : nil
           mailbox = scene.connection.bookmark()
           reader = nil
         }
@@ -184,6 +189,10 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
           mailbox = owner.bookmark()
           reader = scene.inbox.selection.map { owner.bookmark($0.message) }
         }
+    }
+
+    public var body: some View {
+      mailboxWindow
         .sheet(isPresented: $scene.account) {
           account().commandsOverlay(scene, sheet: true)
         }

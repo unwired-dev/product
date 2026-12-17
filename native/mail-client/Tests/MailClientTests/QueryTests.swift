@@ -204,8 +204,8 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
     #expect(rows.allSatisfy { $0.message.unread })
     let row = try #require(rows.first)
     model.change(.toggleRead, row.id)
-    try await waitFor { !model.saving && (model.unavailable || model.snapshot?.rows.count == rows.count - 1) }
-    try #require(!model.unavailable)
+    try await waitFor { !model.saving && (model.actionFailed || model.unavailable || model.snapshot?.rows.count == rows.count - 1) }
+    try #require(!model.unavailable && !model.actionFailed, "Mark read at offset \(offset)")
   }
 }
 

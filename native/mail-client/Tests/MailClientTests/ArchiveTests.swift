@@ -396,7 +396,12 @@
     }
     let scene = MobileScene(connections: connections, drafts: DraftRepository(DraftFixture()),
       outbox: nil, defaultSenders: ["personal": connections[0].sender], catalog: InterfaceCatalog())
-    scene.restore(mailbox: connections[1].bookmark(), message: connections[1].bookmark("132"), unified: true)
+    let savedProfile = connections[1].profileBookmark
+    let restored = MobileScene(connections: [connections[2], connections[3], connections[0]],
+      drafts: scene.drafts, outbox: nil, catalog: InterfaceCatalog())
+    restored.restore(mailbox: connections[1].bookmark(), message: connections[1].bookmark("132"), unifiedProfile: savedProfile)
+    #expect(restored.allInboxes && restored.index == 2 && restored.inbox.selection == nil)
+    scene.restore(mailbox: connections[1].bookmark(), message: connections[1].bookmark("132"), unifiedProfile: savedProfile)
     let combined = scene.inbox
     let observing = Task { await combined.observe(profile: "personal") }
     defer { observing.cancel() }
@@ -413,11 +418,21 @@
     #expect(scene.combined && scene.searching && scene.visibleRows(rows, now: .now).isEmpty)
     scene.searching = false
     #expect(scene.allInboxes && scene.filtering && scene.visibleRows(rows, now: .now).count == 1)
+    scene.reconcileFilter(visible: [connections[0].worker.scope])
+    #expect(!scene.filtering && scene.filter.excluded.isEmpty)
+    scene.applyFilter(InboxFilter(today: true, excluded: [connections[0].worker.scope]))
+    scene.reconcileFilter(visible: [connections[0].worker.scope])
+    #expect(scene.filtering && scene.filter.today && scene.filter.excluded.isEmpty)
+    let entry = try await DeliveryFixture().admit()
+    scene.undo = entry
     scene.navigate(.inbox)
+    #expect(scene.undo == entry)
     #expect(!scene.combined && !scene.filtering && scene.index == 1 && scene.inbox !== combined)
     scene.navigate(.allInboxes)
     scene.choose(1)
-    #expect(!scene.allInboxes && scene.index == 1)
+    #expect(!scene.allInboxes && scene.index == 1 && scene.undo == entry)
+    scene.choose(2)
+    #expect(scene.undo == nil)
   }
 
   @Test(.timeLimit(.minutes(1)), arguments: [false, true]) @MainActor
@@ -441,6 +456,14 @@
     let scene = MobileScene(connections: connections, drafts: DraftRepository(DraftFixture()),
       outbox: nil, defaultSenders: ["personal": blocked], catalog: InterfaceCatalog(directory: catalog))
     #expect(scene.newMessageSender?.connection == (receiveOnly ? nil : "z"))
+    scene.navigate(.allInboxes)
+    let combined = scene.inbox
+    let reading = Task { await combined.observe(profile: "personal") }
+    while combined.snapshot == nil { try await Task.sleep(for: .milliseconds(5)) }
+    #expect(combined.snapshot?.rows.map { $0.id.thread.scope.connection.id } == ["z", "a"])
+    reading.cancel()
+    await reading.value
+    scene.navigate(.inbox)
     scene.navigate(.search)
     scene.query = "before:2026/12/16"
     scene.searchAll = true
