@@ -142,12 +142,40 @@ public actor MailboxWorker {
     if !limitedBackfill { gmailDelay = 0 }
   }
 
-  private func queueRequest<Value: Sendable>(_ operation: @Sendable (GmailReader) async throws -> Value) async throws -> Value {
-    // An admission failure is not another provider response.
-    try checkGmailLimit(automatic: true)
-    let reader = try gmail
-    do { return try await operation(reader) }
-    catch MailboxFailure.gmailLimit(let until) {
+  private func queueRequest<Value: Sendable>(
+    prepared: Pending? = nil, _ operation: @Sendable (GmailReader) async throws -> Value
+  ) async throws -> Value {
+    let reader: GmailReader
+    do {
+      try checkGmailLimit(automatic: true)
+      reader = try gmail
+    } catch {
+      // Another request can pause Gmail while we persist an attempt. Only
+      // undo that exact attempt before submission, never an uncertain write.
+      if let prepared {
+        try await update { state in
+          guard state.pending?.first == prepared else { throw MailboxFailure.invalidated }
+          state.pending?[0].attempts.removeLast()
+        }
+      }
+      throw error
+    }
+    let previous = gmailPause?.id
+    let retryingAuthorization = syncFailure == .authorizationRequired
+    do {
+      let value = try await operation(reader)
+      if previous != nil || retryingAuthorization {
+        endGmailPause(previous)
+        if retryingAuthorization && syncFailure == .authorizationRequired { syncFailure = nil }
+        if !windows.isEmpty { _ = await savedInbox() }
+      }
+      return value
+    } catch MailboxFailure.authorizationRequired {
+      endGmailPause(previous)
+      syncFailure = .authorizationRequired
+      if !windows.isEmpty { _ = await savedInbox() }
+      throw MailboxFailure.authorizationRequired
+    } catch MailboxFailure.gmailLimit(let until) {
       pauseGmail(until: until)
       if !windows.isEmpty { _ = await savedInbox() }
       throw MailboxFailure.gmailLimit(until: until)
@@ -569,7 +597,9 @@ public actor MailboxWorker {
       func membership(_ item: Pending, write: Bool = false) async throws -> [String]? {
         let change = write ? item.action : nil
         if let graph { return try await graph.membership(item.message, roles: roles, change: change) }
-        return try await queueRequest { try await $0.membership(item.message, change: change) }
+        return try await queueRequest(prepared: write ? item : nil) {
+          try await $0.membership(item.message, change: change)
+        }
       }
       func applied(_ action: Pending.Change, to labels: [String]) -> [String] {
         graph == nil ? action.applied(to: labels) : action.graphApplied(to: labels)
@@ -587,6 +617,7 @@ public actor MailboxWorker {
           let attempt = Pending.Attempt(id: UUID(), at: now())
           try await update { current in
             guard current.pending?.first == head else { throw MailboxFailure.invalidated }
+            try checkGmailLimit(automatic: true)
             current.pending?[0].attempts.append(attempt)
           }
           head.attempts.append(attempt)
@@ -638,6 +669,7 @@ public actor MailboxWorker {
         }
         current.apply([head.message.id], rows: row.map { [$0] } ?? [])
       }
+      if graph == nil { completedSync() }
     }
   }
 
@@ -686,7 +718,11 @@ public actor MailboxWorker {
       throw MailboxFailure.gmailLimit(until: until)
     } catch {
       if error is CancellationError || error as? MailboxFailure == .cancelled { throw error }
-      endGmailPause(previous)
+      // A manual retry can fail locally before reaching Gmail. Keep the
+      // automatic delay in force unless authorization has been refused.
+      if error as? MailboxFailure == .authorizationRequired || (gmailPause?.retryAt ?? 0) <= now() {
+        endGmailPause(previous)
+      }
       syncFailure = error as? MailboxFailure ?? .unavailable
       if !automatic && !windows.isEmpty { _ = await savedInbox() }
       throw error

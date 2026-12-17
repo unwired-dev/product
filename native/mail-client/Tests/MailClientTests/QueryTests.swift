@@ -218,6 +218,11 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   defer { runtime.retire() }
   await store.failLabels(.init(status: 403, body: #"{"error":{"errors":[{"reason":"userRateLimitExceeded"}]}}"#))
   #expect(await runtime.handleWake(.foreground) == .failed)
+  await store.lock(true)
+  await #expect(throws: MailboxFailure.locked) { try await worker.refresh() }
+  await store.lock(false)
+  #expect(await runtime.handleWake(.push("hint")) == .failed)
+  #expect(await store.labelReads == 1)
   for (attempt, delay) in [60, 120, 240, 480, 960, 1800, 1800].enumerated() {
     clock.withLock { $0 += Int64(delay * 1000 - 1) }
     #expect(await runtime.handleWake(.push("hint")) == .failed)
@@ -268,7 +273,8 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   #expect(await store.pages == [0, 0, 0])
 }
 
-@Test(.timeLimit(.minutes(1))) func queuedWriteExtendsConcurrentBackfillLimit() async throws {
+@Test(.timeLimit(.minutes(1)), arguments: [false, true])
+func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
   let store = Gmail(count: 1)
   let clock = Mutex<Int64>(0)
   let worker = MailboxWorker(mailbox: store, profile: "personal", now: { clock.withLock { $0 } })
@@ -287,6 +293,39 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   #expect(await worker.savedInbox().coverage.syncFailure == limit)
   clock.withLock { $0 = 60_000 }
   await #expect(throws: limit) { try await worker.scheduledRefresh() }
+  #expect(await store.requests == 1)
+  clock.withLock { $0 = 120_000 }
+  if refused {
+    await store.failWrite(.init(status: 401, body: ""))
+    await #expect(throws: MailboxFailure.authorizationRequired) { try await worker.reconnect() }
+    #expect(await worker.savedInbox().coverage.syncFailure == .authorizationRequired)
+  }
+  try await worker.reconnect()
+  let recovered = await worker.savedInbox()
+  #expect(recovered.coverage.syncFailure == nil && recovered.coverage.pending == 0)
+  #expect(await store.effects == 1)
+  await worker.close(inbox)
+}
+
+@Test(.timeLimit(.minutes(1))) func pauseDuringWritePreparationDoesNotSpendAnAttempt() async throws {
+  let store = Gmail(count: 1)
+  let worker = await store.worker()
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  var updates = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await updates.next()?.rows.first)
+  _ = try await worker.archive(row, in: inbox)
+  await store.failWrites(1)
+  await #expect(throws: MailboxFailure.unavailable) { try await worker.reconnect() }
+  let limit = MailboxFailure.gmailLimit(until: nil)
+  await store.duringCommit {
+    await store.failPage(.init(status: 429, body: ""))
+    await #expect(throws: limit) { try await worker.backfillStep() }
+  }
+  await #expect(throws: limit) { try await worker.reconnect() }
+  let owner = MailboxOwner(store.scope, profile: "personal")
+  let state = try InboxState.decode(await store.read().document, owner: owner, graph: false)
+  #expect(state.pending?.first?.count == 1)
   #expect(await store.requests == 1)
   await worker.close(inbox)
 }

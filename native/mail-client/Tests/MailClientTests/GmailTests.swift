@@ -76,7 +76,13 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore {
     return file
   }
 
-  func commit(document: String, expectedRevision: MailboxRevision) throws(MailboxFailure) -> MailboxRevision {
+  private var onCommit: (@Sendable () async -> Void)?
+  func duringCommit(_ action: @Sendable @escaping () async -> Void) { onCommit = action }
+
+  func commit(document: String, expectedRevision: MailboxRevision) async throws(MailboxFailure) -> MailboxRevision {
+    let action = onCommit
+    onCommit = nil
+    await action?()
     guard try expectedRevision == read().revision else { throw .conflict }
     if rejectCommit {
       rejectCommit = false
@@ -89,8 +95,8 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore {
 
   func commit(
     document: String, expectedRevision: MailboxRevision, segments: [String: String], keep: Set<String>
-  ) throws(MailboxFailure) -> MailboxRevision {
-    let next = try commit(document: document, expectedRevision: expectedRevision)
+  ) async throws(MailboxFailure) -> MailboxRevision {
+    let next = try await commit(document: document, expectedRevision: expectedRevision)
     files.merge(segments) { _, new in new }
     files = files.filter { keep.contains($0.key) }
     return next

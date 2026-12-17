@@ -9,7 +9,7 @@
     case writerExclusion, latestRollback, incompatibleUpgrade
     case scopedSearch, partialCoverage, groupedUndo, savedConflicts, pinnedHistory
     case windowHistory, historyGap, mixedFailures, combinedProgress, limitRecovery, refreshRecovery, backfillCancellation
-    case automaticLimits, backfillLimits, concurrentLimits, supersededRead
+    case automaticLimits, backfillLimits, concurrentLimits, unsentAttempt, supersededRead
     case combinedWake, staleNotification, executionExpiry, alertPrivacy, badgeCoverage, reminderOwnership
     case offlineConflict, profileSettings, blockedSender, languageFallback, withdrawal, redaction
     case authorizedRecovery, rotationRecovery, revokedRead, profileAssignment
@@ -149,6 +149,7 @@
         Scenario(test: Reference(queries, "func automaticGmailRetriesWaitLongerUntilManualRecovery("), covers: [.automaticLimits]),
         Scenario(test: Reference(queries, "func backfillWaitSurvivesSuccessfulInboxRefresh("), covers: [.backfillLimits]),
         Scenario(test: Reference(queries, "func queuedWriteExtendsConcurrentBackfillLimit("), covers: [.concurrentLimits]),
+        Scenario(test: Reference(queries, "func pauseDuringWritePreparationDoesNotSpendAnAttempt("), covers: [.unsentAttempt]),
         Scenario(test: Reference(queries, "func supersededReadKeepsTheNewerInbox("), covers: [.supersededRead]),
         Scenario(test: Reference(queries, "func cancelledBackfillKeepsTheOpenReader("), covers: [.backfillCancellation]),
         Scenario(test: Reference(queries, "func refreshPublishesProgressAndClearsRecoveredBackfill("), covers: [.refreshRecovery]),
