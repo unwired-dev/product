@@ -1,6 +1,8 @@
 #if os(iOS)
   import SwiftUI
 
+  private let filterPopoverWidth: CGFloat = 420
+
   struct FilterControl: View {
     @Bindable var scene: MobileScene
     let compact: Bool
@@ -58,9 +60,15 @@
       .background {
         Color.clear.frame(height: wideSummary ? 40 : diameter).glassEffect()
       }
-      .popover(isPresented: $scene.editingFilters) {
-        FilterChoices(scene: scene, compact: compact, draft: scene.filter)
-          .presentationCompactAdaptation(.sheet)
+      .background(alignment: .leading) {
+        // The system centers its popover on the source. Align their leading edges beside the sidebar.
+        Color.clear
+          .frame(width: wideSummary && scene.sidebarWidth > 0 ? filterPopoverWidth : nil)
+          .allowsHitTesting(false)
+          .popover(isPresented: $scene.editingFilters) {
+            FilterChoices(scene: scene, compact: compact, draft: scene.filter)
+              .presentationCompactAdaptation(.sheet)
+          }
       }
     }
   }
@@ -119,7 +127,7 @@
       }
       .buttonStyle(.plain).foregroundStyle(colors.primary)
       .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 16)
-      .frame(width: compact ? nil : 420)
+      .frame(width: compact ? nil : filterPopoverWidth)
       .background(colors.filterSheet.ignoresSafeArea())
     }
   }

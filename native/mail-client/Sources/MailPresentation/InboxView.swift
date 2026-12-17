@@ -436,7 +436,7 @@ struct MailWindow<Document: View>: View {
                 let scope = mobile.searchAll ? mobile.catalog.text("search.allMailboxes") : mobile.connection.address
                 Text(mobile.catalog.text("search.topResults"))
                   .font(.footnote.weight(.semibold)).foregroundStyle(colors.secondary)
-                  .frame(maxWidth: .infinity, minHeight: compact ? 30 : 24, alignment: .leading)
+                  .frame(maxWidth: .infinity, minHeight: compact ? 21 : 24, alignment: .leading)
                   .padding(.leading, compact ? 18 : 10)
                   .accessibilityAddTraits(.isHeader)
                   .accessibilityLabel(mobile.catalog.text("search.topResultsLabel", count: rows.count, values: ["scope": scope]))
@@ -532,11 +532,13 @@ struct MailWindow<Document: View>: View {
 
   private func messageRow(_ row: MailboxProjection.Row, separator: Bool) -> some View {
     let message = row.message
+    var strongSender = model.loadedQuery == "" && (message.unread || compact)
     let selected = !compact && model.selection == row.id
     let dot: CGFloat = compact ? 9 : 8 * scale
     let rowHeight: CGFloat = scale > 1 && !selected && separator ? 69 : 68
     var label = (message.unread ? "Unread, " : "") + message.sender + ", " + message.subject
     #if os(iOS)
+      if mobile?.searching == true && UIDevice.current.userInterfaceIdiom == .phone { strongSender = true }
       let stamp = message.received.flatMap { mobile?.catalog.rowDate($0, now: today) }
       let time = stamp?.visible ?? message.time
       if let stamp { label += ", " + stamp.spoken }
@@ -559,7 +561,7 @@ struct MailWindow<Document: View>: View {
           HStack {
             resultText(message.sender)
               .font(compact || scale == 1 ? .body : .subheadline)
-              .fontWeight(model.loadedQuery == "" && (message.unread || compact) ? .semibold : .regular)
+              .fontWeight(strongSender ? .semibold : .regular)
             Spacer()
             Text(time).font(compact || scale == 1 ? .subheadline : .footnote)
               #if os(iOS)

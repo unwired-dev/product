@@ -910,7 +910,8 @@ The regular iPad palette follows the
 [approved wide input](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T/Unwired-Mail?node-id=113-32785).
 It shows ⌘K and anchors commands to the input that opened them. With a
 message selected and no field focused, Delete moves it to Trash and
-Shift-Command-U toggles its read state when the mailbox permits. Move, Snooze
+Shift-Command-U toggles its read state when the mailbox permits. Move to…
+stays visible with a reason while the reader has no folder picker. Snooze
 and Pin are absent from this Swift command list. The pilot has no delivery
 service or access to personal files.
 

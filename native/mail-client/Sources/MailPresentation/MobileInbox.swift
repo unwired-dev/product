@@ -364,9 +364,10 @@
       let group, title, symbol: String
       let shortcut: String?
       let action: (() -> Void)?
+      var keywords = ""
 
       func matches(_ query: String) -> Bool {
-        let words = title.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current).split(separator: " ")
+        let words = (title + " " + keywords).folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current).split(separator: " ")
         return query.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current)
           .split(separator: " ").allSatisfy { part in
             words.contains { word in
@@ -391,15 +392,16 @@
         if ready { add(group, "Reply All", "arrowshape.turn.up.left.2", "⇧R") { scene.respond(.replyAll) } }
         add(group, "Forward", "arrowshape.turn.up.right", "F", enabled: ready) { scene.respond(.forward) }
         add(group, "Archive", "archivebox", "E", enabled: current && inbox.canArchive) { inbox.archive() }
-        if current, let target, !inbox.readOnly {
-          if let row = inbox.selected, inbox.snapshot?.canTrash(row) == true {
-            add(group, "Delete", "trash", "⌫", enabled: !inbox.saving) { inbox.change(.trash, target) }
-          }
-          if let row = inbox.selected, inbox.canMarkRead(row) {
-            let unread = row.message.unread
-            add(group, unread ? "Mark as Read" : "Mark as Unread", unread ? "envelope" : "envelope.badge", "⇧⌘U") {
-              inbox.change(.toggleRead, target)
-            }
+        if current, let target, !inbox.readOnly, let row = inbox.selected,
+          inbox.snapshot?.canTrash(row) == true {
+          add(group, "Delete", "trash", "⌫", enabled: !inbox.saving) { inbox.change(.trash, target) }
+        }
+        rows.append(Command(group: group, title: scene.catalog.text("commands.move"), symbol: "folder",
+          shortcut: nil, action: nil, keywords: scene.catalog.text("commands.keywords.move")))
+        if current, let target, !inbox.readOnly, let row = inbox.selected, inbox.canMarkRead(row) {
+          let unread = row.message.unread
+          add(group, unread ? "Mark as Read" : "Mark as Unread", unread ? "envelope" : "envelope.badge", "⇧⌘U") {
+            inbox.change(.toggleRead, target)
           }
         }
         let coveringReader = current && scene.compact && UIDevice.current.userInterfaceIdiom == .phone
@@ -455,10 +457,10 @@
             ForEach(rows.indices, id: \.self) { i in
               let row = rows[i]
               if i == 0 || rows[i - 1].group != row.group {
-                if i > 0 { colors.rule.frame(height: 1).padding(.horizontal, compact ? 14 : 10).padding(.vertical, 6) }
+                if i > 0 { colors.rule.frame(height: 1).padding(.horizontal, compact ? 14 : 10).padding(.vertical, compact ? 6 : 5) }
                 Text(row.group).font(.footnote.weight(.semibold)).foregroundStyle(colors.secondary)
                   .lineLimit(1).frame(maxWidth: .infinity, minHeight: 18, alignment: .leading)
-                  .padding(.horizontal, compact ? 14 : 12).padding(.top, 12).padding(.bottom, 4)
+                  .padding(.horizontal, compact ? 14 : 12).padding(.top, 10).padding(.bottom, compact ? 2 : 4)
               }
               let selected = showsSelection && i == highlight
               Button { run(row) } label: {
@@ -469,7 +471,9 @@
                   Text(row.title)
                   Spacer()
                   if row.action == nil {
-                    Text(target == nil ? "Select a Thread" : "Not available").font(.caption)
+                    Text(row.group == "App" ? "Not available" :
+                      scene.catalog.text(target == nil ? "commands.selectConversation" : "commands.unavailable"))
+                      .font(.caption)
                   } else if !compact, let shortcut = row.shortcut {
                     Text(shortcut).foregroundStyle(selected ? .white : colors.secondary).padding(.trailing, 4)
                   }
@@ -483,7 +487,7 @@
               .background(selected ? colors.accent : .clear, in: .rect(cornerRadius: 10))
               .id(i)
             }
-          }.padding(.horizontal, 8).padding(.top, compact ? 0 : 8)
+          }.padding(.horizontal, 8).padding(.top, compact ? 2 : 8)
         }
         .onChange(of: highlight) { reader.scrollTo(highlight) }
       }
