@@ -24,6 +24,7 @@ import Testing
   var recoveryRevision = 1.0
   var delayReplacement = false
   var delayedEnvelope: EncryptedPayload?
+  var fractionalSchemas = Set<String>()
   var loseReplacementReply = false
   var recoveryUnavailable = false
   var replacements = 0
@@ -195,7 +196,13 @@ import Testing
     case "productSync:listEncryptedPayloadsForTrustedDevice":
       let prefix = try #require(args["payloadIdentifierPrefix"] as? String)
       let rows = try await backend.backend.list(#require(request.identity), product, prefix)
-      value = ["page": try object(rows), "isDone": true, "continueCursor": ""] as [String: Any]
+      var page = try #require(try object(rows) as? [[String: Any]])
+      for index in page.indices where fractionalSchemas.contains(rows[index].payloadIdentifier) {
+        var envelope = try #require(page[index]["encryptedPayload"] as? [String: Any])
+        envelope["schemaVersion"] = 1.5
+        page[index]["encryptedPayload"] = envelope
+      }
+      value = ["page": page, "isDone": true, "continueCursor": ""] as [String: Any]
     case "productSync:putEncryptedPayloadIfUnchanged":
       let record = try row(args)
       if record.encryptedPayload.keyVersion < backend.epoch(account) {
@@ -236,6 +243,32 @@ import Testing
 }
 
 extension PrivateInboxTests {
+  @Test @MainActor func interruptedLegacyReplacementResumesAgainstTheSameConfirmedWrapper() async throws {
+    let fixture = SyncFixture()
+    defer { fixture.cleanup() }
+    let (store, adapter, session) = fixture.device()
+    guard case .account(let active) = try await session.signIn(.google) else {
+      Issue.record("Missing account")
+      return
+    }
+    let account = active.account
+    let old = try #require(adapter.backupPrompt(account: account).recovery)
+    _ = try await session.synchronize(.confirmBackup(String(old.suffix(4))), for: account)
+    var vault = try store.publishedVault()
+    let key = RecoveryKey.generate()
+    let envelope = try KeyRingEnvelope.recovery(vault.ring, key: key, account: account.id)
+    vault.replacement = .proposed(key: key.bytes, envelope: envelope, expectedUpdatedAt: nil)
+    try store.saveVault(vault)
+    let (_, _, restarted) = fixture.device(reopening: store)
+    _ = try await restarted.restore()
+    var displayed: String?
+    _ = try await restarted.synchronize(.replaceRecoveryKey { displayed = $0 }, for: account)
+    #expect(displayed == key.display)
+    #expect(fixture.backend.recovery[account.id] == envelope)
+    _ = try await restarted.synchronize(.confirmBackup(key.lastGroup), for: account)
+    #expect(try store.publishedVault().replacement == nil)
+  }
+
   @Test @MainActor func replacementRetriesTheSameEnvelopeWhileTheFirstRequestCanStillCommit() async throws {
     let fixture = SyncFixture()
     defer { fixture.cleanup() }
@@ -388,9 +421,9 @@ extension PrivateInboxTests {
     let peer = "other-device"
     let other = try ring.identifier("device", peer)
     backend.devices[account.id, default: []].append(peer)
-    func report(_ device: String) throws -> StoredPayload {
+    func report(_ device: String, kind: String = "mac", at: Double = 1000) throws -> StoredPayload {
       try fixture.row(store.sealProfileRecord([
-        "kind": "device", "device": device, "version": 1, "deviceKind": "mac", "activeAt": 1000.0,
+        "kind": "device", "device": device, "version": 1, "deviceKind": kind, "activeAt": at,
       ]))
     }
     func otherDevice() async throws -> TrustedDeviceSummary? {
@@ -412,6 +445,17 @@ extension PrivateInboxTests {
     #expect(remote.kind == "mac" && remote.activeAt == 1000)
     _ = try await engine.synchronize(for: account)
     #expect(backend.records[account.id]?[own] == refreshed)
+    for malformed in [false, true] {
+      let broken = try report(id, kind: RegistrationStore.deviceKind, at: 9e15)
+      backend.records[account.id]?[own] = broken
+      backend.records[account.id]?[other] = try report(peer, at: 9e15)
+      if malformed { fixture.fractionalSchemas = [own, other] }
+      let unknown = try #require(try await otherDevice())
+      #expect(unknown.kind == nil && unknown.activeAt == nil)
+      _ = try await engine.synchronize(for: account)
+      #expect(backend.records[account.id]?[own] != broken)
+      fixture.fractionalSchemas = []
+    }
     backend.devices[account.id]?.removeAll { $0 == peer }
     #expect(try await otherDevice() == nil)
   }
@@ -470,6 +514,10 @@ extension PrivateInboxTests {
     try third.saveVault(#require(try second.loadVault(account.id)))
     try third.keys.remove(third.deviceKeyAccount(account.id))
     _ = try await recovery.synchronize(.recover(key), for: account)
+    let admitted = try #require(third.saved().product?.trustedDeviceId)
+    let afterRecovery = try await engine.devices(for: account)
+    let reported = try #require(afterRecovery.trusted.first(where: { $0.id == admitted }))
+    #expect(reported.kind == RegistrationStore.deviceKind && reported.activeAt != nil)
     _ = try await recovery.authorize(.gmail)
     let target = try #require(third.saved().product?.trustedDeviceId)
     let mailbox = try recovered.mailbox(account: account, connection: record.id, profile: "default")
