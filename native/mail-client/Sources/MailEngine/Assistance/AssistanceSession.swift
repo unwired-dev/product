@@ -74,6 +74,7 @@ import Observation
     public let omitted: Bool
     public let source, target: String?
     let range: Range<Int>?
+    package let details: DraftDetailCheck?
   }
 
   public enum State: Equatable, Sendable {
@@ -196,10 +197,12 @@ import Observation
       guard hasVisibleText(text), !text.unicodeScalars.contains("\u{fffc}") else {
         throw AssistanceFailure.unavailable
       }
+      let output = text.trimmingCharacters(in: .whitespacesAndNewlines)
+      let details = try await input.checkRewrite(output)
       return .preview(
         Preview(
-          id: UUID(), text: text.trimmingCharacters(in: .whitespacesAndNewlines),
-          omitted: input.omitted, source: source, target: input.target, range: input.range))
+          id: UUID(), text: output, omitted: input.omitted, source: source, target: input.target,
+          range: input.range, details: details))
     }
   }
 

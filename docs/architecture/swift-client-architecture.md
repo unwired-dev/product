@@ -313,6 +313,13 @@ No request fetches mail, downloads languages, saves a preview or falls back to a
 The reader cancels on navigation. A Draft edit, editor teardown or Send retires the
 preview. Only accepting the current result can make an undoable editor change.
 
+For Writing tools, [DraftDetailCheck](../../native/mail-client/Sources/MailEngine/Assistance/DraftDetailCheck.swift)
+compares the captured text and proposed edit on the device using the
+[detail rules](../draft-assistance.md). It uses the editor’s replacement logic
+to check links behind the selected words. If the text is identical, the editor
+keeps every original link. Hidden destinations stay out of the model input.
+Only the open preview holds the comparison.
+
 The [synthetic cases](../../native/mail-client/Tests/MailClientTests/AssistanceTests.swift)
 and [hosted Keychain check](../../native/private-inbox/integration/SyncTests.swift)
 are separate from [physical qualification](../assistance-qualification.md).
