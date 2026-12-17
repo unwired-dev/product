@@ -770,7 +770,9 @@ decoded sizes, resolves only sanitized inline references and lists received
 files by MIME path. Download rereads the message and checks the descriptor
 before fetching that part. The vault checks the Profile across each request
 and checks the mailbox revision before sealing the body and descriptors.
-Attachment bytes stay out of the body cache.
+Attachment bytes stay out of the body cache. If an inline image or invitation
+is temporarily unavailable, the reader still saves readable text for offline
+use and retries the missing data on a later online open.
 
 For IMAP, obtain an `AppleMessageSource` from the
 session for the assigned Profile. The [vault handle](../../native/private-inbox/Sources/PrivateInbox/IMAPMailboxAccess.swift)

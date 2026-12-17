@@ -467,8 +467,10 @@ public actor MailboxWorker {
     guard !base.cacheOnly, !latest.cacheOnly, base.revision.number == latest.revision else {
       throw MailboxFailure.invalidated
     }
-    if complete, let store = mailbox as? any WritableBodyStore,
+    if let store = mailbox as? any WritableBodyStore,
       let current = admission(for: message, in: state, revision: base.revision) {
+      // A retry with incomplete resources must not replace an earlier copy.
+      if !complete, let saved = try await CachedBody.read(mailbox, id: message.id, readOnly: true) { return saved }
       try await current.save(body, in: store)
       guard !latest.cacheOnly else { throw MailboxFailure.invalidated }
     }

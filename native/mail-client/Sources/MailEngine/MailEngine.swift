@@ -104,20 +104,34 @@ extension MailboxWorker {
     let cached = try await cachedBody(id)
     try Task.checkCancellation()
     try validate(row, in: inbox)
-    if cached == nil, graph == nil, imap == nil, mailbox is any GmailTransport {
-      let message = row.message
-      let key = ReadScheduler.BodyKey.gmail(id: id, thread: message.threadId, receivedAt: message.receivedAt)
-      let body = try await reads.body(key, scope: scope) { try await self.gmailBody(message) }
-      try Task.checkCancellation()
-      guard let body, try await !bodyAccess(row, in: inbox).cacheOnly else { throw MailboxFailure.invalidated }
-      return (body.presentation().body, body.attachments ?? [], nil, body.calendar, body.headers)
-    }
     let saved = cached?.presentation()
     try Task.checkCancellation()
     guard let graph else {
       let fallback: ReaderContent? = saved.map { ($0.body, cached?.attachments ?? [], nil, cached?.calendar, cached?.headers) }
-      if let fallback, !actions || (cached?.headers != nil && saved?.complete == true) { return fallback }
+      // Older text-only cache entries lack action headers. Reading their text
+      // does not require fetching attachment or action metadata.
+      if let fallback, cached?.headers == nil ? !actions : saved?.complete == true { return fallback }
       let access = try await bodyAccess(row, in: inbox)
+      if imap == nil, mailbox is any GmailTransport, !access.cacheOnly {
+        let message = row.message
+        let key = ReadScheduler.BodyKey.gmail(id: id, thread: message.threadId, receivedAt: message.receivedAt)
+        do {
+          let body = try await reads.body(key, scope: scope) { try await self.gmailBody(message) }
+          try Task.checkCancellation()
+          guard let body, try await !bodyAccess(row, in: inbox).cacheOnly else { throw MailboxFailure.invalidated }
+          return (body.presentation().body, body.attachments ?? [], nil, body.calendar, body.headers)
+        } catch let failure as MailboxFailure {
+          switch failure {
+          case .unavailable, .authorizationRequired, .gmailLimit: break
+          default: throw failure
+          }
+          guard let fallback else { throw failure }
+          try Task.checkCancellation()
+          _ = try await bodyAccess(row, in: inbox)
+          return fallback
+        }
+      }
+      if let fallback, !actions { return fallback }
       guard imap == nil, let source = mailbox as? any GmailSource, !access.cacheOnly else {
         if let fallback { return fallback }
         throw MailboxFailure.unavailable

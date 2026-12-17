@@ -58,8 +58,6 @@ package struct GmailPart: Decodable, Sendable {
         }
       }
       if fields["content-type"] == nil { fields["content-type"] = [type ?? "application/octet-stream"] }
-      let parsed = try MIMEHeaders(fields, filename: name.isEmpty ? nil : name)
-      guard type == nil || parsed.type == type?.lowercased() else { throw MIMEFailure.malformed }
       if let body = try input.decodeIfPresent(Body.self, forKey: .body) {
         guard body.size >= 0 else { throw MIMEFailure.malformed }
         bodies[locator] = body
@@ -71,9 +69,26 @@ package struct GmailPart: Decodable, Sendable {
           children.append(try read(list.superDecoder(), locator: "\(locator).\(children.count)", depth: depth + 1))
         }
       }
-      guard children.isEmpty || parsed.type.hasPrefix("multipart/") || parsed.type == "message/rfc822"
-      else { throw MIMEFailure.malformed }
-      return MIMEPart(fields: parsed, locator: locator, body: Data(), children: children)
+      if let parsed = try? MIMEHeaders(fields, filename: name.isEmpty ? nil : name),
+        type == nil || parsed.type == type?.lowercased(),
+        children.isEmpty || parsed.type.hasPrefix("multipart/") || parsed.type == "message/rfc822"
+      {
+        return MIMEPart(fields: parsed, locator: locator, body: Data(), children: children)
+      }
+      // Count the whole subtree, but never traverse an ambiguous container or
+      // promote a later child into the first position of a signed message.
+      let declarations = (fields["content-type"] ?? []) + [type ?? ""]
+      let attachedMessage = declarations.contains {
+        MIMEHeaders.unfolded($0).lowercased().prefixMatch(of: #/\s*message/rfc822(?:[;\s]|$)/#) != nil
+      }
+      var neutral = ["content-type": ["application/octet-stream"]]
+      let ordinary = children.isEmpty && !attachedMessage
+      if ordinary, let disposition = fields["content-disposition"],
+        disposition.contains(where: { MIMEHeaders.unfolded($0).lowercased().hasPrefix("attachment") }) {
+        neutral["content-disposition"] = ["attachment"]
+      }
+      let file = try MIMEHeaders(neutral, filename: ordinary && !name.isEmpty ? name : nil)
+      return MIMEPart(fields: file, locator: locator, body: Data(), children: [])
     }
     message = try MIMEMessage(root: read(decoder, locator: "0", depth: 0))
     self.bodies = bodies

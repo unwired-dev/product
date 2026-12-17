@@ -157,6 +157,7 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore {
       await delayed?()
       let bytes = Data("Invoice \(message.id)".utf8)
       if let part {
+        if part == "interrupted" { return GmailReply(status: 503, body: "") }
         guard part == "text" else { throw .invalidated }
         return json(["size": bytes.count, "data": bytes.base64EncodedString()])
       }
