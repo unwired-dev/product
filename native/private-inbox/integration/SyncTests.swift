@@ -20,6 +20,7 @@ import Testing
   var targetLeavesDuringRemoval = false
   var delayRemoval = false
   var delayedRemoval: BackendRequest?
+  var loseAdmissionReply = false
   var acknowledgements = Set<String>()
   var hideRotationOnce = false
   var loseProfileReply = false
@@ -116,7 +117,9 @@ import Testing
       #expect(saved.ring.current == backend.epoch(account))
       if product.pending == true {
         requests[id] = nil
-        return try backend.transport(request)
+        let response = try backend.transport(request)
+        if loseAdmissionReply { throw URLError(.timedOut) }
+        return response
       }
       acknowledgements.insert(id)
       value = ["keyEpoch": saved.ring.current]
@@ -599,11 +602,14 @@ extension PrivateInboxTests {
         try await engine.synchronize(.confirmRevocation(entry, proposal: prepared.proposal), for: account)
       }
       fixture.recoveryUnavailable = false
+      // The service retains the signed-out target. Only surviving devices
+      // count toward the envelope set of the outstanding removal.
+      if retryBeforeRestart { fixture.backend.devices[account.id]?.removeAll { $0 == target } }
       await #expect(throws: SessionFailure.unavailable) {
         try await engine.synchronize(.confirmRevocation(entry, proposal: prepared.proposal), for: account)
       }
       #expect(try adapter.preparedRemoval(account: account)?.proposal == prepared.proposal)
-      fixture.backend.devices[account.id] = savedDevices
+      fixture.backend.devices[account.id]?.removeAll { $0 == "temporary" }
       fixture.delayRemoval = false
       let delayed = try #require(fixture.delayedRemoval)
       await #expect(throws: URLError.self) { try await fixture.send(delayed, keys: creator.keys) }
@@ -636,7 +642,15 @@ extension PrivateInboxTests {
       let pending = try #require(reopened.saved().product?.trustedDeviceId)
       let enrollment = try #require(restored.backupPrompt(account: account).enrollment)
       _ = try await approval.synchronize(.approve(request: pending, code: enrollment), for: account)
-      _ = try await restarted.synchronize(for: account)
+      if retryBeforeRestart {
+        _ = try await restarted.synchronize(for: account)
+      } else {
+        fixture.loseAdmissionReply = true
+        await #expect(throws: SessionFailure.offline) { try await restarted.synchronize(for: account) }
+        fixture.loseAdmissionReply = false
+        let (_, _, reconnected) = fixture.device(reopening: reopened)
+        _ = try await reconnected.restore()
+      }
       #expect(try reopened.saved().product?.pending != true)
     }
     let notice = try restored.supersededRemoval(account: account)
