@@ -31,6 +31,7 @@
     private var searchBar: some View {
       let compact = size == .compact
       let diameter: CGFloat = compact ? 48 : 46
+      let fieldWidth: CGFloat = compact ? .infinity : 460
       let colors = MailColors(scheme: scheme)
       return HStack(spacing: 12) {
         if compact && !scene.searching {
@@ -52,7 +53,7 @@
             .autocorrectionDisabled().textInputAutocapitalization(.never)
             .commandHeader(scene)
         }
-        .padding(.horizontal, 16).frame(maxWidth: compact ? .infinity : 460, minHeight: diameter)
+        .padding(.horizontal, 16).frame(maxWidth: fieldWidth, minHeight: diameter)
         .glassEffect()
         if !compact { Spacer(minLength: 0) }
         if scene.searching {
@@ -67,6 +68,7 @@
       .background {
         LinearGradient(colors: [.clear, colors.content.opacity(0.94), colors.content],
           startPoint: .top, endPoint: .bottom)
+          .frame(maxWidth: fieldWidth)
           .padding(.top, -60).ignoresSafeArea(edges: .bottom).allowsHitTesting(false)
       }
     }
