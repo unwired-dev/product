@@ -182,13 +182,19 @@ import Foundation
 
   // Never hold registration across transport. Recheck the initiating device before
   // accepting a reply or processing a revocation, including for a lazy download.
-  func remote<T>(signedIn: Bool = true, _ work: (DraftSync) async throws -> T) async throws -> T {
+  func remote<T>(signedIn: Bool = true, requireProof: Bool = false,
+    _ work: (DraftSync) async throws -> T) async throws -> T {
     try await gate.perform {
       try validate()
       let sync = try store.draftSync(owner: account, signedIn: signedIn)
       do {
         let result = try await gate.released {
-          try await store.requireNotRevoked(sync.product)
+          if requireProof {
+            guard let probe = store.deviceRevoked else { throw RegistrationError.unavailable }
+            if try await probe(sync.product) { throw RegistrationError.revoked }
+          } else {
+            try await store.requireNotRevoked(sync.product)
+          }
           try validate()
           return try await work(sync)
         }
@@ -283,11 +289,32 @@ extension DraftAccess {
 
   public func manualAliases(connection: String, generation: String) async throws -> [String] {
     let scope = try aliasScope(connection, generation: generation)
-    let opened = try await remote { try await $0.readRecords(VerifiedAliasRecord.self, known: []) }
-    guard try aliasScope(connection, generation: generation) == scope else {
-      throw PrivateInboxError.mailboxInvalidated
+    let prior = try store.saved().connection(connection)?.manualProof
+    // Product Sign-In may be absent after relaunch. Only a fresh proof from
+    // the same trusted device can unlock the last confirmed manual proofs.
+    if (store.session?.tokenExpiresAt ?? 0) <= Date().timeIntervalSince1970 {
+      try await remote(signedIn: false, requireProof: true) { _ in }
+      guard try aliasScope(connection, generation: generation) == scope,
+        let proof = try store.saved().connection(connection)?.manualProof, proof.scope == scope,
+        proof.device == owner.device
+      else { throw RegistrationError.staleAuthentication }
+      return proof.addresses
     }
-    return Self.aliases(opened.records, in: scope)
+    let opened = try await remote { try await $0.readRecords(VerifiedAliasRecord.self, known: []) }
+    let aliases = Self.aliases(opened.records, in: scope)
+    let next = MailboxConnection.ManualProof(scope: scope, device: owner.device, addresses: aliases)
+    return try await gate.perform {
+      guard try aliasScope(connection, generation: generation) == scope else {
+        throw PrivateInboxError.mailboxInvalidated
+      }
+      var saved = try store.saved()
+      let current = saved.connection(connection)?.manualProof
+      guard current != next else { return aliases }
+      guard current == prior else { throw PrivateInboxError.conflict }
+      saved.update(connection) { $0.manualProof = next }
+      try store.save(saved)
+      return aliases
+    }
   }
 
   private static func aliases(_ records: [Record], in scope: String) -> [String] {

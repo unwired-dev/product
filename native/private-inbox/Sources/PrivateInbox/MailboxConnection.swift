@@ -26,6 +26,12 @@ struct MailboxConnection: Codable {
     let addresses: [String]
   }
   var aliasHistory: AliasHistory?
+  // Only an authenticated pull may replace this list in the device Keychain.
+  struct ManualProof: Codable, Equatable {
+    let scope, device: String
+    let addresses: [String]
+  }
+  var manualProof: ManualProof?
   // What this device had last read of the synchronized descriptor when it authorized the
   // connection: `observed` with `observedEpoch`, nil when there was no descriptor (empty for one
   // without an epoch). Only a later live descriptor at that known epoch proves no removal since;

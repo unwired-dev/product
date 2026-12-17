@@ -58,7 +58,9 @@ import MailDomain
   private func allows(_ address: String, on mailbox: DeliveryMailbox) async throws -> Bool {
     if address == mailbox.address { return true }
     guard mailbox.access == .verified else { throw DeliveryFailure.offline }
-    let aliases = try await vault.aliases(mailbox)
+    let aliases: [String]
+    do { aliases = try await vault.aliases(mailbox) }
+    catch MailboxFailure.authorizationRequired { throw DeliveryFailure.authorization }
     return try vault.sender(mailbox.connection) == mailbox && aliases.contains { $0.lowercased() == address.lowercased() }
   }
 
@@ -88,7 +90,7 @@ import MailDomain
     let at = now().rounded(.down)
     let message = try await freezeMessage(draft, at: Date(timeIntervalSince1970: at / 1000), provider: mailbox.provider)
     let entry = OutboxEntry(id: draft.id, draft: draft, message: message, sendAt: at + 10_000,
-      epoch: mailbox.epoch, state: .waiting)
+      epoch: mailbox.epoch, mailboxAddress: mailbox.address, state: .waiting)
     if mailbox.provider == .imap { _ = try entry.envelope() }
     do {
       _ = try await repository.update { document in
@@ -262,7 +264,8 @@ import MailDomain
     guard let provider = try vault.sender(entry.draft.connection)?.provider,
       entry.invitation == nil || provider == .imap,
       (provider == .gmail) == (entry.messageId == nil) else { throw DeliveryFailure.mailbox }
-    let mailbox = try await verified(entry.draft.connection, epoch: entry.epoch, provider: provider)
+    let expected = entry.state == .queued ? (entry.mailboxAddress ?? entry.draft.from) : nil
+    let mailbox = try await verified(entry.draft.connection, address: expected, epoch: entry.epoch, provider: provider)
     if mailbox.address != entry.draft.from {
       guard entry.editable, entry.epoch == mailbox.epoch,
         entry.message.segments.first?.text?.hasPrefix("From: " + entry.draft.from + "\r\n") == true
@@ -421,8 +424,10 @@ import MailDomain
       guard permitted(), try vault.sender(mailbox.connection) == mailbox else { throw DraftFailure.stale }
     }
     // The claim or a large Graph upload may have yielded while the alias was withdrawn.
-    guard try await allows(entry.draft.from, on: mailbox) else {
-      return try await transition(entry, to: entry.moving(to: .failed, .mailbox))
+    do {
+      guard try await allows(entry.draft.from, on: mailbox) else { throw DeliveryFailure.mailbox }
+    } catch let failure as DeliveryFailure where failure == .authorization || failure == .mailbox {
+      return try await transition(entry, to: entry.moving(to: .failed, failure))
     }
     guard permitted(), try vault.sender(mailbox.connection) == mailbox else { throw DraftFailure.stale }
     let envelope = mailbox.provider == .imap ? try entry.envelope() : nil

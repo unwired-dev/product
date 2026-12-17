@@ -537,7 +537,9 @@ struct InboxFilter: Equatable {
   }
 
   var canRespond: Bool {
-    readerMailbox?.canSend == true && inbox.body != nil && (!hasAccount || inbox.presentation?.correspondence != nil)
+    // Do not choose the primary sender while the first alias lookup is still in flight.
+    guard let mailbox = readerMailbox, mailbox.canSend, aliases[mailbox.worker.scope] != nil else { return false }
+    return inbox.body != nil && (!hasAccount || inbox.presentation?.correspondence != nil)
       && !opening && composer == nil
   }
 

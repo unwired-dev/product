@@ -1084,9 +1084,15 @@ forwards match the original To and Cc within the receiving mailbox.
 The registration remembers earlier addresses for that mailbox incarnation.
 A remembered address can identify an unavailable sender, but cannot
 authorize delivery. Gmail requires a current accepted Send As address.
+For Microsoft and SMTP, an authenticated pull replaces the manual proofs in
+the device Keychain, including withdrawals. After relaunch without Product
+Sign-In, the client can use those proofs only after a fresh trusted-device
+check for the same account and mailbox incarnation.
 
 The Outbox checks that a selected alias still belongs to the original
 mailbox when accepting a Draft, claiming it and handing it to the provider.
+The Outbox stores the mailbox address separately from From. A rename stops
+a queued send even if the old address now appears as an alias.
 The message keeps its From header. Ordinary SMTP delivery uses the
 connection address on the envelope. If the alias is withdrawn before
 submission, the Outbox stops and keeps the Draft available for editing.
