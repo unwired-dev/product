@@ -18,9 +18,10 @@ import Observation
     assistance?.cancel()
     guard repository.vault.accountID == settings.accountID else { assistance = nil; return }
     assistance = settings.session(profile: profile) { [weak self] in
-      guard let self, !closed, !busy, current() else { return false }
+      guard let self, !closed, !busy else { return false }
       return (try? repository.vault.profile(value.connection)) == profile
     }
+    assistance?.editorCurrent = current
   }
 
   public private(set) var closed = false

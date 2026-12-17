@@ -279,6 +279,11 @@ import Testing
     // old text must not make the earlier suggestion applicable again.
     body.string = "\u{fffc}"
     model.editor.changed()
+    let rejected = try #require(model.rewrite)
+    #expect(rejected.phase == .dropped && !session.enabled)
+    #expect(settings.refresh())
+    model.respond(to: rejected, with: .retry)
+    #expect(session.task == nil && model.rewrite == rejected)
     body.string = original.body.text
     model.editor.changed()
     model.respond(to: obsolete, with: .apply)

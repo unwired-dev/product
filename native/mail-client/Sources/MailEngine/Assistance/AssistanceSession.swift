@@ -47,7 +47,7 @@ import Observation
       retire()
       return false
     }
-    for session in sessions.allObjects where !session.enabled { session.cancel() }
+    for session in sessions.allObjects where !session.canRetainResult { session.cancel() }
     return true
   }
 
@@ -101,8 +101,16 @@ import Observation
 
   private var review: Rewrite?
 
+  // A dropped notice has no draft content. Preserve it across rejected native
+  // input, but still require a matching editor for every new request.
+  var editorCurrent: @MainActor () -> Bool = { true }
+
+  fileprivate var canRetainResult: Bool {
+    (review?.phase == .dropped || editorCurrent()) && authorized
+  }
+
   package var rewrite: Rewrite? {
-    if review != nil && !enabled { cancel() }
+    if review != nil && !canRetainResult { cancel() }
     return review
   }
 
@@ -150,7 +158,8 @@ import Observation
 
   isolated deinit { task?.cancel() }
 
-  public var enabled: Bool { current() && settings.enabled(profile: profile, mailbox: mailbox) }
+  private var authorized: Bool { current() && settings.enabled(profile: profile, mailbox: mailbox) }
+  public var enabled: Bool { editorCurrent() && authorized }
 
   public var state: State {
     if result != .idle && !enabled { cancel() }
