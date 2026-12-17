@@ -167,7 +167,12 @@ struct InboxFilter: Equatable {
     }
   }
 
+  var showsCurrentResults: Bool {
+    inbox.loadedQuery == query && (!searching || !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+  }
+
   func visibleRows(_ rows: [MailboxProjection.Row], now: Date) -> [MailboxProjection.Row] {
+    guard showsCurrentResults else { return [] }
     guard filtering && !searching else { return rows }
     return rows.filter { filter.includes($0.message, now: now) }
   }

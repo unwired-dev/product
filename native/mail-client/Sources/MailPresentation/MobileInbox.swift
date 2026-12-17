@@ -67,6 +67,7 @@
         if !compact { Spacer(minLength: 0) }
         if scene.searching {
           Button("Cancel") { scene.searching = false }.frame(minHeight: 44)
+            .accessibilityLabel(scene.catalog.text("search.close"))
         } else {
           NewMessage(scene: scene, diameter: diameter)
         }
@@ -507,7 +508,7 @@
           let y = min(max(anchor?.minY ?? 8, 0), max(0, size.height - 230))
           VStack(alignment: .leading, spacing: 4) {
             field(rows)
-              .frame(width: min(278, width))
+              .frame(width: min(anchor?.width ?? 278, width))
               .background {
                 Color.clear.frame(height: 36).glassEffect()
                   .overlay { Capsule().stroke(colors.accent.opacity(0.45), lineWidth: 3).padding(.leading, -2).padding(.trailing, -10).padding(.vertical, -2) }

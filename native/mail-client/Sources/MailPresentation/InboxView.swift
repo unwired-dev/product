@@ -129,6 +129,7 @@ struct MailWindow<Document: View>: View {
           list()
             .navigationTitle("Inbox")
             #if os(iOS)
+              .toolbarVisibility(mobile?.searching == true ? .hidden : .automatic, for: .navigationBar)
               .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
@@ -322,12 +323,14 @@ struct MailWindow<Document: View>: View {
     if let snapshot = model.snapshot {
       #if os(iOS)
         let rows = mobile?.visibleRows(snapshot.rows, now: today) ?? snapshot.rows
+        let searching = mobile?.searching == true
       #else
         let rows = snapshot.rows
+        let searching = false
       #endif
       VStack(alignment: .leading, spacing: 0) {
         VStack(alignment: compact ? .center : .leading, spacing: 1) {
-          if !compact {
+          if !compact && !searching {
             #if os(iOS)
               if let mobile {
                 HStack(spacing: 10) {
@@ -361,7 +364,7 @@ struct MailWindow<Document: View>: View {
         ScrollView {
           LazyVStack(spacing: 0) {
             #if os(iOS)
-              if compact, mobile != nil, hint != "seen", UIDevice.current.userInterfaceIdiom == .phone {
+              if compact, !searching, mobile != nil, hint != "seen", UIDevice.current.userInterfaceIdiom == .phone {
                 HStack {
                   Text("Swipe down on the header for commands").font(.subheadline)
                   Spacer()
@@ -371,8 +374,8 @@ struct MailWindow<Document: View>: View {
               }
             #endif
             #if os(iOS)
-              if rows.isEmpty, let mobile {
-                if !snapshot.rows.isEmpty {
+              if rows.isEmpty, let mobile, mobile.showsCurrentResults {
+                if !searching && !snapshot.rows.isEmpty {
                   Text(mobile.catalog.text("filters.emptyDetail")).foregroundStyle(colors.secondary).padding()
                 } else if !mobile.query.isEmpty {
                   ContentUnavailableView.search(text: mobile.query)

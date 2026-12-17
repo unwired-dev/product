@@ -264,6 +264,45 @@
   }
 
   @Test(.timeLimit(.minutes(1))) @MainActor
+  func emptySearchHidesInboxUntilCancelledAndResultsBypassUnread() async throws {
+    let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: url) }
+    try seed(url, target: "132")
+    let owner = scope("offline")
+    let provider = ArchiveTranscript(scope: owner, target: "132", replies: [])
+    let worker = MailboxWorker(mailbox: Mailbox(scope: owner, provider: provider, url: url), profile: "personal")
+    let connection = InboxConnection(address: "offline@example.org", worker: worker) {}
+    let scene = MobileScene(connections: [connection], drafts: DraftRepository(DraftFixture()),
+      outbox: nil, catalog: InterfaceCatalog())
+    let inbox = scene.inbox
+    let observing = Task { await inbox.observe(profile: "personal") }
+    defer { observing.cancel() }
+    while inbox.snapshot == nil { try await Task.sleep(for: .milliseconds(5)) }
+    let rows = try #require(inbox.snapshot).rows
+    #expect(rows.count == 1)
+    scene.applyFilter(InboxFilter())
+    scene.navigate(.search)
+    #expect(!scene.showsCurrentResults && scene.visibleRows(rows, now: .now).isEmpty)
+    scene.query = "before:2026/12/16"
+    #expect(scene.visibleRows(rows, now: .now).isEmpty)
+    let search = Task { await inbox.observe(profile: "personal", query: scene.query) }
+    defer { search.cancel() }
+    while inbox.loadedQuery != scene.query { try await Task.sleep(for: .milliseconds(5)) }
+    let results = try #require(inbox.snapshot).rows
+    #expect(scene.visibleRows(results, now: .now).count == 1)
+    scene.query = ""
+    #expect(scene.visibleRows(results, now: .now).isEmpty)
+    let restored = Task { await inbox.observe(profile: "personal") }
+    defer { restored.cancel() }
+    while inbox.loadedQuery != "" { try await Task.sleep(for: .milliseconds(5)) }
+    #expect(!scene.showsCurrentResults)
+    scene.searching = false
+    #expect(scene.showsCurrentResults && scene.filtering && scene.visibleRows(rows, now: .now).isEmpty)
+    scene.applyFilter(InboxFilter(unread: false))
+    #expect(scene.visibleRows(rows, now: .now).count == 1)
+  }
+
+  @Test(.timeLimit(.minutes(1))) @MainActor
   func coldNotificationAndCancelledNavigationStayInTheReceivingScene() async throws {
     _ = NSApplication.shared
     let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)

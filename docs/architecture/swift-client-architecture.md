@@ -887,9 +887,11 @@ It cannot submit messages or import personal files.
 
 Filter starts with unread mail. Tap **Filtered by** to edit Unread and Only
 Mail from Today, then apply the choices or dismiss to cancel. The list uses
-the device’s local day. Search bypasses the filter and the unread count still
-covers the entire mailbox. Each mobile scene shows one mailbox at a time,
-so the All Inboxes mailbox checklist is unavailable. The regular iPad palette follows the
+the device’s local day. Search starts with an empty list. Results bypass the
+filter and appear only for the current query. Cancel restores the filtered
+Inbox. The unread count covers the entire mailbox. Each mobile scene shows
+one mailbox at a time, so the All Inboxes mailbox checklist is unavailable.
+The regular iPad palette follows the
 [approved wide input](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T/Unwired-Mail?node-id=113-32785).
 It shows ⌘K and anchors commands to the input that opened them. Move, Snooze
 and Pin are absent from this Swift command list. The pilot has no delivery
