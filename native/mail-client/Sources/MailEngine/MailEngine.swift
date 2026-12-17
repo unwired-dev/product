@@ -23,8 +23,12 @@ struct CachedBody: Codable {
   var headers: ActionHeaders?
 
   static func read(_ mailbox: any MailboxStore, id: String, readOnly: Bool) async throws -> CachedBody? {
-    guard let store = mailbox as? any CachedBodyStore,
-      let source = try await store.body(id: id, readOnly: readOnly),
+    guard let store = mailbox as? any CachedBodyStore else { return nil }
+    return decode(try await store.body(id: id, readOnly: readOnly), id: id)
+  }
+
+  static func decode(_ source: String?, id: String) -> CachedBody? {
+    guard let source,
       source.utf8.count <= 40 * 1024 * 1024,
       let body = try? JSONDecoder().decode(CachedBody.self, from: Data(source.utf8)),
       body.version == 2, body.id == id, body.excluded != true

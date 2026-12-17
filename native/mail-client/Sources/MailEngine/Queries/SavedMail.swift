@@ -59,11 +59,45 @@ extension MailboxWorker {
   {
     let (base, state, initial) = try await savedState(view, in: inbox)
     var coverage = initial
-    let folders = coverage.folders
     if coverage.dropped && query != nil { throw MailboxFailure.invalidated }
     let scan = query != nil || view == .pins
     coverage.revision = base.revision.number
     coverage.revealed = scan ? coverage.pages : min(coverage.pages, pages)
+    let candidates = try await savedRows(state, window: inbox.id, allFolders: view == .pins,
+      scan: scan, previous: previous, coverage: &coverage)
+    var result = MailboxProjection()
+    for row in candidates.values {
+      let message = row.message
+      if view == .pins {
+        let key = byConversation && !message.threadId.isEmpty ? message.threadId : row.pinKey
+        guard pins.contains(key), !message.isDraft else { continue }
+      }
+      var available: Bool?
+      if let query {
+        try Task.checkCancellation()
+        guard query.selects(message) else { continue }
+        var body: String?
+        do {
+          body = try await cachedBody(message.id, readOnly: true)?.searchable
+          available = body != nil
+          coverage.checkedBodies += 1
+          if body != nil { coverage.savedBodies += 1 }
+        } catch let error as MailboxFailure where error != .unavailable { throw error }
+        catch { coverage.bodyFailure = true }
+        guard query.matches(message, body: body) else { continue }
+      }
+      result.rows.append(.init(row, scope: scope, profile: owner.profile, savedBody: available))
+    }
+    if scan || coverage.revealed > 0 { try await validateScan(base) }
+    if !coverage.failedFolders.isEmpty { coverage.complete = false }
+    result.coverage = [coverage]
+    return result
+  }
+
+  func savedRows(_ state: InboxState, window: UUID, allFolders: Bool, scan: Bool,
+    previous: MailboxProjection?, coverage: inout MailboxProjection.Coverage) async throws -> [String: Row]
+  {
+    let folders = coverage.folders
     var candidates = [String: Row]()
     var start = 0
     if !scan, let previous, let prior = previous.coverage.first, prior.revision == coverage.revision,
@@ -88,15 +122,15 @@ extension MailboxWorker {
         for row in cache?.messages ?? [] { saved[row.id] = row }
         for original in saved.values {
           guard let row = current.visible([original]).first else { continue }
-          candidates[row.id] = Row(window: inbox.id, message: row, imap: original, folder: folder,
-            searchRevision: base.revision.number)
+          candidates[row.id] = Row(window: window, message: row, imap: original, folder: folder,
+            searchRevision: coverage.revision)
         }
       }
     } else {
       func include(_ message: InboxMessage, folder: String?) {
-        guard message.left != true, view == .pins || folders.contains(where: message.inView) else { return }
-        candidates[message.id] = Row(window: inbox.id, message: message, folder: folder,
-          searchRevision: base.revision.number)
+        guard message.left != true, allFolders || folders.contains(where: message.inView) else { return }
+        candidates[message.id] = Row(window: window, message: message, folder: folder,
+          searchRevision: coverage.revision)
       }
       var changed = [String: [String: GmailHistory.Change]]()
       if scan || coverage.revealed > 0 {
@@ -149,33 +183,6 @@ extension MailboxWorker {
       }
       includeCached(state.projected, folder: "INBOX")
     }
-
-    var result = MailboxProjection()
-    for row in candidates.values {
-      let message = row.message
-      if view == .pins {
-        let key = byConversation && !message.threadId.isEmpty ? message.threadId : row.pinKey
-        guard pins.contains(key), !message.isDraft else { continue }
-      }
-      var available: Bool?
-      if let query {
-        try Task.checkCancellation()
-        guard query.selects(message) else { continue }
-        var body: String?
-        do {
-          body = try await cachedBody(message.id, readOnly: true)?.searchable
-          available = body != nil
-          coverage.checkedBodies += 1
-          if body != nil { coverage.savedBodies += 1 }
-        } catch let error as MailboxFailure where error != .unavailable { throw error }
-        catch { coverage.bodyFailure = true }
-        guard query.matches(message, body: body) else { continue }
-      }
-      result.rows.append(.init(row, scope: scope, profile: owner.profile, savedBody: available))
-    }
-    if scan || coverage.revealed > 0 { try await validateScan(base) }
-    if !coverage.failedFolders.isEmpty { coverage.complete = false }
-    result.coverage = [coverage]
-    return result
+    return candidates
   }
 }

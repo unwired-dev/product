@@ -24,7 +24,11 @@ extension PrivateInboxTests {
     let google = SyntheticGoogleRegistrationProvider()
     google.scopes = [RegistrationStore.gmailScope]
     var revoked = false
-    let store = google.store(keys: keys, mailCache: cache, deviceRevoked: { _ in revoked })
+    let queries = Mutex(0)
+    let store = google.store(keys: keys, mailCache: cache, deviceRevoked: { _ in
+      queries.withLock { $0 += 1 }
+      return revoked
+    })
     _ = try await store.signIn()
     _ = try await store.authorizeGmail()
     let subject = google.subject
@@ -44,6 +48,12 @@ extension PrivateInboxTests {
     let opened = try await adapter.read()
     #expect(opened.document == document)
     #expect(opened.revision.number == 1)
+    let beforeExport = queries.withLock { $0 }
+    let (address, exported) = try await adapter.exportSnapshot()
+    #expect(address == google.address && exported.document == document)
+    let missing = try await adapter.exportBody(id: "101")
+    #expect(missing == nil)
+    #expect(queries.withLock { $0 } == beforeExport)
     google.subject = "second-mailbox"
     _ = try await store.authorizeGmail(chooseAccount: true)
     let otherID = MailboxConnection.id(subject: google.subject)
@@ -85,6 +95,7 @@ extension PrivateInboxTests {
       try GmailMailboxAccess(store: store, gate: gate, account: "wrong", connection: id)
     }
     available.withLock { $0 = false }
+    await #expect(throws: MailboxFailure.locked) { try await adapter.exportSnapshot() }
     await #expect(throws: MailboxFailure.locked) { try await adapter.read() }
     await #expect(throws: MailboxFailure.locked) {
       try await adapter.commit(document: document, expectedRevision: committed)
@@ -168,6 +179,7 @@ extension PrivateInboxTests {
     try store.markMailbox(id, access: "authorization")
     await #expect(throws: MailboxFailure.invalidated) { try await adapter.request(.modify(message, add: [], remove: ["INBOX"])) }
     await #expect(throws: MailboxFailure.authorizationRequired) { try await replacement.read() }
+    await #expect(throws: MailboxFailure.authorizationRequired) { try await replacement.exportSnapshot() }
     google.refreshFailure = RegistrationError.gmailUnavailable
     await #expect(throws: MailboxFailure.authorizationRequired) {
       try await other.request(.list(label: "INBOX", pageToken: nil))
@@ -175,6 +187,7 @@ extension PrivateInboxTests {
     google.refreshFailure = nil
     revoked = true
     await #expect(throws: MailboxFailure.deviceRevoked) { try await other.read() }
+    await #expect(throws: MailboxFailure.invalidated) { try await other.exportSnapshot() }
     #expect(try store.load() == nil)
     #expect(google.gmailRequests.count == 9)
   }

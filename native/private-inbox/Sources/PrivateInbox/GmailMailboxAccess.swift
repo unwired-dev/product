@@ -113,6 +113,19 @@ public struct MailboxSnapshot: Sendable {
     }
   }
 
+  // The explicit cached snapshot must never trigger even a revocation query.
+  // Keep the gate and local account, device, grant, generation and Profile
+  // checks on both sides of each encrypted read.
+  public func exportSnapshot() async throws -> (address: String, snapshot: MailboxSnapshot) {
+    try await perform(preflight: false) {
+      (owner.address, try await store.readMailbox(connection, requireOwner: true))
+    }
+  }
+
+  public func exportBody(id: String) async throws -> String? {
+    try await perform(preflight: false) { try await savedBody(id) }
+  }
+
   public func read() async throws -> MailboxSnapshot {
     try await perform(preflight: true) {
       try await store.readMailbox(connection, requireOwner: true)
@@ -295,13 +308,15 @@ extension GmailMailboxAccess {
 }
 
 extension GmailMailboxAccess {
+  private func savedBody(_ id: String) async throws -> String? {
+    let reply = try await store.readMessageBodies(connection: connection, address: owner.address,
+      generation: generation, ids: [id])
+    return (reply["documents"] as? [Any])?.first as? String
+  }
+
   public func body(id: String, readOnly: Bool = false) async throws -> String? {
     try await perform(preflight: true) {
-      if readOnly {
-        let reply = try await store.readMessageBodies(connection: connection, address: owner.address,
-          generation: generation, ids: [id])
-        return (reply["documents"] as? [Any])?.first as? String
-      }
+      if readOnly { return try await savedBody(id) }
       return try await store.openMessageBody(connection: connection, address: owner.address,
         generation: generation, id: id)["document"] as? String
     }

@@ -83,6 +83,21 @@ public struct AppleMailbox: GmailHistoryStore, GmailTransport, GraphTransport {
   }
 }
 
+extension AppleMailbox: MailExportSource {
+  public func exportSnapshot() async throws -> (address: String, snapshot: MailboxDocument) {
+    do {
+      let (address, value) = try await access.exportSnapshot()
+      return (address, MailboxDocument(revision: .init(scope: scope, number: value.revision),
+        document: value.document, cacheOnly: value.cacheOnly))
+    } catch { throw failure(error) }
+  }
+
+  public func exportBody(id: String) async throws -> String? {
+    do { return try await access.exportBody(id: id) }
+    catch { throw failure(error) }
+  }
+}
+
 func failure(_ error: any Error) -> MailboxFailure {
   switch error {
   case PrivateInboxError.locked: .locked
