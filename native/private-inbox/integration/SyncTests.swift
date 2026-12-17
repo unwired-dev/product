@@ -550,13 +550,11 @@ extension PrivateInboxTests {
     _ = try await engine.synchronize(.revoke(device: target), for: account)
     let cancelled = try #require(try adapter.preparedRemoval(account: account))
     _ = try await engine.synchronize(.cancelRevocation(proposal: cancelled.proposal), for: account)
-    do { _ = try await engine.synchronize(.cancelRevocation(proposal: cancelled.proposal), for: account) }
-    catch { Issue.record("Cancel after another window already discarded the proposal should refresh") }
+    _ = try await engine.synchronize(.cancelRevocation(proposal: cancelled.proposal), for: account)
     #expect(try adapter.preparedRemoval(account: account) == nil)
     _ = try await engine.synchronize(.revoke(device: target), for: account)
     let first = try #require(try adapter.preparedRemoval(account: account))
-    do { _ = try await engine.synchronize(.cancelRevocation(proposal: cancelled.proposal), for: account) }
-    catch { Issue.record("Cancel for an older proposal should refresh without cancelling the new one") }
+    _ = try await engine.synchronize(.cancelRevocation(proposal: cancelled.proposal), for: account)
     #expect(try adapter.preparedRemoval(account: account)?.proposal == first.proposal)
     let firstKey = try #require(adapter.backupPrompt(account: account).recovery)
     fixture.targetLeavesDuringRemoval = true
@@ -565,7 +563,6 @@ extension PrivateInboxTests {
     }
     #expect(try adapter.preparedRemoval(account: account) == nil)
     fixture.targetLeavesDuringRemoval = false
-    try creator.discardRevocation()
     fixture.backend.devices[account.id] = savedDevices
     _ = try await engine.synchronize(.revoke(device: target), for: account)
     let replacement = try #require(adapter.backupPrompt(account: account).recovery)
@@ -593,11 +590,14 @@ extension PrivateInboxTests {
       #expect(try adapter.preparedRemoval(account: account) == nil)
     }
     fixture.removalKeyCurrent = retryBeforeRestart
-    let (reopened, _, restarted) = fixture.device(reopening: creator)
+    let (reopened, restored, restarted) = fixture.device(reopening: creator)
     _ = try await restarted.restore()
     #expect(try reopened.loadVault(account.id)?.revocation == nil)
-    let saved = try fixture.object(reopened.publishedVault()) as? [String: Any]
-    #expect(saved?["supersededRemoval"] as? String == (retryBeforeRestart ? nil : prepared.proposal))
+    let notice = try restored.supersededRemoval(account: account)
+    #expect(notice == (retryBeforeRestart ? nil : prepared.proposal))
+    #expect(try restored.supersededRemoval(account: account, acknowledging: cancelled.proposal) == notice)
+    _ = try restored.supersededRemoval(account: account, acknowledging: prepared.proposal)
+    #expect(try restored.supersededRemoval(account: account) == nil)
     // A removal can overtake a descriptor edit between the rotation query and the CAS.
     let survivor = try #require(second.provider as? SyntheticGoogleRegistrationProvider)
     survivor.address = "changed@example.invalid"

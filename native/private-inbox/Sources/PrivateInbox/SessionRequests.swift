@@ -138,10 +138,10 @@ extension SessionVault {
       }
       var receipt: (proposal: String, current: Bool)?
       if let proposal, let pending = vault.revocation {
-        try store.settleRevocation(keyEpoch: proposal.keyEpoch)
+        try store.settleRevocation(keyEpoch: proposal.keyEpoch, recoveryKeyCurrent: proposal.recoveryKeyCurrent)
         let held = try store.publishedVault()
         guard held.revocation == nil else { throw RegistrationError.unavailable }
-        receipt = (pending.request.proposalId, proposal.recoveryKeyCurrent && proposal.keyEpoch == held.ring.current)
+        receipt = (pending.request.proposalId, held.supersededRemoval == nil)
       }
       if let rotation {
         do {

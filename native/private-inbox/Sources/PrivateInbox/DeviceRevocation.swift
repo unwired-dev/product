@@ -33,7 +33,7 @@ extension RegistrationStore {
   // Settles this device's submitted removal, which the account committed at `keyEpoch`. Without its
   // encryption key the device adopts only that proposal's ring, which its confirmed replacement
   // Recovery Key opens; otherwise the proposal clears once this device holds that epoch.
-  func settleRevocation(keyEpoch: Int) throws {
+  func settleRevocation(keyEpoch: Int, recoveryKeyCurrent: Bool = true) throws {
     guard let product = try saved().product,
       var vault = try loadVault(product.productAccountId),
       let pending = vault.revocation, pending.submitted
@@ -50,6 +50,9 @@ extension RegistrationStore {
     } else if vault.ring.current < keyEpoch {
       return
     }
+    // Retire the locator and record the outcome in one Keychain write.
+    vault.supersededRemoval = recoveryKeyCurrent && vault.ring.current == keyEpoch
+      ? nil : pending.request.proposalId
     vault.revocation = nil
     try saveVault(vault)
   }

@@ -87,6 +87,7 @@
     @State private var selectedDevice: String?
     @State private var confirmRemoval = false
     @State private var removalNotice: String?
+    @State private var supersededRemoval: String?
     @State private var removalEntry = ""
     @State private var proposal: (device: String, proposal: String, submitted: Bool)?
     private var regular: Bool { size == .regular && UIDevice.current.userInterfaceIdiom == .pad }
@@ -130,6 +131,7 @@
         rosterFailure = nil
         selectedDevice = nil
         removalNotice = nil
+        supersededRemoval = nil
         proposal = nil
         page = nil
       }
@@ -762,18 +764,37 @@
             }
             guard result == state else { retry(); return }
             proposal = try adapter.preparedRemoval(account: account.account)
-            if proposal == nil { selectedDevice = nil }
+            if selectedDevice == nil {
+              await loadDevices(account)
+            } else if case .cancelRevocation = command {
+              selectedDevice = nil
+            } else if proposal?.device != selectedDevice {
+              selectedDevice = nil
+            }
           } catch {
             guard (try? adapter.state()) == state else { retry(); return }
             proposal = try? adapter.preparedRemoval(account: account.account)
             switch (command, error) {
             case (_, SessionFailure.cancelled): return
+            case (.revoke, SyncFailure.changed): selectedDevice = nil
             case (.confirmRevocation, SyncFailure.rejected): removalNotice = text("revocation.mismatch")
             case (.confirmRevocation(_, let shown, _), SyncFailure.changed):
-              if let proposal, shown != proposal.proposal { removalNotice = text("revocation.renewed") }
-              else { selectedDevice = nil }
+              if let proposal, proposal.device == selectedDevice, shown != proposal.proposal {
+                removalNotice = text("revocation.renewed")
+              } else if selectedDevice == nil {
+                await loadDevices(account)
+              } else {
+                selectedDevice = nil
+              }
+            case (.confirmRevocation, _) where proposal == nil:
+              removalNotice = text("revocation.prepare-failed")
             case (.confirmRevocation, _): removalNotice = text("revocation.unconfirmed")
-            case (.cancelRevocation, _): removalNotice = text("revocation.cancel-failed")
+            case (.cancelRevocation(let shown), _):
+              if proposal?.proposal == shown, proposal?.submitted == false {
+                removalNotice = text("revocation.cancel-failed")
+              } else {
+                selectedDevice = nil
+              }
             default: removalNotice = text("revocation.prepare-failed")
             }
           }
@@ -788,7 +809,15 @@
       if let proposal, trusted?.contains(where: { $0.id == proposal.device }) != true, rosterFailure != nil || trusted != nil {
         removalForm(text("revocation.device"), account, id: proposal.proposal, submitted: proposal.submitted)
       }
-      if let removalNotice, selectedDevice == nil {
+      if let supersededRemoval, selectedDevice == nil {
+        Text(text("revocation.superseded")).foregroundStyle(colors.secondary)
+          .task(id: phase) {
+            #if REGISTRATION
+              guard phase == .active, !Task.isCancelled else { return }
+              _ = try? session.adapter?.supersededRemoval(account: account.account, acknowledging: supersededRemoval)
+            #endif
+          }
+      } else if let removalNotice, selectedDevice == nil {
         Text(removalNotice).foregroundStyle(colors.secondary)
       }
       VStack(alignment: .leading, spacing: 10) {
@@ -814,7 +843,7 @@
               : text("common.retry")
             Button(title) { Task { await loadDevices(account, renew: renew) } }.frame(minHeight: 52)
           } else { ProgressView().frame(minHeight: 52) }
-        }.task(id: account.account) { if selectedDevice == nil { await loadDevices(account) } }
+        }.task(id: selectedDevice) { if selectedDevice == nil { await loadDevices(account) } }
         Text(text("revocation.footer"))
           .font(.footnote).foregroundStyle(colors.secondary).padding(.horizontal, 16)
       }
@@ -841,6 +870,7 @@
       trusted = nil
       rosterFailure = nil
       #if REGISTRATION
+        supersededRemoval = try? session.adapter?.supersededRemoval(account: account.account)
         guard let window = anchor.window else { rosterFailure = .unavailable; return }
         do {
           var devices: [TrustedDeviceSummary]?

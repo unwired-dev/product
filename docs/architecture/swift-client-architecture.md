@@ -1013,6 +1013,10 @@ Removing another device requires fresh Product Sign-In and confirmation
 of a new Recovery Key. Each window confirms or cancels only the proposal
 it showed. A submitted removal survives a lost reply. The receipt and
 the adopted epoch determine whether the confirmed key is still current.
+If restoration discovers that another key has superseded it, the account
+keeps that warning until Account & Devices displays it. A vanished device
+or a Cancel from an outdated window refreshes the list without removing
+another device or discarding a newer proposal.
 Email Accounts
 shows mailbox access, configured sending defaults and consent actions.
 Notifications separates device authorization from mailbox choices.

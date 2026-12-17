@@ -99,6 +99,8 @@ struct ProductSyncVault: Codable {
   var descriptorEpochs: [String: String]?
   // A removal prepared on this device and not yet activated.
   var revocation: PendingRevocation?
+  // An automatic sync may settle a removal before Settings can show the warning.
+  var supersededRemoval: String?
 
   // The only copy of a Recovery Key not yet backed up, or a removal whose outcome is unknown.
   var holdsUnsettledKeys: Bool {

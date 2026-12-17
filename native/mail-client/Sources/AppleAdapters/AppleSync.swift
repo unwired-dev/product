@@ -54,6 +54,9 @@ extension AppleSession: PrivateSyncOperations {
   public func preparedRemoval(account: MailboxScope.Account) throws -> (device: String, proposal: String, submitted: Bool)? {
     try read { try vault.preparedRemoval(account: account.id) }
   }
+  public func supersededRemoval(account: MailboxScope.Account, acknowledging shown: String? = nil) throws -> String? {
+    try read { try vault.supersededRemoval(account: account.id, acknowledging: shown) }
+  }
   public func activateRemoval(_ entry: String, proposal: String) async throws -> Bool {
     try await run { try await vault.activateRemoval(entry, proposal: proposal) }
   }

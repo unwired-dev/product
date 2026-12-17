@@ -86,6 +86,7 @@ extension SessionVault {
     latest.recoveryKey = key
     latest.recoveryEnvelope = envelope
     latest.recoveryKeyConfirmed = true
+    latest.supersededRemoval = nil
     latest.replacement = nil
     try store.saveVault(latest)
   }
@@ -361,12 +362,22 @@ extension SessionVault {
     return (pending.request.trustedDeviceId, pending.request.proposalId, pending.submitted)
   }
 
+  public func supersededRemoval(account: String, acknowledging shown: String? = nil) throws -> String? {
+    let saved = try store.saved()
+    guard saved.accountRemoval == nil, saved.product?.productAccountId == account,
+      saved.product?.pending != true else { throw RegistrationError.unavailable }
+    var vault = try store.publishedVault()
+    guard let shown, vault.supersededRemoval == shown else { return vault.supersededRemoval }
+    vault.supersededRemoval = nil
+    try store.saveVault(vault)
+    return nil
+  }
+
   public func prepareRemoval(_ target: String) async throws {
     let revision = try await recovery().updatedAt
     let roster = try await devices()
-    guard roster.contains(where: { $0.id == target }),
-      Set(roster.map(\.id)).count == roster.count
-    else { throw RegistrationError.unavailable }
+    guard Set(roster.map(\.id)).count == roster.count else { throw RegistrationError.unavailable }
+    guard roster.contains(where: { $0.id == target }) else { throw WriteFailure.changed }
     try store.prepareRevocation([
       "trustedDeviceId": target, "expectedRecoveryUpdatedAt": revision,
       "devices": roster.filter { $0.id != target }.map {
@@ -376,8 +387,9 @@ extension SessionVault {
   }
 
   public func discardRemoval(proposal: String) throws {
+    // Another window may already have settled or replaced the displayed proposal.
     guard let pending = try store.publishedVault().revocation,
-      pending.request.proposalId == proposal, !pending.submitted else { throw WriteFailure.changed }
+      pending.request.proposalId == proposal, !pending.submitted else { return }
     try store.discardRevocation()
   }
 
@@ -399,12 +411,10 @@ extension SessionVault {
       else { throw RegistrationError.unavailable }
       return true
     case 409 where code == "KEY_ROTATION_CONFLICT" || code == "TRUSTED_DEVICE_ALREADY_REMOVED":
+      try store.discardRevocation()
       if code == "KEY_ROTATION_CONFLICT", try trust().deviceKey {
-        try store.withdrawRevocation()
         try await catchUp()
         try await prepareRemoval(pending.request.trustedDeviceId)
-      } else {
-        try store.discardRevocation()
       }
       return false
     case 400, 401, 403, 404, 409:
