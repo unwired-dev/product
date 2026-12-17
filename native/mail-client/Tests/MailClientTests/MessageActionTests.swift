@@ -1009,6 +1009,29 @@ extension IMAPFixture: CachedBodyStore {
   #expect(vault.submissions.count == 2 && vault.appended.count == 1)
 }
 
+@Test @MainActor func refusedIMAPResponseStaysVisibleInAStaleReader() async throws {
+  let vault = DeliveryFixture()
+  vault.provider = .imap
+  let worker = MailboxWorker(mailbox: vault.server, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  var snapshots = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await snapshots.next()?.rows.first)
+  let reader = try await worker.presentation(row, in: inbox) { Letters() }
+  _ = try await vault.reopen().respond(.accepted, to: reader)
+  vault.answer = .response(.init(status: 400, body: ""))
+  vault.time += 10_000
+  let failed = try #require(try await vault.run())
+  #expect(failed.state == .failed)
+  await worker.close(inbox)
+  await #expect(throws: MailboxFailure.invalidated) { try await reader.requireCurrent() }
+  #expect(try await vault.reopen().invitationStatus(reader) == .pending(failed))
+  await #expect(throws: MailboxFailure.invalidated) {
+    _ = try await vault.reopen().respond(.accepted, to: reader)
+  }
+  #expect(try await vault.reopen().list(profile: "personal") == [failed])
+}
+
 @Test @MainActor func imapResponseNeedsSendingAndSentFolder() async throws {
   let vault = DeliveryFixture()
   vault.provider = .imap
