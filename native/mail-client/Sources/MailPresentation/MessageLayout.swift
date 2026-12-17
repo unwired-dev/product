@@ -8,11 +8,15 @@ public enum MessageLayout {
       const root = document.documentElement, body = document.body;
       const layout = () => {
         if (!root.clientWidth) return true;
-        let mark, element;
+        let mark, image, element;
         for (let x = 1; window.scrollY > 0 && x < root.clientWidth; x++) {
           const hit = document.elementFromPoint(x, 1);
+          const picture = hit?.closest('img, [data-remote]');
+          if (picture) {
+            image ??= picture;
+            continue;
+          }
           if (hit && hit !== root && hit !== body) element ??= hit;
-          if (hit?.closest('img, [data-remote]')) continue;
           const range = document.caretRangeFromPoint(x, 1);
           if (range?.startContainer.nodeType !== Node.TEXT_NODE ||
               range.startOffset >= range.startContainer.length) continue;
@@ -25,8 +29,8 @@ public enum MessageLayout {
             break;
           }
         }
-        // When the top row has no text, preserve the same fraction of the visible element.
-        const anchor = mark ?? element;
+        // A wrapping container can grow below its image when the text reflows.
+        const anchor = mark ?? image ?? element;
         const before = anchor?.getBoundingClientRect();
         body.style.zoom = String(scale);
         body.style.transform = '';

@@ -91,16 +91,22 @@
     #expect(abs(position - 450) <= 2)
   }
 
-  @Test(.timeLimit(.minutes(1))) @MainActor
-  func messageZoomKeepsTheVisiblePointOfAnImageBesideText() async throws {
+  @Test(.timeLimit(.minutes(1)), arguments: [false, true]) @MainActor
+  func messageZoomKeepsTheVisiblePointOfAnImageBesideText(wrapped: Bool) async throws {
     let view = try await loadedMessage("<p>Invoice</p>")
     _ = try await view.callAsyncJavaScript(
       """
       const image = document.createElement('img');
       image.width = 80;
       image.height = 1200;
-      document.body.replaceChildren(image, 'Invoice');
-      """, contentWorld: .defaultClient)
+      if (wrapped) {
+        const container = document.createElement('div');
+        container.append('See ', image, ' Invoice details'.repeat(120));
+        document.body.replaceChildren(container);
+      } else {
+        document.body.replaceChildren(image, 'Invoice');
+      }
+      """, arguments: ["wrapped": wrapped], contentWorld: .defaultClient)
     try await MessageLayout.apply(to: view, scale: 2, fitWide: true)
     _ = try await view.callAsyncJavaScript(
       "window.scrollTo(0, 1200)", contentWorld: .defaultClient)
