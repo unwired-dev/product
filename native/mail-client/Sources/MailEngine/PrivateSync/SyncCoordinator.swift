@@ -34,6 +34,7 @@ import MailDomain
         try await reconcile()
         let profiles = ProfileDirectory(vault: vault)
         try await profiles.refresh(command)
+        if case .refresh = command { try await vault.reportActivity() }
         return
       } catch SyncFailure.rotationRequired where attempt == 0 {
         try await vault.catchUp()

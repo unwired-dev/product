@@ -1,14 +1,16 @@
 public struct TrustedDeviceSummary: Sendable, Identifiable {
-  public let id, name, platform: String
-  public let registeredAt, lastSeenAt: Double
+  public let id, name: String
+  public let kind: String?
+  public let registeredAt: Double
+  public let activeAt: Double?
   public let current: Bool
 
-  public init(id: String, name: String, platform: String, registeredAt: Double, lastSeenAt: Double, current: Bool) {
+  public init(id: String, name: String, kind: String?, registeredAt: Double, activeAt: Double?, current: Bool) {
     self.id = id
     self.name = name
-    self.platform = platform
+    self.kind = kind
     self.registeredAt = registeredAt
-    self.lastSeenAt = lastSeenAt
+    self.activeAt = activeAt
     self.current = current
   }
 }
@@ -81,6 +83,7 @@ public typealias SyncedDescriptor = (
   func purgeMailbox(_ id: String) async throws
 
   func refreshProfiles() async throws
+  func reportActivity() async throws
   func assignedProfile(_ connection: String) throws -> String
   func assign(_ connection: String, to profile: String) async throws -> Bool
 }

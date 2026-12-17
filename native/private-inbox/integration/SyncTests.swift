@@ -303,6 +303,50 @@ extension PrivateInboxTests {
     #expect(try resumed.backupPrompt(account: account).recovery == nil)
   }
 
+  @Test @MainActor func onlySealedReportsSupplyTrustedDeviceActivity() async throws {
+    let fixture = SyncFixture()
+    defer { fixture.cleanup() }
+    let (store, _, engine) = fixture.device()
+    guard case .account(let active) = try await engine.signIn(.google) else {
+      Issue.record("Missing first account")
+      return
+    }
+    let account = active.account
+    let backend = fixture.backend
+    let id = try #require(store.saved().product?.trustedDeviceId)
+    let ring = try store.publishedVault().ring
+    let own = try ring.identifier("device", id)
+    let peer = "other-device"
+    let other = try ring.identifier("device", peer)
+    backend.devices[account.id, default: []].append(peer)
+    func report(_ device: String) throws -> StoredPayload {
+      try fixture.row(store.sealProfileRecord([
+        "kind": "device", "device": device, "version": 1, "deviceKind": "mac", "activeAt": 1000.0,
+      ]))
+    }
+    func otherDevice() async throws -> TrustedDeviceSummary? {
+      try await engine.devices(for: account).trusted.first { $0.id == peer }
+    }
+    let missing = try #require(try await otherDevice())
+    #expect(missing.kind == nil && missing.activeAt == nil)
+    let prior = try report(id)
+    backend.records[account.id, default: [:]][own] = prior
+    backend.records[account.id]?[other] = StoredPayload(
+      payloadIdentifier: other, encryptedPayload: prior.encryptedPayload, updatedAt: prior.updatedAt)
+    let unreadable = try #require(try await otherDevice())
+    #expect(unreadable.kind == nil && unreadable.activeAt == nil)
+    backend.records[account.id]?[other] = try report(peer)
+    _ = try await engine.synchronize(for: account)
+    let refreshed = try #require(backend.records[account.id]?[own])
+    #expect(refreshed != prior)
+    let remote = try #require(try await otherDevice())
+    #expect(remote.kind == "mac" && remote.activeAt == 1000)
+    _ = try await engine.synchronize(for: account)
+    #expect(backend.records[account.id]?[own] == refreshed)
+    backend.devices[account.id]?.removeAll { $0 == peer }
+    #expect(try await otherDevice() == nil)
+  }
+
   @Test @MainActor func authorizedDevicesRecoverAndRotateAcrossRestart() async throws {
     let fixture = SyncFixture()
     defer { fixture.cleanup() }
@@ -329,9 +373,9 @@ extension PrivateInboxTests {
     let roster = try await engine.devices(for: account)
     let id = try #require(roster.pending.first)
     let current = try #require(roster.trusted.first(where: { $0.current }))
-    #expect(current.registeredAt == current.lastSeenAt - 60000)
+    #expect(current.registeredAt == fixture.backend.clock - 60000 && current.activeAt == nil)
     #expect(current.id == (try creator.saved().product?.trustedDeviceId))
-    #expect(current.name == "Test iPhone" && current.platform == "ios")
+    #expect(current.name == "Test iPhone" && current.kind == RegistrationStore.deviceKind)
     fixture.backend.beforeList = { _, _ in throw RegistrationError.unavailable }
     _ = try await engine.synchronize(.approve(request: id, code: code), for: account)
     fixture.backend.beforeList = nil
@@ -436,7 +480,7 @@ extension PrivateInboxTests {
     _ = try await engine.signIn(.google)
     let backend = fixture.backend
     backend.beforeList = { account, prefix in
-      guard prefix == "mailbox.", let id = backend.records[account]?.keys.first else { return }
+      guard prefix == "mailbox.", let id = backend.records[account]?.keys.first(where: { $0.hasPrefix("mailbox.") }) else { return }
       backend.beforeList = nil
       let payload = try store.sealMailboxDescriptor(
         id, ["address": "same@example.invalid", "provider": "gmail", "epoch": "replacement"])

@@ -137,9 +137,8 @@ extension SessionVault {
   private struct Device: Decodable {
     let id: String
     let deviceEncryptionPublicKey: String?
-    let displayName, platform: String
+    let displayName: String
     let registeredAt: Double
-    let lastSeenAt: Double
   }
 
   private func pending() async throws -> [Pending] {
@@ -150,14 +149,53 @@ extension SessionVault {
     try await result(.query, "productAccount:listTrustedDevices")
   }
 
+  // The roster grants membership only. Activity is client-reported under a
+  // device-bound identifier, never inferred from server request timestamps.
+  private func reports() async throws -> (values: [String: TrustedDeviceRecord], revisions: [String: Double]) {
+    var values = [String: TrustedDeviceRecord]()
+    var revisions = [String: Double]()
+    try await pages("device.") { rows in
+      for row in rows { revisions[row.payloadIdentifier] = row.updatedAt }
+      for case let fields as [String: Any] in try store.openProfileRecords(rows.map(object)) {
+        let report = try JSONDecoder().decode(TrustedDeviceRecord.self,
+          from: JSONSerialization.data(withJSONObject: fields))
+        values[report.device] = report
+      }
+    }
+    return (values, revisions)
+  }
+
+  public func reportActivity() async throws {
+    guard let product = try store.saved().product, product.pending != true else { throw RegistrationError.unavailable }
+    let id = product.trustedDeviceId
+    let records = try await reports()
+    let kind = RegistrationStore.deviceKind
+    let now = Date().timeIntervalSince1970 * 1000
+    let previous = records.values[id]
+    if let previous, previous.deviceKind == kind, now - previous.activeAt < 900_000 { return }
+    let version = previous?.version ?? 0
+    guard version < Int.max else { throw RegistrationError.unavailable }
+    var args = try store.sealProfileRecord([
+      "kind": "device", "device": id, "version": version + 1, "deviceKind": kind, "activeAt": now,
+    ])
+    guard let identifier = args["payloadIdentifier"] as? String else { throw RegistrationError.unavailable }
+    args["expectedUpdatedAt"] = records.revisions[identifier]
+    let saved: StoredPayload = try await write("productSync:putEncryptedPayloadIfUnchanged", args)
+    guard saved.payloadIdentifier == identifier else { throw RegistrationError.unavailable }
+  }
+
   public func roster() async throws -> (
-    pending: [String], trusted: [(id: String, name: String, platform: String, registeredAt: Double, lastSeenAt: Double, current: Bool)]
+    pending: [String], trusted: [(id: String, name: String, kind: String?, registeredAt: Double, activeAt: Double?, current: Bool)]
   ) {
     guard let product = try store.saved().product else { throw RegistrationError.unavailable }
     let requests = try await pending()
+    let activity = try await reports().values
     let trusted = try await devices()
     return (requests.map(\.pendingDeviceId), trusted.map {
-      ($0.id, $0.displayName, $0.platform, $0.registeredAt, $0.lastSeenAt, $0.id == product.trustedDeviceId)
+      let current = $0.id == product.trustedDeviceId
+      let record = activity[$0.id]
+      return ($0.id, $0.displayName, current ? RegistrationStore.deviceKind : record?.deviceKind,
+        $0.registeredAt, current ? nil : record?.activeAt, current)
     })
   }
 

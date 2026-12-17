@@ -35,8 +35,8 @@ extension AppleSession: PrivateSyncOperations {
   public func roster() async throws -> (pending: [String], trusted: [TrustedDeviceSummary]) {
     let roster = try await run(vault.roster)
     return (roster.pending, roster.trusted.map {
-      TrustedDeviceSummary(id: $0.id, name: $0.name, platform: $0.platform,
-        registeredAt: $0.registeredAt, lastSeenAt: $0.lastSeenAt, current: $0.current)
+      TrustedDeviceSummary(id: $0.id, name: $0.name, kind: $0.kind,
+        registeredAt: $0.registeredAt, activeAt: $0.activeAt, current: $0.current)
     })
   }
   public func contactEmail(account: MailboxScope.Account) throws -> String? {
@@ -77,6 +77,7 @@ extension AppleSession: PrivateSyncOperations {
     try await run { try await vault.purgeMailbox(id) }
   }
   public func refreshProfiles() async throws { try await run(vault.refreshProfiles) }
+  public func reportActivity() async throws { try await run(vault.reportActivity) }
   public func assignedProfile(_ connection: String) throws -> String {
     try read { try vault.assignedProfile(connection) }
   }

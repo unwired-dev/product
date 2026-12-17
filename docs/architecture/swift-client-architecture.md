@@ -192,6 +192,11 @@ prompt. The [existing protocol](private-product-sync.md) and Convex routes are u
   remain blocked. An authenticated retry can show the same winning key
   without another write. Confirmation checks the final group and re-reads
   the authoritative wrapper before retiring the proposal.
+  The Trusted Devices list takes membership and registration dates from
+  the roster. Only [sealed device reports](../adr/devices.md#adr-0079-report-a-trusted-devices-kind-and-last-activity-in-sealed-records)
+  supply another device’s kind and last activity. Each device refreshes
+  its own report at sync after 15 minutes or if missing, unreadable or
+  reporting a different kind.
 - [SyncCoordinator](../../native/mail-client/Sources/MailEngine/PrivateSync/SyncCoordinator.swift)
   takes the descriptor reconciliation rules from
   [product-sync.ts](../../packages/mail-core/src/product-sync.ts). The vault

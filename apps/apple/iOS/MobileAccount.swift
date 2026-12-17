@@ -573,21 +573,46 @@
       }.padding(.vertical, 10).frame(minHeight: regular ? 61 : 68, alignment: .leading)
     }
 
+    private func deviceSymbol(_ device: TrustedDeviceSummary) -> String {
+      switch device.kind {
+      case "iphone": "iphone"
+      case "ipad": "ipad"
+      case "mac": "laptopcomputer"
+      default: "laptopcomputer.and.iphone"
+      }
+    }
+
+    private func activity(_ device: TrustedDeviceSummary) -> String {
+      if device.current {
+        return text(UIDevice.current.userInterfaceIdiom == .pad ? "revocation.thisIpad" : "revocation.thisIphone")
+      }
+      guard let activeAt = device.activeAt else {
+        let added = Date(timeIntervalSince1970: device.registeredAt / 1000)
+        return text("revocation.added", ["date": added.formatted(date: .abbreviated, time: .omitted)])
+      }
+      let date = Date(timeIntervalSince1970: activeAt / 1000)
+      let calendar = Calendar.autoupdatingCurrent
+      let today = calendar.isDateInToday(date)
+      if today || calendar.isDateInYesterday(date) {
+        return text(today ? "revocation.lastActiveToday" : "revocation.lastActiveYesterday",
+          ["time": date.formatted(date: .omitted, time: .shortened)])
+      }
+      return text("revocation.lastActive", ["date": date.formatted(.relative(presentation: .named))])
+    }
+
     @ViewBuilder private func devices(_ account: AccountSession) -> some View {
       card(account, detail: true)
       VStack(alignment: .leading, spacing: 10) {
-        group("Trusted Devices") {
+        group(text("revocation.title")) {
           if let trusted {
             ForEach(trusted) { device in
               if device.id != trusted.first?.id { Divider() }
               HStack(spacing: 12) {
-                Image(systemName: device.platform == "macos" ? "laptopcomputer" : (device.platform == "ipados" ? "ipad" : "iphone"))
+                Image(systemName: deviceSymbol(device))
                   .frame(width: regular ? 20 : 24).foregroundStyle(colors.ink)
-                let seen = Date(timeIntervalSince1970: device.lastSeenAt / 1000)
-                let date = seen.formatted(.relative(presentation: .named))
-                caption(device.name, device.current ? (UIDevice.current.userInterfaceIdiom == .pad ? "This iPad" : "This iPhone") : "Last active \(date)")
+                caption(device.name, activity(device))
                 Spacer()
-                if device.current { Text("Current Device").foregroundStyle(colors.secondary) }
+                if device.current { Text(text("revocation.currentDevice")).foregroundStyle(colors.secondary) }
               }
             }
           } else if let rosterFailure {
@@ -598,7 +623,7 @@
             Button(title) { Task { await loadDevices(account, renew: renew) } }.frame(minHeight: 52)
           } else { ProgressView().frame(minHeight: 52) }
         }.task(id: account.account) { await loadDevices(account) }
-        Text("Your devices hold the keys for sync. Approve a new device from one you already trust.")
+        Text(text("revocation.footer"))
           .font(.footnote).foregroundStyle(colors.secondary).padding(.horizontal, 16)
       }
       group(text("recovery.label")) {
@@ -642,12 +667,12 @@
         let tablet = UIDevice.current.userInterfaceIdiom == .pad
         let now = Date.now.timeIntervalSince1970 * 1000
         trusted = [
-          .init(id: "mac", name: "Mara’s MacBook Pro", platform: "macos", registeredAt: 1791676800000,
-            lastSeenAt: now - 3600000, current: false),
-          .init(id: "phone", name: "Mara’s iPhone", platform: "ios", registeredAt: 1791676800000,
-            lastSeenAt: now - 3600000, current: !tablet),
-          .init(id: "pad", name: "iPad Air", platform: "ipados", registeredAt: 1791676800000,
-            lastSeenAt: now - 259200000, current: tablet)
+          .init(id: "mac", name: "Mara’s MacBook Pro", kind: "mac", registeredAt: 1791676800000,
+            activeAt: now - 3600000, current: false),
+          .init(id: "phone", name: "Mara’s iPhone", kind: "iphone", registeredAt: 1791676800000,
+            activeAt: tablet ? now - 3600000 : nil, current: !tablet),
+          .init(id: "pad", name: "iPad Air", kind: "ipad", registeredAt: 1791676800000,
+            activeAt: tablet ? nil : now - 259200000, current: tablet)
         ]
       #endif
     }
