@@ -842,6 +842,40 @@ extension PrivateInboxTests {
     #expect(try vault.drafts(account: fixture.account).defaultSenders().isEmpty)
   }
 
+  @Test @MainActor func gmailAliasHistoryRecognizesWithdrawnSendersOnlyForTheOriginalMailbox() async throws {
+    let fixture = SyncFixture()
+    defer { fixture.cleanup() }
+    let (store, adapter, session) = fixture.device()
+    _ = try await session.signIn(.google)
+    _ = try await session.authorize(.gmail)
+    let local = try #require(adapter.localMailboxes().connections.first)
+    let vault = SessionVault(store)
+    let access = try vault.drafts(account: fixture.account)
+    let generation = store.mailboxGeneration(local.id).uuidString
+    let address = "past@example.invalid"
+    let names = try await access.rememberAliases(connection: local.id, generation: generation, current: [address])
+    #expect(names == [address])
+    let rows = fixture.backend.records[fixture.account, default: [:]].filter { $0.key.hasPrefix("mailbox-alias.") }
+    #expect(rows.count == 1)
+    let row = try #require(rows.values.first)
+    #expect(!row.payloadIdentifier.contains(address))
+    let sealed = try JSONEncoder().encode(row.encryptedPayload)
+    #expect(sealed.range(of: Data(address.utf8)) == nil)
+    var saved = try store.saved()
+    saved.update(local.id) { $0.aliasHistory = nil }
+    try store.save(saved)
+    let restored = try await access.rememberAliases(connection: local.id, generation: generation, current: [])
+    #expect(restored == [address])
+    #expect(try access.previousAliases(local.id) == [address])
+    await #expect(throws: PrivateInboxError.mailboxInvalidated) {
+      try await access.manualAliases(connection: local.id, generation: generation)
+    }
+    saved = try store.saved()
+    saved.update(local.id) { $0.epoch = "replacement" }
+    try store.save(saved)
+    #expect(try vault.drafts(account: fixture.account).previousAliases(local.id).isEmpty)
+  }
+
   @Test @MainActor func encryptedNotificationRuleFollowsTheLiveMailbox() async throws {
     let fixture = SyncFixture()
     defer { fixture.cleanup() }

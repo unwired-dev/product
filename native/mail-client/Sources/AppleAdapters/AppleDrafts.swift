@@ -36,12 +36,12 @@ extension AppleSession {
     }
   }
 
-  public func identity(in scope: MailboxScope) throws -> (address: String, canSend: Bool) {
+  public func identity(in scope: MailboxScope) throws -> (address: String, canSend: Bool, previousAliases: [String]) {
     try read {
       let access = try vault.drafts(account: scope.account.id)
       let address = try access.receivingAddress(connection: scope.connection.id,
         generation: scope.generation, epoch: scope.connection.epoch)
-      return (address, try access.sender(scope.connection.id) != nil)
+      return (address, try access.sender(scope.connection.id) != nil, try access.previousAliases(scope.connection.id))
     }
   }
 
@@ -152,6 +152,12 @@ extension AppleDrafts: UnsubscribeOperations {
     }
     guard try sender(mailbox.connection) == mailbox else { throw DraftFailure.stale }
     return aliases
+  }
+
+  func rememberAliases(_ current: [String], for mailbox: DeliveryMailbox) async throws -> [String] {
+    try await run {
+      try await access.rememberAliases(connection: mailbox.connection, generation: mailbox.generation, current: current)
+    }
   }
 
   func verify(_ mailbox: DeliveryMailbox) async throws {

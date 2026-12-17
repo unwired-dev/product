@@ -41,14 +41,16 @@ import MailDomain
     }
   }
 
-  package func aliases(in scope: MailboxScope) async throws -> [Draft.Sender] {
+  package func aliases(in scope: MailboxScope) async throws -> (current: [Draft.Sender], known: [Draft.Sender]) {
     let id = scope.connection.id
     guard vault.accountID == scope.account.id, let mailbox = try vault.sender(id),
       mailbox.generation == scope.generation, mailbox.epoch == scope.connection.epoch,
       mailbox.access == .verified, try vault.profile(id) == scope.profile else { throw DraftFailure.stale }
     let addresses = try await vault.aliases(mailbox)
+    let known = (try? await vault.rememberAliases(addresses, for: mailbox)) ?? addresses
     guard try vault.sender(id) == mailbox, try vault.profile(id) == scope.profile else { throw DraftFailure.stale }
-    return addresses.map { Draft.Sender(connection: id, address: $0) }
+    func sender(_ address: String) -> Draft.Sender { .init(connection: id, address: address) }
+    return (addresses.map(sender), known.map(sender))
   }
 
   // The transport and its credentials stay with the original connection.

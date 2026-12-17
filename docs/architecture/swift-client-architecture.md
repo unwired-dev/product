@@ -1076,6 +1076,15 @@ and five attempts. Sending another code on the same connection
 invalidates the old one. Only the verified address and mailbox binding
 enter encrypted Product Sync. The verification message bypasses Drafts
 and the Outbox so it cannot be retried on another device.
+
+On iPhone and iPad, From groups the active Profile's sending addresses
+by mailbox and shows the provider and default. Manage Sending Identities
+opens Email Accounts after the usual Draft close decision. Replies and
+forwards match the original To and Cc within the receiving mailbox.
+The registration remembers earlier addresses for that mailbox incarnation.
+A remembered address can identify an unavailable sender, but cannot
+authorize delivery. Gmail requires a current accepted Send As address.
+
 The Outbox checks that a selected alias still belongs to the original
 mailbox when accepting a Draft, claiming it and handing it to the provider.
 The message keeps its From header. Ordinary SMTP delivery uses the

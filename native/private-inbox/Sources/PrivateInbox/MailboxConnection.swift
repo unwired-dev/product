@@ -20,6 +20,12 @@ struct MailboxConnection: Codable {
   var epoch: String?
   // This device has read its descriptor back at `epoch`.
   var published: Bool?
+  // Recognition for replies only. A matching address still needs live authorization.
+  struct AliasHistory: Codable {
+    let epoch: String
+    let addresses: [String]
+  }
+  var aliasHistory: AliasHistory?
   // What this device had last read of the synchronized descriptor when it authorized the
   // connection: `observed` with `observedEpoch`, nil when there was no descriptor (empty for one
   // without an epoch). Only a later live descriptor at that known epoch proves no removal since;

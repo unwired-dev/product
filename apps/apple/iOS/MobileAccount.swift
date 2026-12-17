@@ -177,7 +177,12 @@
         } else if account.mailboxes.isEmpty {
           connect(account)
         } else {
-          settings(account)
+          settings(account).onAppear {
+            if scene?.showSendingIdentities == true {
+              scene?.showSendingIdentities = false
+              page = .mailboxes
+            }
+          }
         }
       }
     }

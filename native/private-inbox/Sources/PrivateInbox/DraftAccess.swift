@@ -232,7 +232,7 @@ import Foundation
   }
 }
 
-// An accepted manual Sending Identity is sealed to one mailbox incarnation.
+// Each verified address is sealed to one mailbox incarnation.
 // The message, code, challenge and provider credentials never enter this record.
 private struct VerifiedAliasRecord: SyncedRecord {
   static let kind = "mailbox-alias"
@@ -245,9 +245,9 @@ private struct VerifiedAliasRecord: SyncedRecord {
 }
 
 extension DraftAccess {
-  private func aliasScope(_ connection: String, generation: String) throws -> String {
+  private func aliasScope(_ connection: String, generation: String, gmail: Bool = false) throws -> String {
     _ = try verified(connection, generation: generation)
-    guard let mailbox = try store.saved().connection(connection), mailbox.receipt.mailProvider != .gmail,
+    guard let mailbox = try store.saved().connection(connection), (mailbox.receipt.mailProvider == .gmail) == gmail,
       let epoch = mailbox.epoch, mailbox.published == true else { throw PrivateInboxError.mailboxInvalidated }
     let record = try store.publishedVault().ring.identifier("mailbox", mailbox.receipt.account)
     return record + "\n" + epoch + "\n"
@@ -287,11 +287,65 @@ extension DraftAccess {
     guard try aliasScope(connection, generation: generation) == scope else {
       throw PrivateInboxError.mailboxInvalidated
     }
-    return opened.records.compactMap { row -> String? in
+    return Self.aliases(opened.records, in: scope)
+  }
+
+  private static func aliases(_ records: [Record], in scope: String) -> [String] {
+    records.compactMap { row -> String? in
       guard row.version == 1, let alias = row.draft, RegistrationStore.envelopeAddress(alias),
         row.id == scope + alias.lowercased() else { return nil }
       return alias
     }.sorted()
+  }
+
+  public func previousAliases(_ connection: String) throws -> [String] {
+    try validate()
+    guard let mailbox = try store.saved().connection(connection),
+      let history = mailbox.aliasHistory, history.epoch == mailbox.epoch else { return [] }
+    return history.addresses
+  }
+
+  // An old Gmail definition can identify a reply, but only the live Send As
+  // list authorizes delivery. Manual proofs are already published on verification.
+  public func rememberAliases(connection: String, generation: String, current: [String]) async throws -> [String] {
+    guard let sender = try sender(connection), sender.generation == generation else {
+      throw PrivateInboxError.mailboxInvalidated
+    }
+    let gmail = sender.provider == .gmail
+    let scope = try aliasScope(connection, generation: generation, gmail: gmail)
+    var addresses = current
+    if gmail {
+      let learned = try await remote { sync in
+        let opened = try await sync.readRecords(VerifiedAliasRecord.self, known: [])
+        let known = Self.aliases(opened.records, in: scope)
+        let published = Set(known.map { $0.lowercased() })
+        for alias in current where !published.contains(alias.lowercased()) {
+          try Task.checkCancellation()
+          guard RegistrationStore.envelopeAddress(alias),
+            try aliasScope(connection, generation: generation, gmail: true) == scope else {
+            throw PrivateInboxError.mailboxInvalidated
+          }
+          let record = VerifiedAliasRecord(id: scope + alias.lowercased(), version: 1, content: alias)
+          _ = try await sync.writeRecord(record, expected: nil)
+        }
+        return known
+      }
+      addresses += learned
+    }
+    return try await gate.perform {
+      guard try aliasScope(connection, generation: generation, gmail: gmail) == scope else {
+        throw PrivateInboxError.mailboxInvalidated
+      }
+      let previous = try previousAliases(connection)
+      var seen = Set(previous.map { $0.lowercased() })
+      let added = addresses.filter { RegistrationStore.envelopeAddress($0) && seen.insert($0.lowercased()).inserted }
+      guard !added.isEmpty else { return previous }
+      var saved = try store.saved()
+      let known = previous + added
+      saved.update(connection) { $0.aliasHistory = .init(epoch: sender.epoch, addresses: known) }
+      try store.save(saved)
+      return known
+    }
   }
 }
 

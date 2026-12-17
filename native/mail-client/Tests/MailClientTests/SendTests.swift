@@ -124,6 +124,9 @@ import Testing
 
   var verifiedAliases = [String]()
   func aliases(_ mailbox: DeliveryMailbox) async throws -> [String] { verifiedAliases }
+  func rememberAliases(_ current: [String], for mailbox: DeliveryMailbox) async throws -> [String] {
+    current + ["withdrawn@example.org"]
+  }
 
   func verify(_ mailbox: DeliveryMailbox) async throws { verifications += 1 }
 
@@ -222,7 +225,8 @@ import Testing
     epoch: vault.epoch, generation: vault.generation, profile: "personal")
   vault.verifiedAliases = ["alias@example.org"]
   let choices = try await outbox.aliases(in: scope)
-  #expect(choices == [Draft.Sender(connection: draft.connection, address: "alias@example.org")])
+  #expect(choices.current == [Draft.Sender(connection: draft.connection, address: "alias@example.org")])
+  #expect(choices.known.map(\.address) == ["alias@example.org", "withdrawn@example.org"])
   vault.epoch = "replaced"
   await #expect(throws: DraftFailure.stale) { try await outbox.aliases(in: scope) }
 }

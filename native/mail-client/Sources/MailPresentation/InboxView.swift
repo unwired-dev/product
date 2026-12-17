@@ -66,6 +66,8 @@ public nonisolated struct MailColors {
 
 public struct InboxConnection {
   let address: String
+  let providerLabel: String?
+  let previousAliases: [String]
   let workers: [MailboxWorker]
   let readOnly: Bool
   let canSend: Bool
@@ -73,9 +75,12 @@ public struct InboxConnection {
   let reconnect: () async -> Void
 
   public init(address: String, worker: MailboxWorker, canSend: Bool = true,
+    providerLabel: String? = nil, previousAliases: [String] = [],
     assistance: AssistanceSettings? = nil,
     reconnect: @escaping () async -> Void) {
     self.address = address
+    self.providerLabel = providerLabel
+    self.previousAliases = previousAliases
     self.canSend = canSend
     workers = [worker]
     readOnly = false
@@ -85,6 +90,8 @@ public struct InboxConnection {
 
   public init(readOnlyInboxes: [InboxConnection]) {
     address = "All Inboxes"
+    providerLabel = nil
+    previousAliases = []
     canSend = false
     readOnly = true
     workers = readOnlyInboxes.flatMap(\.workers)

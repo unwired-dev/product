@@ -210,6 +210,9 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
           account().commandsOverlay(scene, sheet: true)
         }
         .sheet(isPresented: $scene.draftList) { DraftList(scene: scene) }
+        .task(id: phase == .active && !scene.account ? scene.connection.profileBookmark : nil) {
+          if phase == .active && !scene.account { await scene.refreshSenders() }
+        }
         .task(id: phase == .active ? scene.connection.profileBookmark : nil) {
           if phase == .active { await scene.pins.reconnect() }
         }

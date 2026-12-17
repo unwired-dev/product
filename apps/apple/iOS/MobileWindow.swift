@@ -113,7 +113,9 @@
           let provider = try fixture.provider(account: store.accountID, directory: directory, unread: seed.unread)
           let mailbox = PilotMailbox(provider: provider, directory: directory, identifier: identifier, slot: index)
           try await mailbox.prepare(seed: seed.document, bodies: seed.bodies)
-          result.append(InboxConnection(address: fixture.address, worker: MailboxWorker(mailbox: mailbox, profile: "personal")) {
+          result.append(InboxConnection(address: fixture.address, worker: MailboxWorker(mailbox: mailbox, profile: "personal"),
+            providerLabel: fixture == .gmail ? "Gmail" : "iCloud Mail",
+            previousAliases: fixture == .gmail ? ["mara@novak.cz"] : []) {
             await mailbox.reconnect()
           })
         }
@@ -232,11 +234,15 @@
         unavailable = false
         guard let runtime = installation.runtime else { return }
         do {
-          guard let adapter = session.adapter else { return }
+          guard let adapter = session.adapter, case .account(let active) = installation.state else { return }
           let connections = try runtime.workers.map { worker in
             let identity = try adapter.identity(in: worker.scope)
+            let mailbox = active.mailboxes.first { $0.id == worker.scope.connection.id }
+            let domain = identity.address.split(separator: "@").last?.lowercased() ?? ""
+            let icloud = mailbox?.consent == nil && ["icloud.com", "me.com", "mac.com"].contains(domain)
+            let provider = session.catalog.text(icloud ? "imap.providers.icloud" : "mailProviders." + (mailbox?.consent?.rawValue ?? "imap"))
             return InboxConnection(address: identity.address, worker: worker, canSend: identity.canSend,
-              assistance: session.assistance) {}
+              providerLabel: provider, previousAliases: identity.previousAliases, assistance: session.assistance) {}
           }
           guard let first = runtime.workers.first else { return }
           let defaults = try adapter.defaultSenders(account: first.scope.account).mapValues {
@@ -254,7 +260,7 @@
             guard !mailboxes.isEmpty else { throw MailboxFailure.unavailable }
             let offline: @Sendable () -> any RemoteImages = { OfflineImages() }
             scene = MobileScene(connections: mailboxes, drafts: Self.drafts, outbox: nil, catalog: InterfaceCatalog(),
-              pins: Self.pins, settings: Self.mode == "settings", transfer: Self.mode == nil ? nil : offline)
+              pins: Self.pins, settings: Self.mode != nil, transfer: Self.mode == nil ? nil : offline)
             if Self.mode == "settings" { scene?.account = true }
             if Self.mode == "offer" { offer = .gmail }
           } catch { unavailable = true }

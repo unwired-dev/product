@@ -10,7 +10,7 @@ import Observation
   enum Problem: Equatable { case recipient, missing, address, attachment, sender, save(Action), editor, send, moved }
 
   let session: DraftSession
-  let senders: [Draft.Sender]
+  var senders: [Draft.Sender]
   let templates: [Draft.Template]
   private let admit: (DraftRevision) async throws -> Void
   private let expand: ((DraftRevision) throws -> Void)?

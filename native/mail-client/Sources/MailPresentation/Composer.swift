@@ -405,10 +405,31 @@ private struct ComposeForm: View {
     return Menu {
       #if os(iOS)
         if !model.senderAvailable { Text(reason(.sender)) }
+        if let mobile {
+          Section(mobile.senderProfileName) {
+            ForEach(model.senders, id: \.choiceID) { sender in
+              let selected = draft.connection == sender.connection && draft.from == sender.address
+              Button {
+                model.choose(sender)
+              } label: {
+                Text(sender.address)
+                Text(mobile.senderDescription(sender))
+                if selected { Image(systemName: "checkmark") }
+              }
+              .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+          }
+          if mobile.hasSettings {
+            Section {
+              Button { mobile.navigate(.sendingIdentities) } label: {
+                Label(label("manageIdentities"), systemImage: "gearshape")
+              }
+            }
+          }
+        } else { senderButtons }
+      #else
+        senderButtons
       #endif
-      ForEach(model.senders, id: \.connection) { sender in
-        Button(sender.address) { model.choose(sender) }
-      }
     } label: {
       if card {
         HStack(spacing: 7) {
@@ -423,6 +444,12 @@ private struct ComposeForm: View {
       } else {
         Text(label("fromLabel") + "  " + draft.from).lineLimit(1)
       }
+    }
+  }
+
+  private var senderButtons: some View {
+    ForEach(model.senders, id: \.choiceID) { sender in
+      Button(sender.address) { model.choose(sender) }
     }
   }
 
