@@ -1006,8 +1006,9 @@ the time today, Yesterday, the weekday or a short date. VoiceOver gets
 the full date and time, including in Search without day dividers.
 
 The reader’s More menu and row accessibility actions offer Move to Spam
-only for writable messages outside Spam and Trash. The action uses the
-message’s own mailbox, including in All Inboxes and Search. Microsoft must
+only for writable messages outside Spam and Trash. The action includes
+eligible saved messages in the same Thread and mailbox, even when Search
+matches only one. Drafts are excluded, including on replay. Microsoft must
 report a Junk folder and IMAP must support moving to a single resolved Junk
 folder. Undo uses the same window and mailbox as the original move.
 

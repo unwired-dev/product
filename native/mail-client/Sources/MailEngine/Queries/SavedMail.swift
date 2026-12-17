@@ -38,9 +38,23 @@ extension IMAPState {
 }
 
 extension MailboxWorker {
+  // Search and paging can hide siblings. Resolve them from the same saved
+  // folders as Pins, but group IMAP by conversation rather than by individual UID.
+  func spamTargets(_ selection: [MailboxProjection.Row], in inbox: Inbox) async throws -> [Row] {
+    for row in selection { try validate(row.source, in: inbox) }
+    let threads = Set(selection.map(\.id.thread.thread))
+    let result = try await saved(.pins, in: inbox, query: nil, pins: threads, byConversation: true)
+    let targets = result.rows.filter(result.canSpam)
+    let ids = Set(targets.map(\.id))
+    guard result.coverage.first?.failedFolders.isEmpty == true,
+      selection.allSatisfy({ ids.contains($0.id) }) else { throw MailboxFailure.invalidated }
+    for row in selection { try validate(row.source, in: inbox) }
+    return targets.map(\.source)
+  }
+
   /// One revision for the requested windows, history, overlays and saved bodies.
   func saved(_ view: MailView, in inbox: Inbox, query: SavedQuery?, pins: Set<String>,
-    pages: Int = 0, previous: MailboxProjection? = nil) async throws
+    pages: Int = 0, previous: MailboxProjection? = nil, byConversation: Bool = false) async throws
     -> MailboxProjection
   {
     let (base, state, initial) = try await savedState(view, in: inbox)
@@ -139,8 +153,9 @@ extension MailboxWorker {
     var result = MailboxProjection()
     for row in candidates.values {
       let message = row.message
-      if view == .pins && (!pins.contains(row.pinKey) || message.draft == true || message.labels.contains("DRAFT")) {
-        continue
+      if view == .pins {
+        let key = byConversation && !message.threadId.isEmpty ? message.threadId : row.pinKey
+        guard pins.contains(key), !message.isDraft else { continue }
       }
       var available: Bool?
       if let query {

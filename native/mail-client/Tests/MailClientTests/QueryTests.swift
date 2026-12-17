@@ -779,6 +779,47 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
   await window.close()
 }
 
+@Test func gmailSpamRefusesNewDraftOnReplay() async throws {
+  let gmail = Gmail(count: 1)
+  let worker = await gmail.worker()
+  try await worker.refresh()
+  let window = try SearchCoordinator(account: gmail.scope.account, profile: "personal", workers: [worker])
+  let row = try #require(try await window.project(.inboxes).rows.first)
+  try await window.select([row.id])
+  #expect(try await window.apply(.spam).changed == 1)
+  await gmail.change(["1"], to: ["DRAFT"], event: "labelsAdded")
+  try await worker.reconnect()
+  #expect(await gmail.effects == 0)
+  #expect(await gmail.state("1") == ["DRAFT"])
+  await window.close()
+}
+
+@Test func spamIncludesUnmatchedThreadMembersButNeverDrafts() async throws {
+  let gmail = Gmail(count: 1)
+  func message(_ id: String, _ labels: [String]) -> InboxMessage {
+    InboxMessage(id: id, threadId: "conversation", sender: "Pat", address: "pat@example.org",
+      subject: "Letter \(id)", preview: "", receivedAt: "2026-10-10T12:00:00.123Z",
+      labels: labels, recipients: nil, attachment: false, list: nil)
+  }
+  let state = InboxState(messages: [message("A", ["INBOX", "UNREAD"]), message("B", ["INBOX"]),
+    message("C", ["INBOX", "DRAFT"])], checkpoint: .init(historyId: "1"))
+  _ = try await gmail.commit(document: state.encoded(over: nil), expectedRevision: gmail.read().revision)
+  let window = try SearchCoordinator(account: gmail.scope.account, profile: "personal", workers: [await gmail.worker()])
+  let draft = try #require(try await window.project(.unified(.all)).rows.first { $0.message.id == "C" })
+  try await window.select([draft.id])
+  #expect(await !window.offers(.spam))
+  await #expect(throws: MailboxFailure.invalidated) { try await window.apply(.spam) }
+  let matches = try await window.project(.inboxes, query: "is:unread")
+  #expect(matches.rows.map(\.message.id) == ["A"])
+  try await window.select(Set(matches.rows.map(\.id)))
+  let result = try await window.apply(.spam)
+  #expect(result.changed == 2 && result.hasUndo)
+  #expect(try await window.project(.inboxes).rows.map(\.message.id) == ["C"])
+  #expect(try await window.undo().changed == 2)
+  #expect(try await window.project(.inboxes).rows.count == 3)
+  await window.close()
+}
+
 @Test func spamUsesTheSelectedMailboxAndKeepsUndo() async throws {
   let gmail = Gmail(count: 1)
   let imap = IMAPFixture(account: gmail.scope.account.id)

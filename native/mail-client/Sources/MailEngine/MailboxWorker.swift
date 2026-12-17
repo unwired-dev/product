@@ -545,6 +545,7 @@ public actor MailboxWorker {
       for row in rows {
         let id = UUID()
         guard let message = row.current(in: state) else { throw MailboxFailure.invalidated }
+        guard change.kind != .spam || !message.isDraft else { throw MailboxFailure.invalidated }
         if let original = row.imap {
           guard folderState != nil else { throw MailboxFailure.invalidated }
           try folderState?.enqueue(action, id: id, message: original, owner: owner, choices: imap?.transport.imapChoices ?? [:])
@@ -658,6 +659,9 @@ public actor MailboxWorker {
         graph == nil ? action.applied(to: labels) : action.graphApplied(to: labels)
       }
       var labels = try await membership(head)
+      // A message can become a Draft while the queue is offline. Settle
+      // through the normal rejection path without sending a modification.
+      if head.action.kind == .spam && labels?.contains("DRAFT") == true { labels = nil }
       var catalog: [GmailLabel]?
       if head.refused != true, let before = labels, applied(head.action, to: before) != before {
         guard head.count < 5 else { throw MailboxFailure.unavailable }

@@ -289,8 +289,10 @@ public actor SearchCoordinator {
         guard let source = sources[scope] else { outcome.failures[scope] = .invalidated; continue }
         group.addTask {
           do {
-            let undo = try await source.worker.organize(change, rows: rows.map(\.source), in: source.inbox)
-            return (scope, rows.count, undo, nil)
+            let targets = action == .spam
+              ? try await source.worker.spamTargets(rows, in: source.inbox) : rows.map(\.source)
+            let undo = try await source.worker.organize(change, rows: targets, in: source.inbox)
+            return (scope, targets.count, undo, nil)
           } catch { return (scope, 0, nil, error as? MailboxFailure ?? .unavailable) }
         }
       }

@@ -213,6 +213,9 @@ extension IMAPReader {
         return .applied(nil)
       }
       guard let destination = item.action.destination else { return .refused }
+      if item.action.kind == .spam && source.contains(where: { $0.lowercased() == "\\draft" }) {
+        return item.copied == nil ? .refused : .partial
+      }
       if let copy = item.copied {
         let _: Empty = try await session.read(.mark(message.uid, flag: .deleted, set: true))
         let _: Empty = try await session.read(.expunge(message.uid))

@@ -3,6 +3,8 @@ import MailContent
 import MailDomain
 
 extension InboxMessage {
+  var isDraft: Bool { draft == true || labels.contains("DRAFT") }
+
   static func newer(_ left: Self, _ right: Self) -> Bool {
     (left.receivedAt, left.id) > (right.receivedAt, right.id)
   }

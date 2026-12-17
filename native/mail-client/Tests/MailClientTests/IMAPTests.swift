@@ -255,6 +255,22 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
   #expect(await store.changes == ["move", "move"])
 }
 
+@Test(arguments: [true, false]) func imapSpamRefusesNewDraftOnReplay(copy: Bool) async throws {
+  let store = IMAPFixture(choices: ["junk": "Saved"])
+  if copy { await store.useCopy() }
+  let worker = MailboxWorker(mailbox: store, profile: "personal")
+  try await worker.refresh()
+  let inbox = try await worker.open(profile: "personal")
+  var updates = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await updates.next()?.rows.first)
+  try await worker.organize(.spam, row, in: inbox)
+  await store.setFlags(["\\Draft"])
+  try await worker.reconnect()
+  #expect(await store.changes.isEmpty)
+  #expect(try IMAPState.decode(await store.read().document).pending?.isEmpty == true)
+  await worker.close(inbox)
+}
+
 @Test func imapHistorySettlementAndChosenSpam() async throws {
   let store = IMAPFixture(choices: ["junk": "Saved", "trash": "Filed"])
   let worker = MailboxWorker(mailbox: store, profile: "personal")
