@@ -3,6 +3,63 @@ import MailDomain
 
 enum ReplacementMode { case template, typing, assistance }
 
+/// Positions are UTF-16 offsets in the native editor, including the newline between blocks.
+package struct SlashQuery: Equatable {
+  package let range: Range<Int>
+  package let text: String
+  private let block: Int
+
+  package init?(_ body: [Draft.Block], selection: Range<Int>) {
+    guard selection.isEmpty, selection.lowerBound >= 0, body.supportsNativeEditing else {
+      return nil
+    }
+    let caret = selection.lowerBound
+    var start = 0
+    for (index, line) in body.enumerated() {
+      guard let spans = line.spans else { return nil }
+      let value = spans.map(\.text).joined()
+      let end = start + value.utf16.count
+      if caret > end {
+        start = end + 1
+        continue
+      }
+      let position = String.Index(utf16Offset: caret - start, in: value)
+      guard line.kind != .code, position == value.endIndex || value.indices.contains(position)
+      else { return nil }
+      let typed = value[..<position].drop(while: \.isWhitespace)
+      guard typed.first == "/" else { return nil }
+      range = (caret - typed.utf16.count)..<caret
+      var offset = start
+      for span in spans {
+        offset += span.text.utf16.count
+        if offset > range.lowerBound {
+          guard span.marks?.contains(.code) != true else { return nil }
+          break
+        }
+      }
+      text = String(typed.dropFirst())
+      block = index
+      return
+    }
+    return nil
+  }
+
+  package func matches(_ title: String) -> Bool {
+    let wanted = text.drop(while: \.isWhitespace).lowercased()
+    let label = title.lowercased()
+    return label.hasPrefix(wanted) || label.contains(" " + wanted)
+  }
+
+  package func apply(to body: inout [Draft.Block], kind: Draft.Block.Kind?) throws {
+    let end = range.upperBound
+    guard kind != .table, SlashQuery(body, selection: end..<end) == self else {
+      throw DraftFailure.invalid
+    }
+    body = try body.replacing(range, with: Draft.paragraphs(""), mode: .typing).body
+    if let kind { body[block].kind = kind }
+  }
+}
+
 extension Array where Element == Draft.Block {
   public var text: String {
     map { $0.spans?.map(\.text).joined() ?? "\u{fffc}" }.joined(separator: "\n")

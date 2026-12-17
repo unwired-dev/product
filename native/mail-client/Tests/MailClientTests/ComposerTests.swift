@@ -7,6 +7,63 @@ import Testing
 private let sender = Draft.Sender(
   connection: "home", address: "me@example.org", signature: Draft.paragraphs("Me"))
 
+@Test func slashCommandEditsOnlyItsBlockAndPreservesStyledText() throws {
+  let prefix = "👋\n  "
+  var body = Draft.paragraphs(prefix + "/hea")
+  body[1].kind = .heading2
+  var suffix = try #require(Draft.paragraphs("Invoice").first?.spans?.first)
+  suffix.marks = [.bold]
+  let caret = body.text.utf16.count
+  body[1].spans?.append(suffix)
+  let query = try #require(SlashQuery(body, selection: caret..<caret))
+  #expect(query.matches("Heading 2"))
+  #expect(!query.matches("Subheading"))
+  #expect(query.range.lowerBound == prefix.utf16.count)
+  let original = body
+  try query.apply(to: &body, kind: .heading2)
+  #expect(body.text == prefix + "Invoice")
+  #expect(body[0] == original[0])
+  #expect(body[1].kind == .heading2)
+  #expect(body[1].spans?.last == suffix)
+  #expect(throws: DraftFailure.invalid) { try query.apply(to: &body, kind: .quote) }
+  #expect(body.text == prefix + "Invoice")
+  body = original
+  try query.apply(to: &body, kind: .quote)
+  #expect(body[1].kind == .quote)
+  #expect(body[1].spans?.last == suffix)
+  body = original
+  try query.apply(to: &body, kind: nil)
+  #expect(body[1].kind == .heading2)
+  #expect(body.text == prefix + "Invoice")
+}
+
+@Test func slashCommandStylesSubsequentTypingWithoutAddingALine() throws {
+  var body = Draft.paragraphs("/he")
+  let query = try #require(SlashQuery(body, selection: 3..<3))
+  try query.apply(to: &body, kind: .heading1)
+  #expect(body.text.isEmpty)
+  #expect(query.range.lowerBound == 0)
+  body = try body.editing("Invoice")
+  #expect(body.count == 1)
+  #expect(body.first?.kind == .heading1)
+  #expect(body.text == "Invoice")
+}
+
+@Test func slashCommandsIgnoreCodeAndNonemptySelections() throws {
+  var body = Draft.paragraphs("/  li")
+  let query = try #require(SlashQuery(body, selection: 5..<5))
+  #expect(query.matches("Numbered List"))
+  #expect(!query.matches("Outline"))
+  #expect(SlashQuery(Draft.paragraphs("/👋"), selection: 2..<2) == nil)
+  #expect(SlashQuery(body, selection: 1..<5) == nil)
+  #expect(SlashQuery(Draft.paragraphs("a/b"), selection: 3..<3) == nil)
+  body[0].kind = .code
+  #expect(SlashQuery(body, selection: 5..<5) == nil)
+  body[0].kind = .paragraph
+  body[0].spans?[0].marks = [.code]
+  #expect(SlashQuery(body, selection: 5..<5) == nil)
+}
+
 @Test func receivingAliasUsesOnlyVisibleAddressesOfTheSelectedMailbox() {
   let alias = Draft.Sender(connection: "home", address: "alias@example.org")
   let other = Draft.Sender(connection: "away", address: "away@example.org")

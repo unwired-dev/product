@@ -1033,7 +1033,12 @@ same lock as deletion. The last editor retires only checkpoints it owns.
 Invalidate the model on account replacement.
 The [native control](../../native/mail-client/Sources/MailPresentation/BodyEditor.swift)
 accepts plain text. A pending input method composition or a missing control
-cannot acknowledge the body. Tables and inline images stay in the semantic
+cannot acknowledge the body. On iPhone and iPad, typing `/` at the start of
+a block opens [Slash commands](../../native/mail-client/Sources/MailPresentation/SlashMenu.swift)
+at the caret. The native text view keeps focus. A Basic Block choice removes
+the query and changes the block kind in one undoable edit. Attach File removes
+the query before opening the same file picker as the toolbar. Neither action
+replaces the formatting of adjacent text. Tables and inline images stay in the semantic
 document and require the maintained editor for body editing and sending.
 [ADR 0080](../adr/0080-edit-the-draft-body-in-the-tiptap-page.md) still governs
 a page editor. The Swift composer uses no page, HTML or reader bridge.

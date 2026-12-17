@@ -19,6 +19,10 @@ import Observation
   private let opening: Placement
   private let openedID: String
   var expanded = false
+  var picking = false
+  #if os(iOS)
+    var slash: SlashMenu?
+  #endif
   public private(set) var closed = false
   public private(set) var busy = false
   public private(set) var question = false

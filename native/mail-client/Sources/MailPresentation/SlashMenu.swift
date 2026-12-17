@@ -1,0 +1,150 @@
+#if os(iOS)
+  import MailDomain
+  import MailEngine
+  import SwiftUI
+
+  struct SlashMenu {
+    struct Row: Equatable {
+      let kind: Draft.Block.Kind?
+      let title, icon, marker: String
+
+      func announcement(_ catalog: InterfaceCatalog) -> String {
+        marker.isEmpty
+          ? title
+          : catalog.text(
+            "drafts.slashMenu.marked", values: ["title": title, "marker": marker])
+      }
+    }
+
+    let query: SlashQuery
+    let rows: [Row]
+    var caret: CGRect
+    var highlight: Int?
+
+    init?(_ query: SlashQuery, catalog: InterfaceCatalog, caret: CGRect) {
+      let blocks: [(Draft.Block.Kind, String, String)] = [
+        (.paragraph, "textformat", ""), (.heading1, "H1", "#"), (.heading2, "H2", "##"),
+        (.heading3, "H3", "###"), (.bulleted, "list.bullet", "-"),
+        (.numbered, "list.number", "1."), (.quote, "text.quote", ">"),
+        (.code, "chevron.left.forwardslash.chevron.right", "```"),
+      ]
+      var options = blocks.map { kind, icon, marker in
+        let key = kind == .paragraph ? "drafts.slashMenu.text" : "drafts.blocks." + kind.rawValue
+        return Row(kind: kind, title: catalog.text(key), icon: icon, marker: marker)
+      }
+      options.append(
+        Row(
+          kind: nil, title: catalog.text("drafts.slashMenu.attachFile"), icon: "paperclip",
+          marker: ""))
+      rows = options.filter { query.matches($0.title) }
+      guard !rows.isEmpty else { return nil }
+      self.query = query
+      self.caret = caret
+      highlight = query.text.isEmpty ? nil : 0
+    }
+  }
+
+  extension ComposerModel {
+    func selectSlash(_ menu: SlashMenu, index: Int) {
+      guard let current = slash, current.query == menu.query, current.rows == menu.rows,
+        menu.rows.indices.contains(index), editor.view.isFirstResponder,
+        let selection = editor.selection, selection.isEmpty,
+        selection.lowerBound == menu.query.range.upperBound,
+        editor.finalText?.utf8.elementsEqual(draft.body.text.utf8) == true
+      else { return }
+      slash = nil
+      let previous = draft.body
+      let row = menu.rows[index]
+      edit { try menu.query.apply(to: &$0.body, kind: row.kind) }
+      guard draft.body != previous else { return }
+      editor.replace(body: previous, caret: menu.query.range.lowerBound)
+      if row.kind == nil { picking = true }
+    }
+  }
+
+  struct BodyAnchor: PreferenceKey {
+    static var defaultValue: Anchor<CGRect>? { nil }
+    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
+      value = nextValue() ?? value
+    }
+  }
+
+  struct SlashPanel: View {
+    let model: ComposerModel
+    let catalog: InterfaceCatalog
+    let menu: SlashMenu
+    let origin: CGPoint
+    let size: CGSize
+    @Environment(\.colorScheme) private var scheme
+    @State private var contentHeight: CGFloat = 0
+    @State private var position = ScrollPosition(edge: .top)
+
+    var body: some View {
+      let colors = MailColors(scheme: scheme)
+      let width = min(320, max(0, size.width - 16))
+      let x = min(max(8, origin.x - 8), size.width - width - 8)
+      let caret = menu.caret.offsetBy(dx: origin.x, dy: origin.y)
+      let below = size.height - caret.maxY - 8
+      let above = caret.minY - 8
+      let limit = min(420, contentHeight > 0 ? contentHeight : 420)
+      let flip = below < limit && above > below
+      let height = max(0, min(limit, flip ? above : below))
+      ScrollView {
+        VStack(spacing: 0) {
+          ForEach(menu.rows.indices, id: \.self) { i in
+            let row = menu.rows[i]
+            if i == 0 || row.kind == nil {
+              if i > 0 { Divider().padding(.vertical, 6) }
+              Text(
+                catalog.text(
+                  row.kind == nil ? "drafts.slashMenu.insert" : "drafts.slashMenu.basicBlocks")
+              )
+              .font(.footnote).foregroundStyle(colors.secondary)
+              .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+              .padding(.horizontal, 17).accessibilityAddTraits(.isHeader)
+            }
+            let selected = menu.highlight == i
+            Button {
+              model.selectSlash(menu, index: i)
+            } label: {
+              HStack(spacing: 10) {
+                Group {
+                  if row.icon.hasPrefix("H") {
+                    Text(verbatim: row.icon).font(.caption.weight(.semibold))
+                  } else {
+                    Image(systemName: row.icon).font(.subheadline)
+                  }
+                }.frame(width: 25, alignment: .leading).accessibilityHidden(true)
+                Text(row.title)
+                Spacer()
+              }
+              .padding(.horizontal, 17).frame(minHeight: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(selected ? .white : colors.primary)
+            .background(selected ? colors.accent : .clear, in: .rect(cornerRadius: 14))
+            .accessibilityLabel(row.announcement(catalog))
+            .accessibilityAddTraits(selected ? .isSelected : [])
+            .id(i)
+          }
+        }.scrollTargetLayout().padding(8)
+          .onGeometryChange(for: CGFloat.self) {
+            $0.size.height
+          } action: {
+            contentHeight = $0
+          }
+      }
+      .scrollPosition($position)
+      .onChange(of: menu.highlight) {
+        if let index = menu.highlight, index > 0 {
+          position.scrollTo(id: index)
+        } else {
+          position.scrollTo(edge: .top)
+        }
+      }
+      .frame(width: width, height: height)
+      .glassEffect(in: .rect(cornerRadius: 24))
+      .offset(x: x, y: flip ? caret.minY - height : caret.maxY)
+    }
+  }
+#endif

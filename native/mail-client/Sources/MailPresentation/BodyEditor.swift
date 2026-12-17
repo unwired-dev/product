@@ -16,7 +16,8 @@ final class BodyEditor: NSObject {
     var text: String { view.string }
     var selectionEnd: Int? { view.hasMarkedText() ? nil : NSMaxRange(view.selectedRange()) }
   #else
-    let view = UITextView()
+    let view = DraftTextView()
+    private var typedSlash = false
     var text: String { view.text }
     var selectionEnd: Int? { view.markedTextRange == nil ? NSMaxRange(view.selectedRange) : nil }
   #endif
@@ -49,6 +50,7 @@ final class BodyEditor: NSObject {
       view.allowsEditingTextAttributes = false
       view.dataDetectorTypes = []
       view.isScrollEnabled = false
+      view.model = model
       view.backgroundColor = .clear
       view.font = .preferredFont(forTextStyle: .body)
       view.adjustsFontForContentSizeCategory = true
@@ -61,10 +63,16 @@ final class BodyEditor: NSObject {
 
   func mount() { mounted = true }
   func unmount() {
+    #if os(iOS)
+      model?.slash = nil
+    #endif
     mounted = false
     if model?.mobileOwner?.composer !== model { model?.tearDown() }
   }
   func lock(_ locked: Bool) {
+    #if os(iOS)
+      if locked { model?.slash = nil }
+    #endif
     view.isEditable = !locked && model?.draft.body.supportsNativeEditing == true
   }
 
@@ -141,8 +149,94 @@ final class BodyEditor: NSObject {
     }
   }
 #else
+  final class DraftTextView: UITextView {
+    weak var model: ComposerModel?
+
+    override func layoutSubviews() {
+      super.layoutSubviews()
+      guard let menu = model?.slash, let end = selectedTextRange?.end else { return }
+      let caret = caretRect(for: end)
+      guard caret.height > 0, menu.caret != caret else { return }
+      Task { [weak self] in
+        guard let model = self?.model, model.slash?.query == menu.query else { return }
+        model.slash?.caret = caret
+      }
+    }
+
+    override var keyCommands: [UIKeyCommand]? {
+      guard model?.slash != nil, markedTextRange == nil else { return super.keyCommands }
+      return [
+        UIKeyCommand.inputUpArrow, UIKeyCommand.inputDownArrow,
+        UIKeyCommand.inputEscape, ".", "\t", "\r",
+      ].map { input in
+        let command = UIKeyCommand(
+          input: input, modifierFlags: input == "." ? .command : [],
+          action: #selector(handleSlash))
+        command.wantsPriorityOverSystemBehavior = true
+        return command
+      }
+    }
+
+    @objc private func handleSlash(_ command: UIKeyCommand) {
+      guard let model, let menu = model.slash, markedTextRange == nil else { return }
+      let index = menu.highlight ?? 0
+      switch command.input {
+      case "\t", "\r": model.selectSlash(menu, index: index)
+      case UIKeyCommand.inputUpArrow, UIKeyCommand.inputDownArrow:
+        let step = command.input == UIKeyCommand.inputUpArrow ? -1 : 1
+        let next = min(menu.rows.count - 1, max(0, index + step))
+        model.slash?.highlight = next
+        if let catalog = model.mobileOwner?.catalog {
+          AccessibilityNotification.Announcement(menu.rows[next].announcement(catalog)).post()
+        }
+      default: model.slash = nil
+      }
+    }
+  }
+
   extension BodyEditor: UITextViewDelegate {
-    func textViewDidChange(_ textView: UITextView) { changed() }
+    func textView(
+      _ textView: UITextView, shouldChangeTextInRanges ranges: [NSValue],
+      replacementText text: String
+    ) -> Bool {
+      typedSlash = text == "/" && ranges.count == 1
+      if let model, let menu = model.slash, textView.markedTextRange == nil,
+        text == "\n" || text == "\t"
+      {
+        model.selectSlash(menu, index: menu.highlight ?? 0)
+        return false
+      }
+      return true
+    }
+
+    func textViewDidChange(_ textView: UITextView) {
+      changed()
+      defer { typedSlash = false }
+      guard typedSlash || model?.slash != nil else { return }
+      guard let model, let catalog = model.mobileOwner?.catalog, let selection,
+        let end = textView.selectedTextRange?.end,
+        textView.isFirstResponder, textView.undoManager?.isUndoing != true,
+        textView.undoManager?.isRedoing != true,
+        text.utf8.elementsEqual(model.draft.body.text.utf8),
+        let query = SlashQuery(model.draft.body, selection: selection),
+        (typedSlash && query.text.isEmpty)
+          || model.slash?.query.range.lowerBound == query.range.lowerBound
+      else { model?.slash = nil; return }
+      model.slash = SlashMenu(query, catalog: catalog, caret: textView.caretRect(for: end))
+      if typedSlash && query.text.isEmpty {
+        AccessibilityNotification.Announcement(catalog.text("drafts.slashMenu.title")).post()
+      }
+    }
+
+    func textViewDidChangeSelection(_ textView: UITextView) {
+      guard let model, let menu = model.slash,
+        text.utf8.elementsEqual(model.draft.body.text.utf8)
+      else { return }
+      let caret = menu.query.range.upperBound
+      if selection != caret..<caret { model.slash = nil }
+    }
+
+    func textViewDidEndEditing(_ textView: UITextView) { model?.slash = nil }
   }
 
   struct NativeBody: UIViewRepresentable {

@@ -123,7 +123,7 @@ private struct ComposerHost: ViewModifier {
 #endif
 
 private struct ComposeForm: View {
-  let model: ComposerModel
+  @Bindable var model: ComposerModel
   let catalog: InterfaceCatalog
   let placement: ComposerModel.Placement
   #if os(iOS)
@@ -131,7 +131,6 @@ private struct ComposeForm: View {
   #endif
   @Environment(\.colorScheme) private var scheme
   @FocusState private var field: Draft.Field?
-  @State private var picking = false
   @State private var quoted = false
   @State private var discard = false
   private var draft: Draft { model.draft }
@@ -161,7 +160,7 @@ private struct ComposeForm: View {
   }
 
   @ViewBuilder private var tools: some View {
-    Button(label("assets.attachFile"), systemImage: "paperclip") { picking = true }
+    Button(label("assets.attachFile"), systemImage: "paperclip") { model.picking = true }
     Menu(label("actions"), systemImage: "ellipsis") {
       if !model.templates.isEmpty {
         Menu(label("templates.menu")) {
@@ -272,7 +271,11 @@ private struct ComposeForm: View {
               "This message contains a table or inline image. Open it in the full editor to edit or send it."
             )
           }
-          NativeBody(editor: model.editor).frame(minHeight: 100)
+          NativeBody(editor: model.editor)
+            #if os(iOS)
+              .anchorPreference(key: BodyAnchor.self, value: .bounds) { $0 }
+            #endif
+            .frame(minHeight: 100)
           if let signature = draft.signature {
             Label(
               draft.signatureEdit == .unedited
@@ -366,6 +369,15 @@ private struct ComposeForm: View {
     .background(MailColors(scheme: scheme).content)
     .tint(MailColors(scheme: scheme).primary)
     #if os(iOS)
+      .overlayPreferenceValue(BodyAnchor.self) { anchor in
+        if let anchor, let menu = model.slash, !model.busy, !model.question {
+          GeometryReader { proxy in
+            SlashPanel(
+              model: model, catalog: catalog, menu: menu, origin: proxy[anchor].origin,
+              size: proxy.size)
+          }
+        }
+      }
       .modifier(SheetCommands(scene: mobile, sheet: placement == .sheet))
     #endif
     .onAppear {
@@ -394,7 +406,7 @@ private struct ComposeForm: View {
     .confirmationDialog(label("discardConfirm"), isPresented: $discard) {
       Button(label("discardDraft"), role: .destructive) { perform(.discard) }
     }
-    .fileImporter(isPresented: $picking, allowedContentTypes: [.data]) { result in
+    .fileImporter(isPresented: $model.picking, allowedContentTypes: [.data]) { result in
       guard case .success(let url) = result else { return }
       let type =
         UTType(filenameExtension: url.pathExtension)?.preferredMIMEType

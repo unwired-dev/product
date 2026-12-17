@@ -20,4 +20,6 @@ On iPad, choose Export as PDF in the reader’s More menu to save the message to
 
 On iPhone and iPad, use Message Zoom in More to resize one formatted message or save the zoom level for this device. Settings → Reading lets you set the default zoom and choose whether wide messages fit the screen.
 
+In the Swift iPhone and iPad composer, type `/` at the start of a paragraph to choose a block style or attach a file. Type part of a command to narrow the list.
+
 The Swift export service can save cached mail as readable EML files with a JSON manifest. It requires confirmation that the files will be unencrypted and never requests missing mail from a server.
