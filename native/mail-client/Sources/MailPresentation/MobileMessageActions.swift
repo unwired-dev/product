@@ -43,6 +43,18 @@ import Observation
 #if os(iOS)
   import SwiftUI
 
+  struct ReaderResponses: View {
+    let scene: MobileScene
+
+    var body: some View {
+      Group {
+        Button("Reply", systemImage: "arrowshape.turn.up.left") { scene.respond(.reply) }
+        Button("Reply All", systemImage: "arrowshape.turn.up.left.2") { scene.respond(.replyAll) }
+        Button("Forward", systemImage: "arrowshape.turn.up.right") { scene.respond(.forward) }
+      }.disabled(!scene.canRespond)
+    }
+  }
+
   struct ReaderPin: View {
     let scene: MobileScene
     let row: MailboxProjection.Row
@@ -108,60 +120,62 @@ import Observation
       return scene.inbox.snapshot?.canTrash(row) == true
     }
 
-    var body: some View {
-      if UIDevice.current.userInterfaceIdiom == .pad || ReaderPin(scene: scene) != nil
-        || canMarkRead || canDelete
-        || reader.unsubscribe != nil || !reader.attachments.isEmpty
-      {
-        menu
-      }
-    }
-
-    private var menu: some View {
-      Menu("More", systemImage: "ellipsis") {
-        if UIDevice.current.userInterfaceIdiom == .phone { ReaderPin(scene: scene) }
-        if UIDevice.current.userInterfaceIdiom == .pad {
-          MessagePrintActions(
-            scene: scene,
-            print: {
-              output(.printer(printPage), failure: scene.catalog.text("reading.printFailed"))
-            },
-            export: exportPDF)
-        }
-        if let row = scene.inbox.selected, canMarkRead || canDelete {
-          Section {
-            if canMarkRead {
-              Button(
-                row.message.unread ? "Mark as Read" : "Mark as Unread",
-                systemImage: row.message.unread ? "envelope" : "envelope.badge"
-              ) {
-                scene.inbox.change(.toggleRead, row.id)
-              }
+    @ViewBuilder private var actions: some View {
+      if let row = scene.inbox.selected, canMarkRead || canDelete {
+        Section {
+          if canMarkRead {
+            Button(
+              row.message.unread ? "Mark as Read" : "Mark as Unread",
+              systemImage: row.message.unread ? "envelope" : "envelope.badge"
+            ) {
+              scene.inbox.change(.toggleRead, row.id)
             }
-            if scene.inbox.canSpam(row) {
-              Button(scene.catalog.text("contextMenu.spam"), systemImage: "xmark.bin") {
-                guard scene.composer == nil, scene.inbox.presentation === reader,
-                  scene.inbox.selection == row.id
-                else { return }
-                scene.inbox.change(.spam, row.id)
-              }.disabled(scene.composer != nil)
-            }
-            if canDelete {
-              Button("Delete", systemImage: "trash", role: .destructive) {
-                scene.inbox.change(.trash, row.id)
-              }
+          }
+          if scene.inbox.canSpam(row) {
+            Button(scene.catalog.text("contextMenu.spam"), systemImage: "xmark.bin") {
+              guard scene.composer == nil, scene.inbox.presentation === reader,
+                scene.inbox.selection == row.id
+              else { return }
+              scene.inbox.change(.spam, row.id)
+            }.disabled(scene.composer != nil)
+          }
+          if canDelete {
+            Button("Delete", systemImage: "trash", role: .destructive) {
+              scene.inbox.change(.trash, row.id)
             }
           }
         }
-        if reader.unsubscribe != nil {
-          Button("Unsubscribe…") { confirm = true }
-        }
-        ForEach(reader.attachments.indices, id: \.self) { i in
-          Button(reader.attachments[i].name, systemImage: "square.and.arrow.up") {
-            perform {
-              _ = try await reader.exportAttachment(at: i) { url, _ in try await share(url) }
-            }
-          }.disabled(!reader.attachments[i].downloadable)
+      }
+      if reader.unsubscribe != nil {
+        Button("Unsubscribe…") { confirm = true }
+      }
+      ForEach(reader.attachments.indices, id: \.self) { i in
+        Button(reader.attachments[i].name, systemImage: "square.and.arrow.up") {
+          perform {
+            _ = try await reader.exportAttachment(at: i) { url, _ in try await share(url) }
+          }
+        }.disabled(!reader.attachments[i].downloadable)
+      }
+    }
+
+    var body: some View {
+      Group {
+        if UIDevice.current.userInterfaceIdiom == .phone {
+          Menu("Reply", systemImage: "arrowshape.turn.up.left") {
+            ReaderResponses(scene: scene)
+            ReaderPin(scene: scene)
+            actions
+          }
+        } else {
+          ReaderMore(scene: scene, formatted: scene.inbox.body?.rich != nil && !fallback) {
+            MessagePrintActions(
+              scene: scene,
+              print: {
+                output(.printer(printPage), failure: scene.catalog.text("reading.printFailed"))
+              },
+              export: exportPDF)
+            actions
+          }
         }
       }
       .disabled(busy)

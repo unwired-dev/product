@@ -18,4 +18,6 @@ Changing the default sender preserves open Drafts. If another device changes the
 
 On iPad, choose Export as PDF in the reader’s More menu to save the message to Files.
 
+On iPhone and iPad, use Message Zoom in More to resize one formatted message or save the zoom level for this device.
+
 The Swift export service can save cached mail as readable EML files with a JSON manifest. It requires confirmation that the files will be unencrypted and never requests missing mail from a server.

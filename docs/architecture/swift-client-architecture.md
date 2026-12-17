@@ -826,8 +826,8 @@ measures the cost across both connections.
 
 For populated mobile fixtures, generate the testing project with
 `mise exec -- ruby apps/apple/create-project.rb --testing --mobile-fixtures=inbox`
-or replace `inbox` with `search`. Build the same Debug simulator scheme. The two
-variants append `.inbox` and `.search` to the mock mobile bundle identifier.
+or replace `inbox` with `search` or `reading`. Build the same Debug simulator scheme.
+Each variant appends its name to the mock mobile bundle identifier.
 Start with a fresh install to reset the local dates and encrypted mailbox.
 The Inbox variant gives Personal two mailboxes with nine and three unread
 messages. Choose All Inboxes to see both in Filters.
@@ -835,7 +835,9 @@ Open Ana’s Lisbon message for Commands, or open “Signing the lease
 on Thursday” in Drafts for the local PDF. The unsent draft resets at launch.
 Search for `lisbon` in the Search variant for four matches. The iPhone has a
 second mailbox for widening the search. The iPad uses one mailbox for the
-scope-free search state. Neither variant supplies registration, provider
+scope-free search state. In the Reading variant, open Lindqvist Studio’s
+“Invoice 2026-114” and choose Message Zoom from More. Starting at 100%, three
+Zoom In steps reach the approved 150% panel. No variant supplies registration, provider
 delivery or access to personal files.
 
 The same testing flag accepts `settings`, `pending`, `signin` and `connect`.
@@ -926,6 +928,13 @@ renders the page in memory. The host rechecks the reader and its displayed
 alternative before offering a protected, subject-named copy to the
 system Save to Files panel. Closing the panel removes the copy. Startup
 clears abandoned files from the same directory as the maintained client.
+
+On iPhone and iPad, Message Zoom scales only the displayed formatted document.
+It stays dimmed for plain text and after a WebKit fallback. Changing or closing
+the selection drops that window’s override. Use for All Messages stores the
+level in `UnwiredMessageZoom` on this device. The stored document, Print,
+PDF and Draft content stay unchanged. On iPhone the Reply menu holds the
+message actions, leaving Message Zoom in More.
 
 [Invitation responses](../../native/mail-client/Sources/MailEngine/Reader/InvitationResponses.swift)
 use the [maintained revision key](../invitation-responses.md). Swift preserves

@@ -4,7 +4,7 @@ require 'xcodeproj'
 Dir.chdir(__dir__)
 testing = ARGV.delete('--testing')
 mobile = ARGV.find { |arg| arg.start_with?('--mobile-fixtures=') }&.split('=', 2)&.last
-fixtures = %w[inbox search settings pending signin connect unavailable signout deletion offer]
+fixtures = %w[inbox search reading settings pending signin connect unavailable signout deletion offer]
 abort "Use --testing --mobile-fixtures=<#{fixtures.join('|')}>" if mobile && !(testing && fixtures.include?(mobile))
 # Explicit opt-in only. Ordinary pilot builds have no service configuration.
 registration = ARGV.delete('--registration')

@@ -4,6 +4,7 @@
   import WebKit
 
   #if os(iOS)
+    import MailPresentation
     typealias PlatformView = UIViewRepresentable
   #else
     typealias PlatformView = NSViewRepresentable
@@ -13,6 +14,9 @@
   struct IsolatedDocument: PlatformView {
     let rich: ReaderBody.Rich
     @Binding var fallback: Bool
+    #if os(iOS)
+      @Environment(\.receivedMessageScale) private var scale
+    #endif
 
     // A Mac selection can take one fresh, fully loaded blank view. Never return a
     // used view to the spare slot, even when two windows open messages together.
@@ -68,6 +72,9 @@
       let config = WKWebViewConfiguration()
       config.websiteDataStore = .nonPersistent()
       config.defaultWebpagePreferences.allowsContentJavaScript = false
+      #if os(iOS)
+        config.defaultWebpagePreferences.preferredContentMode = .mobile
+      #endif
       let view = WKWebView(frame: .zero, configuration: config)
       view.allowsLinkPreview = false
       return view
@@ -92,7 +99,9 @@
 
     #if os(iOS)
       func makeUIView(context: Context) -> WKWebView { makeView(context) }
-      func updateUIView(_ uiView: WKWebView, context: Context) {}
+      func updateUIView(_ uiView: WKWebView, context: Context) {
+        if uiView.pageZoom != scale { uiView.pageZoom = scale }
+      }
       static func dismantleUIView(_ view: WKWebView, coordinator: Coordinator) {
         view.navigationDelegate = nil
         view.stopLoading()

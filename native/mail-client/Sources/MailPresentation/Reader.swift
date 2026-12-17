@@ -12,6 +12,8 @@ struct Reader<Document: View>: View {
   #if os(iOS)
     @Environment(MobileScene.self) private var mobile: MobileScene?
     @State private var actionAnchor = UIView()
+    @AppStorage("UnwiredMessageZoom") private var storedZoom = 100
+    private var zoom: MessageZoom { model.messageZoom ?? MessageZoom(storedZoom) }
     private var topInset: CGFloat { compact ? 8 : 28 }
     private var inset: CGFloat { compact ? 24 : narrow ? 23 : 46 }
     @ScaledMetric private var subjectSize: CGFloat = 23
@@ -93,6 +95,9 @@ struct Reader<Document: View>: View {
       if let body = model.body {
         if let rich = body.rich, !fallback {
           render(rich, $fallback)
+            #if os(iOS)
+              .environment(\.receivedMessageScale, CGFloat(zoom.percent) / 100)
+            #endif
         } else {
           ScrollView {
             Text(body.plainText).frame(maxWidth: .infinity, alignment: .leading).textSelection(
@@ -163,20 +168,26 @@ struct Reader<Document: View>: View {
           archive
         }
         if let mobile {
-          if compact || narrow {
+          if compact || narrow || UIDevice.current.userInterfaceIdiom == .phone {
             if compact && UIDevice.current.userInterfaceIdiom == .pad {
               ToolbarItem(placement: .topBarLeading) {
                 CommandInput(scene: mobile, compactReader: true)
               }
             }
             ToolbarItem(placement: compact ? .bottomBar : .topBarTrailing) {
-              let pin =
-                UIDevice.current.userInterfaceIdiom == .phone ? ReaderPin(scene: mobile) : nil
-              Menu("Reply", systemImage: "arrowshape.turn.up.left") {
-                responses(mobile).disabled(!mobile.canRespond)
-                pin
+              if UIDevice.current.userInterfaceIdiom == .phone, let reader = model.presentation {
+                MobileMessageActions(
+                  scene: mobile, reader: reader, fallback: $fallback,
+                  showsDelete: true, anchor: actionAnchor)
+              } else {
+                let pin =
+                  UIDevice.current.userInterfaceIdiom == .phone ? ReaderPin(scene: mobile) : nil
+                Menu("Reply", systemImage: "arrowshape.turn.up.left") {
+                  ReaderResponses(scene: mobile)
+                  pin
+                }
+                .disabled(!mobile.canRespond && pin == nil)
               }
-              .disabled(!mobile.canRespond && pin == nil)
             }
           } else {
             if let row = model.selected, !model.readOnly, model.snapshot?.canTrash(row) == true {
@@ -188,7 +199,7 @@ struct Reader<Document: View>: View {
             }
             ToolbarSpacer(.fixed, placement: .topBarTrailing)
             ToolbarItemGroup(placement: .topBarTrailing) {
-              responses(mobile).disabled(!mobile.canRespond)
+              ReaderResponses(scene: mobile)
             }
             ToolbarSpacer(.fixed, placement: .topBarTrailing)
           }
@@ -197,16 +208,16 @@ struct Reader<Document: View>: View {
               ReaderPin(scene: mobile)
             }
           }
-          if let reader = model.presentation {
-            ToolbarItem(placement: compact ? .bottomBar : .topBarTrailing) {
+          ToolbarItem(placement: compact ? .bottomBar : .topBarTrailing) {
+            if UIDevice.current.userInterfaceIdiom == .pad, let reader = model.presentation {
               MobileMessageActions(
                 scene: mobile, reader: reader, fallback: $fallback, showsDelete: compact || narrow,
                 anchor: actionAnchor)
-            }
-          } else if UIDevice.current.userInterfaceIdiom == .pad {
-            ToolbarItem(placement: compact ? .bottomBar : .topBarTrailing) {
-              Menu("More", systemImage: "ellipsis") {
-                MessagePrintActions(scene: mobile, print: nil, export: nil)
+            } else {
+              ReaderMore(scene: mobile, formatted: model.body?.rich != nil && !fallback) {
+                if UIDevice.current.userInterfaceIdiom == .pad {
+                  MessagePrintActions(scene: mobile, print: nil, export: nil)
+                }
               }
             }
           }
@@ -220,14 +231,6 @@ struct Reader<Document: View>: View {
       #endif
     }
   }
-
-  #if os(iOS)
-    @ViewBuilder private func responses(_ scene: MobileScene) -> some View {
-      Button("Reply", systemImage: "arrowshape.turn.up.left") { scene.respond(.reply) }
-      Button("Reply All", systemImage: "arrowshape.turn.up.left.2") { scene.respond(.replyAll) }
-      Button("Forward", systemImage: "arrowshape.turn.up.right") { scene.respond(.forward) }
-    }
-  #endif
 
   private var addressLine: String? {
     let recipients = message.recipients.map {

@@ -10,7 +10,10 @@ import Observation
   private var reader: Task<Void, Never>?
   private(set) var loadedQuery: String?
   private(set) var snapshot: MailboxProjection?
-  private(set) var selection: MailboxProjection.ID?
+  private(set) var selection: MailboxProjection.ID? {
+    didSet { if selection != oldValue { messageZoom = nil } }
+  }
+  var messageZoom: MessageZoom?
   var transfer: (@Sendable () -> any RemoteImages)?
   private(set) var presentation: MessageReader?
   private(set) var body: ReaderBody?

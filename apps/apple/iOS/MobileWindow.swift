@@ -133,7 +133,7 @@
           mode == "offer" || (tablet && search) ? [.gmail] : [.gmail, .icloud]
         var result = [InboxConnection]()
         for (index, fixture) in mailboxes.enumerated() {
-          let seed = try fixture.seed(tablet: tablet, search: search)
+          let seed = try fixture.seed(tablet: tablet, search: search, reading: mode == "reading")
           let provider = try fixture.provider(
             account: store.accountID, directory: directory, unread: seed.unread)
           let mailbox = PilotMailbox(

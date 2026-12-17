@@ -79,7 +79,7 @@
           .allowsHitTesting(false)
           .popover(isPresented: $scene.editingFilters) {
             FilterChoices(scene: scene, compact: compact, draft: scene.filter)
-              .background { if !compact { FilterPopoverPlacement() } }
+              .background { if !compact { ArrowlessPopover(above: true) } }
               .presentationCompactAdaptation(.sheet)
           }
       }
@@ -87,12 +87,27 @@
   }
 
   // SwiftUI exposes the arrow edge but cannot hide the arrow. As in the Expo popover,
-  // UIKit centers an arrowless presentation on its source rect above the bottom bar.
-  private struct FilterPopoverPlacement: UIViewControllerRepresentable {
-    func makeUIViewController(context: Context) -> PlacementController { PlacementController() }
-    func updateUIViewController(_ controller: PlacementController, context: Context) {}
+  // UIKit centers an arrowless presentation on its source rect beside the toolbar.
+  struct ArrowlessPopover: UIViewControllerRepresentable {
+    let above: Bool
+    func makeUIViewController(context: Context) -> PlacementController {
+      let controller = PlacementController()
+      controller.above = above
+      return controller
+    }
+    func updateUIViewController(_ controller: PlacementController, context: Context) {
+      controller.above = above
+    }
 
     final class PlacementController: UIViewController {
+      var above = true {
+        didSet {
+          guard above != oldValue, let popover = parent?.popoverPresentationController else {
+            return
+          }
+          place(popover)
+        }
+      }
       private var observations: [NSKeyValueObservation] = []
       private var anchor = CGRect.null
       private var placed = CGRect.null
@@ -122,7 +137,8 @@
         let height = popover.presentedViewController.preferredContentSize.height
         guard !anchor.isNull, height > 0 else { return }
         let rect = CGRect(
-          x: anchor.minX, y: anchor.minY - 13 - height, width: anchor.width, height: height)
+          x: anchor.minX, y: above ? anchor.minY - 13 - height : anchor.maxY + 13,
+          width: anchor.width, height: height)
         guard rect != popover.sourceRect || !popover.permittedArrowDirections.isEmpty else {
           return
         }

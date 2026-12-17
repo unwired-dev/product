@@ -237,7 +237,12 @@
       tablet ? ["apartments", "132", "booking", "october"] : ["132", "booking", "reply", "tram"]
     #expect(matches.map(\.id) == ids)
     #expect(matches.allSatisfy { search.bodies[$0.id] != nil })
-    for seed in [inbox, search, other] {
+    let reading = try MobileMailbox.gmail.seed(tablet: tablet, search: false, reading: true)
+    #expect(reading.unread.count == 3 && !reading.unread.contains("invoice"))
+    let cached = try #require(reading.bodies["invoice"])
+    let invoice = try JSONDecoder().decode(CachedBody.self, from: Data(cached.utf8))
+    #expect(invoice.presentation().body.rich?.document.contains("48 000 CZK") == true)
+    for seed in [inbox, search, other, reading] {
       for (id, value) in seed.bodies {
         let body = try JSONDecoder().decode(CachedBody.self, from: Data(value.utf8))
         #expect(body.id == id && body.presentation().complete)
@@ -286,6 +291,12 @@
     #expect(first.body?.plainText == "Letter 132")
     #expect(second.body?.rich?.document.contains("Letter m1") == true)
     #expect(second.body?.rich?.document.contains("hidden") == false)
+    let zoom = MessageZoom(100)
+    #expect(MessageZoom(99) == zoom)
+    #expect(MessageZoom(50).smaller == nil && MessageZoom(300).larger == nil)
+    #expect(zoom.smaller?.percent == 85 && zoom.larger?.percent == 115)
+    second.messageZoom = zoom.larger
+    #expect(first.messageZoom == nil)
     let observing = try await worker.open(profile: "personal")
     let stale = try #require(try await snapshot(observing).rows.first { $0.message.id == "132" })
     first.archive()
@@ -295,7 +306,9 @@
     #expect(first.selection == nil && first.body == nil)
     #expect(second.selection?.message == "m1" && !second.canUndo)
     #expect(second.snapshot?.rows.map(\.message.id) == ["m1"])
+    #expect(second.messageZoom?.percent == 115)
     second.select(nil)
+    #expect(second.messageZoom == nil)
     #expect(second.body == nil && !second.canArchive)
     a.cancel()
     await a.value

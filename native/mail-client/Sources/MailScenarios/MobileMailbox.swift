@@ -5,7 +5,32 @@ import MailDomain
 public enum MobileMailbox: String, Sendable {
   case gmail, icloud
 
-  private enum Sender: Int { case tomas, ana, booking, jonas, mum, apple, lukas, notes }
+  private enum Sender: Int {
+    case tomas, ana, booking, jonas, mum, apple, lukas, notes
+    case klara, ben, invoice, petr
+
+    var example: (String, String, String) {
+      switch self {
+      case .klara:
+        (
+          "Klára Nováková", "Venue for the 24 November offsite",
+          "I’ve shortlisted two places in Karlín."
+        )
+      case .ben:
+        (
+          "Ben Ortiz", "Toolbar specs for the Mac build",
+          "The pinned group is eight points from the edge."
+        )
+      case .invoice:
+        (
+          "Lindqvist Studio", "Invoice 2026-114",
+          "Thanks for the quick turnaround on the brand review. The invoice for October is attached."
+        )
+      case .petr: ("Petr Dvořák", "Climbing on Saturday?", "I can bring the spare harness.")
+      default: PilotTrace.examples[rawValue]
+      }
+    }
+  }
 
   public var address: String { "mara.novak@\(rawValue).com" }
 
@@ -19,7 +44,10 @@ public enum MobileMailbox: String, Sendable {
       file: directory.appending(path: rawValue + ".json"), unread: unread)
   }
 
-  public func seed(tablet: Bool, search: Bool, now: Date = .now, calendar: Calendar = .current)
+  public func seed(
+    tablet: Bool, search: Bool, reading: Bool = false, now: Date = .now,
+    calendar: Calendar = .current
+  )
     throws
     -> (document: String, bodies: [String: String], unread: Set<String>)
   {
@@ -30,7 +58,7 @@ public enum MobileMailbox: String, Sendable {
       _ id: String, _ example: Sender, _ daysAgo: Int, _ hour: Int, _ minute: Int,
       read: Bool = false, subject: String? = nil, preview: String? = nil
     ) throws {
-      let (sender, title, snippet) = PilotTrace.examples[example.rawValue]
+      let (sender, title, snippet) = example.example
       let text = preview ?? snippet
       guard let day = calendar.date(byAdding: .day, value: -daysAgo, to: now),
         let date = calendar.date(bySettingHour: hour, minute: minute, second: 0, of: day)
@@ -38,15 +66,17 @@ public enum MobileMailbox: String, Sendable {
       if !read { unread.insert(id) }
       let ana = id == "132"
       let from = ana ? "ana.kovac@gmail.com" : "sender\(example.rawValue)@example.test"
-      let to = "Mara Novak <\(address)>, Jonas Weber <jonas@example.test>"
+      let to = "Mara Novak <\(address)>" + (reading ? "" : ", Jonas Weber <jonas@example.test>")
       rows.append([
         "id": id, "threadId": ana ? "original" : id, "sender": sender,
         "address": from,
-        "subject": subject ?? title, "recipients": ["Mara Novak", "Jonas Weber"], "preview": text,
+        "subject": subject ?? title,
+        "recipients": reading ? ["Mara Novak"] : ["Mara Novak", "Jonas Weber"], "preview": text,
         "receivedAt": date.ISO8601Format(), "unread": !read,
         "labels": read ? ["INBOX"] : ["INBOX", "UNREAD"],
       ])
-      let paragraphs = ana ? PilotTrace.paragraphs : [text]
+      var paragraphs = ana ? PilotTrace.paragraphs : [text]
+      if example == .invoice { paragraphs.append("Total 48 000 CZK, due 30 November.") }
       // The offline transcript cannot fetch missing correspondence or file metadata.
       bodies[id] = try json([
         "version": 2, "id": id, "text": paragraphs.joined(separator: "\n\n"),
@@ -61,6 +91,11 @@ public enum MobileMailbox: String, Sendable {
       try add(
         "travel", .jonas, 5, 15, 20, subject: "Lisbon train tickets",
         preview: "Our tickets are ready.")
+    } else if reading {
+      try add("offsite", .klara, 0, 9, 41)
+      try add("toolbar", .ben, 0, 9, 12)
+      try add("invoice", .invoice, 0, 8, 30, read: true)
+      try add("climbing", .petr, 0, 7, 58)
     } else {
       try add(
         "132", .ana, 0, tablet || search ? 8 : 10, 12,
