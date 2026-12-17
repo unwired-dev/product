@@ -972,7 +972,9 @@ restores All Inboxes or an individual Inbox and checks the connection and
 message identity against local rows before restoring a selection.
 
 For a populated comparison, run the signed Mac pilot with
-`UNWIRED_MAC_DESIGN=1`. Select Ana Kovač’s Lisbon message in Personal, open
+`UNWIRED_MAC_DESIGN=1`. Set `UNWIRED_MAC_APPEARANCE=light` or
+`UNWIRED_MAC_APPEARANCE=dark` to change only the pilot’s appearance.
+Select Ana Kovač’s Lisbon message in Personal, open
 a second window and switch it to Work. Use `UNWIRED_MAC_DESIGN=empty` to
 leave Work without a mailbox and check Manage Profiles. The pilot uses synthetic provider
 responses and the encrypted local Draft and Outbox stores. It does not send

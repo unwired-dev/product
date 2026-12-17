@@ -28,6 +28,13 @@ final class UnwiredMac: NSObject, NSApplicationDelegate, NSWindowRestoration {
   }
 
   func applicationWillFinishLaunching(_ notification: Notification) {
+    #if PILOT_TESTING
+      switch ProcessInfo.processInfo.environment["UNWIRED_MAC_APPEARANCE"] {
+      case "light": NSApp.appearance = NSAppearance(named: .aqua)
+      case "dark": NSApp.appearance = NSAppearance(named: .darkAqua)
+      default: break
+      }
+    #endif
     NSWindow.allowsAutomaticWindowTabbing = false
     installMenus()
   }

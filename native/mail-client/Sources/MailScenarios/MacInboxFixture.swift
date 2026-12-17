@@ -19,7 +19,7 @@ public enum MacInboxFixture: String, CaseIterable, Sendable {
 
   var labels: [[String: String]] {
     (self == .personal ? ["Receipts", "Travel"] : ["Family"]).enumerated().map {
-      ["id": "Label_\($0.offset)", "name": $0.element, "type": "user"]
+      ["id": "Label_\($0.offset)", "name": $0.element]
     }
   }
 
@@ -80,7 +80,9 @@ private actor DesignMailbox: GmailTransport {
       let message: GmailMessageID
       switch request {
       case .labels:
-        return GmailReply(status: 200, body: String(decoding: try JSONEncoder().encode(["labels": fixture.labels]), as: UTF8.self))
+        // The provider returns a type, but the persisted GmailLabel only stores id and name.
+        let labels = fixture.labels.map { $0.merging(["type": "user"]) { _, type in type } }
+        return GmailReply(status: 200, body: String(decoding: try JSONEncoder().encode(["labels": labels]), as: UTF8.self))
       case .metadata(let id), .modify(let id, _, _): message = id
       default: throw MailboxFailure.invalidated
       }

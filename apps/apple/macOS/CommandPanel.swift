@@ -221,7 +221,11 @@ struct CommandPanel: View {
       .padding(6).glassEffect(in: .rect(cornerRadius: 12)).shadow(color: .black.opacity(0.16), radius: 12, y: 5)
     }
     .buttonStyle(.plain)
-    .onAppear { focused = true }
+    .task {
+      // Let the overlay join the window before taking focus from the reader.
+      await Task.yield()
+      if !Task.isCancelled && host.palette && host.window.isKeyWindow { focused = true }
+    }
     // A background edit can make Send available. Only user input may retarget Return.
     .onChange(of: search, initial: true) { selected = rows.first { !$0.disabled }?.id }
     .onChange(of: moving) { selected = rows.first { !$0.disabled }?.id }

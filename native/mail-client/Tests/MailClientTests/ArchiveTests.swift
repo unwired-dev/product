@@ -285,6 +285,17 @@
     #expect(session.state == .idle)
   }
 
+  @Test(arguments: MacInboxFixture.allCases)
+  func macDesignInboxOpensWithMoveDestinations(_ fixture: MacInboxFixture) throws {
+    let file = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../Fixtures/archive-v1.json")
+    let trace = try JSONDecoder().decode(PilotTrace.self, from: Data(contentsOf: file))
+    let seed = try fixture.seed(trace: trace)
+    let owner = MailboxOwner(fixture.scope, profile: fixture.rawValue)
+    let inbox = try InboxState.decode(seed.document, owner: owner, graph: false)
+    #expect(!inbox.messages.isEmpty)
+    #expect(inbox.labels?.map(\.name) == (fixture == .personal ? ["Receipts", "Travel"] : ["Family"]))
+  }
+
   @Test func macPilotMoveAndUndoStayOnTheSelectedConnectionAcrossRelaunch() async throws {
     let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)

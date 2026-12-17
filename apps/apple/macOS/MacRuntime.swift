@@ -236,7 +236,8 @@ import Observation
   import MailScenarios
 
   func designConnections(trace: PilotTrace, identifier: String) async throws -> [InboxConnection] {
-    let name = identifier + ".design"
+    // Earlier synthetic caches contain provider-only keys rejected by the mailbox decoder.
+    let name = identifier + ".design-v2"
     let directory = URL.applicationSupportDirectory.appending(path: name)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     var connections = [InboxConnection]()

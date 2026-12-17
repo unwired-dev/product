@@ -79,9 +79,12 @@ import SwiftUI
     window.isRestorable = kind == .inbox
     window.isExcludedFromWindowsMenu = kind != .inbox
     if kind == .inbox { window.restorationClass = UnwiredMac.self }
-    window.contentMinSize = NSSize(width: kind == .inbox ? 760 : 640, height: 420)
     window.delegate = self
-    window.contentViewController = NSHostingController(rootView: DesktopContent(host: self))
+    let controller = NSHostingController(rootView: DesktopContent(host: self))
+    controller.sizingOptions = []
+    window.contentViewController = controller
+    window.contentMinSize = NSSize(width: kind == .inbox ? 760 : 640, height: 420)
+    window.setContentSize(size)
     window.center()
     connect(MacRuntime.shared.mail)
   }
