@@ -18,6 +18,8 @@ import Testing
   var proposal: String?
   var removalKeyCurrent = true
   var targetLeavesDuringRemoval = false
+  var delayRemoval = false
+  var delayedRemoval: BackendRequest?
   var acknowledgements = Set<String>()
   var hideRotationOnce = false
   var loseProfileReply = false
@@ -126,6 +128,7 @@ import Testing
         value = rotations[id] as Any? ?? NSNull()
       }
     case "productAccount:getKeyRotationProposal":
+      if proposal == nil { return (200, Data(#"{"status":"success","value":null}"#.utf8)) }
       #expect(args["proposalId"] as? String == proposal)
       value = ["keyEpoch": backend.epoch(account), "recoveryKeyCurrent": removalKeyCurrent] as [String: Any]
     case "productAccount:listTrustedDevices":
@@ -182,6 +185,13 @@ import Testing
         encryptedPayload: #require(backend.recovery[account]), updatedAt: recoveryRevision)))
     case "/trusted-devices/revoke":
       let target = try #require(args["trustedDeviceToRevokeId"] as? String)
+      if delayRemoval {
+        guard delayedRemoval != nil else {
+          delayedRemoval = request
+          throw URLError(.timedOut)
+        }
+        return (409, Data(#"{"code":"KEY_ROTATION_CONFLICT"}"#.utf8))
+      }
       if targetLeavesDuringRemoval {
         backend.devices[account]?.removeAll { $0 == target }
         return (409, Data(#"{"code":"KEY_ROTATION_CONFLICT"}"#.utf8))
@@ -479,8 +489,8 @@ extension PrivateInboxTests {
     #expect(try await otherDevice() == nil)
   }
 
-  @Test(arguments: [true, false]) @MainActor
-  func authorizedDevicesRecoverAndRotateAcrossRestart(retryBeforeRestart: Bool) async throws {
+  @Test(arguments: [true, false], [true, false]) @MainActor
+  func authorizedDevicesRecoverAndRotateAcrossRestart(retryBeforeRestart: Bool, loseDeviceKey: Bool) async throws {
     let fixture = SyncFixture()
     defer { fixture.cleanup() }
     let (creator, adapter, engine) = fixture.device()
@@ -576,8 +586,27 @@ extension PrivateInboxTests {
       try await engine.synchronize(.confirmRevocation("", proposal: prepared.proposal), for: account)
     }
     #expect(fixture.proposal == nil)
+    fixture.delayRemoval = loseDeviceKey
     await #expect(throws: SessionFailure.offline) {
       try await engine.synchronize(.confirmRevocation(entry, proposal: prepared.proposal), for: account)
+    }
+    if loseDeviceKey {
+      // Another admission changes the roster temporarily. Its sign-out can
+      // make the first request valid again, even after the retry conflicts.
+      fixture.backend.devices[account.id]?.append("temporary")
+      fixture.recoveryUnavailable = true
+      await #expect(throws: SessionFailure.offline) {
+        try await engine.synchronize(.confirmRevocation(entry, proposal: prepared.proposal), for: account)
+      }
+      fixture.recoveryUnavailable = false
+      await #expect(throws: SessionFailure.unavailable) {
+        try await engine.synchronize(.confirmRevocation(entry, proposal: prepared.proposal), for: account)
+      }
+      #expect(try adapter.preparedRemoval(account: account)?.proposal == prepared.proposal)
+      fixture.backend.devices[account.id] = savedDevices
+      fixture.delayRemoval = false
+      let delayed = try #require(fixture.delayedRemoval)
+      await #expect(throws: URLError.self) { try await fixture.send(delayed, keys: creator.keys) }
     }
     #expect(try creator.loadVault(account.id)?.revocation?.submitted == true)
     #expect(fixture.rotations[target] == nil)
@@ -590,14 +619,10 @@ extension PrivateInboxTests {
       #expect(try adapter.preparedRemoval(account: account) == nil)
     }
     fixture.removalKeyCurrent = retryBeforeRestart
+    if loseDeviceKey { try creator.keys.remove(creator.deviceKeyAccount(account.id)) }
     let (reopened, restored, restarted) = fixture.device(reopening: creator)
     _ = try await restarted.restore()
     #expect(try reopened.loadVault(account.id)?.revocation == nil)
-    let notice = try restored.supersededRemoval(account: account)
-    #expect(notice == (retryBeforeRestart ? nil : prepared.proposal))
-    #expect(try restored.supersededRemoval(account: account, acknowledging: cancelled.proposal) == notice)
-    _ = try restored.supersededRemoval(account: account, acknowledging: prepared.proposal)
-    #expect(try restored.supersededRemoval(account: account) == nil)
     // A removal can overtake a descriptor edit between the rotation query and the CAS.
     let survivor = try #require(second.provider as? SyntheticGoogleRegistrationProvider)
     survivor.address = "changed@example.invalid"
@@ -605,7 +630,20 @@ extension PrivateInboxTests {
     _ = try await approval.authorize(.gmail, connection: record.id)
     #expect(fixture.staleWrites == 1)
     #expect(fixture.backend.records[account.id]?[record.record]?.encryptedPayload.keyVersion == 2)
-    #expect(fixture.acknowledgements.count == 2)
+    #expect(fixture.acknowledgements.count == (loseDeviceKey && !retryBeforeRestart ? 1 : 2))
+    if loseDeviceKey {
+      #expect(try reopened.saved().product?.pending == true)
+      let pending = try #require(reopened.saved().product?.trustedDeviceId)
+      let enrollment = try #require(restored.backupPrompt(account: account).enrollment)
+      _ = try await approval.synchronize(.approve(request: pending, code: enrollment), for: account)
+      _ = try await restarted.synchronize(for: account)
+      #expect(try reopened.saved().product?.pending != true)
+    }
+    let notice = try restored.supersededRemoval(account: account)
+    #expect(notice == (retryBeforeRestart ? nil : prepared.proposal))
+    #expect(try restored.supersededRemoval(account: account, acknowledging: cancelled.proposal) == notice)
+    _ = try restored.supersededRemoval(account: account, acknowledging: prepared.proposal)
+    #expect(try restored.supersededRemoval(account: account) == nil)
     let ring = try #require(second.loadVault(account.id)?.ring)
     #expect(ring.current == 2)
     #expect(try ring.identifier("mailbox", "gmail:synthetic-product-subject") == record.record)
