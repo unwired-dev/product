@@ -392,11 +392,30 @@ extension PrivateInboxTests {
     let epoch = try #require(local.epoch)
     let vault = SessionVault(store)
     let address = try #require(store.saved().connection(local.id)?.receipt.address)
-    let row = try fixture.row(store.sealProfileRecord([
-      "kind": "sending", "profile": "default", "version": 1,
-      "identity": ["record": local.record, "epoch": epoch, "address": address],
-    ]))
-    fixture.backend.records[fixture.account, default: [:]][row.payloadIdentifier] = row
+    func choice(_ version: Int) throws -> StoredPayload {
+      try fixture.row(store.sealProfileRecord([
+        "kind": "sending", "profile": "default", "version": version,
+        "identity": ["record": local.record, "epoch": epoch, "address": address],
+      ]))
+    }
+    let row = try choice(2)
+    let key = row.payloadIdentifier
+    fixture.backend.records[fixture.account, default: [:]][key] = row
+    _ = try await session.synchronize(for: active.account)
+    let original = try vault.drafts(account: fixture.account)
+    #expect(try original.defaultSenders()["default"]?.connection == local.id)
+
+    // Restoration tolerates an unreadable record. It must still withdraw the old sender.
+    let other = try #require(fixture.backend.records[fixture.account]?[local.record])
+    fixture.backend.records[fixture.account]?[key] = StoredPayload(
+      payloadIdentifier: key, encryptedPayload: other.encryptedPayload, updatedAt: row.updatedAt)
+    _ = try await session.restore()
+    #expect(throws: PrivateInboxError.mailboxInvalidated) { try original.defaultSenders() }
+    #expect(try vault.drafts(account: fixture.account).defaultSenders().isEmpty)
+    fixture.backend.records[fixture.account]?[key] = try choice(1)
+    await #expect(throws: SyncFailure.changed) { try await session.synchronize(for: active.account) }
+    #expect(try vault.drafts(account: fixture.account).defaultSenders().isEmpty)
+    fixture.backend.records[fixture.account]?[key] = row
     _ = try await session.synchronize(for: active.account)
     let drafts = try vault.drafts(account: fixture.account)
     var saved = try store.saved()

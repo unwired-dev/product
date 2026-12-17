@@ -99,6 +99,13 @@ private struct ProfileState {
       })
     for (row, value) in zip(rows, values) {
       guard var fields = value as? Fields else {
+        // The opaque identifier cannot tell us which Profile lost its default.
+        // Retain each version and revision so an older record cannot restore it.
+        if row.payloadIdentifier.hasPrefix("profile-sending."), var defaults = state["sending"] as? [Fields] {
+          for index in defaults.indices { defaults[index]["identity"] = nil }
+          state["sending"] = defaults
+          changed = true
+        }
         readable = false
         continue
       }
