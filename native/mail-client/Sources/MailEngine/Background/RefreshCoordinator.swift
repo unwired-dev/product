@@ -133,6 +133,10 @@ import MailDomain
       let outcome = await task.value
       if outcome != .synchronized { result = outcome }
     }
+    return await finishWake(result)
+  }
+
+  private func finishWake(_ result: Result) async -> Result {
     guard !retired, !Task.isCancelled else { return .failed }
     await refreshReminderPreferences()
     guard !retired, !Task.isCancelled else { return .failed }
@@ -204,8 +208,8 @@ import MailDomain
         observe(.idle(id)) { [weak self] in
           try? await worker.watchIMAP { [weak self] in
             guard let self else { throw MailboxFailure.cancelled }
-            _ = await self.refresh(worker, signal: .idle).value
-            await self.updateNotifications()
+            let result = await self.refresh(worker, signal: .idle).value
+            _ = await self.finishWake(result)
           }
         }
       }

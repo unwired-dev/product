@@ -428,7 +428,7 @@ private struct WorkflowPreferences {
       remote = try Self.checked(record).mapValues(Self.plain)
     }
     var outgoing = remote
-    var sending = self
+    var pending = Fields()
     for key in Set(fields.keys).union(remote.keys) {
       let incoming = remote[key]
       guard var local = fields[key] else { fields[key] = incoming; continue }
@@ -462,12 +462,16 @@ private struct WorkflowPreferences {
       // it may encounter on the next pull, without including that history on the wire.
       if local["base"] != nil && !key.hasPrefix("hiddenSuggestion:") {
         local["sent"] = plain
-        sending.fields[key] = local
       }
+      pending[key] = local
       outgoing[key] = plain
       fields[key] = plain
     }
     guard !NSDictionary(dictionary: remote).isEqual(to: outgoing) else { return (nil, nil) }
+    // Keep what the pull already settled, including conflicts. Only the fields
+    // awaiting this upload still need their local edit and retry metadata.
+    var sending = self
+    sending.fields.merge(pending) { _, edit in edit }
     return try (Self.json(["profile": profile, "fields": outgoing]), sending.encoded())
   }
 }

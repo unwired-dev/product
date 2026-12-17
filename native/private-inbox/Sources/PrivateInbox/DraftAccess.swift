@@ -256,7 +256,7 @@ extension DraftAccess {
   private func requireAliasSession() throws {
     let saved = try store.saved()
     guard let session = store.session, session.provider == saved.provider, session.subject == saved.subject,
-      session.tokenExpiresAt.map({ $0 > Date().timeIntervalSince1970 }) ?? true
+      let expiry = session.tokenExpiresAt, expiry > Date().timeIntervalSince1970
     else { throw RegistrationError.staleAuthentication }
     _ = try store.draftSync(owner: account)
   }

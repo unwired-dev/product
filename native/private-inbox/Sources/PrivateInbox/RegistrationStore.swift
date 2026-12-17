@@ -86,6 +86,11 @@ struct GoogleRegistrationIdentity {
   let accessToken: String
   let scopes: Set<String>
   let tokenExpiresAt: Double
+
+  var productIdentity: ProductSignInIdentity {
+    ProductSignInIdentity(provider: .google, subject: subject, idToken: idToken,
+      credential: credential, contactEmail: nil, tokenExpiresAt: tokenExpiresAt)
+  }
 }
 
 struct AppleRegistrationIdentity {
@@ -576,9 +581,7 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
     switch signInProvider {
     case .google:
       let identity = try await provider.signIn(mail: false, hint: hint, settings: false)
-      return ProductSignInIdentity(
-        provider: .google, subject: identity.subject, idToken: identity.idToken,
-        credential: identity.credential, contactEmail: nil)
+      return identity.productIdentity
     case .apple:
       let identity = try await appleProvider().signIn()
       return ProductSignInIdentity(
@@ -607,9 +610,7 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
     let saved = try saved()
     guard saved.provider == .google else { throw RegistrationError.unavailable }
     let google = try await provider.refresh(saved.identityCredential)
-    let renewed = ProductSignInIdentity(
-      provider: .google, subject: google.subject, idToken: google.idToken,
-      credential: google.credential, contactEmail: nil)
+    let renewed = google.productIdentity
     identity = renewed
     return ["matches": opens(saved, renewed)]
   }

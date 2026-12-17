@@ -1069,7 +1069,9 @@ Email Accounts
 shows mailbox access, configured sending defaults and consent actions.
 The Swift alias service reads accepted Gmail Send As addresses. For
 Microsoft and SMTP, it sends a single message from the proposed address
-to itself. A code is valid on the requesting device for up to ten minutes
+to itself. Both sending the code and publishing the address require an
+unexpired Product Sign-In for this account, including after Google renewal.
+A code is valid on the requesting device for up to ten minutes
 and five attempts. Sending another code on the same connection
 invalidates the old one. Only the verified address and mailbox binding
 enter encrypted Product Sync. The verification message bypasses Drafts
@@ -1087,7 +1089,9 @@ end and switch sync independently. A window checks the schedule it showed
 before saving an edit so it cannot silently replace another window's change.
 Settings waits for local registration access. Private Sync releases that
 access during network requests and checks the initiating trusted device
-before accepting a result or handling revocation. A mail wake refreshes
+before accepting a result or handling revocation. A successful pull saves
+remote choices and conflicts even if publishing local edits fails.
+A mail wake, including an IMAP IDLE change, refreshes
 the preferences of Profiles with reminders owned by this device before
 reconciling their alerts. New mail checks quiet hours again at each alert.
 Privacy & Data holds the on-device assistance controls. The Swift pilot
