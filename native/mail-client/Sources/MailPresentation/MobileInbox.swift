@@ -8,6 +8,7 @@
     let render: (ReaderBody.Rich, Binding<Bool>) -> Document
     let account: () -> Account
     @Environment(\.horizontalSizeClass) private var size
+    @Environment(\.colorScheme) private var scheme
     @SceneStorage("mailbox") private var mailbox: String?
     @SceneStorage("reader") private var reader: String?
     private struct Recovery: Identifiable {
@@ -24,6 +25,47 @@
       self.scene = scene
       self.account = account
       self.render = render
+    }
+
+    private var searchBar: some View {
+      let compact = size == .compact
+      let diameter: CGFloat = compact ? 48 : 46
+      let colors = MailColors(scheme: scheme)
+      return HStack(spacing: 12) {
+        if compact && !scene.searching {
+          Menu {
+            Button("Unread") { scene.query = "is:unread"; scene.searching = true }
+            Button("With Attachments") { scene.query = "has:attachment"; scene.searching = true }
+          } label: {
+            Image(systemName: "line.3.horizontal.decrease").font(.title3)
+              .frame(width: diameter, height: diameter).glassEffect(in: Circle())
+          }.accessibilityLabel("Filter")
+        }
+        if !compact { Color.clear.frame(width: diameter, height: 1); Spacer(minLength: 0) }
+        HStack(spacing: 8) {
+          Image(systemName: "magnifyingglass").font(.subheadline).foregroundStyle(colors.secondary)
+            .accessibilityHidden(true)
+          TextField("Search", text: $scene.query, prompt: Text("Search").foregroundColor(colors.secondary))
+            .focused($focused)
+            .autocorrectionDisabled().textInputAutocapitalization(.never)
+            .commandHeader(scene)
+        }
+        .padding(.horizontal, 16).frame(maxWidth: compact ? .infinity : 460, minHeight: diameter)
+        .glassEffect()
+        if !compact { Spacer(minLength: 0) }
+        if scene.searching {
+          Button("Cancel") { scene.searching = false }.frame(minHeight: 44)
+        } else {
+          NewMessage(scene: scene, diameter: diameter)
+        }
+      }
+      .buttonStyle(.plain).tint(colors.ink).foregroundStyle(colors.ink)
+      .padding(.horizontal, compact ? 28 : 16)
+      .background {
+        LinearGradient(colors: [.clear, colors.content.opacity(0.94), colors.content],
+          startPoint: .top, endPoint: .bottom)
+          .padding(.top, -60).ignoresSafeArea(edges: .bottom).allowsHitTesting(false)
+      }
     }
 
     public var body: some View {
@@ -44,27 +86,9 @@
               }
           }
         }
-        .safeAreaInset(edge: .bottom) {
+        .safeAreaInset(edge: .bottom, spacing: 0) {
           if scene.composer == nil && (size != .compact || scene.inbox.selection == nil) {
-            HStack(spacing: 12) {
-              Spacer(minLength: 0)
-              HStack {
-                Image(systemName: "magnifyingglass").accessibilityHidden(true)
-                TextField("Search Mail", text: $scene.query)
-                  .focused($focused)
-                  .autocorrectionDisabled().textInputAutocapitalization(.never)
-                  .commandHeader(scene)
-              }
-              .padding(.horizontal, 16).frame(maxWidth: size == .compact ? .infinity : 400, minHeight: 48)
-              .glassEffect()
-              if scene.searching {
-                Button("Cancel") { scene.searching = false }.frame(minHeight: 44)
-              } else {
-                if size != .compact { Spacer(minLength: 0) }
-                NewMessage(scene: scene).buttonStyle(.glass).controlSize(.large)
-              }
-            }
-            .padding(.horizontal, 20).padding(.bottom, 4)
+            searchBar
           }
         }
         .onChange(of: focused) {
@@ -150,9 +174,16 @@
   struct NewMessage: View {
     let scene: MobileScene
 
+    var diameter: CGFloat?
+
     var body: some View {
-      Button("New Message", systemImage: "square.and.pencil") { scene.open() }
-        .labelStyle(.iconOnly).keyboardShortcut("n")
+      Button { scene.open() } label: {
+        let label = Label("New Message", systemImage: "square.and.pencil").labelStyle(.iconOnly)
+        if let diameter {
+          label.frame(width: diameter, height: diameter).glassEffect(in: Circle())
+        } else { label }
+      }
+        .keyboardShortcut("n")
         .disabled(scene.opening || scene.composer != nil || !scene.connection.canSend)
     }
   }
@@ -173,19 +204,43 @@
     }
   }
 
+  private struct CommandAnchor: PreferenceKey {
+    struct Source {
+      let id: UUID
+      let bounds: Anchor<CGRect>
+    }
+    static var defaultValue: [Source] { [] }
+    static func reduce(value: inout [Source], nextValue: () -> [Source]) {
+      value += nextValue()
+    }
+  }
+
   struct CommandInput: View {
     let scene: MobileScene
+    @State private var id = UUID()
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-      Button { scene.palette = true } label: {
-        Label("Commands", systemImage: "command").labelStyle(.iconOnly)
-        if scene.compact {
-          Text("⌘K").font(.caption).foregroundStyle(.secondary)
-        } else {
-          Text("Commands")
+      let colors = MailColors(scheme: scheme)
+      Button {
+        scene.commandSource = id
+        scene.palette = true
+      } label: {
+        HStack(spacing: 10) {
+          Image(systemName: "command").font(.footnote)
+          if !scene.compact {
+            Text("Commands").lineLimit(1)
+            Spacer(minLength: 0)
+          }
+          Text("⌘K").font(.caption)
         }
+        .font(.subheadline).foregroundStyle(colors.secondary)
+        .padding(.horizontal, 14).frame(maxWidth: scene.compact ? nil : 278, minHeight: 36)
+        .glassEffect()
+        .anchorPreference(key: CommandAnchor.self, value: .bounds) { [.init(id: id, bounds: $0)] }
+        .frame(minHeight: 44).contentShape(Rectangle())
       }
-      .buttonStyle(.glass).frame(minHeight: 44).accessibilityLabel("Open Command Palette")
+      .buttonStyle(.plain).accessibilityLabel("Open Command Palette")
     }
   }
 
@@ -212,8 +267,13 @@
               .keyboardShortcut("f").hiddenShortcut()
           }
         }
-        .overlay {
-          if scene.palette && active { CommandPalette(scene: scene) }
+        .overlayPreferenceValue(CommandAnchor.self) { sources in
+          if scene.palette && active {
+            GeometryReader { proxy in
+              let source = sources.first { $0.id == scene.commandSource } ?? sources.first
+              CommandPalette(scene: scene, anchor: source.map { proxy[$0.bounds] }, size: proxy.size)
+            }
+          }
         }
     }
 
@@ -224,7 +284,12 @@
 
   private struct CommandPalette: View {
     let scene: MobileScene
+    let anchor: CGRect?
+    let size: CGSize
+    @Environment(\.colorScheme) private var scheme
+    private var colors: MailColors { MailColors(scheme: scheme) }
     @State private var query = ""
+    @State private var navigating = false
     @State private var highlight = 0
     @FocusState private var focused: Bool
     @State private var target: MailboxProjection.ID?
@@ -232,6 +297,7 @@
 
     private struct Command {
       let group, title, symbol: String
+      let shortcut: String?
       let action: (() -> Void)?
 
       func matches(_ query: String) -> Bool {
@@ -249,28 +315,29 @@
 
     private var commands: [Command] {
       var rows = [Command]()
-      func add(_ group: String, _ title: String, _ symbol: String, enabled: Bool = true, run: @escaping () -> Void) {
-        rows.append(Command(group: group, title: title, symbol: symbol, action: enabled ? run : nil))
+      func add(_ group: String, _ title: String, _ symbol: String, _ shortcut: String? = nil, enabled: Bool = true, run: @escaping () -> Void) {
+        rows.append(Command(group: group, title: title, symbol: symbol, shortcut: shortcut, action: enabled ? run : nil))
       }
       if scene.composer == nil && !scene.account {
         let current = target != nil && inbox.selection == target
         let group = current ? "Selected Message · " + (inbox.selected?.message.subject ?? "") : "Selected Message"
         let ready = current && scene.canRespond
-        add(group, "Reply", "arrowshape.turn.up.left", enabled: ready) { scene.respond(.reply) }
-        if ready { add(group, "Reply All", "arrowshape.turn.up.left.2") { scene.respond(.replyAll) } }
-        add(group, "Forward", "arrowshape.turn.up.right", enabled: ready) { scene.respond(.forward) }
-        add(group, "Archive", "archivebox", enabled: current && inbox.canArchive) { inbox.archive() }
+        add(group, "Reply", "arrowshape.turn.up.left", "R", enabled: ready) { scene.respond(.reply) }
+        if ready { add(group, "Reply All", "arrowshape.turn.up.left.2", "⇧R") { scene.respond(.replyAll) } }
+        add(group, "Forward", "arrowshape.turn.up.right", "F", enabled: ready) { scene.respond(.forward) }
+        add(group, "Archive", "archivebox", "E", enabled: current && inbox.canArchive) { inbox.archive() }
         if current, let target, !inbox.readOnly {
           if let row = inbox.selected, inbox.snapshot?.canTrash(row) == true {
             add(group, "Delete", "trash") { inbox.change(.trash, target) }
           }
-          add(group, inbox.selected?.message.unread == true ? "Mark as Read" : "Mark as Unread", "envelope") {
+          let unread = inbox.selected?.message.unread == true
+          add(group, unread ? "Mark as Read" : "Mark as Unread", unread ? "envelope" : "envelope.badge") {
             inbox.change(.toggleRead, target)
           }
         }
-        add("App", "New Message", "square.and.pencil", enabled: scene.connection.canSend && !scene.opening && !scene.searching) { scene.open() }
+        add("App", "New Message", "square.and.pencil", "⌘N", enabled: scene.connection.canSend && !scene.opening && !scene.searching) { scene.open() }
       }
-      add("App", "Search Mail", "magnifyingglass") {
+      add("App", "Search Mail", "magnifyingglass", "⌘F") {
         scene.navigate(.search)
       }
       add("Go To", "Inbox", "tray") { scene.navigate(.inbox) }
@@ -285,62 +352,130 @@
       action()
     }
 
+    private func field(_ rows: [Command]) -> some View {
+      HStack(spacing: 12) {
+        Image(systemName: "command").font(.footnote).foregroundStyle(colors.secondary)
+        TextField("Type a command", text: $query,
+          prompt: Text("Type a command").foregroundColor(colors.secondary))
+          .focused($focused)
+          .autocorrectionDisabled().textInputAutocapitalization(.never)
+          .onSubmit { if rows.indices.contains(highlight) { run(rows[highlight]) } }
+        if !scene.compact {
+          Button("esc") { scene.palette = false }.font(.caption).buttonStyle(.plain)
+            .padding(.horizontal, 6).padding(.vertical, 3).background(colors.rule, in: .rect(cornerRadius: 5))
+            .accessibilityLabel("Close").keyboardShortcut(.cancelAction)
+        }
+      }
+      .font(scene.compact ? .body : .subheadline)
+      .padding(.horizontal, 16).frame(minHeight: scene.compact ? 44 : 36)
+      .foregroundStyle(colors.primary)
+    }
+
+    private func results(_ rows: [Command]) -> some View {
+      let compact = scene.compact
+      return ScrollViewReader { reader in
+        ScrollView {
+          VStack(spacing: 0) {
+            if rows.isEmpty { Text("No Commands Found").padding() }
+            ForEach(rows.indices, id: \.self) { i in
+              let row = rows[i]
+              if i == 0 || rows[i - 1].group != row.group {
+                if i > 0 { colors.rule.frame(height: 1).padding(.horizontal, 10).padding(.vertical, 6) }
+                Text(row.group).font(.footnote.weight(.semibold)).foregroundStyle(colors.secondary)
+                  .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                  .padding(.horizontal, compact ? 14 : 12).padding(.top, 12).padding(.bottom, 4)
+              }
+              let selected = (!compact || navigating) && i == highlight
+              Button { run(row) } label: {
+                HStack(spacing: compact ? 12 : 10) {
+                  Image(systemName: row.symbol).font(compact ? .body : .subheadline)
+                    .frame(width: compact ? 26 : 22, height: compact ? 24 : 20).accessibilityHidden(true)
+                  Text(row.title)
+                  Spacer()
+                  if row.action == nil {
+                    Text(target == nil ? "Select a Thread" : "Not available").font(.caption)
+                  } else if !compact, let shortcut = row.shortcut {
+                    Text(shortcut).foregroundStyle(selected ? .white : colors.secondary)
+                  }
+                }
+                .font(compact ? .body : .subheadline)
+                .padding(.horizontal, compact ? 12 : 10).frame(minHeight: 44).contentShape(Rectangle())
+              }
+              .disabled(row.action == nil).buttonStyle(.plain)
+              .foregroundStyle(selected ? .white : colors.primary)
+              .background(selected ? colors.accent : .clear, in: .rect(cornerRadius: 10))
+              .id(i)
+            }
+          }.padding(.horizontal, 8)
+        }
+        .onChange(of: highlight) { reader.scrollTo(highlight) }
+      }
+    }
+
+    private func panel(_ rows: [Command]) -> some View {
+      VStack(spacing: 0) {
+        if scene.compact {
+          HStack(spacing: 12) {
+            field(rows).background(colors.commandField, in: Capsule())
+            Button("Cancel") { scene.palette = false }.keyboardShortcut(.cancelAction)
+              .foregroundStyle(colors.ink).frame(minHeight: 44)
+          }.padding(.leading, 16).padding(.trailing, 12).padding(.vertical, 4)
+        }
+        results(rows)
+        if scene.compact {
+          Capsule().fill(colors.secondary.opacity(0.35)).frame(width: 36, height: 5)
+            .padding(.vertical, 10).accessibilityHidden(true)
+        } else {
+          colors.rule.frame(height: 1).padding(.horizontal, 18)
+          HStack {
+            Text("↑↓  Select     return  Run     esc  Close")
+            Spacer()
+          }.font(.caption).foregroundStyle(colors.secondary).padding(.horizontal, 20).padding(.vertical, 12)
+        }
+      }
+    }
+
     var body: some View {
       let rows = commands
       let enabled = rows.indices.filter { rows[$0].action != nil }
-      ZStack(alignment: .top) {
-        Color.black.opacity(0.3).ignoresSafeArea().onTapGesture { scene.palette = false }
-        VStack(spacing: 0) {
-          HStack(spacing: 12) {
-            HStack(spacing: 12) {
-              Image(systemName: "command").font(.footnote).foregroundStyle(.secondary)
-              TextField("Type a command", text: $query).focused($focused)
-                .autocorrectionDisabled().textInputAutocapitalization(.never)
-                .onSubmit { if rows.indices.contains(highlight) { run(rows[highlight]) } }
-            }.padding(.horizontal, 16).frame(minHeight: 44)
-              .background(Color(uiColor: .secondarySystemBackground), in: Capsule())
-            Button("Cancel") { scene.palette = false }.keyboardShortcut(.cancelAction).frame(minHeight: 44)
-          }.padding(.horizontal).padding(.top, 8)
-          ScrollViewReader { reader in
-            ScrollView {
-              VStack(spacing: 0) {
-                if rows.isEmpty { Text("No Commands Found").padding() }
-                ForEach(rows.indices, id: \.self) { i in
-                  let row = rows[i]
-                  if i == 0 || rows[i - 1].group != row.group {
-                    Text(row.group).font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
-                      .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading).padding(10)
-                  }
-                  Button { run(row) } label: {
-                    HStack {
-                      Label(row.title, systemImage: row.symbol)
-                      Spacer()
-                      if row.action == nil { Text(target == nil ? "Select a Thread" : "Not available").font(.caption) }
-                    }.frame(minHeight: 44).contentShape(Rectangle()).padding(.horizontal, 10)
-                  }
-                  .disabled(row.action == nil).buttonStyle(.plain)
-                  .foregroundStyle(i == highlight ? Color.white : .primary)
-                  .background(i == highlight ? Color(white: 0.3) : .clear, in: .rect(cornerRadius: 10))
-                  .id(i)
-                }
-              }.padding(.horizontal, 8)
-            }.onChange(of: highlight) { reader.scrollTo(highlight) }
-          }
+      ZStack(alignment: .topLeading) {
+        Color.black.opacity(scene.compact ? 0.3 : 0.001)
+          .ignoresSafeArea().onTapGesture { scene.palette = false }
+        if scene.compact {
+          panel(rows)
+            .frame(maxHeight: 678)
+            .background(colors.content.ignoresSafeArea(edges: .top))
+            .clipShape(.rect(bottomLeadingRadius: 32, bottomTrailingRadius: 32))
+            .background(alignment: .top) {
+              colors.content.frame(height: 1).ignoresSafeArea(edges: .top)
+            }
+            .shadow(color: .black.opacity(0.22), radius: 20, y: 12)
+        } else {
+          let width = min(460, max(0, size.width - 16))
+          let x = min(max(anchor?.minX ?? 8, 8), size.width - width - 8)
+          let y = min(max(anchor?.minY ?? 8, 0), max(0, size.height - 230))
+          VStack(alignment: .leading, spacing: 8) {
+            field(rows)
+              .frame(width: min(278, width)).glassEffect()
+              .overlay { Capsule().stroke(colors.accent.opacity(0.45), lineWidth: 3).padding(-2) }
+            panel(rows)
+              .frame(width: width, height: min(658, max(0, size.height - y - 52)))
+              .glassEffect(in: .rect(cornerRadius: 14))
+              .shadow(color: .black.opacity(0.25), radius: 12, y: 6)
+          }.offset(x: x, y: y)
         }
-        .frame(maxWidth: scene.compact ? .infinity : 460, maxHeight: 680)
-        .background(Color(uiColor: .systemBackground), in: .rect(cornerRadius: 24))
-        .padding(.top, scene.compact ? 0 : 44)
-        .onAppear { target = inbox.selection; focused = true }
-        .onChange(of: enabled, initial: true) { highlight = enabled.first ?? -1 }
-        .onChange(of: query) { highlight = enabled.first ?? -1 }
-        .onKeyPress(keys: [.upArrow, .downArrow]) { press in
-          guard let position = enabled.firstIndex(of: highlight) else { return .ignored }
-          highlight = enabled[(position + (press.key == .upArrow ? -1 : 1) + enabled.count) % enabled.count]
-          return .handled
-        }
-        .background {
-          Button("Cancel") { scene.palette = false }.keyboardShortcut(".").hiddenShortcut()
-        }
+      }
+      .onAppear { target = inbox.selection; focused = true }
+      .onChange(of: enabled, initial: true) { highlight = enabled.first ?? -1 }
+      .onChange(of: query) { highlight = enabled.first ?? -1 }
+      .onKeyPress(keys: [.upArrow, .downArrow]) { press in
+        guard let position = enabled.firstIndex(of: highlight) else { return .ignored }
+        navigating = true
+        highlight = enabled[(position + (press.key == .upArrow ? -1 : 1) + enabled.count) % enabled.count]
+        return .handled
+      }
+      .background {
+        Button("Cancel") { scene.palette = false }.keyboardShortcut(".").hiddenShortcut()
       }
     }
   }

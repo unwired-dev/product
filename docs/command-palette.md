@@ -190,7 +190,10 @@ results never appear in the palette. The vocabulary lives in the
   top. Only the compact window's navigation-bar and From-row inputs show the ⌘K
   key cap, as the approved frames draw it
   ([#2670](https://github.com/unwired-dev/product/issues/2670)); the
-  regular-width inputs show the symbol and Commands alone.
+  regular-width inputs in Expo show the symbol and Commands alone.
+  The [Swift mobile host](architecture/swift-client-architecture.md#iphone-and-ipad-interactions)
+  follows the [wide iPad frame](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T/Unwired-Mail?node-id=113-32785)
+  with a ⌘K key cap in regular width and results beneath the active input.
 - On iPhone and iPad the palette is a panel attached to the top of the screen
   with the input focused, the software keyboard shown when needed, and the
   commands beneath; any command can be tapped without typing. Commands the

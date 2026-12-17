@@ -74,7 +74,8 @@ extension InboxConnection {
   var connection: InboxConnection { connections[index] }
   var composer: ComposerModel?
   var compact = false
-  var palette = false
+  var commandSource: UUID?
+  var palette = false { didSet { if !palette { commandSource = nil } } }
   public var account = false
   var draftList = false
   var readerWidth: CGFloat = 0

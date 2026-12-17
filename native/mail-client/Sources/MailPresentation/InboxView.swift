@@ -26,6 +26,7 @@ struct MailColors {
   var content: Color { token(0xFFFFFF, 0x1E1E1E) }
   var primary: Color { (scheme == .light ? Color.black : .white).opacity(0.85) }
   var secondary: Color { token(0x4F4F54, 0xB0B0B5) }
+  var commandField: Color { token(0xF2F2F7, 0x2B2B2B) }
   var accent: Color { token(0x3A3D44, 0x6A6E78) }
   var ink: Color { token(0x3A3D44, 0xC8CBD2) }
   var unread: Color { token(0x3A3D44, 0x7A7E88) }
