@@ -405,7 +405,7 @@ type EncryptedPayloadAtomicWrite = Readonly<
 >;
 
 type EncryptedPayloadAtomicMutation = Readonly<{
-  checks: readonly Infer<typeof encryptedPayloadCheckValidator>[];
+  checks: ReadonlyArray<Infer<typeof encryptedPayloadCheckValidator>>;
   deletes: readonly EncryptedPayloadRevision[];
   trustedDeviceId: Id<'trustedDevices'>;
   writes: readonly EncryptedPayloadAtomicWrite[];
