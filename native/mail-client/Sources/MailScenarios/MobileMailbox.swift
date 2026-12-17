@@ -5,12 +5,19 @@ import MailDomain
 public enum MobileMailbox: String, Sendable {
   case gmail, icloud
 
+  public enum Sample: String, Sendable { case inbox, search, reading, invitation }
+
   private enum Sender: Int {
     case tomas, ana, booking, jonas, mum, apple, lukas, notes
-    case klara, ben, invoice, petr
+    case klara, ben, invoice, petr, lena
 
     var example: (String, String, String) {
       switch self {
+      case .lena:
+        (
+          "Lena Fischer", "Invitation: Q4 roadmap review",
+          "Fri 6 Nov 2026, 14:00–15:00 · Room 3, Northwind Prague office"
+        )
       case .klara:
         (
           "Klára Nováková", "Venue for the 24 November offsite",
@@ -45,12 +52,13 @@ public enum MobileMailbox: String, Sendable {
   }
 
   public func seed(
-    tablet: Bool, search: Bool, reading: Bool = false, now: Date = .now,
+    tablet: Bool, sample: Sample = .inbox, now: Date = .now,
     calendar: Calendar = .current
   )
     throws
     -> (document: String, bodies: [String: String], unread: Set<String>)
   {
+    let search = sample == .search
     var rows = [[String: Any]]()
     var bodies = [String: String]()
     var unread = Set<String>()
@@ -65,24 +73,53 @@ public enum MobileMailbox: String, Sendable {
       else { throw MailboxFailure.unavailable }
       if !read { unread.insert(id) }
       let ana = id == "132"
-      let from = ana ? "ana.kovac@gmail.com" : "sender\(example.rawValue)@example.test"
-      let to = "Mara Novak <\(address)>" + (reading ? "" : ", Jonas Weber <jonas@example.test>")
+      let from =
+        switch example {
+        case .lena: "lena.fischer@northwind.example"
+        case .ana: "ana.kovac@gmail.com"
+        default: "sender\(example.rawValue)@example.test"
+        }
+      let single = sample == .reading || example == .lena
+      let to = "Mara Novak <\(address)>" + (single ? "" : ", Jonas Weber <jonas@example.test>")
       rows.append([
         "id": id, "threadId": ana ? "original" : id, "sender": sender,
         "address": from,
         "subject": subject ?? title,
-        "recipients": reading ? ["Mara Novak"] : ["Mara Novak", "Jonas Weber"], "preview": text,
+        "recipients": single
+          ? [example == .lena && !tablet ? "Mara" : "Mara Novak"] : ["Mara Novak", "Jonas Weber"],
+        "preview": text,
         "receivedAt": date.ISO8601Format(), "unread": !read,
         "labels": read ? ["INBOX"] : ["INBOX", "UNREAD"],
       ])
       var paragraphs = ana ? PilotTrace.paragraphs : [text]
       if example == .invoice { paragraphs.append("Total 48 000 CZK, due 30 November.") }
       // The offline transcript cannot fetch missing correspondence or file metadata.
-      bodies[id] = try json([
+      var body: [String: Any] = [
         "version": 2, "id": id, "text": paragraphs.joined(separator: "\n\n"),
         "headers": ["from": from, "to": to, "messageId": "<\(id)@example.test>"], "attachments": [],
         "html": paragraphs.map { "<p>\($0)</p>" }.joined(),
-      ])
+      ]
+      if example == .lena {
+        body["calendar"] = """
+          BEGIN:VCALENDAR
+          VERSION:2.0
+          METHOD:REQUEST
+          BEGIN:VEVENT
+          UID:roadmap@northwind.example
+          DTSTART;TZID=Europe/Lisbon:20261106T130000
+          DURATION:PT1H
+          ORGANIZER;CN=Lena Fischer:mailto:\(from)
+          ATTENDEE;RSVP=TRUE:mailto:\(address)
+          SUMMARY:Q4 roadmap review
+          LOCATION:Room 3\\, Northwind Prague office
+          END:VEVENT
+          END:VCALENDAR
+          """
+        body["text"] =
+          "Hi Mara,\n\nLet’s go through the Q4 roadmap before planning week. I’ll share the agenda on Wednesday."
+        body.removeValue(forKey: "html")
+      }
+      bodies[id] = try json(body)
     }
 
     if self == .icloud {
@@ -91,7 +128,7 @@ public enum MobileMailbox: String, Sendable {
       try add(
         "travel", .jonas, 5, 15, 20, subject: "Lisbon train tickets",
         preview: "Our tickets are ready.")
-    } else if reading {
+    } else if sample == .reading {
       try add("offsite", .klara, 0, 9, 41)
       try add("toolbar", .ben, 0, 9, 12)
       try add("invoice", .invoice, 0, 8, 30, read: true)
@@ -109,10 +146,14 @@ public enum MobileMailbox: String, Sendable {
           "october", .jonas, 3, 12, 0, subject: "Lisbon at the end of October?",
           preview: "Who is in for Lisbon at the end of October? Flights are still available.")
       } else {
-        try add("lease", .tomas, 0, 9, 41)
+        if sample == .invitation {
+          try add("roadmap", .lena, 0, 9, 41, read: true)
+        } else {
+          try add("lease", .tomas, 0, 9, 41)
+        }
         try add("climbing", .jonas, tablet ? 1 : 0, 7, 58)
         try add("wedding", .lukas, tablet ? 4 : 0, 10, 30)
-        try add("notes", .notes, tablet ? 5 : 0, 9, 0, read: true)
+        try add("notes", .notes, tablet ? 5 : 0, 9, 0, read: sample != .invitation)
         try add("lunch", .mum, tablet ? 4 : 1, 17, 0, read: true)
         try add("receipt", .apple, 4, 11, 0, read: true)
         try add(

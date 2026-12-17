@@ -68,7 +68,7 @@
   }
 
   // Synthetic messages only. Reopen the file (including the revision) on every read.
-  private actor Mailbox: CachedBodyStore, GmailTransport {
+  private actor Mailbox: CachedBodyStore, GmailTransport, RemoteImages {
     struct File: Codable {
       let revision: Int
       let document: String
@@ -90,8 +90,16 @@
       self.url = url
     }
 
+    private var bodies: [String: String]?
+    func cacheBodies(_ values: [String: String]) { bodies = values }
+    func image(_ url: URL) async throws(MailboxFailure) -> Data? {
+      Issue.record("Unexpected image request")
+      return nil
+    }
+
     func body(id: String, readOnly: Bool) -> String? {
-      #"{"version":2,"id":"\#(id)","html":"<p onclick='hidden()'>Letter \#(id)</p>"}"#
+      if let bodies { return bodies[id] }
+      return #"{"version":2,"id":"\#(id)","html":"<p onclick='hidden()'>Letter \#(id)</p>"}"#
     }
 
     func offline(_ value: Bool) { cacheOnly = value }
@@ -224,11 +232,11 @@
 
   @Test(arguments: [false, true]) @MainActor
   func mobileFixturesKeepMailboxScopeAndReopenTheLease(tablet: Bool) async throws {
-    let inbox = try MobileMailbox.gmail.seed(tablet: tablet, search: false)
-    let other = try MobileMailbox.icloud.seed(tablet: tablet, search: false)
+    let inbox = try MobileMailbox.gmail.seed(tablet: tablet)
+    let other = try MobileMailbox.icloud.seed(tablet: tablet)
     #expect(inbox.unread.count == 9 && other.unread.count == 3)
     #expect(Set(inbox.bodies.keys).isDisjoint(with: other.bodies.keys))
-    let search = try MobileMailbox.gmail.seed(tablet: tablet, search: true)
+    let search = try MobileMailbox.gmail.seed(tablet: tablet, sample: .search)
     let messages = try JSONDecoder().decode(Saved.self, from: Data(search.document.utf8)).messages
     let query = SavedQuery("lisbon")
     let matches = messages.filter { query.matches($0, body: search.bodies[$0.id]) }
@@ -237,7 +245,7 @@
       tablet ? ["apartments", "132", "booking", "october"] : ["132", "booking", "reply", "tram"]
     #expect(matches.map(\.id) == ids)
     #expect(matches.allSatisfy { search.bodies[$0.id] != nil })
-    let reading = try MobileMailbox.gmail.seed(tablet: tablet, search: false, reading: true)
+    let reading = try MobileMailbox.gmail.seed(tablet: tablet, sample: .reading)
     #expect(reading.unread.count == 3 && !reading.unread.contains("invoice"))
     let cached = try #require(reading.bodies["invoice"])
     let invoice = try JSONDecoder().decode(CachedBody.self, from: Data(cached.utf8))
@@ -266,6 +274,68 @@
       try await vault.bytes(id: asset.id, digest: "wrong")
     }
     try await session.close()
+  }
+
+  @Test(.timeLimit(.minutes(1)), arguments: [false, true]) @MainActor
+  func invitationUsesOnlyTheOpenedMailboxAndNeverQueuesOffline(otherMailbox: Bool) async throws {
+    let source = try MobileMailbox.gmail.seed(tablet: true, sample: .invitation)
+    let other = try MobileMailbox.icloud.seed(tablet: true, sample: .invitation)
+    #expect(source.unread.count == 9 && other.unread.count == 3)
+    #expect(!source.unread.contains("roadmap") && other.bodies["roadmap"] == nil)
+    let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: url) }
+    try JSONEncoder().encode(Mailbox.File(revision: 0, document: source.document)).write(to: url)
+    let fixture: MobileMailbox = otherMailbox ? .icloud : .gmail
+    let vault = ScenarioDrafts()
+    let owner = scope(fixture.rawValue, account: vault.accountID)
+    let provider = ArchiveTranscript(scope: owner, target: "132", replies: [])
+    let mailbox = Mailbox(scope: owner, provider: provider, url: url)
+    await mailbox.cacheBodies(source.bodies)
+    let worker = MailboxWorker(mailbox: mailbox, profile: "personal")
+    let connection = InboxConnection(address: fixture.address, worker: worker) {}
+    let directory = URL(filePath: #filePath).deletingLastPathComponent()
+      .appending(path: "../../../../packages/localization/catalogs.bundle").standardizedFileURL
+    let catalog = InterfaceCatalog(directory: directory, preferred: { ["en"] })
+    let scene = MobileScene(
+      connections: [connection], drafts: DraftRepository(vault), outbox: nil, catalog: catalog,
+      transfer: { mailbox })
+    let inbox = scene.inbox
+    let observing = Task { await inbox.observe(profile: "personal") }
+    defer { observing.cancel() }
+    while inbox.snapshot == nil { try await Task.sleep(for: .milliseconds(5)) }
+    let row = try #require(inbox.snapshot?.rows.first { $0.message.id == "roadmap" })
+    inbox.select(row.id)
+    while inbox.presentation == nil && !inbox.readerFailed {
+      try await Task.sleep(for: .milliseconds(5))
+    }
+    let reader = try #require(inbox.presentation)
+    let event = try #require(reader.invitation)
+    #expect(
+      event.organizerName == "Lena Fischer" && event.organizer == "lena.fischer@northwind.example")
+    #expect(event.location == "Room 3, Northwind Prague office")
+    #expect(event.start.at == 1_793_970_000_000 && event.timeZone == "Europe/Lisbon")
+    let schedule = InvitationTime(
+      start: event.start, end: event.end, zone: event.timeZone, name: "Lena", catalog: catalog,
+      device: try #require(TimeZone(identifier: "Europe/Prague")))
+    #expect(schedule.organizerTime?.contains("Lena in Lisbon") == true)
+    #expect(schedule.organizerTime?.contains("Prague") == true)
+    let same = InvitationTime(
+      start: event.start, end: event.end, zone: "Europe/Kiev", name: "Lena", catalog: catalog,
+      device: try #require(TimeZone(identifier: "Europe/Kyiv")))
+    #expect(same.organizerTime == nil)
+    let response = InvitationResponse()
+    await response.update(reader: reader, in: scene)
+    #expect(response.status == (otherMailbox ? .unavailable : .unanswered))
+    if !otherMailbox {
+      await response.update(reader: reader, in: scene, choice: .accepted)
+      #expect(response.failure == .offline)
+    }
+    inbox.select(nil)
+    let stale = InvitationResponse()
+    await stale.update(reader: reader, in: scene, choice: .declined)
+    #expect(stale.status == nil && stale.failure == nil)
+    #expect(try await vault.read().document == nil)
+    #expect(await provider.requests == 0)
   }
 
   @Test(.timeLimit(.minutes(1))) @MainActor

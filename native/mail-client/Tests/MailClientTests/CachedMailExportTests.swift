@@ -101,7 +101,7 @@ private actor OfflineMail: MailboxStore, MailExportSource {
     scope = MailboxScope(
       account: "test", connection: source.rawValue, epoch: "secret-epoch",
       generation: "private-generation", profile: "personal")
-    let seed = try source.seed(tablet: false, search: false)
+    let seed = try source.seed(tablet: false)
     // The Sent list flattens visible and blind addresses for search.
     let decoded = try JSONSerialization.jsonObject(with: Data(seed.document.utf8))
     var mailbox = try #require(decoded as? [String: Any])

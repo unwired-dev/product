@@ -24,4 +24,6 @@ In the Swift iPhone and iPad composer, type `/` at the start of a paragraph to c
 
 The Swift client compares dates, times, amounts, numbers, links, addresses and quotes in a proposed rewrite with the selected Draft text on the device. Editing the Draft retires the suggestion, and accepting it registers one undoable edit.
 
+The iPhone and iPad reader shows the meeting time, organizer, location and invited mailbox above the message. Responses use the mailbox that received the invitation.
+
 The Swift export service can save cached mail as readable EML files with a JSON manifest. It requires confirmation that the files will be unencrypted and never requests missing mail from a server.

@@ -840,7 +840,7 @@ measures the cost across both connections.
 
 For populated mobile fixtures, generate the testing project with
 `mise exec -- ruby apps/apple/create-project.rb --testing --mobile-fixtures=inbox`
-or replace `inbox` with `search` or `reading`. Build the same Debug simulator scheme.
+or replace `inbox` with `search`, `reading` or `invitation`. Build the same Debug simulator scheme.
 Each variant appends its name to the mock mobile bundle identifier.
 Start with a fresh install to reset the local dates and encrypted mailbox.
 The Inbox variant gives Personal two mailboxes with nine and three unread
@@ -851,7 +851,11 @@ Search for `lisbon` in the Search variant for four matches. The iPhone has a
 second mailbox for widening the search. The iPad uses one mailbox for the
 scope-free search state. In the Reading variant, open Lindqvist Studio’s
 “Invoice 2026-114” and choose Message Zoom from More. Starting at 100%, three
-Zoom In steps reach the approved 150% panel. No variant supplies registration, provider
+Zoom In steps reach the approved 150% panel. In the Invitation variant, open
+Lena Fischer’s “Invitation: Q4 roadmap review” in All Inboxes. The cached
+meeting names the Gmail address alone. The reader formats the Lisbon time
+on the device. Choosing a response reports offline without queuing mail.
+No variant supplies registration, provider
 delivery or access to personal files.
 
 The same testing flag accepts `settings`, `pending`, `signin` and `connect`.
@@ -958,6 +962,12 @@ message actions, leaving Message Zoom in More.
 [Invitation responses](../../native/mail-client/Sources/MailEngine/Reader/InvitationResponses.swift)
 use the [maintained revision key](../invitation-responses.md). Swift preserves
 the original UID and decodes calendar addresses once for matching and delivery.
+The mobile reader shows the meeting and response above the message body.
+A different organizer zone adds a second time. Responses use the open
+mailbox only, including in All Inboxes. Changing the selection invalidates
+the old card’s actions. The [J1 decision](https://github.com/unwired-dev/product/issues/4290#issuecomment-7822761053)
+leaves Add to Calendar to #1280 and automatic organizer changes to #1281.
+Reading an invitation or responding requires no Calendar access.
 As in the maintained reader, a cancellation without a meeting start falls back
 to the unreadable invitation state and offers no reply. A newer IMAP answer
 supersedes unsent older revisions of the same occurrence. Gmail and Graph

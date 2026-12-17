@@ -31,6 +31,14 @@ struct Reader<Document: View>: View {
     private var sender: Font { .body }
   #endif
 
+  private var hasInvitation: Bool {
+    #if os(iOS)
+      model.presentation?.invitation != nil
+    #else
+      false
+    #endif
+  }
+
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
       Text(message.subject)
@@ -45,7 +53,7 @@ struct Reader<Document: View>: View {
           }
           .commandHeader(mobile, inset: compact ? 0 : 8)
         #endif
-      if compact {
+      if compact && !hasInvitation {
         Text("1 Message").font(.subheadline).foregroundStyle(colors.secondary)
           .padding(.top, 28).padding(.bottom, 30)
       }
@@ -78,7 +86,7 @@ struct Reader<Document: View>: View {
       }
       .font(sender)
       #if os(iOS)
-        .padding(.top, compact ? 0 : 20)
+        .padding(.top, compact ? (hasInvitation ? 36 : 0) : 20)
         .padding(.bottom, compact ? 10 : 16)
       #else
         .padding(.top, 16).padding(.bottom, 13)
@@ -87,23 +95,28 @@ struct Reader<Document: View>: View {
         colors.rule.frame(height: 1)
           .padding(.bottom, bodyInset)
       }
-      #if os(iOS)
-        if let reader = model.presentation, reader.invitation != nil, let outbox = mobile?.outbox {
-          MobileInvitation(reader: reader, outbox: outbox)
-        }
-      #endif
       if let body = model.body {
-        if let rich = body.rich, !fallback {
-          render(rich, $fallback)
-            #if os(iOS)
-              .environment(\.receivedMessageScale, CGFloat(zoom.percent) / 100)
-            #endif
-        } else {
-          ScrollView {
-            Text(body.plainText).frame(maxWidth: .infinity, alignment: .leading).textSelection(
-              .enabled)
+        #if os(iOS)
+          if let reader = model.presentation, reader.invitation != nil, let mobile,
+            let mailbox = mobile.readerMailbox
+          {
+            ScrollView {
+              VStack(alignment: .leading, spacing: compact ? 10 : 20) {
+                MobileInvitation(reader: reader, scene: mobile, mailbox: mailbox, compact: compact)
+                  .id(ObjectIdentifier(reader))
+                if let rich = body.rich, !fallback {
+                  document(rich).containerRelativeFrame(.vertical)
+                } else {
+                  plain(body)
+                }
+              }
+            }
+          } else {
+            messageBody(body)
           }
-        }
+        #else
+          messageBody(body)
+        #endif
       } else if model.readerFailed {
         Button("Try Again") { model.select(model.selection) }
       } else {
@@ -232,6 +245,25 @@ struct Reader<Document: View>: View {
         ToolbarItem { archive }
       #endif
     }
+  }
+
+  @ViewBuilder private func messageBody(_ body: ReaderBody) -> some View {
+    if let rich = body.rich, !fallback {
+      document(rich)
+    } else {
+      ScrollView { plain(body) }
+    }
+  }
+
+  private func document(_ rich: ReaderBody.Rich) -> some View {
+    render(rich, $fallback)
+      #if os(iOS)
+        .environment(\.receivedMessageScale, CGFloat(zoom.percent) / 100)
+      #endif
+  }
+
+  private func plain(_ body: ReaderBody) -> some View {
+    Text(body.plainText).frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
   }
 
   private var addressLine: String? {

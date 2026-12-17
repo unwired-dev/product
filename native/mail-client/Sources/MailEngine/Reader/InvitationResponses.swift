@@ -111,7 +111,7 @@ extension OutboxProcessor {
       return .receiveOnly
     }
     let sender = try sender(for: context)
-    guard event.attendees.count(where: { $0.lowercased() == sender.address.lowercased() }) == 1
+    guard event.invites(sender.address)
     else { return .unavailable }
     let (_, records) = try await context.worker.mailbox.invitationHistory()
     let latest = records.filter { $0.matches(event) }.max { $0.sequence < $1.sequence }

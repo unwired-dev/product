@@ -128,12 +128,12 @@
         -> [InboxConnection]
       {
         let tablet = UIDevice.current.userInterfaceIdiom == .pad
-        let search = mode == "search"
+        let sample = MobileMailbox.Sample(rawValue: mode) ?? .inbox
         let mailboxes: [MobileMailbox] =
-          mode == "offer" || (tablet && search) ? [.gmail] : [.gmail, .icloud]
+          mode == "offer" || (tablet && sample == .search) ? [.gmail] : [.gmail, .icloud]
         var result = [InboxConnection]()
         for (index, fixture) in mailboxes.enumerated() {
-          let seed = try fixture.seed(tablet: tablet, search: search, reading: mode == "reading")
+          let seed = try fixture.seed(tablet: tablet, sample: sample)
           let provider = try fixture.provider(
             account: store.accountID, directory: directory, unread: seed.unread)
           let mailbox = PilotMailbox(
