@@ -16,6 +16,7 @@
     }
     @State private var recovery: Recovery?
     @State private var started = false
+    @State private var bottomInset: CGFloat = 0
     @FocusState private var focused: Bool
     @AppStorage("dev.unwired.preference.command-palette-hint") private var hint = ""
 
@@ -61,6 +62,7 @@
       }
       .buttonStyle(.plain).tint(colors.ink).foregroundStyle(colors.ink)
       .padding(.horizontal, compact ? 28 : 16)
+      .padding(.bottom, focused ? 12 : max(-6, (compact ? 28 : 18) - bottomInset))
       .background {
         LinearGradient(colors: [.clear, colors.content.opacity(0.94), colors.content],
           startPoint: .top, endPoint: .bottom)
@@ -91,6 +93,7 @@
             searchBar
           }
         }
+        .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { bottomInset = $0 }
         .onChange(of: focused) {
           scene.searchFocused = focused
           if focused { scene.searching = true }
@@ -270,7 +273,12 @@
         .overlayPreferenceValue(CommandAnchor.self) { sources in
           if scene.palette && active {
             GeometryReader { proxy in
-              let source = sources.first { $0.id == scene.commandSource } ?? sources.first
+              let viewport = CGRect(origin: .zero, size: proxy.size)
+              let visible = sources.filter {
+                let frame = proxy[$0.bounds]
+                return !frame.isEmpty && viewport.intersects(frame)
+              }
+              let source = visible.first { $0.id == scene.commandSource } ?? visible.last
               CommandPalette(scene: scene, anchor: source.map { proxy[$0.bounds] }, size: proxy.size)
             }
           }
@@ -359,17 +367,23 @@
           prompt: Text("Type a command").foregroundColor(colors.secondary))
           .focused($focused)
           .autocorrectionDisabled().textInputAutocapitalization(.never)
-          .onSubmit { if rows.indices.contains(highlight) { run(rows[highlight]) } }
+          .onSubmit {
+            if showsSelection && rows.indices.contains(highlight) { run(rows[highlight]) }
+          }
         if !scene.compact {
-          Button("esc") { scene.palette = false }.font(.caption).buttonStyle(.plain)
-            .padding(.horizontal, 6).padding(.vertical, 3).background(colors.rule, in: .rect(cornerRadius: 5))
-            .accessibilityLabel("Close").keyboardShortcut(.cancelAction)
+          Button { scene.palette = false } label: {
+            Text("esc").font(.caption).padding(.horizontal, 6).padding(.vertical, 3)
+              .background(colors.rule, in: .rect(cornerRadius: 5))
+              .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+          }.buttonStyle(.plain).accessibilityLabel("Close").keyboardShortcut(.cancelAction)
         }
       }
       .font(scene.compact ? .body : .subheadline)
-      .padding(.horizontal, 16).frame(minHeight: scene.compact ? 44 : 36)
+      .padding(.leading, 16).padding(.trailing, scene.compact ? 16 : 4).frame(minHeight: 44)
       .foregroundStyle(colors.primary)
     }
+
+    private var showsSelection: Bool { !scene.compact || navigating || !query.isEmpty }
 
     private func results(_ rows: [Command]) -> some View {
       let compact = scene.compact
@@ -385,7 +399,7 @@
                   .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
                   .padding(.horizontal, compact ? 14 : 12).padding(.top, 12).padding(.bottom, 4)
               }
-              let selected = (!compact || navigating) && i == highlight
+              let selected = showsSelection && i == highlight
               Button { run(row) } label: {
                 HStack(spacing: compact ? 12 : 10) {
                   Image(systemName: row.symbol).font(compact ? .body : .subheadline)
@@ -402,6 +416,7 @@
                 .padding(.horizontal, compact ? 12 : 10).frame(minHeight: 44).contentShape(Rectangle())
               }
               .disabled(row.action == nil).buttonStyle(.plain)
+              .accessibilityAddTraits(selected ? .isSelected : [])
               .foregroundStyle(selected ? .white : colors.primary)
               .background(selected ? colors.accent : .clear, in: .rect(cornerRadius: 10))
               .id(i)
@@ -444,25 +459,27 @@
         if scene.compact {
           panel(rows)
             .frame(maxHeight: 678)
-            .background(colors.content.ignoresSafeArea(edges: .top))
-            .clipShape(.rect(bottomLeadingRadius: 32, bottomTrailingRadius: 32))
-            .background(alignment: .top) {
-              colors.content.frame(height: 1).ignoresSafeArea(edges: .top)
+            .background {
+              UnevenRoundedRectangle(bottomLeadingRadius: 32, bottomTrailingRadius: 32)
+                .fill(colors.content).ignoresSafeArea(edges: .top)
+                .shadow(color: .black.opacity(0.22), radius: 20, y: 12)
             }
-            .shadow(color: .black.opacity(0.22), radius: 20, y: 12)
         } else {
           let width = min(460, max(0, size.width - 16))
           let x = min(max(anchor?.minX ?? 8, 8), size.width - width - 8)
           let y = min(max(anchor?.minY ?? 8, 0), max(0, size.height - 230))
-          VStack(alignment: .leading, spacing: 8) {
+          VStack(alignment: .leading, spacing: 4) {
             field(rows)
-              .frame(width: min(278, width)).glassEffect()
-              .overlay { Capsule().stroke(colors.accent.opacity(0.45), lineWidth: 3).padding(-2) }
+              .frame(width: min(278, width))
+              .background {
+                Color.clear.frame(height: 36).glassEffect()
+                  .overlay { Capsule().stroke(colors.accent.opacity(0.45), lineWidth: 3).padding(-2) }
+              }
             panel(rows)
               .frame(width: width, height: min(658, max(0, size.height - y - 52)))
               .glassEffect(in: .rect(cornerRadius: 14))
               .shadow(color: .black.opacity(0.25), radius: 12, y: 6)
-          }.offset(x: x, y: y)
+          }.offset(x: x, y: y - 4)
         }
       }
       .onAppear { target = inbox.selection; focused = true }
