@@ -111,8 +111,14 @@ extension PrivateInboxTests {
     #expect(google.gmailBodies.count == 1 && google.gmailBodies.allSatisfy { $0 == nil })
     google.gmailResponse = (200, Data(response.replacingOccurrences(of: "same@", with: "foreign@").utf8))
     await #expect(throws: MailboxFailure.invalidated) { try await mailbox.acceptedGmailAliases() }
-    google.gmailResponse = (403, Data())
-    await #expect(throws: MailboxFailure.unavailable) { try await mailbox.acceptedGmailAliases() }
+    for status in [401, 403] {
+      google.gmailResponse = (status, Data())
+      await #expect(throws: MailboxFailure.authorizationRequired) { try await mailbox.acceptedGmailAliases() }
+    }
+    for status in [403, 429, 503] {
+      google.gmailResponse = (status, Data(#"{"error":{"errors":[{"reason":"userRateLimitExceeded"}]}}"#.utf8))
+      await #expect(throws: MailboxFailure.unavailable) { try await mailbox.acceptedGmailAliases() }
+    }
     google.gmailResponse = (200, Data(response.utf8))
     google.beforeGmail = { try? store.markMailbox(id, access: "authorization") }
     await #expect(throws: MailboxFailure.invalidated) { try await mailbox.acceptedGmailAliases() }
@@ -560,14 +566,7 @@ extension PrivateInboxTests {
   draft.to = try JSONDecoder().decode([Draft.Recipient].self, from: Data(#"[{"address":"to@example.invalid"}]"#.utf8))
   let revision = try await repository.create(draft, profile: "default")
   _ = try await outbox.admit(revision, profile: "default")
-  let saved = try await access.read()
-  let text = try #require(saved.document)
-  var fields = try #require(JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])
-  var rows = try #require(fields["outbox"] as? [[String: Any]])
-  rows[0]["sendAt"] = 1
-  fields["outbox"] = rows
-  _ = try await access.commit(String(decoding: JSONSerialization.data(withJSONObject: fields), as: UTF8.self),
-    expected: saved.revision, keep: [], consuming: nil, closingEmpty: nil)
+  try await expireUndoDelay(access)
   store.deliveryAllowed = { true }
   await outbox.resume()
   outbox.pause()
@@ -729,14 +728,7 @@ extension PrivateInboxTests {
   draft.bcc = try JSONDecoder().decode([Draft.Recipient].self, from: Data(#"[{"address":"hidden@example.invalid"}]"#.utf8))
   let revision = try await repository.create(draft, profile: "default")
   _ = try await outbox.admit(revision, profile: "default")
-  let saved = try await access.read()
-  let text = try #require(saved.document)
-  var fields = try #require(JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])
-  var rows = try #require(fields["outbox"] as? [[String: Any]])
-  rows[0]["sendAt"] = 1
-  fields["outbox"] = rows
-  _ = try await access.commit(String(decoding: JSONSerialization.data(withJSONObject: fields), as: UTF8.self),
-    expected: saved.revision, keep: [], consuming: nil, closingEmpty: nil)
+  try await expireUndoDelay(access)
   store.deliveryAllowed = { true }
   await outbox.resume()
   outbox.pause()
@@ -779,4 +771,63 @@ extension PrivateInboxTests {
   let restored = try JSONSerialization.jsonObject(with: Data(document.utf8)) as? [String: Any]
   #expect((restored?["relocations"] as? [[String: String]])?.first?["to"] == "9.21.Filed")
   #expect(imap.sessions().flatMap(\.commands).filter { $0.hasPrefix("move ") }.count == 1)
+}
+
+@MainActor private func expireUndoDelay(_ access: any DraftOperations) async throws {
+  let saved = try await access.read()
+  let text = try #require(saved.document)
+  var fields = try #require(JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])
+  var rows = try #require(fields["outbox"] as? [[String: Any]])
+  rows[0]["sendAt"] = 1
+  fields["outbox"] = rows
+  _ = try await access.commit(String(decoding: JSONSerialization.data(withJSONObject: fields), as: UTF8.self),
+    expected: saved.revision, keep: [], consuming: nil, closingEmpty: nil)
+}
+
+@Test(arguments: [false, true])
+@MainActor func gmailAliasHTTPRefusalStopsQueuedDelivery(afterClaim: Bool) async throws {
+  let fixture = SyncFixture()
+  let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  let service = "dev.unwired.registration.tests.\(UUID().uuidString)"
+  defer {
+    fixture.cleanup()
+    try? DeviceKeychain(service: service + ".database").remove("encryption-key")
+    try? FileManager.default.removeItem(at: folder)
+  }
+  let (store, adapter, session) = fixture.device(
+    cache: PrivateInboxStore(directory: folder, service: service, protectedDataAvailable: { true }))
+  guard case .account(let active) = try await session.signIn(.google) else {
+    Issue.record("Missing account")
+    return
+  }
+  let account = active.account
+  let recovery = try #require(adapter.backupPrompt(account: account).recovery)
+  _ = try await session.synchronize(.confirmBackup(String(recovery.suffix(4))), for: account)
+  _ = try await session.authorize(.gmail)
+  let google = try #require(store.provider as? SyntheticGoogleRegistrationProvider)
+  let id = try #require(adapter.localMailboxes().connections.first).id
+  let access = try adapter.drafts(account: account)
+  let repository = DraftRepository(access)
+  let outbox = try repository.outbox()
+  var draft = Draft(connection: id, from: "work@example.invalid", updatedAt: 1)
+  draft.to = try JSONDecoder().decode([Draft.Recipient].self, from: Data(#"[{"address":"to@example.invalid"}]"#.utf8))
+  let revision = try await repository.create(draft, profile: "default")
+  let accepted = #"""
+    {"sendAs":[{"sendAsEmail":"same@example.invalid","isPrimary":true},
+      {"sendAsEmail":"work@example.invalid","verificationStatus":"accepted"}]}
+    """#
+  google.gmailResponse = (200, Data(accepted.utf8))
+  _ = try await outbox.admit(revision, profile: "default")
+  try await expireUndoDelay(access)
+  google.gmailReply = { url, body in
+    #expect(url.path.hasSuffix("/settings/sendAs") && body == nil)
+    if afterClaim && fixture.backend.claims[account.id] == nil { return (200, Data(accepted.utf8)) }
+    return (afterClaim ? 403 : 401, Data())
+  }
+  store.deliveryAllowed = { true }
+  await outbox.resume()
+  outbox.pause()
+  let entry = try await outbox.list(profile: "default").first
+  #expect(entry?.state == .failed && entry?.problem == .authorization)
+  #expect((fixture.backend.claims[account.id] != nil) == afterClaim)
 }

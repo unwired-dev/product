@@ -912,6 +912,15 @@ extension PrivateInboxTests {
     let restored = try await access.rememberAliases(connection: local.id, generation: generation, current: [])
     #expect(restored == [address])
     #expect(try access.previousAliases(local.id) == [address])
+    let active = address.uppercased()
+    let updated = try await access.rememberAliases(connection: local.id, generation: generation, current: [active])
+    #expect(updated == [active])
+    store.session = nil
+    let fresh = "local@example.invalid"
+    _ = try? await access.rememberAliases(connection: local.id, generation: generation, current: [fresh])
+    let (reopened, _, _) = fixture.device(reopening: store)
+    let history = try SessionVault(reopened).drafts(account: fixture.account).previousAliases(local.id)
+    #expect(Set(history) == [active, fresh])
     await #expect(throws: PrivateInboxError.mailboxInvalidated) {
       try await access.manualAliases(connection: local.id, generation: generation)
     }
