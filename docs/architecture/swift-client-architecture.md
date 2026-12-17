@@ -885,8 +885,11 @@ It cannot submit messages or import personal files.
 | [Composer](../../apps/mobile/src/composer.tsx) and cancellation                                                                                                      | One [composer host](../../native/mail-client/Sources/MailPresentation/Composer.swift) surrounds the compact stack and regular columns. It keeps the editor across size changes. A route out of an edited Draft asks to save, discard or keep editing. Checkpoints use the account journal.                                                                           |
 | Account and system permission presentation                                                                                                                           | [MobileAccount](../../apps/apple/iOS/MobileAccount.swift) anchors sign-in and consent in the initiating window. Device notification authorization and the encrypted choice for each mailbox are separate. [Message actions](../../native/mail-client/Sources/MailPresentation/MobileMessageActions.swift) present native sharing and printing.                       |
 
-On iPhone, Filter starts a search for unread mail or messages with attachments.
-Cancel clears the query. The regular iPad palette follows the
+Filter starts with unread mail. Tap **Filtered by** to edit Unread and Only
+Mail from Today, then apply the choices or dismiss to cancel. The list uses
+the device’s local day. Search bypasses the filter and the unread count still
+covers the entire mailbox. Each mobile scene shows one mailbox at a time,
+so the All Inboxes mailbox checklist is unavailable. The regular iPad palette follows the
 [approved wide input](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T/Unwired-Mail?node-id=113-32785).
 It shows ⌘K and anchors commands to the input that opened them. Move, Snooze
 and Pin are absent from this Swift command list. The pilot has no delivery

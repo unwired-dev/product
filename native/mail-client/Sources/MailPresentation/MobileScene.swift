@@ -62,6 +62,20 @@ extension InboxConnection {
   }
 }
 
+struct InboxFilter: Equatable {
+  var unread = true
+  var today = false
+
+  var active: Bool { unread || today }
+
+  func includes(_ message: InboxMessage, now: Date, calendar: Calendar = .autoupdatingCurrent) -> Bool {
+    guard !unread || message.unread else { return false }
+    guard today else { return true }
+    guard let received = message.received else { return false }
+    return calendar.isDate(received, inSameDayAs: now)
+  }
+}
+
 /// One instance per window. The account owns the workers, Draft repository and delivery processor.
 @Observable public final class MobileScene {
   let connections: [InboxConnection]
@@ -81,6 +95,10 @@ extension InboxConnection {
   var readerWidth: CGFloat = 0
   var hasAccount: Bool { outbox != nil }
   var query = ""
+  var filter = InboxFilter()
+  var filtering = false
+  var editingFilters = false
+  var sidebarWidth: CGFloat = 0
   var searchFocused = false
   var searching = false { didSet { if !searching { query = "" } } }
   var failure = false
@@ -149,7 +167,19 @@ extension InboxConnection {
     }
   }
 
+  func visibleRows(_ rows: [MailboxProjection.Row], now: Date) -> [MailboxProjection.Row] {
+    guard filtering && !searching else { return rows }
+    return rows.filter { filter.includes($0.message, now: now) }
+  }
+
+  func applyFilter(_ value: InboxFilter) {
+    filter = value.active ? value : InboxFilter()
+    filtering = value.active
+    editingFilters = false
+  }
+
   private func switchTo(_ target: Int) {
+    applyFilter(InboxFilter(unread: false))
     requested = nil
     restored = nil
     searching = false
@@ -173,6 +203,7 @@ extension InboxConnection {
   func navigate(_ route: Route) {
     guard !retired, !opening else { return }
     palette = false
+    editingFilters = false
     guard let composer else { show(route); return }
     guard pending == nil, !composer.busy, !composer.question else { return }
     pending = route
@@ -296,7 +327,7 @@ extension InboxConnection {
   }
 
   var recoveryProfile: String? {
-    guard !retired, !opening, composer == nil, !account, !draftList, !palette, !failure else { return nil }
+    guard !retired, !opening, composer == nil, !account, !draftList, !editingFilters, !palette, !failure else { return nil }
     return connection.profile
   }
 

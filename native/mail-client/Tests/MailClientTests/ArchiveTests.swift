@@ -248,6 +248,21 @@
     #expect(await provider.effects == 1)
   }
 
+  @Test @MainActor func inboxFilterCombinesUnreadWithTheLocalCalendarDay() throws {
+    var row = try JSONDecoder().decode(InboxMessage.self, from: Data(message("132").utf8))
+    let now = try Date("2026-12-14T12:00:00Z", strategy: .iso8601)
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = .gmt
+    let both = InboxFilter(today: true)
+    #expect(!both.includes(row, now: now, calendar: calendar))
+    #expect(InboxFilter(unread: false, today: true).includes(row, now: now, calendar: calendar))
+    row.unread = true
+    #expect(both.includes(row, now: now, calendar: calendar))
+    calendar.timeZone = try #require(TimeZone(secondsFromGMT: -11 * 3600))
+    #expect(!both.includes(row, now: now, calendar: calendar))
+    #expect(InboxFilter().includes(row, now: now, calendar: calendar))
+  }
+
   @Test(.timeLimit(.minutes(1))) @MainActor
   func coldNotificationAndCancelledNavigationStayInTheReceivingScene() async throws {
     _ = NSApplication.shared

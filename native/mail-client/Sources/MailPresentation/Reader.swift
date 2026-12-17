@@ -104,7 +104,7 @@ struct Reader<Document: View>: View {
     #if os(iOS)
       .background {
         if let mobile, UIDevice.current.userInterfaceIdiom == .pad,
-          !mobile.palette, !mobile.account, !mobile.draftList, !mobile.searchFocused, !mobile.failure,
+          !mobile.palette, !mobile.account, !mobile.draftList, !mobile.editingFilters, !mobile.searchFocused, !mobile.failure,
           mobile.canRespond {
           Button("Reply") { mobile.respond(.reply) }.keyboardShortcut("r", modifiers: []).hiddenShortcut()
           Button("Reply All") { mobile.respond(.replyAll) }.keyboardShortcut("r", modifiers: .shift).hiddenShortcut()
@@ -122,7 +122,9 @@ struct Reader<Document: View>: View {
               .accessibilityLabel("\(model.unread) unread")
           }
         }
-        ToolbarItem(placement: compact ? .bottomBar : .topBarLeading) { archive }
+        ToolbarItem(placement: compact ? .bottomBar : narrow ? .topBarLeading : .topBarTrailing) {
+          archive
+        }
         if let mobile {
           if compact || narrow {
             if compact && UIDevice.current.userInterfaceIdiom == .pad {
@@ -135,7 +137,7 @@ struct Reader<Document: View>: View {
             }
           } else {
             if let row = model.selected, !model.readOnly, model.snapshot?.canTrash(row) == true {
-              ToolbarItem(placement: .topBarLeading) {
+              ToolbarItem(placement: .topBarTrailing) {
                 Button("Delete", systemImage: "trash", role: .destructive) {
                   model.change(.trash, row.id)
                 }.disabled(mobile.composer != nil || model.saving)
@@ -174,7 +176,7 @@ struct Reader<Document: View>: View {
   private var archive: some View {
     Button("Archive", systemImage: "archivebox") { model.archive() }
       #if os(iOS)
-        .disabled(mobile?.composer != nil || mobile?.searchFocused == true || mobile?.palette == true)
+        .disabled(mobile?.composer != nil || mobile?.searchFocused == true || mobile?.palette == true || mobile?.editingFilters == true)
       #endif
       .keyboardShortcut("e", modifiers: [])
       .disabled(!model.canArchive)

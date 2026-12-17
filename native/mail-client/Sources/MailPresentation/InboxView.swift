@@ -3,7 +3,10 @@ import MailEngine
 import SwiftUI
 
 extension InboxMessage {
-  private var received: Date? { try? Date(receivedAt, strategy: .iso8601) }
+  var received: Date? {
+    (try? Date(receivedAt, strategy: .iso8601))
+      ?? (try? Date(receivedAt, strategy: .iso8601.time(includingFractionalSeconds: true)))
+  }
   var time: String { received?.formatted(date: .omitted, time: .shortened) ?? "" }
   var day: String {
     guard let received else { return "" }
@@ -26,6 +29,8 @@ struct MailColors {
   var content: Color { token(0xFFFFFF, 0x1E1E1E) }
   var primary: Color { (scheme == .light ? Color.black : .white).opacity(0.85) }
   var secondary: Color { token(0x4F4F54, 0xB0B0B5) }
+  var filterSheet: Color { token(0xF8F8F8, 0x1A1A1A) }
+  var filterRow: Color { token(0xEBEBEB, 0x272727) }
   var commandField: Color { token(0xF2F2F2, 0x2B2B2B) }
   var accent: Color { token(0x3A3D44, 0x6A6E78) }
   var ink: Color { token(0x3A3D44, 0xC8CBD2) }
@@ -100,6 +105,7 @@ struct MailWindow<Document: View>: View {
   let render: (ReaderBody.Rich, Binding<Bool>) -> Document
   #if os(iOS)
     @Environment(MobileScene.self) private var mobile: MobileScene?
+    @State private var today = Date.now
     @AppStorage("dev.unwired.preference.command-palette-hint") private var hint = ""
   #endif
   @State private var attempt = 0
@@ -174,6 +180,9 @@ struct MailWindow<Document: View>: View {
     }
     .tint(colors.primary)
     #if os(iOS)
+      .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in
+        today = .now
+      }
       .task(id: mobile?.query ?? "") {
         await model.observe(profile: connections[connection].profile, query: mobile?.query ?? "")
       }
@@ -238,8 +247,8 @@ struct MailWindow<Document: View>: View {
               Divider()
               mobileMenu
             }
-            .font(.subheadline).padding(.horizontal, 26)
-            .padding(.bottom, mobile.hasAccount ? 0 : 44)
+            .font(.subheadline).padding(.horizontal, 29)
+            .padding(.bottom, mobile.hasAccount ? 0 : 34)
           }
         }
       #endif
@@ -249,6 +258,10 @@ struct MailWindow<Document: View>: View {
       list().navigationSplitViewColumnWidth(340 * scale)
         #if os(iOS)
           .toolbarVisibility(mobile == nil ? .automatic : .hidden, for: .navigationBar)
+          .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("mail-window")).minX } action: {
+            mobile?.sidebarWidth = max(0, $0)
+          }
+          .onDisappear { mobile?.sidebarWidth = 0 }
         #endif
     } detail: {
       detail()
@@ -307,6 +320,11 @@ struct MailWindow<Document: View>: View {
 
   @ViewBuilder private func list(narrow: Bool = false) -> some View {
     if let snapshot = model.snapshot {
+      #if os(iOS)
+        let rows = mobile?.visibleRows(snapshot.rows, now: today) ?? snapshot.rows
+      #else
+        let rows = snapshot.rows
+      #endif
       VStack(alignment: .leading, spacing: 0) {
         VStack(alignment: compact ? .center : .leading, spacing: 1) {
           if !compact {
@@ -321,7 +339,7 @@ struct MailWindow<Document: View>: View {
                   }
                 }
               }
-              Text("Inbox").font(.headline).frame(minHeight: 23)
+              Text("Inbox").font(.headline).frame(minHeight: 23).padding(.top, narrow ? 0 : 7)
             #endif
             Text(subtitle).font(scale == 1 ? .subheadline : .footnote).foregroundStyle(colors.secondary)
           }
@@ -353,13 +371,17 @@ struct MailWindow<Document: View>: View {
               }
             #endif
             #if os(iOS)
-              if snapshot.rows.isEmpty, let mobile, !mobile.query.isEmpty {
-                ContentUnavailableView.search(text: mobile.query)
+              if rows.isEmpty, let mobile {
+                if !snapshot.rows.isEmpty {
+                  Text(mobile.catalog.text("filters.emptyDetail")).foregroundStyle(colors.secondary).padding()
+                } else if !mobile.query.isEmpty {
+                  ContentUnavailableView.search(text: mobile.query)
+                }
               }
             #endif
-            ForEach(snapshot.rows.enumerated(), id: \.element.id) { index, row in
+            ForEach(rows.enumerated(), id: \.element.id) { index, row in
               let day = row.message.day
-              if index == 0 || day != snapshot.rows[index - 1].message.day {
+              if index == 0 || day != rows[index - 1].message.day {
                 HStack(spacing: 10) {
                   colors.rule.frame(height: 1)
                   Text(day).fixedSize().accessibilityAddTraits(.isHeader)
@@ -370,7 +392,7 @@ struct MailWindow<Document: View>: View {
                 .frame(minHeight: compact ? 38 : 32 * scale)
                 .padding(.horizontal, compact ? 4 : 10 * scale)
               }
-              let next = snapshot.rows.indices.contains(index + 1) ? snapshot.rows[index + 1].message : nil
+              let next = rows.indices.contains(index + 1) ? rows[index + 1].message : nil
               messageRow(row, separator: next?.day == day)
             }
           }.padding(.horizontal, compact ? 16 : 6 * scale)

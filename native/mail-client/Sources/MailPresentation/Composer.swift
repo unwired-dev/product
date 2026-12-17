@@ -41,9 +41,17 @@ private struct ComposerHost: ViewModifier {
             .frame(maxWidth: card ? 874 : nil)
             .clipShape(.rect(cornerRadius: card ? 18.4 : 0))
             .shadow(color: .black.opacity(card ? 0.22 : 0), radius: 80.5, y: 25.3)
-            .padding(.top, card ? 30 : 0).padding(.bottom, card ? 36 : 0)
+            .padding(.top, card ? 30 : 0)
+            #if os(iOS)
+              .padding(.bottom, card ? 30 : 0)
+            #else
+              .padding(.bottom, card ? 36 : 0)
+            #endif
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: dock ? .bottomTrailing : .center)
         }
+        #if os(iOS)
+          .ignoresSafeArea(.container, edges: model.placement(compact: compact) == .card ? .bottom : [])
+        #endif
       }
     }
     .sheet(item: Binding(get: { model?.sheet == true ? model : nil }, set: { _ in })) { item in

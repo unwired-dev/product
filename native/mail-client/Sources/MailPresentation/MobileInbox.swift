@@ -34,27 +34,30 @@
       let fieldWidth: CGFloat = compact ? .infinity : 460
       let colors = MailColors(scheme: scheme)
       return HStack(spacing: 12) {
-        if compact && !scene.searching {
-          Menu {
-            Button("Unread") { scene.query = "is:unread"; scene.searching = true }
-            Button("With Attachments") { scene.query = "has:attachment"; scene.searching = true }
-          } label: {
-            Image(systemName: "line.3.horizontal.decrease").font(.title3).foregroundStyle(colors.primary)
+        if !compact { Spacer(minLength: scene.sidebarWidth).padding(.trailing, -12) }
+        if !scene.searching {
+          FilterControl(scene: scene, compact: compact)
+        } else if !compact {
+          Color.clear.frame(width: diameter, height: 1)
+        }
+        if compact && scene.filtering && !scene.searching {
+          Button { scene.navigate(.search) } label: {
+            Label("Search", systemImage: "magnifyingglass").labelStyle(.iconOnly)
               .frame(width: diameter, height: diameter).glassEffect(in: Circle())
-          }.accessibilityLabel("Filter")
+          }
+        } else {
+          HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass").font(.subheadline).foregroundStyle(colors.secondary)
+              .accessibilityHidden(true)
+            TextField("Search", text: $scene.query, prompt: Text("Search").foregroundColor(colors.secondary))
+              .font(compact ? .body : .subheadline)
+              .focused($focused)
+              .autocorrectionDisabled().textInputAutocapitalization(.never)
+              .commandHeader(scene)
+          }
+          .padding(.horizontal, 16).frame(maxWidth: fieldWidth, minHeight: diameter)
+          .glassEffect()
         }
-        if !compact { Color.clear.frame(width: diameter, height: 1); Spacer(minLength: 0) }
-        HStack(spacing: 8) {
-          Image(systemName: "magnifyingglass").font(.subheadline).foregroundStyle(colors.secondary)
-            .accessibilityHidden(true)
-          TextField("Search", text: $scene.query, prompt: Text("Search").foregroundColor(colors.secondary))
-            .font(compact ? .body : .subheadline)
-            .focused($focused)
-            .autocorrectionDisabled().textInputAutocapitalization(.never)
-            .commandHeader(scene)
-        }
-        .padding(.horizontal, 16).frame(maxWidth: fieldWidth, minHeight: diameter)
-        .glassEffect()
         if !compact { Spacer(minLength: 0) }
         if scene.searching {
           Button("Cancel") { scene.searching = false }.frame(minHeight: 44)
@@ -68,8 +71,8 @@
       .background {
         LinearGradient(colors: [.clear, colors.content.opacity(0.94), colors.content],
           startPoint: .top, endPoint: .bottom)
-          .frame(maxWidth: fieldWidth)
-          .padding(.top, -60).ignoresSafeArea(edges: .bottom).allowsHitTesting(false)
+          .padding(.leading, compact ? 0 : scene.sidebarWidth)
+          .padding(.top, compact ? -60 : -16).ignoresSafeArea(edges: .bottom).allowsHitTesting(false)
       }
     }
 
@@ -96,13 +99,17 @@
             searchBar
           }
         }
+        .coordinateSpace(name: "mail-window")
         .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { bottomInset = $0 }
         .onChange(of: focused) {
           scene.searchFocused = focused
           if focused { scene.searching = true }
         }
         .onChange(of: scene.searching) { focused = scene.searching }
-        .onChange(of: size, initial: true) { scene.compact = size == .compact }
+        .onChange(of: size, initial: true) {
+          if scene.compact != (size == .compact) { scene.editingFilters = false }
+          scene.compact = size == .compact
+        }
         .onAppear {
           guard !started else { return }
           started = true
@@ -228,7 +235,7 @@
     init(_ title: String) { self.title = title }
 
     var body: some View {
-      Text(title).font(.caption).padding(.horizontal, 6).frame(minWidth: 31, minHeight: 19)
+      Text(title).font(.caption.weight(.medium)).padding(.horizontal, 7).frame(minWidth: 31, minHeight: 19)
         .background(MailColors(scheme: scheme).primary.opacity(0.07), in: .rect(cornerRadius: 5))
     }
   }
@@ -253,7 +260,7 @@
           KeyCap("⌘K")
         }
         .font(.subheadline).foregroundStyle(colors.secondary)
-        .padding(.horizontal, 14).frame(maxWidth: scene.compact ? nil : 278, minHeight: 36)
+        .padding(.leading, 14).padding(.trailing, 8).frame(maxWidth: scene.compact ? nil : 278, minHeight: 36)
         .glassEffect()
         .anchorPreference(key: CommandAnchor.self, value: .bounds) { [.init(id: id, bounds: $0)] }
         .frame(minHeight: 44).contentShape(Rectangle())
@@ -280,7 +287,7 @@
       return self
         .accessibilityHidden(scene.palette && active)
         .background {
-          if active && !scene.palette {
+          if active && !scene.palette && !scene.editingFilters {
             Button("Commands") { scene.palette = true }.keyboardShortcut("k").hiddenShortcut()
             Button("Search Mail") { scene.navigate(.search) }
               .keyboardShortcut("f").hiddenShortcut()
@@ -378,7 +385,8 @@
 
     private func field(_ rows: [Command]) -> some View {
       HStack(spacing: 12) {
-        Image(systemName: "command").font(.footnote).foregroundStyle(colors.secondary)
+        Image(systemName: "command").font(.footnote).foregroundStyle(scene.compact ? colors.secondary : colors.primary)
+          .padding(.trailing, scene.compact ? 0 : 10)
         TextField("Type a command", text: $query,
           prompt: Text("Type a command").foregroundColor(colors.secondary))
           .focused($focused)
@@ -388,13 +396,13 @@
           }
         if !scene.compact {
           Button { scene.palette = false } label: {
-            KeyCap("esc")
+            KeyCap("esc").foregroundStyle(colors.secondary)
               .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
           }.buttonStyle(.plain).accessibilityLabel("Close").keyboardShortcut(.cancelAction)
         }
       }
       .font(scene.compact ? .body : .subheadline)
-      .padding(.leading, scene.compact ? 16 : 22).padding(.trailing, scene.compact ? 16 : 4).frame(minHeight: 44)
+      .padding(.leading, 16).padding(.trailing, scene.compact ? 16 : 4).frame(minHeight: 44)
       .foregroundStyle(colors.primary)
     }
 
@@ -466,7 +474,7 @@
             KeyCap("esc")
             Text("Close")
             Spacer()
-          }.font(.caption).foregroundStyle(colors.secondary).padding(.horizontal, 20).padding(.vertical, 10)
+          }.font(.caption).foregroundStyle(colors.secondary).padding(.horizontal, 20).padding(.top, 6).padding(.bottom, 15)
         }
       }
     }
@@ -475,7 +483,7 @@
       let rows = commands
       let enabled = rows.indices.filter { rows[$0].action != nil }
       ZStack(alignment: .topLeading) {
-        Color.black.opacity(scene.compact ? 0.3 : 0.001)
+        Color.black.opacity(scene.compact ? (scheme == .dark ? 0.4 : 0.22) : 0.001)
           .ignoresSafeArea().onTapGesture { scene.palette = false }
         if scene.compact {
           panel(rows)
@@ -494,12 +502,12 @@
               .frame(width: min(278, width))
               .background {
                 Color.clear.frame(height: 36).glassEffect()
-                  .overlay { Capsule().stroke(colors.accent.opacity(0.45), lineWidth: 3).padding(.horizontal, -6).padding(.vertical, -2) }
+                  .overlay { Capsule().stroke(colors.accent.opacity(0.45), lineWidth: 3).padding(.leading, -2).padding(.trailing, -10).padding(.vertical, -2) }
               }
             panel(rows)
               .frame(width: width, height: min(658, max(0, size.height - y - 52)))
               .glassEffect(in: .rect(cornerRadius: 14))
-              .shadow(color: .black.opacity(0.25), radius: 12, y: 6)
+              .shadow(color: .black.opacity(0.12), radius: 12, y: 6)
           }.offset(x: x, y: y - 4)
         }
       }
