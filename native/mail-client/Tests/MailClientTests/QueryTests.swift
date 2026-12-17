@@ -1074,6 +1074,39 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
     #expect(outgoing.draftBadge == 0)
   }
 
+  @Test(.timeLimit(.minutes(1))) @MainActor
+  func macDraftBadgeIncludesSaveDuringFailedPull() async throws {
+    let vault = DeliveryFixture()
+    let outbox = vault.reopen()
+    let drafts = outbox.repository
+    var draft = try vault.draft()
+    _ = try await drafts.create(draft, profile: "personal")
+    try await drafts.synchronize()
+    let editor = try await drafts.open(id: draft.id, profile: "personal")
+    let (pending, started) = AsyncStream.makeStream(of: Void.self)
+    let (gate, release) = AsyncStream.makeStream(of: Void.self)
+    defer { release.finish() }
+    vault.beforePull = {
+      started.finish()
+      for await _ in gate {}
+      #expect(drafts.requested)
+      throw DraftFailure.unavailable
+    }
+    let first = Task { try await drafts.synchronize() }
+    for await _ in pending {}
+    draft.subject = "Changed while offline"
+    try editor.edit(draft)
+    _ = try await editor.save()
+    await #expect(throws: DraftFailure.unavailable) {
+      release.finish()
+      try await drafts.synchronize()
+    }
+    await #expect(throws: DraftFailure.unavailable) { try await first.value }
+    #expect(outbox.draftWarnings([draft]) == [draft.id])
+    try await drafts.synchronize()
+    #expect(outbox.draftWarnings([draft]).isEmpty)
+  }
+
   @Test @MainActor func macReaderDistinguishesDatesWithinLastWeek() throws {
     let source = URL(filePath: #filePath).deletingLastPathComponent()
       .appending(path: "../../../../packages/localization/catalogs.bundle").standardizedFileURL

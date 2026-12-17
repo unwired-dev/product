@@ -173,13 +173,19 @@ extension DraftRepository {
     if let synchronizing { return try await synchronizing.value }
     let task = Task {
       defer { synchronizing = nil }
-      repeat {
-        requested = false
-        for attempt in 0..<3 {
-          if try await pass() { break }
-          if attempt == 2 { throw DraftFailure.stale }
-        }
-      } while requested
+      do {
+        repeat {
+          requested = false
+          for attempt in 0..<3 {
+            if try await pass() { break }
+            if attempt == 2 { throw DraftFailure.stale }
+          }
+        } while requested
+      } catch {
+        // A save can join a suspended transfer after it took its snapshot.
+        if let latest = try? await read() { syncWarnings = latest.document.unconfirmed }
+        throw error
+      }
     }
     synchronizing = task
     try await task.value
@@ -187,14 +193,12 @@ extension DraftRepository {
 
   private func pass() async throws -> Bool {
     let current = try await read().document
-    var pending = current.unconfirmed
-    defer { syncWarnings = pending }
     let known = Set(current.drafts.map(\.id) + current.synced.map(\.id))
     let pull = try await vault.pull(known: Array(known))
     let (_, (merged, remaining)) = try await update { document in
       (try document.merge(pull), document.unconfirmed)
     }
-    pending = remaining
+    var pending = remaining
     for (original, copy) in merged.moved { follow(original, to: copy) }
     var published = merged.published
     // Publish preserved copies before retiring their originals.
@@ -203,6 +207,7 @@ extension DraftRepository {
       if try await !publish(write, published: &published) { return false }
       pending.remove(write.id)
     }
+    syncWarnings = pending
     return true
   }
 

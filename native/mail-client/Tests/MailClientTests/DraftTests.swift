@@ -17,6 +17,7 @@ import Testing
   var stale = false
   var retained: [String] = []
   var beforeRead: (() async throws -> Void)?
+  var beforePull: (() async throws -> Void)?
   var beforeCommit: (() async throws -> Void)?
   var unreadable: [String] = []
   var stored = [String: Data]()
@@ -71,7 +72,10 @@ import Testing
     if recovery[id]?.token == token { recovery[id] = nil }
   }
   func pull(known: [String]) async throws -> (records: [DraftRecordValue], unreadable: [String]) {
-    (cloud.values.filter { !unreadable.contains($0.id) }, unreadable)
+    let hook = beforePull
+    beforePull = nil
+    try await hook?()
+    return (cloud.values.filter { !unreadable.contains($0.id) }, unreadable)
   }
   func push(id: String, version: Int, draft: String?, expected: Double?) async throws -> Double? {
     if refuseWrite { throw DraftFailure.unavailable }
