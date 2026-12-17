@@ -94,6 +94,22 @@ private let sender = Draft.Sender(connection: "home", address: "me@example.org",
     return model
   }
 
+  @Test @MainActor func unsuccessfulWindowReturnLeavesTheDraftEditable() async throws {
+    let vault = DraftFixture()
+    let model = try await openComposer(vault)
+    model.editor.view.string = "Last native edit"
+    await model.returnToInbox { _ in throw DraftFailure.unavailable }
+    #expect(!model.closed && model.editor.view.isEditable)
+    model.editor.view.string = "Edited after refusal"
+    var received: DraftSession?
+    await model.returnToInbox { saved in
+      let target = try await DraftRepository(vault).open(id: saved.draft.id, profile: "personal")
+      #expect(target.value == saved.draft)
+      received = target
+    }
+    #expect(model.closed && received?.value.body.text == "Edited after refusal")
+  }
+
   @Test @MainActor func assistanceCannotInsertBeforeReadOnlyTable() async throws {
     let fixture = AssistanceFixture()
     fixture.allowed = ["personal"]

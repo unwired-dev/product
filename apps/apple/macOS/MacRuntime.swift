@@ -1,0 +1,175 @@
+import AppleAdapters
+import Foundation
+import MailDomain
+import MailEngine
+import MailPresentation
+import Observation
+
+@MainActor @Observable final class MacRuntime {
+  static let shared = MacRuntime()
+  private init() {}
+  private(set) var mail: MacMail?
+
+  #if PILOT_TESTING
+    @ObservationIgnored private var bootstrap: Task<Void, Never>?
+  #endif
+
+  func start() {
+    #if PILOT_TESTING
+      guard bootstrap == nil else { return }
+      bootstrap = Task {
+        do {
+          let connections = try await pilotConnections().filter { $0.workers.count == 1 }
+          let workers = connections.flatMap(\.workers)
+          let storage = try MacPilotDrafts(mailboxes: zip(workers, connections).map { ($0.scope, $1.address) })
+          let refresh = RefreshCoordinator(outbox: try DraftRepository(storage).outbox(), workers: workers,
+            hold: { _ in false }, release: {}, route: { _ in nil }, reconcile: { _ in })
+          guard await refresh.resumeDelivery(foreground: true), !Task.isCancelled else {
+            refresh.retire()
+            throw MailboxFailure.unavailable
+          }
+          let profiles = Set(workers.map { $0.scope.profile ?? "personal" })
+          mail = MacMail(refresh: refresh, connections: connections,
+            profiles: ["personal": "Personal", "work": "Work"].filter { profiles.contains($0.key) },
+            startupProfile: "personal", catalog: InterfaceCatalog(), places: storage.places)
+        } catch {
+          if !Task.isCancelled { bootstrap = nil }
+        }
+      }
+    #elseif REGISTRATION
+      let session = ApplicationSession.shared
+      session.refreshChanged = { [weak self] in self?.update() }
+      session.activate()
+    #endif
+  }
+
+  func stop() {
+    #if PILOT_TESTING
+      bootstrap?.cancel()
+      bootstrap = nil
+      mail?.refresh.retire()
+    #elseif REGISTRATION
+      let session = ApplicationSession.shared
+      session.refreshChanged = nil
+      session.suspend(locked: true)
+    #endif
+    mail = nil
+  }
+
+  #if REGISTRATION
+    private func update() {
+      let session = ApplicationSession.shared
+      do {
+        guard let refresh = session.refresh, let adapter = session.adapter,
+          case .account(let current) = try adapter.state(), !current.pendingDevice,
+          refresh.matches(account: current.account, scopes: try session.stores(current, adapter).map(\.scope))
+        else { mail = nil; return }
+        if mail?.refresh === refresh, mail?.assistance === session.assistance { return }
+        let account = current.account
+        let windows = try adapter.macWindows(account: account)
+        var profiles = ["default": session.catalog.text("profiles.primary")]
+        for profile in try adapter.profiles(account: account.id) { profiles[profile.id] = profile.name }
+        let connections = try refresh.workers.map { worker in
+          guard let profile = worker.scope.profile, profiles[profile] != nil else { throw MailboxFailure.invalidated }
+          return InboxConnection(address: try windows.address(worker.scope), worker: worker, assistance: session.assistance) {
+            session.activate()
+          }
+        }
+        let available = Set(refresh.workers.compactMap(\.scope.profile))
+        let startup = UserDefaults.standard.string(forKey: "dev.unwired.preference.startup-profile:\(account.id)")
+        let preferred = startup.flatMap { available.contains($0) ? $0 : nil }
+        guard let first = refresh.workers.first?.scope.profile else { mail = nil; return }
+        mail = MacMail(refresh: refresh, connections: connections, profiles: profiles.filter { available.contains($0.key) },
+          startupProfile: preferred ?? (available.contains("default") ? "default" : first),
+          catalog: session.catalog, places: windows.places, assistance: session.assistance)
+      } catch { mail = nil }
+    }
+  #endif
+}
+
+@MainActor final class MacMail {
+  fileprivate let refresh: RefreshCoordinator
+  fileprivate let assistance: AssistanceSettings?
+  let connections: [InboxConnection]
+  let profiles: [String: String]
+  let startupProfile: String
+  let catalog: InterfaceCatalog
+  private let places: MacWindowPlaces
+
+  fileprivate init(refresh: RefreshCoordinator, connections: [InboxConnection], profiles: [String: String],
+    startupProfile: String, catalog: InterfaceCatalog, places: MacWindowPlaces, assistance: AssistanceSettings? = nil)
+  {
+    self.refresh = refresh
+    self.connections = connections
+    self.profiles = profiles
+    self.startupProfile = startupProfile
+    self.catalog = catalog
+    self.places = places
+    self.assistance = assistance
+  }
+
+  func profile(_ connection: InboxConnection) -> String {
+    connection.workers.first?.scope.profile ?? "personal"
+  }
+
+  func composer(connection: String, revision: DraftRevision?, window: Bool,
+    expand: ((DraftRevision) async throws -> Void)?) async throws -> ComposerModel
+  {
+    guard MacRuntime.shared.mail === self,
+      let source = connections.first(where: { $0.workers.first?.scope.connection.id == connection })
+    else { throw DraftFailure.stale }
+    let owner = profile(source)
+    let senders = connections.compactMap { item -> Draft.Sender? in
+      guard profile(item) == owner, let worker = item.workers.first else { return nil }
+      return Draft.Sender(connection: worker.scope.connection.id, address: item.address)
+    }
+    let draft: Draft
+    if let revision {
+      guard senders.contains(where: {
+        $0.connection == revision.draft.connection && $0.address == revision.draft.from
+      }) else { throw DraftFailure.stale }
+      draft = revision.draft
+    } else {
+      let sender = Draft.Sender(connection: connection, address: source.address)
+      draft = try await refresh.drafts.create(sender.message(), profile: owner).draft
+    }
+    let editor = try await refresh.drafts.open(id: draft.id, profile: owner)
+    guard MacRuntime.shared.mail === self, editor.value == draft else { throw DraftFailure.stale }
+    return ComposerModel(session: editor, senders: senders, assistance: assistance, window: window, expand: expand) {
+      [weak self] revision in
+      guard let self, MacRuntime.shared.mail === self else { throw DraftFailure.stale }
+      _ = try await self.refresh.outbox.admit(revision, profile: owner)
+    }
+  }
+
+  func place(token: String) throws -> Data? {
+    guard MacRuntime.shared.mail === self else { throw MailboxFailure.invalidated }
+    return try places.place(token: token)
+  }
+
+  func savePlace(_ data: Data, token: String) throws {
+    guard MacRuntime.shared.mail === self else { throw MailboxFailure.invalidated }
+    try places.savePlace(data, token: token)
+  }
+}
+
+#if PILOT_TESTING
+  import MailScenarios
+
+  func designConnections(trace: PilotTrace, identifier: String) async throws -> [InboxConnection] {
+    let name = identifier + ".design"
+    let directory = URL.applicationSupportDirectory.appending(path: name)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    var connections = [InboxConnection]()
+    for (index, fixture) in MacInboxFixture.allCases.enumerated() {
+      let provider = try fixture.provider(trace: trace, directory: directory)
+      let store = PilotMailbox(provider: provider, directory: directory, identifier: name, slot: index)
+      let seed = try fixture.seed(trace: trace)
+      try await store.prepare(seed: seed.document, bodies: seed.bodies)
+      await store.reconnect()
+      let worker = MailboxWorker(mailbox: store, profile: fixture.rawValue)
+      connections.append(InboxConnection(address: fixture.address, worker: worker) { await store.reconnect() })
+    }
+    return connections
+  }
+#endif

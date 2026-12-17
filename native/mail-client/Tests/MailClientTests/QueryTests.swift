@@ -10,12 +10,12 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   let scope: MailboxScope
   let failure: MailboxFailure?
 
-  init(_ connection: String, account: String = "test", failure: MailboxFailure? = nil) {
+  init(_ connection: String, account: String = "test", profile: String = "personal", failure: MailboxFailure? = nil) {
     self.failure = failure
-    scope = .init(account: account, connection: connection, epoch: "1", generation: "session", profile: "personal")
+    scope = .init(account: account, connection: connection, epoch: "1", generation: "session", profile: profile)
   }
 
-  func worker() -> MailboxWorker { MailboxWorker(mailbox: self, profile: "personal") }
+  func worker() -> MailboxWorker { MailboxWorker(mailbox: self, profile: scope.profile ?? "personal") }
 
   private func row(_ id: String) -> InboxMessage {
     InboxMessage(id: id, threadId: "shared", sender: "Óliver", address: "oliver@example.org",
@@ -458,3 +458,46 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   await #expect(throws: SyncFailure.rejected) { try await local.searches() }
   await window.close()
 }
+
+#if os(macOS)
+  @Test(.timeLimit(.minutes(1))) @MainActor func macWindowsRestoreOnlyTheirOwnSelection() async throws {
+    let home = InboxConnection(address: "home@example.org", worker: Offline("home").worker()) {}
+    let work = InboxConnection(address: "work@example.org", worker: Offline("work", profile: "work").worker()) {}
+    #expect(MacInbox(profile: "personal", connections: [home, work]) == nil)
+    let first = try #require(MacInbox(profile: "personal", connections: [home]))
+    let second = try #require(MacInbox(profile: "personal", connections: [home]))
+    first.choose(1)
+    let watch = Task { await first.observe() }
+    let peer = Task { await second.observe() }
+    defer { watch.cancel(); peer.cancel() }
+    try await waitFor { first.model.snapshot != nil && second.model.snapshot != nil }
+    #expect(!first.allows(.print) && !second.allows(.previousMessage))
+    first.run(.nextMessage)
+    let original = try #require(first.model.selection)
+    #expect(second.model.selection == nil && first.allows(.nextMessage))
+    second.run(.nextMessage)
+    second.run(.nextMessage)
+    #expect(second.model.selection != original && first.model.selection == original)
+    first.model.select(try #require(first.model.snapshot?.rows.first { $0.message.id == "returned" }?.id))
+    try await waitFor { first.allows(.print) }
+    #expect(first.printPage?.0 == first.model.selection)
+    #expect(!first.allows(.archive) && !first.allows(.delete))
+    let encoded = try JSONEncoder().encode(#require(first.place))
+    let saved = try JSONDecoder().decode(MacPlace.self, from: encoded)
+    #expect(saved.view.mailbox == "home")
+    let restored = try #require(MacInbox(profile: "personal", connections: [home], restoring: saved))
+    let other = try #require(MacInbox(profile: "work", connections: [work], restoring: saved))
+    let stale = MacPlace(profile: "personal", view: saved.view,
+      selected: .init(mailbox: "home", id: "returned", epoch: "old", receivedAt: nil))
+    let replaced = try #require(MacInbox(profile: "personal", connections: [home], restoring: stale))
+    let subscriptions = [restored, other, replaced].map { inbox in Task { await inbox.observe() } }
+    defer { subscriptions.forEach { $0.cancel() } }
+    try await waitFor { restored.place != nil && other.place != nil && replaced.place != nil }
+    #expect(restored.place == saved)
+    #expect(other.sender == "work" && other.model.selection == nil)
+    #expect(replaced.model.selection == nil)
+    watch.cancel()
+    await watch.value
+    #expect(first.model.snapshot == nil && second.model.selection != nil)
+  }
+#endif

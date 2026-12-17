@@ -4,6 +4,10 @@ import MailDomain
 
 /// A single open message. Only immutable presentation values go to the host.
 public actor MessageReader {
+  package static func printPage(_ message: InboxMessage, body: ReaderBody) -> String {
+    printedMessage(message, body: body)
+  }
+
   public nonisolated let body: ReaderBody
   public nonisolated let attachments: [ReceivedAttachment]
   /// A refused attachment grant still leaves the message text available.
@@ -162,7 +166,7 @@ public actor MessageReader {
     guard !presenting, let message = context?.row.message else { throw MailboxFailure.unavailable }
     presenting = true
     defer { presenting = false }
-    let page = printedMessage(message, body: body)
+    let page = Self.printPage(message, body: body)
     try await requireCurrent()
     do { return try await present(page, message.subject) }
     catch is CancellationError { return false }

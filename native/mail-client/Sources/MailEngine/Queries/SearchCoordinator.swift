@@ -238,8 +238,7 @@ public actor SearchCoordinator {
       guard let status = current.coverage.first(where: { $0.scope == row.id.thread.scope }),
         !status.cacheOnly, status.failure == nil, row.message.draft != true else { return nil }
       if action == .archive && (!status.canArchive || !row.message.inView("INBOX")) { return nil }
-      if action == .trash && (!status.canTrash || row.message.inView("TRASH") || row.message.inView("SPAM")
-        || row.source.imap.map { status.excludedFromTrash.contains($0.folder) } == true) { return nil }
+      if action == .trash && !current.canTrash(row) { return nil }
     }
     return (change, selected)
   }

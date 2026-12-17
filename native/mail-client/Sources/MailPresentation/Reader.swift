@@ -111,7 +111,9 @@ struct Reader<Document: View>: View {
 
   private var archive: some View {
     Button("Archive", systemImage: "archivebox") { model.archive() }
-      .keyboardShortcut("e", modifiers: [])
+      #if os(iOS)
+        .keyboardShortcut("e", modifiers: [])
+      #endif
       .disabled(!model.canArchive)
   }
 }

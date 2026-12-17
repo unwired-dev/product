@@ -1,4 +1,4 @@
-#if PILOT_TESTING
+#if PILOT_TESTING || os(macOS)
   import MailDomain
   import SwiftUI
   import WebKit

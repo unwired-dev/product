@@ -42,7 +42,9 @@ import Observation
   var canUndo: Bool { archived && canChange }
   private var canChange: Bool { !saving && !readOnly }
 
-  func observe(profile: String) async {
+  func observe(profile: String,
+    restoring: @escaping @MainActor ([MailboxProjection.Row]) -> MailboxProjection.ID? = { _ in nil }
+  ) async {
     let coordinator: SearchCoordinator
     do {
       guard let account = workers.first?.scope.account else { throw MailboxFailure.unavailable }
@@ -57,7 +59,9 @@ import Observation
       try await coordinator.observeInboxes { [weak self] value, ready in
         guard let self, window === coordinator else { return }
         let subject = selected?.message.subject
+        let first = snapshot == nil
         snapshot = value
+        if first, let id = restoring(value.rows) { select(id) }
         if !saving { archived = ready }
         if subject != selected?.message.subject { assistance?.cancel() }
         if selection != nil && selected == nil { select(nil) }
@@ -116,10 +120,15 @@ import Observation
   }
 
   func archive() {
-    guard canArchive, let selection else { return }
+    guard canArchive else { return }
+    change(.archive)
+  }
+
+  func change(_ action: SearchCoordinator.Action) {
+    guard canChange, let selection else { return }
     apply { window in
       try await window.select([selection])
-      return try await window.apply(.archive)
+      return try await window.apply(action)
     }
   }
 

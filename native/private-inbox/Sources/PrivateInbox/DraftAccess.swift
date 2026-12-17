@@ -58,6 +58,20 @@ import Foundation
     try await local { try $0.openDraftDocument(owner: $1) }
   }
 
+  #if os(macOS)
+    // AppKit may request the last place synchronously during termination.
+    public func windowPlaces() throws -> (revision: Int, document: String?) {
+      try validate()
+      return try store.draftOwner().0.openWindowPlaceDocument(owner: account)
+    }
+
+    public func saveWindowPlaces(_ document: String, expected: Int) throws {
+      try validate()
+      _ = try store.draftOwner().0.commitWindowPlaceDocument(
+        owner: account, expectedRevision: expected, document: document)
+    }
+  #endif
+
   public func unsubscribeRequests() async throws -> (revision: Int, document: String?) {
     try await local { try $0.openUnsubscribeRequestDocument(owner: $1) }
   }

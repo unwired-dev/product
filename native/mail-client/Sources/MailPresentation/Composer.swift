@@ -112,7 +112,7 @@ private struct ComposeForm: View {
               }
             #endif
         }
-        Text(title).font(.headline).lineLimit(1)
+        Text(placement == .window ? label("newMessage") : title).font(.headline).lineLimit(1)
         Spacer()
         if placement == .window { sender }
         Button(label("assets.attachFile"), systemImage: "paperclip") { picking = true }
@@ -238,10 +238,24 @@ private struct ComposeForm: View {
     .confirmationDialog(label("discardConfirm"), isPresented: $discard) {
       Button(label("discardDraft"), role: .destructive) { perform(.discard) }
     }
+    #if os(macOS)
+      .dropDestination(for: URL.self) { urls, _ in
+        guard !urls.isEmpty, urls.count <= 20, urls.allSatisfy(\.isFileURL),
+          !model.busy, !model.question else { return false }
+        attach(urls)
+        return true
+      }
+    #endif
     .fileImporter(isPresented: $picking, allowedContentTypes: [.data]) { result in
       guard case .success(let url) = result else { return }
-      let type = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
-      Task {
+      attach([url])
+    }
+  }
+
+  private func attach(_ urls: [URL]) {
+    Task {
+      for url in urls {
+        let type = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
         await model.attach(DraftAsset(name: url.lastPathComponent, type: type)) { try await model.session.pickedBytes(url) }
       }
     }

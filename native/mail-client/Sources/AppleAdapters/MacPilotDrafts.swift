@@ -1,0 +1,89 @@
+#if DEBUG && os(macOS)
+  import Foundation
+  import MailDomain
+  import PrivateInbox
+
+  /// Local transactions use the real vault. Synthetic Gmail never leaves the process.
+  @MainActor public struct MacPilotDrafts: DeliveryOperations {
+    public let accountID: String
+    private let store: PilotDraftStore
+    private let mailboxes: [(scope: MailboxScope, address: String)]
+
+    public init(mailboxes: [(scope: MailboxScope, address: String)]) throws {
+      guard let account = mailboxes.first?.scope.account,
+        mailboxes.allSatisfy({ $0.scope.account == account }) else { throw DraftFailure.invalid }
+      accountID = account.id
+      store = try PilotDraftStore(owner: account.id)
+      self.mailboxes = mailboxes
+    }
+
+    public var places: MacWindowPlaces {
+      MacWindowPlaces(open: store.windowPlaces, commit: store.saveWindowPlaces)
+    }
+
+    public func profile(_ connection: String) throws -> String {
+      guard let mailbox = mailboxes.first(where: { $0.scope.connection.id == connection })
+      else { throw DraftFailure.stale }
+      return mailbox.scope.profile ?? "personal"
+    }
+
+    public func read() async throws -> (revision: Int, document: String?) { try await store.read() }
+
+    public func commit(_ document: String, expected: Int, keep: [String], consuming: String?,
+      closingEmpty: EmptyDraftClose?) async throws -> Int
+    {
+      do {
+        return try await store.commit(document, expected: expected, keep: keep, consuming: consuming,
+          closingEmpty: closingEmpty)
+      } catch PrivateInboxError.conflict { throw DraftFailure.stale }
+    }
+
+    public func recoveries() async throws -> [DraftJournal] { try await store.recoveries() }
+    public func journal(id: String, document: String, assets: [String]) async throws -> String {
+      try await store.journal(id: id, document: document, assets: assets)
+    }
+    public func forget(id: String, token: String) async throws { try await store.forget(id: id, token: token) }
+    public func pickedBytes(_ url: URL) async throws -> Data { try await store.pickedBytes(url) }
+    public func store(id: String, bytes: Data) async throws -> String { try await store.store(id: id, bytes: bytes) }
+    public func bytes(id: String, digest: String) async throws -> Data { try await store.bytes(id: id, digest: digest) }
+
+    public func receivingAddress(_ scope: MailboxScope) throws -> String {
+      guard let mailbox = mailboxes.first(where: { $0.scope == scope }) else { throw DraftFailure.stale }
+      return mailbox.address
+    }
+
+    public func sender(_ connection: String) throws -> DeliveryMailbox? {
+      guard let mailbox = mailboxes.first(where: { $0.scope.connection.id == connection }),
+        let epoch = mailbox.scope.connection.epoch else { return nil }
+      return DeliveryMailbox(connection: connection, address: mailbox.address, epoch: epoch,
+        generation: mailbox.scope.generation, provider: .gmail, access: .verified)
+    }
+
+    public func claim(_ id: String, from mailbox: DeliveryMailbox) throws -> Bool {
+      try sender(mailbox.connection) == mailbox
+    }
+
+    public func submit(_ message: FrozenMessage, prepared: String?, from mailbox: DeliveryMailbox,
+      permitted: @escaping @MainActor () -> Bool) -> Submission
+    {
+      guard permitted(), (try? sender(mailbox.connection)) == mailbox else { return .unavailable }
+      return .response(GmailReply(status: 200, body: #"{"id":"\#(UUID().uuidString)"}"#))
+    }
+
+    // The local pilot has no Private Sync service, Graph or remote Sent history.
+    public func verify(_ mailbox: DeliveryMailbox) throws { throw DraftFailure.unavailable }
+    public func prepare(_ message: FrozenMessage, messageId: String, files: [GraphDraftFile],
+      from mailbox: DeliveryMailbox) -> Submission { .unavailable }
+    public func discard(_ messageId: String, from mailbox: DeliveryMailbox) throws -> Bool { throw DraftFailure.unavailable }
+    public func graphSent(_ mailbox: DeliveryMailbox, url: String) throws -> GmailReply { throw DraftFailure.unavailable }
+    public func sent(_ mailbox: DeliveryMailbox, message: String?) throws -> GmailReply { throw DraftFailure.unavailable }
+    public func upload(id: String, digest: String, size: Int) throws { throw DraftFailure.unavailable }
+    public func download(id: String, digest: String, size: Int) throws -> Data { throw DraftFailure.unavailable }
+    public func push(id: String, version: Int, draft: String?, expected: Double?) throws -> Double? {
+      throw DraftFailure.unavailable
+    }
+    public func pull(known: [String]) throws -> (records: [DraftRecordValue], unreadable: [String]) {
+      throw DraftFailure.unavailable
+    }
+  }
+#endif

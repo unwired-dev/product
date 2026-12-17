@@ -36,8 +36,8 @@ struct MailColors {
 }
 
 public struct InboxConnection {
-  let address: String
-  let workers: [MailboxWorker]
+  public let address: String
+  public let workers: [MailboxWorker]
   let readOnly: Bool
   let assistance: AssistanceSettings?
   let reconnect: () async -> Void
@@ -86,11 +86,14 @@ public struct InboxView<Document: View>: View {
   }
 }
 
-private struct MailWindow<Document: View>: View {
+struct MailWindow<Document: View>: View {
   @State var model: InboxModel
   let connections: [InboxConnection]
   @Binding var connection: Int
   let render: (ReaderBody.Rich, Binding<Bool>) -> Document
+  #if os(macOS)
+    var desktop: MacInbox?
+  #endif
   @State private var attempt = 0
   @Environment(\.colorScheme) private var scheme
   @Environment(\.dynamicTypeSize) private var type
@@ -153,13 +156,23 @@ private struct MailWindow<Document: View>: View {
       }
     }
     .tint(colors.primary)
-    .task(id: attempt) { await model.observe(profile: connections[connection].workers.first?.scope.profile ?? "personal") }
+    .task(id: attempt) {
+      #if os(macOS)
+        if let desktop { await desktop.observe(); return }
+      #endif
+      await model.observe(profile: connections[connection].workers.first?.scope.profile ?? "personal")
+    }
   }
 
   private var columns: some View {
     NavigationSplitView {
       ScrollView {
         VStack(alignment: .leading, spacing: 0) {
+          #if os(macOS)
+          if let desktop {
+            desktop.profileMenu
+          }
+          #else
           HStack(spacing: 8 * scale) {
             let diameter: CGFloat = scale == 1 ? 22 : 28
             Image(systemName: "person.fill")
@@ -173,6 +186,7 @@ private struct MailWindow<Document: View>: View {
           .padding(.leading, 8)
           .frame(minHeight: 32 * scale)
           .padding(.top, scale == 1 ? 4 : 10)
+          #endif
           Text("Gmail").font(scale == 1 ? .subheadline : .footnote)
             .fontWeight(.semibold).foregroundStyle(colors.secondary)
             .padding(.leading, 8).padding(.top, 14).padding(.bottom, 4)
@@ -202,6 +216,11 @@ private struct MailWindow<Document: View>: View {
       }
       .navigationSplitViewColumnWidth(236 * scale + 16)
       .navigationTitle("")
+      #if os(macOS)
+        .safeAreaInset(edge: .bottom) {
+          if let desktop { desktop.sidebarActions }
+        }
+      #endif
     } content: {
       list().navigationSplitViewColumnWidth(340 * scale)
     } detail: {
@@ -265,7 +284,8 @@ private struct MailWindow<Document: View>: View {
           .padding(.top, narrow ? 8 : 11)
         #endif
         .padding(.bottom, 10).padding(.horizontal, 14 * scale)
-        ScrollView {
+        ScrollViewReader { proxy in
+          ScrollView {
           LazyVStack(spacing: 0) {
             ForEach(snapshot.rows.enumerated(), id: \.element.id) { index, row in
               let day = row.message.day
@@ -281,9 +301,13 @@ private struct MailWindow<Document: View>: View {
                 .padding(.horizontal, compact ? 4 : 10 * scale)
               }
               let next = snapshot.rows.indices.contains(index + 1) ? snapshot.rows[index + 1].message : nil
-              messageRow(row, separator: next?.day == day)
+              messageRow(row, separator: next?.day == day).id(row.id)
             }
           }.padding(.horizontal, compact ? 16 : 6 * scale)
+        }
+          #if os(macOS)
+          .onChange(of: model.selection) { if let id = model.selection { proxy.scrollTo(id) } }
+          #endif
         }
         .refreshable { await refresh() }
         .safeAreaInset(edge: .bottom) {
@@ -302,10 +326,13 @@ private struct MailWindow<Document: View>: View {
       .toolbar {
         #if os(macOS)
           ToolbarItem(placement: .navigation) {
-            Text("Inbox").font(.title3.weight(.semibold))
+            Text(connections[connection].address == "All Inboxes" ? "All Inboxes" : "Inbox").font(.title3.weight(.semibold))
               .padding(.leading, 9).padding(.top, 10)
           }
           .sharedBackgroundVisibility(.hidden)
+          if let desktop {
+            ToolbarItem { desktop.toolbar }
+          }
         #endif
         ToolbarItem {
           Button("Refresh", systemImage: "arrow.clockwise") {

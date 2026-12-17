@@ -13,7 +13,7 @@ import Observation
   let senders: [Draft.Sender]
   let templates: [Draft.Template]
   private let admit: (DraftRevision) async throws -> Void
-  private let expand: ((DraftRevision) throws -> Void)?
+  private let expand: ((DraftRevision) async throws -> Void)?
   private let opening: Placement
   private let openedID: String
   var expanded = false
@@ -56,7 +56,7 @@ import Observation
   }
 
   public init(session: DraftSession, senders: [Draft.Sender], templates: [Draft.Template] = [],
-    assistance: AssistanceSettings? = nil, compact: Bool = false, window: Bool = false, expand: ((DraftRevision) throws -> Void)? = nil,
+    assistance: AssistanceSettings? = nil, compact: Bool = false, window: Bool = false, expand: ((DraftRevision) async throws -> Void)? = nil,
     admit: @escaping (DraftRevision) async throws -> Void)
   {
     self.session = session
@@ -214,7 +214,18 @@ import Observation
     editor.lock(true)
   }
 
+  public var canSend: Bool { !busy && !closed && !question && !detached && sendProblem == nil }
+
   public func perform(_ action: Action) async {
+    await perform(action, handoff: nil)
+  }
+
+  /// Keep the source editor attached until the receiving window accepts this exact revision.
+  public func returnToInbox(_ receive: @escaping (DraftRevision) async throws -> Void) async {
+    await perform(.save, handoff: receive)
+  }
+
+  private func perform(_ action: Action, handoff: ((DraftRevision) async throws -> Void)?) async {
     guard !busy, !closed, !detached, !Task.isCancelled else { return }
     assistance?.cancel()
     question = false
@@ -259,8 +270,9 @@ import Observation
           try await admit(saved)
         } else if action == .expand {
           guard let expand else { throw DraftFailure.unavailable }
-          try expand(saved)
+          try await expand(saved)
         }
+        if let handoff { try await handoff(saved) }
         // The action succeeded. A cleanup error must never make Send available again.
         closed = true
         try? await session.close(.saved)

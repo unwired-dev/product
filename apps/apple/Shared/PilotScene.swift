@@ -14,7 +14,7 @@ import SwiftUI
   // Every window awaits the same bootstrap. The vault, workers and provider outlive scenes.
   @MainActor private var workers: Task<[InboxConnection], any Error>?
 
-  @MainActor private func connections() async throws -> [InboxConnection] {
+  @MainActor func pilotConnections() async throws -> [InboxConnection] {
     if let workers { return try await workers.value }
     let pending = Task { try await bootstrap() }
     workers = pending
@@ -48,6 +48,11 @@ import SwiftUI
     guard let url = Bundle.main.url(forResource: "archive-v1", withExtension: "json")
     else { throw MailboxFailure.unavailable }
     let trace = try JSONDecoder().decode(PilotTrace.self, from: Data(contentsOf: url))
+    #if os(macOS)
+      if ProcessInfo.processInfo.environment["UNWIRED_MAC_DESIGN"] == "1" {
+        return try await designConnections(trace: trace, identifier: identifier)
+      }
+    #endif
     let seed = try trace.seed()
     var result = [InboxConnection]()
     for (index, scenario) in trace.cases.enumerated() {
@@ -75,7 +80,7 @@ import SwiftUI
     private var window: ASPresentationAnchor?
     let reporting = ReportingPolicy(AppleReporting())
     let catalog = InterfaceCatalog()
-    private var adapter: AppleSession?
+    private(set) var adapter: AppleSession?
     private var coordinator: SessionCoordinator?
 
     private func openInstallation() async {
@@ -95,6 +100,7 @@ import SwiftUI
     private(set) var assistance: AssistanceSettings?
 
     private func refreshAssistance() {
+      defer { refreshChanged?() }
       guard let adapter, let state = try? adapter.state() else {
         // A locked Keychain doesn't prove the account changed. Keep any unsaved withdrawals.
         assistance?.retire()
@@ -117,7 +123,14 @@ import SwiftUI
     private var activation: Task<Void, Never>?
     private var poller: Task<Void, Never>?
     private var active = false
-    private(set) var refresh: RefreshCoordinator?
+    var refreshChanged: (() -> Void)?
+    private(set) var refresh: RefreshCoordinator? {
+      didSet {
+        guard refreshChanged != nil else { return }
+        // A push can replace workers outside activation. Publish a matching account context.
+        if refresh == nil { refreshChanged?() } else { refreshAssistance() }
+      }
+    }
     private var token: Data?
 
     func registered(_ token: Data) {
@@ -125,7 +138,7 @@ import SwiftUI
       if refresh != nil { Task { await adapter?.registerPush(token) } }
     }
 
-    private func stores(_ session: AccountSession, _ adapter: AppleSession) throws -> [AppleMailbox] {
+    func stores(_ session: AccountSession, _ adapter: AppleSession) throws -> [AppleMailbox] {
       try session.mailboxes.filter { $0.access != .authorizationRequired }.map {
         try adapter.mailbox(account: session.account, connection: $0.id, profile: adapter.assignedProfile($0.id))
       }
@@ -289,7 +302,7 @@ struct PilotScene: Scene {
           }
         } else {
           ProgressView().task {
-            do { mailboxes = try await connections() } catch { unavailable = true }
+            do { mailboxes = try await pilotConnections() } catch { unavailable = true }
           }
         }
       }
