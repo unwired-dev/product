@@ -27,6 +27,8 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore {
   private(set) var effects = 0
   private(set) var requests = 0
   private(set) var mailboxReads = 0
+  private var fullMessage: String?
+  func supplyMessage(_ json: String) { fullMessage = json }
   private(set) var bodyRequests = 0
   private(set) var admissions = [[String]]()
   private(set) var savedBodies = [String: String]()
@@ -155,9 +157,13 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore {
       await delayed?()
       let bytes = Data("Invoice \(message.id)".utf8)
       if let part {
+        if part == "interrupted" { return GmailReply(status: 503, body: "") }
+        if part == "limited" { return GmailReply(status: 429, body: "") }
+        if part == "unauthorized" { return GmailReply(status: 401, body: "") }
         guard part == "text" else { throw .invalidated }
         return json(["size": bytes.count, "data": bytes.base64EncodedString()])
       }
+      if let fullMessage { return GmailReply(status: 200, body: fullMessage) }
       let payload: [String: Any] = [
         "mimeType": "multipart/mixed",
         "headers": [["name": "Content-Type", "value": "multipart/mixed; boundary=example"]],

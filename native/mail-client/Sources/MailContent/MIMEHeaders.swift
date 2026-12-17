@@ -12,13 +12,19 @@ package struct MIMEHeaders {
     return (try? Field.withoutComments(joined)) ?? (forDisplay ? joined : "")
   }
 
+  // A malformed filename parameter cannot turn a forwarded message into a file.
+  static func declaresMessage(_ value: String) -> Bool {
+    guard let token = try? Field.withoutComments(value, tokenOnly: true) else { return true }
+    return token.lowercased().prefixMatch(of: #/\s*message/rfc822(?:\s|$)/#) != nil
+  }
+
   let type, encoding: String
   let charset, boundary, filename, contentID: String?
   let attached, inline: Bool
   let sender: String?
   let actions: ActionHeaders
 
-  init(_ fields: [String: [String]]) throws {
+  init(_ fields: [String: [String]], filename suppliedName: String? = nil) throws {
     actions = ActionHeaders(fields)
     // A group, a list, a repeated From or an ambiguous display name cannot grant consent.
     if let from = fields["from"], from.count == 1, from[0].utf8.count <= 998,
@@ -42,7 +48,7 @@ package struct MIMEHeaders {
     boundary = first.parameters["boundary"]
     charset = first.parameters["charset"]
     filename =
-      dispositions.lazy.compactMap { $0.name("filename") }.first
+      suppliedName ?? dispositions.lazy.compactMap { $0.name("filename") }.first
       ?? types.lazy.compactMap { $0.name("name") }.first
     attached = dispositions.contains { $0.token != "inline" }
     inline = !dispositions.isEmpty && !attached
@@ -102,12 +108,13 @@ package struct MIMEHeaders {
       }
     }
 
-    static func withoutComments(_ value: String) throws -> String {
+    static func withoutComments(_ value: String, tokenOnly: Bool = false) throws -> String {
       var result = ""
       var depth = 0
       var quoted = false
       var escaped = false
       for scalar in value.unicodeScalars {
+        if tokenOnly, scalar == ";", depth == 0, !quoted { break }
         if escaped {
           escaped = false
         } else if scalar == "\\", quoted || depth > 0 {

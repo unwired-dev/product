@@ -3,11 +3,11 @@ import MailDomain
 
 /// The tree lives only while selecting or extracting parts. No descriptor holds a body slice.
 package struct MIMEMessage {
-  private let root: MIMEPart
+  let root: MIMEPart
   package var headers: ActionHeaders { root.fields.actions }
   package var sender: String? { root.fields.sender }
-  private let html: MIMEPart?
-  private let images: [String: MIMEPart]
+  let html: MIMEPart?
+  let images: [String: MIMEPart]
 
   package init(_ input: MIMEInput) throws {
     try self.init(bytes: input.bytes)
@@ -16,7 +16,11 @@ package struct MIMEMessage {
   package init(bytes: Data) throws {
     guard bytes.count <= 40 * 1024 * 1024 else { throw MIMEFailure.limit }
     var parser = MIMEParser(bytes: bytes)
-    root = try parser.parse(bytes.indices)
+    try self.init(root: parser.parse(bytes.indices))
+  }
+
+  init(root: MIMEPart) {
+    self.root = root
     let path = root.readable("text/html") ?? []
     html = path.last
     var found: [String: MIMEPart] = [:]
@@ -59,15 +63,19 @@ package struct MIMEMessage {
     return body
   }
 
-  package func attachments() throws -> [ReceivedAttachment] {
+  var attachmentParts: [MIMEPart] {
     let inline = Set(images.values.map(\.locator))
-    var result: [ReceivedAttachment] = []
-    try root.leaves { part in
+    var result: [MIMEPart] = []
+    root.leaves { part in
       if !inline.contains(part.locator), part.fields.filename != nil || part.fields.attached {
-        result.append(try part.descriptor())
+        result.append(part)
       }
     }
     return result
+  }
+
+  package func attachments() throws -> [ReceivedAttachment] {
+    try attachmentParts.map { try $0.descriptor() }
   }
 
   package func download(_ descriptor: ReceivedAttachment) throws -> Data {
@@ -82,13 +90,17 @@ package struct MIMEMessage {
     return data
   }
 
-  package func calendar() throws -> String? {
+  var calendarPart: MIMEPart? {
     var calendar: MIMEPart?
     var file: MIMEPart?
     root.leaves { part in
       if part.fields.type == "text/calendar", calendar == nil { calendar = part }
       if part.fields.type == "application/ics", file == nil { file = part }
     }
-    return try (calendar ?? file)?.text()
+    return calendar ?? file
+  }
+
+  package func calendar() throws -> String? {
+    try calendarPart?.text()
   }
 }

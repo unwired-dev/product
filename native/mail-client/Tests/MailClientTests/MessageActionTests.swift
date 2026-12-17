@@ -142,7 +142,32 @@ extension Gmail: GmailSource {
   func discard(_ file: String) {}
 }
 
-@Test func gmailSearchFallsBackToStructuredText() async throws {
+@Test func gmailOpensNewArrivalAndReopensOffline() async throws {
+  let store = Gmail(count: 1)
+  let worker = await store.worker()
+  try await worker.refresh()
+  let inbox = try await worker.open(profile: "personal")
+  var snapshots = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await snapshots.next()?.rows.first)
+  await store.useCache(true)
+  await #expect(throws: MailboxFailure.unavailable) { try await worker.reader(row, in: inbox) }
+  #expect(await store.bodyRequests == 0)
+  await store.useCache(false)
+  #expect(try await worker.reader(row, in: inbox).plainText == "Invoice 1")
+  await worker.close(inbox)
+
+  await store.useCache(true)
+  let restored = await store.worker()
+  let window = try await restored.open(profile: "personal")
+  var updates = window.snapshots.makeAsyncIterator()
+  let saved = try #require(await updates.next()?.rows.first)
+  let reader = try await restored.presentation(saved, in: window) { Letters() }
+  #expect(reader.body.plainText == "Invoice 1")
+  #expect(reader.attachments.map(\.name) == ["attached.txt"])
+  #expect(await store.bodyRequests == 2)
+}
+
+@Test func gmailSearchOpensUnlistedMessageWithoutCaching() async throws {
   let store = Gmail(count: 1)
   let worker = await store.worker()
   try await worker.refresh()
@@ -150,7 +175,7 @@ extension Gmail: GmailSource {
   let inbox = try await worker.open(profile: "personal")
   let hit = try #require(try await worker.search("invoice", in: inbox).first { $0.message.id == "2" })
   let reader = try await worker.presentation(hit, in: inbox) { Letters() }
-  #expect(reader.body.plainText == "Invoice 2" && reader.attachments.isEmpty)
+  #expect(reader.body.plainText == "Invoice 2" && reader.attachments.map(\.name) == ["attached.txt"])
   #expect(await store.savedBodies.isEmpty)
 }
 

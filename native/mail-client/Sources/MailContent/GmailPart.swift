@@ -1,63 +1,126 @@
 import Foundation
 import MailDomain
 
-/// Gmail's full message already separates the MIME tree and removes transfer encoding.
-/// Select the readable alternatives before requesting any separately served body part.
+/// Gmail supplies a MIME tree with transfer encoding already removed. Keep payloads
+/// separate from the shared selection tree so listing a file never fetches its bytes.
 package struct GmailPart: Decodable, Sendable {
   package struct Body: Decodable, Sendable {
     let size: Int
     let data, attachmentId: String?
-  }
 
-  private struct Header: Decodable { let name, value: String }
-  private let mimeType, filename: String?
-  private let headers: [Header]?
-  private let body: Body?
-  private let parts: [GmailPart]?
-
-  private func leaf(_ type: String, depth: Int) throws -> (MIMEHeaders, Body)? {
-    guard depth <= 32 else { throw MIMEFailure.limit }
-    guard (filename ?? "").isEmpty else { return nil }
-    var fields = [String: [String]]()
-    for header in headers ?? [] {
-      let key = header.name.lowercased()
-      if key == "content-type" || key == "content-disposition" {
-        fields[key, default: []].append(MIMEHeaders.unfolded(header.value))
-      }
-    }
-    if fields["content-type"] == nil {
-      guard let mimeType else { return nil }
-      fields["content-type"] = [mimeType]
-    }
-    guard let parsed = try? MIMEHeaders(fields), !parsed.attached, parsed.filename == nil,
-      mimeType == nil || parsed.type == mimeType?.lowercased() else { return nil }
-    if parsed.type == type, let body { return (parsed, body) }
-    let children = parts ?? []
-    let count: Int
-    switch parsed.type {
-    case "multipart/mixed", "multipart/alternative", "multipart/related": count = children.count
-    case "multipart/report", "multipart/signed": count = 1
-    default: return nil
-    }
-    for child in children.prefix(count) {
-      if let found = try child.leaf(type, depth: depth + 1) { return found }
-    }
-    return nil
-  }
-
-  package func text(_ type: String, fetch: @Sendable (String) async throws -> Body) async throws -> String? {
-    guard let (fields, part) = try leaf(type, depth: 0) else { return nil }
-    guard (0...256 * 1024).contains(part.size) else { return nil }
-    let loaded: Body
-    if let id = part.attachmentId {
+    func bytes(limit: Int, fetch: Fetch) async throws -> Data {
       try Task.checkCancellation()
-      loaded = try await fetch(id)
-    } else { loaded = part }
-    guard let data = loaded.data, loaded.size == part.size, data.utf8.count <= 4 * ((part.size + 2) / 3)
+      guard (0...limit).contains(size) else { throw MIMEFailure.limit }
+      let loaded: Body
+      if let attachmentId { loaded = try await fetch(attachmentId) } else { loaded = self }
+      guard let data = loaded.data, loaded.size == size, data.utf8.count <= 4 * ((size + 2) / 3)
+      else { throw MailboxFailure.unavailable }
+      var base64 = data.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+      base64 += String(repeating: "=", count: (4 - base64.utf8.count % 4) % 4)
+      guard let bytes = Data(base64Encoded: base64), bytes.count == size else { throw MailboxFailure.unavailable }
+      return bytes
+    }
+  }
+
+  package typealias Fetch = @Sendable (String) async throws -> Body
+  private struct Header: Decodable { let name, value: String }
+  private enum Key: CodingKey { case mimeType, filename, headers, body, parts }
+  private let message: MIMEMessage
+  private let bodies: [String: Body]
+
+  package init(from decoder: any Decoder) throws {
+    var parts = 0, headers = 0, units = 0
+    var bodies = [String: Body]()
+    func read(_ decoder: any Decoder, locator: String, depth: Int) throws -> MIMEPart {
+      try Task.checkCancellation()
+      parts += 1
+      guard depth <= 32, parts <= 10_000 else { throw MIMEFailure.limit }
+      let input = try decoder.container(keyedBy: Key.self)
+      let type = try input.decodeIfPresent(String.self, forKey: .mimeType)
+      let name = try input.decodeIfPresent(String.self, forKey: .filename) ?? ""
+      guard (type?.utf8.count ?? 0) <= 255 else { throw MIMEFailure.limit }
+      var fields = [String: [String]]()
+      if input.contains(.headers) {
+        var list = try input.nestedUnkeyedContainer(forKey: .headers)
+        while !list.isAtEnd {
+          let header = try list.decode(Header.self)
+          headers += 1
+          units += header.name.utf16.count + header.value.utf16.count
+          guard headers <= 100_000, units <= 4_194_304, header.name.utf16.count <= 998,
+            header.value.utf16.count <= 256 * 1024 else { throw MIMEFailure.limit }
+          let key = header.name.lowercased()
+          guard key != "content-id" || header.value.utf16.count <= 998 else { throw MIMEFailure.limit }
+          if ["content-type", "content-disposition", "content-id"].contains(key) {
+            fields[key, default: []].append(header.value.replacing(#/\r?\n[ \t]+/#, with: " "))
+          } else if depth == 0, key != "content-transfer-encoding" {
+            fields[key, default: []].append(header.value)
+          }
+        }
+      }
+      if fields["content-type"] == nil { fields["content-type"] = [type ?? "application/octet-stream"] }
+      if let body = try input.decodeIfPresent(Body.self, forKey: .body) {
+        guard body.size >= 0 else { throw MIMEFailure.malformed }
+        bodies[locator] = body
+      }
+      var children = [MIMEPart]()
+      if input.contains(.parts) {
+        var list = try input.nestedUnkeyedContainer(forKey: .parts)
+        while !list.isAtEnd {
+          children.append(try read(list.superDecoder(), locator: "\(locator).\(children.count)", depth: depth + 1))
+        }
+      }
+      if let parsed = try? MIMEHeaders(fields, filename: name.isEmpty ? nil : name),
+        type == nil || parsed.type == type?.lowercased(),
+        children.isEmpty || parsed.type.hasPrefix("multipart/") || parsed.type == "message/rfc822"
+      {
+        return MIMEPart(fields: parsed, locator: locator, body: Data(), children: children)
+      }
+      // Count the whole subtree, but never traverse an ambiguous container or
+      // promote a later child into the first position of a signed message.
+      let declarations = (fields["content-type"] ?? []) + [type ?? ""]
+      let attachedMessage = declarations.contains(where: MIMEHeaders.declaresMessage)
+      var neutral = ["content-type": ["application/octet-stream"]]
+      let ordinary = children.isEmpty && !attachedMessage
+      if ordinary, let disposition = fields["content-disposition"],
+        disposition.contains(where: { MIMEHeaders.unfolded($0).lowercased().hasPrefix("attachment") }) {
+        neutral["content-disposition"] = ["attachment"]
+      }
+      let file = try MIMEHeaders(neutral, filename: ordinary && !name.isEmpty ? name : nil)
+      return MIMEPart(fields: file, locator: locator, body: Data(), children: [])
+    }
+    message = try MIMEMessage(root: read(decoder, locator: "0", depth: 0))
+    self.bodies = bodies
+  }
+
+  package var headers: ActionHeaders { message.headers }
+
+  package func attachments() throws -> [ReceivedAttachment] {
+    let parts = message.attachmentParts
+    guard parts.count <= 500 else { throw MIMEFailure.limit }
+    return parts.compactMap { part in
+      guard let body = bodies[part.locator] else { return nil }
+      return ReceivedAttachment(locator: part.locator, name: safeFilename(part.fields.filename ?? ""),
+        mimeType: part.fields.type, size: body.size)
+    }
+  }
+
+  package func text(_ type: String, fetch: Fetch) async throws -> String? {
+    let part = type == "text/calendar" ? message.calendarPart : message.root.readable(type)?.last
+    guard let part, let body = bodies[part.locator], body.size <= 256 * 1024 else { return nil }
+    let bytes = try await body.bytes(limit: 256 * 1024, fetch: fetch)
+    return try MIMEPart(fields: part.fields, locator: part.locator, body: bytes, children: []).text()
+  }
+
+  package func image(_ id: String, remaining: inout Int, fetch: Fetch) async throws -> (String, Data)? {
+    guard let part = message.images[id], let body = bodies[part.locator], body.size <= min(remaining, 5 * 1024 * 1024),
+      ["image/png", "image/jpeg", "image/gif", "image/webp"].contains(part.fields.type) else { return nil }
+    remaining -= body.size
+    return try await (part.fields.type, body.bytes(limit: 5 * 1024 * 1024, fetch: fetch))
+  }
+
+  package func download(_ file: ReceivedAttachment, fetch: Fetch) async throws -> Data {
+    guard file.downloadable, try attachments().contains(file), let body = bodies[file.locator]
     else { throw MailboxFailure.unavailable }
-    var base64 = data.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
-    base64 += String(repeating: "=", count: (4 - base64.utf8.count % 4) % 4)
-    guard let bytes = Data(base64Encoded: base64), bytes.count == part.size else { throw MailboxFailure.unavailable }
-    return try MIMEPart(fields: fields, locator: "", body: bytes, children: []).text()
+    return try await body.bytes(limit: file.size, fetch: fetch)
   }
 }
