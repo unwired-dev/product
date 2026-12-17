@@ -64,7 +64,7 @@ import MailDomain
       }
       try Task.checkCancellation()
       try await adapter.schedule(alerts, account: account.id, previews: settings.previews,
-        draftRevision: listed.revision, reminderRevision: stored.revision)
+        draftRevision: listed.revision, reminderRevision: stored.revision, permitted: PreferenceStore.permittedReminders)
     } catch { return }
   }
 

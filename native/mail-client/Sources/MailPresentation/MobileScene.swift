@@ -175,6 +175,7 @@ struct InboxFilter: Equatable {
   private(set) var index = 0
   private(set) var inbox: InboxModel
   var connection: InboxConnection { connections[index] }
+  public var activeProfile: String { connection.profile }
   var composer: ComposerModel?
   var compact = false
   var commandSource: UUID?

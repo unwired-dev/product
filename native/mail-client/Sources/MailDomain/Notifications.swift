@@ -14,5 +14,5 @@ public typealias ReminderAlert = (
     alerts: (NotificationRules) -> [MailAlert]) async throws
   func reminders(account: String) async throws -> StoredPreferences
   func schedule(_ alerts: [ReminderAlert], account: String, previews: Bool,
-    draftRevision: Int, reminderRevision: Int) async throws
+    draftRevision: Int, reminderRevision: Int, permitted: ([ReminderAlert], String?) -> [ReminderAlert]) async throws
 }

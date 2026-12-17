@@ -54,6 +54,19 @@
     }
   }
 
+  private func accountGroup<Content: View>(_ key: String?, regular: Bool, @ViewBuilder content: () -> Content) -> some View {
+    let colors = AccountColors()
+    return VStack(alignment: .leading, spacing: regular ? 8 : 10) {
+      if let key {
+        Text(key).font(regular ? .footnote.weight(.semibold) : .subheadline.weight(.semibold))
+          .foregroundStyle(colors.secondary).padding(.leading, regular ? 14 : 16).accessibilityAddTraits(.isHeader)
+      }
+      VStack(alignment: .leading, spacing: 0, content: content)
+        .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, regular ? 14 : 16)
+        .background(colors.quiet, in: .rect(cornerRadius: regular ? 12 : 16))
+    }
+  }
+
   struct MobileAccount: View {
     #if REGISTRATION
       let anchor: UIView
@@ -373,15 +386,7 @@
     }
 
     private func group<Content: View>(_ key: String? = nil, @ViewBuilder content: () -> Content) -> some View {
-      VStack(alignment: .leading, spacing: regular ? 8 : 10) {
-        if let key {
-          Text(key).font(regular ? .footnote.weight(.semibold) : .subheadline.weight(.semibold))
-            .foregroundStyle(colors.secondary).padding(.leading, regular ? 14 : 16).accessibilityAddTraits(.isHeader)
-        }
-        VStack(alignment: .leading, spacing: 0, content: content)
-          .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, regular ? 14 : 16)
-          .background(colors.quiet, in: .rect(cornerRadius: regular ? 12 : 16))
-      }
+      accountGroup(key, regular: regular, content: content)
     }
 
     private func card(_ account: AccountSession, detail: Bool) -> some View {
@@ -518,7 +523,9 @@
 
     @ViewBuilder private func detail(_ page: Page, _ account: AccountSession) -> some View {
       if page == .notifications {
-        MobileNotifications(account: account, scopes: scopes)
+        let profile = scene?.activeProfile ?? "default"
+        MobileNotifications(account: account, scopes: scopes, profile: profile, profiles: profiles(account), regular: regular)
+          .id(profile)
       } else {
         ScrollView {
           VStack(alignment: .leading, spacing: regular ? 20 : 24) {
@@ -1104,6 +1111,13 @@
   private struct MobileNotifications: View {
     let account: AccountSession
     let scopes: [MailboxScope]
+    let profile: String
+    let profiles: [(id: String, name: String)]
+    let regular: Bool
+    @State private var schedule = PreferenceStore.QuietSchedule()
+    @State private var loaded = false
+    @State private var saving = false
+    @State private var interruptions = [String: PreferenceStore.Choice]()
     @Environment(\.scenePhase) private var phase
     @Environment(\.colorScheme) private var scheme
     @Environment(\.openURL) private var openURL
@@ -1120,47 +1134,62 @@
     private var allowed: Bool { permission == .authorized || permission == .provisional }
 
     var body: some View {
-      Form {
-        Section(text("notifications.onThisDevice")) {
-          LabeledContent(text("notifications.authorization")) {
-            if allowed {
-              Text(text("notifications.allowed"))
-            } else if permission == .notDetermined {
-              Button(text("notifications.allow")) { Task { await request() } }
-            } else if permission != nil {
-              Button(text("notifications.openSettings")) {
-                if let url = URL(string: UIApplication.openNotificationSettingsURLString) { openURL(url) }
-              }
-            } else { ProgressView() }
+      ScrollView {
+        VStack(alignment: .leading, spacing: regular ? 20 : 24) {
+          accountGroup(text("notifications.onThisDevice"), regular: regular) {
+            authorization
+            Divider()
+            deviceChoices
           }
-          Group {
-            Toggle("Badge", isOn: Binding(get: { badge == "inbox" }, set: { badge = $0 ? "inbox" : "off" }))
-              .accessibilityLabel(text("notifications.badge"))
-            Toggle("Sound", isOn: Binding(get: { sound != "none" }, set: { sound = $0 ? "default" : "none" }))
-              .accessibilityLabel(text("notifications.sound"))
-            Picker("Lock Screen", selection: $previews) {
-              Text("Sender and Subject").tag(true)
-              Text(text("notifications.newMail")).tag(false)
+          accountGroup(text("notifications.quietSchedule"), regular: regular) {
+            Toggle(isOn: setting(\.enabled)) {
+              HStack(spacing: 12) {
+                if !regular { Image(systemName: "clock").frame(width: 24).accessibilityHidden(true) }
+                VStack(alignment: .leading, spacing: 4) {
+                  Text(text("notifications.quietSchedule"))
+                  Text(text("notifications.quietScheduleDetail"))
+                    .font(regular ? .caption : .footnote).foregroundStyle(AccountColors().secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+              }
+            }.frame(minHeight: regular ? 61 : 86)
+            Divider()
+            time(text("notifications.starts"), \.start)
+            Divider()
+            time(text("notifications.ends"), \.end)
+          }.disabled(!allowed || !loaded || saving)
+          accountGroup(text("notifications.interruptions"), regular: regular) {
+            ForEach(profiles, id: \.id) { item in
+              if item.id != profiles.first?.id { Divider() }
+              LabeledContent {
+                interruption(item.id)
+              } label: {
+                Label(item.name, systemImage: "person.crop.rectangle.stack")
+              }.frame(minHeight: regular ? 46 : 52).privacySensitive()
             }
-          }.tint(AccountColors().accent).disabled(!allowed)
-        }
-        #if REGISTRATION
-          Section {
-            if scopes.isEmpty { Text(text("notifications.noMailboxes")) }
-            ForEach(scopes, id: \.self) { scope in
-              let mailbox = account.mailboxes.first { $0.id == scope.connection.id }
-              let provider = text("mailProviders." + (mailbox?.consent?.rawValue ?? "imap"))
-              MailboxNotifications(scope: scope, provider: provider, request: request)
+          }
+          #if REGISTRATION
+            accountGroup(text("notifications.perMailbox"), regular: regular) {
+              if scopes.isEmpty { Text(text("notifications.noMailboxes")).padding(.vertical) }
+              ForEach(scopes, id: \.self) { scope in
+                if scope != scopes.first { Divider() }
+                let mailbox = account.mailboxes.first { $0.id == scope.connection.id }
+                let provider = text("mailProviders." + (mailbox?.consent?.rawValue ?? "imap"))
+                MailboxNotifications(scope: scope, provider: provider, request: request).padding(.vertical, 10)
+              }
             }
-          } header: { Text(text("notifications.perMailbox")) }
-            footer: { Text(text("notifications.perMailboxDetail")) }
-        #endif
-      }
-      .scrollContentBackground(.hidden).background(MailColors(scheme: scheme).content)
+            Text(text("notifications.perMailboxDetail")).font(.footnote).foregroundStyle(AccountColors().secondary)
+          #endif
+        }.padding(.horizontal, regular ? 0 : 16).padding(.top, regular ? 4 : 20).padding(.bottom, 24)
+      }.background(MailColors(scheme: scheme).content)
+      .font(regular ? .subheadline : .body).tint(AccountColors().accent)
       .disabled(requesting)
       #if REGISTRATION
         .task(id: phase) {
-          if phase == .active { permission = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus }
+          if phase == .active {
+            permission = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+            await loadPreferences()
+          }
         }
         .onChange(of: allowed) { reconcile() }
         .onChange(of: badge) { reconcile() }
@@ -1171,10 +1200,124 @@
           }
         }
       #else
-        .onAppear { permission = .authorized }
+        .onAppear {
+          permission = .authorized
+          if !loaded { schedule.enabled = true; loaded = true }
+        }
       #endif
       .alert(text("notifications.changeFailed"), isPresented: $failed) { Button(text("common.ok")) {} }
     }
+
+    private var authorization: some View {
+      LabeledContent(text("notifications.authorization")) {
+        if allowed {
+          Text(text("notifications.allowed"))
+        } else if permission == .notDetermined {
+          Button(text("notifications.allow")) { Task { await request() } }
+        } else if permission != nil {
+          Button(text("notifications.openSettings")) {
+            if let url = URL(string: UIApplication.openNotificationSettingsURLString) { openURL(url) }
+          }
+        } else { ProgressView() }
+      }.frame(minHeight: regular ? 46 : 52)
+    }
+
+    private var deviceChoices: some View {
+      Group {
+        Toggle(text("notifications.shortBadge"), isOn: Binding(get: { badge == "inbox" }, set: { badge = $0 ? "inbox" : "off" }))
+          .accessibilityLabel(text("notifications.badge"))
+          .frame(minHeight: regular ? 50 : 56)
+        Divider()
+        Toggle(text("notifications.shortSound"), isOn: Binding(get: { sound != "none" }, set: { sound = $0 ? "default" : "none" }))
+          .accessibilityLabel(text("notifications.sound"))
+          .frame(minHeight: regular ? 50 : 56)
+        Divider()
+        LabeledContent(text("notifications.lockScreen")) {
+          Picker(text("notifications.lockScreen"), selection: $previews) {
+            Text(text("notifications.senderAndSubject")).tag(true)
+            Text(text("notifications.newMail")).tag(false)
+          }.labelsHidden().pickerStyle(.menu)
+        }.frame(minHeight: regular ? 46 : 52)
+      }.disabled(!allowed)
+    }
+
+    @ViewBuilder private func interruption(_ id: String) -> some View {
+      #if REGISTRATION
+        if case .quietUntil(let until) = interruptions[id] {
+          if let until {
+            let end = Date(timeIntervalSince1970: until / 1000)
+            if end > .now {
+              let time = end.formatted(.dateTime.weekday(regular ? .abbreviated : .wide).hour().minute())
+              Text(text("notifications.quietUntil", ["time": time]))
+            }
+            else { Text(text("notifications.notify")) }
+          } else { Text(text("notifications.quiet")) }
+        } else { Text("—") }
+      #else
+        if id == "work" { Text(text("notifications.quietUntil", ["time": regular ? "Mon 8:00" : "Monday 8:00"])) }
+        else { Text(text("notifications.notify")) }
+      #endif
+    }
+
+    // A fixed date and zone keep every local minute selectable, even on a clock-change day.
+    private func time(_ title: String, _ key: WritableKeyPath<PreferenceStore.QuietSchedule, Int>) -> some View {
+      let minutes = setting(key)
+      let clock = Calendar(identifier: .gregorian)
+      let date = Binding<Date>(
+        get: { Date(timeIntervalSince1970: Double(minutes.wrappedValue * 60)) },
+        set: {
+          let time = clock.dateComponents(in: .gmt, from: $0)
+          if let hour = time.hour, let minute = time.minute { minutes.wrappedValue = hour * 60 + minute }
+        })
+      return DatePicker(title, selection: date, displayedComponents: .hourAndMinute)
+        .environment(\.timeZone, .gmt).datePickerStyle(.compact)
+        .frame(minHeight: regular ? 46 : 52)
+    }
+
+    private func setting<V>(_ key: WritableKeyPath<PreferenceStore.QuietSchedule, V>) -> Binding<V> {
+      Binding(get: { schedule[keyPath: key] }, set: { value in
+        guard loaded, !saving else { return }
+        let prior = schedule
+        var updated = prior
+        updated[keyPath: key] = value
+        guard updated != schedule else { return }
+        #if REGISTRATION
+          saving = true
+          Task {
+            defer { saving = false }
+            do {
+              guard let adapter = ApplicationSession.shared.adapter else { throw SessionFailure.unavailable }
+              let store = PreferenceStore(adapter, account: account.account)
+              try await store.editSchedule(profile: profile, from: prior, to: updated)
+              schedule = updated
+              reconcile()
+              try? await store.synchronize(.inbox, profile: profile)
+              await loadPreferences()
+              reconcile()
+            } catch { await loadPreferences(); failed = true }
+          }
+        #else
+          schedule = updated
+        #endif
+      })
+    }
+
+    #if REGISTRATION
+      private func loadPreferences() async {
+        guard !Task.isCancelled else { return }
+        loaded = false
+        do {
+          guard let adapter = ApplicationSession.shared.adapter else { throw SessionFailure.unavailable }
+          let store = PreferenceStore(adapter, account: account.account)
+          schedule = try await store.quietSchedule(profile: profile)
+          for item in profiles {
+            let selection = try await store.selection(.quietUntil, profile: item.id)
+            interruptions[item.id] = selection.competing == nil ? selection.choice : nil
+          }
+          loaded = true
+        } catch { if !Task.isCancelled { failed = true } }
+      }
+    #endif
 
     private func reconcile() {
       #if REGISTRATION

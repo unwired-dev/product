@@ -1007,6 +1007,15 @@ extension PrivateInboxTests {
     #expect(try a.badges(profile: "default"))
     try await a.selection(.previewLines, profile: "default", setting: .previewLines(1))
     try await a.selection(.density, profile: work, setting: .density(.compact))
+    var quiet = PreferenceStore.QuietSchedule()
+    quiet.enabled = true
+    quiet.start = 22 * 60 + 15
+    let before = try await a.quietSchedule(profile: work)
+    try await a.editSchedule(profile: work, from: before, to: quiet)
+    await #expect(throws: SyncFailure.changed) {
+      try await a.editSchedule(profile: work, from: before, to: .init())
+    }
+    try await a.selection(.quietUntil, profile: work, setting: .quietUntil(nil))
     try await b.selection(.previewLines, profile: "default", setting: .previewLines(3))
     try await b.selection(.groupByThread, profile: "default", setting: .groupByThread(false))
     await #expect(throws: SessionFailure.unavailable) { try await a.synchronize(.inbox, profile: "default") }
@@ -1073,6 +1082,29 @@ extension PrivateInboxTests {
     #expect(try await b.selection(.previewLines, profile: work).choice == .previewLines(2))
     #expect(try await b.selection(.density, profile: work).choice == .density(.compact))
     #expect(try await b.selection(.density, profile: "default").choice == .density(.comfortable))
+    #expect(try await b.quietSchedule(profile: work) == quiet)
+    #expect(try await b.selection(.quietUntil, profile: work).choice == .quietUntil(nil))
+    #expect(try await b.quietSchedule(profile: "default") == PreferenceStore.QuietSchedule())
+    #expect(try await b.selection(.quietUntil, profile: "default").choice == .quietUntil(0))
+    // Different schedule controls merge. Only competing changes to the same
+    // control require a choice, and neither value is silently overwritten.
+    try await a.selection(.quietStart, profile: work, setting: .quietStart(1260))
+    try await b.selection(.quietEnd, profile: work, setting: .quietEnd(480))
+    try await b.synchronize(.inbox, profile: work)
+    try await a.synchronize(.inbox, profile: work)
+    try await b.synchronize(.inbox, profile: work)
+    quiet.start = 1260
+    quiet.end = 480
+    #expect(try await a.quietSchedule(profile: work) == quiet)
+    #expect(try await b.quietSchedule(profile: work) == quiet)
+    try await a.selection(.quietEnd, profile: work, setting: .quietEnd(540))
+    try await b.selection(.quietEnd, profile: work, setting: .quietEnd(600))
+    try await b.synchronize(.inbox, profile: work)
+    try await a.synchronize(.inbox, profile: work)
+    let scheduleConflict = try await a.selection(.quietEnd, profile: work)
+    #expect(scheduleConflict.choice == .quietEnd(540) && scheduleConflict.competing == .quietEnd(600))
+    try await a.selection(.quietEnd, profile: work, setting: .quietEnd(600), resolving: scheduleConflict)
+    try await a.synchronize(.inbox, profile: work)
     try await b.synchronize(.inbox, profile: "default")
     try await a.synchronize(.inbox, profile: "default")
     let (_, reopened, _) = fixture.device(reopening: store, cache: caches[0])

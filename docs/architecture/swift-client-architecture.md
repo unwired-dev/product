@@ -594,7 +594,12 @@ as the window observing its worker.
 [NotificationPolicy](../../native/mail-client/Sources/MailEngine/Background/NotificationPolicy.swift)
 receives unread arrivals after each provider commit. The vault opens the
 connection rule and checks ownership against Private Sync. A hidden mailbox,
-unreadable policy or stale generation suppresses the alert. Show Sender and
+unreadable policy or stale generation suppresses the alert. The Profile’s
+Quiet Schedule uses local wall-clock minutes, including the start and
+excluding the end. Equal times quiet the whole day. A quiet period in either
+the local or published encrypted preferences suppresses new mail alerts.
+Local reminder scheduling checks the due time against saved quiet periods.
+Mail refresh and badge counts continue. Show Sender and
 Subject follows [ADR 0077](../adr/0077-remove-friction-that-privacy-does-not-require.md).
 Archive and Mark as Read resolve the listed message in the current connection
 incarnation and use the worker's durable queue. Only locally owned reminders
@@ -1049,10 +1054,13 @@ or a Cancel from an outdated window refreshes the list without removing
 another device or discarding a newer proposal.
 Email Accounts
 shows mailbox access, configured sending defaults and consent actions.
-Notifications separates device authorization from mailbox choices.
+Notifications separates device authorization from mailbox choices. On
+iPhone and iPad, the active Profile owns the Quiet Schedule. The start,
+end and switch sync independently. A window checks the schedule it showed
+before saving an edit so it cannot silently replace another window's change.
 Privacy & Data holds the on-device assistance controls. The Swift pilot
 does not yet offer every maintained Settings destination, alias verification,
-Recovery Key replacement or quiet schedules. While a device is pending,
+or Recovery Key replacement. While a device is pending,
 the approval code is available only in the active scene. Leaving the scene
 clears the Recovery Key entry. Sign In keeps the native Back control when
 pushed from another page and hides it at a cold signed-out start.

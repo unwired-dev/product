@@ -141,12 +141,14 @@ extension AppleSession: NotificationOperations {
   }
 
   public func schedule(_ alerts: [ReminderAlert], account: String, previews: Bool,
-    draftRevision: Int, reminderRevision: Int) async throws
+    draftRevision: Int, reminderRevision: Int, permitted: ([ReminderAlert], String?) -> [ReminderAlert]) async throws
   {
     try await run {
       try await vault.drafts(account: account).withNotificationAccess {
         try await vault.checkNotificationRevisions(account: account, drafts: draftRevision,
           reminders: reminderRevision)
+        let local = try await vault.openPreferences(.inbox, account: account)
+        let alerts = permitted(alerts, local.document)
         let center = UNUserNotificationCenter.current()
         let wanted = previews && !Self.previewsEnabled ? Set<String>() : Set(alerts.map(\.id))
         func stale(_ id: String) -> Bool {
