@@ -467,14 +467,35 @@ public actor MailboxWorker {
     }
   }
 
+  private func pauseGmailReads(until: Int64?) async {
+    pauseGmail(until: until)
+    if !windows.isEmpty { _ = await savedInbox() }
+  }
+
+  private func gmailRead<Value: Sendable>(_ operation: @Sendable (GmailReader) async throws -> Value) async throws -> Value {
+    let reader = try gmail
+    do { return try await operation(reader) }
+    catch MailboxFailure.gmailLimit(let until) {
+      await pauseGmailReads(until: until)
+      throw MailboxFailure.gmailLimit(until: until)
+    }
+  }
+
+  func downloadGmail(_ file: ReceivedAttachment, row: Row, in inbox: Inbox) async throws -> Data {
+    try await BodyReads.shared.load(scope) {
+      guard try await !self.bodyAccess(row, in: inbox).cacheOnly else { throw MailboxFailure.unavailable }
+      return try await self.gmailRead { try await $0.download(file, message: row.message) }
+    }
+  }
+
   // The request belongs to this connection. A refresh may replace one subscriber's
   // row while another window is opening the same immutable Gmail message.
   func gmailBody(_ message: InboxMessage) async throws -> CachedBody {
-    if let cached = try await CachedBody.read(mailbox, id: message.id, readOnly: false) { return cached }
     try Task.checkCancellation()
     guard mailbox is any GmailTransport, !latest.cacheOnly, try await !read(displayOnly: true).0.cacheOnly
     else { throw MailboxFailure.unavailable }
-    let body = try await gmail.body(message)
+    let (body, interruption) = try await gmailRead { try await $0.body(message) }
+    if case .gmailLimit(let until) = interruption { await pauseGmailReads(until: until) }
     try Task.checkCancellation()
     let (base, state) = try await read(displayOnly: true)
     guard !base.cacheOnly, !latest.cacheOnly, base.revision.number == latest.revision else {
@@ -482,6 +503,8 @@ public actor MailboxWorker {
     }
     if let store = mailbox as? any WritableBodyStore,
       let current = admission(for: message, in: state, revision: base.revision) {
+      // A retry with incomplete resources must not replace an earlier copy.
+      if interruption != nil, let saved = try await CachedBody.read(mailbox, id: message.id, readOnly: true) { return saved }
       try await current.save(body, in: store)
       guard !latest.cacheOnly else { throw MailboxFailure.invalidated }
     }

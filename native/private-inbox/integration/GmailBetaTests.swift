@@ -28,7 +28,22 @@ import Testing
     case "history":
       #expect(url.query?.contains("startHistoryId=1&") == true)
       json = #"{"historyId":"2","history":[{"id":"2","messagesAdded":[{"message":{"id":"101"}}]}]}"#
+    case "101" where url.query == "format=full":
+      json = """
+        {"id":"101","threadId":"2","internalDate":"1000","payload":{"mimeType":"multipart/mixed","parts":[
+          {"mimeType":"text/plain","headers":[{"name":"Content-Type","value":"text/plain; charset=iso-8859-1"}],
+           "body":{"attachmentId":"body_1","size":4}},
+          {"mimeType":"application/pdf","filename":"report.pdf","body":{"attachmentId":"file_1","size":3}}
+        ]}}
+        """
+    case "body_1":
+      #expect(url.path.hasSuffix("/messages/101/attachments/body_1"))
+      json = #"{"size":4,"data":"Q2Fm6Q=="}"#
+    case "file_1":
+      #expect(url.path.hasSuffix("/messages/101/attachments/file_1"))
+      json = #"{"size":3,"data":"AP7_"}"#
     case "101":
+      #expect(url.query?.contains("format=metadata") == true)
       json = """
         {"id":"101","threadId":"2","internalDate":"1000","labelIds":["INBOX"],
         "payload":{"headers":[{"name":"Subject","value":"Encrypted test"},{"name":"From","value":"to@example.invalid"}]}}
@@ -95,24 +110,57 @@ import Testing
   }
   let first = try worker(adapter)
   try await first.refresh(allowBackfill: { false })
-  // The Swift Gmail reader currently consumes v2 bodies cached by the maintained path.
-  _ = try await store.commitMessageBody(connection: connection, address: "same@example.invalid",
-    generation: first.scope.generation, id: "101",
-    admission: ["document": #"{"version":2,"id":"101","text":"Cached text"}"#,
-      "tier": "opened", "protectedIds": [String]()])
   let inbox = try await first.open(profile: profile)
   var snapshots = inbox.snapshots.makeAsyncIterator()
   let row = try #require(await snapshots.next()?.rows.first)
   #expect(row.message.subject == "Encrypted test")
-  gmail.offline = true
-  #expect(try await first.reader(row, in: inbox).plainText == "Cached text")
-  _ = try await first.archive(row, in: inbox)
+  let google = try #require(store.provider as? SyntheticGoogleRegistrationProvider)
+  let requests = google.gmailRequests.count
+  let renewals = google.refreshes
+  try store.markMailbox(connection, access: "cached")
+  await #expect(throws: MailboxFailure.unavailable) { try await first.presentation(row, in: inbox) { AppleRemoteImages() } }
+  #expect(google.gmailRequests.count == requests && google.refreshes == renewals)
+  store.cacheOnlyMailboxes.remove(connection)
+  store.verifiedMailboxes.insert(connection)
+
+  let reader = try await first.presentation(row, in: inbox) { AppleRemoteImages() }
+  #expect(reader.body.plainText == "Café")
+  let attachment = try #require(reader.attachments.first)
+  #expect(attachment.name == "report.pdf" && attachment.mimeType == "application/pdf" && attachment.size == 3)
+  #expect(google.gmailRequests.count == requests + 2)
+  let file = try await reader.download(at: 0)
+  let mailbox = try adapter.mailbox(account: account, connection: connection, profile: profile)
+  let url = try await mailbox.exportURL(file)
+  #expect(try Data(contentsOf: url) == Data([0, 254, 255]))
+  try await mailbox.discard(file)
+  await reader.close()
   await first.close(inbox)
-  await #expect(throws: MailboxFailure.unavailable) { try await first.reconnect() }
+  let bodies = folder.appendingPathComponent("mailboxes/\(connection)/bodies")
+  let files = try FileManager.default.contentsOfDirectory(at: bodies, includingPropertiesForKeys: nil)
+  let ciphertext = try Data(contentsOf: #require(files.first))
+  #expect(ciphertext.range(of: Data("Café".utf8)) == nil)
+  #expect(ciphertext.range(of: Data("report.pdf".utf8)) == nil)
+
+  gmail.offline = true
+  let (saved, local, launchReader) = try device(store)
+  _ = try await launchReader.restore()
+  let restoredReader = try worker(local)
+  let reopenedInbox = try await restoredReader.open(profile: profile)
+  var rows = reopenedInbox.snapshots.makeAsyncIterator()
+  let cached = try #require(await rows.next()?.rows.first)
+  let provider = try #require(saved.provider as? SyntheticGoogleRegistrationProvider)
+  let reads = provider.gmailRequests.count
+  let offlineReader = try await restoredReader.presentation(cached, in: reopenedInbox) { AppleRemoteImages() }
+  #expect(offlineReader.body.plainText == "Café" && offlineReader.attachments == [attachment])
+  #expect(provider.gmailRequests.count == reads)
+  await offlineReader.close()
+  _ = try await restoredReader.archive(cached, in: reopenedInbox)
+  await restoredReader.close(reopenedInbox)
+  await #expect(throws: MailboxFailure.unavailable) { try await restoredReader.reconnect() }
   let encrypted = try Data(contentsOf: folder.appendingPathComponent("mailboxes/\(connection)/mailbox.enc"))
   #expect(encrypted.range(of: Data("Encrypted test".utf8)) == nil)
 
-  let (reopened, restored, restart) = try device(store)
+  let (reopened, restored, restart) = try device(saved)
   _ = try await restart.restore()
   let second = try worker(restored)
   let window = try await second.open(profile: profile)
@@ -192,4 +240,44 @@ import Testing
   let sent = try #require(document["sent"] as? [[String: Any]])
   #expect(sent.first?["id"] as? String == entry.id && sent.first?["message"] as? String == "202")
   #expect(gmail.uploads.count == 1 && gmail.sentChecks == 2)
+}
+
+@Test @MainActor func gmailRejectsBodyAfterProfileMove() async throws {
+  let fixture = SyncFixture()
+  let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  let service = "dev.unwired.gmail.tests.\(UUID().uuidString)"
+  defer {
+    fixture.cleanup()
+    try? DeviceKeychain(service: service + ".database").remove("encryption-key")
+    try? FileManager.default.removeItem(at: folder)
+  }
+  let (store, adapter, session) = fixture.device(cache: PrivateInboxStore(directory: folder, service: service))
+  let google = try #require(store.provider as? SyntheticGoogleRegistrationProvider)
+  google.gmailReply = GmailBeta().reply
+  guard case .account(let signedIn) = try await session.signIn(.google) else {
+    Issue.record("Missing account")
+    return
+  }
+  _ = try await session.authorize(.gmail)
+  let account = signedIn.account
+  let local = try #require(adapter.localMailboxes().connections.first)
+  let epoch = try #require(local.epoch)
+  let mailbox = try adapter.mailbox(account: account, connection: local.id, profile: "default")
+  let worker = MailboxWorker(mailbox: mailbox, profile: "default")
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "default")
+  var snapshots = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await snapshots.next()?.rows.first)
+  google.beforeGmail = {
+    do {
+      try store.recordProfiles([
+        "profiles": [["id": "work", "name": "Work", "version": 1, "updatedAt": 1.0]],
+        "owners": [["record": local.record, "epoch": epoch, "profile": "work", "version": 1, "updatedAt": 1.0]],
+      ])
+    } catch { Issue.record(error) }
+  }
+  await #expect(throws: MailboxFailure.invalidated) { try await worker.reader(row, in: inbox) }
+  let moved = try adapter.mailbox(account: account, connection: local.id, profile: "work")
+  #expect(try await moved.body(id: row.message.id, readOnly: true) == nil)
+  #expect(google.gmailRequests.last?.query == "format=full")
 }

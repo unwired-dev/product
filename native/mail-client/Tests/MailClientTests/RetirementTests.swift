@@ -18,6 +18,7 @@
     case scopedCommit, lockedStore, restart, singleEffect, passiveDocument, plainFallback
     case imapReset, imapIdle, imapMove, passwordRepair, hiddenBcc, lostAppend, smtpEvidence
     case graphCheckpoint, graphMove, graphSearch, graphFiles, graphBodyCache, graphHandoff, graphPreparation
+    case gmailBodyCache, gmailBodyOwner
     case historyExpiry, backfillRestart, moveRecovery, blockedQueue, pageExpiry
     case labelRecovery, remoteConsent, sendAuthorization, noResubmission, gmailDelivery
     case originalBytes, attachmentRead, repeatedHeaders, scopedCID, remoteWithdrawal
@@ -355,6 +356,7 @@
       ]),
     Workflow(
       inputs: [
+        Reference("\(core)/src/message-body.ts", "function receivedAttachments("),
         Reference("\(core)/src/gmail-reader.ts", "function createGmailReader("),
         Reference("\(core)/src/gmail-history.ts", "export const foldStep"),
         Reference("\(core)/src/gmail-actions.ts", "export const gmailAction"),
@@ -364,6 +366,8 @@
       ],
       owner: Reference("\(client)/Sources/MailEngine/GmailReader.swift", "struct GmailReader:"),
       scenarios: [
+        Scenario(test: gmailBeta, covers: [.gmailBodyCache]),
+        Scenario(test: Reference(gmailBeta.path, "func gmailRejectsBodyAfterProfileMove("), covers: [.gmailBodyOwner]),
         Scenario(test: Reference(gmail, "func expiredHistoryRetainsCacheAndCommitsArrivalsOnce("),
           covers: [.historyExpiry]),
         Scenario(test: Reference(gmail, "func interruptedBackfillReopensAtCommittedPageAndFoldsChanges("),

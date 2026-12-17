@@ -14,6 +14,161 @@ private func mime(_ text: String) throws -> MIMEMessage {
   try MIMEMessage(MIMEInput(message: id, bytes: Data(text.utf8)))
 }
 
+@Test(arguments: ["interrupted", "unauthorized"])
+func gmailSelectsOnlySanitizedInlineImages(failure: String) async throws {
+  let store = Gmail(count: 1)
+  try await store.worker().refresh()
+  func open(offline: Bool) async throws -> ReaderBody.Rich {
+    await store.useCache(offline)
+    let worker = await store.worker()
+    let inbox = try await worker.open(profile: "personal")
+    var snapshots = inbox.snapshots.makeAsyncIterator()
+    let row = try #require(await snapshots.next()?.rows.first)
+    return try #require(try await worker.reader(row, in: inbox).rich)
+  }
+  let html = Data("""
+    <p>Hi</p><img src="cid:local"><img hidden src="cid:hidden"><img src="https://blocked.invalid/tracker">
+    """.utf8)
+  let size = try #require(Data(base64Encoded: png)).count
+  let message = """
+    {"id":"1","threadId":"1","payload":{"mimeType":"multipart/related","parts":[
+      {"mimeType":"text/html","body":{"size":\(html.count),"data":"\(html.base64EncodedString())"}},
+      {"mimeType":"image/png","headers":[{"name":"Content-ID","value":"<local>"}],
+       "body":{"size":\(size),"data":"\(png)"}},
+      {"mimeType":"image/png","headers":[{"name":"Content-ID","value":"<hidden>"}],
+       "body":{"size":\(size),"attachmentId":"hidden"}},
+      {"mimeType":"message/rfc822","parts":[{"mimeType":"text/plain","body":{"size":7,"attachmentId":"inner"}}]}
+    ]}}
+    """
+  await store.supplyMessage(message.replacingOccurrences(of: #""data":"\#(png)""#, with: #""attachmentId":"\#(failure)""#))
+  for offline in [false, true] {
+    let rich = try await open(offline: offline)
+    #expect(rich.inlineImages.isEmpty && rich.document.contains("Hi"))
+  }
+  #expect(await store.bodyRequests == 2)
+  await store.supplyMessage(message)
+  for offline in [false, true] {
+    let rich = try await open(offline: offline)
+    #expect(rich.inlineImages.count == 1 && rich.remoteImages == ["https://blocked.invalid/tracker"])
+    #expect(!rich.document.contains("blocked.invalid"))
+  }
+  #expect(await store.bodyRequests == 3)
+}
+
+@Test(arguments: ["limited", "unauthorized"])
+func gmailStopsOptionalReadsAndKeepsText(failure: String) async throws {
+  let store = Gmail(count: 1)
+  let worker = await store.worker()
+  try await worker.refresh()
+  let inbox = try await worker.open(profile: "personal")
+  var snapshots = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await snapshots.next()?.rows.first)
+  let html = Data(#"<p>Hi</p><img src="cid:local">"#.utf8)
+  await store.supplyMessage("""
+    {"id":"1","threadId":"1","payload":{"mimeType":"multipart/mixed","parts":[
+      {"mimeType":"text/html","body":{"size":\(html.count),"data":"\(html.base64EncodedString())"}},
+      {"mimeType":"text/calendar","body":{"size":12,"attachmentId":"\(failure)"}},
+      {"mimeType":"image/png","headers":[{"name":"Content-ID","value":"<local>"}],
+       "body":{"size":42,"attachmentId":"must-not-fetch"}}
+    ]}}
+    """)
+  #expect(try await worker.reader(row, in: inbox).plainText == "Hi")
+  if failure == "limited" {
+    await #expect(throws: MailboxFailure.gmailLimit(until: nil)) { try await worker.backfillStep() }
+  }
+  await store.useCache(true)
+  #expect(try await worker.reader(row, in: inbox).plainText == "Hi")
+  #expect(await store.bodyRequests == 2)
+}
+
+@Test(arguments: [false, true])
+func gmailRequiredReadsPauseBackfillOnQuota(download: Bool) async throws {
+  let store = Gmail(count: 1)
+  let worker = await store.worker()
+  try await worker.refresh()
+  let inbox = try await worker.open(profile: "personal")
+  var snapshots = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await snapshots.next()?.rows.first)
+  let part = download ? #""mimeType":"application/pdf","filename":"report.pdf""# : #""mimeType":"text/plain""#
+  await store.supplyMessage("""
+    {"id":"1","threadId":"1","payload":{\(part),"body":{"size":4,"attachmentId":"limited"}}}
+    """)
+  let limit = MailboxFailure.gmailLimit(until: nil)
+  if download {
+    let reader = try await worker.presentation(row, in: inbox) { Transfer() }
+    await #expect(throws: limit) { try await reader.download(at: 0) }
+  } else {
+    await #expect(throws: limit) { try await worker.reader(row, in: inbox) }
+  }
+  await #expect(throws: limit) { try await worker.backfillStep() }
+}
+
+@Test func gmailFallbackLeavesImagesUnresolvedForRollback() async throws {
+  let store = Gmail(count: 1)
+  let worker = await store.worker()
+  try await worker.refresh()
+  let inbox = try await worker.open(profile: "personal")
+  var snapshots = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await snapshots.next()?.rows.first)
+  let html = Data(#"<p style="color:red">Readable</p><img src="cid:local">"#.utf8)
+  await store.supplyMessage("""
+    {"id":"1","threadId":"1","payload":{"mimeType":"multipart/alternative","parts":[
+      {"mimeType":"text/plain","body":{"size":1,"data":"IA=="}},
+      {"mimeType":"text/html","body":{"size":\(html.count),"data":"\(html.base64EncodedString())"}}
+    ]}}
+    """)
+  #expect(try await worker.reader(row, in: inbox).plainText == "Readable")
+  let cached = try #require(await store.savedBodies["1"])
+  #expect(!cached.contains(#""images":"#))
+}
+
+@Test func gmailConflictingTypesKeepOuterMailAndNeutralFiles() async throws {
+  let store = Gmail(count: 1)
+  let worker = await store.worker()
+  try await worker.refresh()
+  let inbox = try await worker.open(profile: "personal")
+  var snapshots = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await snapshots.next()?.rows.first)
+  await store.supplyMessage("""
+    {"id":"1","threadId":"1","payload":{"mimeType":"multipart/mixed","parts":[
+      {"mimeType":"text/plain","body":{"size":2,"data":"aGk"}},
+      {"mimeType":"multipart/mixed","headers":[{"name":"Content-Type","value":"multipart/alternative"}],
+       "parts":[{"mimeType":"application/pdf","filename":"nested.pdf","body":{"size":3}}]},
+      {"mimeType":"application/pdf","filename":"message.eml","body":{"size":1},
+       "headers":[{"name":"Content-Type","value":"(attached) MESSAGE/RFC822"}]},
+      {"mimeType":"application/pdf","filename":"forwarded.eml","body":{"size":1},
+       "headers":[{"name":"Content-Type","value":"message/rfc822; name=\\\"broken"}]},
+      {"mimeType":"application/pdf","filename":"outer.pdf","body":{"size":5},
+       "headers":[{"name":"Content-Type","value":"application/pdf"},{"name":"Content-Type","value":"text/plain"}]}
+    ]}}
+    """)
+  let reader = try await worker.presentation(row, in: inbox) { Transfer() }
+  #expect(reader.body.plainText == "hi")
+  #expect(reader.attachments.map(\.name) == ["outer.pdf"])
+  #expect(reader.attachments.first?.mimeType == "application/octet-stream")
+}
+
+@Test func gmailRejectsStaleAndDamagedBodiesBeforeAdmission() async throws {
+  let store = Gmail(count: 1)
+  let worker = await store.worker()
+  try await worker.refresh()
+  let inbox = try await worker.open(profile: "personal")
+  var snapshots = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await snapshots.next()?.rows.first)
+  for (date, body, failure) in [
+    ("1", #"{"size":3,"data":"YWJj"}"#, MailboxFailure.invalidated),
+    ("1797242401000", #"{"size":4,"data":"YWJj"}"#, .unavailable),
+    ("1797242401000", #"{"size":262145,"attachmentId":"large"}"#, .unavailable),
+  ] {
+    await store.supplyMessage("""
+      {"id":"1","threadId":"1","internalDate":"\(date)","payload":{"mimeType":"text/plain","body":\(body)}}
+      """)
+    await #expect(throws: failure) { try await worker.reader(row, in: inbox) }
+  }
+  #expect(await store.bodyRequests == 3)
+  #expect(await store.savedBodies.isEmpty)
+}
+
 @Test func originalBytesAndMIMELimits() throws {
   let cap = 40 * 1024 * 1024
   var bytes = Data(repeating: 0, count: cap)

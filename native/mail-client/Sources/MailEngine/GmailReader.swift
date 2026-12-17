@@ -50,6 +50,15 @@ extension GmailReply {
   }
 }
 
+private extension MailboxFailure {
+  var stopsOptionalReads: Bool {
+    switch self {
+    case .authorizationRequired, .gmailLimit: true
+    default: false
+    }
+  }
+}
+
 struct GmailReader: Sendable {
   let transport: any GmailTransport
   let reads: ReadScheduler
@@ -99,10 +108,17 @@ struct GmailReader: Sendable {
     let payload: Payload?
     let labelIds: [String]?
 
-    func row(for expected: String) throws -> InboxMessage {
-      guard id == expected, !threadId.isEmpty, internalDate.wholeMatch(of: #/[0-9]{1,15}/#) != nil,
-        let milliseconds = Int64(internalDate)
+    static func receivedAt(_ internalDate: String) throws -> String {
+      guard internalDate.wholeMatch(of: #/[0-9]{1,15}/#) != nil, let milliseconds = Int64(internalDate)
       else { throw MailboxFailure.unavailable }
+      // Formatting a fractional Date can truncate a millisecond and change row identity.
+      let seconds = Date(timeIntervalSince1970: Double(milliseconds / 1000)).ISO8601Format()
+      return String(seconds.dropLast()) + String(format: ".%03lldZ", milliseconds % 1000)
+    }
+
+    func row(for expected: String) throws -> InboxMessage {
+      guard id == expected, !threadId.isEmpty else { throw MailboxFailure.unavailable }
+      let received = try Self.receivedAt(internalDate)
       let headers = payload?.headers ?? []
       func header(_ key: String) -> String { headers.first { $0.name.lowercased() == key }?.value ?? "" }
       let from = header("from").trimmingCharacters(in: .whitespaces)
@@ -122,9 +138,6 @@ struct GmailReader: Sendable {
         }
       }
       let list = header("list-id").firstMatch(of: #/<([^<>\s]+)>/#)?.1
-      // Formatting a fractional Date can truncate a millisecond and change row identity.
-      let seconds = Date(timeIntervalSince1970: Double(milliseconds / 1000)).ISO8601Format()
-      let received = String(seconds.dropLast()) + String(format: ".%03lldZ", milliseconds % 1000)
       return InboxMessage(
         id: id, threadId: threadId, sender: name.isEmpty ? address : name, address: address,
         subject: header("subject"), preview: (snippet ?? "").replacingOccurrences(of: "&lt;", with: "<")
@@ -146,21 +159,74 @@ struct GmailReader: Sendable {
     return value
   }
 
-  func body(_ message: InboxMessage) async throws -> CachedBody {
+  private func parts(_ message: InboxMessage) async throws -> (GmailPart, GmailPart.Fetch) {
     struct Full: Decodable {
       let id, threadId: String
+      let internalDate: String?
       let payload: GmailPart
     }
     let target = GmailMessageID(scope: transport.scope, id: message.id, threadId: message.threadId)
     let full: Full = try decode(await transport.request(.body(target, part: nil)))
     guard full.id == target.id, full.threadId == target.threadId else { throw MailboxFailure.invalidated }
+    if let date = full.internalDate {
+      guard try Metadata.receivedAt(date) == message.receivedAt else { throw MailboxFailure.invalidated }
+    }
     @Sendable func fetch(_ part: String) async throws -> GmailPart.Body {
       try decode(await transport.request(.body(target, part: part)))
     }
-    let html = try await full.payload.text("text/html", fetch: fetch)
-    let text = try await full.payload.text("text/plain", fetch: fetch)
-    guard html != nil || text != nil else { throw MailboxFailure.unavailable }
-    return CachedBody(version: 2, id: target.id, text: text, html: html, excluded: nil, images: nil, attachments: nil)
+    return (full.payload, fetch)
+  }
+
+  func download(_ file: ReceivedAttachment, message: InboxMessage) async throws -> Data {
+    let (payload, fetch) = try await parts(message)
+    return try await payload.download(file, fetch: fetch)
+  }
+
+  func body(_ message: InboxMessage) async throws -> (CachedBody, interruption: MailboxFailure?) {
+    let (payload, fetch) = try await parts(message)
+    let files = try payload.attachments()
+    let html = try await payload.text("text/html", fetch: fetch)
+    var text = try await payload.text("text/plain", fetch: fetch)
+    var interruption: MailboxFailure?
+    var calendar: String?
+    do { calendar = try await payload.text("text/calendar", fetch: fetch) }
+    catch MailboxFailure.unavailable { interruption = .unavailable }
+    catch let failure as MailboxFailure where failure.stopsOptionalReads { interruption = failure }
+    let calendarPending = interruption != nil
+    var references = [String]()
+    let fallback = readerBody(html: html, text: text) { cid in references.append(cid); return nil }
+    if fallback.rich == nil, fallback.plainText.isEmpty {
+      text = html.flatMap(plainHTMLText)
+      if let value = text, value.utf8.count > 256 * 1024 { text = nil }
+    }
+    var imagesPending = false
+    var images = CachedBody.Images()
+    var budget = ImageBudget(), remaining = 20 * 1024 * 1024
+    for cid in references {
+      if interruption?.stopsOptionalReads == true { imagesPending = true; break }
+      do {
+        guard let (type, data) = try await payload.image(cid, remaining: &remaining, fetch: fetch),
+          let image = budget.admit(data, declared: type) else { images.refused.append(cid); continue }
+        images.admitted.append(.init(contentId: cid, mimeType: type, data: data.base64EncodedString(),
+          width: image.width, height: image.height))
+      } catch MailboxFailure.unavailable {
+        imagesPending = true
+        interruption = .unavailable
+      } catch let failure as MailboxFailure where failure.stopsOptionalReads {
+        imagesPending = true
+        interruption = failure
+        break
+      }
+    }
+    guard fallback.rich != nil || text != nil || calendar != nil
+      || (!imagesPending && !images.admitted.isEmpty) || (!calendarPending && !files.isEmpty)
+    else { throw interruption ?? MailboxFailure.unavailable }
+    // As in inbox-store.ts, missing images or attachment metadata allow a later
+    // open to retry optional parts without losing the text on an offline restart.
+    let body = CachedBody(version: 2, id: message.id, text: text, html: html, excluded: nil,
+      images: imagesPending || references.isEmpty ? nil : images,
+      attachments: calendarPending ? nil : files, calendar: calendar, headers: payload.headers)
+    return (body, interruption)
   }
 
   func profile() async throws -> Profile {
