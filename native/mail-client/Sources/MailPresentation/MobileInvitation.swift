@@ -109,6 +109,7 @@ struct InvitationTime {
 struct InvitationSummary {
   let heading: String
   let organizer: String
+  let firstName: String
   let time: InvitationTime
   // Which part of a series this is, and which meetings a response answers.
   let repeats: String?
@@ -122,7 +123,7 @@ struct InvitationSummary {
     cancelled = event.cancelled && !event.ambiguous
     organizer = event.organizerName ?? event.organizer
     // “Fischer, Lena” puts the given name after the comma.
-    let firstName =
+    firstName =
       event.organizerName.flatMap { name in
         let given = name.firstIndex(of: ",").map { name[name.index(after: $0)...] } ?? name[...]
         return given.split(whereSeparator: \.isWhitespace).first.map(String.init)
@@ -198,16 +199,20 @@ struct InvitationNotice: Equatable {
 
   /// The Outbox still has work to do for this response.
   var underWay: Bool {
-    guard case .pending(let entry) = status else { return false }
+    guard failure == nil, case .pending(let entry) = status else { return false }
     return entry.state != .failed && entry.state != .unknown
   }
 
   /// Shows the Outbox's progress while a response is on its way.
   func follow(reader: MessageReader, in scene: MobileScene) async {
     while underWay, (try? await Task.sleep(for: .seconds(1))) != nil {
-      guard !busy, let next = try? await scene.outbox?.invitationStatus(reader) else { continue }
-      guard !busy, scene.inbox.presentation === reader else { continue }
-      status = next
+      guard !busy, let outbox = scene.outbox else { continue }
+      let next = await Result { try await outbox.invitationStatus(reader) }
+      guard !busy, !Task.isCancelled, scene.inbox.presentation === reader else { continue }
+      do { status = try next.get() } catch {
+        choice = nil
+        failure = error as? DeliveryFailure ?? .locked
+      }
     }
   }
 
@@ -242,7 +247,8 @@ struct InvitationNotice: Equatable {
       guard scene.inbox.presentation === reader else { return }
       status = next
     } catch {
-      guard scene.inbox.presentation === reader else { return }
+      // A check that fails leaves delivery as unknown as it was.
+      guard scene.inbox.presentation === reader, !check else { return }
       let reason = error as? DeliveryFailure
       if let choice, reason == nil {
         // Storage can fail after the provider took the response, so its record decides.
@@ -274,7 +280,7 @@ struct InvitationNotice: Equatable {
     let warning = "exclamationmark.triangle.fill"
     if event.ambiguous {
       return .init(
-        warning, .warning, text("ambiguous"), text("ambiguousDetail", ["name": summary.organizer]))
+        warning, .warning, text("ambiguous"), text("ambiguousDetail", ["name": summary.firstName]))
     }
     if event.cancelled {
       return .init("xmark", .quiet, text("meetingCancelled"), text("meetingCancelledDetail"))
@@ -315,7 +321,7 @@ struct InvitationNotice: Equatable {
         summary.scope ?? text("unansweredDetail", ["name": summary.organizer, "address": mailbox]))
     case .updated(let prior):
       return .init(
-        "info.circle", .quiet, text("changedTime", ["name": summary.organizer]),
+        "info.circle", .quiet, text("changedTime", ["name": summary.firstName]),
         text(prior.choice.rawValue + "Earlier"))
     case .older:
       return .init(
@@ -360,7 +366,7 @@ struct InvitationNotice: Equatable {
         "person.crop.circle.badge.exclamationmark", .quiet, text("elsewhere"),
         text(
           "elsewhereDetail",
-          ["name": summary.organizer, "addresses": event.guests.joined(separator: ", ")]))
+          ["name": summary.firstName, "addresses": event.guests.joined(separator: ", ")]))
     }
   }
 }

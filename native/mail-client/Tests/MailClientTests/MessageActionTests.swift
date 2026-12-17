@@ -91,6 +91,12 @@ private actor Letters: WritableBodyStore, GmailSource, RemoteImages {
       "attachments":[],"headers":{"from":"pat@example.org","to":"from@example.org"}}
       """#
   }
+  func remoteImageBody() {
+    cached = #"""
+      {"version":2,"id":"m1","html":"<img src=\"https://images.example/map\">",
+      "attachments":[],"headers":{"from":"pat@example.org","to":"from@example.org"}}
+      """#
+  }
   func malformedBody() {
     oldBody()
     rawSource = Data("Content-Type: text/plain\r\nContent-Type: text/html\r\n\r\nbody".utf8)
@@ -344,7 +350,7 @@ extension Gmail: GmailSource {
   #expect(series.repeats?.contains("18") == true && series.repeats?.contains("2026") == true)
   #expect(series.scope == "Your response applies to every meeting in the series.")
   // Surname-first names still greet the organizer by the given name.
-  #expect(series.organizer == "Fischer, Lena")
+  #expect(series.organizer == "Fischer, Lena" && series.firstName == "Lena")
   #expect(series.time.organizerTime?.contains("For Lena in Lisbon") == true)
   // Denver and Lisbon change clocks on different dates, so later meetings move for the device.
   let denver = try #require(TimeZone(identifier: "America/Denver"))
@@ -366,7 +372,7 @@ extension Gmail: GmailSource {
     #expect(!shown.1.cancelled && shown.1.repeats == nil && shown.1.scope == nil)
     #expect(shown.1.heading == "Invitation from Fischer, Lena")
     #expect(notice(shown)?.title == "Unwired can’t tell which meeting this is")
-    #expect(notice(shown)?.detail.hasSuffix("Ask Fischer, Lena to send it again.") == true)
+    #expect(notice(shown)?.detail.hasSuffix("Ask Lena to send it again.") == true)
     #expect(!shown.0.invites("from@example.org"))
   }
 }
@@ -412,6 +418,69 @@ extension Gmail: GmailSource {
   }
 }
 
+@MainActor private func openFirst(
+  _ worker: MailboxWorker, vault: DeliveryFixture, catalog: InterfaceCatalog
+) async throws -> (MobileScene, Task<Void, Never>) {
+  let scene = MobileScene(
+    connections: [InboxConnection(address: "from@example.org", worker: worker) {}],
+    drafts: DraftRepository(vault), outbox: vault.reopen(), catalog: catalog,
+    transfer: { Letters() })
+  let observing = Task { await scene.inbox.observe(profile: "personal") }
+  while scene.inbox.snapshot == nil { try await Task.sleep(for: .milliseconds(5)) }
+  scene.inbox.select(scene.inbox.snapshot?.rows.first?.id)
+  while scene.inbox.presentation == nil && !scene.inbox.readerFailed {
+    try await Task.sleep(for: .milliseconds(5))
+  }
+  return (scene, observing)
+}
+
+@Test(.timeLimit(.minutes(1))) @MainActor
+func followedInvitationReportsARefusedMailbox() async throws {
+  let directory = URL(filePath: #filePath).deletingLastPathComponent()
+    .appending(path: "../../../../packages/localization/catalogs.bundle").standardizedFileURL
+  let defaults = try #require(UserDefaults(suiteName: UUID().uuidString))
+  let catalog = InterfaceCatalog(directory: directory, defaults: defaults, preferred: { ["en"] })
+  let vault = DeliveryFixture()
+  vault.provider = .imap
+  let worker = MailboxWorker(mailbox: vault.server, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let (scene, observing) = try await openFirst(worker, vault: vault, catalog: catalog)
+  defer { observing.cancel() }
+  let reader = try #require(scene.inbox.presentation)
+  let event = try #require(reader.invitation)
+  let response = InvitationResponse()
+  await response.update(reader: reader, in: scene, choice: .accepted)
+  #expect(response.underWay)
+  let following = Task { await response.follow(reader: reader, in: scene) }
+  vault.access = .authorizationRequired
+  vault.time += 10_000
+  #expect(try await vault.run()?.problem == .authorization)
+  await following.value
+  let notice = response.notice(
+    event, summary: InvitationSummary(event, catalog: catalog), mailbox: "from@example.org",
+    provider: "IMAP", catalog: catalog)
+  #expect(!response.underWay && notice?.title == "IMAP needs you to sign in again")
+}
+
+@Test(.timeLimit(.minutes(1))) @MainActor
+func imageConsentBelongsToTheMessageThatAsked() async throws {
+  let directory = URL(filePath: #filePath).deletingLastPathComponent()
+    .appending(path: "../../../../packages/localization/catalogs.bundle").standardizedFileURL
+  let defaults = try #require(UserDefaults(suiteName: UUID().uuidString))
+  let catalog = InterfaceCatalog(directory: directory, defaults: defaults, preferred: { ["en"] })
+  let letters = Letters()
+  await letters.remoteImageBody()
+  let (scene, observing) = try await openFirst(
+    MailboxWorker(mailbox: letters, profile: "personal"), vault: DeliveryFixture(),
+    catalog: catalog)
+  defer { observing.cancel() }
+  let reader = try #require(scene.inbox.presentation)
+  scene.inbox.loadImages(for: try await Letters().open())
+  #expect(scene.inbox.remoteImages?.consent == false)
+  scene.inbox.loadImages(for: reader)
+  #expect(scene.inbox.remoteImages?.consent == true)
+}
+
 // Storage that fails before the request proves nothing was sent. Failing afterwards does not.
 @Test(
   .timeLimit(.minutes(1)),
@@ -428,17 +497,8 @@ func invitationCardSaysNotSentOnlyWhenNothingLeft(
   let vault = DeliveryFixture()
   let letters = Letters(calendar: invitation)
   let worker = MailboxWorker(mailbox: letters, profile: "personal")
-  let scene = MobileScene(
-    connections: [InboxConnection(address: "from@example.org", worker: worker) {}],
-    drafts: DraftRepository(vault), outbox: vault.reopen(), catalog: catalog,
-    transfer: { letters })
-  let observing = Task { await scene.inbox.observe(profile: "personal") }
+  let (scene, observing) = try await openFirst(worker, vault: vault, catalog: catalog)
   defer { observing.cancel() }
-  while scene.inbox.snapshot == nil { try await Task.sleep(for: .milliseconds(5)) }
-  scene.inbox.select(scene.inbox.snapshot?.rows.first?.id)
-  while scene.inbox.presentation == nil && !scene.inbox.readerFailed {
-    try await Task.sleep(for: .milliseconds(5))
-  }
   let reader = try #require(scene.inbox.presentation)
   let event = try #require(reader.invitation)
   await letters.allowWrites(writes)
@@ -517,6 +577,11 @@ func interruptedInvitationOnlyChecksSent(provider: DeliveryProvider) async throw
   #expect(
     calendar.contains("DTSTART:20261103T200000Z") && calendar.contains("DTEND:20261103T210000Z"))
   let reopened = try await letters.open()
+  // A mailbox that needs signing in again must not hide what may have been sent.
+  vault.access = .authorizationRequired
+  #expect(try await vault.reopen().invitationStatus(reopened) == .unknown(answer))
+  #expect(try await vault.reopen().checkResponse(reopened) == .unknown(answer))
+  vault.access = .verified
   #expect(try await vault.reopen().respond(.accepted, to: reopened) == .unknown(answer))
   vault.evidence = [try #require(answer.boundary)]
   vault.graphPage = .init(status: 200, body: #"{"value":[{"id":"copy"}]}"#)

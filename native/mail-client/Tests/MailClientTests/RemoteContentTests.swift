@@ -103,9 +103,9 @@ import WebKit
       RemoteImageAccess(reader: reader, policy: .ask, consent: true, current: { false }))
     try await Task.sleep(for: .milliseconds(200))
     #expect(await images.paths.isEmpty)
-    host.update(nil)
 
-    host.update(RemoteImageAccess(reader: reader, policy: .ask, consent: true))
+    // Choosing the same policy again after Never is new access, though nothing else differs.
+    host.update(RemoteImageAccess(reader: reader, policy: .ask, consent: true, withdrawals: 1))
     try await wait(for: ["image", "image", "Tram"])
     #expect(await images.paths == ["/near"])
 
@@ -121,5 +121,29 @@ import WebKit
     try await Task.sleep(for: .milliseconds(200))
     #expect(try await shown() == ["", "Map", "Tram"])
     #expect(await images.paths == ["/near", "/far"])
+
+    // An image still decoding when access ends never appears.
+    _ = try await view.callAsyncJavaScript(
+      """
+      window.scrollTo(0, 0);
+      globalThis.decoding = new Promise((resolve) => { globalThis.finishDecoding = resolve; });
+      HTMLImageElement.prototype.decode = () => { globalThis.started = true; return decoding; };
+      """, contentWorld: .defaultClient)
+    host.update(RemoteImageAccess(reader: reader, policy: .ask, consent: true))
+    func flag(_ script: String) async throws -> Bool {
+      try await view.callAsyncJavaScript(script, contentWorld: .defaultClient) as? Bool == true
+    }
+    while try await !flag("return globalThis.started === true") {
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    let before =
+      try await view.callAsyncJavaScript(
+        "return remoteWithdrawals", contentWorld: .defaultClient) as? Int
+    host.update(RemoteImageAccess(reader: reader, policy: .never, consent: false))
+    while try await view.callAsyncJavaScript(
+      "return remoteWithdrawals", contentWorld: .defaultClient) as? Int == before
+    { try await Task.sleep(for: .milliseconds(10)) }
+    _ = try await flag("finishDecoding(); await decoding; await 0; return true")
+    #expect(try await shown() == ["", "Map", "Tram"])
   }
 #endif

@@ -60,7 +60,8 @@ import Observation
     let policy = remoteContent.policy(for: connection)
     let withdrawals = remoteContent.withdrawals
     return RemoteImageAccess(
-      reader: presentation, policy: policy, consent: imageConsent == withdrawals
+      reader: presentation, policy: policy, consent: imageConsent == withdrawals,
+      withdrawals: withdrawals
     ) { [remoteContent] in
       remoteContent.policy(for: connection) == policy && remoteContent.withdrawals == withdrawals
     }
