@@ -17,6 +17,18 @@
     catalog.text(key, values: values)
   }
 
+  // A pushed Settings page can remain visible while its parent is offscreen.
+  // Resolve the shared palette against the visible control's current traits.
+  @dynamicMemberLookup
+  private struct AccountColors {
+    subscript(dynamicMember key: KeyPath<MailColors, Color> & Sendable) -> Color {
+      Color(uiColor: UIColor { traits in
+        let palette = MailColors(scheme: traits.userInterfaceStyle == .dark ? .dark : .light)
+        return UIColor(palette[keyPath: key])
+      })
+    }
+  }
+
   struct MobileAccount: View {
     let state: SessionState?
     let firstMailbox: (MailboxScope) -> Void
@@ -294,7 +306,7 @@
       }
     }
 
-    private var colors: MailColors { MailColors(scheme: scheme) }
+    private let colors = AccountColors()
     private var bodyFont: Font { regular ? .subheadline : .body }
     private var scopes: [MailboxScope] {
       #if REGISTRATION
@@ -384,6 +396,7 @@
           }
           .navigationDestination(item: $page) { destination in
             detail(destination, account)
+              .tint(colors.ink)
               .navigationTitle(destination.title).navigationBarTitleDisplayMode(.inline)
               .toolbar { ToolbarItem(placement: .principal) { MobileAccountTitle(destination.title) } }
           }
