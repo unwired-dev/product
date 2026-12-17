@@ -366,6 +366,7 @@
     await store.discard(file)
     _ = try await reader.organize(.read)
     try await worker.refresh(allowBackfill: { false })
+    #expect(try await processor.invitationStatus(reader) == status)
     await #expect(throws: MailboxFailure.invalidated) {
       _ = try await processor.respond(.declined, to: reader)
     }

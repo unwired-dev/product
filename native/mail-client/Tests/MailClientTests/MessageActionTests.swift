@@ -425,13 +425,17 @@ extension Gmail: GmailSource {
     connections: [InboxConnection(address: "from@example.org", worker: worker) {}],
     drafts: DraftRepository(vault), outbox: vault.reopen(), catalog: catalog,
     transfer: { Letters() })
-  let observing = Task { await scene.inbox.observe(profile: "personal") }
-  while scene.inbox.snapshot == nil { try await Task.sleep(for: .milliseconds(5)) }
-  scene.inbox.select(scene.inbox.snapshot?.rows.first?.id)
-  while scene.inbox.presentation == nil && !scene.inbox.readerFailed {
+  return (scene, try await openFirst(in: scene.inbox))
+}
+
+@MainActor private func openFirst(in inbox: InboxModel) async throws -> Task<Void, Never> {
+  let observing = Task { await inbox.observe(profile: "personal") }
+  while inbox.snapshot == nil { try await Task.sleep(for: .milliseconds(5)) }
+  inbox.select(inbox.snapshot?.rows.first?.id)
+  while inbox.presentation == nil && !inbox.readerFailed {
     try await Task.sleep(for: .milliseconds(5))
   }
-  return (scene, observing)
+  return observing
 }
 
 @Test(.timeLimit(.minutes(1))) @MainActor
@@ -464,21 +468,33 @@ func followedInvitationReportsARefusedMailbox() async throws {
 
 @Test(.timeLimit(.minutes(1))) @MainActor
 func imageConsentBelongsToTheMessageThatAsked() async throws {
-  let directory = URL(filePath: #filePath).deletingLastPathComponent()
-    .appending(path: "../../../../packages/localization/catalogs.bundle").standardizedFileURL
-  let defaults = try #require(UserDefaults(suiteName: UUID().uuidString))
-  let catalog = InterfaceCatalog(directory: directory, defaults: defaults, preferred: { ["en"] })
+  let name = UUID().uuidString
+  let defaults = try #require(UserDefaults(suiteName: name))
+  defer { defaults.removePersistentDomain(forName: name) }
+  let settings = RemoteContentSettings(defaults: defaults)
   let letters = Letters()
   await letters.remoteImageBody()
-  let (scene, observing) = try await openFirst(
-    MailboxWorker(mailbox: letters, profile: "personal"), vault: DeliveryFixture(),
-    catalog: catalog)
+  let inbox = InboxModel(
+    workers: [MailboxWorker(mailbox: letters, profile: "personal")], remoteContent: settings)
+  inbox.transfer = { Letters() }
+  let observing = try await openFirst(in: inbox)
   defer { observing.cancel() }
-  let reader = try #require(scene.inbox.presentation)
-  scene.inbox.loadImages(for: try await Letters().open())
-  #expect(scene.inbox.remoteImages?.consent == false)
-  scene.inbox.loadImages(for: reader)
-  #expect(scene.inbox.remoteImages?.consent == true)
+  let reader = try #require(inbox.presentation)
+  inbox.loadImages(for: try await Letters().open())
+  #expect(inbox.remoteImages?.consent == false)
+  inbox.loadImages(for: reader)
+  #expect(inbox.remoteImages?.consent == true)
+  // Never ends that consent. Asking again is new access.
+  let before = inbox.remoteImages
+  settings.choose(.never)
+  settings.choose(.ask)
+  #expect(inbox.remoteImages != before && inbox.remoteImages?.consent == false)
+  #expect(before?.current() == false)
+  settings.choose(.always)
+  let always = inbox.remoteImages
+  settings.choose(.never)
+  settings.choose(.always)
+  #expect(inbox.remoteImages != always)
 }
 
 // Storage that fails before the request proves nothing was sent. Failing afterwards does not.
@@ -509,6 +525,15 @@ func invitationCardSaysNotSentOnlyWhenNothingLeft(
     provider: "Gmail", catalog: catalog)
   #expect(notice?.title == title && notice?.detail.contains(detail) == true)
   #expect(vault.submissions.count == writes)
+  if writes == 1 {
+    // A check that cannot save what it found still leaves delivery unknown.
+    guard case .unknown(let answer) = response.status else {
+      Issue.record("No recorded response"); return
+    }
+    vault.evidence = [try #require(answer.boundary)]
+    await response.update(reader: reader, in: scene, check: true)
+    #expect(vault.checks == 1 && response.failure == nil && response.status == .unknown(answer))
+  }
   // A status that cannot be read claims nothing about delivery.
   await letters.replace()
   await response.update(reader: reader, in: scene, choice: .accepted)

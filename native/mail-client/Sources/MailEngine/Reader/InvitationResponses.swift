@@ -129,7 +129,7 @@ extension OutboxProcessor {
     switch status {
     case .unknown, .older: return status
     case .pending(let entry) where entry.state != .failed: return status
-    case .sent: break
+    case .sent, .pending: break
     default: try await reader.requireCurrent()
     }
     guard sender.access != .authorizationRequired || status == .unavailable else {

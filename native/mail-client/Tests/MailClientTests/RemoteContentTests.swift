@@ -92,7 +92,7 @@ import WebKit
       while try await shown() != expected { try await Task.sleep(for: .milliseconds(10)) }
     }
 
-    host.update(RemoteImageAccess(reader: reader, policy: .ask, consent: false))
+    host.update(RemoteImageAccess(reader: reader, policy: .ask, consent: false, withdrawals: 0))
     await host.observe()
     try await Task.sleep(for: .milliseconds(200))
     #expect(try await shown() == ["", "Map", "Tram"])
@@ -100,7 +100,8 @@ import WebKit
 
     // Settings withdrew this access before the window could update.
     host.update(
-      RemoteImageAccess(reader: reader, policy: .ask, consent: true, current: { false }))
+      RemoteImageAccess(
+        reader: reader, policy: .ask, consent: true, withdrawals: 0, current: { false }))
     try await Task.sleep(for: .milliseconds(200))
     #expect(await images.paths.isEmpty)
 
@@ -115,9 +116,9 @@ import WebKit
     #expect(await images.paths == ["/near", "/far"])
 
     // Never restores every description. Asking again needs consent again.
-    host.update(RemoteImageAccess(reader: reader, policy: .never, consent: false))
+    host.update(RemoteImageAccess(reader: reader, policy: .never, consent: false, withdrawals: 0))
     try await wait(for: ["", "Map", "Tram"])
-    host.update(RemoteImageAccess(reader: reader, policy: .ask, consent: false))
+    host.update(RemoteImageAccess(reader: reader, policy: .ask, consent: false, withdrawals: 0))
     try await Task.sleep(for: .milliseconds(200))
     #expect(try await shown() == ["", "Map", "Tram"])
     #expect(await images.paths == ["/near", "/far"])
@@ -129,7 +130,7 @@ import WebKit
       globalThis.decoding = new Promise((resolve) => { globalThis.finishDecoding = resolve; });
       HTMLImageElement.prototype.decode = () => { globalThis.started = true; return decoding; };
       """, contentWorld: .defaultClient)
-    host.update(RemoteImageAccess(reader: reader, policy: .ask, consent: true))
+    host.update(RemoteImageAccess(reader: reader, policy: .ask, consent: true, withdrawals: 0))
     func flag(_ script: String) async throws -> Bool {
       try await view.callAsyncJavaScript(script, contentWorld: .defaultClient) as? Bool == true
     }
@@ -139,7 +140,7 @@ import WebKit
     let before =
       try await view.callAsyncJavaScript(
         "return remoteWithdrawals", contentWorld: .defaultClient) as? Int
-    host.update(RemoteImageAccess(reader: reader, policy: .never, consent: false))
+    host.update(RemoteImageAccess(reader: reader, policy: .never, consent: false, withdrawals: 0))
     while try await view.callAsyncJavaScript(
       "return remoteWithdrawals", contentWorld: .defaultClient) as? Int == before
     { try await Task.sleep(for: .milliseconds(10)) }

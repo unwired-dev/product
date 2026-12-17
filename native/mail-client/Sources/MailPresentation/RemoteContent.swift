@@ -50,7 +50,7 @@ public struct RemoteImageAccess: Equatable {
   let policy: MessageReader.Policy
   let consent: Bool
   // Never followed by the same choice is still new access.
-  var withdrawals = 0
+  let withdrawals: Int
   // A window in the background can hold access that Settings has since withdrawn.
   var current: () -> Bool = { true }
   var authorized: Bool { policy == .always || (policy == .ask && consent) }
