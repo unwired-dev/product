@@ -42,7 +42,8 @@ public struct MailboxDocument: Sendable {
   }
 }
 
-public enum MailboxFailure: Error {
+public enum MailboxFailure: Error, Equatable {
+  case gmailLimit(until: Int64?)
   case locked, conflict, invalidated, unavailable, cancelled, authorizationRequired, deviceRevoked
 }
 

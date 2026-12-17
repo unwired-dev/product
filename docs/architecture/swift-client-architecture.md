@@ -471,8 +471,53 @@ Read the changed count and failures separately. The initiating window can undo
 removals from the Inbox while the receipts are current. A later move of any
 message in a group invalidates that group's Undo, including across windows.
 Actions on unrelated messages in another window leave it available. Reconnect the affected
-workers to dispatch queued changes and report failures for each connection. [#4299](https://github.com/unwired-dev/product/issues/4299)
-owns pagination, progress and failure presentation across the replacement hosts.
+workers to dispatch queued changes and report failures for each connection.
+
+#### Saved history and sync status
+
+Both pilot apps use one [InboxModel](../../native/mail-client/Sources/MailPresentation/MailPresentation.swift)
+per window. It passes the selected view and Pins to `SearchCoordinator.observe`.
+At the end of the list, pass the projection’s `nextPage` back to `showOlder`.
+Each token advances just that subscription once. Each step reads up to one more
+saved segment per routed folder. A segment can overlap the recent list or
+contain no matches. Keep requesting pages while the end remains visible.
+A new revision rebuilds the revealed range with the latest changes. Gmail and
+Graph keep the displayed pass while its replacement downloads. IMAP checks
+the folder and UIDVALIDITY. Search and Pins scan saved history independently
+of scrolling. A missing segment leaves the other results and reports a gap.
+
+The worker derives one coverage record for the scheduler, list and search.
+The projection combines only the shown connections. Following the
+[Sync Status Capsule](../gmail-inbox.md#sync-status-capsule), a failure replaces
+progress. Show a Gmail pause only when every affected connection is waiting
+for Gmail. Show its retry time for a single pause. Locked or failed storage
+beside a pause keeps the attention summary on all three platforms. Count
+each affected connection once. A failed storage read withdraws that
+connection’s rows until it can be read again. For progress, count connections
+checking mail or downloading history and combine downloaded counts against
+known positive totals for incomplete passes. A completed pass adds no weight.
+
+The worker uses the same Gmail deadline for status and request admission.
+Following [Gmail’s usage limit](../gmail-inbox.md#gmails-usage-limit), a future
+time from Gmail blocks manual and automatic retries. Without a future time,
+automatic wakes, queued changes and backfill wait one minute, doubling after
+each consecutive limit up to 30 minutes. A limit during backfill keeps that
+sequence until the pass finishes. A limit on queued changes keeps it until
+the queue drains. A manual Inbox refresh can retry earlier without resetting
+either sequence. A refused grant ends the pause and needs attention.
+The local delay stays out of the displayed status. A superseded storage read retries once
+and leaves newer rows visible if commits continue to overtake it.
+
+The maintained mobile summary can hide a storage failure beside a Gmail
+pause. The Swift hosts follow the documented rule above. The iPhone toolbar,
+iPad sheet or popover and Mac sidebar placement remain host concerns for
+[#4290](https://github.com/unwired-dev/product/issues/4290) and
+[#4291](https://github.com/unwired-dev/product/issues/4291). The pilot
+lists retain their existing presentation. [Window and scheduler traces](../../native/mail-client/Tests/MailClientTests/QueryTests.swift)
+exercise the shared adapter, including repeated message IDs, Profile changes,
+storage recovery and one Archive effect across two windows.
+
+#### Aggregation workload
 
 Run the 250-Thread workload separately from the other tests. It reads five
 warm encrypted files with 50 messages each across Gmail, Graph and IMAP,
@@ -492,8 +537,8 @@ for the current account and its workers. Activation, the five-minute poll,
 IMAP IDLE and system refreshes share work per connection. A Gmail push
 supplies only its opaque route. The coordinator resolves it again before
 refreshing and reads other saved Inboxes for the badge. Each connection's
-progress includes its scope, saved coverage, cache availability and failure
-for [shared status](https://github.com/unwired-dev/product/issues/4299).
+progress uses the same [coverage and status](#saved-history-and-sync-status)
+as the window observing its worker.
 
 [NotificationPolicy](../../native/mail-client/Sources/MailEngine/Background/NotificationPolicy.swift)
 receives unread arrivals after each provider commit. The vault opens the
@@ -986,7 +1031,7 @@ accepts rollout and [#4300](https://github.com/unwired-dev/product/issues/4300) 
 | Gmail beta                | Both maintained registration bridges, Inbox stores, composers and Outboxes                                           | [Hosted journey](#gmail-beta-qualification) joins SessionCoordinator, MailboxWorker, ComposerModel and OutboxProcessor. Retain the signed pilot, warm-cache comparison and maintained authorization and recovery tests through qualification and rollback.                                            |
 | IMAP and SMTP             | Expo and React Native macOS IMAP Inbox, history, actions, Outbox and the controlled and certification servers        | [IMAP and SMTP](#imap-and-smtp) keep UID identity, IDLE cancellation, move recovery, envelope privacy and separate Sent filing. Retain the shared SwiftMail engine.                                                                                                                                   |
 | Microsoft mail            | Expo and React Native macOS Inbox, search, attachments and Outbox, plus the synthetic Graph provider                 | [Graph reader and shared worker](#microsoft-mail) cover expiry, moves and stale pages. Keep the provider, vault and delivery recovery tests through rollout and rollback qualification.                                                                                                               |
-| Unified mail and search   | Both maintained mailbox-folders hooks, mailbox-views, saved-body-search, Saved Searches, Pins and bulk selection     | [Scoped mail and search](#scoped-mail-and-search) owns cross-connection identity, coverage and grouped Undo. Keep maintained readers, vault bridges and tests for rollback through #4294 and the #4300 audit before #4295.                                                                            |
+| Unified mail and search   | Both hosts’ mailbox-folders, sync-status, mailbox-views, saved-body-search, Saved Searches, Pins and bulk actions    | [Scoped mail and search](#scoped-mail-and-search) owns cross-connection identity, coverage and grouped Undo. Keep maintained readers, vault bridges and tests for rollback through #4294 and the #4300 audit before #4295.                                                                            |
 | Comparison builds         | Expo and React Native macOS release and journey runners                                                              | Retain each host's `native:build` and the `open-read-relaunch` build and journey fixture. Keep synthetic selection outside distribution builds.                                                                                                                                                       |
 
 ### Allowed direct imports

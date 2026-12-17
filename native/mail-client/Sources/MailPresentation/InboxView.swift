@@ -283,6 +283,10 @@ private struct MailWindow<Document: View>: View {
               let next = snapshot.rows.indices.contains(index + 1) ? snapshot.rows[index + 1].message : nil
               messageRow(row, separator: next?.day == day)
             }
+            if let page = snapshot.nextPage {
+              Color.clear.frame(height: 0).accessibilityHidden(true)
+                .task(id: page) { await model.showOlder(page) }
+            }
           }.padding(.horizontal, compact ? 16 : 6 * scale)
         }
         .refreshable { await refresh() }

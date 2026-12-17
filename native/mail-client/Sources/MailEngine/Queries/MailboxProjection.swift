@@ -71,6 +71,12 @@ public struct MailboxProjection: Sendable {
     public internal(set) var server: Server = .offline
     public internal(set) var cacheOnly = true
     public internal(set) var paused = false
+    public internal(set) var refreshing = false
+    public internal(set) var syncFailure: MailboxFailure?
+    var downloading = false
+    var pages = 0
+    var revision: Int?
+    var revealed = 0
     public internal(set) var pending = 0
     var canArchive = false
     var canTrash = false
@@ -80,6 +86,11 @@ public struct MailboxProjection: Sendable {
   public internal(set) var rows = [Row]()
   public internal(set) var online = [Row]()
   public internal(set) var coverage = [Coverage]()
+  package struct Page: Sendable, Equatable {
+    let subscription: UUID
+    let index: Int
+  }
+  package internal(set) var nextPage: Page?
   public var unread: Int { rows.count { $0.message.unread } }
   public var threads: [ThreadID: [Row]] { Dictionary(grouping: rows + online, by: \.id.thread) }
 }
@@ -120,29 +131,66 @@ extension InboxState {
 }
 
 extension MailboxProjection {
-  init(inboxes: [MailboxWorker.Snapshot], profile: String, failures: [Coverage]) {
-    coverage = failures
-    for inbox in inboxes {
-      let scope = inbox.revision.scope
-      rows += inbox.rows.map { Row($0, scope: scope, profile: profile) }
-      var status = Coverage(scope: scope)
-      status.folders = ["INBOX"]
-      status.pending = inbox.pending
-      status.canArchive = inbox.canArchive
-      status.canTrash = inbox.canTrash
-      status.cacheOnly = inbox.cacheOnly
-      status.paused = inbox.paused
-      status.failedFolders = inbox.failedFolders
-      status.downloaded = inbox.downloaded
-      status.total = inbox.total
-      status.complete = inbox.complete && inbox.failedFolders.isEmpty
-      coverage.append(status)
-    }
-    rows.sort(by: Row.newer)
+  init(inbox: MailboxWorker.Snapshot, profile: String) {
+    coverage = [inbox.coverage]
+    rows = inbox.rows.map { Row($0, scope: inbox.revision.scope, profile: profile) }
   }
 
-  package func canArchive(_ id: ID) -> Bool {
-    coverage.contains { $0.scope == id.thread.scope && !$0.cacheOnly && $0.canArchive }
+  init(failure: MailboxFailure, scope: MailboxScope) {
+    coverage = [Coverage(scope: scope, failure: failure)]
+  }
+
+  init(parts: [MailboxProjection], subscription: UUID, pages: Int) {
+    coverage = parts.flatMap(\.coverage)
+    rows = parts.flatMap(\.rows).sorted(by: Row.newer)
+    if coverage.contains(where: { $0.revealed < $0.pages }) {
+      nextPage = Page(subscription: subscription, index: pages + 1)
+    }
+  }
+
+  public enum SyncStatus: Equatable, Sendable {
+    case idle
+    case updating(count: Int, percent: Int?)
+    case paused(count: Int, until: Int64?)
+    case attention(count: Int)
+  }
+
+  /// Only the connections in this projection participate. Count a connection once,
+  /// even if a failed storage read hides a previous Gmail pause.
+  public var syncStatus: SyncStatus {
+    var failures = 0, limits = 0, updating = 0
+    var until: Int64?
+    var downloaded = 0.0, total = 0.0
+    for item in coverage {
+      if item.failure != nil || !item.failedFolders.isEmpty {
+        failures += 1
+      } else if case .gmailLimit(let deadline) = item.syncFailure {
+        limits += 1
+        until = deadline
+      } else if item.syncFailure != nil || item.paused {
+        failures += 1
+      } else if item.refreshing || item.downloading {
+        updating += 1
+        if item.downloading, let size = item.total, size > 0 {
+          downloaded += Double(min(item.downloaded, size))
+          total += Double(size)
+        }
+      }
+    }
+    if failures > 0 { return .attention(count: failures + limits) }
+    if limits > 0 { return .paused(count: limits, until: limits == 1 ? until : nil) }
+    guard updating > 0 else { return .idle }
+    return .updating(count: updating, percent: total > 0 ? Int(downloaded * 100 / total) : nil)
+  }
+
+  package var needsAttention: Bool {
+    if case .attention = syncStatus { return true }
+    return false
+  }
+
+  package func canArchive(_ row: Row) -> Bool {
+    row.message.draft != true && row.message.inView("INBOX")
+      && coverage.contains { $0.scope == row.id.thread.scope && !$0.cacheOnly && $0.canArchive }
   }
 
   package var pending: Int { coverage.reduce(0) { $0 + $1.pending } }

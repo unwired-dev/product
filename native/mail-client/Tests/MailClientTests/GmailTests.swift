@@ -22,6 +22,7 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore {
   private var history = [Int: [String: Any]]()
   private var expired = 0
   private(set) var histories = 0
+  private(set) var labelReads = 0
   private(set) var pages = [Int]()
   private(set) var effects = 0
   private(set) var requests = 0
@@ -44,21 +45,44 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore {
 
   func worker() -> MailboxWorker { MailboxWorker(mailbox: self, profile: "personal") }
 
+  private var labelFailure: GmailReply?
+  func failLabels(_ reply: GmailReply?) { labelFailure = reply }
+  private var onLabels: (@Sendable () async -> Void)?
+  func beforeLabels(_ action: @Sendable @escaping () async -> Void) { onLabels = action }
+  private var pageFailure: (reply: GmailReply, lock: Bool)?
+  func failPage(_ reply: GmailReply, lock: Bool = false) { pageFailure = (reply, lock) }
+  private var writeFailure: GmailReply?
+  func failWrite(_ reply: GmailReply) { writeFailure = reply }
+  private var cacheOnly = false
+  func useCache(_ value: Bool) { cacheOnly = value }
+  private var advances = 0
+  func advanceDuringPaging(_ count: Int) { advances = count }
   private var locked = false
   func lock(_ value: Bool) { locked = value }
+  private var superseded: MailboxDocument?
+  func returnOnce(_ stale: MailboxDocument) { superseded = stale }
 
   func read() throws(MailboxFailure) -> MailboxDocument {
+    if Task.isCancelled { throw .cancelled }
     mailboxReads += 1
     guard !locked else { throw .locked }
-    return MailboxDocument(revision: .init(scope: scope, number: revision), document: document, cacheOnly: false)
+    if let superseded { self.superseded = nil; return superseded }
+    return MailboxDocument(revision: .init(scope: scope, number: revision), document: document, cacheOnly: cacheOnly)
   }
 
   func segment(_ name: String) throws(MailboxFailure) -> String {
+    if advances > 0 { revision += 1; advances -= 1 }
     guard let file = files[name] else { throw .unavailable }
     return file
   }
 
-  func commit(document: String, expectedRevision: MailboxRevision) throws(MailboxFailure) -> MailboxRevision {
+  private var onCommit: (@Sendable () async -> Void)?
+  func duringCommit(_ action: @Sendable @escaping () async -> Void) { onCommit = action }
+
+  func commit(document: String, expectedRevision: MailboxRevision) async throws(MailboxFailure) -> MailboxRevision {
+    let action = onCommit
+    onCommit = nil
+    await action?()
     guard try expectedRevision == read().revision else { throw .conflict }
     if rejectCommit {
       rejectCommit = false
@@ -71,8 +95,8 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore {
 
   func commit(
     document: String, expectedRevision: MailboxRevision, segments: [String: String], keep: Set<String>
-  ) throws(MailboxFailure) -> MailboxRevision {
-    let next = try commit(document: document, expectedRevision: expectedRevision)
+  ) async throws(MailboxFailure) -> MailboxRevision {
+    let next = try await commit(document: document, expectedRevision: expectedRevision)
     files.merge(segments) { _, new in new }
     files = files.filter { keep.contains($0.key) }
     return next
@@ -145,11 +169,21 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore {
       return json(["id": message.id, "threadId": message.threadId, "payload": payload])
     case .profile: return json(["historyId": String(head), "messagesTotal": labels.count])
     case .labels:
+      labelReads += 1
+      let action = onLabels
+      onLabels = nil
+      await action?()
+      if let labelFailure { return labelFailure }
       return json(["labels": [["id": destination, "name": "Travel", "type": "user"],
         ["id": "Label_2", "name": "Work", "type": "user"]]])
     case .list(let label, let token):
       let start = Int(token ?? "0")!
       if label == nil { pages.append(start) }
+      if label == nil, let failure = pageFailure {
+        pageFailure = nil
+        locked = failure.lock
+        return failure.reply
+      }
       if start == stopped { stopped = nil; throw .unavailable }
       if token != nil && rejectToken { rejectToken = false; return GmailReply(status: 400, body: "") }
       let ids = labels.filter { entry in label.map(entry.value.contains) ?? true }.keys
@@ -174,6 +208,7 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore {
       onWrite = nil
       await action?()
       requests += 1
+      if let writeFailure { self.writeFailure = nil; return writeFailure }
       if failures > 0 { failures -= 1; throw .unavailable }
       guard let old = labels[target.id] else { return GmailReply(status: 404, body: "") }
       let new = old.filter { !remove.contains($0) } + add.filter { !old.contains($0) }
