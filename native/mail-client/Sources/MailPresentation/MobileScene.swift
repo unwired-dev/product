@@ -82,8 +82,75 @@ struct InboxFilter: Equatable {
   }
 }
 
+/// One cache per signed-in runtime, shared by its windows. The offline pilot keeps pins in memory.
+@Observable public final class MobilePins {
+  private let vault: (any CollectionOperations)?
+  private var values = [String: Set<MailboxProjection.PinID>]()
+  private var saving = Set<MailboxProjection.PinID>()
+  private var revisions = [String: Int]()
+
+  public init(vault: (any CollectionOperations)? = nil) {
+    self.vault = vault
+  }
+
+  func state(_ row: MailboxProjection.Row) -> Bool? {
+    guard !saving.contains(row.pin) else { return nil }
+    return values[row.id.thread.profile]?.contains(row.pin) ?? (vault == nil ? false : nil)
+  }
+
+  private func load(_ store: MailCollections, profile: String) async {
+    revisions[profile, default: 0] += 1
+    let revision = revisions[profile]
+    let pins = try? await store.pinned()
+    if revisions[profile] == revision { values[profile] = pins }
+  }
+
+  func refresh(_ mailboxes: [InboxConnection]) async {
+    guard let vault, let profile = mailboxes.first?.profile else { return }
+    let store = MailCollections(vault, profile: profile, workers: mailboxes.map(\.worker))
+    await load(store, profile: profile)
+    // Local edits survive an offline sync and are retried on reconnect.
+    try? await store.synchronizePins()
+    await load(store, profile: profile)
+  }
+
+  func toggle(_ row: MailboxProjection.Row, in mailboxes: [InboxConnection]) async throws {
+    guard let prior = state(row), mailboxes.contains(where: { $0.worker.scope == row.id.thread.scope }) else {
+      throw MailboxFailure.invalidated
+    }
+    let profile = row.id.thread.profile
+    saving.insert(row.pin)
+    defer { saving.remove(row.pin) }
+    if let vault {
+      let store = MailCollections(vault, profile: profile, workers: mailboxes.map(\.worker))
+      try await store.pin(row.pin, pinned: !prior)
+      await load(store, profile: profile)
+      Task {
+        try? await store.synchronizePins()
+        await load(store, profile: profile)
+      }
+    } else if prior {
+      values[profile]?.remove(row.pin)
+    } else {
+      values[profile, default: []].insert(row.pin)
+    }
+  }
+}
+
 /// One instance per window. The account owns the workers, Draft repository and delivery processor.
 @Observable public final class MobileScene {
+  let pins: MobilePins
+  var pinError: String?
+
+  func togglePin(_ row: MailboxProjection.Row) {
+    guard !retired, let pinned = pins.state(row) else { return }
+    Task {
+      guard !retired, pins.state(row) == pinned else { return }
+      do { try await pins.toggle(row, in: profileMailboxes) }
+      catch { pinError = catalog.text(pinned ? "pins.unpinFailed" : "pins.pinFailed") }
+    }
+  }
+
   let connections: [InboxConnection]
   let drafts: DraftRepository
   let catalog: InterfaceCatalog
@@ -167,10 +234,11 @@ struct InboxFilter: Equatable {
 
   public init(connections: [InboxConnection], drafts: DraftRepository, outbox: OutboxProcessor?,
     defaultSenders: [String: Draft.Sender] = [:], catalog: InterfaceCatalog, preferences: PreferenceStore? = nil,
-    transfer: (@Sendable () -> any RemoteImages)? = nil)
+    pins: MobilePins = MobilePins(), transfer: (@Sendable () -> any RemoteImages)? = nil)
   {
     precondition(!connections.isEmpty && connections.allSatisfy { $0.workers.count == 1 })
     self.connections = connections
+    self.pins = pins
     self.preferences = preferences
     self.defaultSenders = defaultSenders
     self.drafts = drafts

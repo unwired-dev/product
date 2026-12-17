@@ -310,6 +310,7 @@ struct MailWindow<Document: View>: View {
 
   private func refresh() async {
     #if os(iOS)
+      if let mobile { Task { await mobile.pins.refresh(mobile.profileMailboxes) } }
       if let mobile, mobile.combined {
         if await model.refreshSearch(profile: mobile.connection.profile, connections: mobile.profileMailboxes),
           mobile.inbox === model { attempt += 1 }
@@ -438,7 +439,7 @@ struct MailWindow<Document: View>: View {
         #if os(iOS)
           .padding(.top, searching || (!compact && mobile != nil) ? 0 : 11)
         #endif
-        .padding(.bottom, searching && compact ? 4 : 10).padding(.horizontal, 14 * scale)
+        .padding(.bottom, searching ? (compact ? 4 : 3) : 10).padding(.horizontal, 14 * scale)
         #if os(iOS)
           if searching, let mobile, !mobile.allInboxes, mobile.profileMailboxes.count > 1 {
             @Bindable var scene = mobile
@@ -447,7 +448,7 @@ struct MailWindow<Document: View>: View {
               Text(scene.catalog.text("search.currentMailbox")).tag(false)
             }
             .pickerStyle(.segmented).controlSize(.extraLarge)
-            .frame(minHeight: 44).padding(.horizontal, 16).padding(.bottom, compact ? 28 : 8)
+            .frame(minHeight: 44).padding(.horizontal, 16).padding(.bottom, compact ? 28 : 15)
           }
         #endif
         ScrollView {
@@ -468,6 +469,7 @@ struct MailWindow<Document: View>: View {
                 Text(mobile.catalog.text("search.topResults"))
                   .font(.footnote.weight(.semibold)).foregroundStyle(colors.secondary)
                   .frame(maxWidth: .infinity, minHeight: compact ? 21 : 24, alignment: .leading)
+                  .padding(.bottom, compact ? 0 : 7)
                   .padding(.leading, compact ? 18 : 10)
                   .accessibilityAddTraits(.isHeader)
                   .accessibilityLabel(mobile.catalog.text("search.topResultsLabel", count: rows.count, values: ["scope": scope]))
@@ -493,7 +495,7 @@ struct MailWindow<Document: View>: View {
                 .padding(.horizontal, compact ? 4 : 10 * scale)
               }
               let next = rows.indices.contains(index + 1) ? rows[index + 1].message : nil
-              messageRow(row, separator: showDays ? next?.day == day : next != nil)
+              messageRow(row, separator: next.map { !showDays || $0.day == day } ?? searching)
             }
           }.padding(.horizontal, compact ? 16 : 6 * scale)
         }
@@ -575,6 +577,8 @@ struct MailWindow<Document: View>: View {
       if let stamp { label += ", " + stamp.spoken }
       let mailbox = mobile?.mailboxLabel(for: row.id)
       if let mailbox { label += ", " + mailbox }
+      let pinned = mobile?.pins.state(row) == true
+      if pinned, let mobile { label = mobile.catalog.text("inbox.rowLabel_pinned", values: ["row": label]) }
       if let mobile, mobile.searching, let saved = row.savedBody {
         label += ", " + mobile.catalog.text(saved ? "search.saved" : "search.download")
       }
@@ -602,11 +606,23 @@ struct MailWindow<Document: View>: View {
           }
           .frame(minHeight: compact ? 22 : nil)
           resultText(message.subject).frame(minHeight: compact ? 20 : nil)
-          #if os(iOS)
-            if let mailbox { Text(mailbox).font(.footnote).foregroundStyle(selected ? .white : colors.secondary) }
-          #endif
-          Text(message.preview).foregroundStyle(selected ? .white : colors.secondary)
+          let preview = Text(message.preview).foregroundStyle(selected ? .white : colors.secondary)
             .frame(minHeight: compact ? 20 : nil)
+          #if os(iOS)
+            if mailbox != nil || pinned {
+              let layout = type.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
+              layout {
+                preview.frame(maxWidth: .infinity, alignment: .leading)
+                if pinned { Image(systemName: "pin.fill").font(.caption) }
+                if let mailbox {
+                  Text(mailbox).font(.footnote).foregroundStyle(selected ? .white : colors.secondary)
+                    .truncationMode(.middle).layoutPriority(1)
+                }
+              }
+            } else { preview }
+          #else
+            preview
+          #endif
         }
         .font(compact || scale != 1 ? .subheadline : .body)
         .lineLimit(type.isAccessibilitySize ? nil : 1)
@@ -629,6 +645,10 @@ struct MailWindow<Document: View>: View {
     #if os(iOS)
       .contextMenu {
         Button("Open", systemImage: "envelope.open") { model.select(row.id) }
+        if let mobile, let pinned = mobile.pins.state(row) {
+          Button(mobile.catalog.text(pinned ? "contextMenu.unpin" : "contextMenu.pin"),
+            systemImage: pinned ? "pin.slash" : "pin") { mobile.togglePin(row) }
+        }
         if !model.readOnly {
           if model.canMarkRead(row) {
             Button(message.unread ? "Mark as Read" : "Mark as Unread", systemImage: "envelope") {

@@ -37,6 +37,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
     let render: (ReaderBody.Rich, Binding<Bool>) -> Document
     let account: () -> Account
     @Environment(\.horizontalSizeClass) private var size
+    @Environment(\.scenePhase) private var phase
     @Environment(\.colorScheme) private var scheme
     @SceneStorage("mailbox") private var mailbox: String?
     @SceneStorage("unifiedProfile") private var unifiedProfile: String?
@@ -197,6 +198,12 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
           account().commandsOverlay(scene, sheet: true)
         }
         .sheet(isPresented: $scene.draftList) { DraftList(scene: scene) }
+        .task(id: phase == .active ? scene.connection.profileBookmark : nil) {
+          if phase == .active { await scene.pins.refresh(scene.profileMailboxes) }
+        }
+        .alert(scene.pinError ?? "", isPresented: Binding(get: { scene.pinError != nil }, set: { if !$0 { scene.pinError = nil } })) {
+          Button("OK") {}
+        }
         .composer($scene.composer, readerWidth: scene.readerWidth, catalog: scene.catalog)
         .onChange(of: scene.composer == nil) { if scene.composer == nil { scene.finishNavigation() } }
         .onChange(of: scene.palette) { if scene.palette { hint = "seen" } }
@@ -330,7 +337,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
           if !composer { KeyCap("⌘K") }
         }
         .font(.subheadline).foregroundStyle(colors.secondary)
-        .padding(.leading, composer ? 16 : 14).padding(.trailing, 8)
+        .padding(.leading, composer ? 13 : 14).padding(.trailing, 8)
         .frame(maxWidth: scene.compact ? nil : 278, minHeight: composer ? 32.2 : 36)
         .glassEffect()
         .opacity(scene.palette && scene.commandSource == id ? 0 : 1)
@@ -428,6 +435,12 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
         }
         rows.append(Command(group: group, title: scene.catalog.text("commands.move"), symbol: "folder",
           shortcut: nil, action: nil, keywords: scene.catalog.text("commands.keywords.move")))
+        if current, let row = inbox.selected, let pinned = scene.pins.state(row) {
+          let action = pinned ? "unpin" : "pin"
+          rows.append(Command(group: group, title: scene.catalog.text("contextMenu." + action),
+            symbol: pinned ? "pin.slash" : "pin", shortcut: "⇧L", action: { scene.togglePin(row) },
+            keywords: scene.catalog.text("commands.keywords." + action)))
+        }
         if current, let target, !inbox.readOnly, let row = inbox.selected, inbox.canMarkRead(row) {
           let unread = row.message.unread
           add(group, unread ? "Mark as Read" : "Mark as Unread", unread ? "envelope" : "envelope.badge", "⇧⌘U") {
@@ -497,7 +510,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
               Button { run(row) } label: {
                 HStack(spacing: compact ? 12 : 10) {
                   Image(systemName: row.symbol).font(compact ? .body : .subheadline)
-                    .imageScale(row.symbol == "arrowshape.turn.up.left.2" ? .small : .medium)
+                    .imageScale(row.symbol == "arrowshape.turn.up.left.2" || row.symbol == "tray.2" ? .small : .medium)
                     .frame(width: compact ? 26 : 22, height: compact ? 24 : 20).accessibilityHidden(true)
                   Text(row.title)
                   Spacer()
@@ -581,7 +594,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
               .background {
                 colors.content.frame(height: height).clipShape(Capsule()).glassEffect()
                   .overlay {
-                    Capsule().stroke(colors.accent.opacity(0.45), lineWidth: 3)
+                    Capsule().stroke(colors.accent.opacity(scheme == .dark ? 0.28 : 0.32), lineWidth: 3)
                       .padding(.leading, -2).padding(.trailing, composer ? -2 : -10).padding(.vertical, -2)
                   }
               }

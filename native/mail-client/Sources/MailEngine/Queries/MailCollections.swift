@@ -266,7 +266,7 @@ extension MailCollections {
     try await synchronizePins()
   }
 
-  private func synchronizePins() async throws {
+  package func synchronizePins() async throws {
     let known = Set(scopes.map(\.connection.id))
     let pull = try await vault.pull(.pins, known: Array(known))
     let stored = try await vault.open(.pins)

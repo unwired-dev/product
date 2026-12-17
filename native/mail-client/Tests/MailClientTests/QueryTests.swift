@@ -509,6 +509,28 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   }
 }
 
+@Test @MainActor func mobilePinsKeepMatchingThreadKeysSeparateAcrossMailboxes() async throws {
+  let first = Offline("one"), second = Offline("two")
+  let workers = [first.worker(), second.worker()]
+  let mailboxes = workers.map { InboxConnection(address: $0.scope.connection.id, worker: $0) {} }
+  let window = try SearchCoordinator(account: first.scope.account, profile: "personal", workers: workers)
+  let rows = try await window.project(.inboxes).rows
+  let one = try #require(rows.first { $0.id.thread.scope == first.scope })
+  let two = try #require(rows.first { $0.id.thread.scope == second.scope })
+  let vault = Collections(first.scope)
+  let pins = MobilePins(vault: vault)
+  await pins.refresh(mailboxes)
+  try await pins.toggle(one, in: mailboxes)
+  #expect(pins.state(one) == true && pins.state(two) == false)
+  let reopened = MobilePins(vault: vault)
+  await reopened.refresh(mailboxes)
+  #expect(reopened.state(one) == true && reopened.state(two) == false)
+  await #expect(throws: MailboxFailure.invalidated) { try await reopened.toggle(one, in: [mailboxes[1]]) }
+  try await reopened.toggle(one, in: mailboxes)
+  #expect(reopened.state(one) == false)
+  await window.close()
+}
+
 @Test @MainActor func savedSearchConflictsAndPinsStayScoped() async throws {
   let first = Offline("one"), second = Offline("two")
   let workers = [first.worker(), second.worker()]

@@ -152,7 +152,7 @@
             let mailboxes = scene.filterMailboxes
             if mailboxes.count > 1 {
               Text(catalog.text("filters.includeFrom")).font((compact ? Font.footnote : .subheadline).weight(.semibold))
-                .foregroundStyle(colors.secondary).padding(.horizontal, inset).padding(.top, compact ? 25 : 8)
+                .foregroundStyle(colors.secondary).padding(.horizontal, inset).padding(.top, compact ? 25 : 15)
               VStack(spacing: 0) {
                 ForEach(mailboxes, id: \.worker.scope) { mailbox in
                   let scope = mailbox.worker.scope
@@ -174,7 +174,7 @@
             }
             Text(catalog.text("filters.include")).font((compact ? Font.footnote : .subheadline).weight(.semibold))
               .foregroundStyle(colors.secondary).padding(.horizontal, inset)
-              .padding(.top, mailboxes.count > 1 ? (compact ? 14 : 6) : 24)
+              .padding(.top, mailboxes.count > 1 ? (compact ? 18 : 9) : 24)
             Button {
               draft.unread.toggle()
             } label: {
@@ -184,7 +184,7 @@
                 Text(catalog.text("filters.unread"))
                 Spacer()
                 if draft.unread { Image(systemName: "checkmark").foregroundStyle(colors.ink) }
-              }.padding(.horizontal, inset).frame(minHeight: 48).contentShape(Rectangle())
+              }.padding(.horizontal, inset).frame(minHeight: compact ? 48 : 47).contentShape(Rectangle())
             }
             .background(colors.filterRow, in: .rect(cornerRadius: corner))
             .accessibilityAddTraits(draft.unread ? .isSelected : [])
@@ -195,13 +195,13 @@
                 Text(catalog.text("filters.onlyToday"))
               }
             }
-            .padding(.horizontal, inset).frame(minHeight: 57)
+            .padding(.horizontal, inset).frame(minHeight: compact ? 57 : 55)
             .background(colors.filterRow, in: .rect(cornerRadius: corner))
           }
         }.fixedSize(horizontal: false, vertical: !compact)
       }
       .buttonStyle(.plain).foregroundStyle(colors.primary)
-      .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 16)
+      .padding(.horizontal, 16).padding(.top, compact ? 14 : 20).padding(.bottom, compact ? 16 : 11)
       .frame(width: compact ? nil : filterPopoverWidth)
       .background(colors.filterSheet.ignoresSafeArea())
     }

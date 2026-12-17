@@ -47,13 +47,18 @@ private struct ComposerHost: ViewModifier {
             .frame(width: dock ? min(readerWidth, bounds.size.width) : nil, height: dock ? dockHeight : nil)
             .frame(maxWidth: card ? 874 : nil)
             .clipShape(.rect(cornerRadius: card ? 18.4 : 0))
+            #if os(iOS)
+              .overlay {
+                if card {
+                  RoundedRectangle(cornerRadius: 18.4)
+                    .strokeBorder(MailColors(scheme: scheme).rule, lineWidth: 1.15)
+                    .allowsHitTesting(false)
+                }
+              }
+            #endif
             .shadow(color: .black.opacity(card ? 0.22 : 0), radius: 80.5, y: 25.3)
             .padding(.top, card ? 30 : 0)
-            #if os(iOS)
-              .padding(.bottom, card ? 30 : 0)
-            #else
-              .padding(.bottom, card ? 36 : 0)
-            #endif
+            .padding(.bottom, card ? 36 : 0)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: dock ? .bottomTrailing : .center)
         }
         #if os(iOS)
@@ -196,7 +201,7 @@ private struct ComposeForm: View {
       return VStack(spacing: 0) {
         HStack(spacing: 11.5) {
           close.labelStyle(.iconOnly).buttonBorderShape(.circle).controlSize(.large).frame(width: 40, height: 44)
-          Text(title).fontWeight(.semibold).lineLimit(1)
+          Text(title).fontWeight(.semibold).foregroundStyle(colors.primary).lineLimit(1)
             .frame(maxWidth: .infinity)
           CommandInput(scene: scene, composer: true).frame(width: 200)
           senderMenu(card: true).buttonStyle(.plain).frame(maxWidth: 247.7).layoutPriority(1)
@@ -407,12 +412,12 @@ private struct ComposeForm: View {
       if card {
         HStack(spacing: 7) {
           Text(label("fromLabel")).foregroundStyle(colors.secondary)
-          Text(draft.from).lineLimit(1).truncationMode(.middle).minimumScaleFactor(0.9)
+          Text(draft.from).foregroundStyle(colors.primary).lineLimit(1).truncationMode(.middle).minimumScaleFactor(0.9)
             .frame(maxWidth: .infinity, alignment: .leading)
           Image(systemName: "chevron.up.chevron.down").font(.caption2).foregroundStyle(colors.secondary)
         }
         .padding(.leading, 12).padding(.trailing, 9).frame(minHeight: 32.2)
-        .background(colors.primary.opacity(0.07), in: .rect(cornerRadius: 6))
+        .background(colors.commandField, in: .rect(cornerRadius: 6))
         .frame(minHeight: 44).contentShape(Rectangle())
       } else {
         Text(label("fromLabel") + "  " + draft.from).lineLimit(1)

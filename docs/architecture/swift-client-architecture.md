@@ -933,9 +933,12 @@ It shows ⌘K in the Inbox heading and anchors commands to the input that
 opened them. The regular composer card places Commands between New Message
 and From without a ⌘K key cap. With a
 message selected and no field focused, Delete moves it to Trash and
-Shift-Command-U toggles its read state when the mailbox permits. Move to…
-stays visible with a reason while the reader has no folder picker. Snooze
-and Pin are absent from this Swift command list. The pilot has no delivery
+Shift-Command-U toggles its read state when the mailbox permits. Shift-L,
+the reader toolbar, the row menu and Commands toggle the selected Thread’s
+Pin. Windows share Pins within one account runtime. Registration stores
+edits in the encrypted collection before syncing. The synthetic pilot keeps
+Pins in memory. Move to… stays visible with a reason while the reader has
+no folder picker. Snooze remains unavailable. The pilot has no delivery
 service or access to personal files.
 
 Scene storage holds digests for the mailbox and selected message. All Inboxes

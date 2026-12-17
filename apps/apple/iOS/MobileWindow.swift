@@ -15,6 +15,7 @@
       private(set) var state: SessionState?
       private(set) var ready = false
       private(set) var runtime: RefreshCoordinator?
+      private var pins: MobilePins?
       private(set) var revision = 0
       private var waiting: [String: MailDestination] = [:]
 
@@ -28,11 +29,21 @@
         state = try? session.adapter?.state()
         if case .account(let current) = state, !current.pendingDevice,
           let refresh = session.refresh, refresh.workers.first?.scope.account == current.account {
+          if runtime !== refresh { pins = nil }
           runtime = refresh
         } else {
           runtime = nil
+          pins = nil
         }
         ready = true
+      }
+
+      func pins(for account: MailboxScope.Account, using adapter: AppleSession) throws -> MobilePins {
+        guard account == runtime?.workers.first?.scope.account else { throw SessionFailure.unavailable }
+        if let pins { return pins }
+        let opened = MobilePins(vault: try adapter.collections(account: account))
+        pins = opened
+        return opened
       }
 
       func enqueue(_ destination: MailDestination, for scene: UIScene?) {
@@ -83,6 +94,7 @@
 
       private static let store = ScenarioDrafts()
       private static let drafts = DraftRepository(store)
+      private static let pins = MobilePins()
 
       static func fixtures(mode: String, directory: URL, identifier: String) async throws -> [InboxConnection] {
         let tablet = UIDevice.current.userInterfaceIdiom == .pad
@@ -217,7 +229,7 @@
           scene = MobileScene(connections: connections, drafts: runtime.drafts, outbox: runtime.outbox,
             defaultSenders: defaults,
             catalog: session.catalog, preferences: PreferenceStore(adapter, account: first.scope.account),
-            transfer: { AppleRemoteImages() })
+            pins: try installation.pins(for: first.scope.account, using: adapter), transfer: { AppleRemoteImages() })
         } catch { unavailable = true }
       #else
         Task {
@@ -227,7 +239,7 @@
             let fixture = Bundle.main.object(forInfoDictionaryKey: "UnwiredMobileFixtures") != nil
             let offline: @Sendable () -> any RemoteImages = { OfflineImages() }
             scene = MobileScene(connections: mailboxes, drafts: Self.drafts, outbox: nil, catalog: InterfaceCatalog(),
-              transfer: fixture ? offline : nil)
+              pins: Self.pins, transfer: fixture ? offline : nil)
           } catch { unavailable = true }
         }
       #endif

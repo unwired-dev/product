@@ -6,6 +6,7 @@
   struct MobileMessageActions: View {
     let scene: MobileScene
     let reader: MessageReader
+    let showsDelete: Bool
     @State private var anchor = UIView()
     @State private var busy = false
     @State private var notice: String?
@@ -14,14 +15,24 @@
 
     var body: some View {
       Menu("More", systemImage: "ellipsis") {
-        if let id = scene.inbox.selection, !scene.inbox.readOnly {
-          if let row = scene.inbox.selected, scene.inbox.canMarkRead(row) {
-            Button(row.message.unread ? "Mark as Read" : "Mark as Unread") {
-              scene.inbox.change(.toggleRead, id)
+        if UIDevice.current.userInterfaceIdiom == .pad {
+          Section {
+            Button(scene.catalog.text("reading.print"), systemImage: "printer") {
+              perform { _ = try await reader.printMessage { page, _ in try await printPage(page) } }
             }
           }
-          if let row = scene.inbox.selected, scene.inbox.snapshot?.canTrash(row) == true {
-            Button("Delete", systemImage: "trash", role: .destructive) { scene.inbox.change(.trash, id) }
+        }
+        if let row = scene.inbox.selected, !scene.inbox.readOnly {
+          Section {
+            if scene.inbox.canMarkRead(row) {
+              Button(row.message.unread ? "Mark as Read" : "Mark as Unread",
+                systemImage: row.message.unread ? "envelope" : "envelope.badge") {
+                scene.inbox.change(.toggleRead, row.id)
+              }
+            }
+            if showsDelete, scene.inbox.snapshot?.canTrash(row) == true {
+              Button("Delete", systemImage: "trash", role: .destructive) { scene.inbox.change(.trash, row.id) }
+            }
           }
         }
         if reader.unsubscribe != nil {
@@ -31,9 +42,6 @@
           Button(reader.attachments[i].name, systemImage: "square.and.arrow.up") {
             perform { _ = try await reader.exportAttachment(at: i) { url, _ in try await share(url) } }
           }.disabled(!reader.attachments[i].downloadable)
-        }
-        Button("Print", systemImage: "printer") {
-          perform { _ = try await reader.printMessage { page, _ in try await printPage(page) } }
         }
       }
       .disabled(busy)

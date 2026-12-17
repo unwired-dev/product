@@ -120,6 +120,10 @@ struct Reader<Document: View>: View {
             Button(row.message.unread ? "Mark as Read" : "Mark as Unread") { model.change(.toggleRead, row.id) }
               .keyboardShortcut("u", modifiers: [.command, .shift]).hiddenShortcut()
           }
+          if let pinned = mobile.pins.state(row) {
+            Button(mobile.catalog.text(pinned ? "contextMenu.unpin" : "contextMenu.pin")) { mobile.togglePin(row) }
+              .keyboardShortcut("l", modifiers: .shift).hiddenShortcut()
+          }
           if !model.saving, !model.readOnly, model.snapshot?.canTrash(row) == true {
             Button("Delete", role: .destructive) { model.change(.trash, row.id) }
               .keyboardShortcut(.delete, modifiers: []).hiddenShortcut()
@@ -164,9 +168,16 @@ struct Reader<Document: View>: View {
             }
             ToolbarSpacer(.fixed, placement: .topBarTrailing)
           }
+          if let row = model.selected, let pinned = mobile.pins.state(row) {
+            ToolbarItem(placement: compact ? .bottomBar : .topBarTrailing) {
+              Button(mobile.catalog.text(pinned ? "contextMenu.unpin" : "contextMenu.pin"),
+                systemImage: pinned ? "pin.fill" : "pin") { mobile.togglePin(row) }
+                .disabled(mobile.composer != nil)
+            }
+          }
           if let reader = model.presentation {
             ToolbarItem(placement: compact ? .bottomBar : .topBarTrailing) {
-              MobileMessageActions(scene: mobile, reader: reader)
+              MobileMessageActions(scene: mobile, reader: reader, showsDelete: compact || narrow)
             }
           }
           if compact && (!mobile.searching || UIDevice.current.userInterfaceIdiom == .phone) {
