@@ -274,6 +274,40 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
 }
 
 @Test(.timeLimit(.minutes(1)), arguments: [false, true])
+func queueWaitSurvivesPartialDrain(manualRefresh: Bool) async throws {
+  let store = Gmail(count: 1)
+  let clock = Mutex<Int64>(0)
+  let worker = MailboxWorker(mailbox: store, profile: "personal", now: { clock.withLock { $0 } })
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  var updates = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await updates.next()?.rows.first)
+  try await worker.organize(.read, row, in: inbox)
+  try await worker.organize(.star, row, in: inbox)
+  let limit = MailboxFailure.gmailLimit(until: nil)
+  await store.failWrite(.init(status: 429, body: ""))
+  await #expect(throws: limit) { try await worker.reconnect() }
+  clock.withLock { $0 = 60_000 }
+  if manualRefresh { try await worker.refresh(allowBackfill: { false }) }
+  await store.beforeReply { await store.failWrite(.init(status: 429, body: "")) }
+  await #expect(throws: limit) { try await worker.reconnect() }
+  clock.withLock { $0 = 120_000 }
+  await #expect(throws: limit) { try await worker.reconnect() }
+  #expect(await store.requests == 3)
+  clock.withLock { $0 = 180_000 }
+  try await worker.reconnect()
+  #expect(await store.effects == 2)
+  #expect(await worker.savedInbox().coverage.pending == 0)
+  // A new limit after the drain starts at one minute again.
+  await store.failLabels(.init(status: 429, body: ""))
+  await #expect(throws: limit) { try await worker.scheduledRefresh() }
+  await store.failLabels(nil)
+  clock.withLock { $0 = 240_000 }
+  try await worker.scheduledRefresh()
+  await worker.close(inbox)
+}
+
+@Test(.timeLimit(.minutes(1)), arguments: [false, true])
 func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
   let store = Gmail(count: 1)
   let clock = Mutex<Int64>(0)

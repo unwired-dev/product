@@ -500,10 +500,11 @@ known positive totals for incomplete passes. A completed pass adds no weight.
 The worker uses the same Gmail deadline for status and request admission.
 Following [Gmail’s usage limit](../gmail-inbox.md#gmails-usage-limit), a future
 time from Gmail blocks manual and automatic retries. Without a future time,
-automatic wakes and backfill wait one minute, doubling after each consecutive
-limit up to 30 minutes. A limit during backfill keeps that sequence until
-the pass finishes, even if the recent Inbox refreshes successfully. Manual
-refresh can retry earlier. A refused grant ends the pause and needs attention.
+automatic wakes, queued changes and backfill wait one minute, doubling after
+each consecutive limit up to 30 minutes. A limit during backfill keeps that
+sequence until the pass finishes. A limit on queued changes keeps it until
+the queue drains. A manual Inbox refresh can retry earlier without resetting
+either sequence. A refused grant ends the pause and needs attention.
 The local delay stays out of the displayed status. A superseded storage read retries once
 and leaves newer rows visible if commits continue to overtake it.
 

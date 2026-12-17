@@ -114,6 +114,7 @@ public actor MailboxWorker {
   private var gmailPause: (until: Int64?, retryAt: Int64, id: UUID)?
   private var gmailDelay: Int64 = 0
   private var limitedBackfill = false
+  private var limitedQueue = false
 
   private func checkGmailLimit(automatic: Bool = false) throws {
     if let pause = gmailPause, automatic || pause.until != nil, now() < pause.retryAt {
@@ -137,9 +138,10 @@ public actor MailboxWorker {
 
   private func completedSync(backfill: Bool = false) {
     guard gmailPause == nil else { return }
-    // A successful Inbox refresh cannot end a history pass's limit streak.
+    // An Inbox refresh can succeed while history or queued changes still
+    // need to finish the work that hit Gmail's limit.
     if backfill { limitedBackfill = false }
-    if !limitedBackfill { gmailDelay = 0 }
+    if !limitedBackfill && !limitedQueue { gmailDelay = 0 }
   }
 
   private func queueRequest<Value: Sendable>(
@@ -176,6 +178,7 @@ public actor MailboxWorker {
       if !windows.isEmpty { _ = await savedInbox() }
       throw MailboxFailure.authorizationRequired
     } catch MailboxFailure.gmailLimit(let until) {
+      limitedQueue = true
       pauseGmail(until: until)
       if !windows.isEmpty { _ = await savedInbox() }
       throw MailboxFailure.gmailLimit(until: until)
@@ -591,7 +594,14 @@ public actor MailboxWorker {
       try Task.checkCancellation()
       let (base, state) = try await read()
       publish(state, revision: base.revision, cacheOnly: base.cacheOnly)
-      guard !base.cacheOnly, var head = state.pending?.first else { return }
+      guard !base.cacheOnly else { return }
+      guard var head = state.pending?.first else {
+        if limitedQueue {
+          limitedQueue = false
+          completedSync()
+        }
+        return
+      }
       var observed = state
       if let graph, roles.isEmpty { roles = try await graph.discover() }
       func membership(_ item: Pending, write: Bool = false) async throws -> [String]? {
@@ -669,7 +679,6 @@ public actor MailboxWorker {
         }
         current.apply([head.message.id], rows: row.map { [$0] } ?? [])
       }
-      if graph == nil { completedSync() }
     }
   }
 
