@@ -2,6 +2,7 @@ import Foundation
 import Sentry
 
 // This session is local to the collector. Never register this protocol globally or use mailSession.
+// It adds no stored state to URLProtocol.
 private final class ReportingBlockedProtocol: URLProtocol, @unchecked Sendable {
   override static func canInit(with request: URLRequest) -> Bool { true }
   override static func canonicalRequest(for request: URLRequest) -> URLRequest { request }

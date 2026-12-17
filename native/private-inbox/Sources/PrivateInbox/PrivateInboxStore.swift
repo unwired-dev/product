@@ -1662,6 +1662,7 @@ public final class PrivateInboxStore: @unchecked Sendable {
 }
 
 // Draft asset identifiers imported in this process and not yet committed, shared by every store.
+// `lock` guards `ids`.
 final class ImportedAssets: @unchecked Sendable {
   private let lock = NSLock()
   private var ids: Set<String> = []

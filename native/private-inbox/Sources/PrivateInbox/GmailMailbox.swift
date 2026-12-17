@@ -895,7 +895,7 @@ private struct SubmissionDenied: Error {}
 
 // One response's status and body, refused once it exceeds the limit, whether its length is
 // declared or streamed. `progress` hears a successful answer's bytes received so far, at most
-// every 100 ms.
+// every 100 ms. `lock` guards every `var`.
 final class BoundedResponse: NSObject, URLSessionDataDelegate, @unchecked Sendable {
   private let limit: Int
   private let progress: (@Sendable (Int) -> Void)?

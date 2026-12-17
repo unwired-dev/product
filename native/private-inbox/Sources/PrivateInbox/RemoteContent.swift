@@ -189,6 +189,7 @@ enum RemoteContentError: Error {
 
 // One presentation's transfer budget, shared by every request and redirect. Reserve before a
 // receive so concurrent connections cannot spend the same bytes; refund only bytes not received.
+// `lock` guards `remaining`.
 final class RemoteContentBudget: @unchecked Sendable {
   private let lock = NSLock()
   private var remaining: Int
@@ -283,6 +284,7 @@ enum RemoteAddress {
     label: "dev.unwired.remote-content.lookup", qos: .userInitiated, attributes: .concurrent)
 
   // getaddrinfo may finish after cancellation; its result cannot start a connection then.
+  // `lock` guards `continuation` and `cancelled`.
   private final class Resolution: @unchecked Sendable {
     private let lock = NSLock()
     private var continuation: CheckedContinuation<[IPAddress], any Error>?

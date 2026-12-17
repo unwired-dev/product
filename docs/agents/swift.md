@@ -45,7 +45,7 @@ Where a skill and these guides differ, the guides win:
 
 If the skills are not listed, link each folder under
 `$(xcrun agent plugin path --plugin-format claude)/skills` into your agent's
-skills directory, or start a session with `xcrun mcpbridge run-agent claude`.
+skills directory.
 
 ## Isolation depends on the target
 
