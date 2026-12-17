@@ -922,7 +922,11 @@ offers New Message.
 The All Inboxes command opens the current Profile’s visible Inboxes.
 Filters offers Include Mail From when more than one mailbox is visible.
 The checklist affects the list without changing Search or the Profile’s
-default sender. Inbox returns to the individual mailbox.
+default sender. If fewer than two mailboxes remain visible, Filters clears
+mailbox exclusions and keeps any Unread or Today filter. Inbox returns to
+the individual mailbox. Switching Inboxes within the same Profile keeps
+Undo Send available until its original deadline.
+
 The regular iPad palette follows the
 [approved wide input](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T/Unwired-Mail?node-id=113-32785).
 It shows ⌘K in the Inbox heading and anchors commands to the input that
@@ -934,8 +938,10 @@ stays visible with a reason while the reader has no folder picker. Snooze
 and Pin are absent from this Swift command list. The pilot has no delivery
 service or access to personal files.
 
-Scene storage holds digests for the mailbox and selected message. Restoration
-matches them only against the current workers and visible rows. Search text,
+Scene storage holds digests for the mailbox and selected message. All Inboxes
+also saves a digest of the account and Profile so it can reopen without a
+selection if the reader’s mailbox disappears. Restoration matches these
+digests only against the current workers and visible rows. Search text,
 Draft content and authorization callbacks stay out of scene storage. Cold
 routes take precedence over a saved selection. A link to a message outside
 the loaded Inbox cannot reveal it. A thread link selects its matching Inbox
