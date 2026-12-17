@@ -291,8 +291,12 @@ struct InboxFilter: Equatable {
       let choices = try? await outbox.aliases(in: scope)
       guard !retired, !Task.isCancelled, profile == connection.profileBookmark else { return }
       aliases[scope] = choices?.current ?? []
-      for sender in choices?.known ?? [] where knownAliases[scope]?.contains(sender) != true {
-        knownAliases[scope, default: []].append(sender)
+      if let choices {
+        var seen = Set<String>()
+        let earlier = knownAliases[scope] ?? []
+        knownAliases[scope] = (choices.current + choices.known + earlier).filter {
+          seen.insert($0.address.lowercased()).inserted
+        }
       }
       composer?.senders = senders
     }

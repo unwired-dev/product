@@ -1065,8 +1065,10 @@ keeps that warning through reenrollment until Account & Devices displays
 it. A vanished device
 or a Cancel from an outdated window refreshes the list without removing
 another device or discarding a newer proposal.
-Email Accounts
-shows mailbox access, configured sending defaults and consent actions.
+Email Accounts shows mailbox access, verified sending addresses and
+consent actions. The native picker checks the active Profile, mailbox
+incarnation, primary address, access and prior choice before committing
+the encrypted default. A conflicting choice is read back for review.
 The Swift alias service reads accepted Gmail Send As addresses. For
 Microsoft and SMTP, it sends a single message from the proposed address
 to itself. Both sending the code and publishing the address require an
@@ -1081,7 +1083,9 @@ On iPhone and iPad, From groups the active Profile's sending addresses
 by mailbox and shows the provider and default. Manage Sending Identities
 opens Email Accounts after the usual Draft close decision. Replies and
 forwards match the original To and Cc within the receiving mailbox.
-The registration remembers earlier addresses for that mailbox incarnation.
+The registration remembers earlier addresses for that mailbox incarnation
+before attempting Product Sync. A matching live alias supplies the current
+spelling, including when only the capitalization has changed.
 A remembered address can identify an unavailable sender, but cannot
 authorize delivery. Gmail requires a current accepted Send As address.
 For Microsoft and SMTP, an authenticated pull replaces the manual proofs in
@@ -1093,6 +1097,7 @@ The Outbox checks that a selected alias still belongs to the original
 mailbox when accepting a Draft, claiming it and handing it to the provider.
 The Outbox stores the mailbox address separately from From. A rename stops
 a queued send even if the old address now appears as an alias.
+Gmail authorization refusals stop the send. Usage limits remain retryable.
 The message keeps its From header. Ordinary SMTP delivery uses the
 connection address on the envelope. If the alias is withdrawn before
 submission, the Outbox stops and keeps the Draft available for editing.

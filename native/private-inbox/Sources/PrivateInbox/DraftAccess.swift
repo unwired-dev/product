@@ -339,40 +339,43 @@ extension DraftAccess {
       throw PrivateInboxError.mailboxInvalidated
     }
     let gmail = sender.provider == .gmail
-    let scope = try aliasScope(connection, generation: generation, gmail: gmail)
-    var addresses = current
-    if gmail {
-      let learned = try await remote { sync in
-        let opened = try await sync.readRecords(VerifiedAliasRecord.self, known: [])
-        let known = Self.aliases(opened.records, in: scope)
-        let published = Set(known.map { $0.lowercased() })
-        for alias in current where !published.contains(alias.lowercased()) {
-          try Task.checkCancellation()
-          guard RegistrationStore.envelopeAddress(alias),
-            try aliasScope(connection, generation: generation, gmail: true) == scope else {
-            throw PrivateInboxError.mailboxInvalidated
-          }
-          let record = VerifiedAliasRecord(id: scope + alias.lowercased(), version: 1, content: alias)
-          _ = try await sync.writeRecord(record, expected: nil)
+    // Recognition must survive a cold launch even if Product Sign-In cannot be restored.
+    func remember(_ learned: [String]) async throws -> [String] {
+      try await gate.perform {
+        _ = try verified(connection, generation: generation, provider: sender.provider)
+        var saved = try store.saved()
+        guard saved.connection(connection)?.epoch == sender.epoch else { throw PrivateInboxError.mailboxInvalidated }
+        let previous = try previousAliases(connection)
+        var seen = Set<String>()
+        let known = (current + previous + learned).filter {
+          RegistrationStore.envelopeAddress($0) && seen.insert($0.lowercased()).inserted
+        }
+        if known != previous {
+          saved.update(connection) { $0.aliasHistory = .init(epoch: sender.epoch, addresses: known) }
+          try store.save(saved)
         }
         return known
       }
-      addresses += learned
     }
-    return try await gate.perform {
-      guard try aliasScope(connection, generation: generation, gmail: gmail) == scope else {
-        throw PrivateInboxError.mailboxInvalidated
+    let local = try await remember([])
+    guard gmail else { return local }
+    let scope = try aliasScope(connection, generation: generation, gmail: true)
+    let learned = try await remote { sync in
+      let opened = try await sync.readRecords(VerifiedAliasRecord.self, known: [])
+      let known = Self.aliases(opened.records, in: scope)
+      let published = Set(known.map { $0.lowercased() })
+      for alias in current where !published.contains(alias.lowercased()) {
+        try Task.checkCancellation()
+        guard RegistrationStore.envelopeAddress(alias),
+          try aliasScope(connection, generation: generation, gmail: true) == scope else {
+          throw PrivateInboxError.mailboxInvalidated
+        }
+        let record = VerifiedAliasRecord(id: scope + alias.lowercased(), version: 1, content: alias)
+        _ = try await sync.writeRecord(record, expected: nil)
       }
-      let previous = try previousAliases(connection)
-      var seen = Set(previous.map { $0.lowercased() })
-      let added = addresses.filter { RegistrationStore.envelopeAddress($0) && seen.insert($0.lowercased()).inserted }
-      guard !added.isEmpty else { return previous }
-      var saved = try store.saved()
-      let known = previous + added
-      saved.update(connection) { $0.aliasHistory = .init(epoch: sender.epoch, addresses: known) }
-      try store.save(saved)
       return known
     }
+    return try await remember(learned)
   }
 }
 

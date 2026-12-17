@@ -194,8 +194,14 @@ extension RegistrationStore {
       + "?fields=sendAs(sendAsEmail,isPrimary,verificationStatus)") else { throw RegistrationError.unavailable }
     let response = try await gmail(url: url, body: nil, method: "GET", connection: connection,
       address: address, generation: generation, gate: gate)
-    guard response["status"] as? Int == 200, let body = response["body"] as? String,
-      let list = try? JSONDecoder().decode(List.self, from: Data(body.utf8)) else {
+    guard let status = response["status"] as? Int, let body = response["body"] as? String else {
+      throw RegistrationError.unavailable
+    }
+    let data = Data(body.utf8)
+    if status == 401 || (status == 403 && !GmailTransport.usageLimited(data)) {
+      throw RegistrationError.gmailUnavailable
+    }
+    guard status == 200, let list = try? JSONDecoder().decode(List.self, from: data) else {
       throw RegistrationError.unavailable
     }
     let primary = list.sendAs.filter { $0.isPrimary == true }
