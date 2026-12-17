@@ -171,13 +171,17 @@ public actor MessageReader {
     return saved
   }
 
-  public func printMessage(present: @MainActor @Sendable (String, String) async throws -> Bool)
+  public func printMessage(
+    plainTextOnly: Bool = false,
+    present: @MainActor @Sendable (String, String) async throws -> Bool
+  )
     async throws -> Bool
   {
     guard !presenting, let message = context?.row.message else { throw MailboxFailure.unavailable }
     presenting = true
     defer { presenting = false }
-    let page = printedMessage(message, body: body)
+    let displayed = plainTextOnly ? ReaderBody(plainText: body.plainText, rich: nil) : body
+    let page = printedMessage(message, body: displayed)
     try await requireCurrent()
     do { return try await present(page, message.subject) } catch is CancellationError {
       return false

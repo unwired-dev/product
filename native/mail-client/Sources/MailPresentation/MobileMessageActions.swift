@@ -1,6 +1,46 @@
+import Foundation
+import MailDomain
+import MailEngine
+import Observation
+
+/// All iPad windows share the system print controller and one Print or Save to Files session.
+@Observable final class MessageOutput {
+  static let shared = MessageOutput()
+  private(set) var busy = false
+
+  enum Destination {
+    case printer(@MainActor (String) async throws -> Bool)
+    case pdf(
+      render: @MainActor (String) throws -> Data, save: MobileScene.SavePDF,
+      present: @MainActor (URL) async throws -> Bool)
+  }
+
+  func present(
+    _ destination: Destination, reader: MessageReader, plainTextOnly: Bool,
+    isCurrent: @escaping @MainActor () -> Bool
+  ) async throws -> Bool {
+    guard !busy, isCurrent() else { return false }
+    busy = true
+    defer { busy = false }
+    return try await reader.printMessage(plainTextOnly: plainTextOnly) { page, subject in
+      guard isCurrent() else { return false }
+      switch destination {
+      case .printer(let print):
+        return try await print(page)
+      case .pdf(let render, let save, let present):
+        let data = try render(page)
+        try await reader.requireCurrent()
+        guard isCurrent() else { return false }
+        return try await save(data, subject) { url in
+          guard isCurrent() else { return false }
+          return try await present(url)
+        }
+      }
+    }
+  }
+}
+
 #if os(iOS)
-  import MailDomain
-  import MailEngine
   import SwiftUI
 
   struct ReaderPin: View {
@@ -32,10 +72,10 @@
     var body: some View {
       Section {
         Button(scene.catalog.text("reading.print"), systemImage: "printer") { print?() }
-          .disabled(print == nil)
+          .disabled(print == nil || MessageOutput.shared.busy)
         if scene.savePDF != nil {
           Button(scene.catalog.text("reading.exportPDF"), systemImage: "doc.richtext") { export?() }
-            .disabled(export == nil)
+            .disabled(export == nil || MessageOutput.shared.busy)
         }
       }
     }
@@ -44,6 +84,7 @@
   struct MobileMessageActions: View {
     let scene: MobileScene
     let reader: MessageReader
+    @Binding var fallback: Bool
     let showsDelete: Bool
     @State private var anchor = UIView()
     @State private var busy = false
@@ -77,8 +118,9 @@
           MessagePrintActions(
             scene: scene,
             print: {
-              perform { _ = try await reader.printMessage { page, _ in try await printPage(page) } }
-            }, export: exportPDF)
+              output(.printer(printPage), failure: scene.catalog.text("reading.printFailed"))
+            },
+            export: exportPDF)
         }
         if let row = scene.inbox.selected, canMarkRead || canDelete {
           Section {
@@ -155,12 +197,20 @@
 
     private func exportPDF() {
       guard let save = scene.savePDF else { return }
-      perform(failure: scene.catalog.text("reading.exportPDFFailed")) {
-        _ = try await reader.printMessage { page, subject in
-          let data = try MessagePages().render(page)
-          try await reader.requireCurrent()
-          guard scene.inbox.presentation === reader else { throw CancellationError() }
-          return try await save(data, subject, saveCopy)
+      output(
+        .pdf(render: { try MessagePages().render($0) }, save: save, present: saveCopy),
+        failure: scene.catalog.text("reading.exportPDFFailed"))
+    }
+
+    private func output(
+      _ destination: MessageOutput.Destination, failure: String
+    ) {
+      let plainTextOnly = fallback
+      perform(failure: failure) {
+        _ = try await MessageOutput.shared.present(
+          destination, reader: reader, plainTextOnly: plainTextOnly
+        ) {
+          scene.inbox.presentation === reader && fallback == plainTextOnly
         }
       }
     }

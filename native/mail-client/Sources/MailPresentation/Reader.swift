@@ -193,7 +193,8 @@ struct Reader<Document: View>: View {
           }
           if let reader = model.presentation {
             ToolbarItem(placement: compact ? .bottomBar : .topBarTrailing) {
-              MobileMessageActions(scene: mobile, reader: reader, showsDelete: compact || narrow)
+              MobileMessageActions(
+                scene: mobile, reader: reader, fallback: $fallback, showsDelete: compact || narrow)
             }
           } else if UIDevice.current.userInterfaceIdiom == .pad {
             ToolbarItem(placement: compact ? .bottomBar : .topBarTrailing) {

@@ -2,6 +2,7 @@ import Foundation
 import MailContent
 import MailDomain
 @testable import MailEngine
+@testable import MailPresentation
 import Testing
 
 private let invitation = """
@@ -79,6 +80,12 @@ private actor Letters: WritableBodyStore, GmailSource, RemoteImages {
   func oldBody() {
     cached =
       #"{"version":2,"id":"m1","text":"old","attachments":[],"headers":{"from":"pat@example.org"}}"#
+  }
+  func alternativeBody() {
+    cached = #"""
+      {"version":2,"id":"m1","text":"fallback <script>","html":"<p>formatted body</p>",
+      "attachments":[],"headers":{"from":"pat@example.org","to":"from@example.org"}}
+      """#
   }
   func malformedBody() {
     oldBody()
@@ -809,6 +816,51 @@ extension IMAPFixture: CachedBodyStore {
     _ = try await vault.reopen().respond(.declined, to: reader)
   }
   #expect(vault.claims.count == 2 && vault.submissions.count == 2 && vault.appended.count == 1)
+}
+
+@Test @MainActor func messageOutputTracksFallbackAndExcludesOtherWindows() async throws {
+  let letters = Letters()
+  await letters.alternativeBody()
+  let reader = try await letters.open()
+  let other = try await Letters().open()
+  let output = MessageOutput()
+  let printer = MessageOutput.Destination.printer { page in
+    #expect(page.contains("fallback &lt;script&gt;") && !page.contains("formatted body"))
+    return true
+  }
+  let pdf = MessageOutput.Destination.pdf(
+    render: { page in
+      #expect(page.contains("fallback &lt;script&gt;") && !page.contains("formatted body"))
+      return Data(page.utf8)
+    },
+    save: { _, _, present in try await present(URL(filePath: "/synthetic.pdf")) },
+    present: { _ in
+      let duplicate = try await output.present(printer, reader: other, plainTextOnly: true) { true }
+      #expect(!duplicate)
+      throw CancellationError()
+    })
+  let saved = try await output.present(pdf, reader: reader, plainTextOnly: true) { true }
+  #expect(!saved)
+  let printed = try await output.present(printer, reader: reader, plainTextOnly: true) { true }
+  #expect(printed)
+
+  var fallback = false
+  let changing = MessageOutput.Destination.pdf(
+    render: { page in
+      #expect(page.contains("formatted body"))
+      fallback = true
+      return Data(page.utf8)
+    },
+    save: { _, _, _ in
+      Issue.record("Staged an obsolete presentation"); return true
+    },
+    present: { _ in
+      Issue.record("Opened an obsolete document"); return true
+    })
+  let changed = try await output.present(changing, reader: reader, plainTextOnly: false) {
+    !fallback
+  }
+  #expect(fallback && !changed && !output.busy)
 }
 
 @Test @MainActor func printAndPDFSharePresentationUntilThePickerCloses() async throws {
