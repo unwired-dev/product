@@ -602,7 +602,8 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   b.records = a.records
   try await remote.synchronize()
   let pins = try await window.project(.pins, pins: remote.pinned())
-  #expect(pins.rows.count == 3 && pins.threads.keys.first == row.id.thread)
+  #expect(pins.rows.map(\.id) == inbox.rows.map(\.id))
+  #expect(pins.rows.count == 4 && pins.rows.allSatisfy { $0.id.thread == row.id.thread })
   try await remote.pin(row.pin, pinned: false)
   try await remote.save(name: "Other", query: "flight", view: .inboxes, replacing: original)
   try await remote.synchronize()
