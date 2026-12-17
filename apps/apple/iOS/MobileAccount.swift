@@ -22,7 +22,7 @@
   @dynamicMemberLookup
   private struct AccountColors {
     subscript(dynamicMember key: KeyPath<MailColors, Color> & Sendable) -> Color {
-      Color(uiColor: UIColor { traits in
+      Color(uiColor: UIColor { @Sendable traits in
         let palette = MailColors(scheme: traits.userInterfaceStyle == .dark ? .dark : .light)
         return UIColor(palette[keyPath: key])
       })

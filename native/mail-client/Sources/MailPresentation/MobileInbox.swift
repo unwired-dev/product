@@ -25,7 +25,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
   // The segmented Picker ignores tint. Set its native appearance before the first window renders.
   @MainActor private let searchAppearance: Void = {
     let control = UISegmentedControl.appearance()
-    control.selectedSegmentTintColor = UIColor { traits in
+    control.selectedSegmentTintColor = UIColor { @Sendable traits in
       UIColor(MailColors(scheme: traits.userInterfaceStyle == .dark ? .dark : .light).accent)
     }
     control.setTitleTextAttributes([.foregroundColor: UIColor.white], for: .selected)
