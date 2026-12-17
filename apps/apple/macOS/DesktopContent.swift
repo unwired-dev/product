@@ -11,7 +11,7 @@ struct DesktopContent: View {
       if host.kind == .settings {
         DesktopSettings(mail: current, catalog: catalog, selection: $host.settingsSection)
           .toolbar {
-            MacCommandButton(catalog: catalog) { host.palette.toggle() }
+            MacCommandButton(catalog: catalog, compact: true) { host.palette.toggle() }
           }
       } else if let current, current === host.mail {
         GeometryReader { bounds in
@@ -46,22 +46,75 @@ struct DesktopContent: View {
     }
     .onChange(of: current.map(ObjectIdentifier.init), initial: true) { host.connect(current) }
     .overlayPreferenceValue(MacCommandAnchor.self) { anchor in
-      if host.palette {
-        GeometryReader { bounds in
+      GeometryReader { bounds in
+        let source = anchor.map { bounds[$0] }
+        let reader = host.kind == .inbox
+        let leading = max(8, (source?.minX ?? max(0, bounds.size.width - 687)) + 16)
+        let available = bounds.size.width - leading - 16
+        if reader, host.inbox != nil {
+          ReaderCommands(host: host, catalog: catalog, width: available)
+            .offset(x: leading, y: 12)
+        }
+        if host.palette {
           Color.clear.contentShape(Rectangle()).onTapGesture { host.palette = false }
-          let source = anchor.map { bounds[$0] }
           let width = min(460, bounds.size.width - 16)
-          let x = min(max(8, source?.minX ?? (bounds.size.width - width - 16)), bounds.size.width - width - 8)
-          let y = max(4, source?.minY ?? 6)
+          let origin = reader ? leading : source?.minX ?? (bounds.size.width - width - 16)
+          let x = min(max(8, origin), bounds.size.width - width - 8)
+          let y = reader ? 12 : max(4, source?.minY ?? 6)
           CommandPanel(host: host, height: max(80, bounds.size.height - y - 100))
             .frame(width: width).offset(x: x, y: y)
         }
       }
+      .ignoresSafeArea(.container, edges: .top)
     }
     .sheet(isPresented: $host.shortcuts) { ShortcutSheet(catalog: catalog) }
     .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification, object: host.window)) { _ in
       host.palette = false
     }
+  }
+}
+
+private struct ReaderCommands: View {
+  let host: DesktopWindow
+  let catalog: InterfaceCatalog
+  let width: CGFloat
+
+  private func action(_ command: MacInbox.Command, _ key: String, _ symbol: String) -> some View {
+    Button { host.run(command) } label: {
+      Image(systemName: symbol).frame(width: 34, height: 36).contentShape(Rectangle())
+    }
+    .accessibilityLabel(catalog.text(key)).help(catalog.text(key)).disabled(!host.allows(command))
+  }
+
+  var body: some View {
+    HStack(spacing: 10) {
+      MacCommandButton(catalog: catalog, compact: width < 655) { host.palette.toggle() }
+        .opacity(host.palette ? 0 : 1)
+      if width >= 193 {
+        HStack(spacing: 0) {
+          action(.archive, "native.archive", "archivebox")
+          action(.delete, "native.delete", "trash")
+          action(.moveTo, "commands.move", "folder")
+        }.frame(width: 108).glassEffect()
+      }
+      if width >= 419 {
+        HStack(spacing: 0) {
+          action(.reply, "native.reply", "arrowshape.turn.up.left")
+          action(.replyAll, "native.replyAll", "arrowshape.turn.up.left.2")
+          action(.forward, "native.forward", "arrowshape.turn.up.right")
+        }.frame(width: 108).glassEffect()
+        HStack(spacing: 0) {
+          action(.pin, host.inbox?.pinned == true ? "contextMenu.unpin" : "contextMenu.pin",
+            host.inbox?.pinned == true ? "pin.slash" : "pin")
+          Spacer(minLength: 0)
+          Menu {
+            Button(catalog.text("native.print"), systemImage: "printer") { host.run(.print) }
+              .disabled(!host.allows(.print))
+          } label: { Image(systemName: "ellipsis").frame(width: 34, height: 36) }
+          .menuStyle(.button).menuIndicator(.hidden).accessibilityLabel(catalog.text("message.more"))
+        }.frame(width: 108).glassEffect()
+      }
+    }.buttonStyle(.plain).font(.system(size: 14))
   }
 }
 
@@ -73,7 +126,7 @@ private struct InboxBar: View {
 
   var body: some View {
     HStack {
-      Image(systemName: "magnifyingglass").accessibilityHidden(true)
+      Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
       TextField(catalog.text("search.placeholder"), text: $query)
         .textFieldStyle(.plain)
         .focused($focused)
@@ -91,13 +144,22 @@ private struct InboxBar: View {
       }
     }
     .disabled(!inbox.allows(.search))
-    .padding(.horizontal, 12).frame(maxWidth: 400, minHeight: 40).glassEffect()
+    .padding(.horizontal, 14).frame(maxWidth: 400, minHeight: 40).glassEffect()
     .frame(maxWidth: .infinity)
     .overlay(alignment: .trailing) {
-      Button(catalog.text("native.newMessage"), systemImage: "square.and.pencil") { inbox.run(.newMessage) }
-        .buttonStyle(.glass).disabled(!inbox.allows(.newMessage))
+      Button { inbox.run(.newMessage) } label: {
+        Image(systemName: "square.and.pencil").frame(width: 40, height: 40).contentShape(Circle())
+      }
+      .accessibilityLabel(catalog.text("native.newMessage")).help(catalog.text("native.newMessage"))
+      .buttonStyle(.plain).glassEffect(in: Circle()).disabled(!inbox.allows(.newMessage))
     }
     .padding(16)
+    .background {
+      GeometryReader { bounds in
+        LinearGradient(colors: [.clear, Color(nsColor: .textBackgroundColor)], startPoint: .top, endPoint: .bottom)
+          .padding(.leading, bounds.size.width > 900 ? 252 : 0)
+      }.allowsHitTesting(false)
+    }
   }
 }
 

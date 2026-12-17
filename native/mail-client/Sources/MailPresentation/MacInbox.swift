@@ -13,6 +13,7 @@
   public struct MacCommandButton: View {
     private let catalog: InterfaceCatalog
     private let compact: Bool
+    @Environment(\.colorScheme) private var scheme
     private let action: () -> Void
 
     public init(catalog: InterfaceCatalog, compact: Bool = false, action: @escaping () -> Void) {
@@ -27,10 +28,12 @@
           Image(systemName: "command")
           if !compact { Text(catalog.text("commands.open")) }
           Spacer(minLength: 0)
-          Text(catalog.text("commands.shortcut")).font(.caption)
+          Text(catalog.text("commands.shortcut")).font(.system(size: 10, weight: .medium))
             .padding(3).background(.quaternary, in: .rect(cornerRadius: 4))
         }
-        .padding(.horizontal, 12).frame(width: compact ? 75 : 240, height: compact ? 32 : 36)
+        .font(.system(size: 13)).foregroundStyle(MailColors(scheme: scheme).secondary)
+        .padding(.leading, 14).padding(.trailing, 8)
+        .frame(width: compact ? 75 : 301, height: compact ? 32 : 36)
       }
       .buttonStyle(.plain).glassEffect().help(catalog.text("commands.openPalette"))
       .accessibilityLabel(catalog.text("commands.open"))
@@ -68,7 +71,7 @@
   /// Window-local command validation and dispatch use the same subscription as the reader.
   @Observable public final class MacInbox {
     public enum Command: String, CaseIterable {
-      case newMessage, search, refresh, nextMessage, previousMessage, allInboxes, archive, delete, undo, print
+      case newMessage, search, refresh, nextMessage, previousMessage, allInboxes, goToArchive, archive, delete, undo, print
       case reply, replyAll, forward, toggleRead, drafts, pin, moveTo, zoomIn, zoomOut, actualSize
     }
 
@@ -79,15 +82,23 @@
     private let defaultSender: String?
     private let profileAddresses: [String]
     private var index: Int
+    private(set) var showingArchive = false
+    private var archiveIndex: Int? {
+      guard let scope = selectedID?.thread.scope else { return nil }
+      return connections.indices.dropFirst().first {
+        guard let worker = connections[$0].workers.first else { return false }
+        return worker.scope == scope && worker.hasGmailArchive
+      }
+    }
     private var pending: MacPlace.Selection?
     private(set) var model: InboxModel
     private(set) var query = ""
     public private(set) var searchRequest = 0
+    public var updatedAt: Date?
     public var profiles: [String: String] = [:]
     public var switchProfile: (String) -> Void = { _ in }
     public var settings: () -> Void = {}
     public var manageProfiles: () -> Void = {}
-    public var commands: () -> Void = {}
     public var moveTo: () -> Void = {}
     public var zoom: Int? {
       get { model.zoom }
@@ -181,11 +192,13 @@
       }
       let start = restored ?? 0
       index = start
-      if let saved, saved.view.isInbox, saved.view.mailbox == nil || restored != nil,
-        saved.selected?.folder == nil || saved.selected?.folder == "INBOX" {
+      model = InboxModel(workers: items[start].workers, assistance: items[start].assistance)
+      showingArchive = restored != nil && saved?.view.folder == "ARCHIVED"
+        && items[start].workers.first?.hasGmailArchive == true
+      if let saved, saved.view.isInbox || showingArchive, saved.view.mailbox == nil || restored != nil,
+        (saved.selected?.folder ?? "INBOX") == (showingArchive ? "ARCHIVED" : "INBOX") {
         pending = saved.selected
       }
-      model = InboxModel(workers: items[start].workers, assistance: items[start].assistance)
       outgoing?.outboxEmptied = { [weak self] in self?.choose(0) }
     }
 
@@ -196,12 +209,13 @@
       }
       if noMailboxes { return MacPlace(profile: profile, view: .init(mailbox: nil), selected: nil) }
       guard let snapshot = model.snapshot else { return nil }
+      let folder = showingArchive ? "ARCHIVED" : nil
       let selected = model.selection.map { id in
         MacPlace.Selection(mailbox: id.thread.scope.connection.id, id: id.message,
-          epoch: id.thread.scope.connection.epoch, receivedAt: id.receivedAt,
+          epoch: id.thread.scope.connection.epoch, receivedAt: id.receivedAt, folder: folder,
           pages: snapshot.coverage.first { $0.scope == id.thread.scope }?.revealed)
       }
-      return MacPlace(profile: profile, view: .init(mailbox: mailbox), selected: selected)
+      return MacPlace(profile: profile, view: .init(mailbox: mailbox, folder: folder), selected: selected)
     }
 
     private var mailbox: String? {
@@ -219,7 +233,10 @@
       guard !noMailboxes else { return }
       let restored = pending
       pending = nil
-      await model.observe(profile: profile, query: query, initialPages: restored?.pages ?? 0) { rows in
+      let view: MailView = if showingArchive, let mailbox {
+        .folder(connection: mailbox, name: "ARCHIVED")
+      } else { .inboxes }
+      await model.observe(profile: profile, view: view, query: query, initialPages: restored?.pages ?? 0) { rows in
         guard let restored else { return nil }
         return rows.first {
           let connection = $0.id.thread.scope.connection
@@ -243,7 +260,8 @@
 
     func choose(_ next: Int) {
       outgoing?.folder = nil
-      guard next != index, connections.indices.contains(next) else { return }
+      guard next != index || showingArchive, connections.indices.contains(next) else { return }
+      showingArchive = false
       index = next
       reload()
     }
@@ -261,6 +279,7 @@
       return switch command {
       case .newMessage: sender != nil && model.snapshot != nil
       case .allInboxes: true
+      case .goToArchive: !showingArchive && archiveIndex != nil
       case .drafts: outgoing != nil
       case .reply, .replyAll, .forward:
         model.body != nil && selectedID.map { sendable.contains($0.thread.scope.connection.id) } == true
@@ -306,6 +325,11 @@
         let next = command == .actualSize ? 3 : index + (command == .zoomIn ? 1 : -1)
         if levels.indices.contains(next) { zoom = levels[next] }
       case .allInboxes: choose(0)
+      case .goToArchive:
+        guard let archiveIndex else { return }
+        index = archiveIndex
+        showingArchive = true
+        reload()
       case .search: searchRequest += 1
       case .refresh: Task { await refresh() }
       case .nextMessage: model.select(adjacent(1))
@@ -344,29 +368,42 @@
             Button(catalog.text("profiles.manage"), action: manageProfiles).padding(.top, 16)
           }.foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
         }.padding(14).navigationSplitViewColumnWidth(340)
-          .toolbar { ToolbarItem { toolbar } }
       }
     }
 
-    var profileMenu: some View {
-      Picker("Mail Profile", selection: Binding(get: { self.profile }, set: { self.switchProfile($0) })) {
-        ForEach(profiles.keys.sorted(), id: \.self) { key in
-          Text(self.profiles[key] ?? "").tag(key)
+    func profileMenu(colors: MailColors) -> some View {
+      Menu {
+        Picker("Mail Profile", selection: Binding(get: { self.profile }, set: { self.switchProfile($0) })) {
+          ForEach(profiles.keys.sorted(), id: \.self) { key in
+            Text(self.profiles[key] ?? key).tag(key)
+          }
         }
-      }.labelsHidden().padding(.vertical, 6)
+      } label: {
+        HStack(spacing: 8) {
+          Text(String((profiles[profile] ?? profile).prefix(1)).uppercased()).font(.system(size: 11, weight: .semibold)).foregroundStyle(.white)
+            .frame(width: 22, height: 22).background(colors.monogram, in: Circle())
+          Text(profiles[profile] ?? profile).fontWeight(.semibold).lineLimit(1)
+          Spacer(minLength: 0)
+          Image(systemName: "chevron.down").font(.system(size: 10)).foregroundStyle(colors.secondary)
+        }.padding(.horizontal, 8).frame(height: 28)
+          .background(Color.primary.opacity(0.06), in: .rect(cornerRadius: 6))
+          .contentShape(Rectangle())
+      }
+      .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
+      .accessibilityLabel("Mail Profile").accessibilityValue(profiles[profile] ?? profile)
+      .padding(.top, 6).padding(.bottom, 2)
     }
 
     var sidebarActions: some View {
-      Button("Settings", systemImage: "gearshape", action: settings)
-        .buttonStyle(.plain).frame(maxWidth: .infinity, alignment: .leading).padding()
-    }
-
-    @ViewBuilder var toolbar: some View {
-      if let catalog = outgoing?.catalog { MacCommandButton(catalog: catalog, action: commands) }
-      Menu("More", systemImage: "ellipsis") {
-        Button("Print…", systemImage: "printer") { self.run(.print) }.disabled(!allows(.print))
-      }
-      Button("Delete", systemImage: "trash") { self.run(.delete) }.disabled(!allows(.delete))
+      VStack(alignment: .leading, spacing: 6) {
+        Divider()
+        outgoing?.sidebar
+        Button(action: settings) {
+          Label(outgoing?.catalog.text("native.settingsTitle") ?? "Settings", systemImage: "gearshape")
+            .padding(.horizontal, 8).frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+            .contentShape(Rectangle())
+        }.buttonStyle(.plain)
+      }.padding(.horizontal, 16).padding(.bottom, 18)
     }
   }
 #endif

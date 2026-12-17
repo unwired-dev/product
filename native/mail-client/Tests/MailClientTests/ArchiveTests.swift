@@ -293,6 +293,13 @@
     let owner = MailboxOwner(fixture.scope, profile: fixture.rawValue)
     let inbox = try InboxState.decode(seed.document, owner: owner, graph: false)
     #expect(!inbox.messages.isEmpty)
+    if fixture == .personal {
+      #expect(inbox.messages[1].id == "132" && !inbox.messages[1].unread)
+      #expect(inbox.messages.count { $0.unread } == 12)
+    }
+    let empty = try fixture.seed(trace: trace, empty: true)
+    #expect(try InboxState.decode(empty.document, owner: owner, graph: false).messages.isEmpty)
+    #expect(empty.bodies.isEmpty)
     #expect(inbox.labels?.map(\.name) == (fixture == .personal ? ["Receipts", "Travel"] : ["Family"]))
   }
 
@@ -315,7 +322,7 @@
     let reopened = try fixture.provider(trace: trace, directory: directory)
     #expect(try await reopened.request(.metadata(id)).body.contains("Label_1"))
     let undone = try await reopened.request(.modify(id, add: ["INBOX"], remove: ["Label_1"]))
-    #expect(undone.body.contains("UNREAD") && undone.body.contains("INBOX") && !undone.body.contains("Label_1"))
+    #expect(!undone.body.contains("UNREAD") && undone.body.contains("INBOX") && !undone.body.contains("Label_1"))
   }
 
   @Test func signedTraceKeepsUnreadThroughLostRepliesAndRestart() async throws {

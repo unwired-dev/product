@@ -92,8 +92,8 @@ struct Reader<Document: View>: View {
     .padding(.top, topInset)
     .foregroundStyle(colors.primary)
     .background(colors.content.ignoresSafeArea())
-    .toolbar {
-      #if os(iOS)
+    #if os(iOS)
+      .toolbar {
         if compact {
           ToolbarItem(placement: .topBarLeading) {
             Text(model.unread.formatted()).font(.subheadline.weight(.semibold))
@@ -103,10 +103,8 @@ struct Reader<Document: View>: View {
           }
         }
         ToolbarItem(placement: compact ? .bottomBar : .topBarLeading) { archive }
-      #else
-        ToolbarItem { archive }
-      #endif
-    }
+      }
+    #endif
   }
 
   private var archive: some View {

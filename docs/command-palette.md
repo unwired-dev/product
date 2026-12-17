@@ -22,7 +22,11 @@ results never appear in the palette. The vocabulary lives in the
   state, offered whatever the provider allows. On the Mac, **Zoom In**, **Zoom
   Out** and **Actual Size** zoom the open message alone while the reader shows
   formatted mail, as View's items do
-  ([#2808](https://github.com/unwired-dev/product/issues/2808)). The preview
+  ([#2808](https://github.com/unwired-dev/product/issues/2808)). In the Mac
+  [Light](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=111-27859)
+  and [Dark](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=112-29563)
+  palettes, those three commands follow Pin or Unpin (⇧L) and show ⌘+, ⌘− and
+  ⌘0 in that order ([#3754](https://github.com/unwired-dev/product/issues/3754)). The preview
   Inbox's reader offers its Mark as Read or Unread. The palette never chooses a
   message on its own.
 - **Draft commands** act on the open Draft, under a Draft section named for its

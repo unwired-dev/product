@@ -24,7 +24,17 @@ import Observation
           let draftScopes = MacInboxFixture.draftScopes(for: workers.map(\.scope))
           let storage = try MacPilotDrafts(mailboxes: zip(workers, connections).map { ($0.scope, $1.address) },
             draftScopes: draftScopes)
-          let refresh = RefreshCoordinator(outbox: try DraftRepository(storage).outbox(), workers: workers,
+          let repository = DraftRepository(storage)
+          if ProcessInfo.processInfo.environment["UNWIRED_MAC_DESIGN"] == "1",
+            try await storage.read().document == nil {
+            let sender = Draft.Sender(connection: "personal", address: MacInboxFixture.personal.address)
+            for subject in ["Saturday dinner", "Photos from the wedding"] {
+              var draft = sender.message()
+              draft.subject = subject
+              _ = try await repository.create(draft, profile: "personal")
+            }
+          }
+          let refresh = RefreshCoordinator(outbox: try repository.outbox(), workers: workers,
             hold: { _ in false }, release: {}, route: { _ in nil }, reconcile: { _ in })
           guard await refresh.resumeDelivery(foreground: true), !Task.isCancelled else {
             refresh.retire()
@@ -99,6 +109,9 @@ import Observation
   enum Recovery { case idle, checking, pending }
   var recovery = Recovery.idle
   let collections: [String: MailCollections]
+  #if PILOT_TESTING
+    let loadedAt = Date.now
+  #endif
   let refresh: RefreshCoordinator
   fileprivate let assistance: AssistanceSettings?
   let connections: [InboxConnection]
@@ -235,17 +248,17 @@ import Observation
 #if PILOT_TESTING
   import MailScenarios
 
-  func designConnections(trace: PilotTrace, identifier: String) async throws -> [InboxConnection] {
+  func designConnections(trace: PilotTrace, identifier: String, design: String) async throws -> [InboxConnection] {
     // Earlier synthetic caches contain provider-only keys rejected by the mailbox decoder.
-    let name = identifier + ".design-v2"
+    let name = identifier + (design == "no-mail" ? ".design-no-mail" : ".design-v3")
     let directory = URL.applicationSupportDirectory.appending(path: name)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     var connections = [InboxConnection]()
     for (index, fixture) in MacInboxFixture.allCases.enumerated() {
-      if fixture == .work && ProcessInfo.processInfo.environment["UNWIRED_MAC_DESIGN"] == "empty" { continue }
+      if fixture == .work && design == "empty" { continue }
       let provider = try fixture.provider(trace: trace, directory: directory)
       let store = PilotMailbox(provider: provider, directory: directory, identifier: name, slot: index)
-      let seed = try fixture.seed(trace: trace)
+      let seed = try fixture.seed(trace: trace, empty: design == "no-mail")
       try await store.prepare(seed: seed.document, bodies: seed.bodies)
       await store.reconnect()
       let worker = MailboxWorker(mailbox: store, profile: fixture.rawValue)

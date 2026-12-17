@@ -101,6 +101,10 @@ public struct PilotTrace: Decodable, Sendable {
     Set((0..<min(messages, 15)).filter { ![2, 4, 5].contains($0) }.map(messageID))
   }
 
+  var designUnreadIDs: Set<String> {
+    Set((0..<min(messages, 17)).filter { ![1, 2, 4, 5, 7].contains($0) }.map(messageID))
+  }
+
   // Each scripted command is one second apart. Archive and Undo run in the same process.
   public func clock() -> @Sendable () -> Int64 {
     let next = Mutex(start)
@@ -123,7 +127,7 @@ public struct PilotTrace: Decodable, Sendable {
   public func seed() throws -> (document: String, bodies: [String: String]) { try seed(for: nil) }
 
   func seed(for fixture: MacInboxFixture?) throws -> (document: String, bodies: [String: String]) {
-    let examples = [
+    var examples = [
       ("Tomáš Dvořák", "Smlouva k bytu na Vinohradech", "Dobrý den, posílám upravenou verzi smlouvy. Prosím o kontrolu článku 4 a 7."),
       ("Ana Kovač", "Lisbon weekend — final plan", "Flights are booked! Here is the plan for Friday, and one thing I need from you before Wednesday."),
       ("ČSA Booking", "Your trip to Lisbon is confirmed", "Booking reference K7QX2M. Prague → Lisbon, Friday at 07:05."),
@@ -133,6 +137,9 @@ public struct PilotTrace: Decodable, Sendable {
       ("Lukas Brandt", "Photos from the wedding", "Finally sorted through them. The ones by the lake are my favourite."),
       ("Field Notes Weekly", "Issue 112: Quiet tools", "This week: why the best software gets out of the way."),
     ]
+    if fixture != nil {
+      examples.append(("Revolut", "Your October statement is ready", "Your monthly statement for the account ending in 0421 is ready."))
+    }
     let paragraphs = [
       "Hi both,",
       "Flights are booked! We leave Friday at 07:05 from Terminal 1, so let’s share a taxi at 5:30. I’ve reserved the apartment in Alfama for two nights; the host will meet us at noon.",
@@ -144,12 +151,24 @@ public struct PilotTrace: Decodable, Sendable {
       """
     var rows = [[String: Any]]()
     var bodies = [String: String]()
-    let unreadMessages = unreadIDs
+    let unreadMessages = fixture == nil ? unreadIDs : designUnreadIDs
+    let calendar = Calendar.current
+    let today = calendar.startOfDay(for: .now)
+    let week = calendar.dateInterval(of: .weekOfYear, for: today)?.start ?? today
+    let lastThursday = calendar.nextDate(after: week, matching: DateComponents(weekday: 5),
+      matchingPolicy: .nextTime, direction: .backward) ?? today
+    func received(_ index: Int) -> Date {
+      guard fixture != nil else { return Date(timeIntervalSince1970: Double(start) / 1000 - Double(index * 5400)) }
+      let day = index < 4 ? calendar.date(byAdding: .day, value: -(index / 2), to: today)
+        : calendar.date(byAdding: .day, value: -((index - 4) / 2), to: lastThursday)
+      let even = index.isMultiple(of: 2)
+      return calendar.date(bySettingHour: even ? 9 : 8, minute: even ? 41 : 12, second: 0, of: day ?? today) ?? today
+    }
     for index in 0..<messages {
       let id = messageID(index)
       let (sender, subject, text) = examples[index % examples.count]
       let unread = unreadMessages.contains(id)
-      let date = Date(timeIntervalSince1970: Double(start) / 1000 - Double(index * 5400))
+      let date = received(index)
       rows.append([
         "id": id, "threadId": index == 1 ? "original" : id, "sender": sender,
         "address": index == 1 ? "ana.kovac@gmail.com" : "sender\(index)@example.test",

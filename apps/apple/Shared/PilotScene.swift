@@ -49,8 +49,8 @@ import SwiftUI
     else { throw MailboxFailure.unavailable }
     let trace = try JSONDecoder().decode(PilotTrace.self, from: Data(contentsOf: url))
     #if os(macOS)
-      if let design = ProcessInfo.processInfo.environment["UNWIRED_MAC_DESIGN"], design == "1" || design == "empty" {
-        return try await designConnections(trace: trace, identifier: identifier)
+      if let design = ProcessInfo.processInfo.environment["UNWIRED_MAC_DESIGN"], ["1", "empty", "no-mail"].contains(design) {
+        return try await designConnections(trace: trace, identifier: identifier, design: design)
       }
     #endif
     let seed = try trace.seed()

@@ -25,10 +25,14 @@ public enum MacInboxFixture: String, CaseIterable, Sendable {
 
   public func provider(trace: PilotTrace, directory: URL) throws -> any GmailTransport {
     try DesignMailbox(fixture: self, target: trace.target,
-      file: directory.appending(path: rawValue + "-labels.json"), unread: self == .personal ? trace.unreadIDs : ["work0"])
+      file: directory.appending(path: rawValue + "-labels.json"), unread: self == .personal ? trace.designUnreadIDs : ["work0"])
   }
 
-  public func seed(trace: PilotTrace) throws -> (document: String, bodies: [String: String]) {
+  public func seed(trace: PilotTrace, empty: Bool = false) throws -> (document: String, bodies: [String: String]) {
+    if empty {
+      return (try json(["version": 1, "messages": [], "labels": labels,
+        "checkpoint": ["kind": "current", "historyId": "1"]]), [:])
+    }
     if self == .personal { return try trace.seed(for: self) }
     let examples = [
       ("Eva Nová", "Design review", "Can we move the review to Thursday morning?"),

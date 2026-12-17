@@ -14,6 +14,7 @@ struct CommandPanel: View {
 
   private struct Entry {
     let id, section, title, hint, symbol: String
+    var detail: String?
     var disabled = false
     var destructive = false
     var picker = false
@@ -109,6 +110,14 @@ struct CommandPanel: View {
       command(.newMessage, "native.newMessage", "⌘N", "compose", in: app)
       command(.search, "commands.search", "⌘F", "search", in: app)
       command(.allInboxes, "native.allInboxes", "⌘1", "inbox", in: go)
+      let archive = catalog.text("native.archive")
+      let gmail = catalog.text("inbox.gmail")
+      if !search.isEmpty, matches(archive + " " + gmail), let target, host.allows(.goToArchive) {
+        rows.append(Entry(id: "goToArchive", section: go, title: archive, hint: "", symbol: "archivebox", detail: gmail) {
+          guard host.inbox === inbox, inbox.selectedID == target else { return }
+          host.run(.goToArchive)
+        })
+      }
       command(.drafts, "drafts.heading", "", nil, in: go)
       add(go, "native.settingsTitle", "⌘,", words: "account") { UnwiredMac.shared.showSettings() }
     } else {
@@ -149,7 +158,8 @@ struct CommandPanel: View {
 
   private func hint(_ key: String, _ action: String) -> some View {
     HStack(spacing: 5) {
-      Text(catalog.text("commands.keys." + key)).padding(.horizontal, 5).padding(.vertical, 2)
+      Text(catalog.text("commands.keys." + key)).fontWeight(.medium)
+        .padding(.horizontal, 6).frame(height: 17)
         .background(.quaternary, in: .rect(cornerRadius: 4))
       Text(catalog.text("commands.keys." + action))
     }
@@ -160,28 +170,31 @@ struct CommandPanel: View {
     let groups = rows.indices.filter { $0 == 0 || rows[$0].section != rows[$0 - 1].section }
     let moving = host.moveSelection != nil
     let standalone = host.kind == .composer
+    let app = catalog.text("commands.app")
+    let divider = groups.first { $0 > 0 && rows[$0].section == app }
+    let contentHeight = rows.count * 28 + groups.count * 26 + (divider == nil ? 0 : 9)
     VStack(alignment: .leading, spacing: 6) {
-      HStack(spacing: 8) {
-        Image(systemName: "command").accessibilityHidden(true)
+      HStack(spacing: 10) {
+        Image(systemName: "command").frame(width: 14).foregroundStyle(secondary).accessibilityHidden(true)
         if moving {
           Text(catalog.text("commands.moveChip")).foregroundStyle(.white)
             .padding(.horizontal, 8).padding(.vertical, 2).background(accent, in: .rect(cornerRadius: 5))
         }
         TextField(catalog.text(moving ? "commands.chooseFolder" : "commands.placeholder"), text: $search)
-          .textFieldStyle(.plain)
+          .textFieldStyle(.plain).tint(.primary)
           .focused($focused)
           .onExitCommand(perform: escape)
           .onSubmit { if let entry = rows.first(where: { $0.id == selected }) { invoke(entry) } }
           .onKeyPress(.downArrow) { step(rows, by: 1); return .handled }
           .onKeyPress(.upArrow) { step(rows, by: -1); return .handled }
         if !standalone {
-          Button(catalog.text("commands.escape"), action: escape).font(.caption)
-            .padding(3).background(.quaternary, in: .rect(cornerRadius: 4))
+          Button(catalog.text("commands.escape"), action: escape).font(.system(size: 10, weight: .medium))
+            .foregroundStyle(secondary).padding(.horizontal, 6).frame(height: 17).background(.quaternary, in: .rect(cornerRadius: 4))
         }
       }
-      .padding(.horizontal, 12).frame(width: standalone ? 184 : 302, height: standalone ? 32 : 36)
-      .glassEffect().overlay(Capsule().stroke(.secondary.opacity(0.45), lineWidth: 3))
-      VStack(alignment: .leading, spacing: 6) {
+      .padding(.leading, 14).padding(.trailing, 8).frame(width: standalone ? 184 : 301, height: standalone ? 32 : 36)
+      .glassEffect().overlay(Capsule().strokeBorder(.secondary.opacity(0.45), lineWidth: 3).padding(-3))
+      VStack(alignment: .leading, spacing: 0) {
         if moving {
           HStack {
             Button(action: escape) { Label(catalog.text("commands.back"), systemImage: "chevron.left") }
@@ -189,8 +202,8 @@ struct CommandPanel: View {
             Text(catalog.text("commands.moveOne")).fontWeight(.semibold)
             Spacer()
             Text(host.inbox?.selectedMessage?.subject ?? "").font(.caption).foregroundStyle(.secondary)
-          }.lineLimit(1).padding(.horizontal, 4)
-          Divider().padding(.horizontal, 8)
+          }.lineLimit(1).padding(.horizontal, 4).frame(height: 28)
+          separator
         }
         if rows.isEmpty { Text(catalog.text(stale ? "commands.gone" : "commands.empty")).foregroundStyle(.secondary).padding(8) }
         else {
@@ -199,28 +212,31 @@ struct CommandPanel: View {
               VStack(alignment: .leading, spacing: 0) {
                 ForEach(Array(rows.enumerated()), id: \.element.id) { i, entry in
                   if groups.contains(i) {
-                    if i != 0 { Divider().padding(.horizontal, 8).frame(height: 12) }
-                    Text(rows[i].section).lineLimit(1).font(.caption.weight(.semibold))
-                      .foregroundStyle(.secondary).padding(.horizontal, 10).frame(height: 24)
+                    if i == divider { separator }
+                    Text(entry.section).lineLimit(1).font(.system(size: 11, weight: .semibold))
+                      .foregroundStyle(secondary).padding(.horizontal, 10).frame(height: 26)
                   }
                   row(entry).id(entry.id)
                 }
               }
             }
-            .frame(height: min(moving ? height - 38 : height, CGFloat(rows.count * 28 + groups.count * 36 - 12)))
+            .frame(height: min(moving ? height - 37 : height, CGFloat(contentHeight)))
             .onChange(of: selected) { if let selected { proxy.scrollTo(selected) } }
           }
         }
-        Divider().padding(.horizontal, 8)
-        HStack(spacing: 14) {
+        separator
+        HStack(spacing: 16) {
           hint("arrows", "select")
           hint("return", moving ? "move" : "run")
           hint("escape", moving ? "back" : "close")
-        }.font(.caption).foregroundStyle(.secondary).padding(.horizontal, 10).frame(height: 20)
+        }.font(.system(size: 10)).foregroundStyle(secondary).padding(.horizontal, 10).frame(height: 23)
       }
-      .padding(6).glassEffect(in: .rect(cornerRadius: 12)).shadow(color: .black.opacity(0.16), radius: 12, y: 5)
+      .padding(6)
+      .background(Color(white: scheme == .light ? 248/255 : 26/255), in: .rect(cornerRadius: 12))
+      .glassEffect(in: .rect(cornerRadius: 12))
+      .shadow(color: .black.opacity(0.16), radius: 12, y: 8)
     }
-    .buttonStyle(.plain)
+    .font(.system(size: 13, weight: .regular)).buttonStyle(.plain)
     .task {
       // Let the overlay join the window before taking focus from the reader.
       await Task.yield()
@@ -243,6 +259,15 @@ struct CommandPanel: View {
     }
   }
 
+  private var separator: some View {
+    Divider().padding(.horizontal, 8).frame(height: 9)
+  }
+
+  private var secondary: Color {
+    scheme == .light ? Color(red: 79/255, green: 79/255, blue: 84/255)
+      : Color(red: 176/255, green: 176/255, blue: 181/255)
+  }
+
   private var accent: Color {
     scheme == .light ? Color(red: 58/255, green: 61/255, blue: 68/255)
       : Color(red: 106/255, green: 110/255, blue: 120/255)
@@ -255,10 +280,11 @@ struct CommandPanel: View {
       .replacingOccurrences(of: "⌫", with: catalog.text("shortcuts.key.delete"))
     return Button { invoke(entry) } label: {
       HStack(spacing: 10) {
-        Image(systemName: entry.symbol).frame(width: 14)
+        Image(systemName: entry.symbol).font(.system(size: 11)).frame(width: 14)
         Text(entry.title).lineLimit(1)
+        if let detail = entry.detail { Text(detail).foregroundStyle(active ? Color.white : secondary) }
         Spacer()
-        Text(entry.hint).foregroundStyle(active ? Color.white : .secondary)
+        Text(entry.hint).foregroundStyle(active ? Color.white : secondary)
         if entry.picker { Image(systemName: "chevron.right") }
       }
       .padding(.horizontal, 10).frame(height: 28).contentShape(Rectangle())

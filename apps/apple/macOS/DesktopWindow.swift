@@ -39,9 +39,11 @@ import SwiftUI
 
   func run(_ action: MacInbox.Command) {
     guard allows(action), let inbox else { return }
-    if composer != nil && (action == .allInboxes || action == .drafts) {
+    if composer != nil && (action == .allInboxes || action == .drafts || action == .goToArchive) {
+      let selection = inbox.selectedID
       Task {
-        guard await finishDraft(), self.inbox === inbox, allows(action) else { return }
+        guard await finishDraft(), self.inbox === inbox, allows(action),
+          action != .goToArchive || inbox.selectedID == selection else { return }
         inbox.run(action)
       }
     } else {
@@ -131,12 +133,14 @@ import SwiftUI
       sendable: identities.filter(\.available).map(\.id), defaultSender: identities.first(where: \.chosen)?.id,
       profileAddresses: identities.map(\.address), outgoing: outgoing, restoring: place) else { return }
     next.profiles = mail.profiles
+    #if PILOT_TESTING
+      next.updatedAt = mail.loadedAt
+    #endif
     next.collections = mail.collections[id]
     next.pinsChanged = { [weak mail] in mail?.pinsChanged() }
     next.respond = { [weak self] in self?.respond($0) }
     next.moveTo = { [weak self] in self?.openMovePicker() }
     next.compose = { [weak self] in self?.newMessage() }
-    next.commands = { [weak self] in self?.palette.toggle() }
     next.settings = { UnwiredMac.shared.showSettings() }
     next.manageProfiles = { UnwiredMac.shared.showProfiles() }
     next.switchProfile = { [weak self] id in

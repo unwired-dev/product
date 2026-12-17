@@ -81,6 +81,7 @@ public actor MailboxWorker {
   }
 
   public nonisolated let scope: MailboxScope
+  package nonisolated let hasGmailArchive: Bool
   let mailbox: any MailboxStore
   let graph: GraphReader?
   let imap: IMAPReader?
@@ -217,6 +218,7 @@ public actor MailboxWorker {
     if let transport = mailbox as? any IMAPTransport, transport.isIMAP {
       imap = IMAPReader(transport: transport)
     } else { imap = nil }
+    hasGmailArchive = graph == nil && imap == nil && (mailbox is any GmailTransport || mailbox is any GmailHistoryStore)
     scope = mailbox.scope
     owner = MailboxOwner(scope, profile: profile)
     self.now = now
