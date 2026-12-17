@@ -45,7 +45,7 @@ import Observation
   func showOlder(_ page: MailboxProjection.Page) async { await window?.showOlder(page) }
 
   func observe(profile: String, view: MailView = .inboxes, pins: Set<MailboxProjection.PinID> = [], query: String = "",
-    restoring: @escaping @MainActor ([MailboxProjection.Row]) -> MailboxProjection.ID? = { _ in nil }
+    initialPages: Int = 0, restoring: @escaping @MainActor ([MailboxProjection.Row]) -> MailboxProjection.ID? = { _ in nil }
   ) async {
     let coordinator: SearchCoordinator
     do {
@@ -64,7 +64,7 @@ import Observation
     unavailable = false
     await previous?.close()
     do {
-      try await coordinator.observe(view, pins: pins, query: query) { [weak self] value, ready in
+      try await coordinator.observe(view, pins: pins, query: query, initialPages: initialPages) { [weak self] value, ready in
         guard let self, window === coordinator else { return }
         let subject = selected?.message.subject
         let first = snapshot == nil

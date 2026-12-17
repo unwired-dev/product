@@ -18,6 +18,7 @@
       let mailbox, id: String
       let epoch, receivedAt: String?
       var folder: String?
+      var pages: Int?
     }
     public let profile: String
     let view: View
@@ -69,10 +70,11 @@
     }
 
     public var place: MacPlace? {
-      guard model.snapshot != nil else { return nil }
-      let selected = model.selection.map {
-        MacPlace.Selection(mailbox: $0.thread.scope.connection.id, id: $0.message,
-          epoch: $0.thread.scope.connection.epoch, receivedAt: $0.receivedAt)
+      guard let snapshot = model.snapshot else { return nil }
+      let selected = model.selection.map { id in
+        MacPlace.Selection(mailbox: id.thread.scope.connection.id, id: id.message,
+          epoch: id.thread.scope.connection.epoch, receivedAt: id.receivedAt,
+          pages: snapshot.coverage.first { $0.scope == id.thread.scope }?.revealed)
       }
       return MacPlace(profile: profile, view: .init(mailbox: index == 0 ? nil : sender), selected: selected)
     }
@@ -84,7 +86,7 @@
     func observe() async {
       let restored = pending
       pending = nil
-      await model.observe(profile: profile, query: query) { rows in
+      await model.observe(profile: profile, query: query, initialPages: restored?.pages ?? 0) { rows in
         guard let restored else { return nil }
         return rows.first {
           let connection = $0.id.thread.scope.connection

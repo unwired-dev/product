@@ -76,7 +76,7 @@ public struct MailboxProjection: Sendable {
     var downloading = false
     var pages = 0
     var revision: Int?
-    var revealed = 0
+    package internal(set) var revealed = 0
     public internal(set) var pending = 0
     var canArchive = false
     var canTrash = false

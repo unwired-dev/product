@@ -837,6 +837,33 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
 }
 
 #if os(macOS)
+  @Test(.timeLimit(.minutes(1))) @MainActor func macRestoresASelectionFromOlderLocalHistory() async throws {
+    let source = Gmail(count: 310)
+    let worker = await source.worker()
+    try await worker.refresh()
+    let connections = [InboxConnection(address: "home@example.org", worker: worker) {}]
+    let window = try #require(MacInbox(profile: "personal", connections: connections))
+    let observing = Task { await window.observe() }
+    defer { observing.cancel() }
+    try await waitFor { window.model.snapshot != nil }
+    let initial = try #require(window.model.snapshot)
+    while let page = window.model.snapshot?.nextPage {
+      await window.model.showOlder(page)
+      try await waitFor { window.model.snapshot?.nextPage != page }
+    }
+    let older = try #require(window.model.snapshot?.rows.last)
+    #expect(!initial.rows.contains { $0.id == older.id })
+    window.model.select(older.id)
+    let place = try #require(window.place)
+    observing.cancel()
+    await observing.value
+    let restored = try #require(MacInbox(profile: "personal", connections: connections, restoring: place))
+    let reopening = Task { await restored.observe() }
+    defer { reopening.cancel() }
+    try await waitFor { restored.model.snapshot != nil }
+    #expect(restored.model.selection == older.id)
+  }
+
   @Test(.timeLimit(.minutes(1))) @MainActor func macWindowsRestoreOnlyTheirOwnSelection() async throws {
     let home = InboxConnection(address: "home@example.org", worker: Offline("home").worker()) {}
     let work = InboxConnection(address: "work@example.org", worker: Offline("work", profile: "work").worker()) {}

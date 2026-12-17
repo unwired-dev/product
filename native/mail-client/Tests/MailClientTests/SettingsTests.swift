@@ -15,12 +15,12 @@ import Testing
       document = updated
       revision += 1
     })
-    let original = try #require(places.place(token: "earlier"))
+    let original = try #require(try places.place(token: "earlier"))
     let inbox = Data(#"{"profile":"home","view":{},"selected":{"mailbox":"a","id":"123"}}"#.utf8)
     for id in 1...31 { try places.savePlace(inbox, token: String(id)) }
     try places.savePlace(inbox, token: "1")
     #expect(revision == 32)
-    let preserved = try #require(places.place(token: "earlier"))
+    let preserved = try #require(try places.place(token: "earlier"))
     #expect(try JSONDecoder().decode(MacPlace.self, from: original) == JSONDecoder().decode(MacPlace.self, from: preserved))
     try places.savePlace(inbox, token: "32")
     #expect(try places.place(token: "earlier") == nil)

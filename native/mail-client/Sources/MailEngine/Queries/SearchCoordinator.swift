@@ -334,7 +334,7 @@ extension SearchCoordinator {
   package func showOlder(_ page: MailboxProjection.Page) { observer?.yield(.older(page)) }
 
   package func observe(_ view: MailView, pins: Set<MailboxProjection.PinID>, query: String = "",
-    show: @MainActor @Sendable (MailboxProjection, Bool) -> Void) async throws
+    initialPages: Int = 0, show: @MainActor @Sendable (MailboxProjection, Bool) -> Void) async throws
   {
     guard observer == nil else { throw MailboxFailure.conflict }
     self.view = view
@@ -363,7 +363,7 @@ extension SearchCoordinator {
     try await withThrowingTaskGroup(of: Void.self) { group in
       defer { group.cancelAll() }
       var subscribed = Set<UUID>()
-      var pages = 0
+      var pages = max(0, initialPages)
       for await update in updates {
         try check(token)
         let reload: [MailboxScope]

@@ -31,7 +31,7 @@ import Observation
           let profiles = Set(workers.map { $0.scope.profile ?? "personal" })
           mail = MacMail(refresh: refresh, connections: connections,
             profiles: ["personal": "Personal", "work": "Work"].filter { profiles.contains($0.key) },
-            startupProfile: "personal", catalog: InterfaceCatalog(), places: storage.places)
+            startupProfile: "personal", places: storage.places)
         } catch {
           if !Task.isCancelled { bootstrap = nil }
         }
@@ -79,7 +79,7 @@ import Observation
         guard let first = refresh.workers.first?.scope.profile else { mail = nil; return }
         mail = MacMail(refresh: refresh, connections: connections, profiles: profiles.filter { available.contains($0.key) },
           startupProfile: available.contains("default") ? "default" : first,
-          catalog: session.catalog, places: windows.places, assistance: session.assistance)
+          places: windows.places, assistance: session.assistance)
       } catch { mail = nil }
     }
   #endif
@@ -104,17 +104,15 @@ import Observation
       UserDefaults.standard.set(newValue, forKey: startupKey)
     }
   }
-  let catalog: InterfaceCatalog
   private let places: MacWindowPlaces
 
   fileprivate init(refresh: RefreshCoordinator, connections: [InboxConnection], profiles: [String: String],
-    startupProfile: String, catalog: InterfaceCatalog, places: MacWindowPlaces, assistance: AssistanceSettings? = nil)
+    startupProfile: String, places: MacWindowPlaces, assistance: AssistanceSettings? = nil)
   {
     self.refresh = refresh
     self.connections = connections
     self.profiles = profiles
     fallback = startupProfile
-    self.catalog = catalog
     self.places = places
     self.assistance = assistance
   }

@@ -70,6 +70,7 @@ final class UnwiredMac: NSObject, NSApplicationDelegate, NSWindowRestoration {
       var ready = true
       for host in windows where host.composer != nil {
         if !(await host.finishDraft()) { ready = false; break }
+        if host.kind == .composer { host.window.close() }
       }
       quitting = false
       sender.reply(toApplicationShouldTerminate: ready && windows.allSatisfy { !$0.blocked && $0.composer == nil })

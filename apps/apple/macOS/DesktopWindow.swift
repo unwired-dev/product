@@ -60,6 +60,7 @@ import SwiftUI
   func connect(_ current: MacMail?) {
     guard !closed, mail !== current else { return }
     if mail != nil {
+      pendingMessage = false
       composer?.tearDown()
       composer = nil
       inbox = nil
@@ -95,6 +96,7 @@ import SwiftUI
       window.invalidateRestorableState()
       if pendingMessage { newMessage() }
     }
+    if profile != nil { pendingMessage = false }
     preservingPlace = false
     inbox = next
     profile = id
