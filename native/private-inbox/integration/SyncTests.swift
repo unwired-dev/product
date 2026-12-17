@@ -36,6 +36,7 @@ import Testing
   var replacements = 0
   var staleWrites = 0
   var conflict: StoredPayload?
+  var interveningRecord: StoredPayload?
   var services = [DeviceKeychain]()
 
   func cleanup() {
@@ -244,7 +245,21 @@ import Testing
     case "productSync:putEncryptedPayloadsAtomically":
       let writes = try #require(args["writes"] as? [[String: Any]])
       let rows = try writes.map(row)
-      if let conflict {
+      if let interveningRecord {
+        backend.records[account, default: [:]][interveningRecord.payloadIdentifier] = interveningRecord
+        self.interveningRecord = nil
+      }
+      let checks = try #require(args["checks"] as? [[String: Any]])
+      let stale = checks.contains { check in
+        guard let id = check["payloadIdentifier"] as? String else { return true }
+        return check["expectedUpdatedAt"] as? Double != backend.records[account]?[id]?.updatedAt
+      }
+      if stale {
+        let current = checks.compactMap { check in
+          (check["payloadIdentifier"] as? String).flatMap { backend.records[account]?[$0] }
+        }
+        value = ["committed": false, "payloads": try object(current)] as [String: Any]
+      } else if let conflict {
         #expect(rows.count == (conflict.payloadIdentifier.hasPrefix("profile.") ? 1 : 2))
         backend.records[account, default: [:]][conflict.payloadIdentifier] = conflict
         self.conflict = nil
@@ -790,6 +805,43 @@ extension PrivateInboxTests {
     #expect(try await moved.read().document == queued.document)
   }
 
+  @Test(arguments: ["unresolved", "assignment", "descriptor"]) @MainActor
+  func defaultSenderRejectsConcurrentChanges(change: String) async throws {
+    let fixture = SyncFixture()
+    defer { fixture.cleanup() }
+    let (store, adapter, session) = fixture.device()
+    guard case .account(let active) = try await session.signIn(.google) else {
+      Issue.record("Missing first account")
+      return
+    }
+    _ = try await session.authorize(.gmail)
+    let account = active.account
+    let local = try #require(adapter.localMailboxes().connections.first)
+    let epoch = try #require(local.epoch)
+    let scope = try adapter.mailbox(account: account, connection: local.id, profile: "default").scope
+    let address = try adapter.identity(in: scope).address
+    let choose = SessionCoordinator.SyncCommand.chooseSender(scope, address: address, replacing: nil)
+    let competing = try fixture.row(store.sealProfileRecord([
+      "kind": "sending", "profile": "default", "version": 1,
+      "identity": ["record": "mailbox.elsewhere", "epoch": "another", "address": "other@example.test"],
+    ]))
+    switch change {
+    case "unresolved":
+      fixture.backend.records[account.id]?[competing.payloadIdentifier] = competing
+    case "assignment":
+      fixture.interveningRecord = try fixture.row(store.sealProfileRecord([
+        "kind": "mailbox", "record": local.record, "profile": "work", "version": 1, "epoch": epoch,
+      ]))
+    default:
+      let previous = try #require(fixture.backend.records[account.id]?[local.record])
+      fixture.interveningRecord = StoredPayload(payloadIdentifier: local.record,
+        encryptedPayload: previous.encryptedPayload, updatedAt: previous.updatedAt + 1)
+    }
+    await #expect(throws: SyncFailure.changed) { try await session.synchronize(choose, for: account) }
+    let result = fixture.backend.records[account.id]?[competing.payloadIdentifier]
+    #expect(result?.encryptedPayload == (change == "unresolved" ? competing.encryptedPayload : nil))
+  }
+
   @Test @MainActor func defaultSenderRequiresTheDisplayedMailboxAndCurrentProfileChoice() async throws {
     let fixture = SyncFixture()
     defer { fixture.cleanup() }
@@ -814,7 +866,10 @@ extension PrivateInboxTests {
       try await session.synchronize(.chooseSender(moved, address: address, replacing: nil), for: account)
     }
     #expect(try adapter.defaultSenders(account: account).isEmpty)
+    let editing = try SessionVault(store).drafts(account: account.id)
     _ = try await session.synchronize(choose, for: account)
+    #expect(try editing.profile(local.id) == "default")
+    #expect(try editing.defaultSenders()["default"]?.address == address)
     let saved = try #require(adapter.defaultSenders(account: account)["default"])
     #expect(saved.connection == local.id && saved.address == address)
     // Another device changed the default after Settings opened. Don't overwrite its choice.
