@@ -56,6 +56,7 @@ import MailDomain
     self.reconcile = reconcile
     self.reminders = reminders
     outbox.activeMailbox = { [workers = self.workers] scope in workers.first { $0.scope == scope } }
+    outbox.repository.syncWarningsChanged = { [weak self] in self?.outgoingChanged?() }
     outbox.repository.committed = { [weak self] revision, document, draftsChanged in
       self?.pending(revision, document)
       self?.outgoingChanged?()

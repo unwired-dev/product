@@ -26,7 +26,8 @@ import Observation
           let storage = try MacPilotDrafts(
             mailboxes: zip(workers, connections).map { ($0.scope, $1.address) },
             draftScopes: draftScopes)
-          let repository = DraftRepository(storage)
+          // Synthetic mail has no Private Sync service. Its local Drafts are the source of truth.
+          let repository = DraftRepository(storage, automaticSync: false)
           if MacInboxFixture.seedsDrafts(for: scopes), try await storage.read().document == nil {
             let sender = Draft.Sender(
               connection: "personal", address: MacInboxFixture.personal.address)
@@ -87,6 +88,8 @@ import Observation
           refresh.matches(
             account: current.account, scopes: try session.stores(current, adapter).map(\.scope))
         else { mail = nil; return }
+        // A failed Draft publication stays local until a later activation or reconnect.
+        Task { try? await refresh.drafts.synchronize() }
         // Activation and reconnect both publish the refreshed session, including when workers are reused.
         if mail?.refresh === refresh, mail?.assistance === session.assistance {
           mail?.synchronizeCollections()

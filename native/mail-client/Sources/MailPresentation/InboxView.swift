@@ -8,13 +8,22 @@ extension InboxMessage {
   #if os(macOS)
     func readerTime(_ catalog: InterfaceCatalog?) -> String {
       guard let catalog, let received else { return time }
-      if Calendar.current.isDateInToday(received) {
-        return catalog.text("message.today", values: ["time": time])
+      let locale = catalog.locale
+      let calendar = catalog.override == nil ? Calendar.current : locale.calendar
+      let style = Date.FormatStyle(locale: locale, calendar: calendar)
+      var clock = received.formatted(style.hour().minute())
+      let zero = 0.formatted(.number.locale(locale))
+      if clock.hasPrefix(zero) { clock.removeFirst(zero.count) }
+      if calendar.isDateInToday(received) {
+        return catalog.text("message.today", values: ["time": clock])
       }
-      if Calendar.current.isDateInYesterday(received) {
-        return catalog.text("message.yesterday", values: ["time": time])
+      if calendar.isDateInYesterday(received) {
+        return catalog.text("message.yesterday", values: ["time": clock])
       }
-      return catalog.text("message.dated", values: ["date": day, "time": time])
+      var date = style.weekday(.abbreviated).month(.abbreviated).day()
+      if !calendar.isDate(received, equalTo: .now, toGranularity: .year) { date = date.year() }
+      return catalog.text(
+        "message.dated", values: ["date": received.formatted(date), "time": clock])
     }
 
     var listTime: String {

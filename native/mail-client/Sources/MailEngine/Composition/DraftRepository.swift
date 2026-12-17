@@ -25,6 +25,11 @@ struct Recovery: Codable {
   let vault: any DraftOperations
   private weak var processor: OutboxProcessor?
   var committed: ((Int, DraftDocument, Bool) -> Void)?
+  var syncWarningsChanged: (() -> Void)?
+  var syncWarnings = Set<String>() {
+    didSet { if syncWarnings != oldValue { syncWarningsChanged?() } }
+  }
+  private let automaticSync: Bool
 
   // The account retains this processor across window and foreground changes.
   public func outbox() throws -> OutboxProcessor {
@@ -56,7 +61,10 @@ struct Recovery: Codable {
     if readers[id]?.count == 0 { readers[id] = nil }
   }
 
-  public init(_ vault: any DraftOperations) { self.vault = vault }
+  public init(_ vault: any DraftOperations, automaticSync: Bool = true) {
+    self.vault = vault
+    self.automaticSync = automaticSync
+  }
 
   func read() async throws -> (revision: Int, document: DraftDocument) {
     let opened = try await vault.read()
@@ -307,6 +315,7 @@ struct Recovery: Codable {
   }
 
   func scheduleSync() {
+    guard automaticSync else { return }
     scheduled?.cancel()
     scheduled = Task { [weak self] in
       do {

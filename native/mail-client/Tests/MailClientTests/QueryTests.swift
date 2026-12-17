@@ -1030,6 +1030,77 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
     #expect(outgoing.draftBadge == 2)
   }
 
+  @Test @MainActor func macDraftBadgeFollowsReconciliationAndFailedFiles() async throws {
+    let vault = DeliveryFixture()
+    let runtime = RefreshCoordinator(
+      outbox: vault.reopen(), workers: [], hold: { _ in false },
+      release: {}, route: { _ in nil }, reconcile: { _ in })
+    defer { runtime.retire() }
+    let outgoing = MacOutgoing(profile: "personal", runtime: runtime, catalog: InterfaceCatalog()) {
+      _ in
+    }
+    let drafts = runtime.drafts
+    _ = try await drafts.create(vault.draft(), profile: "personal")
+    try await drafts.synchronize()
+    var draft = try vault.draft()
+    _ = try await drafts.create(draft, profile: "personal")
+    vault.loseReply = true
+    await #expect(throws: DraftFailure.unavailable) { try await drafts.synchronize() }
+    await outgoing.reload()
+    #expect(outgoing.drafts.count == 2 && outgoing.draftBadge == 1)
+    try await drafts.synchronize()
+    await outgoing.reload()
+    #expect(outgoing.draftBadge == 0)
+
+    let editor = try await drafts.open(id: draft.id, profile: "personal")
+    var file = DraftAsset(name: "report", type: "text/plain")
+    file.state = .failed
+    draft.attachments = [file]
+    try editor.edit(draft)
+    _ = try await editor.save()
+    try await drafts.synchronize()
+    await outgoing.reload()
+    #expect(outgoing.draftBadge == 1)
+    draft.attachments = nil
+    try editor.edit(draft)
+    _ = try await editor.save()
+    vault.refuseWrite = true
+    await #expect(throws: DraftFailure.unavailable) { try await drafts.synchronize() }
+    await outgoing.reload()
+    #expect(outgoing.draftBadge == 1)
+    vault.refuseWrite = false
+    try await drafts.synchronize()
+    await outgoing.reload()
+    #expect(outgoing.draftBadge == 0)
+  }
+
+  @Test @MainActor func macReaderDistinguishesDatesWithinLastWeek() throws {
+    let source = URL(filePath: #filePath).deletingLastPathComponent()
+      .appending(path: "../../../../packages/localization/catalogs.bundle").standardizedFileURL
+    let suite = UUID().uuidString
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let catalog = InterfaceCatalog(directory: source, defaults: defaults)
+    catalog.override = "en"
+    let calendar = catalog.locale.calendar
+    let week = try #require(calendar.dateInterval(of: .weekOfYear, for: .now))
+    func header(_ days: Int) throws -> String {
+      let at = try #require(calendar.date(byAdding: .day, value: days, to: week.start))
+      return InboxMessage(
+        id: "m", threadId: "t", sender: "", address: "", subject: "", preview: "",
+        receivedAt: at.ISO8601Format(), labels: [], recipients: nil, attachment: nil, list: nil
+      ).readerTime(catalog)
+    }
+    let first = try header(-5)
+    let second = try header(-4)
+    #expect(first != second)
+    #expect(!first.contains("Last Week"))
+    let older = try #require(calendar.date(byAdding: .day, value: -400, to: week.start))
+    let year = older.formatted(.dateTime.year().locale(catalog.locale))
+    #expect(try header(-400).contains(year))
+    #expect(!first.contains(Date.now.formatted(.dateTime.year().locale(catalog.locale))))
+  }
+
   @Test @MainActor func macEmptyOutboxReturnsToAllInboxes() async throws {
     let vault = DeliveryFixture()
     let runtime = RefreshCoordinator(

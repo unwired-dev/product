@@ -46,7 +46,9 @@ import MailDomain
     }
     return Set(
       drafts.compactMap { draft in
-        draft.conflict == true || verified[draft.connection] != draft.from ? draft.id : nil
+        let failed = draft.assets.contains { $0.state == .failed }
+        return draft.conflict == true || failed || repository.syncWarnings.contains(draft.id)
+          || verified[draft.connection] != draft.from ? draft.id : nil
       })
   }
 
