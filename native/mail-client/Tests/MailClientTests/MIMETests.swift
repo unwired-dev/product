@@ -117,6 +117,31 @@ func gmailStopsOptionalReadsAndKeepsText(failure: String) async throws {
   #expect(await store.bodyRequests == 2)
 }
 
+@Test func gmailDownloadRechecksOnlyTheRequestedFileWhenASiblingBodyDisappears() async throws {
+  let store = Gmail(count: 1)
+  let worker = await store.worker()
+  try await worker.refresh()
+  let inbox = try await worker.open(profile: "personal")
+  var snapshots = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await snapshots.next()?.rows.first)
+  let message = """
+    {"id":"1","threadId":"1","payload":{"mimeType":"multipart/mixed","parts":[
+      {"mimeType":"application/pdf","filename":"plan.pdf","body":{"size":3,"data":"YWJj"}},
+      {"mimeType":"text/calendar","filename":"invite.ics","body":{"size":2,"data":"aGk"}}
+    ]}}
+    """
+  await store.supplyMessage(message)
+  let reader = try await worker.presentation(row, in: inbox) { Transfer() }
+  let plan = reader.forwardedFile(try #require(reader.attachments.first))
+  let invite = reader.forwardedFile(try #require(reader.attachments.last))
+  let partial = message.replacingOccurrences(of: #","body":{"size":2,"data":"aGk"}"#, with: "")
+  await store.supplyMessage(partial)
+  #expect(try await plan() == Data("abc".utf8))
+  await #expect(throws: MailboxFailure.unavailable) { try await invite() }
+  await store.supplyMessage(partial.replacingOccurrences(of: "plan.pdf", with: "changed.pdf"))
+  await #expect(throws: MailboxFailure.unavailable) { try await plan() }
+}
+
 @Test(arguments: [false, true])
 func gmailRequiredReadsPauseBackfillOnQuota(download: Bool) async throws {
   let store = Gmail(count: 1)
