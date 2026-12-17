@@ -1,12 +1,45 @@
 @testable import AppleAdapters
 import Foundation
+import MailDomain
 import MailEngine
+import MailScenarios
 import MailPresentation
 import Testing
 
 @testable import PrivateInbox
 
 #if os(macOS)
+  #if DEBUG
+    @Test @MainActor func emptyPilotKeepsWorkDraftAndCheckpointOutOfPersonal() async throws {
+      final class PilotVault: DraftFixture {
+        var active = MacInboxFixture.allCases.map(\.scope)
+        override func profile(_ connection: String) throws -> String {
+          try MacPilotDrafts.profile(connection, in: MacInboxFixture.draftScopes(for: active))
+        }
+      }
+
+      let vault = PilotVault()
+      let work = MacInboxFixture.work
+      let draft = Draft(connection: work.scope.connection.id, from: work.address, updatedAt: 1)
+      let repository = DraftRepository(vault)
+      _ = try await repository.create(draft, profile: "work")
+      let editor = try await repository.open(id: draft.id, profile: "work")
+      var edited = draft
+      edited.subject = "Work in progress"
+      try editor.edit(edited)
+      try await editor.checkpoint()
+
+      vault.active = [MacInboxFixture.personal.scope]
+      let reopened = DraftRepository(vault)
+      #expect(try await reopened.list(profile: "personal").isEmpty)
+      #expect(try await reopened.recovered(profile: "personal").isEmpty)
+      #expect(try await reopened.list(profile: "work").first?.draft == draft)
+      #expect(try await reopened.recovered(profile: "work") == [edited])
+      let restored = try await reopened.open(id: draft.id, profile: "work", restoring: true)
+      #expect(restored.value == edited)
+    }
+  #endif
+
   @Test @MainActor func windowPlacesKeepRollbackRowsAndBoundHistory() throws {
     var revision = 1
     var document = #"{"places":[{"window":"earlier","place":{"profile":"work","view":{"mailbox":"work","folder":"Sent"}}}]}"#

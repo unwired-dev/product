@@ -7,10 +7,18 @@ public enum MacInboxFixture: String, CaseIterable {
 
   public var address: String { self == .personal ? "mara.novak@gmail.com" : "mara@example.test" }
 
+  public var scope: MailboxScope {
+    MailboxScope(account: "mac-design", connection: rawValue, epoch: "1", generation: "1", profile: rawValue)
+  }
+
+  /// The empty Work fixture removes the provider, not the owner of existing local edits.
+  public static func draftScopes(for active: [MailboxScope]) -> [MailboxScope] {
+    guard active.first?.account == personal.scope.account else { return active }
+    return allCases.map(\.scope)
+  }
+
   public func provider(trace: PilotTrace, directory: URL) throws -> any GmailTransport {
-    let scope = MailboxScope(account: "mac-design", connection: rawValue, epoch: "1",
-      generation: "1", profile: rawValue)
-    return try ArchiveTranscript(scope: scope, target: trace.target, replies: [],
+    try ArchiveTranscript(scope: scope, target: trace.target, replies: [],
       file: directory.appending(path: rawValue + ".json"), unread: self == .personal ? ["m0", trace.target] : ["work0"])
   }
 

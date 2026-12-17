@@ -8,11 +8,14 @@
     public let accountID: String
     public let isCurrent = true
     private let store: PilotDraftStore
+    private let draftScopes: [MailboxScope]
     private let mailboxes: [(scope: MailboxScope, address: String)]
 
-    public init(mailboxes: [(scope: MailboxScope, address: String)]) throws {
+    public init(mailboxes: [(scope: MailboxScope, address: String)], draftScopes: [MailboxScope]) throws {
       guard let account = mailboxes.first?.scope.account,
-        mailboxes.allSatisfy({ $0.scope.account == account }) else { throw DraftFailure.invalid }
+        draftScopes.allSatisfy({ $0.account == account }),
+        mailboxes.allSatisfy({ draftScopes.contains($0.scope) }) else { throw DraftFailure.invalid }
+      self.draftScopes = draftScopes
       accountID = account.id
       store = try PilotDraftStore(owner: account.id)
       self.mailboxes = mailboxes
@@ -23,9 +26,13 @@
     }
 
     public func profile(_ connection: String) throws -> String {
-      guard let mailbox = mailboxes.first(where: { $0.scope.connection.id == connection })
+      try Self.profile(connection, in: draftScopes)
+    }
+
+    static func profile(_ connection: String, in scopes: [MailboxScope]) throws -> String {
+      guard let scope = scopes.first(where: { $0.connection.id == connection })
       else { throw DraftFailure.stale }
-      return mailbox.scope.profile ?? "personal"
+      return scope.profile ?? "personal"
     }
 
     public func read() async throws -> (revision: Int, document: String?) { try await store.read() }

@@ -21,15 +21,16 @@ import Observation
         do {
           let connections = try await pilotConnections().filter { $0.workers.count == 1 }
           let workers = connections.flatMap(\.workers)
-          let storage = try MacPilotDrafts(mailboxes: zip(workers, connections).map { ($0.scope, $1.address) })
+          let draftScopes = MacInboxFixture.draftScopes(for: workers.map(\.scope))
+          let storage = try MacPilotDrafts(mailboxes: zip(workers, connections).map { ($0.scope, $1.address) },
+            draftScopes: draftScopes)
           let refresh = RefreshCoordinator(outbox: try DraftRepository(storage).outbox(), workers: workers,
             hold: { _ in false }, release: {}, route: { _ in nil }, reconcile: { _ in })
           guard await refresh.resumeDelivery(foreground: true), !Task.isCancelled else {
             refresh.retire()
             throw MailboxFailure.unavailable
           }
-          var profiles = Set(workers.map { $0.scope.profile ?? "personal" })
-          if ProcessInfo.processInfo.environment["UNWIRED_MAC_DESIGN"] == "empty" { profiles.insert("work") }
+          let profiles = Set(draftScopes.map { $0.profile ?? "personal" })
           let identities = zip(workers, connections).map { worker, connection in
             MacIdentity(profile: worker.scope.profile ?? "personal", id: worker.scope.connection.id,
               address: connection.address, available: true, chosen: false)
@@ -90,7 +91,8 @@ import Observation
 
 @MainActor @Observable final class MacMail {
   private(set) var version = 0
-  var recovering = false
+  enum Recovery { case idle, checking, pending }
+  var recovery = Recovery.idle
   let refresh: RefreshCoordinator
   fileprivate let assistance: AssistanceSettings?
   let connections: [InboxConnection]

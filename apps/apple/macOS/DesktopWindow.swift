@@ -119,10 +119,18 @@ import SwiftUI
   func windowDidBecomeKey(_ notification: Notification) { recover() }
 
   private func recover() {
-    guard window.isKeyWindow, let mail, let inbox, !blocked, composer == nil, !mail.recovering else { return }
-    mail.recovering = true
+    guard window.isKeyWindow, let mail, let inbox, !blocked, composer == nil else { return }
+    guard mail.recovery == .idle else {
+      mail.recovery = .pending
+      return
+    }
+    mail.recovery = .checking
     Task {
-      defer { mail.recovering = false }
+      defer {
+        let pending = mail.recovery == .pending
+        mail.recovery = .idle
+        if pending, mail === MacRuntime.shared.mail { app.key?.recover() }
+      }
       do {
         let drafts = mail.refresh.drafts
         for draft in try await drafts.recovered(profile: inbox.profile) {
