@@ -277,7 +277,8 @@ extension RegistrationStore {
     } catch let error as RegistrationError where error.endsAccess {
       throw error
     } catch {
-      if Self.rejectionCode(error) == "offline", let cached = try cachedMailbox((try? load()) ?? saved)
+      if Self.rejectionCode(error) == "offline",
+        let cached = try cachedMailbox((try? load()) ?? saved)
       {
         return cached
       }
@@ -337,7 +338,8 @@ extension RegistrationStore {
         removal.operation == .deletion
         ? "deleted" : removal.operation == .signOut ? "signed-out" : "revoked"
       try await purge(notice: notice)
-      return notice == "signed-out" ? ["kind": "signed-out"] : ["kind": "signed-out", "notice": notice]
+      return notice == "signed-out"
+        ? ["kind": "signed-out"] : ["kind": "signed-out", "notice": notice]
     }
     try endSession()
     guard let product = saved.product else { throw RegistrationError.unavailable }

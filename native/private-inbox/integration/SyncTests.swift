@@ -33,9 +33,11 @@ import Testing
     }
   }
 
-  func device(reopening previous: RegistrationStore? = nil, cache: PrivateInboxStore? = nil,
+  func device(
+    reopening previous: RegistrationStore? = nil, cache: PrivateInboxStore? = nil,
     microsoft: SyntheticMicrosoftMailProvider? = nil, imap: any ImapProvider = SwiftMailImap(),
-    smtp: any SmtpProvider = SwiftMailSmtp()) -> (
+    smtp: any SmtpProvider = SwiftMailSmtp()
+  ) -> (
     RegistrationStore, AppleSession, SessionCoordinator
   ) {
     let keys =
@@ -45,7 +47,8 @@ import Testing
     google.scopes = [RegistrationStore.gmailScope]
     let store = RegistrationStore(
       keys: keys, deployment: "https://synthetic.example.invalid", clientID: "synthetic-client",
-      provider: google, apple: apple, microsoft: microsoft, imap: imap, smtp: smtp, productSync: backend.backend,
+      provider: google, apple: apple, microsoft: microsoft, imap: imap, smtp: smtp,
+      productSync: backend.backend,
       deviceRevoked: { [self] in backend.revoked.contains($0.trustedDeviceId) },
       transport: { [self] request in try await send(request, keys: keys) },
       mailCache: cache,
@@ -340,8 +343,10 @@ extension PrivateInboxTests {
     _ = try await engine.signIn(.google)
     _ = try await engine.authorize(.gmail)
     let local = try #require(adapter.localMailboxes().connections.first)
-    let first = AppleMailbox(try GmailMailboxAccess(
-      store: store, gate: RegistrationOperationGate(), account: fixture.account, connection: local.id))
+    let first = AppleMailbox(
+      try GmailMailboxAccess(
+        store: store, gate: RegistrationOperationGate(), account: fixture.account,
+        connection: local.id))
     let account = first.scope.account
     let document = """
       {"version":1,"checkpoint":{"kind":"current","historyId":"1"},"messages":[
@@ -359,13 +364,15 @@ extension PrivateInboxTests {
       store.sealProfileRecord(["kind": "profile", "id": "work", "name": "Work", "version": 1]))
     fixture.backend.records[account.id]?[profile.payloadIdentifier] = profile
     await #expect(throws: SyncFailure.changed) {
-      try await engine.synchronize(.move(first.scope.connection, from: "default", to: "work"), for: account)
+      try await engine.synchronize(
+        .move(first.scope.connection, from: "default", to: "work"), for: account)
     }
     #expect(try adapter.assignedProfile(local.id) == "default")
-    let owner = try fixture.row(store.sealProfileRecord([
-      "kind": "mailbox", "record": local.record, "epoch": #require(local.epoch),
-      "profile": "work", "version": 1,
-    ]))
+    let owner = try fixture.row(
+      store.sealProfileRecord([
+        "kind": "mailbox", "record": local.record, "epoch": #require(local.epoch),
+        "profile": "work", "version": 1,
+      ]))
     fixture.backend.records[account.id]?[owner.payloadIdentifier] = owner
     _ = try await engine.synchronize(for: account)
     let moved = try adapter.mailbox(account: account, connection: local.id, profile: "work")
@@ -389,22 +396,31 @@ extension PrivateInboxTests {
     let epoch = try #require(local.epoch)
     let vault = SessionVault(store)
     let access = try vault.drafts(account: fixture.account)
-    let generation = try vault.mailbox(account: fixture.account, connection: local.id, profile: "default").generation
+    let generation = try vault.mailbox(
+      account: fixture.account, connection: local.id, profile: "default"
+    ).generation
     func enabled() async throws -> Bool {
-      try await access.notificationRules(connection: local.id, epoch: epoch,
-        generation: generation, profile: "default").enabled
+      try await access.notificationRules(
+        connection: local.id, epoch: epoch,
+        generation: generation, profile: "default"
+      ).enabled
     }
     #expect(try await !enabled())
-    let rule = try fixture.row(store.sealProfileRecord([
-      "kind": "notifications", "record": local.record, "epoch": epoch, "version": 1, "enabled": true,
-    ]))
+    let rule = try fixture.row(
+      store.sealProfileRecord([
+        "kind": "notifications", "record": local.record, "epoch": epoch, "version": 1,
+        "enabled": true,
+      ]))
     fixture.backend.records[fixture.account, default: [:]][rule.payloadIdentifier] = rule
     #expect(try await enabled())
     let original = try #require(fixture.backend.records[fixture.account]?[local.record])
     for (removed, incarnation) in [(true, epoch), (false, "replacement")] {
-      let payload = try store.sealMailboxDescriptor(local.record, [
-        "address": "same@example.invalid", "provider": "gmail", "epoch": incarnation, "removed": removed,
-      ])
+      let payload = try store.sealMailboxDescriptor(
+        local.record,
+        [
+          "address": "same@example.invalid", "provider": "gmail", "epoch": incarnation,
+          "removed": removed,
+        ])
       fixture.backend.records[fixture.account]?[local.record] = try fixture.row([
         "payloadIdentifier": local.record, "encryptedPayload": payload,
       ])
@@ -412,9 +428,10 @@ extension PrivateInboxTests {
     }
     fixture.backend.records[fixture.account]?[local.record] = original
     #expect(try await enabled())
-    let move = try fixture.row(store.sealProfileRecord([
-      "kind": "mailbox", "record": local.record, "epoch": epoch, "version": 1, "profile": "work",
-    ]))
+    let move = try fixture.row(
+      store.sealProfileRecord([
+        "kind": "mailbox", "record": local.record, "epoch": epoch, "version": 1, "profile": "work",
+      ]))
     fixture.backend.records[fixture.account]?[move.payloadIdentifier] = move
     #expect(try await !enabled())
     store.forgetMailboxAccess()
@@ -434,7 +451,8 @@ extension PrivateInboxTests {
         account: fixture.account, connection: local.id))
     let account = old.scope.account
     let models = AppleAssistance()
-    let consent = AssistanceSettings(try adapter.assistance(account: account), model: models, translation: models)
+    let consent = AssistanceSettings(
+      try adapter.assistance(account: account), model: models, translation: models)
     #expect(!consent.enabled(profile: "default", mailbox: old.scope))
     try consent.setEnabled(true, profile: "default")
     #expect(consent.enabled(profile: "default", mailbox: old.scope))
@@ -457,7 +475,9 @@ extension PrivateInboxTests {
     fixture.backend.beforeList = { _, prefix in
       guard prefix == "profile." else { return }
       fixture.backend.beforeList = nil
-      try store.recordProfiles(["owners": [], "profiles": [["id": "draft", "pending": "Personal"]]])
+      try store.recordProfiles([
+        "owners": [], "profiles": [["id": "draft", "pending": "Personal"]],
+      ])
     }
     let winner = try owner("other", 2)
     fixture.conflict = winner
@@ -492,9 +512,13 @@ extension PrivateInboxTests {
     let access = try adapter.mailbox(account: account, connection: local.id, profile: "work")
     #expect(!consent.enabled(profile: "default", mailbox: old.scope))
     // A move invalidates the old handle. Its failed Off must survive the next local save.
-    _ = try store.setMailAssistance(owner: account.id, profiles: ["default"], privateCloud: ["default"])
-    #expect(throws: AssistanceFailure.unavailable) { try consent.setEnabled(false, profile: "default") }
-    let fresh = AssistanceSettings(try adapter.assistance(account: account), model: models,
+    _ = try store.setMailAssistance(
+      owner: account.id, profiles: ["default"], privateCloud: ["default"])
+    #expect(throws: AssistanceFailure.unavailable) {
+      try consent.setEnabled(false, profile: "default")
+    }
+    let fresh = AssistanceSettings(
+      try adapter.assistance(account: account), model: models,
       translation: models, replacing: consent)
     #expect(!fresh.enabled(profile: "work", mailbox: access.scope))
     try fresh.setEnabled(true, profile: "default")
@@ -518,10 +542,14 @@ extension PrivateInboxTests {
     let services = ["a", "b"].map { "dev.unwired.settings.\(directory.lastPathComponent).\($0)" }
     defer {
       fixture.cleanup()
-      for service in services { try? DeviceKeychain(service: service + ".database").remove("encryption-key") }
+      for service in services {
+        try? DeviceKeychain(service: service + ".database").remove("encryption-key")
+      }
       try? FileManager.default.removeItem(at: directory)
     }
-    let caches = services.map { PrivateInboxStore(directory: directory.appendingPathComponent($0), service: $0) }
+    let caches = services.map {
+      PrivateInboxStore(directory: directory.appendingPathComponent($0), service: $0)
+    }
     let (store, adapter, first) = fixture.device(cache: caches[0])
     guard case .account(let session) = try await first.signIn(.google) else {
       Issue.record("Missing account")
@@ -544,7 +572,9 @@ extension PrivateInboxTests {
     try await a.selection(.density, profile: work, setting: .density(.compact))
     try await b.selection(.previewLines, profile: "default", setting: .previewLines(3))
     try await b.selection(.groupByThread, profile: "default", setting: .groupByThread(false))
-    await #expect(throws: SessionFailure.unavailable) { try await a.synchronize(.inbox, profile: "default") }
+    await #expect(throws: SessionFailure.unavailable) {
+      try await a.synchronize(.inbox, profile: "default")
+    }
     fixture.backend.offline = false
     fixture.loseProfileReply = true
     await #expect(throws: SessionFailure.offline) { try await a.publishProfiles() }
@@ -558,7 +588,8 @@ extension PrivateInboxTests {
     try a.saveProfile(editing: #require(a.profiles().first), name: "Work", color: "blue", icon: nil)
     #expect(try a.profiles().first?.color == "blue")
     // The original write becomes visible only after the retry has refreshed.
-    let created = try #require(fixture.backend.records[account.id]?.keys.first { $0.hasPrefix("profile.") })
+    let created = try #require(
+      fixture.backend.records[account.id]?.keys.first { $0.hasPrefix("profile.") })
     fixture.conflict = fixture.backend.records[account.id]?.removeValue(forKey: created)
     await #expect(throws: SyncFailure.changed) { try await a.publishProfiles() }
     #expect(try a.profiles().first?.color == "blue")
@@ -566,7 +597,8 @@ extension PrivateInboxTests {
     try await b.publishProfiles()
     let original = try #require(b.profiles().first)
     #expect(original.name == "Work" && original.color == "blue")
-    try a.saveProfile(editing: #require(a.profiles().first), name: "Office", color: "red", icon: nil)
+    try a.saveProfile(
+      editing: #require(a.profiles().first), name: "Office", color: "red", icon: nil)
     try b.saveProfile(editing: original, name: "Team", color: "blue", icon: "star")
     try await b.publishProfiles()
     try await a.publishProfiles()
@@ -590,11 +622,14 @@ extension PrivateInboxTests {
     fixture.loseProfileReply = true
     await #expect(throws: SessionFailure.offline) { try await a.publishProfiles() }
     fixture.loseProfileReply = false
-    try a.saveProfile(editing: #require(a.profiles().first), name: "Office", color: "red", icon: "star")
+    try a.saveProfile(
+      editing: #require(a.profiles().first), name: "Office", color: "red", icon: "star")
     try await a.publishProfiles()
     try await b.publishProfiles()
     let restoredProfile = try #require(b.profiles().first)
-    #expect(restoredProfile.name == "Office" && restoredProfile.color == "red" && restoredProfile.icon == "star")
+    #expect(
+      restoredProfile.name == "Office" && restoredProfile.color == "red"
+        && restoredProfile.icon == "star")
     try await a.selection(.previewLines, profile: work, setting: .previewLines(1))
     fixture.backend.beforePut = { _, _ in
       fixture.backend.beforePut = nil
@@ -613,25 +648,32 @@ extension PrivateInboxTests {
     let (_, reopened, _) = fixture.device(reopening: store, cache: caches[0])
     let restored = PreferenceStore(reopened, account: account)
     let conflict = try await restored.selection(.previewLines, profile: "default")
-    #expect(conflict.choice == .previewLines(1) && conflict.competing == .previewLines(3) && conflict.pending)
-    #expect(try await restored.selection(.groupByThread, profile: "default").choice == .groupByThread(false))
+    #expect(
+      conflict.choice == .previewLines(1) && conflict.competing == .previewLines(3)
+        && conflict.pending)
+    #expect(
+      try await restored.selection(.groupByThread, profile: "default").choice
+        == .groupByThread(false))
     try await b.selection(.previewLines, profile: "default", setting: .previewLines(2))
     try await b.synchronize(.inbox, profile: "default")
     try await a.synchronize(.inbox, profile: "default")
     await #expect(throws: SyncFailure.changed) {
-      try await a.selection(.previewLines, profile: "default", setting: .previewLines(1), resolving: conflict)
+      try await a.selection(
+        .previewLines, profile: "default", setting: .previewLines(1), resolving: conflict)
     }
     await #expect(throws: SyncFailure.changed) { try await a.setPreviewLines(1) }
     let latest = try await a.selection(.previewLines, profile: "default")
     #expect(latest.competing == .previewLines(2))
-    try await a.selection(.previewLines, profile: "default", setting: .previewLines(1), resolving: latest)
+    try await a.selection(
+      .previewLines, profile: "default", setting: .previewLines(1), resolving: latest)
     try await a.synchronize(.inbox, profile: "default")
     try await b.synchronize(.inbox, profile: "default")
     #expect(try await b.selection(.previewLines, profile: "default").choice == .previewLines(1))
     try await a.setPreviewLines(3)
     #expect(try await a.selection(.previewLines, profile: work).choice == .previewLines(3))
     #expect(try await a.selection(.previewLines, profile: "default").choice == .previewLines(3))
-    let domain = PreferenceStore.Block.domain("@Example.org", subdomains: true, exempt: ["Safe@example.org"])
+    let domain = PreferenceStore.Block.domain(
+      "@Example.org", subdomains: true, exempt: ["Safe@example.org"])
     try await a.setBlocked(true, sender: domain, profile: work)
     try await a.synchronize(.blocked, profile: work)
     try await b.synchronize(.blocked, profile: work)
@@ -645,7 +687,9 @@ extension PrivateInboxTests {
     try await replay.setBlocked(true, sender: domain, profile: work)
     try await a.synchronize(.blocked, profile: work)
     #expect(try await a.blocks(profile: work).isEmpty)
-    let encrypted = try Data(contentsOf: directory.appendingPathComponent(services[0]).appendingPathComponent("blocked-senders.enc"))
+    let encrypted = try Data(
+      contentsOf: directory.appendingPathComponent(services[0]).appendingPathComponent(
+        "blocked-senders.enc"))
     #expect(!String(decoding: encrypted, as: UTF8.self).contains("example.org"))
     #expect(!fixture.backend.records[account.id, default: [:]].keys.contains { $0.contains(work) })
     try await a.selection(.markRead, profile: work, setting: .markRead(.manually))

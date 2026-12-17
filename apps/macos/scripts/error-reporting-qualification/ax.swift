@@ -64,7 +64,8 @@ case "wait": _ = locate(arguments[3], timeout)
 default:
   _ = walk(app) { element, depth in
     let role = attribute(element, kAXRoleAttribute) as? String ?? ""
-    print(String(repeating: "  ", count: depth) + role + " " + texts(element).joined(separator: " | "))
+    print(
+      String(repeating: "  ", count: depth) + role + " " + texts(element).joined(separator: " | "))
     return false
   }
 }

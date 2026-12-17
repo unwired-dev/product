@@ -4,7 +4,11 @@ import MailDomain
 /// The view stored by profile-windows.ts. A missing connection must never widen a saved query.
 public enum MailView: Sendable, Equatable {
   public enum Role: String, Sendable, Codable {
-    case sent = "SENT", archive = "ARCHIVE", all = "ALL_MAIL", spam = "SPAM", trash = "TRASH"
+    case sent = "SENT"
+    case archive = "ARCHIVE"
+    case all = "ALL_MAIL"
+    case spam = "SPAM"
+    case trash = "TRASH"
   }
   case inboxes, pins, unified(Role), folder(connection: String, name: String)
 }
@@ -33,7 +37,9 @@ public struct MailboxProjection: Sendable {
   public struct Row: Identifiable, Sendable {
     public let id: ID
     public var message: InboxMessage { source.message }
-    public var pin: PinID { .init(scope: id.thread.scope, profile: id.thread.profile, key: source.pinKey) }
+    public var pin: PinID {
+      .init(scope: id.thread.scope, profile: id.thread.profile, key: source.pinKey)
+    }
     public let savedBody: Bool?
     let source: MailboxWorker.Row
 
@@ -41,12 +47,17 @@ public struct MailboxProjection: Sendable {
       source = row
       self.savedBody = savedBody
       let message = row.message
-      id = ID(thread: ThreadID(scope: scope, profile: profile, thread: message.threadId.isEmpty ? message.id : message.threadId),
+      id = ID(
+        thread: ThreadID(
+          scope: scope, profile: profile,
+          thread: message.threadId.isEmpty ? message.id : message.threadId),
         message: message.id, receivedAt: message.receivedAt)
     }
 
     static func newer(_ a: Self, _ b: Self) -> Bool {
-      if a.message.receivedAt != b.message.receivedAt { return a.message.receivedAt > b.message.receivedAt }
+      if a.message.receivedAt != b.message.receivedAt {
+        return a.message.receivedAt > b.message.receivedAt
+      }
       let left = a.id.thread.scope.connection.id, right = b.id.thread.scope.connection.id
       return left == right ? a.message.id > b.message.id : left < right
     }
@@ -100,8 +111,11 @@ extension InboxState {
   func route(_ view: MailView, roles: Set<String>, choices: [String: String]) -> [String] {
     let folders = imap?.folders.resolving(choices).filter(\.selectable)
     let custom = (labels ?? []).map(\.id)
-    let graphViews = roles.union((views ?? []).map(\.label)).union((graphHistory?.folders ?? []).map(\.folder))
-    let offered = isGraph ? graphViews.union(custom) : Set(custom + ["ALL_MAIL", "ARCHIVED", "SENT", "SPAM", "TRASH"])
+    let graphViews = roles.union((views ?? []).map(\.label)).union(
+      (graphHistory?.folders ?? []).map(\.folder))
+    let offered =
+      isGraph
+      ? graphViews.union(custom) : Set(custom + ["ALL_MAIL", "ARCHIVED", "SENT", "SPAM", "TRASH"])
     switch view {
     case .inboxes: return ["INBOX"]
     case .pins:
@@ -109,22 +123,29 @@ extension InboxState {
       return ["INBOX"] + offered.sorted().filter { $0 != "INBOX" }
     case .folder(_, let name):
       if name == "INBOX" { return [name] }
-      if let folders { return folders.contains { $0.name.utf8.elementsEqual(name.utf8) } ? [name] : ["INBOX"] }
+      if let folders {
+        return folders.contains { $0.name.utf8.elementsEqual(name.utf8) } ? [name] : ["INBOX"]
+      }
       return offered.contains(name) ? [name] : ["INBOX"]
     case .unified(let role):
       if let folders {
         if role == .all {
           guard !folders.contains(where: { $0.roles.contains("all") }),
-            folders.unique("junk") != nil, folders.unique("trash") != nil else { return [] }
-          return folders.filter { Set($0.roles).isDisjoint(with: ["junk", "trash", "flagged"]) }.map(\.name)
+            folders.unique("junk") != nil, folders.unique("trash") != nil
+          else { return [] }
+          return folders.filter { Set($0.roles).isDisjoint(with: ["junk", "trash", "flagged"]) }
+            .map(\.name)
         }
         let key = role == .spam ? "junk" : role.rawValue.lowercased()
         guard let name = folders.unique(key),
-          !folders.contains(where: { $0.name == name && $0.roles.contains("all") }) else { return [] }
+          !folders.contains(where: { $0.name == name && $0.roles.contains("all") })
+        else { return [] }
         return [name]
       }
       if !isGraph { return [role == .archive ? "ARCHIVED" : role.rawValue] }
-      if role == .all { return ["INBOX"] + offered.subtracting(["INBOX", "SPAM", "TRASH"]).sorted() }
+      if role == .all {
+        return ["INBOX"] + offered.subtracting(["INBOX", "SPAM", "TRASH"]).sorted()
+      }
       return graphViews.contains(role.rawValue) ? [role.rawValue] : []
     }
   }

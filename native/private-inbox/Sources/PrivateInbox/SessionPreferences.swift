@@ -28,19 +28,23 @@ extension SessionVault {
     }.1
   }
 
-  public func savePreferences(_ file: PreferenceFile, account: String, revision: Int, document: String)
+  public func savePreferences(
+    _ file: PreferenceFile, account: String, revision: Int, document: String
+  )
     async throws -> Int
   {
     try await store.draftWork { cache, owner in
       guard owner == account else { throw PrivateInboxError.mailboxInvalidated }
-      let commit = switch file {
-      case .inbox: cache.commitInboxPreferenceDocument
-      case .reading: cache.commitReadingPreferenceDocument
-      case .compose: cache.commitComposePreferenceDocument
-      case .blocked: cache.commitBlockedSenderDocument
+      let commit =
+        switch file {
+        case .inbox: cache.commitInboxPreferenceDocument
+        case .reading: cache.commitReadingPreferenceDocument
+        case .compose: cache.commitComposePreferenceDocument
+        case .blocked: cache.commitBlockedSenderDocument
+        }
+      do { return try commit(owner, revision, document) } catch PrivateInboxError.conflict {
+        throw WriteFailure.changed
       }
-      do { return try commit(owner, revision, document) }
-      catch PrivateInboxError.conflict { throw WriteFailure.changed }
     }.1
   }
 
@@ -53,26 +57,32 @@ extension SessionVault {
       guard let session = sync.session else { throw RegistrationError.unavailable }
       guard let row = try await sync.backend.get(session, sync.product, id) else { return nil }
       guard row.payloadIdentifier == id else { throw WriteFailure.changed }
-      let bytes = try sync.ring.open(record: row.encryptedPayload, account: account,
+      let bytes = try sync.ring.open(
+        record: row.encryptedPayload, account: account,
         identifier: id, schemaVersion: R.schemaVersion)
       let record = try JSONDecoder().decode(R.self, from: bytes)
       guard record.id == profile, record.version > 0, record.version < Int.max,
-        let document = record.content else { throw WriteFailure.changed }
+        let document = record.content
+      else { throw WriteFailure.changed }
       return (record.version, row.updatedAt, document)
     }
-    do { return try await pull(file.record) }
-    catch { try await store.draftSyncFailure(owner: account, error: error); throw error }
+    do { return try await pull(file.record) } catch {
+      try await store.draftSyncFailure(owner: account, error: error); throw error
+    }
   }
 
-  public func pushPreferences(_ file: PreferenceFile, account: String, profile: String,
-    document: String, version: Int, expected: Double?) async throws -> Bool
-  {
+  public func pushPreferences(
+    _ file: PreferenceFile, account: String, profile: String,
+    document: String, version: Int, expected: Double?
+  ) async throws -> Bool {
     let sync = try await store.prepareDraftSync(owner: account)
     func push<R: SyncedRecord>(_ type: R.Type) async throws -> Bool {
-      let result = try await sync.push(R(id: profile, version: version, content: document), expected: expected)
+      let result = try await sync.push(
+        R(id: profile, version: version, content: document), expected: expected)
       return result["committed"] as? Bool == true
     }
-    do { return try await push(file.record) }
-    catch { try await store.draftSyncFailure(owner: account, error: error); throw error }
+    do { return try await push(file.record) } catch {
+      try await store.draftSyncFailure(owner: account, error: error); throw error
+    }
   }
 }

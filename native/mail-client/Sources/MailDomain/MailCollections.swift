@@ -6,6 +6,9 @@ public typealias CollectionRecord = (id: String, version: Int, updatedAt: Double
   var account: MailboxScope.Account { get }
   func open(_ file: MailCollection) async throws -> StoredPreferences
   func save(_ file: MailCollection, document: String, expected: Int) async throws -> Int
-  func pull(_ file: MailCollection, known: [String]) async throws -> (records: [CollectionRecord], unreadable: [String])
-  func push(_ file: MailCollection, id: String, version: Int, content: String, expected: Double?) async throws -> Double?
+  func pull(_ file: MailCollection, known: [String]) async throws -> (
+    records: [CollectionRecord], unreadable: [String]
+  )
+  func push(_ file: MailCollection, id: String, version: Int, content: String, expected: Double?)
+    async throws -> Double?
 }

@@ -186,7 +186,8 @@ extension ProductRegistrationReceipt {
       let deviceId = reply.trustedDeviceId ?? reply.pendingDeviceId,
       let credential = reply.trustedDeviceCredential ?? reply.pendingDeviceCredential,
       !reply.productAccountId.isEmpty, !deviceId.isEmpty,
-      credential.utf8.count == 64, credential.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil
+      credential.utf8.count == 64,
+      credential.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil
     else { throw RegistrationError.unavailable }
     self.init(
       productAccountId: reply.productAccountId, trustedDeviceId: deviceId,
@@ -306,7 +307,8 @@ struct SavedRegistration: Codable {
   }
 
   var legacyCacheConnection: String? {
-    legacyMailboxConnection ?? (mailboxes == nil ? mailbox.map { MailboxConnection.id(subject: $0.subject) } : nil)
+    legacyMailboxConnection
+      ?? (mailboxes == nil ? mailbox.map { MailboxConnection.id(subject: $0.subject) } : nil)
   }
 
   func connection(_ id: String) -> MailboxConnection? { connections.first { $0.id == id } }
@@ -393,7 +395,9 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
   var mailboxGenerations: [String: UUID] = [:] {
     didSet {
       closeStaleImapSessions()
-      imapReplies = imapReplies.filter { mailboxGenerations[$0.key]?.uuidString == $0.value.generation }
+      imapReplies = imapReplies.filter {
+        mailboxGenerations[$0.key]?.uuidString == $0.value.generation
+      }
     }
   }
   var imapReplies: [String: GmailMailboxAccess.MoveReply] = [:]
@@ -458,7 +462,8 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
   }
 
   func load(requireCompatible: Bool = false) throws -> SavedRegistration? {
-    try Self.load(keys: keys, deployment: deployment, clientID: clientID, requireCompatible: requireCompatible)
+    try Self.load(
+      keys: keys, deployment: deployment, clientID: clientID, requireCompatible: requireCompatible)
   }
 
   nonisolated static func load(
@@ -869,7 +874,8 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
       next.connections += [
         MailboxConnection(
           credential: credential, receipt: receipt, imap: imap, smtp: smtp,
-          smtpCredential: smtpCredential, epoch: UUID().uuidString, observed: vault?.descriptorEpochs == nil ? nil : true,
+          smtpCredential: smtpCredential, epoch: UUID().uuidString,
+          observed: vault?.descriptorEpochs == nil ? nil : true,
           observedEpoch: observedEpoch)
       ]
     } else {
@@ -949,7 +955,8 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
       ]
     saved.mailboxCacheRemovals = Array(Set((saved.mailboxCacheRemovals ?? []) + [id])).sorted()
     if let routeRemoval {
-      saved.pushRouteRemovals = Array(Set((saved.pushRouteRemovals ?? []) + [routeRemoval])).sorted()
+      saved.pushRouteRemovals = Array(Set((saved.pushRouteRemovals ?? []) + [routeRemoval]))
+        .sorted()
     }
     // Credentials leave the durable record before cleanup suspends; its locator stays retryable.
     // TypeScript then synchronizes the removal to Product Sync.
@@ -1083,7 +1090,8 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
         throw RegistrationError.unavailable
       }
     } else {
-      let failure = deleting
+      let failure =
+        deleting
         ? try? decoder.decode(Failure.self, from: data)
         : try? decoder.decode(Envelope.self, from: data).errorData
       if failure?.code == "PRODUCT_ACCOUNT_DELETED" {

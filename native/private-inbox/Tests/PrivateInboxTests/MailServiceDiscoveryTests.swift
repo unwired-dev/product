@@ -29,7 +29,8 @@ struct MailServiceDiscoveryTests {
 
   @Test func choosesAmongTheLowestPriorityInProportionToWeight() {
     let records = [
-      MailServiceDiscovery.Record(priority: 10, weight: 50, port: 993, target: "backup.example.org"),
+      MailServiceDiscovery.Record(
+        priority: 10, weight: 50, port: 993, target: "backup.example.org"),
       .init(priority: 0, weight: 20, port: 993, target: "imap.example.org"),
       .init(priority: 0, weight: 5, port: 993, target: "light.example.org"),
       .init(priority: 0, weight: 0, port: 993, target: "spare.example.org"),

@@ -229,7 +229,8 @@ final class UnwiredNotifications: NSObject, UNUserNotificationCenterDelegate, Se
 @MainActor final class NotificationTaps {
   static let shared = NotificationTaps()
   private var queued: [[String: String]] = []
-  private var readers: [String: (id: String, continuation: CheckedContinuation<[String: String]?, Never>)] = [:]
+  private var readers:
+    [String: (id: String, continuation: CheckedContinuation<[String: String]?, Never>)] = [:]
 
   #if os(macOS)
     private var unhiding: [@MainActor () -> Void] = []
@@ -241,7 +242,7 @@ final class UnwiredNotifications: NSObject, UNUserNotificationCenterDelegate, Se
         MainActor.assumeIsolated {
           let waiting = NotificationTaps.shared.unhiding
           NotificationTaps.shared.unhiding = []
-          waiting.forEach { $0() }
+          for resume in waiting { resume() }
         }
       }
     }
@@ -271,7 +272,8 @@ final class UnwiredNotifications: NSObject, UNUserNotificationCenterDelegate, Se
       }
       let key = NSApp.keyWindow?.identifier?.rawValue
       let sorted = readers.keys.sorted()
-      let window = readers.keys.first { "inbox-window-\($0)" == key }
+      let window =
+        readers.keys.first { "inbox-window-\($0)" == key }
         ?? sorted.first { Self.window($0)?.isVisible == true } ?? sorted.first
       NSApp.activate()
       // With no reader waiting, an open Inbox comes forward now; the window that reads the queued
@@ -445,7 +447,8 @@ extension UnwiredRegistration {
         let center = UNUserNotificationCenter.current()
         let shown = { (id: String) in id.hasPrefix("send-reminder.preview.") }
         center.removePendingNotificationRequests(
-          withIdentifiers: await center.pendingNotificationRequests().map(\.identifier).filter(shown))
+          withIdentifiers: await center.pendingNotificationRequests().map(\.identifier).filter(
+            shown))
         center.removeDeliveredNotifications(
           withIdentifiers: await center.deliveredNotifications().map(\.request.identifier).filter(
             shown))
@@ -605,7 +608,9 @@ extension UnwiredRegistration {
         content.sound = silent.contains(profile) ? nil : sound
         content.categoryIdentifier = "new-mail.\(connection)"
         content.threadIdentifier = profile
-        content.userInfo = ["account": account, "epoch": epoch, "connection": connection, "message": message]
+        content.userInfo = [
+          "account": account, "epoch": epoch, "connection": connection, "message": message,
+        ]
         do {
           try await UNUserNotificationCenter.current().add(
             UNNotificationRequest(identifier: id, content: content, trigger: nil))
@@ -810,7 +815,9 @@ extension UnwiredRegistration {
     _ window: String, reader: String, resolve: @escaping RCTPromiseResolveBlock,
     reject: @escaping RCTPromiseRejectBlock
   ) {
-    Task { @MainActor in resolve(await NotificationTaps.shared.next(window, reader: reader) ?? NSNull()) }
+    Task { @MainActor in
+      resolve(await NotificationTaps.shared.next(window, reader: reader) ?? NSNull())
+    }
   }
 
   @objc(stopOpenedNotifications:reader:resolver:rejecter:)

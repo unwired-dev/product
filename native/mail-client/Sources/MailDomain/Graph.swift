@@ -11,7 +11,8 @@ public enum GraphRequest: Sendable {
 }
 
 public protocol AttachmentStore: Sendable {
-  func save(name: String, bytes: Data, protecting: Set<String>) async throws(MailboxFailure) -> String
+  func save(name: String, bytes: Data, protecting: Set<String>) async throws(MailboxFailure)
+    -> String
   func discard(_ file: String) async throws(MailboxFailure)
 }
 

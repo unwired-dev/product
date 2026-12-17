@@ -30,8 +30,10 @@ import Testing
     try await hook?()
     return snapshot
   }
-  func commit(_ document: String, expected: Int, keep: [String], consuming: String?,
-    closingEmpty: EmptyDraftClose?) async throws -> Int {
+  func commit(
+    _ document: String, expected: Int, keep: [String], consuming: String?,
+    closingEmpty: EmptyDraftClose?
+  ) async throws -> Int {
     let hook = beforeCommit
     beforeCommit = nil
     try await hook?()
@@ -42,7 +44,9 @@ import Testing
       self.document = self.document?.replacingOccurrences(of: "waiting", with: "queued")
       throw DraftFailure.stale
     }
-    if let close = closingEmpty, let record = recovery[close.id], !close.tokens.contains(record.token) {
+    if let close = closingEmpty, let record = recovery[close.id],
+      !close.tokens.contains(record.token)
+    {
       return expected
     }
     if let consuming { recovery = recovery.filter { $0.value.token != consuming } }
@@ -79,10 +83,16 @@ import Testing
     }
     return Double(version)
   }
-  func upload(id: String, digest: String, size: Int) async throws { throw DraftFailure.missingAsset }
-  func download(id: String, digest: String, size: Int) async throws -> Data { throw DraftFailure.missingAsset }
+  func upload(id: String, digest: String, size: Int) async throws {
+    throw DraftFailure.missingAsset
+  }
+  func download(id: String, digest: String, size: Int) async throws -> Data {
+    throw DraftFailure.missingAsset
+  }
   func bytes(id: String, digest: String) async throws -> Data {
-    guard let bytes = stored[id], retained.contains(id) || !recovery.isEmpty else { throw DraftFailure.missingAsset }
+    guard let bytes = stored[id], retained.contains(id) || !recovery.isEmpty else {
+      throw DraftFailure.missingAsset
+    }
     return bytes
   }
   func pickedBytes(_ url: URL) async throws -> Data { throw DraftFailure.unavailable }
@@ -95,10 +105,13 @@ import Testing
 
 @Test @MainActor func semanticSaveRebasesOverDeliveryAndPreservesCompetingEditors() async throws {
   let vault = DraftFixture()
-  let header = #""connection":"one","from":"a@example.org","to":[],"cc":[],"bcc":[],"subject":"Test","updatedAt":1"#
-  let paragraph = #"{"kind":"paragraph","spans":[{"text":"é","marks":["bold"],"link":"https://example.org","font":"Arial, sans-serif"}]}"#
+  let header =
+    #""connection":"one","from":"a@example.org","to":[],"cc":[],"bcc":[],"subject":"Test","updatedAt":1"#
+  let paragraph =
+    #"{"kind":"paragraph","spans":[{"text":"é","marks":["bold"],"link":"https://example.org","font":"Arial, sans-serif"}]}"#
   let image = #"{"id":"inline01","name":"pic","type":"image/png","state":"importing"}"#
-  let file = #"{"id":"outbox01","name":"file","type":"","state":"complete","size":1,"digest":"\#(String(repeating: "a", count: 64))"}"#
+  let file =
+    #"{"id":"outbox01","name":"file","type":"","state":"complete","size":1,"digest":"\#(String(repeating: "a", count: 64))"}"#
   vault.document = """
     {"version":1,"drafts":[{"id":"one",\(header),"entries":{"cc":"draft@"},"copies":true,
     "body":[\(paragraph),{"kind":"table","rows":[[{"blocks":[\(paragraph)],"columns":2,"header":true}]]}],
@@ -330,7 +343,8 @@ func ambiguousCopyCannotTakeOverTheDeletedDraft(tag: String, timestamps: [Double
   #expect(try await repo.list(profile: "personal").isEmpty)
   let complete = try #require(reader.value.attachments?.first)
   #expect(try await reader.bytes(for: complete) == data)
-  _ = try await repo.create(Draft(connection: "one", from: "a@example.org", updatedAt: 2), profile: "personal")
+  _ = try await repo.create(
+    Draft(connection: "one", from: "a@example.org", updatedAt: 2), profile: "personal")
   #expect(try await reader.bytes(for: complete) == data)
 }
 
@@ -362,7 +376,9 @@ func pendingDraftReadKeepsBytesAcrossPeerDeletion(adopting: Bool) async throws {
   // Suspend the first read after it sees the file. A second, failed open
   // must not release the first reader's hold before the deletion commits.
   vault.beforeRead = {
-    await #expect(throws: DraftFailure.stale) { try await repo.open(id: draft.id, profile: "other") }
+    await #expect(throws: DraftFailure.stale) {
+      try await repo.open(id: draft.id, profile: "other")
+    }
     try await repo.synchronize()
   }
   let reader: DraftSession
@@ -375,6 +391,7 @@ func pendingDraftReadKeepsBytesAcrossPeerDeletion(adopting: Bool) async throws {
   #expect(try await repo.list(profile: "personal").map(\.draft) == [other])
   #expect(try await reader.bytes(for: file) == bytes)
   try await reader.close()
-  _ = try await repo.create(Draft(connection: "one", from: "a@example.org", updatedAt: 2), profile: "personal")
+  _ = try await repo.create(
+    Draft(connection: "one", from: "a@example.org", updatedAt: 2), profile: "personal")
   #expect(!vault.retained.contains(file.id))
 }

@@ -40,8 +40,9 @@ struct ProductSyncBackend {
     (ProductSignInIdentity, ProductRegistrationReceipt, String, EncryptedPayload, Double?)
       async throws -> StoredPayload
   // One record, or nil when none is stored.
-  var get: (ProductSignInIdentity, ProductRegistrationReceipt, String) async throws -> StoredPayload? =
-    { _, _, _ in throw RegistrationError.unavailable }
+  var get:
+    (ProductSignInIdentity, ProductRegistrationReceipt, String) async throws -> StoredPayload? =
+      { _, _, _ in throw RegistrationError.unavailable }
   // Claims an opaque Draft delivery identifier for this Trusted Device: true when it holds the
   // claim, the first to ask or asking again, false when another device holds it. The device
   // credential alone proves it, without a Product Sign-In.
@@ -359,8 +360,9 @@ extension RegistrationStore {
   ) throws {
     guard let product = try saved().product, var vault = try loadVault(product.productAccountId)
     else { throw RegistrationError.unavailable }
-    guard vault.readMailboxes != addresses || vault.savedMailboxes != confirmed
-      || vault.descriptorEpochs != epochs
+    guard
+      vault.readMailboxes != addresses || vault.savedMailboxes != confirmed
+        || vault.descriptorEpochs != epochs
     else { return }
     vault.readMailboxes = addresses
     vault.savedMailboxes = confirmed

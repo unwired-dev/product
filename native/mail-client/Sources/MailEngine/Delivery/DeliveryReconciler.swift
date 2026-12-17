@@ -22,17 +22,23 @@ import MailDomain
   }
 
   // SMTP ambiguity permits a lookup only. APPEND requires a durable acceptance.
-  func sentCopy(_ entry: OutboxEntry, from mailbox: DeliveryMailbox,
-    permitted: @escaping @MainActor () -> Bool) async throws -> String?
-  {
+  func sentCopy(
+    _ entry: OutboxEntry, from mailbox: DeliveryMailbox,
+    permitted: @escaping @MainActor () -> Bool
+  ) async throws -> String? {
     guard let smtp = vault as? any SMTPDelivery, let id = entry.messageId,
-      mailbox.provider == .imap else { throw DraftFailure.invalid }
+      mailbox.provider == .imap
+    else { throw DraftFailure.invalid }
     let reader = IMAPReader(transport: try smtp.imap(mailbox))
     return try await reader.session { session in
-      guard let folder = try await session.listing().folders.unique("sent") else { throw DeliveryFailure.sentFolder }
+      guard let folder = try await session.listing().folders.unique("sent") else {
+        throw DeliveryFailure.sentFolder
+      }
       let matches: IMAPReader.Matches = try await session.read(.sent(folder, messageID: id))
       try matches.validate(limit: 2)
-      guard permitted(), try vault.sender(mailbox.connection) == mailbox else { throw DraftFailure.stale }
+      guard permitted(), try vault.sender(mailbox.connection) == mailbox else {
+        throw DraftFailure.stale
+      }
       if entry.state != .filing { return matches.total == 1 ? id : nil }
       if matches.total == 0 {
         try await smtp.append(entry.message, folder: folder, session: session.id, from: mailbox) {
@@ -54,25 +60,34 @@ import MailDomain
     let payload: Payload
   }
 
-  func find(_ entry: OutboxEntry, from mailbox: DeliveryMailbox, permitted: @escaping @MainActor () -> Bool) async throws -> String? {
+  func find(
+    _ entry: OutboxEntry, from mailbox: DeliveryMailbox, permitted: @escaping @MainActor () -> Bool
+  ) async throws -> String? {
     if mailbox.provider == .imap {
       return try await sentCopy(entry, from: mailbox, permitted: permitted)
     }
-    return try await find(boundary: entry.boundary, messageId: entry.messageId, from: mailbox, permitted: permitted)
+    return try await find(
+      boundary: entry.boundary, messageId: entry.messageId, from: mailbox, permitted: permitted)
   }
 
-  func find(boundary: String?, messageId: String?, from mailbox: DeliveryMailbox,
-    permitted: @escaping @MainActor () -> Bool) async throws -> String?
-  {
-    guard permitted(), try vault.sender(mailbox.connection) == mailbox else { throw DraftFailure.stale }
+  func find(
+    boundary: String?, messageId: String?, from mailbox: DeliveryMailbox,
+    permitted: @escaping @MainActor () -> Bool
+  ) async throws -> String? {
+    guard permitted(), try vault.sender(mailbox.connection) == mailbox else {
+      throw DraftFailure.stale
+    }
     if mailbox.provider == .microsoft {
-      guard let id = messageId, id.wholeMatch(of: #/[a-zA-Z0-9_.-]{1,200}@[a-zA-Z0-9_.-]{1,200}/#) != nil else { return nil }
+      guard let id = messageId,
+        id.wholeMatch(of: #/[a-zA-Z0-9_.-]{1,200}@[a-zA-Z0-9_.-]{1,200}/#) != nil
+      else { return nil }
       let path = GraphReader.root + GraphReader.path("SENT") + "/messages"
       let url = path + "?$filter=internetMessageId%20eq%20'%3C\(id)%3E'&$select=id&$top=2"
       let reply = try await vault.graphSent(mailbox, url: url)
       guard permitted(), try vault.sender(mailbox.connection) == mailbox, reply.status == 200,
         let copies = try? JSONDecoder().decode(GraphPage.self, from: Data(reply.body.utf8)).value,
-        copies.count == 1, GraphReader.valid(copies[0].id) else { return nil }
+        copies.count == 1, GraphReader.valid(copies[0].id)
+      else { return nil }
       return copies[0].id
     }
     guard let boundary else { return nil }
@@ -83,7 +98,8 @@ import MailDomain
     var match: String?
     for item in ids {
       guard permitted(), try vault.sender(mailbox.connection) == mailbox,
-        item.id.wholeMatch(of: #/[a-zA-Z0-9]{1,100}/#) != nil else { return nil }
+        item.id.wholeMatch(of: #/[a-zA-Z0-9]{1,100}/#) != nil
+      else { return nil }
       let evidence = try await vault.sent(mailbox, message: item.id)
       if evidence.status == 404 { continue }
       guard evidence.status == 200 else { return nil }

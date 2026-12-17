@@ -10,7 +10,8 @@ extension SessionVault {
     await beginRestoration()
     defer { endCommand() }
     if let token { store.wakes.device = PushDevice(token: token) }
-    try await store.pushDeviceChanged(device: store.wakes.device, topic: topic,
+    try await store.pushDeviceChanged(
+      device: store.wakes.device, topic: topic,
       now: Date.now.timeIntervalSince1970 * 1000)
   }
 

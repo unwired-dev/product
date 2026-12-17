@@ -49,7 +49,8 @@ public protocol CachedBodyStore: MailboxStore {
 }
 
 public protocol WritableBodyStore: CachedBodyStore {
-  func cache(_ document: String, id: String, protectedIDs: [String], revision: MailboxRevision) async throws(MailboxFailure)
+  func cache(_ document: String, id: String, protectedIDs: [String], revision: MailboxRevision)
+    async throws(MailboxFailure)
 }
 
 /// Local data for an app-issued placeholder. Never a sender-supplied URL.

@@ -211,7 +211,9 @@ private final class ReportingHTTPDelegate: NSObject, URLSessionTaskDelegate, @un
     }
   }
 
-  func consent(enabled: Bool, renewIdentity: Bool, expectedGeneration: Int? = nil) throws -> [String: Any] {
+  func consent(enabled: Bool, renewIdentity: Bool, expectedGeneration: Int? = nil) throws
+    -> [String: Any]
+  {
     var value: State
     var purgeFailed = false
     if !enabled {
@@ -447,10 +449,13 @@ private final class ReportingHTTPDelegate: NSObject, URLSessionTaskDelegate, @un
       (data, status) = try await withCheckedThrowingContinuation { continuation in
         let task = session.dataTask(with: request) { data, response, error in
           if let error {
-            let offline = (error as? URLError).map {
-              [.notConnectedToInternet, .networkConnectionLost, .dataNotAllowed,
-                .internationalRoamingOff].contains($0.code)
-            } ?? false
+            let offline =
+              (error as? URLError).map {
+                [
+                  .notConnectedToInternet, .networkConnectionLost, .dataNotAllowed,
+                  .internationalRoamingOff,
+                ].contains($0.code)
+              } ?? false
             continuation.resume(throwing: offline ? ReportingError.offline : ReportingError.retry)
             return
           }
@@ -503,7 +508,8 @@ private final class ReportingHTTPDelegate: NSObject, URLSessionTaskDelegate, @un
   public func state() throws -> (enabled: Bool, generation: Int, deletion: String) {
     let snapshot = store.read()
     guard snapshot["available"] as? Bool == true, let generation = snapshot["generation"] as? Int,
-      let enabled = snapshot["enabled"] as? Bool else { throw ReportingError.unavailable }
+      let enabled = snapshot["enabled"] as? Bool
+    else { throw ReportingError.unavailable }
     let document = try ReportingDocument.decode(snapshot["document"] as? String, now: store.now())
     return (enabled, generation, document.deletion)
   }
@@ -515,7 +521,9 @@ private final class ReportingHTTPDelegate: NSObject, URLSessionTaskDelegate, @un
 
   public func beginDeletion(generation: Int) throws {
     do {
-      guard try store.save(generation: generation, document: ReportingDocument(deletion: "pending").encoded())
+      guard
+        try store.save(
+          generation: generation, document: ReportingDocument(deletion: "pending").encoded())
       else { throw ReportingError.stale }
     } catch {
       try store.disableForAccountRemoval()
@@ -532,9 +540,9 @@ private final class ReportingHTTPDelegate: NSObject, URLSessionTaskDelegate, @un
       case "pending": phase = "pending"
       default: phase = "failed"
       }
-    } catch ReportingError.offline { phase = "offline" }
-    catch { phase = "failed" }
-    guard try store.save(generation: generation, document: ReportingDocument(deletion: phase).encoded())
+    } catch ReportingError.offline { phase = "offline" } catch { phase = "failed" }
+    guard
+      try store.save(generation: generation, document: ReportingDocument(deletion: phase).encoded())
     else { throw ReportingError.stale }
   }
 
@@ -556,7 +564,8 @@ private final class ReportingHTTPDelegate: NSObject, URLSessionTaskDelegate, @un
       batch = batch.dropLast()
       body = try JSONEncoder().encode(["reports": Array(batch)])
     }
-    let result = try await store.request(operation: "capture", body: String(decoding: body, as: UTF8.self),
+    let result = try await store.request(
+      operation: "capture", body: String(decoding: body, as: UTF8.self),
       generation: generation)
     guard result["status"] as? String == "accepted" else {
       return (false, result["retryAfterMs"] as? Int ?? 0)
@@ -564,7 +573,9 @@ private final class ReportingHTTPDelegate: NSObject, URLSessionTaskDelegate, @un
     var current = try store.enabled(generation)
     let accepted = Set(batch.map(\.id))
     current.queue.removeAll { accepted.contains($0.id) }
-    guard try store.save(generation: generation, document: current.encoded()) else { throw ReportingError.stale }
+    guard try store.save(generation: generation, document: current.encoded()) else {
+      throw ReportingError.stale
+    }
     return (!current.queue.isEmpty, nil)
   }
 }

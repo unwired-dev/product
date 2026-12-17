@@ -33,13 +33,16 @@ private final class ControlledMicrosoftHTTP: URLProtocol, @unchecked Sendable {
     let denied = request.value(forHTTPHeaderField: "Authorization") == "Bearer synthetic-denied"
     let body: String
     if url.path.hasSuffix("/token") {
-      body = #"{"access_token":"synthetic-access","refresh_token":"synthetic-refresh","expires_in":3600,"scope":"User.Read Mail.Read"}"#
+      body =
+        #"{"access_token":"synthetic-access","refresh_token":"synthetic-refresh","expires_in":3600,"scope":"User.Read Mail.Read"}"#
     } else if url.path == "/v1.0/me" {
-      body = #"{"id":"synthetic-microsoft","mail":"casey@example.invalid","userPrincipalName":"casey@example.invalid"}"#
+      body =
+        #"{"id":"synthetic-microsoft","mail":"casey@example.invalid","userPrincipalName":"casey@example.invalid"}"#
     } else {
       body = #"{"id":"synthetic-inbox"}"#
     }
-    let response = HTTPURLResponse(url: url, statusCode: denied ? 403 : 200,
+    let response = HTTPURLResponse(
+      url: url, statusCode: denied ? 403 : 200,
       httpVersion: "HTTP/1.1", headerFields: nil)!
     client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
     client?.urlProtocol(self, didLoad: Data(body.utf8))
@@ -82,7 +85,8 @@ private final class ControlledMicrosoftHTTP: URLProtocol, @unchecked Sendable {
       credential: Data("microsoft#\(refreshes)".utf8), accessToken: "synthetic-graph-token",
       scopes: scopes)
   }
-  func signIn(hint: String?, settings: MailboxSettingsAccess?) async throws -> MicrosoftMailIdentity {
+  func signIn(hint: String?, settings: MailboxSettingsAccess?) async throws -> MicrosoftMailIdentity
+  {
     hints.append(hint)
     self.settings.append(settings)
     guard let settings else { return identity() }
@@ -113,8 +117,10 @@ private final class ControlledMicrosoftHTTP: URLProtocol, @unchecked Sendable {
       return try sendReply()
     }
     graphWrites.append(
-      (method, url.absoluteString,
-       body.isEmpty ? [:] : try JSONSerialization.jsonObject(with: body) as? [String: Any] ?? [:]))
+      (
+        method, url.absoluteString,
+        body.isEmpty ? [:] : try JSONSerialization.jsonObject(with: body) as? [String: Any] ?? [:]
+      ))
     return (200, Data(#"{"id":"AAMk-id=","parentFolderId":"AQMk-archive=","isRead":true}"#.utf8))
   }
   func upload(url: URL, body: Data, range: String) async throws -> (Int, Data) {
@@ -173,17 +179,20 @@ extension PrivateInboxTests {
     try await store.synchronizeRegistration()
     let listed = try #require(try store.registration()?["mailboxes"] as? [[String: Any]])
     #expect(listed.map { $0["provider"] as? String } == ["gmail", "microsoft-graph"])
-    #expect(listed.map { $0["address"] as? String } == ["same@example.invalid", "casey@example.invalid"])
+    #expect(
+      listed.map { $0["address"] as? String } == ["same@example.invalid", "casey@example.invalid"])
 
     // TypeScript publishes each descriptor under the record native names, by provider account.
     let ring = try #require(try store.loadVault(account)).ring
     let gmailRecord = try ring.identifier("mailbox", "gmail:synthetic-product-subject")
-    let microsoftRecord = try ring.identifier("mailbox", "microsoft-graph:synthetic-product-subject")
+    let microsoftRecord = try ring.identifier(
+      "mailbox", "microsoft-graph:synthetic-product-subject")
     func synced(_ key: String) throws -> [[String: Any]] {
       let state = try store.productSyncState(try #require(try store.load()))
       return try #require((state?["vault"] as? [String: Any])?[key] as? [[String: Any]])
     }
-    #expect(try synced("mailboxes").map { $0["record"] as? String } == [gmailRecord, microsoftRecord])
+    #expect(
+      try synced("mailboxes").map { $0["record"] as? String } == [gmailRecord, microsoftRecord])
 
     let generation = store.mailboxGeneration(id).uuidString
     let inbox = "https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages?$top=200"
@@ -245,7 +254,9 @@ extension PrivateInboxTests {
     }
     await #expect(throws: PrivateInboxError.tooLarge) {
       _ = try await store.graphSend(
-        segments: [["text": String(repeating: "a", count: RegistrationStore.graphMessageLimit + 1)]],
+        segments: [
+          ["text": String(repeating: "a", count: RegistrationStore.graphMessageLimit + 1)]
+        ],
         connection: id, address: "casey@example.invalid", generation: generation)
     }
     #expect(microsoft.graphSends.count == 1)
@@ -276,14 +287,17 @@ extension PrivateInboxTests {
     _ = try await store.graphModify(
       message: "AAMk-id=", read: nil, folder: nil, categories: ["Travel", "Růžová", "👩‍💻 Work"],
       connection: id, address: "casey@example.invalid", generation: generation)
-    #expect(microsoft.graphWrites.map { "\($0.method) \($0.url)" } == [
-      "PATCH https://graph.microsoft.com/v1.0/me/messages/AAMk-id=",
-      "POST https://graph.microsoft.com/v1.0/me/messages/AAMk-id=/move",
-      "PATCH https://graph.microsoft.com/v1.0/me/messages/AAMk-id=",
-    ])
-    #expect(microsoft.graphWrites.map { $0.body as NSDictionary } == [
-      ["isRead": true], ["destinationId": "archive"], ["categories": ["Travel", "Růžová", "👩‍💻 Work"]],
-    ])
+    #expect(
+      microsoft.graphWrites.map { "\($0.method) \($0.url)" } == [
+        "PATCH https://graph.microsoft.com/v1.0/me/messages/AAMk-id=",
+        "POST https://graph.microsoft.com/v1.0/me/messages/AAMk-id=/move",
+        "PATCH https://graph.microsoft.com/v1.0/me/messages/AAMk-id=",
+      ])
+    #expect(
+      microsoft.graphWrites.map { $0.body as NSDictionary } == [
+        ["isRead": true], ["destinationId": "archive"],
+        ["categories": ["Travel", "Růžová", "👩‍💻 Work"]],
+      ])
     // A category change is the only change, and each name is one line of at most 255 characters.
     for (read, categories) in [
       (true, ["Travel"]), (nil, [""]), (nil, ["Travel\nBcc"]), (nil, ["Travel\u{2028}Bcc"]),
@@ -313,7 +327,8 @@ extension PrivateInboxTests {
       ["scheduledStartDateTime": Date()], ["internalReplyMessage": ["language": "en-US"]],
       ["scheduledEndDateTime": ["dateTime": "2026-12-07T07:00:00", "workingHours": "UTC"]],
       ["scheduledEndDateTime": ["dateTime": 1, "timeZone": "UTC"]],
-      ["scheduledStartDateTime": ["dateTime": "2026-12-07T07:00:00"]], ["scheduledEndDateTime": [:]],
+      ["scheduledStartDateTime": ["dateTime": "2026-12-07T07:00:00"]],
+      ["scheduledEndDateTime": [:]],
       ["internalReplyMessage": String(repeating: "x", count: 1024 * 1024)],
     ] {
       await #expect(throws: RegistrationError.unavailable) {
@@ -374,14 +389,16 @@ extension PrivateInboxTests {
       _ = try await store.graphChangeCategory(
         change: change, connection: id, address: "casey@example.invalid", generation: generation)
     }
-    #expect(microsoft.graphWrites.suffix(3).map { "\($0.method) \($0.url)" } == [
-      "POST \(categories)",
-      "PATCH \(categories)/bac262b7-485d-4739-b436-e31467d64fac",
-      "DELETE \(categories)/bac262b7-485d-4739-b436-e31467d64fac",
-    ])
-    #expect(microsoft.graphWrites.suffix(3).map { $0.body as NSDictionary } == [
-      ["displayName": "👩‍💻 Work", "color": "preset24"], ["color": "none"], [:],
-    ])
+    #expect(
+      microsoft.graphWrites.suffix(3).map { "\($0.method) \($0.url)" } == [
+        "POST \(categories)",
+        "PATCH \(categories)/bac262b7-485d-4739-b436-e31467d64fac",
+        "DELETE \(categories)/bac262b7-485d-4739-b436-e31467d64fac",
+      ])
+    #expect(
+      microsoft.graphWrites.suffix(3).map { $0.body as NSDictionary } == [
+        ["displayName": "👩‍💻 Work", "color": "preset24"], ["color": "none"], [:],
+      ])
     google.gmailRequests = []
     await #expect(throws: RegistrationError.unavailable) {
       _ = try await store.gmail(
@@ -513,7 +530,9 @@ extension PrivateInboxTests {
     #expect(throws: RegistrationError.unavailable) { try code("code=granted&state=other") }
     #expect(throws: RegistrationError.unavailable) { try code("error=access_denied&state=other") }
     #expect(throws: RegistrationError.unavailable) { try code("error=access_denied") }
-    #expect(throws: RegistrationError.unavailable) { try code("code=granted&state=expected&state=other") }
+    #expect(throws: RegistrationError.unavailable) {
+      try code("code=granted&state=expected&state=other")
+    }
     // Outlook.com answers with the redirect URI's trailing slash.
     #expect(
       try GraphMailProvider.authorizationCode(
@@ -541,7 +560,8 @@ extension PrivateInboxTests {
         #expect(query.first { $0.name == "scope" }?.value == GraphMailProvider.scopes)
         #expect(query.first { $0.name == "code_challenge_method" }?.value == "S256")
         let state = try #require(query.first { $0.name == "state" }?.value)
-        return try #require(URL(string: "msauth.dev.unwired.mail://auth?code=synthetic-code&state=" + state))
+        return try #require(
+          URL(string: "msauth.dev.unwired.mail://auth?code=synthetic-code&state=" + state))
       }, session: session)
     let identity = try await provider.signIn(hint: nil, settings: nil)
     #expect(identity.scopes == ["User.Read", "Mail.Read"])
@@ -553,7 +573,9 @@ extension PrivateInboxTests {
       expiresAt: .distantPast, scopes: ["Mail.Read"])
     // A connection granted only reading, or reading and organizing, keeps its grant on refresh;
     // organizing and sending ask again.
-    #expect(GraphMailProvider.refreshScopes(["Mail.Read", "User.Read"]) == "offline_access User.Read Mail.Read")
+    #expect(
+      GraphMailProvider.refreshScopes(["Mail.Read", "User.Read"])
+        == "offline_access User.Read Mail.Read")
     #expect(
       GraphMailProvider.refreshScopes(["https://graph.microsoft.com/Mail.ReadWrite"])
         == "offline_access User.Read Mail.ReadWrite")
@@ -568,15 +590,22 @@ extension PrivateInboxTests {
         "https://graph.microsoft.com/MailboxSettings.Read",
       ]) == GraphMailProvider.scopes + " MailboxSettings.Read")
     #expect(
-      GraphMailProvider.refreshScopes(["Mail.Read", "MailboxSettings.ReadWrite", "MailboxSettings.Read"])
+      GraphMailProvider.refreshScopes([
+        "Mail.Read", "MailboxSettings.ReadWrite", "MailboxSettings.Read",
+      ])
         == "offline_access User.Read Mail.Read MailboxSettings.ReadWrite")
     let refreshed = try await provider.refresh(JSONEncoder().encode(expired))
-    #expect(try JSONDecoder().decode(MicrosoftTokens.self, from: refreshed.credential).refreshToken == "synthetic-refresh")
+    #expect(
+      try JSONDecoder().decode(MicrosoftTokens.self, from: refreshed.credential).refreshToken
+        == "synthetic-refresh")
     let requests = ControlledMicrosoftHTTP.probe.requests()
     let tokenRequests = requests.filter { $0.url?.path.hasSuffix("/token") == true }
     #expect(tokenRequests.count == 2)
     #expect(tokenRequests.allSatisfy { $0.httpMethod == "POST" })
-    #expect(tokenRequests.allSatisfy { $0.value(forHTTPHeaderField: "Content-Type") == "application/x-www-form-urlencoded" })
+    #expect(
+      tokenRequests.allSatisfy {
+        $0.value(forHTTPHeaderField: "Content-Type") == "application/x-www-form-urlencoded"
+      })
     #expect(tokenRequests.allSatisfy { $0.value(forHTTPHeaderField: "Authorization") == nil })
     // A write is sent with its own method, JSON body and immutable IDs.
     let written = try await provider.graph(
@@ -595,7 +624,8 @@ extension PrivateInboxTests {
     #expect(send.httpMethod == "POST")
     #expect(send.value(forHTTPHeaderField: "Content-Type") == "text/plain")
     // An upload session's range goes to its own pre-authorized URL without the Graph token.
-    let uploadURL = "https://outlook.office.com/api/v2.0/me/Messages('AAMk-id=')/AttachmentSessions('s')?authtoken=t"
+    let uploadURL =
+      "https://outlook.office.com/api/v2.0/me/Messages('AAMk-id=')/AttachmentSessions('s')?authtoken=t"
     _ = try await provider.upload(
       url: #require(URL(string: uploadURL)), body: Data([1, 2, 3]), range: "bytes 0-2/3")
     let range = try #require(ControlledMicrosoftHTTP.probe.requests().last)
@@ -607,17 +637,23 @@ extension PrivateInboxTests {
       $0.url?.host == "graph.microsoft.com" && $0.httpMethod == "GET"
     }
     #expect(graph.map { $0.url!.path } == ["/v1.0/me", "/v1.0/me/mailFolders/inbox"])
-    #expect(graph.allSatisfy { $0.value(forHTTPHeaderField: "Authorization") == "Bearer synthetic-access" })
-    #expect(graph.allSatisfy { $0.value(forHTTPHeaderField: "Prefer")?.contains("ImmutableId") == true })
+    #expect(
+      graph.allSatisfy {
+        $0.value(forHTTPHeaderField: "Authorization") == "Bearer synthetic-access"
+      })
+    #expect(
+      graph.allSatisfy { $0.value(forHTTPHeaderField: "Prefer")?.contains("ImmutableId") == true })
     await #expect(throws: RegistrationError.gmailUnavailable) {
-      _ = try await provider.verify(MicrosoftMailIdentity(
-        credential: Data(), accessToken: "synthetic-denied", scopes: ["Mail.Read"]))
+      _ = try await provider.verify(
+        MicrosoftMailIdentity(
+          credential: Data(), accessToken: "synthetic-denied", scopes: ["Mail.Read"]))
     }
     // Offline verification is transient, so the flow keeps the saved Inbox open instead of asking
     // for Microsoft again.
     do {
-      _ = try await provider.verify(MicrosoftMailIdentity(
-        credential: Data(), accessToken: "synthetic-offline", scopes: ["Mail.Read"]))
+      _ = try await provider.verify(
+        MicrosoftMailIdentity(
+          credential: Data(), accessToken: "synthetic-offline", scopes: ["Mail.Read"]))
       Issue.record("Offline verification succeeded")
     } catch {
       #expect(RegistrationStore.rejectionCode(error) == "offline")
@@ -635,7 +671,9 @@ extension PrivateInboxTests {
       "/v1.0/me/messages/AAMk-id=?$select=id,parentFolderId,isRead",
       "/v1.0/me/messages?$search=%22plan%22&$top=20",
     ] {
-      #expect(try RegistrationStore.graphURL("https://graph.microsoft.com" + path).host == "graph.microsoft.com")
+      #expect(
+        try RegistrationStore.graphURL("https://graph.microsoft.com" + path).host
+          == "graph.microsoft.com")
     }
     // A settings feature asks for its mailbox settings grant beside the mail scopes (#3594).
     for (access, scope) in [
@@ -645,10 +683,12 @@ extension PrivateInboxTests {
         clientID: "synthetic-client", callbackScheme: "msauth.dev.unwired.mail",
         authenticate: { url, _ in
           let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
-          #expect(query.first { $0.name == "scope" }?.value == GraphMailProvider.scopes + " " + scope)
+          #expect(
+            query.first { $0.name == "scope" }?.value == GraphMailProvider.scopes + " " + scope)
           #expect(query.first { $0.name == "login_hint" }?.value == "casey@example.invalid")
           let state = try #require(query.first { $0.name == "state" }?.value)
-          return try #require(URL(string: "msauth.dev.unwired.mail://auth?code=synthetic-code&state=" + state))
+          return try #require(
+            URL(string: "msauth.dev.unwired.mail://auth?code=synthetic-code&state=" + state))
         }, session: session)
       _ = try await asking.signIn(hint: "casey@example.invalid", settings: access)
     }
@@ -737,15 +777,19 @@ extension PrivateInboxTests {
       return ["id": asset, "digest": try #require(stored["digest"] as? String)]
     }
     let small = Data((0..<200).map { UInt8(truncatingIfNeeded: $0 &* 7) })
-    let large = Data((0..<(RegistrationStore.graphUploadRange + 10)).map {
-      UInt8(truncatingIfNeeded: $0 &* 13)
-    })
+    let large = Data(
+      (0..<(RegistrationStore.graphUploadRange + 10)).map {
+        UInt8(truncatingIfNeeded: $0 &* 13)
+      })
     let files: [Any] = [
       [
         "asset": try await imported("assetsmall1", small), "name": "chart.png", "type": "image/png",
         "contentId": "assetsmall1@unwired.invalid",
       ],
-      ["asset": try await imported("assetlarge1", large), "name": "plan.pdf", "type": "application/pdf"],
+      [
+        "asset": try await imported("assetlarge1", large), "name": "plan.pdf",
+        "type": "application/pdf",
+      ],
     ]
     let mime = "From: casey@example.invalid\r\nMessage-ID: <m1.b1@example.invalid>\r\n\r\nHello\r\n"
     let messages = "https://graph.microsoft.com/v1.0/me/messages"
@@ -763,7 +807,12 @@ extension PrivateInboxTests {
       case ("POST", "/v1.0/me/messages/AAMk-draft=/attachments"):
         return (body.map { $0.count <= 4 * 1024 * 1024 } == true ? 201 : 413, Data("{}".utf8))
       case ("POST", "/v1.0/me/messages/AAMk-draft=/attachments/createUploadSession"):
-        return (201, Data(#"{"uploadUrl":"https://outlook.office.com/api/v2.0/Messages('AAMk-draft=')/AttachmentSessions('s1')?authtoken=t"}"#.utf8))
+        return (
+          201,
+          Data(
+            #"{"uploadUrl":"https://outlook.office.com/api/v2.0/Messages('AAMk-draft=')/AttachmentSessions('s1')?authtoken=t"}"#
+              .utf8)
+        )
       case ("POST", "/v1.0/me/messages/AAMk-draft=/send"): return try microsoft.sendReply()
       default: return (400, Data())
       }
@@ -782,34 +831,38 @@ extension PrivateInboxTests {
 
     let kept = try await prepare(files)
     #expect(kept["status"] as? Int == 201 && kept["body"] as? String == #"{"id":"AAMk-draft="}"#)
-    #expect(writes.map(\.request) == [
-      "GET https://graph.microsoft.com/v1.0/me/mailFolders/drafts/messages?$filter=internetMessageId%20eq%20'%3Cm1.b1@example.invalid%3E'&$select=id",
-      "DELETE \(messages)/AAMk-left=",
-      "GET https://graph.microsoft.com/v1.0/me/mailFolders/drafts/messages?$filter=internetMessageId%20eq%20'%3Cm1.b1@example.invalid%3E'&$select=id",
-      "POST \(messages)",
-      "POST \(messages)/AAMk-draft=/attachments",
-      "POST \(messages)/AAMk-draft=/attachments/createUploadSession",
-    ])
+    #expect(
+      writes.map(\.request) == [
+        "GET https://graph.microsoft.com/v1.0/me/mailFolders/drafts/messages?$filter=internetMessageId%20eq%20'%3Cm1.b1@example.invalid%3E'&$select=id",
+        "DELETE \(messages)/AAMk-left=",
+        "GET https://graph.microsoft.com/v1.0/me/mailFolders/drafts/messages?$filter=internetMessageId%20eq%20'%3Cm1.b1@example.invalid%3E'&$select=id",
+        "POST \(messages)",
+        "POST \(messages)/AAMk-draft=/attachments",
+        "POST \(messages)/AAMk-draft=/attachments/createUploadSession",
+      ])
     #expect(writes[3].body.flatMap { Data(base64Encoded: $0) } == Data(mime.utf8))
     func json(_ index: Int) throws -> NSDictionary {
       let body = try #require(writes[index].body)
       return try #require(try JSONSerialization.jsonObject(with: body) as? NSDictionary)
     }
-    #expect(try json(4) == [
-      "@odata.type": "#microsoft.graph.fileAttachment", "name": "chart.png",
-      "contentType": "image/png", "isInline": true, "contentId": "assetsmall1@unwired.invalid",
-      "contentBytes": small.base64EncodedString(),
-    ])
-    #expect(try json(5) == [
-      "AttachmentItem": [
-        "attachmentType": "file", "name": "plan.pdf", "contentType": "application/pdf",
-        "isInline": false, "size": large.count,
-      ],
-    ])
-    #expect(microsoft.uploads.map(\.range) == [
-      "bytes 0-\(RegistrationStore.graphUploadRange - 1)/\(large.count)",
-      "bytes \(RegistrationStore.graphUploadRange)-\(large.count - 1)/\(large.count)",
-    ])
+    #expect(
+      try json(4) == [
+        "@odata.type": "#microsoft.graph.fileAttachment", "name": "chart.png",
+        "contentType": "image/png", "isInline": true, "contentId": "assetsmall1@unwired.invalid",
+        "contentBytes": small.base64EncodedString(),
+      ])
+    #expect(
+      try json(5) == [
+        "AttachmentItem": [
+          "attachmentType": "file", "name": "plan.pdf", "contentType": "application/pdf",
+          "isInline": false, "size": large.count,
+        ]
+      ])
+    #expect(
+      microsoft.uploads.map(\.range) == [
+        "bytes 0-\(RegistrationStore.graphUploadRange - 1)/\(large.count)",
+        "bytes \(RegistrationStore.graphUploadRange)-\(large.count - 1)/\(large.count)",
+      ])
     #expect(microsoft.uploads.reduce(Data()) { $0 + $1.body } == large)
     #expect(microsoft.uploads.allSatisfy { $0.url.host == "outlook.office.com" })
 
@@ -817,10 +870,12 @@ extension PrivateInboxTests {
     // leaving room for metadata below that boundary instead of filling 4 MiB with base64 alone.
     for size in [2_500_000, 2_999_999, 3_000_000, 3 * 1024 * 1024 - 1] {
       let bytes = Data(repeating: 0xff, count: size)
-      let file: [Any] = [[
-        "asset": try await imported("assetedge\(size)", bytes),
-        "name": String(repeating: "a", count: 240) + ".bin", "type": "application/octet-stream",
-      ]]
+      let file: [Any] = [
+        [
+          "asset": try await imported("assetedge\(size)", bytes),
+          "name": String(repeating: "a", count: 240) + ".bin", "type": "application/octet-stream",
+        ]
+      ]
       writes = []
       let uploaded = microsoft.uploads.count
       microsoft.uploadReply = { (201, Data()) }
@@ -830,11 +885,14 @@ extension PrivateInboxTests {
         #expect(writes.last?.request == "POST \(messages)/AAMk-draft=/attachments")
         let body = try #require(writes.last?.body)
         #expect(body.count <= 4 * 1024 * 1024)
-        let attachment = try #require(try JSONSerialization.jsonObject(with: body) as? [String: Any])
-        #expect((attachment["contentBytes"] as? String).flatMap { Data(base64Encoded: $0) } == bytes)
+        let attachment = try #require(
+          try JSONSerialization.jsonObject(with: body) as? [String: Any])
+        #expect(
+          (attachment["contentBytes"] as? String).flatMap { Data(base64Encoded: $0) } == bytes)
         #expect(microsoft.uploads.count == uploaded)
       } else {
-        #expect(writes.last?.request == "POST \(messages)/AAMk-draft=/attachments/createUploadSession")
+        #expect(
+          writes.last?.request == "POST \(messages)/AAMk-draft=/attachments/createUploadSession")
         #expect(microsoft.uploads.count == uploaded + 1)
         #expect(microsoft.uploads.last?.body == bytes)
       }
@@ -855,7 +913,8 @@ extension PrivateInboxTests {
     // Sending the draft is the only request whose outcome may be unknown.
     let sent = try await store.graphSendDraft(
       draft: "AAMk-draft=", connection: id, address: address, generation: generation)
-    #expect(sent["status"] as? Int == 202 && writes.last?.request == "POST \(messages)/AAMk-draft=/send")
+    #expect(
+      sent["status"] as? Int == 202 && writes.last?.request == "POST \(messages)/AAMk-draft=/send")
     microsoft.sendReply = { throw GmailRequestInterrupted() }
     await #expect(throws: PrivateInboxError.deliveryUnknown) {
       _ = try await store.graphSendDraft(
@@ -896,17 +955,29 @@ extension PrivateInboxTests {
     #expect(microsoft.uploads.count == uploaded)
     #expect(writes.last?.request == "DELETE \(messages)/AAMk-draft=")
     writes = []
-    let missing: [Any] = [[
-      "asset": ["id": "assetsmall1", "digest": String(repeating: "0", count: 64)],
-      "name": "chart.png", "type": "image/png",
-    ]]
+    let missing: [Any] = [
+      [
+        "asset": ["id": "assetsmall1", "digest": String(repeating: "0", count: 64)],
+        "name": "chart.png", "type": "image/png",
+      ]
+    ]
     await #expect(throws: PrivateInboxError.attachmentMissing) { _ = try await prepare(missing) }
     #expect(writes.last?.request == "DELETE \(messages)/AAMk-draft=")
     // Malformed files or Message-IDs are refused before any request.
     writes = []
     for invalid: [Any] in [
-      [["asset": ["id": "../x", "digest": String(repeating: "0", count: 64)], "name": "a", "type": "image/png"]],
-      [["asset": ["id": "assetsmall1", "digest": String(repeating: "0", count: 64)], "name": "a", "type": "image png"]],
+      [
+        [
+          "asset": ["id": "../x", "digest": String(repeating: "0", count: 64)], "name": "a",
+          "type": "image/png",
+        ]
+      ],
+      [
+        [
+          "asset": ["id": "assetsmall1", "digest": String(repeating: "0", count: 64)], "name": "a",
+          "type": "image png",
+        ]
+      ],
     ] {
       await #expect(throws: RegistrationError.unavailable) { _ = try await prepare(invalid) }
     }
@@ -931,7 +1002,8 @@ extension PrivateInboxTests {
       }
       return try reply(method, url, body)
     }
-    let cleaned = try await store.graphDiscard(messageId: "m1.b1@example.invalid", connection: id,
+    let cleaned = try await store.graphDiscard(
+      messageId: "m1.b1@example.invalid", connection: id,
       address: address, generation: generation)
     #expect(cleaned["status"] as? Int == 204 && remaining.isEmpty)
     // Preparation uses the same complete cleanup before it creates a replacement draft.

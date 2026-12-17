@@ -42,8 +42,10 @@ public struct InboxConnection {
   let assistance: AssistanceSettings?
   let reconnect: () async -> Void
 
-  public init(address: String, worker: MailboxWorker, assistance: AssistanceSettings? = nil,
-    reconnect: @escaping () async -> Void) {
+  public init(
+    address: String, worker: MailboxWorker, assistance: AssistanceSettings? = nil,
+    reconnect: @escaping () async -> Void
+  ) {
     self.address = address
     workers = [worker]
     readOnly = false
@@ -75,7 +77,8 @@ public struct InboxView<Document: View>: View {
   public var body: some View {
     if connections.indices.contains(connection) {
       MailWindow(
-        model: InboxModel(workers: connections[connection].workers, readOnly: connections[connection].readOnly,
+        model: InboxModel(
+          workers: connections[connection].workers, readOnly: connections[connection].readOnly,
           assistance: connections[connection].assistance),
         connections: connections,
         connection: $connection, render: render
@@ -163,7 +166,10 @@ private struct MailWindow<Document: View>: View {
       }
     }
     .tint(colors.primary)
-    .task(id: attempt) { await model.observe(profile: connections[connection].workers.first?.scope.profile ?? "personal") }
+    .task(id: attempt) {
+      await model.observe(
+        profile: connections[connection].workers.first?.scope.profile ?? "personal")
+    }
   }
 
   private var columns: some View {
@@ -199,7 +205,8 @@ private struct MailWindow<Document: View>: View {
               .frame(maxWidth: .infinity, minHeight: scale == 1 ? 28 : 44, alignment: .leading)
               .background(
                 active ? colors.ink.opacity(scheme == .light ? 0.12 : 0.16) : .clear,
-                in: RoundedRectangle(cornerRadius: 6 * scale))
+                in: RoundedRectangle(cornerRadius: 6 * scale)
+              )
               .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -240,9 +247,11 @@ private struct MailWindow<Document: View>: View {
       Reader(render: render, model: model, message: message, compact: compact, narrow: narrow)
         .id(model.selection)
     } else {
-      Text("No Thread Selected").font(scale == 1 ? .title3 : .body).foregroundStyle(colors.secondary)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(colors.content.ignoresSafeArea())
+      Text("No Thread Selected").font(scale == 1 ? .title3 : .body).foregroundStyle(
+        colors.secondary
+      )
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
+      .background(colors.content.ignoresSafeArea())
     }
   }
 
@@ -258,7 +267,8 @@ private struct MailWindow<Document: View>: View {
             #if os(iOS)
               Text("Inbox").font(.headline).frame(minHeight: 23)
             #endif
-            Text(subtitle).font(scale == 1 ? .subheadline : .footnote).foregroundStyle(colors.secondary)
+            Text(subtitle).font(scale == 1 ? .subheadline : .footnote).foregroundStyle(
+              colors.secondary)
           }
           if model.readOnly {
             Text("Read only until refreshed").font(.caption)
@@ -290,7 +300,8 @@ private struct MailWindow<Document: View>: View {
                 .frame(minHeight: compact ? 38 : 32 * scale)
                 .padding(.horizontal, compact ? 4 : 10 * scale)
               }
-              let next = snapshot.rows.indices.contains(index + 1) ? snapshot.rows[index + 1].message : nil
+              let next =
+                snapshot.rows.indices.contains(index + 1) ? snapshot.rows[index + 1].message : nil
               messageRow(row, separator: next?.day == day)
             }
             if let page = snapshot.nextPage {

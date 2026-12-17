@@ -20,13 +20,18 @@ extension Array where Element == Draft.Block {
     let prefix = zip(old, input).prefix { $0.utf8.elementsEqual($1.utf8) }.count
     let before = old.dropFirst(prefix)
     let after = input.dropFirst(prefix)
-    let suffix = zip(before.reversed(), after.reversed()).prefix { $0.utf8.elementsEqual($1.utf8) }.count
+    let suffix = zip(before.reversed(), after.reversed()).prefix { $0.utf8.elementsEqual($1.utf8) }
+      .count
     let start = old.prefix(prefix).utf16.count
     let end = start + before.dropLast(suffix).utf16.count
-    return try replacing(start..<end, with: Draft.paragraphs(String(after.dropLast(suffix))), mode: .typing).body
+    return try replacing(
+      start..<end, with: Draft.paragraphs(String(after.dropLast(suffix))), mode: .typing
+    ).body
   }
 
-  func replacing(_ range: Range<Int>, with blocks: Self, mode: ReplacementMode = .template) throws -> (body: Self, caret: Int) {
+  func replacing(_ range: Range<Int>, with blocks: Self, mode: ReplacementMode = .template) throws
+    -> (body: Self, caret: Int)
+  {
     func split(_ offset: Int) throws -> (Int, [Draft.Span], [Draft.Span]) {
       var remaining = offset
       for (index, block) in enumerated() {
@@ -84,12 +89,15 @@ extension Array where Element == Draft.Block {
         } else {
           replacement[index] = self[first]
           let kind = self[lastSelected].kind
-          replacement[index].kind = [.bulleted, .numbered, .quote, .code].contains(kind) ? kind : .paragraph
+          replacement[index].kind =
+            [.bulleted, .numbered, .quote, .code].contains(kind) ? kind : .paragraph
         }
         replacement[index].spans = spans
       }
     }
-    if mode != .template || (blocks.count == 1 && blocks[0].kind == .paragraph && (!left.isEmpty || !right.isEmpty)) {
+    if mode != .template
+      || (blocks.count == 1 && blocks[0].kind == .paragraph && (!left.isEmpty || !right.isEmpty))
+    {
       var line = mode == .assistance ? replacement[0] : self[first]
       line.spans = left + (replacement[0].spans ?? [])
       replacement[0] = line
@@ -114,7 +122,7 @@ extension Array where Element == Draft.Block {
         var line = self[first]
         line.spans = left
         replacement.insert(line, at: 0)
-        caret += 1 // Only the separator before the template precedes its endpoint.
+        caret += 1  // Only the separator before the template precedes its endpoint.
       }
       if !right.isEmpty {
         var line = self[last]

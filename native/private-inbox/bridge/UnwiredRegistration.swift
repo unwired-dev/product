@@ -107,11 +107,13 @@ final class UnwiredRegistration: RCTEventEmitter {
   @MainActor private func store() async throws -> RegistrationStore {
     if let store = Self.sharedStore { return store }
     #if UNWIRED_REGISTRATION_MOCK
-      let store = try syntheticRegistrationStore(mailCache: try await PrivateInboxStore.applicationStore())
+      let store = try syntheticRegistrationStore(
+        mailCache: try await PrivateInboxStore.applicationStore())
       SyntheticDraftSaveFailure.observe()
       SyntheticDraftImportHold.observe()
     #else
-      let store = try RegistrationStore.application(mailCache: try await PrivateInboxStore.applicationStore())
+      let store = try RegistrationStore.application(
+        mailCache: try await PrivateInboxStore.applicationStore())
     #endif
     store.stopErrorReporting = { try ErrorReportingRuntime.shared.disableForAccountRemoval() }
     store.withdrawNotifications = { UnwiredNotifications.withdraw($0) }
@@ -203,7 +205,9 @@ final class UnwiredRegistration: RCTEventEmitter {
     _ replacing: Bool, resolve: @escaping RCTPromiseResolveBlock,
     reject: @escaping RCTPromiseRejectBlock
   ) {
-    performStep("saveIdentity", resolve, reject: reject) { try $0.saveIdentity(replacing: replacing) }
+    performStep("saveIdentity", resolve, reject: reject) {
+      try $0.saveIdentity(replacing: replacing)
+    }
   }
   @objc(connect:resolver:rejecter:)
   func connect(
@@ -1423,7 +1427,8 @@ extension UnwiredRegistration {
   ) {
     mailbox("graphDiscard", resolve, reject: reject) {
       let (connection, address, generation) = try Self.scope(scope)
-      return try await $0.graphDiscard(messageId: messageId, connection: connection,
+      return try await $0.graphDiscard(
+        messageId: messageId, connection: connection,
         address: address, generation: generation)
     }
   }
@@ -1653,7 +1658,8 @@ extension UnwiredRegistration {
       else { throw RegistrationError.unavailable }
       return try await $0.imapStore(
         connection: connection, address: address, generation: generation,
-        session: try Self.imapSession(request), uid: try Self.imapUid(request), flag: flag, set: set)
+        session: try Self.imapSession(request), uid: try Self.imapUid(request), flag: flag, set: set
+      )
     }
   }
 
@@ -1889,7 +1895,8 @@ extension UnwiredRegistration {
   ) {
     mailbox("openMailboxSegment", resolve, reject: reject) {
       let (connection, _, generation) = try Self.scope(scope)
-      return try await $0.openMailboxSegment(connection: connection, name: name, generation: generation)
+      return try await $0.openMailboxSegment(
+        connection: connection, name: name, generation: generation)
     }
   }
 
@@ -1958,7 +1965,7 @@ extension UnwiredRegistration {
         throw RegistrationError.unavailable
       }
       return try await $0.commitSendReminders(
-      owner: owner, expectedRevision: revision, document: document)
+        owner: owner, expectedRevision: revision, document: document)
     }
   }
 
@@ -2378,7 +2385,8 @@ extension UnwiredRegistration {
   // server never stalls Gmail or registration, and checks the mailbox again before resolving.
   @objc(fetchRemoteContent:url:request:resolver:rejecter:)
   func fetchRemoteContent(
-    _ scope: [String: Any], url: String, request: [String: Any], resolve: @escaping RCTPromiseResolveBlock,
+    _ scope: [String: Any], url: String, request: [String: Any],
+    resolve: @escaping RCTPromiseResolveBlock,
     reject: @escaping RCTPromiseRejectBlock
   ) {
     DispatchQueue.main.async {
@@ -2435,12 +2443,14 @@ extension UnwiredRegistration {
 
   private static func remoteLoadKey(_ scope: [String: Any], session: String) throws -> String {
     let (connection, address, generation) = try Self.scope(scope)
-    return try JSONEncoder().encode([connection, address, generation, session]).base64EncodedString()
+    return try JSONEncoder().encode([connection, address, generation, session])
+      .base64EncodedString()
   }
 
   @objc(cancelRemoteContent:session:finished:resolver:rejecter:)
   func cancelRemoteContent(
-    _ scope: [String: Any], session: String, finished: Bool, resolve: @escaping RCTPromiseResolveBlock,
+    _ scope: [String: Any], session: String, finished: Bool,
+    resolve: @escaping RCTPromiseResolveBlock,
     reject: @escaping RCTPromiseRejectBlock
   ) {
     DispatchQueue.main.async {
@@ -2470,7 +2480,8 @@ extension UnwiredRegistration {
   // uncertain. No mailbox credential or session takes part.
   @objc(requestUnsubscribe:resolver:rejecter:)
   func requestUnsubscribe(
-    _ url: String, resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock
+    _ url: String, resolve: @escaping RCTPromiseResolveBlock,
+    reject: @escaping RCTPromiseRejectBlock
   ) {
     Task { @MainActor in
       #if UNWIRED_REGISTRATION_MOCK || UNWIRED_ASSISTANCE_MOCK || UNWIRED_ASSISTANCE_QUALIFICATION
@@ -2485,7 +2496,8 @@ extension UnwiredRegistration {
           if let target = URL(string: url) {
             await OneClickUnsubscribe(
               fetcher: RemoteContentFetcher(
-                exchange: { try await RemoteTransport(budget: budget).exchange($0) }, budget: budget)
+                exchange: { try await RemoteTransport(budget: budget).exchange($0) }, budget: budget
+              )
             ).send(target)
           } else {
             OneClickUnsubscribe.Outcome.failed
@@ -2776,7 +2788,8 @@ extension UnwiredRegistration {
       let origin = AttachmentPresenter.origin()
       do {
         let file = try stageExport(
-          Data(contents.utf8), named: name, under: PrivateInboxStore.Staging.application.recoveryKeyExports)
+          Data(contents.utf8), named: name,
+          under: PrivateInboxStore.Staging.application.recoveryKeyExports)
         let discard = {
           _ = try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
         }
@@ -2813,7 +2826,9 @@ extension UnwiredRegistration {
       let origin = AttachmentPresenter.origin()
       let rendered = URL(string: pdf)
       defer {
-        if let rendered, rendered.isFileURL { _ = try? FileManager.default.removeItem(at: rendered) }
+        if let rendered, rendered.isFileURL {
+          _ = try? FileManager.default.removeItem(at: rendered)
+        }
       }
       do {
         guard let rendered, rendered.isFileURL else { throw RegistrationError.unavailable }
@@ -2829,7 +2844,8 @@ extension UnwiredRegistration {
           title = stem + ".pdf"
         }
         let file = try stageExport(
-          Data(contentsOf: rendered), named: title, under: PrivateInboxStore.Staging.application.messagePDFExports)
+          Data(contentsOf: rendered), named: title,
+          under: PrivateInboxStore.Staging.application.messagePDFExports)
         let discard = {
           _ = try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
         }

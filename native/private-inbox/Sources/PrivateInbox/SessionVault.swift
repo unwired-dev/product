@@ -55,16 +55,24 @@ import Foundation
     try DraftAccess(store: store, gate: gate, account: account)
   }
 
-  public func mailbox(account: String, connection: String, profile: String) throws -> GmailMailboxAccess {
-    guard let provider = try store.load()?.connection(connection)?.receipt.mailProvider else { throw PrivateInboxError.mailboxInvalidated }
-    let access = try GmailMailboxAccess(store: store, gate: gate, account: account, connection: connection,
+  public func mailbox(account: String, connection: String, profile: String) throws
+    -> GmailMailboxAccess
+  {
+    guard let provider = try store.load()?.connection(connection)?.receipt.mailProvider else {
+      throw PrivateInboxError.mailboxInvalidated
+    }
+    let access = try GmailMailboxAccess(
+      store: store, gate: gate, account: account, connection: connection,
       provider: provider)
     guard access.profile == profile else { throw PrivateInboxError.mailboxInvalidated }
     return access
   }
 
-  public func imapMailbox(account: String, connection: String, profile: String) throws -> IMAPMailboxAccess {
-    let access = try IMAPMailboxAccess(store: store, gate: gate, account: account, connection: connection)
+  public func imapMailbox(account: String, connection: String, profile: String) throws
+    -> IMAPMailboxAccess
+  {
+    let access = try IMAPMailboxAccess(
+      store: store, gate: gate, account: account, connection: connection)
     guard access.profile == profile else { throw PrivateInboxError.mailboxInvalidated }
     return access
   }
@@ -195,12 +203,14 @@ import Foundation
 extension SessionVault {
   // A password repair can renew only this connection's already reviewed
   // endpoints. Legacy receive-only accounts still need full endpoint setup.
-  public func repairIMAP(account: String, connection: String, profile: String,
-    password: String, smtpPassword: String?) async throws
-  {
+  public func repairIMAP(
+    account: String, connection: String, profile: String,
+    password: String, smtpPassword: String?
+  ) async throws {
     try await gate.perform {
       let saved = try store.saved()
-      guard let product = saved.product, product.productAccountId == account, product.pending != true,
+      guard let product = saved.product, product.productAccountId == account,
+        product.pending != true,
         saved.accountRemoval == nil, let mailbox = saved.connection(connection),
         mailbox.receipt.mailProvider == .imap, let imap = mailbox.imap, let smtp = mailbox.smtp,
         try store.profile(of: mailbox, saved: saved) == profile,
@@ -208,7 +218,8 @@ extension SessionVault {
       else { throw PrivateInboxError.mailboxInvalidated }
       try await store.requireTrustedDevice(product)
       try Task.checkCancellation()
-      _ = try await store.connectImap(address: mailbox.receipt.address, account: imap, password: password,
+      _ = try await store.connectImap(
+        address: mailbox.receipt.address, account: imap, password: password,
         smtp: smtp, smtpPassword: smtpPassword)
     }
   }

@@ -8,8 +8,10 @@ struct SavedQuery: Sendable {
   private var words = [String]()
 
   private static func fold(_ text: String) -> String {
-    text.decomposedStringWithCompatibilityMapping.folding(options: [.diacriticInsensitive], locale: nil)
-      .lowercased().uppercased()
+    text.decomposedStringWithCompatibilityMapping.folding(
+      options: [.diacriticInsensitive], locale: nil
+    )
+    .lowercased().uppercased()
   }
 
   init(_ text: String, timeZone: TimeZone = .current) {
@@ -19,7 +21,9 @@ struct SavedQuery: Sendable {
       if pair.count == 2 && !value.isEmpty {
         switch pair[0] {
         case "FROM":
-          fields.append { Self.fold($0.sender).contains(value) || Self.fold($0.address).contains(value) }
+          fields.append {
+            Self.fold($0.sender).contains(value) || Self.fold($0.address).contains(value)
+          }
           continue
         case "SUBJECT": fields.append { Self.fold($0.subject).contains(value) }; continue
         case "IS" where value == "UNREAD": fields.append { $0.unread }; continue
@@ -28,7 +32,9 @@ struct SavedQuery: Sendable {
           if let day = Self.day(value, zone: timeZone) {
             let since = pair[0] == "AFTER"
             fields.append { message in
-              guard let date = try? Date.ISO8601FormatStyle().parse(message.receivedAt) else { return false }
+              guard let date = try? Date.ISO8601FormatStyle().parse(message.receivedAt) else {
+                return false
+              }
               return (date >= day) == since
             }
             continue
@@ -42,7 +48,8 @@ struct SavedQuery: Sendable {
 
   private static func day(_ value: String, zone: TimeZone) -> Date? {
     guard let parts = value.wholeMatch(of: #/([0-9]{4})([-\/])([0-9]{1,2})\2([0-9]{1,2})/#),
-      let year = Int(parts.1), let month = Int(parts.3), let day = Int(parts.4) else { return nil }
+      let year = Int(parts.1), let month = Int(parts.3), let day = Int(parts.4)
+    else { return nil }
     var calendar = Calendar(identifier: .gregorian)
     calendar.timeZone = zone
     let components = DateComponents(year: year, month: month, day: day)
@@ -52,7 +59,8 @@ struct SavedQuery: Sendable {
   func selects(_ message: InboxMessage) -> Bool { fields.allSatisfy { $0(message) } }
 
   func matches(_ message: InboxMessage, body: String?) -> Bool {
-    let metadata = Self.fold([message.sender, message.address, message.subject].joined(separator: "\n"))
+    let metadata = Self.fold(
+      [message.sender, message.address, message.subject].joined(separator: "\n"))
     if words.allSatisfy(metadata.contains) { return true }
     guard let body else { return false }
     let text = Self.fold(body)

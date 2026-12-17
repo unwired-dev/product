@@ -30,7 +30,8 @@ public struct InvitationRecord: Codable, Equatable, Sendable {
 
 public enum InvitationStatus: Sendable, Equatable {
   case unavailable, receiveOnly, unanswered, pending(OutboxEntry)
-  case sent(InvitationRecord), unknown(InvitationRecord), older(InvitationRecord), updated(InvitationRecord)
+  case sent(InvitationRecord), unknown(InvitationRecord), older(InvitationRecord), updated(
+    InvitationRecord)
 }
 
 extension MailboxStore {
@@ -38,35 +39,46 @@ extension MailboxStore {
     let base = try await read()
     guard base.revision.scope == scope, let text = base.document,
       let fields = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],
-      fields["version"] as? Int == 1 else { throw MailboxFailure.invalidated }
+      fields["version"] as? Int == 1
+    else { throw MailboxFailure.invalidated }
     guard let values = fields["responses"] else { return (base, []) }
     guard values is [Any] else { throw MailboxFailure.unavailable }
-    let records = try decodeDraftValue([InvitationRecord].self, JSONSerialization.data(withJSONObject: values))
-    guard records.allSatisfy({ record in
-      record.summary == nil && (record.kind == "sent" && record.at != nil && record.boundary == nil
-        || record.kind == "unknown" && record.at == nil && record.boundary != nil)
-    }) else { throw MailboxFailure.unavailable }
+    let records = try decodeDraftValue(
+      [InvitationRecord].self, JSONSerialization.data(withJSONObject: values))
+    guard
+      records.allSatisfy({ record in
+        record.summary == nil
+          && (record.kind == "sent" && record.at != nil && record.boundary == nil
+            || record.kind == "unknown" && record.at == nil && record.boundary != nil)
+      })
+    else { throw MailboxFailure.unavailable }
     return (base, records)
   }
 
   // A stale answer cannot replace a newer choice. Unrelated mailbox commits can be retried.
   @discardableResult
-  func saveResponse(_ next: InvitationRecord?, replacing previous: InvitationRecord?, revision: InvitationRecord,
-    expected: Int? = nil) async throws -> (base: Int, saved: Int) {
+  func saveResponse(
+    _ next: InvitationRecord?, replacing previous: InvitationRecord?, revision: InvitationRecord,
+    expected: Int? = nil
+  ) async throws -> (base: Int, saved: Int) {
     for attempt in 0...2 {
       let (base, records) = try await invitationHistory()
-      guard expected == nil || expected == base.revision.number else { throw MailboxFailure.invalidated }
+      guard expected == nil || expected == base.revision.number else {
+        throw MailboxFailure.invalidated
+      }
       guard !base.cacheOnly, let text = base.document,
         var fields = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any]
       else { throw MailboxFailure.unavailable }
       let series = records.filter { $0.uid == revision.uid && $0.recurrence == revision.recurrence }
       let current = series.first { $0.sequence == revision.sequence }
-      guard current == previous, next?.kind != "unknown" || !series.contains(where: { $0.sequence > revision.sequence })
+      guard current == previous,
+        next?.kind != "unknown" || !series.contains(where: { $0.sequence > revision.sequence })
       else { throw DraftFailure.stale }
       var updated = records.filter { $0 != previous }
       if let next { updated.insert(next, at: 0) }
       fields["responses"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(updated))
-      let value = String(decoding: try JSONSerialization.data(withJSONObject: fields), as: UTF8.self)
+      let value = String(
+        decoding: try JSONSerialization.data(withJSONObject: fields), as: UTF8.self)
       do {
         let saved = try await commit(document: value, expectedRevision: base.revision)
         return (base.revision.number, saved.number)
@@ -79,44 +91,62 @@ extension MailboxStore {
 extension OutboxProcessor {
   func sender(for context: MessageReader.Context) throws -> DeliveryMailbox {
     let scope = context.scope
-    guard scope.account.id == vault.accountID, try vault.profile(scope.connection.id) == context.profile,
-      let sender = try vault.sender(scope.connection.id), sender.epoch == (scope.connection.epoch ?? "legacy"),
-      sender.generation == scope.generation else { throw DeliveryFailure.mailbox }
+    guard scope.account.id == vault.accountID,
+      try vault.profile(scope.connection.id) == context.profile,
+      let sender = try vault.sender(scope.connection.id),
+      sender.epoch == (scope.connection.epoch ?? "legacy"),
+      sender.generation == scope.generation
+    else { throw DeliveryFailure.mailbox }
     guard sender.access != .authorizationRequired else { throw DeliveryFailure.authorization }
     return sender
   }
 
   public func invitationStatus(_ reader: MessageReader) async throws -> InvitationStatus {
-    guard let context = reader.context, let event = reader.invitation, !event.cancelled, !event.ambiguous else { return .unavailable }
+    guard let context = reader.context, let event = reader.invitation, !event.cancelled,
+      !event.ambiguous
+    else { return .unavailable }
     try await reader.requireCurrent()
     if try vault.sender(context.scope.connection.id) == nil {
       _ = try vault.receivingAddress(context.scope)
       return .receiveOnly
     }
     let sender = try sender(for: context)
-    guard event.attendees.count(where: { $0.lowercased() == sender.address.lowercased() }) == 1 else { return .unavailable }
+    guard event.attendees.count(where: { $0.lowercased() == sender.address.lowercased() }) == 1
+    else { return .unavailable }
     let (_, records) = try await context.worker.mailbox.invitationHistory()
     let latest = records.filter { $0.matches(event) }.max { $0.sequence < $1.sequence }
     if let latest, latest.sequence > event.sequence { return .older(latest) }
     if sender.provider == .imap {
       let entries = try await list(profile: context.profile).filter {
-        $0.draft.connection == sender.connection && $0.epoch == sender.epoch && $0.invitation?.matches(event) == true
+        $0.draft.connection == sender.connection && $0.epoch == sender.epoch
+          && $0.invitation?.matches(event) == true
       }
-      if let newer = entries.filter({ $0.state != .failed }).compactMap(\.invitation).max(by: { $0.sequence < $1.sequence }),
-        newer.sequence > event.sequence { return .older(newer) }
+      if let newer = entries.filter({ $0.state != .failed }).compactMap(\.invitation).max(by: {
+        $0.sequence < $1.sequence
+      }),
+        newer.sequence > event.sequence
+      {
+        return .older(newer)
+      }
       if let pending = entries.last(where: { $0.invitation?.sequence == event.sequence }) {
         return .pending(pending)
       }
     }
     guard let latest else { return .unanswered }
-    if latest.sequence == event.sequence { return latest.at == nil ? .unknown(latest) : .sent(latest) }
-    if latest.at != nil, latest.start != nil, latest.start != event.start || latest.end != event.end { return .updated(latest) }
+    if latest.sequence == event.sequence {
+      return latest.at == nil ? .unknown(latest) : .sent(latest)
+    }
+    if latest.at != nil, latest.start != nil, latest.start != event.start || latest.end != event.end
+    {
+      return .updated(latest)
+    }
     return .unanswered
   }
 
-  public func respond(_ choice: InvitationChoice, to reader: MessageReader,
-    confirmRepeat: @MainActor () async -> Bool = { false }) async throws -> InvitationStatus
-  {
+  public func respond(
+    _ choice: InvitationChoice, to reader: MessageReader,
+    confirmRepeat: @MainActor () async -> Bool = { false }
+  ) async throws -> InvitationStatus {
     guard let context = reader.context, let event = reader.invitation else { return .unavailable }
     let key = [context.scope.connection.id, event.uid, String(describing: event.recurrence)]
     guard responding.insert(key).inserted else { throw DraftFailure.busy }
@@ -128,11 +158,14 @@ extension OutboxProcessor {
     case .pending(let entry) where entry.state != .failed: return status
     case .pending(let failed):
       let (_, history) = try await context.worker.mailbox.invitationHistory()
-      if let confirmed = history.first(where: { $0.matches(event) && $0.sequence == event.sequence &&
-        $0.at != nil && $0.choice == choice }) {
+      if let confirmed = history.first(where: {
+        $0.matches(event) && $0.sequence == event.sequence && $0.at != nil && $0.choice == choice
+      }) {
         try await reader.requireCurrent()
         _ = try await repository.update { document in
-          guard try self.sender(for: context).epoch == failed.epoch else { throw DraftFailure.stale }
+          guard try self.sender(for: context).epoch == failed.epoch else {
+            throw DraftFailure.stale
+          }
           try document.replace(failed, with: nil)
         }
         return .sent(confirmed)
@@ -151,22 +184,30 @@ extension OutboxProcessor {
     let calendar = try event.reply(choice, from: mailbox.address, at: date)
     var draft = Draft(connection: mailbox.connection, from: mailbox.address, updatedAt: at)
     draft.to = [.init(event.organizer, name: nil)]
-    draft.subject = source.subject.prefixMatch(of: #/(?i:^\s*re:)/#) == nil ? "Re: " + source.subject : source.subject
+    draft.subject =
+      source.subject.prefixMatch(of: #/(?i:^\s*re:)/#) == nil
+      ? "Re: " + source.subject : source.subject
     draft.body = Draft.paragraphs(choice.rawValue.capitalized)
-    draft.response = .init(.reply, message: source.id, connection: mailbox.connection,
+    draft.response = .init(
+      .reply, message: source.id, connection: mailbox.connection,
       thread: mailbox.provider == .gmail ? source.threadId : nil, inReplyTo: reader.messageID,
       references: [reader.messageID].compactMap(\.self))
     let token = UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "")
-    let frozen = try await freezeMessage(draft, at: date, provider: mailbox.provider, calendar: calendar, token: token)
-    var answer = InvitationRecord(uid: event.uid, sequence: event.sequence, recurrence: event.recurrence,
+    let frozen = try await freezeMessage(
+      draft, at: date, provider: mailbox.provider, calendar: calendar, token: token)
+    var answer = InvitationRecord(
+      uid: event.uid, sequence: event.sequence, recurrence: event.recurrence,
       choice: choice, start: event.start, end: event.end, message: source.id)
     try await reader.requireCurrent()
     guard try sender(for: context) == mailbox else { throw DraftFailure.stale }
     if mailbox.provider == .imap {
       answer.summary = event.summary
-      let entry = OutboxEntry(id: draft.id, draft: draft, message: frozen, sendAt: at,
+      let entry = OutboxEntry(
+        id: draft.id, draft: draft, message: frozen, sendAt: at,
         epoch: mailbox.epoch, state: .waiting, invitation: answer)
-      guard let admitted = try await admitRequest(entry, reader: reader, mailbox: mailbox, status: status)
+      guard
+        let admitted = try await admitRequest(
+          entry, reader: reader, mailbox: mailbox, status: status)
       else { throw DraftFailure.invalid }
       return .pending(admitted)
     }
@@ -174,7 +215,9 @@ extension OutboxProcessor {
     answer.kind = "unknown"
     answer.boundary = "=_" + token + "_a"
     try await reader.saveResponse(answer, replacing: previous, revision: answer)
-    let permitted = { @MainActor [self] in !Task.isCancelled && (try? sender(for: context)) == mailbox }
+    let permitted = { @MainActor [self] in
+      !Task.isCancelled && (try? sender(for: context)) == mailbox
+    }
     let result: Submission
     do {
       try await reader.requireCurrent()
@@ -203,10 +246,12 @@ extension OutboxProcessor {
       let boundary = answer.boundary, let match = boundary.wholeMatch(of: #/=_([a-z0-9]+)_[a-z]/#)
     else { return status }
     let mailbox = try sender(for: context)
-    guard mailbox.provider != .imap, mailbox.access == .verified, let domain = mailbox.address.split(separator: "@").last
+    guard mailbox.provider != .imap, mailbox.access == .verified,
+      let domain = mailbox.address.split(separator: "@").last
     else { return status }
     let id = String(match.1) + "@" + String(domain)
-    let found = try await DeliveryReconciler(vault: vault).find(boundary: boundary, messageId: id,
+    let found = try await DeliveryReconciler(vault: vault).find(
+      boundary: boundary, messageId: id,
       from: mailbox, permitted: { [self] in (try? sender(for: context)) == mailbox })
     guard found != nil else { return status }
     let receipt = answer.confirmed(now().rounded(.down))

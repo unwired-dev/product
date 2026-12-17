@@ -47,8 +47,9 @@ extension PrivateInboxTests {
     google.subject = "second-mailbox"
     _ = try await store.authorizeGmail(chooseAccount: true)
     let otherID = MailboxConnection.id(subject: google.subject)
-    let other = AppleMailbox(try GmailMailboxAccess(
-      store: store, gate: gate, account: account, connection: otherID))
+    let other = AppleMailbox(
+      try GmailMailboxAccess(
+        store: store, gate: gate, account: account, connection: otherID))
     let empty = try await other.read()
     let otherRevision = try await other.commit(document: "{}", expectedRevision: empty.revision)
     #expect(otherRevision.number == opened.revision.number)
@@ -61,8 +62,10 @@ extension PrivateInboxTests {
     #expect(try Data(contentsOf: file) == before)
     #expect(try Data(contentsOf: otherFile) == otherBefore)
     let committed = try await adapter.commit(
-      document: "{}", expectedRevision: opened.revision, segments: ["page1": document], keep: ["page1"])
-    let segment = try await store.openMailboxSegment(connection: id, name: "page1", generation: generation)
+      document: "{}", expectedRevision: opened.revision, segments: ["page1": document],
+      keep: ["page1"])
+    let segment = try await store.openMailboxSegment(
+      connection: id, name: "page1", generation: generation)
     #expect(segment["document"] as? String == document)
     #expect(try await adapter.segment("page1") == document)
     let encrypted = file.deletingLastPathComponent().appendingPathComponent("history/page1.enc")
@@ -105,39 +108,55 @@ extension PrivateInboxTests {
     await #expect(throws: MailboxFailure.unavailable) {
       try await adapter.commit(document: document, expectedRevision: committed)
     }
-    await #expect(throws: MailboxFailure.unavailable) { try await adapter.request(.modify(message, add: [], remove: ["INBOX"])) }
+    await #expect(throws: MailboxFailure.unavailable) {
+      try await adapter.request(.modify(message, add: [], remove: ["INBOX"]))
+    }
     try await session.verify(id)
 
     _ = try await adapter.request(.list(label: "INBOX", pageToken: "a+b"))
-    #expect(google.gmailRequests.last?.absoluteString.hasSuffix("labelIds=INBOX&maxResults=50&pageToken=a%2Bb") == true)
+    #expect(
+      google.gmailRequests.last?.absoluteString.hasSuffix(
+        "labelIds=INBOX&maxResults=50&pageToken=a%2Bb") == true)
     _ = try await adapter.request(.metadata(message))
-    #expect(google.gmailRequests.last?.absoluteString.contains("/messages/101?format=metadata&metadataHeaders=From") == true)
+    #expect(
+      google.gmailRequests.last?.absoluteString.contains(
+        "/messages/101?format=metadata&metadataHeaders=From") == true)
     _ = try await adapter.request(.body(message, part: nil))
-    #expect(google.gmailRequests.last?.absoluteString.hasSuffix("/messages/101?format=full") == true)
+    #expect(
+      google.gmailRequests.last?.absoluteString.hasSuffix("/messages/101?format=full") == true)
     _ = try await adapter.request(.body(message, part: "part_1"))
     #expect(google.gmailRequests.last?.path.hasSuffix("/messages/101/attachments/part_1") == true)
     _ = try await adapter.request(.history(after: "123"))
-    #expect(google.gmailRequests.last?.absoluteString.hasSuffix("/history?startHistoryId=123&maxResults=100") == true)
+    #expect(
+      google.gmailRequests.last?.absoluteString.hasSuffix(
+        "/history?startHistoryId=123&maxResults=100") == true)
     _ = try await adapter.request(.list(label: nil, pageToken: "a+b"))
-    #expect(google.gmailRequests.last?.absoluteString.hasSuffix("/messages?maxResults=100&pageToken=a%2Bb") == true)
-    google.gmailResponse = (200, Data(#"{"emailAddress":"wrong@example.test","historyId":"9"}"#.utf8))
+    #expect(
+      google.gmailRequests.last?.absoluteString.hasSuffix(
+        "/messages?maxResults=100&pageToken=a%2Bb") == true)
+    google.gmailResponse = (
+      200, Data(#"{"emailAddress":"wrong@example.test","historyId":"9"}"#.utf8)
+    )
     await #expect(throws: MailboxFailure.invalidated) { try await adapter.request(.profile) }
     google.gmailResponse = (200, Data(#"{"historyId":"7"}"#.utf8))
     let reply = try await adapter.request(.modify(message, add: [], remove: ["INBOX"]))
     #expect(reply.status == 200)
     #expect(google.gmailRequests.last?.path.hasSuffix("/messages/101/modify") == true)
     let body = try #require(google.gmailBodies.last ?? nil)
-    #expect(try JSONDecoder().decode([String: [String]].self, from: body) == [
-      "addLabelIds": [], "removeLabelIds": ["INBOX"],
-    ])
+    #expect(
+      try JSONDecoder().decode([String: [String]].self, from: body) == [
+        "addLabelIds": [], "removeLabelIds": ["INBOX"],
+      ])
     await #expect(throws: MailboxFailure.unavailable) {
-      try await adapter.request(.metadata(GmailMessageID(scope: adapter.scope, id: "101/attachments/a", threadId: "2")))
+      try await adapter.request(
+        .metadata(GmailMessageID(scope: adapter.scope, id: "101/attachments/a", threadId: "2")))
     }
     _ = try await adapter.request(.modify(message, add: ["INBOX"], remove: []))
     let undoBody = try #require(google.gmailBodies.last ?? nil)
-    #expect(try JSONDecoder().decode([String: [String]].self, from: undoBody) == [
-      "addLabelIds": ["INBOX"], "removeLabelIds": [],
-    ])
+    #expect(
+      try JSONDecoder().decode([String: [String]].self, from: undoBody) == [
+        "addLabelIds": ["INBOX"], "removeLabelIds": [],
+      ])
     // A provider subject can change while the address stays the same. Even the current
     // revision cannot authorize replacing that other owner's encrypted record.
     _ = try cache.commitMailbox(
@@ -146,7 +165,8 @@ extension PrivateInboxTests {
     let foreign = try Data(contentsOf: file)
     let replaced = try await store.openMailbox(id)
     #expect(replaced["document"] is NSNull)
-    let current = MailboxRevision(scope: adapter.scope, number: try #require(replaced["revision"] as? Int))
+    let current = MailboxRevision(
+      scope: adapter.scope, number: try #require(replaced["revision"] as? Int))
     await #expect(throws: MailboxFailure.invalidated) { try await adapter.read() }
     await #expect(throws: MailboxFailure.invalidated) {
       try await adapter.commit(document: "{}", expectedRevision: current)
@@ -163,10 +183,13 @@ extension PrivateInboxTests {
     #expect(try Data(contentsOf: file) == foreign)
     google.subject = subject
     _ = try await store.authorizeGmail(connection: id)
-    let replacement = AppleMailbox(try GmailMailboxAccess(
-      store: store, gate: gate, account: account, connection: id))
+    let replacement = AppleMailbox(
+      try GmailMailboxAccess(
+        store: store, gate: gate, account: account, connection: id))
     try store.markMailbox(id, access: "authorization")
-    await #expect(throws: MailboxFailure.invalidated) { try await adapter.request(.modify(message, add: [], remove: ["INBOX"])) }
+    await #expect(throws: MailboxFailure.invalidated) {
+      try await adapter.request(.modify(message, add: [], remove: ["INBOX"]))
+    }
     await #expect(throws: MailboxFailure.authorizationRequired) { try await replacement.read() }
     google.refreshFailure = RegistrationError.gmailUnavailable
     await #expect(throws: MailboxFailure.authorizationRequired) {
@@ -215,7 +238,8 @@ extension PrivateInboxTests {
     switch url.path {
     case "/v1.0/me/mailFolders": body = #"{"value":[]}"#
     case "/v1.0/me/mailFolders/inbox/messages":
-      body = #"{"value":[{"id":"Msg-1=","subject":"Private trip","receivedDateTime":"2026-12-01T00:00:00Z"}]}"#
+      body =
+        #"{"value":[{"id":"Msg-1=","subject":"Private trip","receivedDateTime":"2026-12-01T00:00:00Z"}]}"#
     case "/v1.0/me/mailFolders/inbox/messages/delta":
       body = #"{"value":[],"@odata.deltaLink":"\#(link)"}"#
     case "/v1.0/me/messages/Msg-1=":
@@ -227,11 +251,14 @@ extension PrivateInboxTests {
       #expect(GmailTransport.submissionAllowed?() == true)
       #expect(method == "POST")
       let data = try #require(bytes.flatMap { Data(base64Encoded: $0) })
-      messageID = String(decoding: data, as: UTF8.self).firstMatch(of: #/Message-ID: (<[^>]+>)/#).map { String($0.1) }
+      messageID = String(decoding: data, as: UTF8.self).firstMatch(of: #/Message-ID: (<[^>]+>)/#)
+        .map { String($0.1) }
       throw URLError(.networkConnectionLost)
     case "/v1.0/me/mailFolders/sentitems/messages":
       checks += 1
-      let filter = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "$filter" }
+      let filter = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first {
+        $0.name == "$filter"
+      }
       let expected = try #require(messageID)
       #expect(filter?.value == "internetMessageId eq '\(expected)'")
       body = checks == 1 ? #"{"value":[]}"# : #"{"value":[{"id":"Sent-1="}]}"#
@@ -253,7 +280,8 @@ extension PrivateInboxTests {
   let cached = try #require(await updates.next()?.rows.first)
   #expect(try await reopened.reader(cached, in: window).plainText == "Private itinerary")
   let directory = folder.appendingPathComponent("mailboxes/\(connection)/bodies")
-  let file = try #require(FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil).first)
+  let file = try #require(
+    FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil).first)
   func modified() throws -> Date? {
     try FileManager.default.attributesOfItem(atPath: file.path)[.modificationDate] as? Date
   }
@@ -272,12 +300,16 @@ extension PrivateInboxTests {
   try await collections.pin(match.pin, pinned: true)
   let pins = try await coordinator.project(.pins, pins: collections.pinned())
   #expect(pins.rows.map(\.id) == [match.id])
-  #expect(try await store.openSavedSearches()["document"] as? String == files.open(.searches).document)
+  #expect(
+    try await store.openSavedSearches()["document"] as? String == files.open(.searches).document)
   #expect(try await store.openPins()["document"] as? String == files.open(.pins).document)
   await coordinator.close()
   #expect(bodyReads == 1)
-  let encrypted = try Data(contentsOf: folder.appendingPathComponent("mailboxes/\(connection)/mailbox.enc"))
-  #expect(encrypted.range(of: Data("Private trip".utf8)) == nil && encrypted.range(of: Data(link.utf8)) == nil)
+  let encrypted = try Data(
+    contentsOf: folder.appendingPathComponent("mailboxes/\(connection)/mailbox.enc"))
+  #expect(
+    encrypted.range(of: Data("Private trip".utf8)) == nil
+      && encrypted.range(of: Data(link.utf8)) == nil)
   let stored = try await mailbox.read()
   #expect(try await store.openMailbox(connection)["document"] as? String == stored.document)
 
@@ -285,7 +317,8 @@ extension PrivateInboxTests {
   let repository = DraftRepository(access)
   let outbox = try repository.outbox()
   var draft = Draft(connection: connection, from: microsoft.address, updatedAt: 1)
-  draft.to = try JSONDecoder().decode([Draft.Recipient].self, from: Data(#"[{"address":"to@example.invalid"}]"#.utf8))
+  draft.to = try JSONDecoder().decode(
+    [Draft.Recipient].self, from: Data(#"[{"address":"to@example.invalid"}]"#.utf8))
   let revision = try await repository.create(draft, profile: "default")
   _ = try await outbox.admit(revision, profile: "default")
   let saved = try await access.read()
@@ -294,7 +327,8 @@ extension PrivateInboxTests {
   var rows = try #require(fields["outbox"] as? [[String: Any]])
   rows[0]["sendAt"] = 1
   fields["outbox"] = rows
-  _ = try await access.commit(String(decoding: JSONSerialization.data(withJSONObject: fields), as: UTF8.self),
+  _ = try await access.commit(
+    String(decoding: JSONSerialization.data(withJSONObject: fields), as: UTF8.self),
     expected: saved.revision, keep: [], consuming: nil, closingEmpty: nil)
   store.deliveryAllowed = { true }
   await outbox.resume()
@@ -330,9 +364,12 @@ extension PrivateInboxTests {
   let recovery = try #require(adapter.backupPrompt(account: account).recovery)
   _ = try await session.synchronize(.confirmBackup(String(recovery.suffix(4))), for: account)
   func connect(_ password: String) async throws -> String {
-    let reply = try await store.connectImap(address: "alex@example.invalid",
-      account: ImapAccount(host: "imap.example.invalid", port: 993, username: "alex"), password: password,
-      smtp: SmtpAccount(host: "smtp.example.invalid", port: 465, startTLS: false, username: "alex"), smtpPassword: nil)
+    let reply = try await store.connectImap(
+      address: "alex@example.invalid",
+      account: ImapAccount(host: "imap.example.invalid", port: 993, username: "alex"),
+      password: password,
+      smtp: SmtpAccount(host: "smtp.example.invalid", port: 465, startTLS: false, username: "alex"),
+      smtpPassword: nil)
     return try #require(reply["connection"] as? String)
   }
   let connection = try await connect("original")
@@ -342,7 +379,8 @@ extension PrivateInboxTests {
     try await stale.imap(.open, session: "")
   }
   imap.failure = nil
-  try await adapter.repairIMAP(account: account, connection: connection, profile: "default", password: "replacement")
+  try await adapter.repairIMAP(
+    account: account, connection: connection, profile: "default", password: "replacement")
   await #expect(throws: MailboxFailure.invalidated) { try await stale.read() }
   let mailbox = try adapter.mailbox(account: account, connection: connection, profile: "default")
   let worker = MailboxWorker(mailbox: mailbox, profile: "default")
@@ -355,14 +393,17 @@ extension PrivateInboxTests {
   #expect(reader.body.plainText.contains("Body"))
   await reader.close()
   #expect(imap.requests().last?.1 == "replacement")
-  let encrypted = try Data(contentsOf: folder.appendingPathComponent("mailboxes/\(connection)/mailbox.enc"))
+  let encrypted = try Data(
+    contentsOf: folder.appendingPathComponent("mailboxes/\(connection)/mailbox.enc"))
   #expect(encrypted.range(of: Data("Synthetic Sender".utf8)) == nil)
   let access = try adapter.drafts(account: account)
   let repository = DraftRepository(access)
   let outbox = try repository.outbox()
   var draft = Draft(connection: connection, from: "alex@example.invalid", updatedAt: 1)
-  draft.to = try JSONDecoder().decode([Draft.Recipient].self, from: Data(#"[{"address":"to@example.invalid"}]"#.utf8))
-  draft.bcc = try JSONDecoder().decode([Draft.Recipient].self, from: Data(#"[{"address":"hidden@example.invalid"}]"#.utf8))
+  draft.to = try JSONDecoder().decode(
+    [Draft.Recipient].self, from: Data(#"[{"address":"to@example.invalid"}]"#.utf8))
+  draft.bcc = try JSONDecoder().decode(
+    [Draft.Recipient].self, from: Data(#"[{"address":"hidden@example.invalid"}]"#.utf8))
   let revision = try await repository.create(draft, profile: "default")
   _ = try await outbox.admit(revision, profile: "default")
   let saved = try await access.read()
@@ -371,7 +412,8 @@ extension PrivateInboxTests {
   var rows = try #require(fields["outbox"] as? [[String: Any]])
   rows[0]["sendAt"] = 1
   fields["outbox"] = rows
-  _ = try await access.commit(String(decoding: JSONSerialization.data(withJSONObject: fields), as: UTF8.self),
+  _ = try await access.commit(
+    String(decoding: JSONSerialization.data(withJSONObject: fields), as: UTF8.self),
     expected: saved.revision, keep: [], consuming: nil, closingEmpty: nil)
   store.deliveryAllowed = { true }
   await outbox.resume()
@@ -398,7 +440,9 @@ extension PrivateInboxTests {
     let epoch = try #require(registered.epoch)
     saved.profiles = try JSONSerialization.data(withJSONObject: [
       "profiles": [["id": "work", "name": "Work", "version": 1, "updatedAt": 1]],
-      "owners": [["profile": "work", "record": record, "epoch": epoch, "version": 1, "updatedAt": 1]],
+      "owners": [
+        ["profile": "work", "record": record, "epoch": epoch, "version": 1, "updatedAt": 1]
+      ],
     ])
     try store.save(saved)
   }

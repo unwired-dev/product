@@ -33,7 +33,8 @@ extension AppleSession: PreferenceOperations {
 
   public func editProfile(account: String, profile: ProfileDetails, creating: Bool) throws {
     try read {
-      try vault.editProfile(account: account, id: profile.id, name: profile.name,
+      try vault.editProfile(
+        account: account, id: profile.id, name: profile.name,
         color: profile.color, icon: profile.icon, creating: creating)
     }
   }
@@ -51,21 +52,28 @@ extension AppleSession: PreferenceOperations {
     try await run { try await vault.openPreferences(file.file, account: account) }
   }
 
-  public func save(_ file: PreferenceFile, account: String, revision: Int, document: String) async throws -> Int {
+  public func save(_ file: PreferenceFile, account: String, revision: Int, document: String)
+    async throws -> Int
+  {
     try await run {
-      try await vault.savePreferences(file.file, account: account, revision: revision, document: document)
+      try await vault.savePreferences(
+        file.file, account: account, revision: revision, document: document)
     }
   }
 
-  public func pull(_ file: PreferenceFile, account: String, profile: String) async throws -> PublishedPreferences? {
+  public func pull(_ file: PreferenceFile, account: String, profile: String) async throws
+    -> PublishedPreferences?
+  {
     try await run { try await vault.pullPreferences(file.file, account: account, profile: profile) }
   }
 
-  public func push(_ file: PreferenceFile, account: String, profile: String, document: String,
-    over previous: PublishedPreferences?) async throws -> Bool
-  {
+  public func push(
+    _ file: PreferenceFile, account: String, profile: String, document: String,
+    over previous: PublishedPreferences?
+  ) async throws -> Bool {
     try await run {
-      try await vault.pushPreferences(file.file, account: account, profile: profile,
+      try await vault.pushPreferences(
+        file.file, account: account, profile: profile,
         document: document, version: (previous?.version ?? 0) + 1, expected: previous?.updatedAt)
     }
   }

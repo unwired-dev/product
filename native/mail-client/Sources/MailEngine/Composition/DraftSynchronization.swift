@@ -21,7 +21,9 @@ private struct PublishedAsset: Hashable {
   let size: Int
 
   init?(_ asset: DraftAsset) {
-    guard asset.state == .complete, let digest = asset.digest, let size = asset.size else { return nil }
+    guard asset.state == .complete, let digest = asset.digest, let size = asset.size else {
+      return nil
+    }
     id = asset.id
     self.digest = digest
     self.size = size
@@ -41,7 +43,9 @@ private func same(_ lhs: Draft?, _ rhs: Draft?) -> Bool {
 extension DraftDocument {
   // A sealed record version names one immutable value. An absent, unreadable,
   // replayed or unsupported record cannot authorize an overwrite or deletion.
-  fileprivate mutating func merge(_ pull: (records: [DraftRecordValue], unreadable: [String])) throws -> Merge {
+  fileprivate mutating func merge(_ pull: (records: [DraftRecordValue], unreadable: [String]))
+    throws -> Merge
+  {
     var result = Merge()
     var removed = [String: (draft: Draft, version: Int)]()
     var skipped = Set(pull.unreadable)
@@ -51,7 +55,9 @@ extension DraftDocument {
     let rows = Dictionary(grouping: pull.records, by: \.id)
     var bases = Dictionary(uniqueKeysWithValues: synced.map { ($0.id, $0) })
     var listed = Dictionary(uniqueKeysWithValues: drafts.map { ($0.id, $0) })
-    for base in synced where base.updatedAt != nil && rows[base.id] == nil { skipped.insert(base.id) }
+    for base in synced where base.updatedAt != nil && rows[base.id] == nil {
+      skipped.insert(base.id)
+    }
     for (id, entries) in rows where !skipped.contains(id) {
       let prior = bases[id]
       guard entries.count == 1, let row = entries.first, row.updatedAt.isFinite else {
@@ -68,7 +74,9 @@ extension DraftDocument {
         continue
       }
       if let prior, prior.updatedAt != nil, row.version <= prior.version {
-        if row.version != prior.version || prior.draft != incoming.draft || row.updatedAt != prior.updatedAt {
+        if row.version != prior.version || prior.draft != incoming.draft
+          || row.updatedAt != prior.updatedAt
+        {
           skipped.insert(id)
         }
         continue
@@ -180,12 +188,15 @@ extension DraftRepository {
     return true
   }
 
-  private func publish(_ write: Publication, published: inout Set<PublishedAsset>) async throws -> Bool {
+  private func publish(_ write: Publication, published: inout Set<PublishedAsset>) async throws
+    -> Bool
+  {
     let prior = write.prior
     if let draft = write.draft {
       for asset in draft.assets.compactMap(PublishedAsset.init) where !published.contains(asset) {
-        do { try await vault.upload(id: asset.id, digest: asset.digest, size: asset.size) }
-        catch DraftFailure.missingAsset {
+        do {
+          try await vault.upload(id: asset.id, digest: asset.digest, size: asset.size)
+        } catch DraftFailure.missingAsset {
           // A conflict may still reference another device's verified chunks.
           _ = try await vault.download(id: asset.id, digest: asset.digest, size: asset.size)
         }
@@ -216,8 +227,9 @@ extension DraftRepository {
     }
     guard let intent else { return false }
     let text = try write.draft.map { String(decoding: try JSONEncoder().encode($0), as: UTF8.self) }
-    guard let updatedAt = try await vault.push(
-      id: write.id, version: write.version, draft: text, expected: prior?.updatedAt)
+    guard
+      let updatedAt = try await vault.push(
+        id: write.id, version: write.version, draft: text, expected: prior?.updatedAt)
     else { return false }
     let (_, settled) = try await update { document in
       guard let index = document.synced.firstIndex(of: intent) else { return false }

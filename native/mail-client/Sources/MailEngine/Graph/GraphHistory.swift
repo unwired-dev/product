@@ -18,10 +18,13 @@ struct GraphHistory: Codable, Sendable {
     var valid: Bool {
       guard GraphReader.valid(folder), history.valid, round == nil || link == nil,
         (0...Int(Int32.max)).contains(history.total ?? 0),
-        (history.current.segments + (history.previous?.segments ?? [])).allSatisfy({ $0.count <= Int32.max })
+        (history.current.segments + (history.previous?.segments ?? [])).allSatisfy({
+          $0.count <= Int32.max
+        })
       else { return false }
       return [history.current.pageToken, check?.until].compactMap { $0 }.allSatisfy {
-        $0.wholeMatch(of: #/[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?Z/#) != nil
+        $0.wholeMatch(of: #/[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?Z/#)
+          != nil
       }
     }
 
@@ -59,7 +62,9 @@ struct GraphHistory: Codable, Sendable {
 
     mutating func fold(_ store: any GmailHistoryStore) async throws -> [String: String] {
       let files = try await history.fold(from: store)
-      let written = try files.values.flatMap { try JSONDecoder().decode([InboxMessage].self, from: Data($0.utf8)) }
+      let written = try files.values.flatMap {
+        try JSONDecoder().decode([InboxMessage].self, from: Data($0.utf8))
+      }
       func skipped(_ ids: [String], through date: String) -> [String] {
         Array(Set(ids).union(written.filter { $0.receivedAt <= date }.map(\.id))).sorted()
       }
@@ -96,12 +101,17 @@ struct GraphHistory: Codable, Sendable {
   }
 
   func progress(limited: Bool) -> (downloaded: Int, total: Int?, complete: Bool) {
-    let known = !limited || inventory?.found != nil && inventory?.walk == nil && inventory?.partial != true
+    let known =
+      !limited || inventory?.found != nil && inventory?.walk == nil && inventory?.partial != true
     let passes = folders.map(\.history)
-    let downloaded = passes.reduce(0) { count, pass in count + pass.displayed.segments.reduce(0) { $0 + $1.count } }
+    let downloaded = passes.reduce(0) { count, pass in
+      count + pass.displayed.segments.reduce(0) { $0 + $1.count }
+    }
     let totals = passes.compactMap(\.total)
-    return (downloaded, known && totals.count == passes.count ? totals.reduce(0, +) : nil,
-      known && folders.allSatisfy { $0.history.current.complete == true && $0.check == nil })
+    return (
+      downloaded, known && totals.count == passes.count ? totals.reduce(0, +) : nil,
+      known && folders.allSatisfy { $0.history.current.complete == true && $0.check == nil }
+    )
   }
 }
 
@@ -111,14 +121,18 @@ extension InboxState {
   mutating func adopt(_ next: GraphHistory) {
     let previous = graphHistory
     func mark(_ rows: inout [InboxMessage], folder: String) {
-      guard !rows.isEmpty, let old = previous?.folders.first(where: { $0.folder == folder }) else { return }
+      guard !rows.isEmpty, let old = previous?.folders.first(where: { $0.folder == folder }) else {
+        return
+      }
       let remaining = next.folders.first { $0.folder == folder }
       let pending = Set(remaining?.history.changes.map(\.id) ?? [])
-      let prior = Dictionary(old.history.changes.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+      let prior = Dictionary(
+        old.history.changes.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
       for index in rows.indices {
         let id = rows[index].id
-        if remaining == nil { rows[index].left = true }
-        else if !pending.contains(id), let change = prior[id] {
+        if remaining == nil {
+          rows[index].left = true
+        } else if !pending.contains(id), let change = prior[id] {
           rows[index].left = change.message == nil ? true : nil
         }
       }
@@ -157,8 +171,11 @@ extension GraphReader {
       for item in page.value {
         guard Self.valid(item.id) else { throw MailboxFailure.unavailable }
         if !seen.insert(item.id).inserted { partial = true; continue }
-        if roles[item.id] == nil { walk.seen.append(item.id) }
-        else { walk.wellKnown = (walk.wellKnown ?? []) + [item.id] }
+        if roles[item.id] == nil {
+          walk.seen.append(item.id)
+        } else {
+          walk.wellKnown = (walk.wellKnown ?? []) + [item.id]
+        }
         if (item.childFolderCount ?? 0) > 0 { walk.pending.append(Self.folders(item.id)) }
       }
       if let next = page.next {
@@ -175,11 +192,15 @@ extension GraphReader {
     partial = partial || walk.seen.count > 10_000 || pages >= 20_000 && !walk.pending.isEmpty
     if walk.pending.isEmpty || partial {
       inventory = .init(found: Array(walk.seen.prefix(10_000)), partial: partial ? true : nil)
-    } else { inventory.walk = walk }
+    } else {
+      inventory.walk = walk
+    }
   }
 
-  func backfill(_ state: inout InboxState, roles: Roles, run: inout HistoryRun,
-    skipping failed: Set<String>, store: any GmailHistoryStore)
+  func backfill(
+    _ state: inout InboxState, roles: Roles, run: inout HistoryRun,
+    skipping failed: Set<String>, store: any GmailHistoryStore
+  )
     async throws -> [String: String]?
   {
     var saved = state.graphHistory ?? GraphHistory()
@@ -189,7 +210,9 @@ extension GraphReader {
       try await walk(&inventory, roles: roles)
       run.walked = inventory.walk == nil
       saved.inventory = inventory
-    } else if state.labelsLimited != true { saved.inventory = nil }
+    } else if state.labelsLimited != true {
+      saved.inventory = nil
+    }
     var wanted = ["INBOX", "SENT", "ARCHIVE"] + (state.labels ?? []).map(\.id)
     wanted += (saved.inventory?.found ?? []) + (saved.inventory?.walk?.seen ?? [])
     var known = Set(saved.folders.map(\.folder))
@@ -208,10 +231,11 @@ extension GraphReader {
     func first(_ matches: (GraphHistory.Folder) -> Bool) -> Int? {
       folders.firstIndex { !failed.contains($0.folder) && matches($0) }
     }
-    guard let index = first({ $0.history.foldDue })
-      ?? first({ $0.history.total == nil })
-      ?? first({ $0.link != nil && (!run.done.contains($0.folder) || $0.check != nil) })
-      ?? first({ $0.history.current.complete != true })
+    guard
+      let index = first({ $0.history.foldDue })
+        ?? first({ $0.history.total == nil })
+        ?? first({ $0.link != nil && (!run.done.contains($0.folder) || $0.check != nil) })
+        ?? first({ $0.history.current.complete != true })
     else { return nil }
     var entry = folders[index]
     let view = entry.folder
@@ -221,12 +245,17 @@ extension GraphReader {
         files = try await entry.fold(store)
       } else if entry.history.total == nil {
         struct Count: Decodable { let totalItemCount: Int }
-        let reply = try await request(.read(Self.root + Self.path(view) + "?$select=totalItemCount"))
+        let reply = try await request(
+          .read(Self.root + Self.path(view) + "?$select=totalItemCount"))
         if reply.status == 404 { throw Missing.folder }
         let count: Count = try decode(reply)
-        guard (0...Int(Int32.max)).contains(count.totalItemCount) else { throw MailboxFailure.unavailable }
+        guard (0...Int(Int32.max)).contains(count.totalItemCount) else {
+          throw MailboxFailure.unavailable
+        }
         entry.history.total = count.totalItemCount
-      } else if entry.link == nil || !run.done.contains(view) || entry.check != nil || entry.round != nil {
+      } else if entry.link == nil || !run.done.contains(view) || entry.check != nil
+        || entry.round != nil
+      {
         if let page = try await delta(view, link: entry.round ?? entry.link, roles: roles) {
           if entry.link != nil {
             let rows = try await changed(page.ids, view: view, roles: roles)
@@ -236,9 +265,10 @@ extension GraphReader {
           if page.final || entry.link != nil {
             entry.round = nil
             entry.link = page.link
-          } else { entry.round = page.link }
-          if page.final { run.done.insert(view) }
-          else { run.done.remove(view) }
+          } else {
+            entry.round = page.link
+          }
+          if page.final { run.done.insert(view) } else { run.done.remove(view) }
           run.emptyPages = !page.final && page.ids.isEmpty ? run.emptyPages + 1 : 0
         } else {
           guard run.restarted.insert(view).inserted else { throw MailboxFailure.unavailable }
@@ -247,7 +277,8 @@ extension GraphReader {
           run.done.remove(view)
         }
       } else {
-        let page = try await listing(view, roles: roles, until: entry.history.current.pageToken,
+        let page = try await listing(
+          view, roles: roles, until: entry.history.current.pageToken,
           scan: entry.scan, history: true)
         files = try entry.append(page.rows, next: page.next)
         run.emptyPages = files.isEmpty && page.next != nil ? run.emptyPages + 1 : 0

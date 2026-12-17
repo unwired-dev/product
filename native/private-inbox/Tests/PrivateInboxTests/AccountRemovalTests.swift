@@ -49,7 +49,10 @@ private final class ReportingRemovalOfflineProtocol: URLProtocol, @unchecked Sen
 }
 
 extension PrivateInboxTests {
-  @Test(.enabled(if: ProcessInfo.processInfo.environment["UNWIRED_KEYCHAIN_TESTS"] == "1", "Requires an entitled native Keychain host.")) @MainActor
+  @Test(
+    .enabled(
+      if: ProcessInfo.processInfo.environment["UNWIRED_KEYCHAIN_TESTS"] == "1",
+      "Requires an entitled native Keychain host.")) @MainActor
   func accountPurgePreservesIndependentReportingDeletionCredential() async throws {
     let service = "dev.unwired.reporting-removal.tests.\(UUID().uuidString)"
     let accountKeys = DeviceKeychain(service: service + ".account")
@@ -64,16 +67,20 @@ extension PrivateInboxTests {
     configuration.protocolClasses = [ReportingRemovalOfflineProtocol.self]
     let session = URLSession(configuration: configuration)
     defer { session.invalidateAndCancel() }
-    let reporting = ErrorReportingStore(persistence: ReportingPersistence(keys: reportingKeys),
+    let reporting = ErrorReportingStore(
+      persistence: ReportingPersistence(keys: reportingKeys),
       directory: directory, base: URL(string: "https://synthetic.convex.cloud")!, available: true,
       nativeQualified: false,
-      metadata: ReportingMetadata(appNamespace: "dev.unwired.mail", platform: "macos", appVersion: "1", build: "1", osVersion: "27", channel: "qualification"),
+      metadata: ReportingMetadata(
+        appNamespace: "dev.unwired.mail", platform: "macos", appVersion: "1", build: "1",
+        osVersion: "27", channel: "qualification"),
       collector: SentryReportingCollector(cache: directory.appendingPathComponent("collector")),
       session: session)
     _ = try reporting.consent(enabled: true, renewIdentity: false)
     let beforeData = try #require(try reportingKeys.read("installation"))
     let before = try #require(try JSONSerialization.jsonObject(with: beforeData) as? [String: Any])
-    let store = SyntheticProductSyncBackend().store(keys: accountKeys, google: SyntheticGoogleRegistrationProvider())
+    let store = SyntheticProductSyncBackend().store(
+      keys: accountKeys, google: SyntheticGoogleRegistrationProvider())
     store.stopErrorReporting = { try reporting.disableForAccountRemoval() }
     _ = try await store.signIn()
     try await store.purge(notice: "signed-out")
@@ -85,7 +92,10 @@ extension PrivateInboxTests {
     #expect(try accountKeys.read("registration") == nil)
   }
 
-  @Test(.enabled(if: ProcessInfo.processInfo.environment["UNWIRED_KEYCHAIN_TESTS"] == "1", "Requires an entitled native Keychain host.")) @MainActor
+  @Test(
+    .enabled(
+      if: ProcessInfo.processInfo.environment["UNWIRED_KEYCHAIN_TESTS"] == "1",
+      "Requires an entitled native Keychain host.")) @MainActor
   func accountPurgeWaitsForDurableReportingWithdrawalAndRetries() async throws {
     let keys = removalDevice()
     let account = "account-synthetic-product-subject"
@@ -113,12 +123,15 @@ extension PrivateInboxTests {
         }),
       directory: directory, base: URL(string: "https://synthetic.convex.cloud")!, available: true,
       nativeQualified: false,
-      metadata: ReportingMetadata(appNamespace: "dev.unwired.mail", platform: "macos", appVersion: "1", build: "1", osVersion: "27", channel: "qualification"),
+      metadata: ReportingMetadata(
+        appNamespace: "dev.unwired.mail", platform: "macos", appVersion: "1", build: "1",
+        osVersion: "27", channel: "qualification"),
       collector: SentryReportingCollector(cache: directory.appendingPathComponent("collector")),
       session: session)
     _ = try reporting.consent(enabled: true, renewIdentity: false)
     let before = reportingData
-    let store = SyntheticProductSyncBackend().store(keys: keys, google: SyntheticGoogleRegistrationProvider())
+    let store = SyntheticProductSyncBackend().store(
+      keys: keys, google: SyntheticGoogleRegistrationProvider())
     _ = try await store.signIn()
     var saved = try store.saved()
     saved.accountRemoval = AccountRemovalState(operation: .signOut, acknowledged: true)
@@ -144,7 +157,8 @@ extension PrivateInboxTests {
     let afterData = try #require(reportingData)
     let after = try #require(try JSONSerialization.jsonObject(with: afterData) as? [String: Any])
     let beforeData = try #require(before)
-    let original = try #require(try JSONSerialization.jsonObject(with: beforeData) as? [String: Any])
+    let original = try #require(
+      try JSONSerialization.jsonObject(with: beforeData) as? [String: Any])
     #expect(after["installationId"] as? String == original["installationId"] as? String)
     #expect(after["credential"] as? String == original["credential"] as? String)
   }
@@ -180,7 +194,8 @@ extension PrivateInboxTests {
     UserDefaults.standard.set(["default"], forKey: RegistrationStore.notificationProfilesOffKey)
     try await store.purge(notice: notice)
     #expect(try holdsNothing(keys, account: account))
-    #expect(UserDefaults.standard.object(forKey: RegistrationStore.notificationProfilesOffKey) == nil)
+    #expect(
+      UserDefaults.standard.object(forKey: RegistrationStore.notificationProfilesOffKey) == nil)
     #expect(try store.mailAssistance()["owner"] is NSNull)
     #expect(store.session == nil)
     #expect(store.identity == nil)

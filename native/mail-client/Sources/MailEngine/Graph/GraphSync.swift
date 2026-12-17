@@ -4,9 +4,11 @@ import MailDomain
 extension InboxState.Checkpoint {
   var graphValid: Bool {
     guard historyId == nil, pageToken == nil, seen == nil,
-      kind == "graph-listing" || kind == "graph-current" && link != nil else { return false }
+      kind == "graph-listing" || kind == "graph-current" && link != nil
+    else { return false }
     guard let link else { return true }
-    return (try? GraphReader.resource(link))?.wholeMatch(of: #/mailFolders\/[a-zA-Z0-9_=-]+\/messages\/delta/#) != nil
+    return (try? GraphReader.resource(link))?.wholeMatch(
+      of: #/mailFolders\/[a-zA-Z0-9_=-]+\/messages\/delta/#) != nil
   }
 }
 
@@ -20,7 +22,9 @@ extension GraphReader {
     let previous = index.flatMap { state.views?[$0] }
     let before = previous?.messages ?? (view == "INBOX" ? state.messages : [])
     let checkpoint = view == "INBOX" ? state.checkpoint : previous?.checkpoint
-    let page = initial || checkpoint == nil ? nil : try await delta(view, link: checkpoint?.link, roles: roles)
+    let page =
+      initial || checkpoint == nil
+      ? nil : try await delta(view, link: checkpoint?.link, roles: roles)
     var next = InboxState.Checkpoint(kind: "graph-listing")
     var rows = before, arrivals = [InboxMessage]()
     var listed = [InboxMessage]()
@@ -30,7 +34,8 @@ extension GraphReader {
       let ids = Set(before.map(\.id))
       let merged = before.filter { !page.ids.contains($0.id) } + changed
       rows = Array(merged.sorted(by: InboxMessage.newer).prefix(200))
-      let edge = max(checkpoint?.refillUntil ?? "", before.count == 200 ? before.last?.receivedAt ?? "" : "")
+      let edge = max(
+        checkpoint?.refillUntil ?? "", before.count == 200 ? before.last?.receivedAt ?? "" : "")
       if view == "INBOX" {
         arrivals = changed.filter { $0.unread && !ids.contains($0.id) && $0.receivedAt > edge }
       }
@@ -53,9 +58,13 @@ extension GraphReader {
       // Keep that round's final link to cover mail arriving during the relist.
       rows = try await listing(view, roles: roles).rows
       listed = rows
-      if let page { next = .init(kind: "graph-current", link: page.link, lists: view == "INBOX" ? true : nil) }
+      if let page {
+        next = .init(kind: "graph-current", link: page.link, lists: view == "INBOX" ? true : nil)
+      }
     }
-    if !listed.isEmpty, let history = state.graphHistory?.folders.first(where: { $0.folder == view })?.history {
+    if !listed.isEmpty,
+      let history = state.graphHistory?.folders.first(where: { $0.folder == view })?.history
+    {
       let cached = Set(rows.map(\.id))
       let removed = Set(history.changes.filter { $0.message == nil }.map(\.id))
       let restored = listed.filter { removed.contains($0.id) || !cached.contains($0.id) }
@@ -66,7 +75,8 @@ extension GraphReader {
       state.checkpoint = next
     } else {
       if let index { state.views?.remove(at: index) }
-      state.views = [.init(label: view, messages: rows, checkpoint: next)] + (state.views ?? []).prefix(7)
+      state.views =
+        [.init(label: view, messages: rows, checkpoint: next)] + (state.views ?? []).prefix(7)
     }
     return (done, arrivals)
   }

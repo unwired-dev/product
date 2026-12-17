@@ -48,13 +48,16 @@ private final class ControlledGmailHTTP: URLProtocol, @unchecked Sendable {
     let query = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems ?? []
     let isSearch = query.contains { $0.name == "q" }
     let authorization = request.value(forHTTPHeaderField: "Authorization")
-    let status = authorization == "Bearer synthetic-refused" ? 401
+    let status =
+      authorization == "Bearer synthetic-refused"
+      ? 401
       : authorization == "Bearer synthetic-unavailable" ? 503 : 200
     let body: String
     if status != 200 {
       body = #"{"error":{"message":"Controlled refusal"}}"#
     } else if isSearch {
-      body = query.contains { $0.name == "pageToken" }
+      body =
+        query.contains { $0.name == "pageToken" }
         ? #"{"messages":[{"id":"102","threadId":"102"}]}"#
         : #"{"messages":[{"id":"101","threadId":"101"}],"nextPageToken":"next+page"}"#
     } else {
@@ -75,7 +78,8 @@ extension OutboxTests {
     configuration.protocolClasses = [ControlledGmailHTTP.self]
     let session = URLSession(configuration: configuration)
     defer { session.invalidateAndCancel() }
-    let url = try #require(URL(string: "https://gmail.googleapis.com/upload/gmail/v1/users/me/messages/send"))
+    let url = try #require(
+      URL(string: "https://gmail.googleapis.com/upload/gmail/v1/users/me/messages/send"))
     await #expect(throws: RegistrationError.unavailable) {
       try await GmailTransport.$submissionAllowed.withValue({ false }) {
         try await GmailTransport.send(token: nil, url: url, body: Data([1]), session: session)
@@ -115,13 +119,15 @@ extension PrivateInboxTests {
     // A worker can finish after protection closes; neither its plaintext nor a commit reply escapes.
     threads.lockDuringWork()
     await #expect(throws: PrivateInboxError.locked) {
-      _ = try await store.openMailboxSegment(connection: connection, name: "older", generation: generation)
+      _ = try await store.openMailboxSegment(
+        connection: connection, name: "older", generation: generation)
     }
     threads.unlock()
     threads.lockDuringWork()
     await #expect(throws: PrivateInboxError.locked) {
       _ = try await store.commitMailbox(
-        connection: connection, address: google.address, expectedRevision: 1, document: "stored-before-lock",
+        connection: connection, address: google.address, expectedRevision: 1,
+        document: "stored-before-lock",
         generation: generation)
     }
     threads.unlock()
@@ -136,18 +142,22 @@ extension PrivateInboxTests {
       }
     }
     await #expect(throws: PrivateInboxError.mailboxInvalidated) {
-      _ = try await store.openMailboxSegment(connection: connection, name: "older", generation: generation)
+      _ = try await store.openMailboxSegment(
+        connection: connection, name: "older", generation: generation)
     }
     generation = store.generation(google.subject)
     await #expect(throws: PrivateInboxError.mailboxInvalidated) {
       _ = try await store.commitMailbox(
-        connection: connection, address: google.address, expectedRevision: 2, document: "stored-before-invalidation",
+        connection: connection, address: google.address, expectedRevision: 2,
+        document: "stored-before-invalidation",
         generation: generation)
     }
     threads.onWorker = nil
     generation = store.generation(google.subject)
     #expect(try await store.openMailbox(connection)["revision"] as? Int == 3)
-    #expect(try await store.openMailbox(connection)["document"] as? String == "stored-before-invalidation")
+    #expect(
+      try await store.openMailbox(connection)["document"] as? String == "stored-before-invalidation"
+    )
 
     // Even direct callers without the bridge gate cannot both replace the revision they read.
     func competing(_ document: String) async throws -> Bool {
@@ -167,11 +177,14 @@ extension PrivateInboxTests {
     #expect(try await store.openMailbox(connection)["revision"] as? Int == 4)
     #expect(try await store.openMailbox(connection)["document"] as? String == winner)
     #expect(
-      try await store.openMailboxSegment(connection: connection, name: winner, generation: generation)["document"]
+      try await store.openMailboxSegment(
+        connection: connection, name: winner, generation: generation)["document"]
         as? String == winner)
     #expect(
       try FileManager.default.contentsOfDirectory(
-        atPath: directory.appendingPathComponent("mailboxes/\(connection)/history").path) == [winner + ".enc"])
+        atPath: directory.appendingPathComponent("mailboxes/\(connection)/history").path) == [
+          winner + ".enc"
+        ])
   }
 
   // Another process can hold the store lock through a full sync. Opening and committing wait for
@@ -268,7 +281,8 @@ extension PrivateInboxTests {
     configuration.protocolClasses = [ControlledGmailHTTP.self]
     let session = URLSession(configuration: configuration)
     defer { session.invalidateAndCancel() }
-    let transportURL = URL(string: "https://gmail.googleapis.com/gmail/v1/users/me/messages/101/modify")!
+    let transportURL = URL(
+      string: "https://gmail.googleapis.com/gmail/v1/users/me/messages/101/modify")!
     let transportBody = try JSONSerialization.data(withJSONObject: [
       "addLabelIds": ["STARRED"], "removeLabelIds": [String](),
     ])
@@ -338,7 +352,9 @@ extension PrivateInboxTests {
         generation: store.generation(firstSubject))
     }
 
-    await #expect(throws: RegistrationError.gmailUnavailable) { _ = try await store.openMailbox(first) }
+    await #expect(throws: RegistrationError.gmailUnavailable) {
+      _ = try await store.openMailbox(first)
+    }
     _ = try await store.authorizeGmail()
 
     for path in [
@@ -447,7 +463,8 @@ extension PrivateInboxTests {
     await #expect(throws: PrivateInboxError.mailboxInvalidated) {
       _ = try await store.gmailModify(
         message: "19a0c0ffee000001", add: ["TRASH"], remove: ["INBOX"],
-        connection: first, address: "previous@example.invalid", generation: store.generation(firstSubject))
+        connection: first, address: "previous@example.invalid",
+        generation: store.generation(firstSubject))
     }
     #expect(google.gmailRequests.isEmpty)
     let modified = try await store.gmailModify(
@@ -583,7 +600,8 @@ extension PrivateInboxTests {
       connection: first, address: "same@example.invalid", expectedRevision: 0, document: document,
       generation: store.generation(firstSubject))
     #expect(committed["revision"] as? Int == 1)
-    #expect(try Data(contentsOf: file(firstSubject)).range(of: Data("Private synthetic".utf8)) == nil)
+    #expect(
+      try Data(contentsOf: file(firstSubject)).range(of: Data("Private synthetic".utf8)) == nil)
     // A commit from an older read, or for another mailbox, changes nothing.
     await #expect(throws: PrivateInboxError.conflict) {
       _ = try await store.commitMailbox(
@@ -630,7 +648,9 @@ extension PrivateInboxTests {
     try FileManager.default.createDirectory(at: stuck, withIntermediateDirectories: false)
     try Data().write(to: stuck.appendingPathComponent("held"))
     try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: stuck.path)
-    defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: stuck.path) }
+    defer {
+      try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: stuck.path)
+    }
     let pruned = try await store.commitMailbox(
       connection: first, address: "same@example.invalid", expectedRevision: 3, document: document,
       generation: store.generation(firstSubject), history: ([:], ["newer"]))
@@ -720,7 +740,9 @@ extension PrivateInboxTests {
           (firstSubject, "same@example.invalid", "connected"),
           ("synthetic-recycled-mailbox", "other@example.invalid", "connected"),
         ]))
-    await #expect(throws: RegistrationError.gmailUnavailable) { _ = try await store.openMailbox(second) }
+    await #expect(throws: RegistrationError.gmailUnavailable) {
+      _ = try await store.openMailbox(second)
+    }
     await #expect(throws: PrivateInboxError.mailboxInvalidated) {
       _ = try await store.gmail(
         path: "profile", query: [], connection: second, address: "other@example.invalid",
@@ -730,7 +752,8 @@ extension PrivateInboxTests {
 
     // The account leaves with every connection's cache, and a removed account reaches no Gmail.
     _ = try await store.purge()
-    #expect(!FileManager.default.fileExists(atPath: directory.appendingPathComponent("mailboxes").path))
+    #expect(
+      !FileManager.default.fileExists(atPath: directory.appendingPathComponent("mailboxes").path))
     await #expect(throws: PrivateInboxError.mailboxInvalidated) {
       _ = try await store.gmail(
         path: "profile", query: [], connection: first, address: google.address,
@@ -753,7 +776,8 @@ extension PrivateInboxTests {
     let requestsBeforeSegments = google.gmailRequests.count
     #expect(
       try await store.openMailboxSegment(
-        connection: current, name: "offline", generation: store.generation(currentSubject))["document"]
+        connection: current, name: "offline", generation: store.generation(currentSubject))[
+          "document"]
         as? String == "[]")
     #expect(revocationQueries == queriesBeforeSegments)
     #expect(google.gmailRequests.count == requestsBeforeSegments)
@@ -772,7 +796,9 @@ extension PrivateInboxTests {
     // While a restore verifies a valid connection again its access is pending, never refused.
     let pending = store.generation(currentSubject)
     store.forgetMailboxAccess()
-    await #expect(throws: PrivateInboxError.mailboxInvalidated) { _ = try await store.openMailbox(current) }
+    await #expect(throws: PrivateInboxError.mailboxInvalidated) {
+      _ = try await store.openMailbox(current)
+    }
     await #expect(throws: PrivateInboxError.mailboxInvalidated) {
       _ = try await store.openMessageBody(
         connection: current, address: google.address, generation: pending, id: "a")
@@ -793,11 +819,15 @@ extension PrivateInboxTests {
     #expect(
       try mailboxDisplay(refused["mailboxes"])
         == mailboxList([(currentSubject, google.address, "authorization")]))
-    await #expect(throws: RegistrationError.gmailUnavailable) { _ = try await store.openMailbox(current) }
+    await #expect(throws: RegistrationError.gmailUnavailable) {
+      _ = try await store.openMailbox(current)
+    }
     // A refused grant stays refused while Gmail is unreachable, then verifies again by itself.
     google.verificationFailure = URLError(.timedOut)
     #expect(try await store.restore()["kind"] == "mailbox-needed")
-    await #expect(throws: RegistrationError.gmailUnavailable) { _ = try await store.openMailbox(current) }
+    await #expect(throws: RegistrationError.gmailUnavailable) {
+      _ = try await store.openMailbox(current)
+    }
     google.verificationFailure = nil
     #expect(try await store.restore()["kind"] == "connected")
 
@@ -871,7 +901,9 @@ extension PrivateInboxTests {
       let other = Task {
         try await operations.perform {
           if stage.hasPrefix("remove") { _ = try await store.flowRemoveMailbox(current) }
-          if stage == "remove-renewal" { google.refreshFailure = RegistrationError.gmailUnavailable }
+          if stage == "remove-renewal" {
+            google.refreshFailure = RegistrationError.gmailUnavailable
+          }
           ran = true
         }
       }
@@ -959,14 +991,18 @@ extension PrivateInboxTests {
     _ = try await store.authorizeGmail()
     var generation = store.generation(firstSubject)
     _ = try await store.commitMailbox(
-      connection: first, address: google.address, expectedRevision: 0, document: "{}", generation: generation)
+      connection: first, address: google.address, expectedRevision: 0, document: "{}",
+      generation: generation)
     #expect(
-      try await store.openMessageBody(connection: first, address: google.address, generation: generation, id: "a")[
-        "document"] is NSNull)
+      try await store.openMessageBody(
+        connection: first, address: google.address, generation: generation, id: "a")[
+          "document"] is NSNull)
     let body = "Private synthetic body"
     _ = try await store.commitMessageBody(
       connection: first, address: google.address, generation: generation, id: "a",
-      admission: ["document": body, "tier": "opened", "protectedIds": [String](), "expectedRevision": 1.0])
+      admission: [
+        "document": body, "tier": "opened", "protectedIds": [String](), "expectedRevision": 1.0,
+      ])
     _ = try await store.commitMessageBody(
       connection: first, address: google.address, generation: generation, id: "b",
       admission: ["document": body + " b", "tier": "opened", "protectedIds": [String]()])
@@ -975,16 +1011,23 @@ extension PrivateInboxTests {
     await #expect(throws: PrivateInboxError.conflict) {
       _ = try await store.commitMessageBody(
         connection: first, address: google.address, generation: generation, id: "a",
-        admission: ["document": "stale marker", "tier": "excluded", "protectedIds": [String](), "expectedRevision": 0.0])
+        admission: [
+          "document": "stale marker", "tier": "excluded", "protectedIds": [String](),
+          "expectedRevision": 0.0,
+        ])
     }
     await #expect(throws: RegistrationError.unavailable) {
       _ = try await store.commitMessageBody(
         connection: first, address: google.address, generation: generation, id: "a",
-        admission: ["document": "malformed", "tier": "excluded", "protectedIds": [String](), "expectedRevision": "invalid"])
+        admission: [
+          "document": "malformed", "tier": "excluded", "protectedIds": [String](),
+          "expectedRevision": "invalid",
+        ])
     }
     #expect(
-      try await store.openMessageBody(connection: first, address: google.address, generation: generation, id: "a")[
-        "document"] as? String == body)
+      try await store.openMessageBody(
+        connection: first, address: google.address, generation: generation, id: "a")[
+          "document"] as? String == body)
     #expect(try files().count == 2)
     for file in try files() {
       #expect(try Data(contentsOf: file).range(of: Data("Private synthetic".utf8)) == nil)
@@ -994,8 +1037,9 @@ extension PrivateInboxTests {
     for file in try files() {
       try FileManager.default.setAttributes([.modificationDate: readLong], ofItemAtPath: file.path)
     }
-    let found = try await store.readMessageBodies(
-      connection: first, address: google.address, generation: generation, ids: ["b", "none", "a"])[
+    let found =
+      try await store.readMessageBodies(
+        connection: first, address: google.address, generation: generation, ids: ["b", "none", "a"])[
         "documents"] as? [Any]
     #expect(found?.count == 3)
     #expect(found?.first as? String == body + " b")
@@ -1011,12 +1055,14 @@ extension PrivateInboxTests {
     // Availability can change after preflight while a worker can still finish its read.
     threads.lockDuringWork()
     await #expect(throws: PrivateInboxError.locked) {
-      _ = try await store.openMessageBody(connection: first, address: google.address, generation: generation, id: "a")
+      _ = try await store.openMessageBody(
+        connection: first, address: google.address, generation: generation, id: "a")
     }
     threads.unlock()
     #expect(
-      try await store.openMessageBody(connection: first, address: google.address, generation: generation, id: "a")[
-        "document"] as? String == body)
+      try await store.openMessageBody(
+        connection: first, address: google.address, generation: generation, id: "a")[
+          "document"] as? String == body)
     // An owner invalidated during suspension must never receive the worker's plaintext.
     threads.onWorker = {
       DispatchQueue.main.sync {
@@ -1024,7 +1070,8 @@ extension PrivateInboxTests {
       }
     }
     await #expect(throws: PrivateInboxError.mailboxInvalidated) {
-      _ = try await store.openMessageBody(connection: first, address: google.address, generation: generation, id: "a")
+      _ = try await store.openMessageBody(
+        connection: first, address: google.address, generation: generation, id: "a")
     }
     threads.onWorker = nil
     generation = store.generation(firstSubject)
@@ -1047,17 +1094,20 @@ extension PrivateInboxTests {
     try FileManager.default.removeItem(at: secondFile)
     try FileManager.default.copyItem(at: firstFile, to: secondFile)
     let opened = try ["a", "b"].map {
-      try cache.openMessageBody(connection: first, address: google.address, subject: google.subject, id: $0)
+      try cache.openMessageBody(
+        connection: first, address: google.address, subject: google.subject, id: $0)
     }
     #expect(opened.compactMap { $0 }.count == 1)
     #expect(try files().map(\.lastPathComponent) == [firstFile.lastPathComponent])
     try Data([1, 2, 3]).write(to: firstFile)
     #expect(
-      try await store.openMessageBody(connection: first, address: google.address, generation: generation, id: "a")[
-        "document"] is NSNull)
+      try await store.openMessageBody(
+        connection: first, address: google.address, generation: generation, id: "a")[
+          "document"] is NSNull)
     #expect(
-      try await store.openMessageBody(connection: first, address: google.address, generation: generation, id: "b")[
-        "document"] is NSNull)
+      try await store.openMessageBody(
+        connection: first, address: google.address, generation: generation, id: "b")[
+          "document"] is NSNull)
     #expect(try files().isEmpty)
 
     // Opened bodies go before prefetched ones, least recently read first; protected bodies stay,
@@ -1069,11 +1119,14 @@ extension PrivateInboxTests {
       throws -> Bool
     {
       try small.commitMessageBody(
-        connection: first, address: google.address, subject: google.subject, id: id, document: text, tier: tier,
+        connection: first, address: google.address, subject: google.subject, id: id, document: text,
+        tier: tier,
         protectedIds: protecting)
     }
     func stored(_ ids: [String]) throws -> [String] {
-      try small.listMessageBodies(connection: first, address: google.address, subject: google.subject, ids: ids).stored
+      try small.listMessageBodies(
+        connection: first, address: google.address, subject: google.subject, ids: ids
+      ).stored
     }
     #expect(try admit("prefetched", .prefetched))
     #expect(try admit("older", .opened))
@@ -1124,7 +1177,8 @@ extension PrivateInboxTests {
     #expect(try stored(["prefetched", "protected"]) == ["prefetched", "protected"])
     #expect(
       try small.openMessageBody(
-        connection: first, address: google.address, subject: google.subject, id: "prefetched") == text)
+        connection: first, address: google.address, subject: google.subject, id: "prefetched")
+        == text)
     try small.retainMessageBodies(
       connection: first, address: google.address, subject: google.subject, expectedRevision: 1,
       ids: ["prefetched"], protectedIds: [])
@@ -1147,11 +1201,13 @@ extension PrivateInboxTests {
       directory: directory, service: service, protectedDataAvailable: { true }, bodyLimit: 200)
     #expect(
       try reopened.openMessageBody(
-        connection: first, address: google.address, subject: google.subject, id: "prefetched") == nil)
+        connection: first, address: google.address, subject: google.subject, id: "prefetched")
+        == nil)
     #expect(try admit("prefetched", .prefetched, protecting: ["prefetched"]))
     #expect(
       try reopened.openMessageBody(
-        connection: first, address: google.address, subject: google.subject, id: "prefetched") == text)
+        connection: first, address: google.address, subject: google.subject, id: "prefetched")
+        == text)
     #expect(try files().count == 1)
     #expect(try files().first?.pathExtension == "p")
     #expect(try admit("protected", .prefetched, protecting: ["prefetched", "protected"]))
@@ -1160,7 +1216,8 @@ extension PrivateInboxTests {
     // bodies that fit, in working-set order, stay; one that no longer fits is evicted.
     #expect(
       try cache.commitMessageBody(
-        connection: first, address: google.address, subject: google.subject, id: "d", document: text,
+        connection: first, address: google.address, subject: google.subject, id: "d",
+        document: text,
         tier: .opened, protectedIds: []))
     #expect(try files().count == 3)
     try small.retainMessageBodies(
@@ -1196,8 +1253,9 @@ extension PrivateInboxTests {
     try FileManager.default.setAttributes(
       [.modificationDate: cachedReadTime], ofItemAtPath: cachedFile.path)
     #expect(
-      try await store.openMessageBody(connection: first, address: google.address, generation: cached, id: "protected")[
-        "document"] as? String == text)
+      try await store.openMessageBody(
+        connection: first, address: google.address, generation: cached, id: "protected")[
+          "document"] as? String == text)
     #expect(
       try FileManager.default.attributesOfItem(atPath: cachedFile.path)[.modificationDate] as? Date
         == cachedReadTime)
@@ -1216,8 +1274,9 @@ extension PrivateInboxTests {
     try FileManager.default.setAttributes(
       [.modificationDate: cachedReadTime], ofItemAtPath: cachedFile.path)
     #expect(
-      try await store.openMessageBody(connection: first, address: google.address, generation: cached, id: "protected")[
-        "document"] is NSNull)
+      try await store.openMessageBody(
+        connection: first, address: google.address, generation: cached, id: "protected")[
+          "document"] is NSNull)
     #expect(try Data(contentsOf: cachedFile) == damaged)
     #expect(
       try FileManager.default.attributesOfItem(atPath: cachedFile.path)[.modificationDate] as? Date
@@ -1315,8 +1374,10 @@ extension PrivateInboxTests {
     ]
     #expect(
       try RegistrationStore.gmailURL(path: "threads/18c2f0a1b2", query: metadata).absoluteString
-        == "https://gmail.googleapis.com/gmail/v1/users/me/threads/18c2f0a1b2?format=metadata&metadataHeaders=From")
-    for path in ["threads", "threads/", "threads/18c2/modify", "threads/18c2/trash", "threads/a-b"] {
+        == "https://gmail.googleapis.com/gmail/v1/users/me/threads/18c2f0a1b2?format=metadata&metadataHeaders=From"
+    )
+    for path in ["threads", "threads/", "threads/18c2/modify", "threads/18c2/trash", "threads/a-b"]
+    {
       #expect(throws: RegistrationError.unavailable) {
         _ = try RegistrationStore.gmailURL(path: path, query: metadata)
       }

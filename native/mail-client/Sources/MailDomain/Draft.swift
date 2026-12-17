@@ -20,11 +20,14 @@ public struct DraftAsset: Codable, Equatable, Sendable {
   package var valid: Bool {
     guard !name.isEmpty, id.wholeMatch(of: #/[0-9a-z]{8,64}/#) != nil else { return false }
     if state == .complete {
-      return reason == nil && notDownloaded == nil && size.map { (0...25 * 1024 * 1024).contains($0) } == true
+      return reason == nil && notDownloaded == nil
+        && size.map { (0...25 * 1024 * 1024).contains($0) } == true
         && digest?.wholeMatch(of: #/[0-9a-f]{64}/#) != nil
     }
     guard size == nil, digest == nil else { return false }
-    if state == .failed { return (reason == nil || reason == "too-large") && notDownloaded != false }
+    if state == .failed {
+      return (reason == nil || reason == "too-large") && notDownloaded != false
+    }
     return reason == nil && notDownloaded == nil
   }
 }
@@ -55,7 +58,9 @@ public struct Draft: Codable, Equatable, Sendable {
   }
 
   public struct Span: Codable, Equatable, Sendable {
-    public enum Mark: String, Codable, Sendable { case bold, italic, underline, strikethrough, code }
+    public enum Mark: String, Codable, Sendable {
+      case bold, italic, underline, strikethrough, code
+    }
     public var text: String
     public var marks: [Mark]?
     public var link, color, background, font: String?
@@ -69,15 +74,22 @@ public struct Draft: Codable, Equatable, Sendable {
         return images && text == "\u{fffc}" && image.valid && [nil, 320, 640, 1024].contains(width)
           && link == nil && color == nil && background == nil && font == nil && size == nil
       }
-      if let link, link.wholeMatch(of: #/(?i:https?://|mailto:|tel:)[^\s\p{Cc}]+/#) == nil { return false }
-      for value in [color, background].compactMap(\.self) where value.wholeMatch(of: #/#[0-9a-f]{6}/#) == nil {
+      if let link, link.wholeMatch(of: #/(?i:https?://|mailto:|tel:)[^\s\p{Cc}]+/#) == nil {
+        return false
+      }
+      for value in [color, background].compactMap(\.self)
+      where value.wholeMatch(of: #/#[0-9a-f]{6}/#) == nil {
         return false
       }
       if let font {
         let family = #"(?:[\p{L}\p{N}_-]+(?: [\p{L}\p{N}_-]+)*|"[^"\\\p{Cc}]+")"#
-        guard font.range(of: "^" + family + "(?:, " + family + ")*\\z", options: .regularExpression) != nil else { return false }
+        guard
+          font.range(of: "^" + family + "(?:, " + family + ")*\\z", options: .regularExpression)
+            != nil
+        else { return false }
       }
-      return width == nil && (size ?? 1) > 0 && !text.utf8.contains(10) && !text.unicodeScalars.contains("\u{fffc}")
+      return width == nil && (size ?? 1) > 0 && !text.utf8.contains(10)
+        && !text.unicodeScalars.contains("\u{fffc}")
     }
   }
 
@@ -102,12 +114,17 @@ public struct Draft: Codable, Equatable, Sendable {
         return rows == nil && [nil, 1, 2].contains(indent)
           && spans?.allSatisfy { $0.valid(images: images) } == true
       }
-      guard tables, spans == nil, align == nil, indent == nil, let rows, !rows.isEmpty else { return false }
+      guard tables, spans == nil, align == nil, indent == nil, let rows, !rows.isEmpty else {
+        return false
+      }
       return rows.allSatisfy { row in
-        !row.isEmpty && row.allSatisfy { cell in
-          cell.header != false && (2...1000).contains(cell.columns ?? 2) && (2...1000).contains(cell.rows ?? 2)
-            && !cell.blocks.isEmpty && cell.blocks.allSatisfy { $0.valid(tables: false, images: false) }
-        }
+        !row.isEmpty
+          && row.allSatisfy { cell in
+            cell.header != false && (2...1000).contains(cell.columns ?? 2)
+              && (2...1000).contains(cell.rows ?? 2)
+              && !cell.blocks.isEmpty
+              && cell.blocks.allSatisfy { $0.valid(tables: false, images: false) }
+          }
       }
     }
   }
@@ -149,8 +166,10 @@ public struct Draft: Codable, Equatable, Sendable {
       entries?.to != "", entries?.cc != "", entries?.bcc != "", copies != false, conflict != false,
       response?.valid != false, attachments?.allSatisfy(\.valid) != false,
       !body.isEmpty, body.allSatisfy({ $0.valid(tables: true, images: true) }),
-      quoted?.isEmpty != true, quoted?.allSatisfy({ $0.valid(tables: false, images: true) }) != false,
-      signature?.isEmpty != true, signature?.allSatisfy({ $0.valid(tables: false, images: false) }) != false
+      quoted?.isEmpty != true,
+      quoted?.allSatisfy({ $0.valid(tables: false, images: true) }) != false,
+      signature?.isEmpty != true,
+      signature?.allSatisfy({ $0.valid(tables: false, images: false) }) != false
     else { throw DraftFailure.invalid }
   }
 }

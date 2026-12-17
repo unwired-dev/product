@@ -123,7 +123,8 @@ struct DraftSyncTests {
     let written1 = try #require(written["updatedAt"] as? Double)
     let templateIdentifier = try phone.identifier(MailTemplateRecord.self, "template-1")
     #expect(
-      templateIdentifier.hasPrefix("profile-template.") && !templateIdentifier.contains("template-1"))
+      templateIdentifier.hasPrefix("profile-template.")
+        && !templateIdentifier.contains("template-1"))
     let sealedTemplate = try #require(backend.records[owner]?[templateIdentifier])
     let templateCiphertext = try #require(
       Data(base64Encoded: sealedTemplate.encryptedPayload.ciphertextBase64))
@@ -190,7 +191,8 @@ struct DraftSyncTests {
     #expect(blocked["committed"] as? Bool == true)
     let sendersIdentifier = try phone.identifier(BlockedSendersRecord.self, "work")
     #expect(
-      sendersIdentifier.hasPrefix("profile-blocked-senders.") && !sendersIdentifier.contains("work"))
+      sendersIdentifier.hasPrefix("profile-blocked-senders.") && !sendersIdentifier.contains("work")
+    )
     let sealedSenders = try #require(backend.records[owner]?[sendersIdentifier])
     let sendersCiphertext = try #require(
       Data(base64Encoded: sealedSenders.encryptedPayload.ciphertextBase64))
@@ -308,7 +310,8 @@ struct DraftSyncTests {
       SendReminderRecord(id: "draft-1", version: 1, content: reminder), expected: nil)
     #expect(reminded["committed"] as? Bool == true)
     let reminderIdentifier = try phone.identifier(SendReminderRecord.self, "draft-1")
-    #expect(reminderIdentifier.hasPrefix("send-reminder.") && !reminderIdentifier.contains("draft-1"))
+    #expect(
+      reminderIdentifier.hasPrefix("send-reminder.") && !reminderIdentifier.contains("draft-1"))
     let sealedReminder = try #require(backend.records[owner]?[reminderIdentifier])
     let reminderCiphertext = try #require(
       Data(base64Encoded: sealedReminder.encryptedPayload.ciphertextBase64))
@@ -324,7 +327,8 @@ struct DraftSyncTests {
     #expect(reminderRecords.first?["reminder"] as? String == reminder)
 
     // A file spanning several chunks downloads only as the exact verified bytes.
-    let bytes = Data((0..<(DraftSync.chunkSize * 2 + 100)).map { UInt8(truncatingIfNeeded: $0 &* 31) })
+    let bytes = Data(
+      (0..<(DraftSync.chunkSize * 2 + 100)).map { UInt8(truncatingIfNeeded: $0 &* 31) })
     let imported = try await store.importDraftAsset(
       owner: owner, id: "assetabc123",
       source: ["kind": "data", "uri": "data:image/png;base64," + bytes.base64EncodedString()])
@@ -364,9 +368,11 @@ struct DraftSyncTests {
     try await store.discardDraftAsset(id: "assetabc123")
     let downloaded = try await mac.download(id: "assetabc123", digest: digest, size: bytes.count)
     await #expect(throws: PrivateInboxError.mailboxInvalidated) {
-      _ = try await store.storeDraftAsset(owner: "another-account", id: "assetabc123", bytes: downloaded)
+      _ = try await store.storeDraftAsset(
+        owner: "another-account", id: "assetabc123", bytes: downloaded)
     }
-    let restored = try await store.storeDraftAsset(owner: owner, id: "assetabc123", bytes: downloaded)
+    let restored = try await store.storeDraftAsset(
+      owner: owner, id: "assetabc123", bytes: downloaded)
     #expect(restored["digest"] as? String == digest)
     #expect(
       try await store.draftAssetBytes(owner: owner, id: "assetabc123", digest: digest) == bytes)

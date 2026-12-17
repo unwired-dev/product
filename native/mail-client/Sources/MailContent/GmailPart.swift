@@ -15,9 +15,12 @@ package struct GmailPart: Decodable, Sendable {
       if let attachmentId { loaded = try await fetch(attachmentId) } else { loaded = self }
       guard let data = loaded.data, loaded.size == size, data.utf8.count <= 4 * ((size + 2) / 3)
       else { throw MailboxFailure.unavailable }
-      var base64 = data.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+      var base64 = data.replacingOccurrences(of: "-", with: "+").replacingOccurrences(
+        of: "_", with: "/")
       base64 += String(repeating: "=", count: (4 - base64.utf8.count % 4) % 4)
-      guard let bytes = Data(base64Encoded: base64), bytes.count == size else { throw MailboxFailure.unavailable }
+      guard let bytes = Data(base64Encoded: base64), bytes.count == size else {
+        throw MailboxFailure.unavailable
+      }
       return bytes
     }
   }
@@ -47,9 +50,12 @@ package struct GmailPart: Decodable, Sendable {
           headers += 1
           units += header.name.utf16.count + header.value.utf16.count
           guard headers <= 100_000, units <= 4_194_304, header.name.utf16.count <= 998,
-            header.value.utf16.count <= 256 * 1024 else { throw MIMEFailure.limit }
+            header.value.utf16.count <= 256 * 1024
+          else { throw MIMEFailure.limit }
           let key = header.name.lowercased()
-          guard key != "content-id" || header.value.utf16.count <= 998 else { throw MIMEFailure.limit }
+          guard key != "content-id" || header.value.utf16.count <= 998 else {
+            throw MIMEFailure.limit
+          }
           if ["content-type", "content-disposition", "content-id"].contains(key) {
             fields[key, default: []].append(header.value.replacing(#/\r?\n[ \t]+/#, with: " "))
           } else if depth == 0, key != "content-transfer-encoding" {
@@ -57,7 +63,9 @@ package struct GmailPart: Decodable, Sendable {
           }
         }
       }
-      if fields["content-type"] == nil { fields["content-type"] = [type ?? "application/octet-stream"] }
+      if fields["content-type"] == nil {
+        fields["content-type"] = [type ?? "application/octet-stream"]
+      }
       if let body = try input.decodeIfPresent(Body.self, forKey: .body) {
         guard body.size >= 0 else { throw MIMEFailure.malformed }
         bodies[locator] = body
@@ -66,7 +74,9 @@ package struct GmailPart: Decodable, Sendable {
       if input.contains(.parts) {
         var list = try input.nestedUnkeyedContainer(forKey: .parts)
         while !list.isAtEnd {
-          children.append(try read(list.superDecoder(), locator: "\(locator).\(children.count)", depth: depth + 1))
+          children.append(
+            try read(list.superDecoder(), locator: "\(locator).\(children.count)", depth: depth + 1)
+          )
         }
       }
       if let parsed = try? MIMEHeaders(fields, filename: name.isEmpty ? nil : name),
@@ -82,7 +92,10 @@ package struct GmailPart: Decodable, Sendable {
       var neutral = ["content-type": ["application/octet-stream"]]
       let ordinary = children.isEmpty && !attachedMessage
       if ordinary, let disposition = fields["content-disposition"],
-        disposition.contains(where: { MIMEHeaders.unfolded($0).lowercased().hasPrefix("attachment") }) {
+        disposition.contains(where: {
+          MIMEHeaders.unfolded($0).lowercased().hasPrefix("attachment")
+        })
+      {
         neutral["content-disposition"] = ["attachment"]
       }
       let file = try MIMEHeaders(neutral, filename: ordinary && !name.isEmpty ? name : nil)
@@ -99,7 +112,8 @@ package struct GmailPart: Decodable, Sendable {
     guard parts.count <= 500 else { throw MIMEFailure.limit }
     return parts.compactMap { part in
       guard let body = bodies[part.locator] else { return nil }
-      return ReceivedAttachment(locator: part.locator, name: safeFilename(part.fields.filename ?? ""),
+      return ReceivedAttachment(
+        locator: part.locator, name: safeFilename(part.fields.filename ?? ""),
         mimeType: part.fields.type, size: body.size)
     }
   }
@@ -108,12 +122,17 @@ package struct GmailPart: Decodable, Sendable {
     let part = type == "text/calendar" ? message.calendarPart : message.root.readable(type)?.last
     guard let part, let body = bodies[part.locator], body.size <= 256 * 1024 else { return nil }
     let bytes = try await body.bytes(limit: 256 * 1024, fetch: fetch)
-    return try MIMEPart(fields: part.fields, locator: part.locator, body: bytes, children: []).text()
+    return try MIMEPart(fields: part.fields, locator: part.locator, body: bytes, children: [])
+      .text()
   }
 
-  package func image(_ id: String, remaining: inout Int, fetch: Fetch) async throws -> (String, Data)? {
-    guard let part = message.images[id], let body = bodies[part.locator], body.size <= min(remaining, 5 * 1024 * 1024),
-      ["image/png", "image/jpeg", "image/gif", "image/webp"].contains(part.fields.type) else { return nil }
+  package func image(_ id: String, remaining: inout Int, fetch: Fetch) async throws -> (
+    String, Data
+  )? {
+    guard let part = message.images[id], let body = bodies[part.locator],
+      body.size <= min(remaining, 5 * 1024 * 1024),
+      ["image/png", "image/jpeg", "image/gif", "image/webp"].contains(part.fields.type)
+    else { return nil }
     remaining -= body.size
     return try await (part.fields.type, body.bytes(limit: 5 * 1024 * 1024, fetch: fetch))
   }

@@ -118,7 +118,8 @@ extension RegistrationStore {
           let enabled = value["enabled"] as? Bool
         else { return nil }
         self = .notifications(
-          MailboxNotificationsRecord(record: record, epoch: epoch, version: version, enabled: enabled))
+          MailboxNotificationsRecord(
+            record: record, epoch: epoch, version: version, enabled: enabled))
       } else if kind == "folders" {
         guard let record = value["record"] as? String, record.hasPrefix("mailbox."),
           let epoch = value["epoch"] as? String, !epoch.isEmpty
@@ -163,7 +164,8 @@ extension RegistrationStore {
         } else if value["identity"] != nil {
           return nil
         }
-        self = .sending(ProfileSendingRecord(profile: profile, version: version, identity: identity))
+        self = .sending(
+          ProfileSendingRecord(profile: profile, version: version, identity: identity))
       } else if kind == "signature" {
         guard let record = value["record"] as? String, record.hasPrefix("mailbox."),
           let epoch = value["epoch"] as? String, !epoch.isEmpty,

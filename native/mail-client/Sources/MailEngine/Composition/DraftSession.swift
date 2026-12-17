@@ -42,7 +42,8 @@ import Observation
   }
 
   public func edit(_ draft: Draft) throws {
-    guard !closed, !busy, draft.id == value.id, try repository.vault.profile(draft.connection) == profile
+    guard !closed, !busy, draft.id == value.id,
+      try repository.vault.profile(draft.connection) == profile
     else { throw DraftFailure.stale }
     try draft.validate()
     retainedAssets.formUnion(draft.assets.map(\.id))
@@ -53,7 +54,9 @@ import Observation
       do {
         try await Task.sleep(for: .seconds(2))
         try await self?.checkpoint()
-      } catch { /* Keep the edit for the next checkpoint or explicit save. */ }
+      } catch {
+        // Keep the edit for the next checkpoint or explicit save.
+      }
     }
   }
 
@@ -82,13 +85,17 @@ import Observation
     }
     // A move during this write still needs the old record until its replacement is durable.
     guard value.id == edit.id else { return }
-    if changed { try? await clearCheckpoints(keeping: edit.id) }
-    else { try await clearCheckpoints() }
+    if changed {
+      try? await clearCheckpoints(keeping: edit.id)
+    } else {
+      try await clearCheckpoints()
+    }
   }
 
   func needsCheckpoint(_ version: Draft) -> Bool {
     // Typing can advance past a shared correction before the next write is durable.
-    changed && (value.sameContent(as: version) || version.sameContent(as: checkpoints.last?.version))
+    changed
+      && (value.sameContent(as: version) || version.sameContent(as: checkpoints.last?.version))
   }
 
   private func clearCheckpoints(keeping current: String? = nil) async throws {
@@ -145,7 +152,8 @@ import Observation
     if !changed { try await clearCheckpoints() }
     let saved: DraftRevision
     do {
-      saved = try await repository.save(value, base: base, profile: profile,
+      saved = try await repository.save(
+        value, base: base, profile: profile,
         consuming: checkpoints.last?.token, policy: policy)
     } catch {
       // freeze cancelled the pending checkpoint, including one that would retire an undone edit.
@@ -177,10 +185,10 @@ import Observation
     try await freeze()
     defer { unfreeze() }
     if action == .discard || action == .empty {
-      try await repository.discard(base, profile: profile, ifLastEditor: action == .empty ? self : nil)
+      try await repository.discard(
+        base, profile: profile, ifLastEditor: action == .empty ? self : nil)
     }
-    if action == .saved { try? await clearCheckpoints() }
-    else { try await clearCheckpoints() }
+    if action == .saved { try? await clearCheckpoints() } else { try await clearCheckpoints() }
     closed = true
   }
 
@@ -199,7 +207,8 @@ import Observation
     defer { imports.remove(asset.id) }
     if let finished = staged[asset.id] {
       guard finished.name == asset.name, finished.type == asset.type,
-        try await self.bytes(for: finished) == bytes else { throw DraftFailure.stale }
+        try await self.bytes(for: finished) == bytes
+      else { throw DraftFailure.stale }
       try await checkpoint()
       staged[asset.id] = nil
       return
@@ -236,13 +245,17 @@ import Observation
   public func bytes(for asset: DraftAsset) async throws -> Data {
     guard !closed, value.assets.contains(asset), asset.state == .complete,
       let digest = asset.digest, let size = asset.size,
-      try repository.vault.profile(value.connection) == profile else { throw DraftFailure.missingAsset }
+      try repository.vault.profile(value.connection) == profile
+    else { throw DraftFailure.missingAsset }
     let bytes: Data
-    do { bytes = try await repository.vault.bytes(id: asset.id, digest: digest) }
-    catch DraftFailure.missingAsset {
+    do { bytes = try await repository.vault.bytes(id: asset.id, digest: digest) } catch DraftFailure
+      .missingAsset
+    {
       bytes = try await repository.vault.download(id: asset.id, digest: digest, size: size)
     }
-    guard !closed, value.assets.contains(asset), bytes.count == size else { throw DraftFailure.missingAsset }
+    guard !closed, value.assets.contains(asset), bytes.count == size else {
+      throw DraftFailure.missingAsset
+    }
     return bytes
   }
 }
