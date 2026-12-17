@@ -57,12 +57,19 @@ import Observation
     guard let presentation, let connection = selection?.thread.scope.connection.id,
       body?.rich?.remoteImages.isEmpty == false
     else { return nil }
+    let policy = remoteContent.policy(for: connection)
+    let withdrawals = remoteContent.withdrawals
     return RemoteImageAccess(
-      reader: presentation, policy: remoteContent.policy(for: connection),
-      consent: imageConsent == remoteContent.withdrawals)
+      reader: presentation, policy: policy, consent: imageConsent == withdrawals
+    ) { [remoteContent] in
+      remoteContent.policy(for: connection) == policy && remoteContent.withdrawals == withdrawals
+    }
   }
 
-  func loadImages() { imageConsent = remoteContent.withdrawals }
+  /// Consent is for the message that asked, even if another one opened meanwhile.
+  func loadImages(for reader: MessageReader) {
+    if presentation === reader { imageConsent = remoteContent.withdrawals }
+  }
 
   func assist(message id: String, translateTo target: String? = nil) {
     guard let row = selected, row.message.id == id, let body else { return }

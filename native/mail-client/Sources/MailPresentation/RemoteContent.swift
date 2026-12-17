@@ -49,6 +49,8 @@ public struct RemoteImageAccess: Equatable {
   let reader: MessageReader
   let policy: MessageReader.Policy
   let consent: Bool
+  // A window in the background can hold access that Settings has since withdrawn.
+  var current: () -> Bool = { true }
   var authorized: Bool { policy == .always || (policy == .ask && consent) }
 
   public static func == (a: Self, b: Self) -> Bool {
@@ -85,6 +87,7 @@ public final class RemoteImageHost: NSObject, WKScriptMessageHandler {
       """
       const near = new Set();
       globalThis.remoteImages = new Map();
+      globalThis.remoteWithdrawals = 0;
       globalThis.remoteObserver = new IntersectionObserver((entries) => {
         for (const { target, isIntersecting } of entries) {
           const index = Number(target.dataset.remote);
@@ -139,7 +142,9 @@ public final class RemoteImageHost: NSObject, WKScriptMessageHandler {
   }
 
   private func load() {
-    guard let access, access.authorized, let urls = access.reader.body.rich?.remoteImages else {
+    guard let access, access.authorized, access.current(),
+      let urls = access.reader.body.rich?.remoteImages
+    else {
       return
     }
     let wanted = near.subtracting(shown).filter(urls.indices.contains).sorted()
@@ -148,7 +153,9 @@ public final class RemoteImageHost: NSObject, WKScriptMessageHandler {
       guard loads.count < 6, loads[url] == nil, tried.insert(url).inserted else { continue }
       loads[url] = Task {
         for index in wanted where urls[index] == url {
-          guard let image = try? await access.reader.remoteImage(at: index) else { break }
+          guard access.current(), let image = try? await access.reader.remoteImage(at: index) else {
+            break
+          }
           await show(image.source, at: index, for: access)
         }
         loads[url] = nil
@@ -158,17 +165,19 @@ public final class RemoteImageHost: NSObject, WKScriptMessageHandler {
   }
 
   private func show(_ source: String, at index: Int, for access: RemoteImageAccess) async {
-    guard self.access == access else { return }
+    guard self.access == access, access.current() else { return }
     shown.insert(index)
     _ = try? await view?.callAsyncJavaScript(
       """
       const slot = document.querySelector('[data-remote="' + index + '"]');
       if (!slot || remoteImages.has(slot)) return;
+      const withdrawals = remoteWithdrawals;
       const image = document.createElement('img');
       image.alt = slot.textContent;
       image.style.maxWidth = '100%';
       image.src = source;
       await image.decode();
+      if (withdrawals !== remoteWithdrawals) return;
       const before = slot.getBoundingClientRect();
       remoteImages.set(slot, [...slot.childNodes]);
       slot.replaceChildren(image);
@@ -184,6 +193,7 @@ public final class RemoteImageHost: NSObject, WKScriptMessageHandler {
     shown.removeAll()
     _ = try? await view?.callAsyncJavaScript(
       """
+      globalThis.remoteWithdrawals += 1;
       for (const [slot, children] of globalThis.remoteImages ?? []) slot.replaceChildren(...children);
       globalThis.remoteImages?.clear();
       window.onresize?.();

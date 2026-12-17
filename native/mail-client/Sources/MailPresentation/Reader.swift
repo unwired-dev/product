@@ -280,9 +280,11 @@ struct Reader<Document: View>: View {
           VStack(alignment: .leading, spacing: 8) {
             Text(mobile.catalog.text("messageBody.remoteImages"))
               .fixedSize(horizontal: false, vertical: true)
-            Button(mobile.catalog.text("messageBody.loadImages")) { model.loadImages() }
-              .buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.large)
-              .tint(colors.ink)
+            Button(mobile.catalog.text("messageBody.loadImages")) {
+              model.loadImages(for: images.reader)
+            }
+            .buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.large)
+            .tint(colors.ink)
           }
         }
         .font(compact ? .body : .subheadline)

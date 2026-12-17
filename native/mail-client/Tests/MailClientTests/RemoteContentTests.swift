@@ -98,6 +98,13 @@ import WebKit
     #expect(try await shown() == ["", "Map", "Tram"])
     #expect(await images.paths.isEmpty)
 
+    // Settings withdrew this access before the window could update.
+    host.update(
+      RemoteImageAccess(reader: reader, policy: .ask, consent: true, current: { false }))
+    try await Task.sleep(for: .milliseconds(200))
+    #expect(await images.paths.isEmpty)
+    host.update(nil)
+
     host.update(RemoteImageAccess(reader: reader, policy: .ask, consent: true))
     try await wait(for: ["image", "image", "Tram"])
     #expect(await images.paths == ["/near"])

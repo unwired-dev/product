@@ -57,6 +57,8 @@ private actor Letters: WritableBodyStore, GmailSource, RemoteImages {
   func replace() { replaced = true }
   private var cacheOnly = false
   func offline() { cacheOnly = true }
+  private var writes = Int.max
+  func allowWrites(_ count: Int) { writes = count }
   func image(_ url: URL) async throws(MailboxFailure) -> Data? {
     Issue.record("Printing loaded a remote resource")
     return nil
@@ -70,6 +72,8 @@ private actor Letters: WritableBodyStore, GmailSource, RemoteImages {
     -> MailboxRevision
   {
     guard expectedRevision == (try read()).revision else { throw .conflict }
+    guard writes > 0 else { throw .unavailable }
+    writes -= 1
     text = document
     revision += 1
     return try read().revision
@@ -340,7 +344,7 @@ extension Gmail: GmailSource {
   #expect(series.repeats?.contains("18") == true && series.repeats?.contains("2026") == true)
   #expect(series.scope == "Your response applies to every meeting in the series.")
   // Surname-first names still greet the organizer by the given name.
-  #expect(series.organizer == "Fischer, Lena" && series.firstName == "Lena")
+  #expect(series.organizer == "Fischer, Lena")
   #expect(series.time.organizerTime?.contains("For Lena in Lisbon") == true)
   // Denver and Lisbon change clocks on different dates, so later meetings move for the device.
   let denver = try #require(TimeZone(identifier: "America/Denver"))
@@ -362,9 +366,106 @@ extension Gmail: GmailSource {
     #expect(!shown.1.cancelled && shown.1.repeats == nil && shown.1.scope == nil)
     #expect(shown.1.heading == "Invitation from Fischer, Lena")
     #expect(notice(shown)?.title == "Unwired can’t tell which meeting this is")
-    #expect(notice(shown)?.detail.hasSuffix("Ask Lena to send it again.") == true)
+    #expect(notice(shown)?.detail.hasSuffix("Ask Fischer, Lena to send it again.") == true)
     #expect(!shown.0.invites("from@example.org"))
   }
+}
+
+@Test @MainActor func invitationCardReportsEachOutboxState() async throws {
+  let directory = URL(filePath: #filePath).deletingLastPathComponent()
+    .appending(path: "../../../../packages/localization/catalogs.bundle").standardizedFileURL
+  let defaults = try #require(UserDefaults(suiteName: UUID().uuidString))
+  let catalog = InterfaceCatalog(directory: directory, defaults: defaults, preferred: { ["en"] })
+  let vault = DeliveryFixture()
+  vault.provider = .imap
+  let worker = MailboxWorker(mailbox: vault.server, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  var snapshots = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await snapshots.next()?.rows.first)
+  let reader = try await worker.presentation(row, in: inbox) { Letters() }
+  let event = try #require(reader.invitation)
+  #expect(vault.reopen().deliveryProvider(reader) == .imap)
+  guard case .pending(let entry) = try await vault.reopen().respond(.accepted, to: reader) else {
+    Issue.record("No IMAP response")
+    return
+  }
+  let expected: [(OutboxEntry.State, DeliveryFailure?, title: String, detail: String, Bool)] = [
+    (.waiting, nil, "In the Outbox", "Waiting to send", true),
+    (.queued, .offline, "In the Outbox", "Waiting to send", true),
+    (.sending, nil, "In the Outbox", "Sending your Accept", true),
+    (.filing, nil, "In the Outbox", "Sending your Accept", true),
+    (.unknown, nil, "Delivery unknown", "It may have been sent.", false),
+    (.failed, .refused, "Not sent", "The mail server refused", false),
+    (.failed, .authorization, "IMAP needs you to sign in again", "Nothing has been sent", false),
+    (.failed, .mailbox, "Not sent", "was removed from Unwired", false),
+  ]
+  for (state, problem, title, detail, underWay) in expected {
+    let response = InvitationResponse(
+      status: .pending(entry.moving(to: state, problem)), provider: .imap)
+    let notice = response.notice(
+      event, summary: InvitationSummary(event, catalog: catalog), mailbox: "from@example.org",
+      provider: "IMAP", catalog: catalog)
+    #expect(notice?.title == title, "\(state)")
+    #expect(notice?.detail.contains(detail) == true, "\(state)")
+    #expect(response.underWay == underWay, "\(state)")
+  }
+}
+
+// Storage that fails before the request proves nothing was sent. Failing afterwards does not.
+@Test(
+  .timeLimit(.minutes(1)),
+  arguments: [
+    (0, "Not sent", "Nothing was sent."), (1, "Delivery unknown", "may have sent"),
+  ]) @MainActor
+func invitationCardSaysNotSentOnlyWhenNothingLeft(
+  writes: Int, title: String, detail: String
+) async throws {
+  let directory = URL(filePath: #filePath).deletingLastPathComponent()
+    .appending(path: "../../../../packages/localization/catalogs.bundle").standardizedFileURL
+  let defaults = try #require(UserDefaults(suiteName: UUID().uuidString))
+  let catalog = InterfaceCatalog(directory: directory, defaults: defaults, preferred: { ["en"] })
+  let vault = DeliveryFixture()
+  let letters = Letters(calendar: invitation)
+  let worker = MailboxWorker(mailbox: letters, profile: "personal")
+  let scene = MobileScene(
+    connections: [InboxConnection(address: "from@example.org", worker: worker) {}],
+    drafts: DraftRepository(vault), outbox: vault.reopen(), catalog: catalog,
+    transfer: { letters })
+  let observing = Task { await scene.inbox.observe(profile: "personal") }
+  defer { observing.cancel() }
+  while scene.inbox.snapshot == nil { try await Task.sleep(for: .milliseconds(5)) }
+  scene.inbox.select(scene.inbox.snapshot?.rows.first?.id)
+  while scene.inbox.presentation == nil && !scene.inbox.readerFailed {
+    try await Task.sleep(for: .milliseconds(5))
+  }
+  let reader = try #require(scene.inbox.presentation)
+  let event = try #require(reader.invitation)
+  await letters.allowWrites(writes)
+  let response = InvitationResponse()
+  await response.update(reader: reader, in: scene, choice: .accepted)
+  let notice = response.notice(
+    event, summary: InvitationSummary(event, catalog: catalog), mailbox: "from@example.org",
+    provider: "Gmail", catalog: catalog)
+  #expect(notice?.title == title && notice?.detail.contains(detail) == true)
+  #expect(vault.submissions.count == writes)
+  // A status that cannot be read claims nothing about delivery.
+  await letters.replace()
+  await response.update(reader: reader, in: scene, choice: .accepted)
+  let unchecked = response.notice(
+    event, summary: InvitationSummary(event, catalog: catalog), mailbox: "from@example.org",
+    provider: "Gmail", catalog: catalog)
+  #expect(unchecked?.title == "Couldn’t check your response")
+}
+
+@Test @MainActor func invitationListsGuestsWithoutTheOrganizer() throws {
+  let event = try Invitation(invitation)
+  let organizer = event.organizer.uppercased()
+  let listed = try Invitation(
+    invitation.replacingOccurrences(
+      of: "DURATION:PT1H", with: "DURATION:PT1H\nATTENDEE:mailto:" + organizer))
+  #expect(listed.attendees.count == event.attendees.count + 1)
+  #expect(listed.guests == event.attendees)
 }
 
 @Test @MainActor func unsupportedInvitationsHaveNoEffects() async throws {

@@ -101,6 +101,10 @@ extension OutboxProcessor {
     return sender
   }
 
+  public func deliveryProvider(_ reader: MessageReader) -> DeliveryProvider? {
+    reader.context.flatMap { try? vault.sender($0.scope.connection.id) }?.provider
+  }
+
   public func invitationStatus(_ reader: MessageReader) async throws -> InvitationStatus {
     guard let context = reader.context, let event = reader.invitation, !event.cancelled,
       !event.ambiguous

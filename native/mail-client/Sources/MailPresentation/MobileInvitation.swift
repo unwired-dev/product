@@ -109,7 +109,6 @@ struct InvitationTime {
 struct InvitationSummary {
   let heading: String
   let organizer: String
-  let firstName: String
   let time: InvitationTime
   // Which part of a series this is, and which meetings a response answers.
   let repeats: String?
@@ -123,7 +122,7 @@ struct InvitationSummary {
     cancelled = event.cancelled && !event.ambiguous
     organizer = event.organizerName ?? event.organizer
     // “Fischer, Lena” puts the given name after the comma.
-    firstName =
+    let firstName =
       event.organizerName.flatMap { name in
         let given = name.firstIndex(of: ",").map { name[name.index(after: $0)...] } ?? name[...]
         return given.split(whereSeparator: \.isWhitespace).first.map(String.init)
@@ -187,8 +186,30 @@ struct InvitationNotice: Equatable {
   private(set) var status: InvitationStatus?
   private(set) var busy = false
   private(set) var failure: DeliveryFailure?
-  // The choice being sent, or the one the provider refused.
+  // The choice being sent, or the one that is known not to have left this device.
   private(set) var choice: InvitationChoice?
+  // Gmail, Microsoft and IMAP mailboxes describe some outcomes differently.
+  private(set) var provider: DeliveryProvider?
+
+  init(status: InvitationStatus? = nil, provider: DeliveryProvider? = nil) {
+    self.status = status
+    self.provider = provider
+  }
+
+  /// The Outbox still has work to do for this response.
+  var underWay: Bool {
+    guard case .pending(let entry) = status else { return false }
+    return entry.state != .failed && entry.state != .unknown
+  }
+
+  /// Shows the Outbox's progress while a response is on its way.
+  func follow(reader: MessageReader, in scene: MobileScene) async {
+    while underWay, (try? await Task.sleep(for: .seconds(1))) != nil {
+      guard !busy, let next = try? await scene.outbox?.invitationStatus(reader) else { continue }
+      guard !busy, scene.inbox.presentation === reader else { continue }
+      status = next
+    }
+  }
 
   func update(
     reader: MessageReader, in scene: MobileScene, choice: InvitationChoice? = nil,
@@ -204,6 +225,7 @@ struct InvitationNotice: Equatable {
     do {
       let next: InvitationStatus
       if let outbox = scene.outbox {
+        provider = outbox.deliveryProvider(reader)
         if let choice {
           next = try await outbox.respond(choice, to: reader)
         } else if check {
@@ -221,7 +243,23 @@ struct InvitationNotice: Equatable {
       status = next
     } catch {
       guard scene.inbox.presentation === reader else { return }
-      failure = error as? DeliveryFailure ?? .locked
+      let reason = error as? DeliveryFailure
+      if let choice, reason == nil {
+        // Storage can fail after the provider took the response, so its record decides.
+        let recorded = try? await scene.outbox?.invitationStatus(reader)
+        guard scene.inbox.presentation === reader else { return }
+        switch recorded {
+        case .unknown, .pending:
+          status = recorded
+          return
+        case .sent(let answer) where answer.choice == choice:
+          status = recorded
+          return
+        case nil: self.choice = nil
+        default: break
+        }
+      }
+      failure = reason ?? .locked
     }
   }
 
@@ -236,29 +274,38 @@ struct InvitationNotice: Equatable {
     let warning = "exclamationmark.triangle.fill"
     if event.ambiguous {
       return .init(
-        warning, .warning, text("ambiguous"), text("ambiguousDetail", ["name": summary.firstName]))
+        warning, .warning, text("ambiguous"), text("ambiguousDetail", ["name": summary.organizer]))
     }
     if event.cancelled {
       return .init("xmark", .quiet, text("meetingCancelled"), text("meetingCancelledDetail"))
     }
-    switch failure {
-    case .offline:
+    let imap = self.provider == .imap
+    let server = ["server": text("mailServer")]
+    let variant = self.provider == .microsoft ? "_microsoft" : ""
+    let authentication = InvitationNotice(
+      warning, .warning, text("authentication" + variant, ["provider": provider]),
+      text("authenticationDetail" + variant, ["address": mailbox]))
+    let removed = InvitationNotice(
+      warning, .destructive, text("refused"), text("removedDetail", ["address": mailbox]))
+    switch (failure, choice) {
+    case (nil, _): break
+    case (.offline, _):
       return .init(
         "wifi.slash", .quiet, text("offline"), text("offlineDetail"))
-    case .authorization:
+    case (.authorization, _): return authentication
+    case (.mailbox, .some): return removed
+    case (.refused, .some(let choice)):
       return .init(
-        warning, .warning, text("authentication", ["provider": provider]),
-        text("authenticationDetail", ["address": mailbox]))
-    case .refused:
-      return choice.map {
-        .init(
-          warning, .destructive, text("refused"),
-          text(
+        warning, .destructive, text("refused"),
+        imap
+          ? text("refusedDetail_imap", server)
+          : text(
             "refusedDetail",
-            ["provider": provider, "choice": label($0), "name": summary.organizer]))
-      }
-    case nil: break
-    default: return nil
+            ["provider": provider, "choice": label(choice), "name": summary.organizer]))
+    case (_, .some):
+      return .init(warning, .destructive, text("refused"), text("notSentDetail"))
+    case (_, nil):
+      return .init(warning, .warning, text("unchecked"), text("uncheckedDetail"))
     }
     switch status {
     case nil: return nil
@@ -268,7 +315,7 @@ struct InvitationNotice: Equatable {
         summary.scope ?? text("unansweredDetail", ["name": summary.organizer, "address": mailbox]))
     case .updated(let prior):
       return .init(
-        "info.circle", .quiet, text("changedTime", ["name": summary.firstName]),
+        "info.circle", .quiet, text("changedTime", ["name": summary.organizer]),
         text(prior.choice.rawValue + "Earlier"))
     case .older:
       return .init(
@@ -278,20 +325,33 @@ struct InvitationNotice: Equatable {
         .formatted(Date.FormatStyle(locale: catalog.locale).hour().minute())
       return .init(
         "checkmark.circle.fill", .accent, text(answer.choice.rawValue),
-        text("sentDetail", ["provider": provider, "name": summary.organizer, "time": time]))
+        imap
+          ? text("sentDetail_imap", server.merging(["time": time]) { $1 })
+          : text("sentDetail", ["provider": provider, "name": summary.organizer, "time": time]))
     case .unknown(let answer):
       return .init(
         warning, .warning, text("unknown"),
         text("unknownDetail", ["provider": provider, "choice": label(answer.choice)]))
     case .pending(let entry):
       let choice = entry.invitation.map { label($0.choice) } ?? ""
-      return entry.state == .failed
-        ? .init(
-          warning, .destructive, text("refused"),
-          text("refusedDetail_imap", ["server": text("mailServer")]))
-        : .init(
+      switch entry.state {
+      case .waiting, .queued:
+        return .init(
           "clock", .quiet, text("inOutbox"),
           text("queuedDetail", ["choice": choice, "address": mailbox]))
+      case .sending, .filing:
+        return .init(
+          "clock", .quiet, text("inOutbox"),
+          text("sendingDetail_imap", ["choice": choice, "address": mailbox]))
+      case .unknown:
+        return .init(warning, .warning, text("unknown"), text("unknownDetail_imap", server))
+      case .failed:
+        return switch entry.problem {
+        case .authorization: authentication
+        case .mailbox: removed
+        default: .init(warning, .destructive, text("refused"), text("refusedDetail_imap", server))
+        }
+      }
     case .receiveOnly:
       return .init(
         "info.circle", .quiet, text("cannotSend"), text("cannotSendDetail", ["address": mailbox]))
@@ -300,8 +360,15 @@ struct InvitationNotice: Equatable {
         "person.crop.circle.badge.exclamationmark", .quiet, text("elsewhere"),
         text(
           "elsewhereDetail",
-          ["name": summary.firstName, "addresses": event.attendees.joined(separator: ", ")]))
+          ["name": summary.organizer, "addresses": event.guests.joined(separator: ", ")]))
     }
+  }
+}
+
+extension MessageReader.Event {
+  /// The invited addresses. Organizers often list themselves as an attendee too.
+  var guests: [String] {
+    attendees.filter { $0.lowercased() != organizer.lowercased() }
   }
 }
 
@@ -363,6 +430,7 @@ extension InvitationChoice {
         .font(compact ? .subheadline : .footnote)
         .padding(14).background(colors.commandField, in: .rect(cornerRadius: compact ? 16 : 10))
         .task { await response.update(reader: reader, in: scene) }
+        .task(id: response.underWay) { await response.follow(reader: reader, in: scene) }
       }
     }
 
@@ -389,7 +457,7 @@ extension InvitationChoice {
               provider.map { title("yourAddress", ["address": mailbox.address, "provider": $0]) }
                 ?? mailbox.address)
           } else {
-            row("invited", event.attendees.joined(separator: ", "), title("notYours"))
+            row("invited", event.guests.joined(separator: ", "), title("notYours"))
           }
         }
       }
@@ -472,11 +540,14 @@ extension InvitationChoice {
 
     @ViewBuilder private var actions: some View {
       switch (response.failure, response.status) {
-      case (.refused, _) where response.choice != nil: choices(nil)
+      case (.mailbox, _) where response.choice != nil: EmptyView()
+      case (.offline, _), (.authorization, _): Button(catalog.text("common.retry")) { update() }
+      case (.some, _) where response.choice != nil: choices(nil)
       case (.some, _): Button(catalog.text("common.retry")) { update() }
       case (_, .unanswered), (_, .updated): choices(nil)
       case (_, .sent(let answer)): choices(answer.choice)
-      case (_, .pending(let entry)) where entry.state == .failed: choices(nil)
+      case (_, .pending(let entry)) where entry.state == .failed && entry.problem != .mailbox:
+        choices(nil)
       case (_, .unknown): Button(title("checkAgain")) { update(check: true) }
       default: EmptyView()
       }
