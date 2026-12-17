@@ -185,10 +185,14 @@
           let connections = try runtime.workers.map { worker in
             let identity = try adapter.identity(in: worker.scope)
             return InboxConnection(address: identity.address, worker: worker, canSend: identity.canSend,
-              preferred: identity.preferred, assistance: session.assistance) {}
+              assistance: session.assistance) {}
           }
           guard let first = runtime.workers.first else { return }
+          let defaults = try adapter.defaultSenders(account: first.scope.account).mapValues {
+            Draft.Sender(connection: $0.connection, address: $0.address)
+          }
           scene = MobileScene(connections: connections, drafts: runtime.drafts, outbox: runtime.outbox,
+            defaultSenders: defaults,
             catalog: session.catalog, preferences: PreferenceStore(adapter, account: first.scope.account),
             transfer: { AppleRemoteImages() })
         } catch { unavailable = true }

@@ -891,8 +891,17 @@ the device’s local day. Search starts with an empty list in Current Mailbox.
 All Mailboxes reads the Profile’s Inbox preferences before searching saved
 mail in its visible connections. Results name their mailbox, appear newest
 first and bypass the filter. Replies use the mailbox that owns the result.
-New Message prefers that mailbox when it can send. Close Search restores the
-original mailbox and filter. The unread count covers the entire mailbox.
+Refreshing the same visible mailboxes preserves selection and Undo. Close
+Search restores the original mailbox and filter. The unread count covers
+the entire mailbox.
+
+New Message in the Inbox requires its mailbox to support sending. A reader
+covering the list prefers its own mailbox. For receive-only mail it uses
+the Profile default, or the first usable sender if no default is set. A
+default awaiting authorization stays in From and blocks Send until the
+user selects a usable sender. During Search only the covering iPhone reader
+offers New Message.
+
 The Inbox shows one mailbox at a time, so the All Inboxes filter checklist
 is unavailable.
 The regular iPad palette follows the

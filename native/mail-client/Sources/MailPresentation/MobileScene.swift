@@ -83,6 +83,7 @@ struct InboxFilter: Equatable {
   let catalog: InterfaceCatalog
   private let transfer: (@Sendable () -> any RemoteImages)?
   private let preferences: PreferenceStore?
+  private let defaultSenders: [String: Draft.Sender]
   let outbox: OutboxProcessor?
   private(set) var index = 0
   private(set) var inbox: InboxModel
@@ -125,13 +126,9 @@ struct InboxFilter: Equatable {
     return profileMailboxes.first { $0.worker.scope == id.thread.scope }
   }
   var newMessageSender: Draft.Sender? {
-    let source = readerMailbox ?? connection
-    if source.canSend { return source.sender }
-    let mailboxes = profileMailboxes
-    if let preferred = mailboxes.first(where: \.preferred) {
-      return preferred.canSend ? preferred.sender : nil
-    }
-    return mailboxes.first(where: \.canSend)?.sender
+    guard compact, let readerMailbox else { return connection.canSend ? connection.sender : nil }
+    if readerMailbox.canSend { return readerMailbox.sender }
+    return defaultSenders[connection.profile] ?? profileMailboxes.first(where: \.canSend)?.sender
   }
 
   func mailboxLabel(for id: MailboxProjection.ID) -> String? {
@@ -149,11 +146,13 @@ struct InboxFilter: Equatable {
   private var restored: String?
 
   public init(connections: [InboxConnection], drafts: DraftRepository, outbox: OutboxProcessor?,
-    catalog: InterfaceCatalog, preferences: PreferenceStore? = nil, transfer: (@Sendable () -> any RemoteImages)? = nil)
+    defaultSenders: [String: Draft.Sender] = [:], catalog: InterfaceCatalog, preferences: PreferenceStore? = nil,
+    transfer: (@Sendable () -> any RemoteImages)? = nil)
   {
     precondition(!connections.isEmpty && connections.allSatisfy { $0.workers.count == 1 })
     self.connections = connections
     self.preferences = preferences
+    self.defaultSenders = defaultSenders
     self.drafts = drafts
     self.outbox = outbox
     self.catalog = catalog
@@ -297,10 +296,13 @@ struct InboxFilter: Equatable {
       do {
         let owner = connection.worker.scope.account.id
         let profile = hasAccount ? Self.startupProfile(account: owner) : connection.profile
-        let candidates = connections.indices.filter { connections[$0].profile == profile && connections[$0].canSend }
-        guard let target = candidates.first(where: { connections[$0].preferred }) ?? candidates.first
+        let candidates = connections.indices.filter {
+          connections[$0].worker.scope.account.id == owner && connections[$0].profile == profile
+        }
+        let sender = defaultSenders[profile] ?? candidates.map { connections[$0] }.first(where: \.canSend)?.sender
+        guard let sender, let target = candidates.first(where: { connections[$0].sender == sender }) ?? candidates.first
         else { throw DraftFailure.unavailable }
-        let draft = try connections[target].sender.message(link: url)
+        let draft = try sender.message(link: url)
         switchTo(target)
         open(new: draft)
       } catch { failure = true }
@@ -400,7 +402,9 @@ struct InboxFilter: Equatable {
     guard !retired, !opening, composer == nil else { return }
     let draft = new ?? (id == nil ? newMessageSender?.message() : nil)
     if id == nil {
-      guard let draft, profileMailboxes.contains(where: { $0.canSend && $0.worker.scope.connection.id == draft.connection })
+      guard let draft else { return }
+      let sender = Draft.Sender(connection: draft.connection, address: draft.from)
+      guard sender == defaultSenders[connection.profile] || profileMailboxes.contains(where: { $0.canSend && $0.sender == sender })
       else { return }
     }
     opening = true

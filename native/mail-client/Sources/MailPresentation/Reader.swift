@@ -159,7 +159,7 @@ struct Reader<Document: View>: View {
               MobileMessageActions(scene: mobile, reader: reader)
             }
           }
-          if compact {
+          if compact && (!mobile.searching || UIDevice.current.userInterfaceIdiom == .phone) {
             ToolbarSpacer(.flexible, placement: .bottomBar)
             ToolbarItem(placement: .bottomBar) { NewMessage(scene: mobile) }
           }

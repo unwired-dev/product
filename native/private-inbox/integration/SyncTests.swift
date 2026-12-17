@@ -379,6 +379,33 @@ extension PrivateInboxTests {
     #expect(try await moved.read().document == queued.document)
   }
 
+  @Test @MainActor func profileDefaultSurvivesReauthorizationButNotMailboxReplacement() async throws {
+    let fixture = SyncFixture()
+    defer { fixture.cleanup() }
+    let (store, adapter, session) = fixture.device()
+    _ = try await session.signIn(.google)
+    _ = try await session.authorize(.gmail)
+    let local = try #require(adapter.localMailboxes().connections.first)
+    let epoch = try #require(local.epoch)
+    let vault = SessionVault(store)
+    let drafts = try vault.drafts(account: fixture.account)
+    let address = try #require(store.saved().connection(local.id)?.receipt.address)
+    let row = try fixture.row(store.sealProfileRecord([
+      "kind": "sending", "profile": "default", "version": 1,
+      "identity": ["record": local.record, "epoch": epoch, "address": address],
+    ]))
+    fixture.backend.records[fixture.account, default: [:]][row.payloadIdentifier] = row
+    try await vault.refreshProfiles()
+    var saved = try store.saved()
+    saved.update(local.id) { $0.authorizationNeeded = true }
+    try store.save(saved)
+    let sender = try #require(drafts.defaultSenders()["default"])
+    #expect(sender.connection == local.id && sender.address == address)
+    saved.update(local.id) { $0.epoch = "replacement" }
+    try store.save(saved)
+    #expect(try drafts.defaultSenders().isEmpty)
+  }
+
   @Test @MainActor func encryptedNotificationRuleFollowsTheLiveMailbox() async throws {
     let fixture = SyncFixture()
     defer { fixture.cleanup() }

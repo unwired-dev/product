@@ -45,16 +45,15 @@ public struct InboxConnection {
   let address: String
   let workers: [MailboxWorker]
   let readOnly: Bool
-  let canSend, preferred: Bool
+  let canSend: Bool
   let assistance: AssistanceSettings?
   let reconnect: () async -> Void
 
-  public init(address: String, worker: MailboxWorker, canSend: Bool = true, preferred: Bool = false,
+  public init(address: String, worker: MailboxWorker, canSend: Bool = true,
     assistance: AssistanceSettings? = nil,
     reconnect: @escaping () async -> Void) {
     self.address = address
     self.canSend = canSend
-    self.preferred = preferred
     workers = [worker]
     readOnly = false
     self.assistance = assistance
@@ -64,7 +63,6 @@ public struct InboxConnection {
   public init(readOnlyInboxes: [InboxConnection]) {
     address = "All Inboxes"
     canSend = false
-    preferred = false
     readOnly = true
     workers = readOnlyInboxes.flatMap(\.workers)
     assistance = nil
@@ -277,8 +275,9 @@ struct MailWindow<Document: View>: View {
 
   private func refresh() async {
     #if os(iOS)
-      if mobile?.searchAll == true {
-        attempt += 1
+      if let mobile, mobile.searchAll {
+        if await model.refreshSearch(profile: mobile.connection.profile, connections: mobile.profileMailboxes),
+          mobile.inbox === model { attempt += 1 }
         return
       }
     #endif

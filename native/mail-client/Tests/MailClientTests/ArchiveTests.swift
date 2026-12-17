@@ -302,8 +302,8 @@
     #expect(scene.visibleRows(rows, now: .now).count == 1)
   }
 
-  @Test(.timeLimit(.minutes(1))) @MainActor
-  func searchScopeKeepsTheSelectedMailboxForReplies() async throws {
+  @Test(.timeLimit(.minutes(1)), arguments: [false, true]) @MainActor
+  func searchScopeKeepsTheSelectedMailboxForReplies(receiveOnly: Bool) async throws {
     _ = NSApplication.shared
     let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: url) }
@@ -314,12 +314,15 @@
         epoch: "1", generation: "g", profile: profile)
       let provider = ArchiveTranscript(scope: owner, target: "132", replies: [])
       let mailbox = Mailbox(scope: owner, provider: provider, url: url)
-      return InboxConnection(address: id + "@example.org", worker: MailboxWorker(mailbox: mailbox, profile: profile)) {}
+      return InboxConnection(address: id + "@example.org", worker: MailboxWorker(mailbox: mailbox, profile: profile),
+        canSend: !receiveOnly || id != "z") {}
     }
+    let blocked = Draft.Sender(connection: "needs-consent", address: "blocked@example.org")
     let catalog = URL(filePath: #filePath).deletingLastPathComponent()
       .appending(path: "../../../../packages/localization/catalogs.bundle").standardizedFileURL
     let scene = MobileScene(connections: connections, drafts: DraftRepository(DraftFixture()),
-      outbox: nil, catalog: InterfaceCatalog(directory: catalog))
+      outbox: nil, defaultSenders: ["personal": blocked], catalog: InterfaceCatalog(directory: catalog))
+    #expect(scene.newMessageSender?.connection == (receiveOnly ? nil : "z"))
     scene.navigate(.search)
     scene.query = "before:2026/12/16"
     scene.searchAll = true
@@ -329,7 +332,23 @@
     while results.snapshot == nil { try await Task.sleep(for: .milliseconds(5)) }
     let rows = try #require(results.snapshot).rows
     #expect(rows.map { $0.id.thread.scope.connection.id } == ["z", "a"])
-    #expect(scene.newMessageSender?.connection == "z")
+    if receiveOnly {
+      results.select(rows.first?.id)
+      #expect(scene.newMessageSender == nil)
+      scene.compact = true
+      #expect(scene.newMessageSender == blocked)
+      scene.open()
+      while scene.opening { try await Task.sleep(for: .milliseconds(5)) }
+      let editor = try #require(scene.composer)
+      #expect(editor.draft.from == blocked.address && editor.draft.connection == blocked.connection)
+      editor.enter("recipient@example.org", in: .to, finish: true)
+      #expect(editor.sendProblem == .sender)
+      editor.choose(connections[1].sender)
+      #expect(editor.draft.from == "a@example.org" && editor.sendProblem == nil)
+      scene.retire()
+      return
+    }
+    scene.compact = true
     results.select(rows.last?.id)
     #expect(scene.newMessageSender?.connection == "a")
     #expect(scene.mailboxLabel(for: try #require(results.selection)) == "In a@example.org")

@@ -102,16 +102,20 @@ private struct ProfileState {
         readable = false
         continue
       }
-      let definition = fields.removeValue(forKey: "kind") as? String == "profile"
+      let kind = fields.removeValue(forKey: "kind") as? String
+      let definition = kind == "profile"
+      let sending = kind == "sending"
       fields["updatedAt"] = row.updatedAt
-      let key = definition ? "id" : "record"
-      guard Self.valid(fields, definition: definition), let id = fields[key] as? String,
-        let version = fields["version"] as? Int
+      let key = sending ? "profile" : definition ? "id" : "record"
+      guard sending || Self.valid(fields, definition: definition),
+        let id = fields[key] as? String, !id.isEmpty,
+        let version = fields["version"] as? Int, version > 0
       else {
         readable = false
         continue
       }
       var items = definition ? definitions : owners
+      if sending { items = state["sending"] as? [Fields] ?? [] }
       if let index = items.firstIndex(where: { $0[key] as? String == id }) {
         let known = items[index]
         guard version >= (known["version"] as? Int ?? 0) else {
@@ -129,7 +133,9 @@ private struct ProfileState {
       } else {
         items.append(fields)
       }
-      if definition { definitions = items } else { owners = items }
+      if sending { state["sending"] = items }
+      else if definition { definitions = items }
+      else { owners = items }
       changed = true
     }
     if changed {
@@ -183,7 +189,7 @@ extension SessionVault {
       ["capabilityVersion": 1])
     guard !fence.fenced else { throw RegistrationError.unavailable }
     var readable = true
-    for prefix in ["profile.", "mailbox-profile."] {
+    for prefix in ["profile.", "mailbox-profile.", "profile-sending."] {
       try await pages(prefix) { rows in
         if try !ProfileState.learn(rows, store: store) { readable = false }
       }

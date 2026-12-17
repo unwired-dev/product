@@ -44,6 +44,10 @@ import Observation
     }
   }
 
+  var senderAvailable: Bool {
+    senders.contains { $0.connection == draft.connection && $0.address == draft.from }
+  }
+
   var sendProblem: Problem? {
     if moved { return .moved }
     var value = draft
@@ -52,7 +56,7 @@ import Observation
     if recipients.isEmpty { return .missing }
     guard Draft.Recipient.sendable(value.from), recipients.allSatisfy({ Draft.Recipient.sendable($0.address) })
     else { return .address }
-    if !senders.contains(where: { $0.connection == value.connection && $0.address == value.from }) { return .sender }
+    if !senderAvailable { return .sender }
     if !reading.isEmpty || value.assets.contains(where: { $0.state != .complete }) { return .attachment }
     return value.body.supportsNativeEditing ? nil : .editor
   }

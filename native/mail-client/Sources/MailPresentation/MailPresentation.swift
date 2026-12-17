@@ -142,6 +142,34 @@ import Observation
     await refresh(window)
   }
 
+  // A pull must preserve this window's reader and Undo when the same mailboxes are still visible.
+  func refreshSearch(profile: String, connections: [InboxConnection]) async -> Bool {
+    let active = window
+    let eligible: [MailboxWorker]
+    do {
+      eligible = try await preferences?.visibleInboxes(workers, profile: profile) ?? workers
+    } catch {
+      guard !Task.isCancelled, window === active else { return false }
+      reset()
+      unavailable = true
+      await active?.close()
+      return false
+    }
+    guard !Task.isCancelled, window === active else { return false }
+    let scopes = Set(eligible.map(\.scope))
+    let changed = scopes != Set(snapshot?.coverage.map(\.scope) ?? [])
+    if changed {
+      reset()
+      await active?.close()
+    }
+    for connection in connections where scopes.contains(connection.worker.scope) {
+      await connection.reconnect()
+      if changed { try? await connection.worker.reconnect() }
+    }
+    if !changed, window === active { await reconnect() }
+    return changed && !Task.isCancelled && window == nil
+  }
+
   private func refresh(_ window: SearchCoordinator) async {
     do {
       let failures = try await window.reconnect()

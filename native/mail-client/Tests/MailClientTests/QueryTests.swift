@@ -236,6 +236,29 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   #expect(!model.saving)
 }
 
+@Test(.timeLimit(.minutes(1))) @MainActor func widenedRefreshRetainsTheReaderAndUndo() async throws {
+  let first = Gmail(count: 2), second = Gmail(count: 1)
+  let workers = [await first.worker(), await second.worker()]
+  for worker in workers { try await worker.refresh() }
+  var reconnected = [MailboxScope]()
+  let connections = workers.map { worker in
+    InboxConnection(address: "test@example.org", worker: worker) { reconnected.append(worker.scope) }
+  }
+  let model = InboxModel(workers: workers)
+  let observing = Task { await model.observe(profile: "personal", query: "is:unread") }
+  defer { observing.cancel() }
+  try await waitFor { model.snapshot?.rows.count == 3 }
+  let rows = try #require(model.snapshot).rows
+  model.select(rows.last?.id)
+  model.change(.archive, rows[0].id)
+  try await waitFor { !model.saving && model.canUndo && model.snapshot?.rows.count == 2 }
+  let restart = await model.refreshSearch(profile: "personal", connections: connections)
+  #expect(!restart && reconnected == workers.map(\.scope))
+  #expect(model.canUndo && model.selection == rows.last?.id)
+  model.restore()
+  try await waitFor { !model.saving && model.snapshot?.rows.count == 3 }
+}
+
 @Test(.timeLimit(.minutes(1))) @MainActor func windowsCanUndoSeparateArchives() async throws {
   let store = Gmail(count: 2)
   let worker = await store.worker()

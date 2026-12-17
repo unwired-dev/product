@@ -391,8 +391,9 @@
             }
           }
         }
+        let coveringReader = current && scene.compact && UIDevice.current.userInterfaceIdiom == .phone
         add("App", "New Message", "square.and.pencil", "⌘N",
-          enabled: scene.newMessageSender != nil && !scene.opening && (!scene.searching || current)) { scene.open() }
+          enabled: scene.newMessageSender != nil && !scene.opening && (!scene.searching || coveringReader)) { scene.open() }
       }
       add("App", "Search Mail", "magnifyingglass", "⌘F") {
         scene.navigate(.search)

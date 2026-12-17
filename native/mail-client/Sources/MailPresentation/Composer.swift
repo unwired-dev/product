@@ -322,6 +322,9 @@ private struct ComposeForm: View {
 
   private var sender: some View {
     Menu {
+      #if os(iOS)
+        if !model.senderAvailable { Text(reason(.sender)) }
+      #endif
       ForEach(model.senders, id: \.connection) { sender in
         Button(sender.address) { model.choose(sender) }
       }
