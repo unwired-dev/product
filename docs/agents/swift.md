@@ -38,6 +38,42 @@ where earlier hangs came from
 ([#3348](https://github.com/unwired-dev/product/issues/3348),
 [#3349](https://github.com/unwired-dev/product/issues/3349)).
 
+## Write current Swift
+
+Most Swift you have seen predates Swift 6 and these SDKs, so check that each
+API you reach for is the current one.
+
+| Use                                                                     | Instead of                                                                    |
+| ----------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| The `async` variant of an API                                           | Its completion-handler variant                                                |
+| `@Observable` classes                                                   | `ObservableObject` and `@Published`                                           |
+| `@MainActor` and `Task { @MainActor in … }`                             | `DispatchQueue.main.async`                                                    |
+| `Task.sleep(for: .seconds(1))`                                          | `Task.sleep(nanoseconds:)`                                                    |
+| `replacing(_:with:)`                                                    | `replacingOccurrences(of:with:)`                                              |
+| `URL.documentsDirectory` and `appending(path:)`                         | `FileManager` directory lookups and `appendingPathComponent`                  |
+| `date.formatted(…)`, `count.formatted(.number)`, `Text(value, format:)` | `DateFormatter`, `NumberFormatter` and `String(format:)` for text people read |
+| `Date(text, strategy: .iso8601)`                                        | `ISO8601DateFormatter`                                                        |
+
+- **Observation:** shared state is an `@Observable` class. In a target without
+  main-actor default isolation, mark the class `@MainActor` as well, as
+  `DraftSession` does.
+- **Dispatch queues:** keep a `DispatchQueue` only where an API takes one, such as
+  Network framework connections, or to serialize blocking work off the
+  cooperative pool, as `PrivateInboxStore` does.
+- **Wire formats:** hex, percent-encoding and RFC 5322 dates keep
+  `String(format:)` and the POSIX `DateFormatter`. `FormatStyle` is for values
+  people read.
+- **Text filters:** match text a person types with `localizedStandardContains(_:)`,
+  unless the engine's search defines the matching.
+- **Failure:** handle a missing value with `guard let`, `if let` or `??`, and
+  handle each thrown error. Malformed input, such as a bridge value or a provider
+  response, is a failure the caller handles. Reserve `!` and `try!` for a
+  programmer error, such as a URL literal. Tests use `#require`.
+- **Dependencies:** a new Swift package needs the owner's approval. The vault's
+  dependencies are pinned and checked by `scripts/verify-private-inbox-pins.ts`.
+
+Write SwiftUI views by the [SwiftUI conventions](swiftui.md).
+
 ## Warnings fail the build
 
 Both packages treat every warning as an error (`treatAllWarnings` in each
@@ -81,4 +117,6 @@ live in `SwiftUICore`, so search every framework:
 grep -rn 'func glassEffect' "$(xcrun --sdk iphoneos --show-sdk-path)"/System/Library/Frameworks/*/Modules/*.swiftmodule/arm64e-apple-ios.swiftinterface
 ```
 
-For macOS, use `--sdk macosx` and `arm64e-apple-macos.swiftinterface`.
+For macOS, use `--sdk macosx` and `arm64e-apple-macos.swiftinterface`. When
+the Xcode MCP server is connected, its `DocumentationSearch` tool also answers
+this.
