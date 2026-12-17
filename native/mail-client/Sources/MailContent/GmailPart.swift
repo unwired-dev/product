@@ -97,8 +97,8 @@ package struct GmailPart: Decodable, Sendable {
   package func attachments() throws -> [ReceivedAttachment] {
     let parts = message.attachmentParts
     guard parts.count <= 500 else { throw MIMEFailure.limit }
-    return parts.compactMap { part in
-      guard let body = bodies[part.locator] else { return nil }
+    return try parts.map { part in
+      guard let body = bodies[part.locator] else { throw MailboxFailure.unavailable }
       return ReceivedAttachment(locator: part.locator, name: safeFilename(part.fields.filename ?? ""),
         mimeType: part.fields.type, size: body.size)
     }

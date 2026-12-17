@@ -84,6 +84,39 @@ func gmailStopsOptionalReadsAndKeepsText(failure: String) async throws {
   #expect(await store.bodyRequests == 2)
 }
 
+@Test func gmailMissingAttachmentBodyKeepsTextAndBlocksForwardUntilRetry() async throws {
+  let store = Gmail(count: 1)
+  let worker = await store.worker()
+  try await worker.refresh()
+  let inbox = try await worker.open(profile: "personal")
+  var snapshots = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await snapshots.next()?.rows.first)
+  let message = """
+    {"id":"1","threadId":"1","payload":{"mimeType":"multipart/mixed","parts":[
+      {"mimeType":"text/plain","body":{"size":2,"data":"aGk"}},
+      {"mimeType":"application/pdf","filename":"plan.pdf","body":{"size":3,"attachmentId":"file"}},
+      {"mimeType":"text/calendar","filename":"invite.ics"}
+    ]}}
+    """
+  await store.supplyMessage(message)
+  for offline in [false, true] {
+    await store.useCache(offline)
+    let reader = try await worker.presentation(row, in: inbox) { Transfer() }
+    #expect(reader.body.plainText == "hi" && reader.attachmentFailure == .unavailable)
+    #expect(reader.attachments.isEmpty)
+  }
+  #expect(await store.bodyRequests == 1)
+  await store.supplyMessage(message.replacingOccurrences(of: #""invite.ics""#,
+    with: #""invite.ics","body":{"size":3,"data":"YWJj"}"#))
+  for offline in [false, true] {
+    await store.useCache(offline)
+    let reader = try await worker.presentation(row, in: inbox) { Transfer() }
+    #expect(reader.attachmentFailure == nil)
+    #expect(reader.attachments.map(\.name) == ["plan.pdf", "invite.ics"])
+  }
+  #expect(await store.bodyRequests == 2)
+}
+
 @Test(arguments: [false, true])
 func gmailRequiredReadsPauseBackfillOnQuota(download: Bool) async throws {
   let store = Gmail(count: 1)
