@@ -190,8 +190,8 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   let browsing = Task { await window.observe(profile: "personal") }
   defer { browsing.cancel() }
   try await waitFor { window.snapshot?.rows.count == 1 }
-  await store.lockDuringBackfill(.init(status: 429, body:
-    #"{"error":{"message":"Retry after 2030-01-01T00:00:00Z"}}"#))
+  await store.failPage(.init(status: 429, body:
+    #"{"error":{"message":"Retry after 2030-01-01T00:00:00Z"}}"#), lock: true)
   let limit = MailboxFailure.gmailLimit(until: 1_893_456_000_000)
   await #expect(throws: limit) { try await worker.backfillStep() }
   try await waitFor { window.snapshot?.coverage.first?.failure == .locked }
@@ -238,6 +238,57 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   #expect(await runtime.handleWake(.background) == .failed)
   clock.withLock { $0 += 60_000 }
   #expect(await runtime.handleWake(.background) == .synchronized)
+  await store.failLabels(.init(status: 429, body: ""))
+  #expect(await runtime.handleWake(.foreground) == .failed)
+  await store.failLabels(.init(status: 401, body: ""))
+  await #expect(throws: MailboxFailure.authorizationRequired) { try await worker.refresh() }
+  #expect(await worker.savedInbox().coverage.syncFailure == .authorizationRequired)
+  await store.failLabels(nil)
+  #expect(await runtime.handleWake(.foreground) == .synchronized)
+}
+
+@Test func backfillWaitSurvivesSuccessfulInboxRefresh() async throws {
+  let store = Gmail(count: 1)
+  let clock = Mutex<Int64>(0)
+  let worker = MailboxWorker(mailbox: store, profile: "personal", now: { clock.withLock { $0 } })
+  let limit = MailboxFailure.gmailLimit(until: nil)
+  for time: Int64 in [0, 60_000] {
+    clock.withLock { $0 = time }
+    try await worker.scheduledRefresh()
+    await store.failPage(.init(status: 429, body: ""))
+    await #expect(throws: limit) { try await worker.backfillStep() }
+  }
+  clock.withLock { $0 = 120_000 }
+  await #expect(throws: limit) { try await worker.scheduledRefresh() }
+  await #expect(throws: limit) { try await worker.backfillStep() }
+  #expect(await store.pages == [0, 0])
+  clock.withLock { $0 = 180_000 }
+  try await worker.scheduledRefresh()
+  #expect(try await !worker.backfillStep())
+  #expect(await store.pages == [0, 0, 0])
+}
+
+@Test(.timeLimit(.minutes(1))) func queuedWriteExtendsConcurrentBackfillLimit() async throws {
+  let store = Gmail(count: 1)
+  let clock = Mutex<Int64>(0)
+  let worker = MailboxWorker(mailbox: store, profile: "personal", now: { clock.withLock { $0 } })
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  var updates = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await updates.next()?.rows.first)
+  _ = try await worker.archive(row, in: inbox)
+  await store.failWrite(.init(status: 429, body: #"{"error":{"message":"Retry after 1970-01-01T00:02:00Z"}}"#))
+  await store.duringWrite {
+    await store.failPage(.init(status: 429, body: #"{"error":{"message":"Retry after 1970-01-01T00:01:00Z"}}"#))
+    await #expect(throws: MailboxFailure.gmailLimit(until: 60_000)) { try await worker.backfillStep() }
+  }
+  let limit = MailboxFailure.gmailLimit(until: 120_000)
+  await #expect(throws: limit) { try await worker.scheduledRefresh() }
+  #expect(await worker.savedInbox().coverage.syncFailure == limit)
+  clock.withLock { $0 = 60_000 }
+  await #expect(throws: limit) { try await worker.scheduledRefresh() }
+  #expect(await store.requests == 1)
+  await worker.close(inbox)
 }
 
 @Test func supersededReadKeepsTheNewerInbox() async throws {

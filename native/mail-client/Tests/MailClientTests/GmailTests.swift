@@ -49,8 +49,10 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore {
   func failLabels(_ reply: GmailReply?) { labelFailure = reply }
   private var onLabels: (@Sendable () async -> Void)?
   func beforeLabels(_ action: @Sendable @escaping () async -> Void) { onLabels = action }
-  private var lockOnPage: GmailReply?
-  func lockDuringBackfill(_ reply: GmailReply) { lockOnPage = reply }
+  private var pageFailure: (reply: GmailReply, lock: Bool)?
+  func failPage(_ reply: GmailReply, lock: Bool = false) { pageFailure = (reply, lock) }
+  private var writeFailure: GmailReply?
+  func failWrite(_ reply: GmailReply) { writeFailure = reply }
   private var cacheOnly = false
   func useCache(_ value: Bool) { cacheOnly = value }
   private var advances = 0
@@ -171,10 +173,10 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore {
     case .list(let label, let token):
       let start = Int(token ?? "0")!
       if label == nil { pages.append(start) }
-      if label == nil, let reply = lockOnPage {
-        lockOnPage = nil
-        locked = true
-        return reply
+      if label == nil, let failure = pageFailure {
+        pageFailure = nil
+        locked = failure.lock
+        return failure.reply
       }
       if start == stopped { stopped = nil; throw .unavailable }
       if token != nil && rejectToken { rejectToken = false; return GmailReply(status: 400, body: "") }
@@ -200,6 +202,7 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore {
       onWrite = nil
       await action?()
       requests += 1
+      if let writeFailure { self.writeFailure = nil; return writeFailure }
       if failures > 0 { failures -= 1; throw .unavailable }
       guard let old = labels[target.id] else { return GmailReply(status: 404, body: "") }
       let new = old.filter { !remove.contains($0) } + add.filter { !old.contains($0) }
