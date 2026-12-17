@@ -99,15 +99,14 @@ extension PrivateInboxTests {
     #expect(try Data(contentsOf: file) == ciphertext)
 
     let message = GmailMessageID(scope: adapter.scope, id: "101", threadId: "2")
-    store.verifiedMailboxes.remove(id)
-    store.cacheOnlyMailboxes.insert(id)
+    let session = SessionVault(store)
+    try session.mark(id, cached: true, refused: false)
     #expect(try await adapter.read().cacheOnly)
     await #expect(throws: MailboxFailure.unavailable) {
       try await adapter.commit(document: document, expectedRevision: committed)
     }
     await #expect(throws: MailboxFailure.unavailable) { try await adapter.request(.modify(message, add: [], remove: ["INBOX"])) }
-    store.cacheOnlyMailboxes.remove(id)
-    store.verifiedMailboxes.insert(id)
+    try await session.verify(id)
 
     _ = try await adapter.request(.list(label: "INBOX", pageToken: "a+b"))
     #expect(google.gmailRequests.last?.absoluteString.hasSuffix("labelIds=INBOX&maxResults=50&pageToken=a%2Bb") == true)

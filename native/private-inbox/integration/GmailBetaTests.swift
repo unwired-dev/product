@@ -10,13 +10,32 @@ import Testing
 // The provider retains the upload when the client loses its reply. Sent becomes
 // consistent later, and returns the header from that upload, never from the queue.
 @MainActor private final class GmailBeta {
+  let sync = SyncFixture()
+  let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  private let service = "dev.unwired.gmail.tests.\(UUID().uuidString)"
   var offline = false
   var archives = 0
   var uploads = [String]()
   var sentChecks = 0
   var visible = false
 
-  func reply(_ url: URL, body: Data?) throws -> (Int, Data) {
+  func cleanup() {
+    sync.cleanup()
+    try? DeviceKeychain(service: service + ".database").remove("encryption-key")
+    try? FileManager.default.removeItem(at: folder)
+  }
+
+  func device(reopening previous: RegistrationStore? = nil) throws
+    -> (RegistrationStore, AppleSession, SessionCoordinator, SyntheticGoogleRegistrationProvider)
+  {
+    let (store, adapter, session) = sync.device(
+      reopening: previous, cache: PrivateInboxStore(directory: folder, service: service))
+    let google = try #require(store.provider as? SyntheticGoogleRegistrationProvider)
+    google.gmailReply = reply
+    return (store, adapter, session, google)
+  }
+
+  private func reply(_ url: URL, body: Data?) throws -> (Int, Data) {
     guard !offline else {
       #expect(body == nil)
       throw RegistrationError.unavailable
@@ -61,6 +80,8 @@ import Testing
     case "messages" where url.query?.contains("labelIds=SENT") == true:
       sentChecks += 1
       json = visible ? #"{"messages":[{"id":"202"}]}"# : "{}"
+    case "messages" where url.query?.contains("q=Encrypted") == true:
+      json = #"{"messages":[{"id":"101"}]}"#
     case "messages": json = "{}"
     case "202":
       let upload = try #require(uploads.first)
@@ -76,24 +97,9 @@ import Testing
 }
 
 @Test @MainActor func gmailFromRegistrationThroughDelivery() async throws {
-  let fixture = SyncFixture()
   let gmail = GmailBeta()
-  let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-  let service = "dev.unwired.gmail.tests.\(UUID().uuidString)"
-  defer {
-    fixture.cleanup()
-    try? DeviceKeychain(service: service + ".database").remove("encryption-key")
-    try? FileManager.default.removeItem(at: folder)
-  }
-  func device(_ previous: RegistrationStore? = nil) throws -> (RegistrationStore, AppleSession, SessionCoordinator) {
-    let result = fixture.device(reopening: previous, cache: PrivateInboxStore(directory: folder, service: service))
-    let google = try #require(result.0.provider as? SyntheticGoogleRegistrationProvider)
-    google.gmailReply = gmail.reply
-    result.0.deliveryAllowed = { true }
-    return result
-  }
-
-  let (store, adapter, session) = try device()
+  defer { gmail.cleanup() }
+  let (store, adapter, session, google) = try gmail.device()
   guard case .account(let signedIn) = try await session.signIn(.google) else {
     Issue.record("Missing account")
     return
@@ -114,20 +120,26 @@ import Testing
   var snapshots = inbox.snapshots.makeAsyncIterator()
   let row = try #require(await snapshots.next()?.rows.first)
   #expect(row.message.subject == "Encrypted test")
-  let google = try #require(store.provider as? SyntheticGoogleRegistrationProvider)
+  google.refreshFailure = URLError(.notConnectedToInternet)
+  guard case .account(let cachedSession) = try await session.restore(resuming: true) else {
+    Issue.record("Missing cache-only session")
+    return
+  }
+  #expect(cachedSession.mailboxes.map(\.access) == [.cached])
   let requests = google.gmailRequests.count
   let renewals = google.refreshes
-  try store.markMailbox(connection, access: "cached")
   await #expect(throws: MailboxFailure.unavailable) { try await first.presentation(row, in: inbox) { AppleRemoteImages() } }
   #expect(google.gmailRequests.count == requests && google.refreshes == renewals)
-  store.cacheOnlyMailboxes.remove(connection)
-  store.verifiedMailboxes.insert(connection)
-
-  let reader = try await first.presentation(row, in: inbox) { AppleRemoteImages() }
+  google.refreshFailure = nil
+  _ = try await session.restore(resuming: true)
+  let matches = try await first.search("Encrypted", in: inbox)
+  #expect(matches.map(\.message.id) == [row.message.id])
+  let beforeOpen = google.gmailRequests.count
+  let reader = try await first.presentation(try #require(matches.first), in: inbox) { AppleRemoteImages() }
   #expect(reader.body.plainText == "Café")
   let attachment = try #require(reader.attachments.first)
   #expect(attachment.name == "report.pdf" && attachment.mimeType == "application/pdf" && attachment.size == 3)
-  #expect(google.gmailRequests.count == requests + 2)
+  #expect(google.gmailRequests.count == beforeOpen + 2)
   let file = try await reader.download(at: 0)
   let mailbox = try adapter.mailbox(account: account, connection: connection, profile: profile)
   let url = try await mailbox.exportURL(file)
@@ -135,32 +147,36 @@ import Testing
   try await mailbox.discard(file)
   await reader.close()
   await first.close(inbox)
-  let bodies = folder.appendingPathComponent("mailboxes/\(connection)/bodies")
+  let bodies = gmail.folder.appendingPathComponent("mailboxes/\(connection)/bodies")
   let files = try FileManager.default.contentsOfDirectory(at: bodies, includingPropertiesForKeys: nil)
   let ciphertext = try Data(contentsOf: #require(files.first))
   #expect(ciphertext.range(of: Data("Café".utf8)) == nil)
   #expect(ciphertext.range(of: Data("report.pdf".utf8)) == nil)
 
   gmail.offline = true
-  let (saved, local, launchReader) = try device(store)
+  let (saved, local, launchReader, provider) = try gmail.device(reopening: store)
+  provider.refreshFailure = URLError(.notConnectedToInternet)
   _ = try await launchReader.restore()
   let restoredReader = try worker(local)
   let reopenedInbox = try await restoredReader.open(profile: profile)
   var rows = reopenedInbox.snapshots.makeAsyncIterator()
   let cached = try #require(await rows.next()?.rows.first)
-  let provider = try #require(saved.provider as? SyntheticGoogleRegistrationProvider)
   let reads = provider.gmailRequests.count
+  let refreshes = provider.refreshes
   let offlineReader = try await restoredReader.presentation(cached, in: reopenedInbox) { AppleRemoteImages() }
   #expect(offlineReader.body.plainText == "Café" && offlineReader.attachments == [attachment])
-  #expect(provider.gmailRequests.count == reads)
+  #expect(provider.gmailRequests.count == reads && provider.refreshes == refreshes)
   await offlineReader.close()
+  // Restore authorization before queueing. The Gmail transport is still offline.
+  provider.refreshFailure = nil
+  _ = try await launchReader.restore(resuming: true)
   _ = try await restoredReader.archive(cached, in: reopenedInbox)
   await restoredReader.close(reopenedInbox)
   await #expect(throws: MailboxFailure.unavailable) { try await restoredReader.reconnect() }
-  let encrypted = try Data(contentsOf: folder.appendingPathComponent("mailboxes/\(connection)/mailbox.enc"))
+  let encrypted = try Data(contentsOf: gmail.folder.appendingPathComponent("mailboxes/\(connection)/mailbox.enc"))
   #expect(encrypted.range(of: Data("Encrypted test".utf8)) == nil)
 
-  let (reopened, restored, restart) = try device(saved)
+  let (reopened, restored, restart, _) = try gmail.device(reopening: saved)
   _ = try await restart.restore()
   let second = try worker(restored)
   let window = try await second.open(profile: profile)
@@ -204,17 +220,21 @@ import Testing
   #expect(undone == composer.draft && gmail.uploads.isEmpty)
   let revision = try #require(try await drafts.list(profile: profile).first)
   let queued = try await outbox.admit(revision, profile: profile)
-  fixture.backend.offline = true
+  gmail.sync.backend.offline = true
   now = queued.sendAt
   await outbox.resume()
   outbox.pause()
   #expect(try await outbox.list(profile: profile).first?.state == .queued)
-  #expect(fixture.backend.claims.isEmpty && gmail.uploads.isEmpty)
-  fixture.backend.offline = false
-  await outbox.resume()
-  outbox.pause()
-  #expect(try await outbox.list(profile: profile).first?.state == .unknown)
-  #expect(fixture.backend.claims[account.id]?.count == 1 && gmail.sentChecks == 1)
+  #expect(gmail.sync.backend.claims.isEmpty && gmail.uploads.isEmpty)
+  gmail.sync.backend.offline = false
+  let (retryStore, retryAdapter, retrySession, _) = try gmail.device(reopening: reopened)
+  _ = try await retrySession.restore()
+  let retry = try DraftRepository(retryAdapter.drafts(account: account)).outbox()
+  #expect(try await retry.list(profile: profile).first?.state == .queued)
+  await retry.resume()
+  retry.pause()
+  #expect(try await retry.list(profile: profile).first?.state == .unknown)
+  #expect(gmail.sync.backend.claims[account.id]?.count == 1 && gmail.sentChecks == 1)
   let upload = try #require(gmail.uploads.first)
   let lines = upload.components(separatedBy: "\r\n")
   #expect(lines.contains("Content-Type: message/rfc822"))
@@ -222,11 +242,14 @@ import Testing
   #expect(lines.contains("To: to@example.invalid"))
   #expect(lines.contains("Cc: copy@example.invalid"))
   #expect(lines.contains("Bcc: blind@example.invalid"))
+  #expect(lines.contains { $0.hasPrefix("Content-Type: multipart/alternative;") })
+  #expect(lines.contains("Content-Type: text/plain; charset=UTF-8"))
+  #expect(lines.contains("Content-Type: text/html; charset=UTF-8"))
   #expect(lines.contains(Data("Last edit".utf8).base64EncodedString()))
   #expect(lines.contains(#"Content-Disposition: attachment; filename="sample.bin""#))
   #expect(lines.contains(bytes.base64EncodedString()))
 
-  let (_, again, launch) = try device(reopened)
+  let (unknownStore, again, launch, _) = try gmail.device(reopening: retryStore)
   _ = try await launch.restore()
   let disk = try again.drafts(account: account)
   let resumed = try DraftRepository(disk).outbox()
@@ -235,25 +258,23 @@ import Testing
   await resumed.resume()
   resumed.pause()
   #expect(try await resumed.list(profile: profile).isEmpty)
-  let text = try #require(try await disk.read().document)
-  let document = try #require(JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])
-  let sent = try #require(document["sent"] as? [[String: Any]])
-  #expect(sent.first?["id"] as? String == entry.id && sent.first?["message"] as? String == "202")
+
+  let (_, final, relaunch, _) = try gmail.device(reopening: unknownStore)
+  _ = try await relaunch.restore()
+  let repository = try DraftRepository(final.drafts(account: account))
+  let settled = try repository.outbox()
+  await settled.resume()
+  settled.pause()
+  let sent = try await repository.read().document.sent
+  #expect(sent.map(\.id) == [queued.id] && sent.first?.message == "202")
+  #expect(try await settled.list(profile: profile).isEmpty)
   #expect(gmail.uploads.count == 1 && gmail.sentChecks == 2)
 }
 
 @Test @MainActor func gmailRejectsBodyAfterProfileMove() async throws {
-  let fixture = SyncFixture()
-  let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-  let service = "dev.unwired.gmail.tests.\(UUID().uuidString)"
-  defer {
-    fixture.cleanup()
-    try? DeviceKeychain(service: service + ".database").remove("encryption-key")
-    try? FileManager.default.removeItem(at: folder)
-  }
-  let (store, adapter, session) = fixture.device(cache: PrivateInboxStore(directory: folder, service: service))
-  let google = try #require(store.provider as? SyntheticGoogleRegistrationProvider)
-  google.gmailReply = GmailBeta().reply
+  let gmail = GmailBeta()
+  defer { gmail.cleanup() }
+  let (store, adapter, session, google) = try gmail.device()
   guard case .account(let signedIn) = try await session.signIn(.google) else {
     Issue.record("Missing account")
     return
