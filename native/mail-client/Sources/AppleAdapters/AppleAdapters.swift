@@ -84,6 +84,21 @@ public struct AppleMailbox: GmailHistoryStore, GmailTransport, GraphTransport {
 }
 
 extension AppleMailbox: MailExportSource {
+  func exportStaging() async throws -> URL {
+    try await access.exportStaging()
+  }
+
+  func publishExport(_ revisions: MailExportRevisions, move: @Sendable () throws -> Void) async throws {
+    let sources = try revisions.map { source, revision in
+      guard let mailbox = source as? AppleMailbox, mailbox.scope == revision.scope else {
+        throw MailboxFailure.invalidated
+      }
+      return (mailbox.access, revision.number)
+    }
+    do { try await access.publishExport(sources, move: move) }
+    catch { throw failure(error) }
+  }
+
   public func exportSnapshot() async throws -> (address: String, snapshot: MailboxDocument) {
     do {
       let (address, value) = try await access.exportSnapshot()

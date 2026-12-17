@@ -60,6 +60,7 @@ public final class PrivateInboxStore: @unchecked Sendable {
   // Downloaded Attachments, in plaintext so the system can preview or share them: one directory
   // per connection outside backups, cleared with the connection's cache and at launch.
   private let attachments: URL
+  var mailExportStaging: URL { directory.appendingPathComponent("mail-export-staging", isDirectory: true) }
   private let keychain: DeviceKeychain
   private let protectedDataAvailable: @Sendable () -> Bool
   private let sync: @Sendable (URL) throws -> Void
@@ -159,7 +160,8 @@ public final class PrivateInboxStore: @unchecked Sendable {
   }
 
   private func clearStaging(_ staging: Staging) throws {
-    var urls = [staging.recoveryKeyExports, staging.messagePDFExports, staging.pickedDraftFiles, attachments]
+    var urls = [staging.recoveryKeyExports, staging.messagePDFExports, staging.pickedDraftFiles,
+      mailExportStaging, attachments]
     #if os(iOS)
       // expo-print's rendered PDFs are staged here before Export as PDF.
       urls.append(URL.cachesDirectory.appendingPathComponent("Print", isDirectory: true))
@@ -955,7 +957,7 @@ public final class PrivateInboxStore: @unchecked Sendable {
       try removeURLs(
         ([path] + (includingLegacy ? ["mailbox.enc", "bodies"] : [])).map {
           directory.appendingPathComponent($0)
-        } + [try attachmentURL(connection)])
+        } + [try attachmentURL(connection), mailExportStaging])
     }
   }
 
@@ -971,7 +973,7 @@ public final class PrivateInboxStore: @unchecked Sendable {
           "mail-templates.enc", "send-reminders.enc", "blocked-senders.enc",
           "inbox-preferences.enc", "reading-preferences.enc", "compose-preferences.enc",
           "pins.enc", "unsubscribe-requests.enc", "window-places.enc", "saved-searches.enc",
-        ].map { directory.appendingPathComponent($0) } + [attachments])
+        ].map { directory.appendingPathComponent($0) } + [attachments, mailExportStaging])
     }
   }
 

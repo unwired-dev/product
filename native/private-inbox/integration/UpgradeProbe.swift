@@ -86,7 +86,7 @@ import MailEngine
     }
     if mode == "missing" || mode == "future" {
       let abandoned = [staging.recoveryKeyExports, staging.messagePDFExports, staging.pickedDraftFiles,
-        folder.appendingPathComponent("attachments")]
+        folder.appendingPathComponent("attachments"), folder.appendingPathComponent("mail-export-staging")]
       for url in abandoned {
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         try bytes.write(to: url.appendingPathComponent("abandoned"))

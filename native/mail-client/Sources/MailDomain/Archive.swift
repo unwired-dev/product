@@ -5,6 +5,8 @@ public protocol MailExportSource: Sendable {
   func exportBody(id: String) async throws -> String?
 }
 
+public typealias MailExportRevisions = [(source: any MailExportSource, revision: MailboxRevision)]
+
 public enum MailExportFile: Sendable {
   case manifest, message(mailbox: Int, number: Int)
 }

@@ -5,18 +5,19 @@ import MailDomain
 /// succeeds. File providers can upload a local-looking URL, so this service
 /// accepts only locations in the app's own on-device Documents directory.
 public enum LocalMailExport {
-  public static func save(in folder: URL, confirmedUnencrypted: Bool,
-    generate: @Sendable (any MailExportDestination) async throws -> Void
+  public static func save(in folder: URL, confirmedUnencrypted: Bool, using owner: AppleMailbox,
+    generate: @Sendable (any MailExportDestination) async throws -> MailExportRevisions
   ) async throws -> URL {
     guard confirmedUnencrypted else { throw MailboxFailure.invalidated }
     let documents = try FileManager.default.url(for: .documentDirectory, in: .userDomainMask,
       appropriateFor: nil, create: false)
-    return try await save(in: folder, documents: documents, confirmedUnencrypted: confirmedUnencrypted,
-      generate: generate)
+    return try await save(in: folder, documents: documents, staging: owner.exportStaging(),
+      confirmedUnencrypted: confirmedUnencrypted, publish: owner.publishExport, generate: generate)
   }
 
-  static func save(in folder: URL, documents: URL, confirmedUnencrypted: Bool,
-    generate: @Sendable (any MailExportDestination) async throws -> Void
+  static func save(in folder: URL, documents: URL, staging: URL, confirmedUnencrypted: Bool,
+    publish: (MailExportRevisions, @Sendable () throws -> Void) async throws -> Void,
+    generate: @Sendable (any MailExportDestination) async throws -> MailExportRevisions
   ) async throws -> URL {
     guard confirmedUnencrypted, folder.isFileURL, (folder.host ?? "").isEmpty else {
       throw MailboxFailure.invalidated
@@ -31,7 +32,9 @@ public enum LocalMailExport {
     }
     try Task.checkCancellation()
     let name = "Unwired Mail " + UUID().uuidString
-    var temporary = manager.temporaryDirectory.appendingPathComponent(name, isDirectory: true)
+    try manager.createDirectory(at: staging, withIntermediateDirectories: true,
+      attributes: [.posixPermissions: 0o700])
+    var temporary = staging.appendingPathComponent(name, isDirectory: true)
     let destination = parent.appendingPathComponent(name, isDirectory: true)
     try manager.createDirectory(at: temporary, withIntermediateDirectories: false,
       attributes: [.posixPermissions: 0o700])
@@ -39,11 +42,15 @@ public enum LocalMailExport {
     var attributes = URLResourceValues()
     attributes.isExcludedFromBackup = true
     try temporary.setResourceValues(attributes)
-    try await generate(Folder(url: temporary))
-    try Task.checkCancellation()
-    guard manager.fileExists(atPath: temporary.appendingPathComponent("manifest.json").path),
-      parent.resolvingSymlinksInPath().path == parent.path else { throw MailboxFailure.invalidated }
-    try manager.moveItem(at: temporary, to: destination)
+    let staged = temporary
+    let revisions = try await generate(Folder(url: staged))
+    try await publish(revisions) {
+      try Task.checkCancellation()
+      let manager = FileManager.default
+      guard manager.fileExists(atPath: staged.appendingPathComponent("manifest.json").path),
+        parent.resolvingSymlinksInPath().path == parent.path else { throw MailboxFailure.invalidated }
+      try manager.moveItem(at: staged, to: destination)
+    }
     return destination
   }
 

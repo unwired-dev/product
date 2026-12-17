@@ -57,11 +57,23 @@ extension PrivateInboxTests {
     google.subject = "second-mailbox"
     _ = try await store.authorizeGmail(chooseAccount: true)
     let otherID = MailboxConnection.id(subject: google.subject)
-    let other = AppleMailbox(try GmailMailboxAccess(
-      store: store, gate: gate, account: account, connection: otherID))
+    let otherAccess = try GmailMailboxAccess(store: store, gate: gate, account: account, connection: otherID)
+    let other = AppleMailbox(otherAccess)
     let empty = try await other.read()
     let otherRevision = try await other.commit(document: "{}", expectedRevision: empty.revision)
     #expect(otherRevision.number == opened.revision.number)
+    let revisions = [(access, opened.revision.number), (otherAccess, otherRevision.number)]
+    let staged = try otherAccess.exportStaging()
+    let beforePublish = queries.withLock { $0 }
+    try await access.publishExport(revisions) {
+      MainActor.assumeIsolated {
+        if gate.tryAcquire() {
+          gate.release()
+          Issue.record("Registration could be replaced during publication")
+        }
+      }
+    }
+    #expect(queries.withLock { $0 } == beforePublish)
     let otherFile = directory.appendingPathComponent("mailboxes/\(otherID)/mailbox.enc")
     let before = try Data(contentsOf: file)
     let otherBefore = try Data(contentsOf: otherFile)
@@ -72,6 +84,9 @@ extension PrivateInboxTests {
     #expect(try Data(contentsOf: otherFile) == otherBefore)
     let committed = try await adapter.commit(
       document: "{}", expectedRevision: opened.revision, segments: ["page1": document], keep: ["page1"])
+    await #expect(throws: PrivateInboxError.conflict) {
+      try await otherAccess.publishExport(revisions) { Issue.record("A stale mailbox was published") }
+    }
     let segment = try await store.openMailboxSegment(connection: id, name: "page1", generation: generation)
     #expect(segment["document"] as? String == document)
     #expect(try await adapter.segment("page1") == document)
@@ -185,9 +200,17 @@ extension PrivateInboxTests {
       try await other.request(.list(label: "INBOX", pageToken: nil))
     }
     google.refreshFailure = nil
+    try FileManager.default.createDirectory(at: staged, withIntermediateDirectories: true)
+    try Data("interrupted".utf8).write(to: staged.appendingPathComponent("1.eml"))
     revoked = true
     await #expect(throws: MailboxFailure.deviceRevoked) { try await other.read() }
     await #expect(throws: MailboxFailure.invalidated) { try await other.exportSnapshot() }
+    #expect(!FileManager.default.fileExists(atPath: staged.path))
+    await #expect(throws: PrivateInboxError.mailboxInvalidated) {
+      try await otherAccess.publishExport([(otherAccess, otherRevision.number)]) {
+        Issue.record("A revoked device published a saved export")
+      }
+    }
     #expect(try store.load() == nil)
     #expect(google.gmailRequests.count == 9)
   }

@@ -126,6 +126,35 @@ public struct MailboxSnapshot: Sendable {
     try await perform(preflight: false) { try await savedBody(id) }
   }
 
+  public func exportStaging() throws -> URL {
+    try validate()
+    return try store.draftOwner().0.mailExportStaging
+  }
+
+  // Hold the same registration gate as mailbox commits, replacement and
+  // account purge until the complete snapshot has been moved into place.
+  public func publishExport(_ revisions: [(GmailMailboxAccess, Int)], move: @Sendable () throws -> Void) async throws {
+    try await gate.perform {
+      guard !revisions.isEmpty else { throw PrivateInboxError.mailboxInvalidated }
+      for (source, revision) in revisions {
+        try Task.checkCancellation()
+        guard source.gate === gate, source.store === store, source.account == account else {
+          throw PrivateInboxError.mailboxInvalidated
+        }
+        try source.validate()
+        let current = try await store.readMailbox(source.connection, requireOwner: true)
+        guard current.revision == revision else { throw PrivateInboxError.conflict }
+      }
+      // Recheck synchronously after the last suspension, including owners
+      // that were checked before the other mailboxes were read.
+      try validate()
+      for (source, _) in revisions { try source.validate() }
+      guard try store.draftOwner().0.isProtectedDataAvailable() else { throw PrivateInboxError.locked }
+      try Task.checkCancellation()
+      try move()
+    }
+  }
+
   public func read() async throws -> MailboxSnapshot {
     try await perform(preflight: true) {
       try await store.readMailbox(connection, requireOwner: true)

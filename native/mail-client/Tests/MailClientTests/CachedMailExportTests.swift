@@ -6,6 +6,20 @@ import MailScenarios
 @testable import AppleAdapters
 import Testing
 
+private extension LocalMailExport {
+  static func save(in folder: URL, documents: URL, confirmedUnencrypted: Bool,
+    generate: @Sendable (any MailExportDestination) async throws -> MailExportRevisions
+  ) async throws -> URL {
+    try await save(in: folder, documents: documents, staging: documents.appendingPathComponent("stage"),
+      confirmedUnencrypted: confirmedUnencrypted, publish: { revisions, move in
+        for (source, revision) in revisions {
+          guard try await source.exportSnapshot().snapshot.revision == revision else { throw MailboxFailure.conflict }
+        }
+        try move()
+      }, generate: generate)
+  }
+}
+
 #if os(macOS)
   extension Outlook: MailExportSource {
     func exportSnapshot() async -> (address: String, snapshot: MailboxDocument) {
@@ -46,7 +60,10 @@ import Testing
     let copies = try manager.contentsOfDirectory(atPath: directory.path)
     #expect(copies.count >= 2)
     let sent = try copies.map { try String(contentsOf: directory.appendingPathComponent($0), encoding: .utf8) }
-    #expect(sent.contains { $0.contains("To: sam@example.org") })
+    // IMAP's flattened recipients can include Bcc. Without cached headers
+    // the export must not invent a visible recipient for the sent message.
+    #expect(sent.contains { $0.contains("Subject: status") })
+    #expect(!sent.contains { $0.contains("sam@example.org") })
   }
 #endif
 
@@ -63,7 +80,15 @@ private actor OfflineMail: MailboxStore, MailExportSource {
     scope = MailboxScope(account: "test", connection: source.rawValue, epoch: "secret-epoch",
       generation: "private-generation", profile: "personal")
     let seed = try source.seed(tablet: false, search: false)
-    document = seed.document
+    // The Sent list flattens visible and blind addresses for search.
+    let decoded = try JSONSerialization.jsonObject(with: Data(seed.document.utf8))
+    var mailbox = try #require(decoded as? [String: Any])
+    var messages = try #require(mailbox["messages"] as? [[String: Any]])
+    messages[1]["labels"] = ["INBOX", "SENT"]
+    messages[1]["unread"] = false
+    messages[1]["recipients"] = ["to@example.test", "blind@example.test"]
+    mailbox["messages"] = messages
+    document = String(decoding: try JSONSerialization.data(withJSONObject: mailbox), as: UTF8.self)
     bodies = seed.bodies
   }
 
@@ -124,6 +149,10 @@ private actor OfflineMail: MailboxStore, MailExportSource {
       #expect(permissions[.posixPermissions] as? Int == 0o600)
       let raw = String(decoding: bytes, as: UTF8.self)
       #expect(!raw.contains("private-generation"))
+      #expect(!raw.contains("blind@example.test"))
+      if mailbox.previewsOnly.contains(index) {
+        #expect(!raw.contains("\r\nTo:") && !raw.contains("\r\nCc:"))
+      }
       #expect(raw.contains("X-Unwired-Preview-Only: yes") == mailbox.previewsOnly.contains(index))
       let body = try MIMEMessage(bytes: bytes).presentation()
       #expect(!body.plainText.isEmpty)
@@ -167,6 +196,7 @@ private actor OfflineMail: MailboxStore, MailExportSource {
     await #expect(throws: MailboxFailure.invalidated) {
       try await LocalMailExport.save(in: folder, documents: root, confirmedUnencrypted: confirmed) { _ in
         Issue.record("No mail should have been read")
+        throw MailboxFailure.invalidated
       }
     }
   }

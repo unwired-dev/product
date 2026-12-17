@@ -20,12 +20,12 @@ public enum CachedMailExport {
 
   public static func write(account: MailboxScope.Account,
     mailboxes: [MailboxWorker], to destination: any MailExportDestination
-  ) async throws {
+  ) async throws -> MailExportRevisions {
     guard !mailboxes.isEmpty, mailboxes.allSatisfy({ $0.scope.account == account }),
       Set(mailboxes.map { $0.scope.connection.id }).count == mailboxes.count
     else { throw MailboxFailure.invalidated }
     var manifest = Manifest()
-    var snapshots = [(any MailExportSource, MailboxRevision)]()
+    var snapshots = MailExportRevisions()
     for (index, item) in mailboxes.enumerated() {
       try Task.checkCancellation()
       guard let source = item.mailbox as? any MailExportSource else { throw MailboxFailure.unavailable }
@@ -33,13 +33,11 @@ public enum CachedMailExport {
       manifest.mailboxes.append(record)
       snapshots.append((source, revision))
     }
-    for (source, revision) in snapshots {
-      guard try await source.exportSnapshot().snapshot.revision == revision else { throw MailboxFailure.conflict }
-    }
     try Task.checkCancellation()
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
     try destination.write(encoder.encode(manifest), as: .manifest)
+    return snapshots
   }
 }
 
@@ -76,9 +74,8 @@ extension MailboxWorker {
       guard let message = rows[id]?.message else { continue }
       let body = CachedBody.decode(try await source.exportBody(id: id), id: id)
       func recipients(_ key: String) -> [Draft.Recipient] {
-        guard let field = body?.headers?.correspondence?[key] else {
-          return key == "to" ? (message.recipients ?? []).compactMap(Draft.Recipient.parse) : []
-        }
+        // The list projection combines To, Cc and Bcc for searching.
+        guard let field = body?.headers?.correspondence?[key] else { return [] }
         return Draft.Recipient.split(MIMEHeaders.unfolded(field)).compactMap(Draft.Recipient.parse)
       }
       let text = body.map { readerBody(html: $0.html, text: $0.text).plainText }

@@ -260,21 +260,24 @@ The [launch amendment](../adr/0069-expand-the-apple-launch-to-power-user-mail.md
 limits **Export Synced Data** to mail already on the device.
 [CachedMailExport](../../native/mail-client/Sources/MailEngine/Queries/CachedMailExport.swift)
 reads the encrypted mailbox windows, saved history and locally available
-message bodies. It checks account and mailbox ownership on each read and
-rechecks revisions before publishing. These local reads make no network
+message bodies. It checks account and mailbox ownership on each read. The
+registration gate covers the final revision checks, ownership checks and
+move together. These local reads make no network
 requests, including provider authorization or device status checks.
 
 The snapshot contains one numbered EML file per cached message, grouped by
 mailbox. The JSON manifest maps mailbox addresses to directories and lists
 the messages for which only a preview was available. Files contain readable
-text and selected message headers. They omit raw HTML, attachments, remote
-content, credentials and key material.
+text and selected message headers. Only original To and Cc headers identify
+recipients. The searchable recipient list can include blind recipients.
+Files omit raw HTML, attachments, remote content, credentials and key material.
 [LocalMailExport](../../native/mail-client/Sources/AppleAdapters/LocalMailExport.swift)
 requires confirmation that the files will be unencrypted. It stages the set
 privately and moves it into the chosen folder in the app’s on-device
 Documents directory only after the manifest is complete. It excludes
 external document providers because they can upload local files.
 Cancellation or an invalidated mailbox discards the staging directory.
+Startup and mailbox removal also clear abandoned staging files.
 The Settings flow still awaits approved designs.
 
 ### On-device assistance and translation
