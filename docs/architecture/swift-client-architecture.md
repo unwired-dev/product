@@ -448,14 +448,13 @@ Online, the saved callback precedes the separate provider results. Another reque
 Gmail sends the original query as the existing messages.list
 [`q` parameter](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages/list)
 and marks a continuation after the first 50 results as limited. Opening an
-uncached Gmail match requests the [full message](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages/get)
+uncached Gmail arrival or search result requests the [full message](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages/get)
 and any separately stored [text part](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages.attachments/get).
 Windows opening the same Gmail result share the request and cache write.
 Only messages retained in a cached view can enter the encrypted body cache.
 Gmail and Graph writes protect the [recent Inbox working set](../../packages/mail-core/src/message-body.ts)
 from eviction.
-This covers text in search results. The [Gmail reader follow-up](https://github.com/unwired-dev/product/issues/4335)
-owns fresh Inbox arrivals and attachment descriptors.
+See [bounded message reads](#bounded-message-reads) for attachment and offline behavior.
 Graph reports the 1,000-result ceiling as limited. Pins list saved mail only.
 
 [MailCollections](../../native/mail-client/Sources/MailEngine/Queries/MailCollections.swift)
@@ -615,15 +614,18 @@ Keep failures and skipped steps visible. A safety failure blocks sign-off.
    [gmailFromRegistrationThroughDelivery](../../native/private-inbox/integration/GmailBetaTests.swift)
    ran on each. It uses the Keychain, encrypted files and native text control.
    Google, Convex and Gmail replies are synthetic. A history arrival opens
-   from a seeded body. Reopening the stores recovers one offline Archive.
+   without a seeded body. A cache-only miss makes no Gmail request or
+   credential refresh. A verified open reads a separate text part and lists a
+   file before Download. Reopening the stores offline recovers the body and file
+   metadata, then a further restart recovers one queued Archive.
    Undo restores the Draft. After the claim service recovers, one MIME upload
    carries To, Cc, Bcc, the final edit and attachment bytes. A lost reply
-   stays unknown until a second reopen finds the uploaded boundary in Sent.
+   stays unknown until a restart finds the uploaded boundary in Sent.
 3. Keep the [signed Inbox journey](../native-journeys.md#swift-inbox-pilot)
    for visible WebKit and process relaunch checks. The storage test rebuilds
    the session in process. The registration build only handles callbacks and
    restoration, and the pilot selects synthetic mail. Neither currently routes
-   a person through sign-in, a [fresh Gmail body fetch](https://github.com/unwired-dev/product/issues/4335) and Send.
+   a person through sign-in, a fresh Gmail body fetch and Send.
 4. On integrated signed builds, an authorized operator runs
    [protected OAuth](../google-registration.md#protected-real-oauth-qualification)
    and [Gmail checks](../gmail-inbox.md#protected-gmail-qualification) with the
@@ -759,7 +761,18 @@ bridges and comparison builds for rollback through #4295.
 ### Bounded message reads
 
 [MessageReader](../../native/mail-client/Sources/MailEngine/Reader/MessageReader.swift)
-owns one explicit open. For IMAP, obtain an `AppleMessageSource` from the
+owns one explicit open. For Gmail, the worker reads the
+[version 2 cache](../../packages/mail-core/src/body-document.ts) first. On a
+miss, only a verified connection can request the message. The
+[Gmail decoder](../../native/mail-client/Sources/MailContent/GmailPart.swift)
+uses the same MIME selection rules as the raw reader. It checks declared and
+decoded sizes, resolves only sanitized inline references and lists received
+files by MIME path. Download rereads the message and checks the descriptor
+before fetching that part. The vault checks the Profile across each request
+and checks the mailbox revision before sealing the body and descriptors.
+Attachment bytes stay out of the body cache.
+
+For IMAP, obtain an `AppleMessageSource` from the
 session for the assigned Profile. The [vault handle](../../native/private-inbox/Sources/PrivateInbox/IMAPMailboxAccess.swift)
 checks the account, device, connection incarnation, generation and Profile
 before and after the provider wait. The [existing transport](../../native/private-inbox/Sources/PrivateInbox/ImapMailbox.swift)
@@ -777,7 +790,7 @@ the same message and checks the locator, safe name, type, decoded length and
 25 MiB limit before saving to protected storage. A late save is discarded.
 Neither raw source nor attachment bytes belong in a reader snapshot.
 
-The cached Gmail path and IMAP use the same passive document, local link
+Gmail and IMAP use the same passive document, local link
 inspection and raster checks. Only sanitized CID occurrences may become local
 images. A host supplies the saved device policy, connection override, allowed
 sender addresses and nearby occurrence indexes. Unknown settings block requests.

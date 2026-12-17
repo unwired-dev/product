@@ -101,21 +101,17 @@ extension MailboxWorker {
     try validate(row, in: inbox)
     let id = row.message.id
     guard graph == nil || GraphReader.valid(id) else { throw MailboxFailure.invalidated }
-    func structuredGmailBody() async throws -> ReaderContent {
+    let cached = try await cachedBody(id)
+    try Task.checkCancellation()
+    try validate(row, in: inbox)
+    if cached == nil, graph == nil, imap == nil, mailbox is any GmailTransport {
       let message = row.message
       let key = ReadScheduler.BodyKey.gmail(id: id, thread: message.threadId, receivedAt: message.receivedAt)
       let body = try await reads.body(key, scope: scope) { try await self.gmailBody(message) }
       try Task.checkCancellation()
-      try validate(row, in: inbox)
-      guard let body else { throw MailboxFailure.unavailable }
+      guard let body, try await !bodyAccess(row, in: inbox).cacheOnly else { throw MailboxFailure.invalidated }
       return (body.presentation().body, body.attachments ?? [], nil, body.calendar, body.headers)
     }
-    if graph == nil, imap == nil, row.searchRevision != nil, !actions || !(mailbox is any GmailSource) {
-      return try await structuredGmailBody()
-    }
-    let cached = try await cachedBody(id)
-    try Task.checkCancellation()
-    try validate(row, in: inbox)
     let saved = cached?.presentation()
     try Task.checkCancellation()
     guard let graph else {
@@ -150,12 +146,9 @@ extension MailboxWorker {
         let failure = error as? MailboxFailure
         guard error is MIMEFailure || failure == .unavailable || failure == .authorizationRequired else { throw error }
         try Task.checkCancellation()
-        let current = try await bodyAccess(row, in: inbox)
-        if let fallback { return fallback }
-        guard row.searchRevision != nil, !current.cacheOnly, failure != .authorizationRequired else { throw error }
-        let result = try await structuredGmailBody()
-        guard try await !bodyAccess(row, in: inbox).cacheOnly else { throw MailboxFailure.invalidated }
-        return result
+        _ = try await bodyAccess(row, in: inbox)
+        guard let fallback else { throw error }
+        return fallback
       }
     }
     let access = try await bodyAccess(row, in: inbox)
@@ -201,6 +194,10 @@ extension MailboxWorker {
     var downloads: MessageReader.Downloads?
     if let graph {
       downloads = .init(store: graph.transport) { try await graph.download($0, message: row.message.id) }
+    } else if imap == nil, mailbox is any GmailTransport, let store = mailbox as? any AttachmentStore {
+      downloads = .init(store: store) { descriptor in
+        try await self.downloadGmail(descriptor, row: row, in: inbox)
+      }
     } else if imap == nil, let source = mailbox as? any GmailSource {
       downloads = .init(store: source) { descriptor in
         let mime = try await MIMEMessage(bytes: source.source(id: row.message.id))

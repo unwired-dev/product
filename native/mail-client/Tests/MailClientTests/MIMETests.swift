@@ -14,6 +14,57 @@ private func mime(_ text: String) throws -> MIMEMessage {
   try MIMEMessage(MIMEInput(message: id, bytes: Data(text.utf8)))
 }
 
+@Test func gmailSelectsOnlySanitizedInlineImages() async throws {
+  let store = Gmail(count: 1)
+  let worker = await store.worker()
+  try await worker.refresh()
+  let inbox = try await worker.open(profile: "personal")
+  var snapshots = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await snapshots.next()?.rows.first)
+  let html = Data("""
+    <p>Hi</p><img src="cid:local"><img hidden src="cid:hidden"><img src="https://blocked.invalid/tracker">
+    """.utf8)
+  let size = try #require(Data(base64Encoded: png)).count
+  await store.supplyMessage("""
+    {"id":"1","threadId":"1","payload":{"mimeType":"multipart/related","parts":[
+      {"mimeType":"text/html","body":{"size":\(html.count),"data":"\(html.base64EncodedString())"}},
+      {"mimeType":"image/png","headers":[{"name":"Content-ID","value":"<local>"}],
+       "body":{"size":\(size),"data":"\(png)"}},
+      {"mimeType":"image/png","headers":[{"name":"Content-ID","value":"<hidden>"}],
+       "body":{"size":\(size),"attachmentId":"hidden"}},
+      {"mimeType":"message/rfc822","parts":[{"mimeType":"text/plain","body":{"size":7,"attachmentId":"inner"}}]}
+    ]}}
+    """)
+  for offline in [false, true] {
+    await store.useCache(offline)
+    let rich = try #require(try await worker.reader(row, in: inbox).rich)
+    #expect(rich.inlineImages.count == 1 && rich.remoteImages == ["https://blocked.invalid/tracker"])
+    #expect(!rich.document.contains("blocked.invalid"))
+  }
+  #expect(await store.bodyRequests == 1)
+}
+
+@Test func gmailRejectsStaleAndDamagedBodiesBeforeAdmission() async throws {
+  let store = Gmail(count: 1)
+  let worker = await store.worker()
+  try await worker.refresh()
+  let inbox = try await worker.open(profile: "personal")
+  var snapshots = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await snapshots.next()?.rows.first)
+  for (date, body, failure) in [
+    ("1", #"{"size":3,"data":"YWJj"}"#, MailboxFailure.invalidated),
+    ("1797242401000", #"{"size":4,"data":"YWJj"}"#, .unavailable),
+    ("1797242401000", #"{"size":262145,"attachmentId":"large"}"#, .unavailable),
+  ] {
+    await store.supplyMessage("""
+      {"id":"1","threadId":"1","internalDate":"\(date)","payload":{"mimeType":"text/plain","body":\(body)}}
+      """)
+    await #expect(throws: failure) { try await worker.reader(row, in: inbox) }
+  }
+  #expect(await store.bodyRequests == 3)
+  #expect(await store.savedBodies.isEmpty)
+}
+
 @Test func originalBytesAndMIMELimits() throws {
   let cap = 40 * 1024 * 1024
   var bytes = Data(repeating: 0, count: cap)

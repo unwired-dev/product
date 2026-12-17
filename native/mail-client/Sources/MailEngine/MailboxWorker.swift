@@ -448,20 +448,26 @@ public actor MailboxWorker {
     return BodyAdmission(revision: revision, inbox: state.projected, now: now())
   }
 
+  func downloadGmail(_ file: ReceivedAttachment, row: Row, in inbox: Inbox) async throws -> Data {
+    try await BodyReads.shared.load(scope) {
+      guard try await !self.bodyAccess(row, in: inbox).cacheOnly else { throw MailboxFailure.unavailable }
+      return try await self.gmail.download(file, message: row.message)
+    }
+  }
+
   // The request belongs to this connection. A refresh may replace one subscriber's
   // row while another window is opening the same immutable Gmail message.
   func gmailBody(_ message: InboxMessage) async throws -> CachedBody {
-    if let cached = try await CachedBody.read(mailbox, id: message.id, readOnly: false) { return cached }
     try Task.checkCancellation()
     guard mailbox is any GmailTransport, !latest.cacheOnly, try await !read(displayOnly: true).0.cacheOnly
     else { throw MailboxFailure.unavailable }
-    let body = try await gmail.body(message)
+    let (body, complete) = try await gmail.body(message)
     try Task.checkCancellation()
     let (base, state) = try await read(displayOnly: true)
     guard !base.cacheOnly, !latest.cacheOnly, base.revision.number == latest.revision else {
       throw MailboxFailure.invalidated
     }
-    if let store = mailbox as? any WritableBodyStore,
+    if complete, let store = mailbox as? any WritableBodyStore,
       let current = admission(for: message, in: state, revision: base.revision) {
       try await current.save(body, in: store)
       guard !latest.cacheOnly else { throw MailboxFailure.invalidated }
