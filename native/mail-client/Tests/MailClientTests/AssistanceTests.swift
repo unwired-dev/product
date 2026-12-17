@@ -244,6 +244,10 @@ import Testing
     model.respond(to: working, with: .close)
     #expect(model.rewrite == dropped)
     fixture.holdResponse = false
+    body.setSelectedRange(NSRange(location: 3, length: 1))
+    model.respond(to: dropped, with: .retry)
+    #expect(model.rewrite == dropped && session.task == nil)
+    body.setSelectedRange(NSRange(location: 3, length: 0))
     model.respond(to: dropped, with: .retry)
     await session.task?.value
     let ready = try #require(model.rewrite)

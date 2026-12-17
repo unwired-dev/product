@@ -101,9 +101,15 @@ import Observation
 
   public func assist(_ action: DraftAssistance) {
     guard let assistance, assistance.enabled, let selection = editor.selection else { return }
-    #if os(iOS)
-      if case .edit = action, mobileOwner?.compact == false { expanded = true }
-    #endif
+    if case .edit = action {
+      let text = draft.body.text
+      guard let indices = Range(NSRange(selection), in: text),
+        hasVisibleText(selection.isEmpty ? text : String(text[indices]))
+      else { return }
+      #if os(iOS)
+        if mobileOwner?.compact == false { expanded = true }
+      #endif
+    }
     assistance.draft(draft, selection: selection, action: action)
   }
 
@@ -137,7 +143,6 @@ import Observation
       (.retry, .failed(.refused)), (.retry, .failed(.language)):
       break
     case (.retry, .failed), (.retry, .dropped), (.retry, .preview):
-      guard hasVisibleText(draft.body.text) else { return }
       assist(.edit(live.tool))
     case (.apply, .preview(let preview)):
       let previous = draft.body
