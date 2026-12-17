@@ -74,11 +74,18 @@ package struct DraftDetailCheck: Equatable, Sendable {
 
   private static func hiddenLinks(_ body: [Draft.Block], _ selection: Range<Int>) throws -> [Detail]
   {
+    guard body.contains(where: { $0.spans?.contains(where: { $0.link != nil }) == true }) else {
+      return []
+    }
+    // Read whole tokens before splitting at link boundaries. Keep the original UTF-16
+    // positions here because the comparison normalizes whitespace between details.
+    let text = (body.text as NSString).substring(with: NSRange(selection))
+    var matches = try Grammar.matches(in: text)[...]
     var offset = 0
     var found = [Detail]()
     for block in body {
       if offset >= selection.upperBound { break }
-      var links = [(href: String, label: String)]()
+      var links = [(href: String, start: Int, label: String)]()
       var previous: String?
       for span in block.spans ?? [] {
         let start = offset
@@ -92,12 +99,24 @@ package struct DraftDetailCheck: Equatable, Sendable {
         if let previous, previous.utf8.elementsEqual(href.utf8) {
           links[links.count - 1].label += text
         } else {
-          links.append((href, text))
+          links.append((href, overlap.lowerBound - selection.lowerBound, text))
         }
       }
       offset += block.spans == nil ? 2 : 1
-      for (href, label) in links {
-        let shown = try details(in: label)
+      for (href, start, label) in links {
+        let end = start + label.utf16.count
+        var shown = [Detail]()
+        while let match = matches.first, match.range.location < end {
+          matches.removeFirst()
+          guard match.range.location >= start, match.kind == .link || match.kind == .email else {
+            continue
+          }
+          let raw = (text as NSString).substring(with: match.range)
+          let value = match.kind == .link ? trimmed(raw) : raw
+          if match.range.location + value.utf16.count <= end {
+            shown.append(Detail(match.kind, value))
+          }
+        }
         if href.hasPrefix("mailto:"), !href.contains("?") {
           let email = Detail(.email, String(href.dropFirst(7)), label: label)
           if !shown.contains(where: { $0.key == email.key }) { found.append(email) }
@@ -254,19 +273,12 @@ package struct DraftDetailCheck: Equatable, Sendable {
   }
 
   private static func details(in source: String) throws -> [Detail] {
-    guard let tokens = Grammar.tokens else { throw AssistanceFailure.unavailable }
     let text = source.replacing(#/\s{2,}|\n/#, with: " ")
     let content = text as NSString
     var found = [(start: Int, detail: Detail)]()
     var end = 0
-    for match in tokens.matches(in: text, range: NSRange(0..<content.length)) {
-      guard
-        let index = Grammar.patterns.indices.first(where: {
-          match.range(at: $0 + 1).location != NSNotFound
-        })
-      else { throw AssistanceFailure.unavailable }
-      let kind = Grammar.patterns[index].0
-      var range = match.range(at: index + 1)
+    for (kind, token) in try Grammar.matches(in: text) {
+      var range = token
       var written = content.substring(with: range)
       // A touching dash joins endpoints. A spaced sign is part of the second value.
       if let previous = found.last, end == range.location, let sign = written.first,
@@ -357,7 +369,19 @@ package struct DraftDetailCheck: Equatable, Sendable {
       ]
     }()
 
-    static let tokens: NSRegularExpression? = {
+    static func matches(in text: String) throws -> [(kind: Kind, range: NSRange)] {
+      guard let tokens else { throw AssistanceFailure.unavailable }
+      return try tokens.matches(in: text, range: NSRange(0..<text.utf16.count)).map { match in
+        guard
+          let index = patterns.indices.first(where: {
+            match.range(at: $0 + 1).location != NSNotFound
+          })
+        else { throw AssistanceFailure.unavailable }
+        return (patterns[index].0, match.range(at: index + 1))
+      }
+    }
+
+    private static let tokens: NSRegularExpression? = {
       let alternatives = patterns.map { kind, pattern in
         let prefix = kind == .date || kind == .time ? "[.,]?" : ""
         return prefix + "(" + pattern + ")" + (kind == .number ? "" : edge)

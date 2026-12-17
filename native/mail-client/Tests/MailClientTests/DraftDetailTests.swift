@@ -158,3 +158,21 @@ func rewriteFlagsChangedDetails(original: String, result: String) throws {
   #expect(check.kept == ["1", "9am"])
   #expect(check.changes.isEmpty)
 }
+
+@Test(arguments: [
+  ("example.org", "/pay", "HTTPS://example.org/"),
+  ("example.org", "?token=1", "https://example.org/"),
+  ("ana@example.org", ".uk", "mailto:ana@example.org"),
+])
+func rewriteDetectsPartialLinkedAddresses(label: String, suffix: String, href: String) throws {
+  var body = Draft.paragraphs("👋 Open  \(label) and ")
+  var address = try #require(Draft.paragraphs(label).first?.spans?.first)
+  address.link = href
+  body[0].spans?.append(address)
+  body[0].spans?.append(try #require(Draft.paragraphs(suffix).first?.spans?.first))
+  let check = try DraftDetailCheck(
+    body, selection: 3..<body.text.utf16.count, result: "Visit \(label) and \(label)\(suffix)")
+  #expect(check.changes.map(\.status) == [.removed])
+  #expect(check.changes.first?.label == label)
+  #expect(check.changes.first?.original == (href.hasPrefix("mailto:") ? label : href))
+}
