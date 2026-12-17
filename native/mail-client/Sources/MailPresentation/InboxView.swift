@@ -129,7 +129,9 @@ struct MailWindow<Document: View>: View {
           list()
             .navigationTitle("Inbox")
             #if os(iOS)
-              .toolbarVisibility(mobile?.searching == true ? .hidden : .automatic, for: .navigationBar)
+              .toolbarVisibility(
+                mobile?.searching == true && UIDevice.current.userInterfaceIdiom == .phone ? .hidden : .automatic,
+                for: .navigationBar)
               .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
@@ -320,6 +322,31 @@ struct MailWindow<Document: View>: View {
   }
 
   @ViewBuilder private func list(narrow: Bool = false) -> some View {
+    #if os(iOS)
+      if let mobile, !compact {
+        // Keep the command anchor mounted while a search replaces the list subscription.
+        VStack(alignment: .leading, spacing: 1) {
+          HStack(spacing: 10) {
+            CommandInput(scene: mobile)
+            if !narrow {
+              Spacer(minLength: 0)
+              Button("Refresh", systemImage: "arrow.clockwise") { Task { await refresh() } }
+                .labelStyle(.iconOnly).buttonStyle(.glass)
+            }
+          }
+          .padding(.horizontal, 14 * scale).padding(.top, narrow ? 8 : 14)
+          listContents(narrow: narrow).frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .background(colors.content.ignoresSafeArea())
+      } else {
+        listContents(narrow: narrow)
+      }
+    #else
+      listContents(narrow: narrow)
+    #endif
+  }
+
+  @ViewBuilder private func listContents(narrow: Bool) -> some View {
     if let snapshot = model.snapshot {
       #if os(iOS)
         let rows = mobile?.visibleRows(snapshot.rows, now: today) ?? snapshot.rows
@@ -332,16 +359,6 @@ struct MailWindow<Document: View>: View {
         VStack(alignment: compact ? .center : .leading, spacing: 1) {
           if !compact && !searching {
             #if os(iOS)
-              if let mobile {
-                HStack(spacing: 10) {
-                  CommandInput(scene: mobile)
-                  if !narrow {
-                    Spacer(minLength: 0)
-                    Button("Refresh", systemImage: "arrow.clockwise") { Task { await refresh() } }
-                      .labelStyle(.iconOnly).buttonStyle(.glass)
-                  }
-                }
-              }
               Text("Inbox").font(.headline).frame(minHeight: 23).padding(.top, narrow ? 0 : 7)
             #endif
             Text(subtitle).font(scale == 1 ? .subheadline : .footnote).foregroundStyle(colors.secondary)
@@ -358,7 +375,7 @@ struct MailWindow<Document: View>: View {
         }
         .frame(maxWidth: .infinity, alignment: compact ? .center : .leading)
         #if os(iOS)
-          .padding(.top, narrow ? 8 : (!compact && mobile != nil ? 14 : 11))
+          .padding(.top, !compact && mobile != nil ? 0 : 11)
         #endif
         .padding(.bottom, 10).padding(.horizontal, 14 * scale)
         ScrollView {
