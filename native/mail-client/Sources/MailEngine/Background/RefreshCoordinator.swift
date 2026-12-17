@@ -9,6 +9,7 @@ import MailDomain
   public enum Action: Sendable { case archive, read }
   public let outbox: OutboxProcessor
   public let workers: [MailboxWorker]
+  package let reminders: (String) async -> [String: Int]
   public var outgoingChanged: (() -> Void)?
   public var drafts: DraftRepository { outbox.repository }
 
@@ -44,7 +45,8 @@ import MailDomain
     outbox: OutboxProcessor, workers: [MailboxWorker],
     hold: @escaping (@escaping @MainActor () -> Void) -> Bool,
     release: @escaping () -> Void, route: @escaping (String) -> String?,
-    reconcile: @escaping ([(MailboxScope, Int?)]) async -> Void
+    reconcile: @escaping ([(MailboxScope, Int?)]) async -> Void,
+    reminders: @escaping (String) async -> [String: Int] = { _ in [:] }
   ) {
     self.outbox = outbox
     self.workers = workers.filter { $0.scope.account.id == outbox.repository.vault.accountID }
@@ -52,6 +54,7 @@ import MailDomain
     self.release = release
     self.route = route
     self.reconcile = reconcile
+    self.reminders = reminders
     outbox.activeMailbox = { [workers = self.workers] scope in workers.first { $0.scope == scope } }
     outbox.repository.committed = { [weak self] revision, document, draftsChanged in
       self?.pending(revision, document)

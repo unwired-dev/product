@@ -199,7 +199,8 @@ import SwiftUI
           refresh?.retire()
           refresh = RefreshCoordinator(
             outbox: outbox, workers: workers, hold: adapter.holdDelivery,
-            release: adapter.releaseDelivery, route: adapter.pushRoute, reconcile: policy.reconcile)
+            release: adapter.releaseDelivery, route: adapter.pushRoute, reconcile: policy.reconcile,
+            reminders: policy.reminderDeadlines)
         } catch {
           refresh?.retire()
           refresh = nil

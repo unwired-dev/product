@@ -12,6 +12,7 @@
     private let open: (Draft) -> Void
     private(set) var drafts = [Draft]()
     private var warnings = Set<String>()
+    private var nextReminder: Date?
     var draftBadge: Int { warnings.count }
     private(set) var entries = [OutboxEntry]()
     var outboxEmptied: (() -> Void)?
@@ -38,9 +39,21 @@
       do {
         let saved = try await runtime.drafts.list(profile: profile)
         let pending = try await runtime.outbox.list(profile: profile)
+        let deadlines = saved.isEmpty ? [:] : await runtime.reminders(profile)
         guard generation == request, !Task.isCancelled else { return }
         drafts = saved.map(\.draft).sorted { $0.updatedAt > $1.updatedAt }
         warnings = runtime.outbox.draftWarnings(drafts)
+        let now = Date()
+        nextReminder = nil
+        for draft in drafts {
+          guard let dueAt = deadlines[draft.id] else { continue }
+          let due = Date(timeIntervalSince1970: Double(dueAt) / 1000)
+          if due <= now {
+            warnings.insert(draft.id)
+          } else {
+            nextReminder = min(nextReminder ?? due, due)
+          }
+        }
         entries = pending
         if let refused, !pending.contains(refused) { self.refused = nil }
         if pending.isEmpty && folder == .outbox {
@@ -52,6 +65,7 @@
         guard generation == request, !Task.isCancelled else { return }
         drafts = []
         warnings = []
+        nextReminder = nil
         entries = []
         failed = true
       }
@@ -127,6 +141,13 @@
 
     @ViewBuilder func sidebar(colors: MailColors) -> some View {
       item(.drafts, "drafts.heading", "doc", draftBadge, colors: colors)
+        .task(id: nextReminder) {
+          guard let nextReminder = self.nextReminder else { return }
+          do {
+            try await Task.sleep(for: .seconds(max(0, nextReminder.timeIntervalSinceNow)))
+          } catch { return }
+          await self.reload()
+        }
       if !entries.isEmpty {
         item(.outbox, "outbox.heading", "tray.and.arrow.up", entries.count, colors: colors)
       }

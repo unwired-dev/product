@@ -45,6 +45,19 @@ import MailDomain
     }
   }
 
+  // Notification ownership controls alert delivery, not which Drafts need attention.
+  public func reminderDeadlines(profile: String) async -> [String: Int] {
+    guard drafts.vault.accountID == account.id,
+      let document = try? await adapter.reminders(account: account.id).document,
+      let stored = try? JSONDecoder().decode(Reminders.self, from: Data(document.utf8))
+    else { return [:] }
+    var deadlines = [String: Int]()
+    for reminder in stored.reminders where reminder.profile == profile {
+      deadlines[reminder.draft] = reminder.dueAt
+    }
+    return deadlines
+  }
+
   public func reconcile(unread: [(MailboxScope, Int?)]) async {
     guard drafts.vault.accountID == account.id else { return }
     let settings = await adapter.notificationSettings()
