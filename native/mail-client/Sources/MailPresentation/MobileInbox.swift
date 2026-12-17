@@ -66,8 +66,13 @@
         }
         if !compact { Spacer(minLength: 0) }
         if scene.searching {
-          Button("Cancel") { scene.searching = false }.frame(minHeight: 44)
-            .accessibilityLabel(scene.catalog.text("search.close"))
+          Button {
+            focused = false
+            scene.searching = false
+          } label: {
+            Text("Cancel").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+          }
+          .accessibilityLabel(scene.catalog.text("search.close"))
         } else {
           NewMessage(scene: scene, diameter: diameter)
         }
