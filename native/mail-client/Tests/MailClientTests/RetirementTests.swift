@@ -9,6 +9,7 @@
     case writerExclusion, latestRollback, incompatibleUpgrade
     case scopedSearch, partialCoverage, groupedUndo, savedConflicts, pinnedHistory
     case windowHistory, historyGap, mixedFailures, combinedProgress, limitRecovery, refreshRecovery, backfillCancellation
+    case automaticLimits, supersededRead
     case combinedWake, staleNotification, executionExpiry, alertPrivacy, badgeCoverage, reminderOwnership
     case offlineConflict, profileSettings, blockedSender, languageFallback, withdrawal, redaction
     case authorizedRecovery, rotationRecovery, revokedRead, profileAssignment
@@ -145,6 +146,8 @@
         Scenario(test: Reference(queries, "func historyFollowsTheWindowAndProfile("), covers: [.windowHistory]),
         Scenario(test: Reference(queries, "func historyContinuesPastMissingSegments("), covers: [.historyGap]),
         Scenario(test: Reference(queries, "func backfillLimitSurvivesAStorageLock("), covers: [.limitRecovery]),
+        Scenario(test: Reference(queries, "func automaticGmailRetriesWaitLongerUntilManualRecovery("), covers: [.automaticLimits]),
+        Scenario(test: Reference(queries, "func supersededReadKeepsTheNewerInbox("), covers: [.supersededRead]),
         Scenario(test: Reference(queries, "func cancelledBackfillKeepsTheOpenReader("), covers: [.backfillCancellation]),
         Scenario(test: Reference(queries, "func refreshPublishesProgressAndClearsRecoveredBackfill("), covers: [.refreshRecovery]),
         Scenario(test: Reference(queries, "func gmailPauseCannotHideStorageFailure("), covers: [.mixedFailures]),

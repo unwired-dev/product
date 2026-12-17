@@ -22,6 +22,7 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore {
   private var history = [Int: [String: Any]]()
   private var expired = 0
   private(set) var histories = 0
+  private(set) var labelReads = 0
   private(set) var pages = [Int]()
   private(set) var effects = 0
   private(set) var requests = 0
@@ -56,11 +57,14 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore {
   func advanceDuringPaging(_ count: Int) { advances = count }
   private var locked = false
   func lock(_ value: Bool) { locked = value }
+  private var superseded: MailboxDocument?
+  func returnOnce(_ stale: MailboxDocument) { superseded = stale }
 
   func read() throws(MailboxFailure) -> MailboxDocument {
     if Task.isCancelled { throw .cancelled }
     mailboxReads += 1
     guard !locked else { throw .locked }
+    if let superseded { self.superseded = nil; return superseded }
     return MailboxDocument(revision: .init(scope: scope, number: revision), document: document, cacheOnly: cacheOnly)
   }
 
@@ -157,6 +161,7 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore {
       return json(["id": message.id, "threadId": message.threadId, "payload": payload])
     case .profile: return json(["historyId": String(head), "messagesTotal": labels.count])
     case .labels:
+      labelReads += 1
       let action = onLabels
       onLabels = nil
       await action?()

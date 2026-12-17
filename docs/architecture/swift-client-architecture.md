@@ -497,6 +497,14 @@ connection’s rows until it can be read again. For progress, count connections
 checking mail or downloading history and combine downloaded counts against
 known positive totals for incomplete passes. A completed pass adds no weight.
 
+The worker uses the same Gmail deadline for status and request admission.
+Following [Gmail’s usage limit](../gmail-inbox.md#gmails-usage-limit), a future
+time from Gmail blocks manual and automatic retries. Without a future time,
+automatic wakes and backfill wait one minute, doubling after each consecutive
+limit up to 30 minutes. Manual refresh can retry earlier. The local delay
+stays out of the displayed status. A superseded storage read retries once
+and leaves newer rows visible if commits continue to overtake it.
+
 The maintained mobile summary can hide a storage failure beside a Gmail
 pause. The Swift hosts follow the documented rule above. The iPhone toolbar,
 iPad sheet or popover and Mac sidebar placement remain host concerns for
