@@ -448,10 +448,24 @@ public actor MailboxWorker {
     return BodyAdmission(revision: revision, inbox: state.projected, now: now())
   }
 
+  private func pauseGmailReads(until: Int64?) async {
+    pauseGmail(until: until)
+    if !windows.isEmpty { _ = await savedInbox() }
+  }
+
+  private func gmailRead<Value: Sendable>(_ operation: @Sendable (GmailReader) async throws -> Value) async throws -> Value {
+    let reader = try gmail
+    do { return try await operation(reader) }
+    catch MailboxFailure.gmailLimit(let until) {
+      await pauseGmailReads(until: until)
+      throw MailboxFailure.gmailLimit(until: until)
+    }
+  }
+
   func downloadGmail(_ file: ReceivedAttachment, row: Row, in inbox: Inbox) async throws -> Data {
     try await BodyReads.shared.load(scope) {
       guard try await !self.bodyAccess(row, in: inbox).cacheOnly else { throw MailboxFailure.unavailable }
-      return try await self.gmail.download(file, message: row.message)
+      return try await self.gmailRead { try await $0.download(file, message: row.message) }
     }
   }
 
@@ -461,11 +475,8 @@ public actor MailboxWorker {
     try Task.checkCancellation()
     guard mailbox is any GmailTransport, !latest.cacheOnly, try await !read(displayOnly: true).0.cacheOnly
     else { throw MailboxFailure.unavailable }
-    let (body, interruption) = try await gmail.body(message)
-    if case .gmailLimit(let until) = interruption {
-      pauseGmail(until: until)
-      if !windows.isEmpty { _ = await savedInbox() }
-    }
+    let (body, interruption) = try await gmailRead { try await $0.body(message) }
+    if case .gmailLimit(let until) = interruption { await pauseGmailReads(until: until) }
     try Task.checkCancellation()
     let (base, state) = try await read(displayOnly: true)
     guard !base.cacheOnly, !latest.cacheOnly, base.revision.number == latest.revision else {

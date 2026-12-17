@@ -771,8 +771,10 @@ files by MIME path. Download rereads the message and checks the descriptor
 before fetching that part. The vault checks the Profile across each request
 and checks the mailbox revision before sealing the body and descriptors.
 Attachment bytes stay out of the body cache. If an inline image or invitation
-is temporarily unavailable, the reader still saves readable text for offline
-use and retries the missing data on a later online open.
+is unavailable or requires renewed authorization, the reader still saves
+readable text for offline use while the vault permits access. A later online
+open retries missing data. Gmail quota responses during an open or download
+pause background work for that connection.
 
 For IMAP, obtain an `AppleMessageSource` from the
 session for the assigned Profile. The [vault handle](../../native/private-inbox/Sources/PrivateInbox/IMAPMailboxAccess.swift)

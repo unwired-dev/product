@@ -14,7 +14,8 @@ private func mime(_ text: String) throws -> MIMEMessage {
   try MIMEMessage(MIMEInput(message: id, bytes: Data(text.utf8)))
 }
 
-@Test func gmailSelectsOnlySanitizedInlineImages() async throws {
+@Test(arguments: ["interrupted", "unauthorized"])
+func gmailSelectsOnlySanitizedInlineImages(failure: String) async throws {
   let store = Gmail(count: 1)
   try await store.worker().refresh()
   func open(offline: Bool) async throws -> ReaderBody.Rich {
@@ -39,7 +40,7 @@ private func mime(_ text: String) throws -> MIMEMessage {
       {"mimeType":"message/rfc822","parts":[{"mimeType":"text/plain","body":{"size":7,"attachmentId":"inner"}}]}
     ]}}
     """
-  await store.supplyMessage(message.replacingOccurrences(of: #""data":"\#(png)""#, with: #""attachmentId":"interrupted""#))
+  await store.supplyMessage(message.replacingOccurrences(of: #""data":"\#(png)""#, with: #""attachmentId":"\#(failure)""#))
   for offline in [false, true] {
     let rich = try await open(offline: offline)
     #expect(rich.inlineImages.isEmpty && rich.document.contains("Hi"))
@@ -54,7 +55,8 @@ private func mime(_ text: String) throws -> MIMEMessage {
   #expect(await store.bodyRequests == 3)
 }
 
-@Test func gmailStopsOptionalReadsAtQuotaAndKeepsText() async throws {
+@Test(arguments: ["limited", "unauthorized"])
+func gmailStopsOptionalReadsAndKeepsText(failure: String) async throws {
   let store = Gmail(count: 1)
   let worker = await store.worker()
   try await worker.refresh()
@@ -65,16 +67,40 @@ private func mime(_ text: String) throws -> MIMEMessage {
   await store.supplyMessage("""
     {"id":"1","threadId":"1","payload":{"mimeType":"multipart/mixed","parts":[
       {"mimeType":"text/html","body":{"size":\(html.count),"data":"\(html.base64EncodedString())"}},
-      {"mimeType":"text/calendar","body":{"size":12,"attachmentId":"limited"}},
+      {"mimeType":"text/calendar","body":{"size":12,"attachmentId":"\(failure)"}},
       {"mimeType":"image/png","headers":[{"name":"Content-ID","value":"<local>"}],
        "body":{"size":42,"attachmentId":"must-not-fetch"}}
     ]}}
     """)
   #expect(try await worker.reader(row, in: inbox).plainText == "Hi")
-  await #expect(throws: MailboxFailure.gmailLimit(until: nil)) { try await worker.backfillStep() }
+  if failure == "limited" {
+    await #expect(throws: MailboxFailure.gmailLimit(until: nil)) { try await worker.backfillStep() }
+  }
   await store.useCache(true)
   #expect(try await worker.reader(row, in: inbox).plainText == "Hi")
   #expect(await store.bodyRequests == 2)
+}
+
+@Test(arguments: [false, true])
+func gmailRequiredReadsPauseBackfillOnQuota(download: Bool) async throws {
+  let store = Gmail(count: 1)
+  let worker = await store.worker()
+  try await worker.refresh()
+  let inbox = try await worker.open(profile: "personal")
+  var snapshots = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await snapshots.next()?.rows.first)
+  let part = download ? #""mimeType":"application/pdf","filename":"report.pdf""# : #""mimeType":"text/plain""#
+  await store.supplyMessage("""
+    {"id":"1","threadId":"1","payload":{\(part),"body":{"size":4,"attachmentId":"limited"}}}
+    """)
+  let limit = MailboxFailure.gmailLimit(until: nil)
+  if download {
+    let reader = try await worker.presentation(row, in: inbox) { Transfer() }
+    await #expect(throws: limit) { try await reader.download(at: 0) }
+  } else {
+    await #expect(throws: limit) { try await worker.reader(row, in: inbox) }
+  }
+  await #expect(throws: limit) { try await worker.backfillStep() }
 }
 
 @Test func gmailFallbackLeavesImagesUnresolvedForRollback() async throws {

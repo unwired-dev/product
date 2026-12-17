@@ -159,6 +159,7 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore {
       if let part {
         if part == "interrupted" { return GmailReply(status: 503, body: "") }
         if part == "limited" { return GmailReply(status: 429, body: "") }
+        if part == "unauthorized" { return GmailReply(status: 401, body: "") }
         guard part == "text" else { throw .invalidated }
         return json(["size": bytes.count, "data": bytes.base64EncodedString()])
       }

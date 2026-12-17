@@ -50,6 +50,15 @@ extension GmailReply {
   }
 }
 
+private extension MailboxFailure {
+  var stopsOptionalReads: Bool {
+    switch self {
+    case .authorizationRequired, .gmailLimit: true
+    default: false
+    }
+  }
+}
+
 struct GmailReader: Sendable {
   let transport: any GmailTransport
   let reads: ReadScheduler
@@ -182,7 +191,7 @@ struct GmailReader: Sendable {
     var calendar: String?
     do { calendar = try await payload.text("text/calendar", fetch: fetch) }
     catch MailboxFailure.unavailable { interruption = .unavailable }
-    catch MailboxFailure.gmailLimit(let until) { interruption = .gmailLimit(until: until) }
+    catch let failure as MailboxFailure where failure.stopsOptionalReads { interruption = failure }
     let calendarPending = interruption != nil
     var references = [String]()
     let fallback = readerBody(html: html, text: text) { cid in references.append(cid); return nil }
@@ -194,7 +203,7 @@ struct GmailReader: Sendable {
     var images = CachedBody.Images()
     var budget = ImageBudget(), remaining = 20 * 1024 * 1024
     for cid in references {
-      if case .gmailLimit = interruption { imagesPending = true; break }
+      if interruption?.stopsOptionalReads == true { imagesPending = true; break }
       do {
         guard let (type, data) = try await payload.image(cid, remaining: &remaining, fetch: fetch),
           let image = budget.admit(data, declared: type) else { images.refused.append(cid); continue }
@@ -203,9 +212,9 @@ struct GmailReader: Sendable {
       } catch MailboxFailure.unavailable {
         imagesPending = true
         interruption = .unavailable
-      } catch MailboxFailure.gmailLimit(let until) {
+      } catch let failure as MailboxFailure where failure.stopsOptionalReads {
         imagesPending = true
-        interruption = .gmailLimit(until: until)
+        interruption = failure
         break
       }
     }
