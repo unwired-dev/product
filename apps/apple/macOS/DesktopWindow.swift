@@ -142,6 +142,7 @@ import SwiftUI
         profileAddresses: identities.map(\.address), outgoing: outgoing, restoring: place)
     else { return }
     next.profiles = mail.profiles
+    next.profileStyle = mail.profileStyles[id]
     #if PILOT_TESTING
       next.updatedAt = mail.loadedAt
     #endif

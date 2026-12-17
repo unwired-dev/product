@@ -6,6 +6,17 @@ extension InboxMessage {
   private var received: Date? { try? Date(receivedAt, strategy: .iso8601) }
   var time: String { received?.formatted(date: .omitted, time: .shortened) ?? "" }
   #if os(macOS)
+    func readerTime(_ catalog: InterfaceCatalog?) -> String {
+      guard let catalog, let received else { return time }
+      if Calendar.current.isDateInToday(received) {
+        return catalog.text("message.today", values: ["time": time])
+      }
+      if Calendar.current.isDateInYesterday(received) {
+        return catalog.text("message.yesterday", values: ["time": time])
+      }
+      return catalog.text("message.dated", values: ["date": day, "time": time])
+    }
+
     var listTime: String {
       guard let received, !Calendar.current.isDateInToday(received) else { return time }
       if Calendar.current.isDateInYesterday(received) { return day }
@@ -29,8 +40,9 @@ extension InboxMessage {
 }
 
 // Shared mail-core content and graphite tokens, in sRGB.
-struct MailColors {
+public struct MailColors {
   let scheme: ColorScheme
+  public init(scheme: ColorScheme) { self.scheme = scheme }
   private func token(_ light: Int, _ dark: Int) -> Color {
     let rgb = scheme == .light ? light : dark
     return Color(
@@ -39,13 +51,29 @@ struct MailColors {
   }
 
   var content: Color { token(0xFFFFFF, 0x1E1E1E) }
-  var primary: Color { (scheme == .light ? Color.black : .white).opacity(0.85) }
-  var secondary: Color { token(0x4F4F54, 0xB0B0B5) }
-  var accent: Color { token(0x3A3D44, 0x6A6E78) }
-  var ink: Color { token(0x3A3D44, 0xC8CBD2) }
+  public var primary: Color { (scheme == .light ? Color.black : .white).opacity(0.85) }
+  public var secondary: Color { token(0x4F4F54, 0xB0B0B5) }
+  public var accent: Color { token(0x3A3D44, 0x6A6E78) }
+  public var ink: Color { token(0x3A3D44, 0xC8CBD2) }
+  public var disabled: Color { token(0x60626A, 0xA2A5AE) }
+  public var panel: Color { token(0xF8F8F8, 0x1A1A1A) }
+  public var focusRing: Color { accent.opacity(scheme == .light ? 0.32 : 0.28) }
+  public var quiet: Color { scheme == .light ? .black.opacity(0.05) : .white.opacity(0.06) }
   var unread: Color { token(0x3A3D44, 0x7A7E88) }
   var rule: Color { token(0xE5E5E5, 0x353535) }
   var monogram: Color { token(0x15171B, 0x6A6E78) }
+  func profile(_ name: String) -> Color {
+    switch name {
+    case "blue": token(0x0A58CA, 0x3B6FD6)
+    case "brown": token(0x7A5C3E, 0x8C6A4A)
+    case "green": token(0x237A3A, 0x2A8443)
+    case "indigo": token(0x3634A3, 0x5E5CE6)
+    case "pink": token(0xC2185B, 0xD6336C)
+    case "purple": token(0x8944AB, 0x9558BB)
+    case "teal": token(0x0E7490, 0x117C97)
+    default: monogram
+    }
+  }
   var avatar: Color { token(0xF1F1F4, 0x2C2C2E) }
   var avatarEdge: Color { token(0xD8D8DB, 0x424243) }
 }
@@ -324,18 +352,26 @@ struct MailWindow<Document: View>: View {
 
   @ViewBuilder private func detail(narrow: Bool = false) -> some View {
     if let message = model.selected?.message {
-      Reader(render: render, model: model, message: message, compact: compact, narrow: narrow)
-        .id(model.selection)
-        #if os(macOS)
-          .toolbar {
-            if desktop == nil {
-              ToolbarItem {
-                Button("Archive", systemImage: "archivebox") { model.archive() }.disabled(
-                  !model.canArchive)
-              }
+      #if os(macOS)
+        let timestamp = message.readerTime(desktop?.outgoing?.catalog)
+      #else
+        let timestamp = message.time
+      #endif
+      Reader(
+        render: render, model: model, message: message, compact: compact, narrow: narrow,
+        timestamp: timestamp
+      )
+      .id(model.selection)
+      #if os(macOS)
+        .toolbar {
+          if desktop == nil {
+            ToolbarItem {
+              Button("Archive", systemImage: "archivebox") { model.archive() }.disabled(
+                !model.canArchive)
             }
           }
-        #endif
+        }
+      #endif
     } else {
       Text("No Thread Selected").font(scale == 1 ? .title3 : .body).foregroundStyle(
         colors.secondary
@@ -423,15 +459,15 @@ struct MailWindow<Document: View>: View {
                 snapshot.rows.isEmpty, !model.actionFailed, !desktop.showingArchive, !model.readOnly
               {
                 VStack(spacing: 8) {
-                  Image(systemName: "tray").font(.system(size: 28)).padding(.bottom, 12)
+                  Image(systemName: "tray.2").font(.system(size: 28)).padding(.bottom, 12)
                   .accessibilityHidden(true)
                   Text(catalog.text("inbox.empty")).font(.system(size: 15, weight: .semibold))
                   let scope =
                     connection == 0
                     ? catalog.text("inbox.allInboxes") : connections[connection].address
                   Text(catalog.text("inbox.emptyDetail", values: ["scope": scope]))
-                  .multilineTextAlignment(.center).frame(maxWidth: 260)
-                }.foregroundStyle(colors.secondary)
+                  .multilineTextAlignment(.center).padding(.horizontal, 16)
+                }.foregroundStyle(colors.secondary).padding(.top, 44)
               }
             }
           #endif

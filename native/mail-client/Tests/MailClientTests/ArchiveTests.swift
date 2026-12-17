@@ -382,6 +382,8 @@
     let id = try #require(
       inbox.model.snapshot?.rows.first { $0.id.thread.scope.connection.id == "two" }?.id)
     inbox.model.select(id)
+    #expect(inbox.canMoveToArchive && inbox.allows(.moveTo))
+    #expect(inbox.receivingAddress == "two")
     inbox.run(.goToArchive)
     #expect(inbox.showingArchive && inbox.selectedID == nil)
     let archive = Task { await inbox.observe() }
@@ -392,6 +394,7 @@
     let archived = try #require(rows.first?.id)
     #expect(archived.thread.scope.connection.id == "two")
     inbox.model.select(archived)
+    #expect(!inbox.canMoveToArchive && !inbox.allows(.moveTo))
     let place = try #require(inbox.place)
     #expect(place.view.mailbox == "two" && place.view.folder == "ARCHIVED")
     let restored = try #require(

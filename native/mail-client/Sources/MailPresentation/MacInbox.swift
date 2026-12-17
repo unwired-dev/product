@@ -10,6 +10,18 @@
     }
   }
 
+  public struct MacControlGlass: ViewModifier {
+    @Environment(\.colorScheme) private var scheme
+
+    public init() {}
+
+    public func body(content: Content) -> some View {
+      content.background(MailColors(scheme: scheme).panel, in: Capsule())
+        .glassEffect()
+        .shadow(color: .black.opacity(scheme == .light ? 0.08 : 0.30), radius: 4, y: 2)
+    }
+  }
+
   public struct MacCommandButton: View {
     private let catalog: InterfaceCatalog
     private let compact: Bool
@@ -25,17 +37,20 @@
     public var body: some View {
       Button(action: action) {
         HStack(spacing: 10) {
-          Image(systemName: "command")
-          if !compact { Text(catalog.text("commands.open")) }
-          Spacer(minLength: 0)
+          Image(systemName: "command").frame(width: 14).accessibilityHidden(true)
+          if !compact {
+            Text(catalog.text("commands.open"))
+            Spacer(minLength: 0)
+          }
           Text(catalog.text("commands.shortcut")).font(.system(size: 10, weight: .medium))
-            .padding(3).background(.quaternary, in: .rect(cornerRadius: 4))
+            .padding(.horizontal, 6).frame(minWidth: 29, minHeight: 17)
+            .background(MailColors(scheme: scheme).quiet, in: .rect(cornerRadius: 5))
         }
         .font(.system(size: 13)).foregroundStyle(MailColors(scheme: scheme).secondary)
         .padding(.leading, 14).padding(.trailing, 8)
         .frame(width: compact ? 75 : 301, height: compact ? 32 : 36)
       }
-      .buttonStyle(.plain).glassEffect().help(catalog.text("commands.openPalette"))
+      .buttonStyle(.plain).modifier(MacControlGlass()).help(catalog.text("commands.openPalette"))
       .accessibilityLabel(catalog.text("commands.open"))
       .anchorPreference(key: MacCommandAnchor.self, value: .bounds) { $0 }
     }
@@ -98,6 +113,13 @@
     public private(set) var searchRequest = 0
     public var updatedAt: Date?
     public var profiles: [String: String] = [:]
+    public var profileStyle: (icon: String?, color: String?)?
+    // Same curated identifiers as mail-core's profile-windows.ts.
+    private static let profileSymbols = [
+      "person": "person.fill", "people": "person.2", "laptop": "laptopcomputer",
+      "book": "text.book.closed", "airplane": "airplane", "cart": "cart",
+      "paintbrush": "paintbrush", "star": "star",
+    ]
     public var switchProfile: (String) -> Void = { _ in }
     public var settings: () -> Void = {}
     public var manageProfiles: () -> Void = {}
@@ -120,6 +142,11 @@
       outgoing?.folder == nil ? model.selected?.message : nil
     }
     public var pinned: Bool { model.selected.map { pins?.contains($0.pin) == true } ?? false }
+    // Archive removes INBOX in Gmail. It is not a user label.
+    public var canMoveToArchive: Bool {
+      !showingArchive && archiveIndex != nil && allows(.archive)
+    }
+
     public var destinations: [GmailLabel] {
       guard let row = model.selected, selectedID != nil else { return [] }
       return model.snapshot?.destinations(for: row) ?? []
@@ -324,7 +351,7 @@
           && selectedMessage?.draft != true
           && (command != .forward || model.body?.canForwardAsText == true)
       case .toggleRead: model.canToggleRead
-      case .moveTo: !model.saving && !destinations.isEmpty
+      case .moveTo: canMoveToArchive || (!model.saving && !destinations.isEmpty)
       case .pin: !pinning && pins != nil && selectedID != nil
       case .zoomIn, .zoomOut, .actualSize: zoomable
       case .refresh: model.snapshot != nil
@@ -417,7 +444,17 @@
     }
 
     func profileMenu(colors: MailColors) -> some View {
-      Menu {
+      let icon = profileStyle?.icon ?? "firstLetter"
+      let color = profileStyle?.color ?? "graphite"
+      let name = profiles[profile] ?? profile
+      let appearance = outgoing.map {
+        [
+          name, $0.catalog.text("profiles.icons." + icon),
+          $0.catalog.text("profiles.colors." + color),
+        ]
+        .joined(separator: ", ")
+      }
+      return Menu {
         Picker(
           "Mail Profile", selection: Binding(get: { self.profile }, set: { self.switchProfile($0) })
         ) {
@@ -427,20 +464,25 @@
         }
       } label: {
         HStack(spacing: 8) {
-          Text(String((profiles[profile] ?? profile).prefix(1)).uppercased()).font(
-            .system(size: 11, weight: .semibold)
-          ).foregroundStyle(.white)
-            .frame(width: 22, height: 22).background(colors.monogram, in: Circle())
-          Text(profiles[profile] ?? profile).fontWeight(.semibold).lineLimit(1)
+          Group {
+            if let symbol = Self.profileSymbols[icon] {
+              Image(systemName: symbol).font(.system(size: 10)).accessibilityHidden(true)
+            } else {
+              Text(String(name.prefix(1)).uppercased())
+                .font(.system(size: 11, weight: .semibold))
+            }
+          }.foregroundStyle(.white).frame(width: 22, height: 22)
+            .background(colors.profile(color), in: Circle())
+          Text(name).fontWeight(.semibold).lineLimit(1)
           Spacer(minLength: 0)
           Image(systemName: "chevron.down").font(.system(size: 10)).foregroundStyle(
             colors.secondary)
         }.padding(.horizontal, 8).frame(height: 28)
-          .background(Color.primary.opacity(0.06), in: .rect(cornerRadius: 6))
+          .background(colors.quiet, in: .rect(cornerRadius: 6))
           .contentShape(Rectangle())
       }
       .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
-      .accessibilityLabel("Mail Profile").accessibilityValue(profiles[profile] ?? profile)
+      .accessibilityLabel("Mail Profile").accessibilityValue(appearance ?? name)
       .padding(.top, 6).padding(.bottom, 2)
     }
 

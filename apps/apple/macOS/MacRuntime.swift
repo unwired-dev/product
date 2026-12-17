@@ -52,6 +52,7 @@ import Observation
           mail = MacMail(
             refresh: refresh, connections: connections, identities: identities,
             profiles: ["personal": "Personal", "work": "Work"].filter { profiles.contains($0.key) },
+            profileStyles: ["personal": ("person", nil), "work": ("laptop", nil)],
             startupProfile: "personal", places: storage.places, collections: storage)
         } catch {
           if !Task.isCancelled { bootstrap = nil }
@@ -94,8 +95,10 @@ import Observation
         let account = current.account
         let windows = try adapter.macWindows(account: account)
         var profiles = ["default": session.catalog.text("profiles.primary")]
+        var styles = [String: (icon: String?, color: String?)]()
         for profile in try adapter.profiles(account: account.id) {
           profiles[profile.id] = profile.name
+          styles[profile.id] = (profile.icon, profile.color)
         }
         let connections = try refresh.workers.map { worker in
           guard let profile = worker.scope.profile, profiles[profile] != nil else {
@@ -111,7 +114,8 @@ import Observation
         // Drafts from removed mailboxes still belong to the Default Profile.
         mail = MacMail(
           refresh: refresh, connections: connections, identities: windows.identities,
-          profiles: profiles, startupProfile: "default", places: windows.places,
+          profiles: profiles, profileStyles: styles, startupProfile: "default",
+          places: windows.places,
           collections: try adapter.collections(account: account), assistance: session.assistance)
         mail?.synchronizeCollections()
       } catch { mail = nil }
@@ -132,6 +136,7 @@ import Observation
   let connections: [InboxConnection]
   let identities: [MacIdentity]
   let profiles: [String: String]
+  let profileStyles: [String: (icon: String?, color: String?)]
   private let fallback: String
   private var startupKey: String {
     "dev.unwired.preference.startup-profile:" + refresh.accountID
@@ -152,7 +157,7 @@ import Observation
 
   fileprivate init(
     refresh: RefreshCoordinator, connections: [InboxConnection], identities: [MacIdentity],
-    profiles: [String: String],
+    profiles: [String: String], profileStyles: [String: (icon: String?, color: String?)],
     startupProfile: String, places: MacWindowPlaces, collections: any CollectionOperations,
     assistance: AssistanceSettings? = nil
   ) {
@@ -164,6 +169,7 @@ import Observation
     self.connections = connections
     self.identities = identities
     self.profiles = profiles
+    self.profileStyles = profileStyles
     fallback = startupProfile
     self.places = places
     self.assistance = assistance

@@ -11,6 +11,7 @@ struct CommandPanel: View {
   @FocusState private var focused: Bool
   @Environment(\.colorScheme) private var scheme
   private var catalog: InterfaceCatalog { UnwiredMac.shared.catalog }
+  private var colors: MailColors { MailColors(scheme: scheme) }
 
   private struct Entry {
     let id, section, title, hint, symbol: String
@@ -57,14 +58,43 @@ struct CommandPanel: View {
 
     if let target = host.moveSelection {
       guard let inbox = host.inbox, target == inbox.selectedID else { return [] }
+      let address = inbox.receivingAddress ?? ""
+      let gmail = inbox.allows(.goToArchive)
+      let section =
+        gmail
+        ? catalog.text(
+          "connectionColors.heading",
+          values: [
+            "provider": catalog.text("inbox.gmail"), "address": address,
+          ]) : address
+      let current = catalog.text("commands.inbox")
+      if gmail, matches(current) {
+        rows.append(
+          Entry(
+            id: "currentInbox", section: section, title: current,
+            hint: catalog.text("commands.currentFolder"), symbol: "tray", disabled: true
+          ) {})
+      }
       for folder in inbox.destinations where matches(folder.name) {
         rows.append(
           Entry(
-            id: "folder:" + folder.id, section: inbox.receivingAddress ?? "", title: folder.name,
+            id: "folder:" + folder.id, section: section, title: folder.name,
             hint: "", symbol: "folder"
           ) {
             guard host.inbox === inbox else { return }
             inbox.move(folder, selection: target)
+          })
+      }
+      let archive = catalog.text("native.archive")
+      if inbox.canMoveToArchive, matches(archive) {
+        rows.append(
+          Entry(
+            id: "moveToArchive", section: section, title: archive, hint: "", symbol: "archivebox"
+          ) {
+            guard host.inbox === inbox, inbox.selectedID == target, inbox.canMoveToArchive else {
+              return
+            }
+            host.run(.archive)
           })
       }
       return rows
@@ -190,11 +220,11 @@ struct CommandPanel: View {
     }
   }
 
-  private func hint(_ key: String, _ action: String) -> some View {
+  private func hint(_ key: String, _ action: String, width: CGFloat) -> some View {
     HStack(spacing: 5) {
       Text(catalog.text("commands.keys." + key)).fontWeight(.medium)
-        .padding(.horizontal, 6).frame(height: 17)
-        .background(.quaternary, in: .rect(cornerRadius: 4))
+        .frame(minWidth: width, minHeight: 17)
+        .background(colors.quiet, in: .rect(cornerRadius: 5))
       Text(catalog.text("commands.keys." + action))
     }
   }
@@ -209,17 +239,17 @@ struct CommandPanel: View {
     let contentHeight = rows.count * 28 + groups.count * 26 + (divider == nil ? 0 : 9)
     VStack(alignment: .leading, spacing: 6) {
       HStack(spacing: 10) {
-        Image(systemName: "command").frame(width: 14).foregroundStyle(secondary)
+        Image(systemName: "command").frame(width: 14).foregroundStyle(colors.secondary)
           .accessibilityHidden(true)
         if moving {
-          Text(catalog.text("commands.moveChip")).foregroundStyle(.white)
+          Text(catalog.text("commands.moveChip")).fontWeight(.semibold).foregroundStyle(.white)
             .padding(.horizontal, 8).padding(.vertical, 2).background(
-              accent, in: .rect(cornerRadius: 5))
+              colors.accent, in: .rect(cornerRadius: 5))
         }
         TextField(
           catalog.text(moving ? "commands.chooseFolder" : "commands.placeholder"), text: $search
         )
-        .textFieldStyle(.plain).tint(.primary)
+        .textFieldStyle(.plain).tint(colors.primary).padding(.leading, 9)
         .focused($focused)
         .onExitCommand(perform: escape)
         .onSubmit { if let entry = rows.first(where: { $0.id == selected }) { invoke(entry) } }
@@ -233,15 +263,15 @@ struct CommandPanel: View {
           Button(catalog.text("commands.escape"), action: escape).font(
             .system(size: 10, weight: .medium)
           )
-          .foregroundStyle(secondary).padding(.horizontal, 6).frame(height: 17).background(
-            .quaternary, in: .rect(cornerRadius: 4))
+          .foregroundStyle(colors.secondary).frame(minWidth: 29, minHeight: 17).background(
+            colors.quiet, in: .rect(cornerRadius: 5))
         }
       }
       .padding(.leading, 14).padding(.trailing, 8).frame(
         width: standalone ? 184 : 301, height: standalone ? 32 : 36
       )
-      .glassEffect().overlay(
-        Capsule().strokeBorder(.secondary.opacity(0.45), lineWidth: 3).padding(-3))
+      .modifier(MacControlGlass()).overlay(
+        Capsule().strokeBorder(colors.focusRing, lineWidth: 3).padding(-3))
       VStack(alignment: .leading, spacing: 0) {
         if moving {
           HStack {
@@ -252,8 +282,8 @@ struct CommandPanel: View {
               .quaternary, in: .rect(cornerRadius: 6))
             Text(catalog.text("commands.moveOne")).fontWeight(.semibold)
             Spacer()
-            Text(host.inbox?.selectedMessage?.subject ?? "").font(.caption).foregroundStyle(
-              .secondary)
+            Text(host.inbox?.selectedMessage?.subject ?? "").font(.system(size: 11))
+              .foregroundStyle(colors.secondary).padding(.trailing, 6)
           }.lineLimit(1).padding(.horizontal, 4).frame(height: 28)
           separator
         }
@@ -268,7 +298,8 @@ struct CommandPanel: View {
                   if groups.contains(i) {
                     if i == divider { separator }
                     Text(entry.section).lineLimit(1).font(.system(size: 11, weight: .semibold))
-                      .foregroundStyle(secondary).padding(.horizontal, 10).frame(height: 26)
+                      .foregroundStyle(colors.secondary).padding(.horizontal, 10)
+                      .padding(.top, 4).frame(height: 26)
                   }
                   row(entry).id(entry.id)
                 }
@@ -280,18 +311,16 @@ struct CommandPanel: View {
         }
         separator
         HStack(spacing: 16) {
-          hint("arrows", "select")
-          hint("return", moving ? "move" : "run")
-          hint("escape", moving ? "back" : "close")
-        }.font(.system(size: 10)).foregroundStyle(secondary).padding(.horizontal, 10).frame(
+          hint("arrows", "select", width: 28)
+          hint("return", moving ? "move" : "run", width: 42)
+          hint("escape", moving ? "back" : "close", width: 29)
+        }.font(.system(size: 10)).foregroundStyle(colors.secondary).padding(.horizontal, 10).frame(
           height: 23)
       }
       .padding(6)
-      .background(
-        Color(white: scheme == .light ? 248 / 255 : 26 / 255), in: .rect(cornerRadius: 12)
-      )
+      .background(colors.panel, in: .rect(cornerRadius: 12))
       .glassEffect(in: .rect(cornerRadius: 12))
-      .shadow(color: .black.opacity(0.16), radius: 12, y: 8)
+      .shadow(color: .black.opacity(scheme == .light ? 0.16 : 0.40), radius: 12, y: 8)
     }
     .font(.system(size: 13, weight: .regular)).buttonStyle(.plain)
     .task {
@@ -320,16 +349,11 @@ struct CommandPanel: View {
     Divider().padding(.horizontal, 8).frame(height: 9)
   }
 
-  private var secondary: Color {
-    scheme == .light
-      ? Color(red: 79 / 255, green: 79 / 255, blue: 84 / 255)
-      : Color(red: 176 / 255, green: 176 / 255, blue: 181 / 255)
-  }
-
-  private var accent: Color {
-    scheme == .light
-      ? Color(red: 58 / 255, green: 61 / 255, blue: 68 / 255)
-      : Color(red: 106 / 255, green: 110 / 255, blue: 120 / 255)
+  // The disabled command is dimmed, but its explanation must retain full contrast.
+  private struct RowStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+      configuration.label.opacity(configuration.isPressed ? 0.8 : 1)
+    }
   }
 
   private func row(_ entry: Entry) -> some View {
@@ -343,21 +367,29 @@ struct CommandPanel: View {
       invoke(entry)
     } label: {
       HStack(spacing: 10) {
-        Image(systemName: entry.symbol).font(.system(size: 11)).frame(width: 14)
+        Image(systemName: entry.symbol).resizable().scaledToFit().frame(width: 14, height: 14)
         Text(entry.title).lineLimit(1)
         if let detail = entry.detail {
-          Text(detail).foregroundStyle(active ? Color.white : secondary)
+          Text(detail).foregroundStyle(active ? Color.white : colors.secondary)
         }
         Spacer()
-        Text(entry.hint).foregroundStyle(active ? Color.white : secondary)
-        if entry.picker { Image(systemName: "chevron.right") }
+        Text(entry.hint).font(.system(size: entry.disabled ? 11 : 13))
+          .foregroundStyle(active ? Color.white : colors.secondary)
+        if entry.picker && !entry.disabled {
+          Image(systemName: "chevron.right").font(.system(size: 10)).frame(width: 14)
+        }
       }
       .padding(.horizontal, 10).frame(height: 28).contentShape(Rectangle())
-      .foregroundStyle(active ? Color.white : entry.destructive ? .red : .primary)
+      .foregroundStyle(
+        active
+          ? Color.white
+          : entry.disabled ? colors.disabled : entry.destructive ? .red : colors.primary
+      )
       .background(
-        active ? accent : hovered == entry.id ? Color.secondary.opacity(0.1) : .clear,
+        active ? colors.accent : hovered == entry.id ? colors.quiet : .clear,
         in: .rect(cornerRadius: 6))
     }
+    .buttonStyle(RowStyle())
     .accessibilityLabel(entry.title)
     .accessibilityValue(spoken)
     .disabled(entry.disabled)

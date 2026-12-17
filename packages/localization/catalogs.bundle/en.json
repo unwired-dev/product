@@ -1884,6 +1884,7 @@
     "moveChip": "Move to",
     "moveOne": "Move 1 message",
     "chooseFolder": "Choose a folder",
+    "currentFolder": "Current folder",
     "search": "Search Mail",
     "favorites": "Edit Favorites",
     "inbox": "Inbox",

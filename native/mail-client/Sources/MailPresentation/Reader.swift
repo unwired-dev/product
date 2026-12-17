@@ -6,6 +6,7 @@ struct Reader<Document: View>: View {
   let model: InboxModel
   let message: InboxMessage
   let compact, narrow: Bool
+  let timestamp: String
   @State private var fallback = false
   @Environment(\.colorScheme) private var scheme
   private var colors: MailColors { MailColors(scheme: scheme) }
@@ -62,7 +63,7 @@ struct Reader<Document: View>: View {
           }
         }
         Spacer()
-        Text(message.time).font(caption).foregroundStyle(colors.secondary)
+        Text(timestamp).font(caption).foregroundStyle(colors.secondary)
       }
       .font(sender)
       #if os(iOS)

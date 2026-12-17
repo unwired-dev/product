@@ -110,34 +110,36 @@ private struct ReaderCommands: View {
           action(.archive, "native.archive", "archivebox")
           action(.delete, "native.delete", "trash")
           action(.moveTo, "commands.move", "folder")
-        }.frame(width: 108).glassEffect()
+        }.frame(width: 108).modifier(MacControlGlass())
       }
       if width >= 419 {
         HStack(spacing: 0) {
           action(.reply, "native.reply", "arrowshape.turn.up.left")
           action(.replyAll, "native.replyAll", "arrowshape.turn.up.left.2")
           action(.forward, "native.forward", "arrowshape.turn.up.right")
-        }.frame(width: 108).glassEffect()
+        }.frame(width: 108).modifier(MacControlGlass())
         HStack(spacing: 0) {
           action(
             .pin, host.inbox?.pinned == true ? "contextMenu.unpin" : "contextMenu.pin",
             host.inbox?.pinned == true ? "pin.slash" : "pin")
-          Spacer(minLength: 0)
+          Spacer().frame(width: 34)
           Menu {
             Button(catalog.text("native.print"), systemImage: "printer") { host.run(.print) }
               .disabled(!host.allows(.print))
           } label: {
             Image(systemName: "ellipsis").frame(width: 34, height: 36)
           }
+          .disabled(!host.allows(.print))
           .menuStyle(.button).menuIndicator(.hidden).accessibilityLabel(
             catalog.text("message.more"))
-        }.frame(width: 108).glassEffect()
+        }.frame(width: 108).modifier(MacControlGlass())
       }
     }.buttonStyle(.plain).font(.system(size: 14))
   }
 }
 
 private struct InboxBar: View {
+  @Environment(\.colorScheme) private var scheme
   let inbox: MacInbox
   let catalog: InterfaceCatalog
   @State private var query = ""
@@ -145,27 +147,32 @@ private struct InboxBar: View {
 
   var body: some View {
     HStack {
-      Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
-      TextField(catalog.text("search.placeholder"), text: $query)
-        .textFieldStyle(.plain)
-        .focused($focused)
-        .onChange(of: inbox.searchRequest) { focused = true }
-        .onExitCommand {
-          query = ""; focused = false
+      Image(systemName: "magnifyingglass").frame(width: 16)
+        .foregroundStyle(MailColors(scheme: scheme).secondary).accessibilityHidden(true)
+      let placeholder = catalog.text("search.placeholder")
+      TextField(
+        placeholder, text: $query,
+        prompt: Text(placeholder).foregroundStyle(MailColors(scheme: scheme).secondary)
+      )
+      .textFieldStyle(.plain)
+      .focused($focused)
+      .onChange(of: inbox.searchRequest) { focused = true }
+      .onExitCommand {
+        query = ""; focused = false
+      }
+      .task(id: query) {
+        if !query.isEmpty {
+          do { try await Task.sleep(for: .milliseconds(200)) } catch { return }
         }
-        .task(id: query) {
-          if !query.isEmpty {
-            do { try await Task.sleep(for: .milliseconds(200)) } catch { return }
-          }
-          if !Task.isCancelled { inbox.search(query) }
-        }
+        if !Task.isCancelled { inbox.search(query) }
+      }
       if !query.isEmpty {
         Button("Clear Search", systemImage: "xmark.circle.fill") { query = "" }
           .labelStyle(.iconOnly).buttonStyle(.plain)
       }
     }
     .disabled(!inbox.canEditSearch(focused: focused))
-    .padding(.horizontal, 14).frame(maxWidth: 400, minHeight: 40).glassEffect()
+    .padding(.horizontal, 14).frame(maxWidth: 400, minHeight: 40).modifier(MacControlGlass())
     .frame(maxWidth: .infinity)
     .overlay(alignment: .trailing) {
       Button {
@@ -174,7 +181,8 @@ private struct InboxBar: View {
         Image(systemName: "square.and.pencil").frame(width: 40, height: 40).contentShape(Circle())
       }
       .accessibilityLabel(catalog.text("native.newMessage")).help(catalog.text("native.newMessage"))
-      .buttonStyle(.plain).glassEffect(in: Circle()).disabled(!inbox.allows(.newMessage))
+      .buttonStyle(.plain).foregroundStyle(MailColors(scheme: scheme).ink)
+      .modifier(MacControlGlass()).disabled(!inbox.allows(.newMessage))
     }
     .padding(16)
     .background {
