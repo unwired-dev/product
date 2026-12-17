@@ -774,6 +774,13 @@ not contact an identity provider, request notification permission or submit
 enrollment or removal commands. Use the registration configuration for live
 account operations.
 
+For the [approved mobile retry and notification states](https://github.com/unwired-dev/product/issues/4290#issuecomment-7805982824),
+use `unavailable` to open Inbox Unavailable and retry into the local Inbox.
+Use `signout` or `deletion` for the two unconfirmed removal states. Each
+offers only Try Again because the user already confirmed the operation.
+Use `offer` for the notification alert over a single Gmail Inbox. Neither
+button is the default. Only registration builds can enable notifications.
+
 Run the [signed journey](../native-journeys.md#swift-inbox-pilot) separately from the
 package replay. The controlled session does not qualify live authorization, release
 performance or an upgrade. Retain the maintained lists, reader hosts, WebView dependencies,

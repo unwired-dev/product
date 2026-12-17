@@ -29,6 +29,25 @@
     }
   }
 
+  struct MobileRetry: View {
+    let title: String
+    let symbol: String
+    var message: String?
+    let retry: () -> Void
+
+    var body: some View {
+      let colors = AccountColors()
+      ContentUnavailableView {
+        Label(title, systemImage: symbol)
+      } description: {
+        if let message { Text(message).frame(maxWidth: 300) }
+      } actions: {
+        Button(text("common.retry"), action: retry).buttonStyle(.bordered).tint(colors.ink)
+      }
+      .background(colors.content.ignoresSafeArea())
+    }
+  }
+
   struct MobileAccount: View {
     #if REGISTRATION
       let anchor: UIView
@@ -108,16 +127,11 @@
         } else {
           let deleting = removal == .deletion
           let key = deleting ? "deletion" : "sign-out"
-          ContentUnavailableView {
-            Label(text("registration.removalPending." + key), systemImage: "person.crop.circle")
-          } description: {
-            Text(text("accountRemoval." + key))
-          } actions: {
-            Button(text("common.retry")) {
-              perform { coordinator in
-                if deleting { return try await coordinator.deleteAccount() }
-                return try await coordinator.signOut()
-              }
+          MobileRetry(title: text("registration.removalPending." + key), symbol: "person.crop.circle",
+            message: text("accountRemoval." + key)) {
+            perform { coordinator in
+              if deleting { return try await coordinator.deleteAccount() }
+              return try await coordinator.signOut()
             }
           }
         }
@@ -186,6 +200,10 @@
 
     #if PILOT_TESTING
       static func fixture(_ mode: String) -> MobileAccount {
+        if mode == "signout" || mode == "deletion" {
+          return MobileAccount(state: .removing(mode == "signout" ? .signOut : .deletion, acknowledged: false),
+            firstMailbox: { _ in }, retry: {})
+        }
         let mailboxes: [SessionMailbox] = mode == "settings" ? [
           .init(id: "gmail", consent: .gmail, access: .verified),
           .init(id: "icloud", consent: nil, access: .verified),

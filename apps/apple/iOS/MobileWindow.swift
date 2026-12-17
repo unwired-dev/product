@@ -80,9 +80,9 @@
   struct MobileWindow: View {
     @State private var scene: MobileScene?
     @State private var pending: URL?
-    @State private var unavailable = false
     @Environment(\.scenePhase) private var phase
     #if REGISTRATION
+      @State private var unavailable = false
       private let session = ApplicationSession.shared
       private var installation: MobileInstallation { session.mobile }
       @State private var identifier: String?
@@ -91,7 +91,9 @@
       @State private var offer: MailboxScope?
       @State private var notificationFailed = false
     #else
-      private let mode = Bundle.main.object(forInfoDictionaryKey: "UnwiredMobileFixtures") as? String
+      private static let mode = Bundle.main.object(forInfoDictionaryKey: "UnwiredMobileFixtures") as? String
+      @State private var unavailable = MobileWindow.mode == "unavailable"
+      @State private var offer: MobileMailbox?
 
       private struct OfflineImages: RemoteImages {
         func image(_ url: URL) async throws(MailboxFailure) -> Data? { nil }
@@ -104,7 +106,7 @@
       static func fixtures(mode: String, directory: URL, identifier: String) async throws -> [InboxConnection] {
         let tablet = UIDevice.current.userInterfaceIdiom == .pad
         let search = mode == "search"
-        let mailboxes: [MobileMailbox] = tablet && search ? [.gmail] : [.gmail, .icloud]
+        let mailboxes: [MobileMailbox] = mode == "offer" || (tablet && search) ? [.gmail] : [.gmail, .icloud]
         var result = [InboxConnection]()
         for (index, fixture) in mailboxes.enumerated() {
           let seed = try fixture.seed(tablet: tablet, search: search)
@@ -134,16 +136,17 @@
           }
           .id(ObjectIdentifier(scene))
         } else if unavailable {
-          ContentUnavailableView {
-            Label("Inbox Unavailable", systemImage: "lock")
-          } actions: {
-            Button("Try Again") { unavailable = false; load() }
+          MobileRetry(title: "Inbox Unavailable", symbol: "lock") {
+            unavailable = false
+            #if REGISTRATION
+              load()
+            #endif
           }
         } else {
           #if REGISTRATION
             if installation.ready { account } else { ProgressView() }
           #else
-            if let mode, ["signin", "pending", "connect"].contains(mode) {
+            if let mode = Self.mode, ["signin", "pending", "connect", "signout", "deletion"].contains(mode) {
               MobileAccount.fixture(mode)
             } else {
               ProgressView().task { load() }
@@ -166,18 +169,22 @@
         route()
       }
       .onChange(of: scene.map(ObjectIdentifier.init)) { route() }
+      .alert("Notify me about new mail?", isPresented: Binding(
+        get: { offer != nil && scene != nil && unlocked }, set: { if !$0 { offer = nil } }
+      ), presenting: offer) { scope in
+        Button("Not Now", role: .cancel) {}
+        Button("Allow") {
+          #if REGISTRATION
+            Task { await enableNotifications(scope) }
+          #endif
+        }
+      } message: { _ in Text("Turn on notifications for your first mailbox. You can change this in Settings.") }
       #if REGISTRATION
         .background(WindowIdentity(identifier: $identifier, view: anchor))
         .onChange(of: identifier) { route() }
         .onChange(of: installation.revision) { route() }
         .onChange(of: installation.runtime.map(ObjectIdentifier.init), initial: true) { load() }
         .onChange(of: installation.ready) { route() }
-        .alert("Notify me about new mail?", isPresented: Binding(
-          get: { offer != nil && scene != nil && unlocked }, set: { if !$0 { offer = nil } }
-        ), presenting: offer) { scope in
-          Button("Allow") { Task { await enableNotifications(scope) } }
-          Button("Not Now", role: .cancel) {}
-        } message: { _ in Text("Turn on notifications for your first mailbox. You can change this in Settings.") }
         .alert(session.catalog.text("notifications.changeFailed"), isPresented: $notificationFailed) { Button("OK") {} }
         .alert("Connect a mailbox, then open the link again.", isPresented: $repeatLink) { Button("OK") {} }
       #endif
@@ -247,8 +254,9 @@
             guard !mailboxes.isEmpty else { throw MailboxFailure.unavailable }
             let offline: @Sendable () -> any RemoteImages = { OfflineImages() }
             scene = MobileScene(connections: mailboxes, drafts: Self.drafts, outbox: nil, catalog: InterfaceCatalog(),
-              pins: Self.pins, settings: mode == "settings", transfer: mode == nil ? nil : offline)
-            if mode == "settings" { scene?.account = true }
+              pins: Self.pins, settings: Self.mode == "settings", transfer: Self.mode == nil ? nil : offline)
+            if Self.mode == "settings" { scene?.account = true }
+            if Self.mode == "offer" { offer = .gmail }
           } catch { unavailable = true }
         }
       #endif
