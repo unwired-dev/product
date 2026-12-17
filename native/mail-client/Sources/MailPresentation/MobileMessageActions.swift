@@ -67,6 +67,12 @@
                 scene.inbox.change(.toggleRead, row.id)
               }
             }
+            if scene.inbox.canSpam(row) {
+              Button(scene.catalog.text("contextMenu.spam"), systemImage: "xmark.bin") {
+                guard scene.composer == nil, scene.inbox.presentation === reader, scene.inbox.selection == row.id else { return }
+                scene.inbox.change(.spam, row.id)
+              }.disabled(scene.composer != nil)
+            }
             if canDelete {
               Button("Delete", systemImage: "trash", role: .destructive) { scene.inbox.change(.trash, row.id) }
             }

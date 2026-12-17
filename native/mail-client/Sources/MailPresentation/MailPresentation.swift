@@ -57,6 +57,10 @@ import Observation
     } == true
   }
 
+  func canSpam(_ row: MailboxProjection.Row) -> Bool {
+    canChange && snapshot?.canSpam(row) == true
+  }
+
   func observe(profile: String, view: MailView = .inboxes, pins: Set<MailboxProjection.PinID> = [],
     query: String = "") async
   {
@@ -192,7 +196,7 @@ import Observation
 
   func change(_ action: SearchCoordinator.Action, _ id: MailboxProjection.ID) {
     guard canChange, let row = snapshot?.rows.first(where: { $0.id == id }),
-      action != .toggleRead || canMarkRead(row) else { return }
+      action != .toggleRead || canMarkRead(row), action != .spam || canSpam(row) else { return }
     lastChange = action
     apply(in: id.thread.scope) { window in
       try await window.select([id])

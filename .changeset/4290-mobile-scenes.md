@@ -2,4 +2,4 @@
 '@private-email/mobile': patch
 ---
 
-The Swift iPhone and iPad client keeps each window’s Inbox and composer together across size changes. Open commands, follow mail links, manage mailbox alerts and review an edited Draft before switching destinations.
+The Swift iPhone and iPad client keeps each window’s Inbox and composer together across size changes. Open commands, follow mail links, move messages to Spam, manage mailbox alerts and review an edited Draft before switching destinations.

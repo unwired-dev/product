@@ -779,6 +779,32 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
   await window.close()
 }
 
+@Test func spamUsesTheSelectedMailboxAndKeepsUndo() async throws {
+  let gmail = Gmail(count: 1)
+  let imap = IMAPFixture(account: gmail.scope.account.id)
+  let workers = [await gmail.worker(), MailboxWorker(mailbox: imap, profile: "personal")]
+  for worker in workers { try await worker.refresh() }
+  let window = try SearchCoordinator(account: gmail.scope.account, profile: "personal", workers: workers)
+  let inbox = try await window.project(.inboxes)
+  let source = try #require(inbox.rows.first { $0.id.thread.scope == gmail.scope })
+  let other = try #require(inbox.rows.first { $0.id.thread.scope == imap.scope })
+  try await window.select([other.id])
+  #expect(await window.offers(.trash))
+  #expect(await !window.offers(.spam))
+  await #expect(throws: MailboxFailure.invalidated) { try await window.apply(.spam) }
+  try await window.select([source.id])
+  #expect(await window.offers(.spam))
+  let outcome = try await window.apply(.spam)
+  #expect(outcome.changed == 1 && outcome.hasUndo)
+  let owner = MailboxOwner(gmail.scope, profile: "personal")
+  let saved = try InboxState.decode(await gmail.read().document, owner: owner, graph: false)
+  #expect(saved.pending?.first?.action.kind == .spam)
+  #expect(try await window.project(.inboxes).rows.map(\.id) == [other.id])
+  #expect(try await window.undo().changed == 1)
+  #expect(try await window.project(.inboxes).rows.contains { $0.id == source.id })
+  await window.close()
+}
+
 @Test func imapConversationKeepsIndividualPinsAndTrashRole() async throws {
   let store = IMAPFixture()
   let worker = MailboxWorker(mailbox: store, profile: "personal")
@@ -790,6 +816,7 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
   let trash = try #require(try await window.project(.unified(.trash)).rows.first)
   try await window.select([trash.id])
   #expect(await !window.offers(.trash))
+  #expect(await !window.offers(.spam))
   let reply = try #require(try await window.project(.inboxes).rows.first)
   #expect(reply.pin != trash.pin)
   let both = try await window.project(.pins, pins: [reply.pin, trash.pin])

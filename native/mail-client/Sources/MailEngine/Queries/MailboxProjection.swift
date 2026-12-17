@@ -82,7 +82,8 @@ public struct MailboxProjection: Sendable {
     public internal(set) var pending = 0
     var canArchive = false
     var canTrash = false
-    var excludedFromTrash = Set<String>()
+    var canSpam = false
+    var trashAndJunk = Set<String>()
   }
 
   public internal(set) var rows = [Row]()
@@ -133,11 +134,15 @@ extension InboxState {
 }
 
 extension MailboxProjection {
-  package func canTrash(_ row: Row) -> Bool {
+  package func canTrash(_ row: Row) -> Bool { removalSource(row)?.canTrash == true }
+  package func canSpam(_ row: Row) -> Bool { removalSource(row)?.canSpam == true }
+
+  private func removalSource(_ row: Row) -> Coverage? {
     guard let status = coverage.first(where: { $0.scope == row.id.thread.scope }),
-      !status.cacheOnly, status.failure == nil, status.canTrash, row.message.draft != true,
-      !row.message.inView("TRASH"), !row.message.inView("SPAM") else { return false }
-    return row.source.imap.map { !status.excludedFromTrash.contains($0.folder) } ?? true
+      !status.cacheOnly, status.failure == nil, row.message.draft != true,
+      !row.message.inView("TRASH"), !row.message.inView("SPAM") else { return nil }
+    if let folder = row.source.imap?.folder, status.trashAndJunk.contains(folder) { return nil }
+    return status
   }
 
   init(inbox: MailboxWorker.Snapshot, profile: String) {

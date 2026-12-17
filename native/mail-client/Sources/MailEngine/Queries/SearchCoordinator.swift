@@ -244,7 +244,7 @@ public actor SearchCoordinator {
     selection = ids
   }
 
-  public enum Action: Sendable { case archive, trash, toggleRead }
+  public enum Action: Sendable { case archive, trash, spam, toggleRead }
   public struct Outcome: Sendable {
     public internal(set) var changed = 0
     public internal(set) var hasUndo = false
@@ -258,17 +258,14 @@ public actor SearchCoordinator {
     let change: GmailAction
     switch action {
     case .archive: change = .archive
-    case .trash: change = .trash
+    case .trash: return selected.allSatisfy(current.canTrash) ? (.trash, selected) : nil
+    case .spam: return selected.allSatisfy(current.canSpam) ? (.spam, selected) : nil
     case .toggleRead:
       let markRead = selected.contains { $0.message.unread }
       if markRead { selected.removeAll { !$0.message.unread } }
       change = markRead ? .read : .unread
     }
     for row in selected {
-      if action == .trash {
-        guard current.canTrash(row) else { return nil }
-        continue
-      }
       guard let status = current.coverage.first(where: { $0.scope == row.id.thread.scope }),
         !status.cacheOnly, status.failure == nil, row.message.draft != true else { return nil }
       if action == .archive && !current.canArchive(row) { return nil }

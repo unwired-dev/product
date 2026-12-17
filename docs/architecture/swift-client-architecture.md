@@ -1002,6 +1002,12 @@ the entire mailbox. Mobile rows use the device’s local calendar to show
 the time today, Yesterday, the weekday or a short date. VoiceOver gets
 the full date and time, including in Search without day dividers.
 
+The reader’s More menu and row accessibility actions offer Move to Spam
+only for writable messages outside Spam and Trash. The action uses the
+message’s own mailbox, including in All Inboxes and Search. Microsoft must
+report a Junk folder and IMAP must support moving to a single resolved Junk
+folder. Undo uses the same window and mailbox as the original move.
+
 New Message in the Inbox requires its mailbox to support sending. A reader
 covering the list prefers its own mailbox. For receive-only mail it uses
 the Profile default, or the first usable sender if no default is set. A

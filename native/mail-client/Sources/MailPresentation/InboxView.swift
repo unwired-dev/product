@@ -542,6 +542,7 @@ struct MailWindow<Document: View>: View {
               switch model.lastChange {
               case .archive: Label("Archived", systemImage: "archivebox")
               case .trash: Label("Moved to Trash", systemImage: "trash")
+              case .spam: Label("Moved to Spam", systemImage: "xmark.bin")
               case .toggleRead: Label("Read Status Changed", systemImage: "envelope")
               }
               Button("Undo") { model.restore() }.keyboardShortcut("z")
@@ -703,6 +704,11 @@ struct MailWindow<Document: View>: View {
         }
       }
       .accessibilityAction(named: "Open Command Palette") { mobile?.palette = true }
+      .accessibilityActions {
+        if let mobile, mobile.composer == nil, model.canSpam(row) {
+          Button(mobile.catalog.text("contextMenu.spam")) { model.change(.spam, row.id) }
+        }
+      }
     #endif
   }
 }

@@ -249,9 +249,9 @@ public actor MailboxWorker {
     result.paused = paused || gmailPause != nil
     result.refreshing = refreshing
     result.syncFailure = reportedFailure
-    (result.canArchive, result.canTrash) = moves(state.imap)
+    (result.canArchive, result.canTrash, result.canSpam) = moves(state.imap)
     if let folders = state.imap?.folders.resolving(choices) {
-      result.excludedFromTrash = Set(folders.filter {
+      result.trashAndJunk = Set(folders.filter {
         $0.roles.contains("trash") || $0.roles.contains("junk")
       }.map(\.name))
     }
@@ -328,13 +328,14 @@ public actor MailboxWorker {
     return (base, state, coverage)
   }
 
-  private func moves(_ state: IMAPState?) -> (archive: Bool, trash: Bool) {
+  private func moves(_ state: IMAPState?) -> (archive: Bool, trash: Bool, spam: Bool) {
     guard let state else {
-      return (graph == nil || roles.values.contains("ARCHIVE"), graph == nil || roles.values.contains("TRASH"))
+      guard graph != nil else { return (true, true, true) }
+      return (roles.values.contains("ARCHIVE"), roles.values.contains("TRASH"), roles.values.contains("SPAM"))
     }
-    guard state.capabilities?.moves == true else { return (false, false) }
+    guard state.capabilities?.moves == true else { return (false, false, false) }
     let folders = state.folders.resolving(imap?.transport.imapChoices ?? [:])
-    return (folders.unique("archive") != nil, folders.unique("trash") != nil)
+    return (folders.unique("archive") != nil, folders.unique("trash") != nil, folders.unique("junk") != nil)
   }
 
   private func publish(_ state: InboxState, revision: MailboxRevision, cacheOnly: Bool,
