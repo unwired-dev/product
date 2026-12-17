@@ -419,6 +419,23 @@ extension PrivateInboxTests {
   let sealed = try JSONEncoder().encode(row.encryptedPayload)
   #expect(sealed.range(of: Data(alias.utf8)) == nil)
   #expect(!fixture.backend.records[account.id, default: [:]].keys.contains { $0.hasPrefix("draft.") })
+  // Relaunch can verify the device and mailbox without a renewable Product Sign-In.
+  let (reopened, _, _) = fixture.device(reopening: store)
+  reopened.verifiedMailboxes.insert(connection)
+  let access = try SessionVault(reopened).drafts(account: account.id)
+  let generation = reopened.mailboxGeneration(connection).uuidString
+  #expect(reopened.session == nil)
+  var checkedDevice = false
+  fixture.onRevocationCheck = { checkedDevice = true }
+  let resumed = try await access.manualAliases(connection: connection, generation: generation)
+  #expect(checkedDevice && resumed == [alias])
+  fixture.onRevocationCheck = nil
+  fixture.backend.records[account.id]?[row.payloadIdentifier] = nil
+  let withdrawn = try await adapter.manualAliases(in: scope)
+  #expect(withdrawn.isEmpty)
+  let afterWithdrawal = try await access.manualAliases(connection: connection, generation: generation)
+  #expect(afterWithdrawal.isEmpty)
+  fixture.backend.records[account.id]?[row.payloadIdentifier] = row
   let cancelled = try await adapter.verifyAlias(alias, in: scope)
   cancelled.cancel()
   let cancelledCode = try latestCode()

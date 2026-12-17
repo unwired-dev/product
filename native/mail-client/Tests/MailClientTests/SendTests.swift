@@ -116,14 +116,19 @@ import Testing
     return revision
   }
 
+  var primaryAddress = "from@example.org"
   func sender(_ connection: String) throws -> DeliveryMailbox? {
     guard !removed, !receiveOnly else { return nil }
-    return DeliveryMailbox(connection: connection, address: "from@example.org", epoch: epoch,
+    return DeliveryMailbox(connection: connection, address: primaryAddress, epoch: epoch,
       generation: generation, provider: provider, access: access)
   }
 
   var verifiedAliases = [String]()
-  func aliases(_ mailbox: DeliveryMailbox) async throws -> [String] { verifiedAliases }
+  var aliasError: MailboxFailure?
+  func aliases(_ mailbox: DeliveryMailbox) async throws -> [String] {
+    if let aliasError { throw aliasError }
+    return verifiedAliases
+  }
   func rememberAliases(_ current: [String], for mailbox: DeliveryMailbox) async throws -> [String] {
     current + ["withdrawn@example.org"]
   }
@@ -250,6 +255,37 @@ import Testing
     #expect(vault.submissions.count == 1)
     #expect(vault.submissions.first?.segments.first?.text?.hasPrefix("From: alias@example.org\r\n") == true)
   }
+}
+
+@Test(arguments: [false, true])
+@MainActor func renamedMailboxCannotSubmitEvenIfTheOldAddressIsAnAlias(alias: Bool) async throws {
+  let vault = DeliveryFixture()
+  vault.provider = .gmail
+  var draft = try vault.draft()
+  if alias { draft.from = "alias@example.org" }
+  vault.verifiedAliases = [draft.from]
+  let entry = try await vault.admit(draft)
+  vault.primaryAddress = "renamed@example.org"
+  vault.time = entry.sendAt
+  let remaining = try await vault.run()
+  #expect(remaining?.state == .failed && remaining?.problem == .mailbox)
+  #expect(vault.submissions.isEmpty && vault.claims.isEmpty)
+}
+
+@Test(arguments: [false, true])
+@MainActor func gmailAliasRefusalStopsBeforeAndAfterClaim(afterClaim: Bool) async throws {
+  let vault = DeliveryFixture()
+  vault.provider = .gmail
+  var draft = try vault.draft()
+  draft.from = "alias@example.org"
+  vault.verifiedAliases = [draft.from]
+  let entry = try await vault.admit(draft)
+  if afterClaim { vault.afterClaim = { vault.aliasError = .authorizationRequired } }
+  else { vault.aliasError = .authorizationRequired }
+  vault.time = entry.sendAt
+  let remaining = try await vault.run()
+  #expect(remaining?.state == .failed && remaining?.problem == .authorization)
+  #expect(vault.submissions.isEmpty && vault.claims.count == (afterClaim ? 1 : 0))
 }
 
 @Test @MainActor func withdrawingAnAliasDuringGraphPreparationStopsSubmission() async throws {
