@@ -294,6 +294,7 @@ extension SessionCoordinator {
     case refresh
     case recover(String)
     case confirmBackup(String)
+    case replaceRecoveryKey(present: @MainActor (String) -> Void)
     case approve(request: String, code: String)
     case decline(request: String)
     case revoke(device: String)
@@ -333,7 +334,11 @@ extension SessionCoordinator {
       }
       try await vault.retryCleanup()
       switch command {
-      case .revoke: try await renewSignIn(current.provider)
+      case .replaceRecoveryKey, .revoke:
+        guard !current.pendingDevice else { throw SessionFailure.unavailable }
+        try await renewSignIn(current.provider)
+        guard case .account(let active) = try vault.state(), active.account == account,
+          !active.pendingDevice else { throw SessionFailure.invalidIdentity }
       case .recover(let entry):
         guard vault.readsAsRecoveryKey(entry) else { throw SyncFailure.rejected }
         if current.provider == .apple {

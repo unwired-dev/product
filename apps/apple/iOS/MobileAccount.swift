@@ -642,9 +642,12 @@
         let tablet = UIDevice.current.userInterfaceIdiom == .pad
         let now = Date.now.timeIntervalSince1970 * 1000
         trusted = [
-          .init(id: "mac", name: "Mara’s MacBook Pro", platform: "macos", lastSeenAt: now - 3600000, current: false),
-          .init(id: "phone", name: "Mara’s iPhone", platform: "ios", lastSeenAt: now - 3600000, current: !tablet),
-          .init(id: "pad", name: "iPad Air", platform: "ipados", lastSeenAt: now - 259200000, current: tablet)
+          .init(id: "mac", name: "Mara’s MacBook Pro", platform: "macos", registeredAt: 1791676800000,
+            lastSeenAt: now - 3600000, current: false),
+          .init(id: "phone", name: "Mara’s iPhone", platform: "ios", registeredAt: 1791676800000,
+            lastSeenAt: now - 3600000, current: !tablet),
+          .init(id: "pad", name: "iPad Air", platform: "ipados", registeredAt: 1791676800000,
+            lastSeenAt: now - 259200000, current: tablet)
         ]
       #endif
     }

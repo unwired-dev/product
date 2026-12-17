@@ -8,7 +8,7 @@ import MailDomain
     defer { vault.finishSync() }
     try vault.beginSync()
     if case .confirmBackup(let entry) = command {
-      try vault.confirmBackup(entry)
+      try await vault.confirmBackup(entry)
       return
     }
     let trust = TrustCoordinator(vault: vault)

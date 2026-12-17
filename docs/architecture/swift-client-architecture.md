@@ -185,6 +185,13 @@ prompt. The [existing protocol](private-product-sync.md) and Convex routes are u
   A later sign-in requests admission. Only a sealed approval or Recovery Key
   proof can supply missing keys. PrivateInbox saves the ring before admission
   or rotation acknowledgement. A submitted removal survives a lost reply.
+  Recovery Key replacement requires fresh Product Sign-In. PrivateInbox
+  saves a proposal in the device-only Keychain before submitting the newly
+  wrapped existing ring and verifier. A lost response triggers an exact
+  wrapper check. If that check also fails, sign-out and device approval
+  remain blocked. An authenticated retry can show the same winning key
+  without another write. Confirmation checks the final group and re-reads
+  the authoritative wrapper before retiring the proposal.
 - [SyncCoordinator](../../native/mail-client/Sources/MailEngine/PrivateSync/SyncCoordinator.swift)
   takes the descriptor reconciliation rules from
   [product-sync.ts](../../packages/mail-core/src/product-sync.ts). The vault

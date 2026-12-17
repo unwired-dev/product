@@ -9,10 +9,15 @@ extension AppleSession: PrivateSyncOperations {
     return DeviceTrust(
       pending: value.pending, initialized: value.initialized, deviceKey: value.deviceKey,
       enrolling: value.enrolling, epoch: value.epoch, published: value.published,
-      backupRequired: value.backupRequired, removalSubmitted: value.removalSubmitted)
+      backupRequired: value.backupRequired, replacing: value.replacing, removalSubmitted: value.removalSubmitted)
   }
   public func initializeKeys() async throws -> Bool { try await run(vault.initializeKeys) }
-  public func confirmBackup(_ entry: String) throws { try read { try vault.confirmBackup(entry) } }
+  public func confirmBackup(_ entry: String) async throws { try await run { try await vault.confirmBackup(entry) } }
+  public func replaceRecoveryKey(present: @MainActor (String) -> Void) async throws {
+    let display = try await run(vault.replaceRecoveryKey)
+    try Task.checkCancellation()
+    present(display)
+  }
   public func reenroll() async throws { try await run(vault.reenroll) }
   public func requestEnrollment() async throws { try await run(vault.requestEnrollment) }
   public func collectEnrollment() async throws -> EnrollmentCollection {
@@ -30,7 +35,8 @@ extension AppleSession: PrivateSyncOperations {
   public func roster() async throws -> (pending: [String], trusted: [TrustedDeviceSummary]) {
     let roster = try await run(vault.roster)
     return (roster.pending, roster.trusted.map {
-      TrustedDeviceSummary(id: $0.id, name: $0.name, platform: $0.platform, lastSeenAt: $0.lastSeenAt, current: $0.current)
+      TrustedDeviceSummary(id: $0.id, name: $0.name, platform: $0.platform,
+        registeredAt: $0.registeredAt, lastSeenAt: $0.lastSeenAt, current: $0.current)
     })
   }
   public func contactEmail(account: MailboxScope.Account) throws -> String? {

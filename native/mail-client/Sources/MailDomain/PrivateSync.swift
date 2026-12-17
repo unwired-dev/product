@@ -1,12 +1,13 @@
 public struct TrustedDeviceSummary: Sendable, Identifiable {
   public let id, name, platform: String
-  public let lastSeenAt: Double
+  public let registeredAt, lastSeenAt: Double
   public let current: Bool
 
-  public init(id: String, name: String, platform: String, lastSeenAt: Double, current: Bool) {
+  public init(id: String, name: String, platform: String, registeredAt: Double, lastSeenAt: Double, current: Bool) {
     self.id = id
     self.name = name
     self.platform = platform
+    self.registeredAt = registeredAt
     self.lastSeenAt = lastSeenAt
     self.current = current
   }
@@ -20,11 +21,12 @@ public struct DeviceTrust: Sendable {
   public let epoch: Int?
   public let published: Bool
   public let backupRequired: Bool
+  public let replacing: Bool
   public let removalSubmitted: Bool?
 
   public init(
     pending: Bool, initialized: Bool?, deviceKey: Bool, enrolling: Bool, epoch: Int?,
-    published: Bool, backupRequired: Bool, removalSubmitted: Bool?
+    published: Bool, backupRequired: Bool, replacing: Bool, removalSubmitted: Bool?
   ) {
     self.pending = pending
     self.initialized = initialized
@@ -33,6 +35,7 @@ public struct DeviceTrust: Sendable {
     self.epoch = epoch
     self.published = published
     self.backupRequired = backupRequired
+    self.replacing = replacing
     self.removalSubmitted = removalSubmitted
   }
 }
@@ -54,7 +57,8 @@ public typealias SyncedDescriptor = (
   func finishSync()
   func trust() throws -> DeviceTrust
   func initializeKeys() async throws -> Bool
-  func confirmBackup(_ entry: String) throws
+  func confirmBackup(_ entry: String) async throws
+  func replaceRecoveryKey(present: @MainActor (String) -> Void) async throws
   func reenroll() async throws
   func requestEnrollment() async throws
   func collectEnrollment() async throws -> EnrollmentCollection

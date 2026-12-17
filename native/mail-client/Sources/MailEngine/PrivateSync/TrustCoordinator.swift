@@ -47,8 +47,16 @@ import MailDomain
 
   func perform(_ command: SessionCoordinator.SyncCommand) async throws {
     switch command {
-    case .approve(let id, let code): try await vault.answer(id, code: code)
+    case .approve(let id, let code):
+      guard try !vault.trust().backupRequired else { throw SessionFailure.backupRequired }
+      try await vault.answer(id, code: code)
     case .decline(let id): try await vault.answer(id, code: nil)
+    case .replaceRecoveryKey(let present):
+      let state = try vault.trust()
+      guard state.removalSubmitted == nil, !state.backupRequired || state.replacing else {
+        throw SessionFailure.backupRequired
+      }
+      try await vault.replaceRecoveryKey(present: present)
     case .revoke(let device):
       let state = try vault.trust()
       guard !state.backupRequired, state.removalSubmitted == nil else {

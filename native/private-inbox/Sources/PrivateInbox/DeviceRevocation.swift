@@ -71,7 +71,7 @@ extension RegistrationStore {
     guard let product = try saved().product, product.pending != true,
       var vault = try loadVault(product.productAccountId), vault.published,
       // Never replace a Recovery Key the person has not backed up yet, or an unanswered removal.
-      vault.recoveryKeyConfirmed, vault.revocation?.submitted != true,
+      vault.recoveryKeyConfirmed, vault.replacement == nil, vault.revocation?.submitted != true,
       let target = proposal["trustedDeviceId"] as? String, target != product.trustedDeviceId,
       let expectedRecoveryUpdatedAt = proposal["expectedRecoveryUpdatedAt"] as? Double,
       let devices = proposal["devices"] as? [[String: Any]]

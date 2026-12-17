@@ -85,6 +85,8 @@ struct ProductSyncVault: Codable {
   // Held by the device that created the keys until its setup is confirmed; others never receive it.
   var recoveryKey: Data?
   var recoveryEnvelope: EncryptedPayload?
+  // Saved before publication. A lost response must not make this key presentable.
+  var replacement: RecoveryReplacement?
   // Convex accepted this device's recovery envelope as the account's key material.
   var published = false
   var recoveryKeyConfirmed = false
@@ -100,8 +102,15 @@ struct ProductSyncVault: Codable {
 
   // The only copy of a Recovery Key not yet backed up, or a removal whose outcome is unknown.
   var holdsUnsettledKeys: Bool {
-    (recoveryKey != nil && !recoveryKeyConfirmed) || revocation?.submitted == true
+    replacement != nil || (recoveryKey != nil && !recoveryKeyConfirmed) || revocation?.submitted == true
   }
+}
+
+enum RecoveryReplacement: Codable, Equatable {
+  case proposed(key: Data, envelope: EncryptedPayload)
+  // Another device won after an uncertain or unconfirmed write. A fresh
+  // replacement is allowed, but the prior confirmed key is no longer current.
+  case superseded
 }
 
 struct PendingRevocation: Codable, Equatable {
