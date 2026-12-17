@@ -78,7 +78,7 @@
     private let colors = AccountColors()
 
     var body: some View {
-      let device = regular ? "ipad" : "iphone"
+      let device = UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone"
       let height: CGFloat = regular ? 46 : 52
       VStack(alignment: .leading, spacing: regular ? 20 : 24) {
         accountGroup(text("reading.appText"), regular: regular) {

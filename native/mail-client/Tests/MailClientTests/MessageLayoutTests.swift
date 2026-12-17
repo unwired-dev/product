@@ -4,22 +4,23 @@
   @testable import MailPresentation
   import Testing
 
-  @Test(.timeLimit(.minutes(1))) @MainActor
-  func messageZoomHoldsWrappedText() async throws {
+  @Test(.timeLimit(.minutes(1)), arguments: [false, true]) @MainActor
+  func messageZoomHoldsWrappedText(direct: Bool) async throws {
     let paragraph = (1...180).map { "Lisbon stop \($0)" }.joined(separator: " ")
-    let rich = try #require(readerBody(html: "<p>\(paragraph)</p>", text: nil).rich)
-    let configuration = WKWebViewConfiguration()
-    configuration.websiteDataStore = .nonPersistent()
-    configuration.defaultWebpagePreferences.allowsContentJavaScript = false
-    let view = WKWebView(
-      frame: CGRect(x: 0, y: 0, width: 340, height: 320), configuration: configuration)
-    view.loadHTMLString(rich.document, baseURL: nil)
-    while view.isLoading { try await Task.sleep(for: .milliseconds(10)) }
-
-    try await MessageLayout.apply(to: view, scale: 2, fitWide: true)
+    let html =
+      direct ? "<html><body>Itinerary<br>\(paragraph)</body></html>" : "<p>\(paragraph)</p>"
+    let view = try await loadedMessage(html)
+    try await MessageLayout.apply(to: view, scale: 2, fitWide: !direct)
     _ = try await view.callAsyncJavaScript(
       "window.scrollTo(0, document.documentElement.scrollHeight / 2)", contentWorld: .defaultClient)
     for scale in [2.5, 2.0] {
+      if direct {
+        let directHit =
+          try await view.callAsyncJavaScript(
+            "return document.elementFromPoint(2, 1) === document.body", contentWorld: .defaultClient
+          ) as? Bool
+        #expect(directHit == true)
+      }
       let before =
         try await view.callAsyncJavaScript(
           """
@@ -30,7 +31,7 @@
           """, contentWorld: .defaultClient) as? [Double]
       let old = try #require(before)
       #expect(old[1] > 300)
-      try await MessageLayout.apply(to: view, scale: scale, fitWide: true)
+      try await MessageLayout.apply(to: view, scale: scale, fitWide: !direct)
       let after =
         try await view.callAsyncJavaScript(
           "const box = globalThis.mark.getBoundingClientRect(); return [box.top,box.height];",
@@ -39,11 +40,23 @@
       #expect(abs(new[0] - old[0]) <= 2)
       #expect(new[1] != old[2])
     }
-
-    try await checkWideLayout(view)
   }
 
-  @MainActor private func checkWideLayout(_ view: WKWebView) async throws {
+  @MainActor private func loadedMessage(_ html: String) async throws -> WKWebView {
+    let rich = try #require(readerBody(html: html, text: nil).rich)
+    let configuration = WKWebViewConfiguration()
+    configuration.websiteDataStore = .nonPersistent()
+    configuration.defaultWebpagePreferences.allowsContentJavaScript = false
+    let view = WKWebView(
+      frame: CGRect(x: 0, y: 0, width: 340, height: 320), configuration: configuration)
+    view.loadHTMLString(rich.document, baseURL: nil)
+    while view.isLoading { try await Task.sleep(for: .milliseconds(10)) }
+    return view
+  }
+
+  @Test(.timeLimit(.minutes(1))) @MainActor
+  func messageZoomFitsWideContentAndHoldsAnObjectInPlace() async throws {
+    let view = try await loadedMessage("<p>Invoice</p>")
     // A wide inline image can exceed the viewport even at the smallest level.
     _ = try await view.callAsyncJavaScript(
       """

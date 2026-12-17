@@ -11,15 +11,14 @@ public enum MessageLayout {
         let mark, element;
         for (let x = 1; window.scrollY > 0 && x < root.clientWidth; x++) {
           const hit = document.elementFromPoint(x, 1);
-          if (!hit || hit === root || hit === body) continue;
-          element ??= hit;
-          if (hit.closest('[data-remote]')) continue;
+          if (hit && hit !== root && hit !== body) element ??= hit;
+          if (hit?.closest('img, [data-remote]')) continue;
           const range = document.caretRangeFromPoint(x, 1);
           if (range?.startContainer.nodeType !== Node.TEXT_NODE ||
               range.startOffset >= range.startContainer.length) continue;
           range.setEnd(range.startContainer, range.startOffset + 1);
-          const rect = range.getBoundingClientRect();
-          if (rect.top <= 1 && rect.bottom >= 1) { mark = range; break; }
+          // A caret can be in the leading above a glyph without intersecting its ink.
+          if (range.getBoundingClientRect().height) { mark = range; break; }
         }
         // When the top row has no text, preserve the same fraction of the visible element.
         const anchor = mark ?? element;
