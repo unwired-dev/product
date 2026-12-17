@@ -35,7 +35,17 @@ private extension PreferenceFile {
 extension AppleSession: PreferenceOperations {
   public func beginPreferences(account: String, profile: String) throws {
     try beginCommand()
+    try validatePreferences(account: account, profile: profile)
+  }
+
+  public func acquirePreferences(account: String, profile: String) async throws {
+    await vault.beginRestoration()
+    try validatePreferences(account: account, profile: profile)
+  }
+
+  private func validatePreferences(account: String, profile: String) throws {
     do {
+      try Task.checkCancellation()
       let current = try profiles(account: account)
       guard profile == "default" || current.contains(where: { $0.id == profile })
       else { throw SyncFailure.changed }

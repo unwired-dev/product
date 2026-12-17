@@ -19,6 +19,7 @@ import MailDomain
   }
 
   private let route: (String) -> String?
+  private let refreshReminderPreferences: () async -> Void
   private let reconcile: ([(MailboxScope, Int?)]) async -> Void
   private var running = [String: Task<Result, Never>]()
   private enum Signal { case push(String), idle }
@@ -40,6 +41,7 @@ import MailDomain
   public init(outbox: OutboxProcessor, workers: [MailboxWorker],
     hold: @escaping (@escaping @MainActor () -> Void) -> Bool,
     release: @escaping () -> Void, route: @escaping (String) -> String?,
+    refreshReminderPreferences: @escaping () async -> Void = {},
     reconcile: @escaping ([(MailboxScope, Int?)]) async -> Void)
   {
     self.outbox = outbox
@@ -47,6 +49,7 @@ import MailDomain
     self.hold = hold
     self.release = release
     self.route = route
+    self.refreshReminderPreferences = refreshReminderPreferences
     self.reconcile = reconcile
     outbox.activeMailbox = { [workers = self.workers] scope in workers.first { $0.scope == scope } }
     outbox.repository.committed = { [weak self] revision, document, draftsChanged in
@@ -130,7 +133,9 @@ import MailDomain
       let outcome = await task.value
       if outcome != .synchronized { result = outcome }
     }
-    guard !retired else { return .failed }
+    guard !retired, !Task.isCancelled else { return .failed }
+    await refreshReminderPreferences()
+    guard !retired, !Task.isCancelled else { return .failed }
     await updateNotifications()
     return Task.isCancelled ? .failed : result
   }

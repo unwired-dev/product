@@ -1078,6 +1078,11 @@ Notifications separates device authorization from mailbox choices. On
 iPhone and iPad, the active Profile owns the Quiet Schedule. The start,
 end and switch sync independently. A window checks the schedule it showed
 before saving an edit so it cannot silently replace another window's change.
+Settings waits for local registration access. Private Sync releases that
+access during network requests and checks the initiating trusted device
+before accepting a result or handling revocation. A mail wake refreshes
+the preferences of Profiles with reminders owned by this device before
+reconciling their alerts. New mail checks quiet hours again at each alert.
 Privacy & Data holds the on-device assistance controls. The Swift pilot
 does not yet offer every maintained Settings destination, the alias verification form,
 or Recovery Key replacement. While a device is pending,

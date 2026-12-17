@@ -105,7 +105,7 @@ import MailDomain
   }
 
   public func editSchedule(profile: String, from old: QuietSchedule, to new: QuietSchedule) async throws {
-    try vault.beginPreferences(account: account, profile: profile)
+    try await vault.acquirePreferences(account: account, profile: profile)
     defer { vault.endPreferences() }
     let local = try await vault.open(.inbox, account: account)
     var document = try WorkflowPreferences(local.document, profile: profile)
@@ -160,17 +160,20 @@ import MailDomain
   }
 
   // Either copy can contain a hide the other device has not seen yet.
-  static func visible(_ rules: NotificationRules, profile: String, connection: String) -> Bool {
+  static func interruptions(_ rules: NotificationRules, profile: String, connection: String)
+    -> (@MainActor (Date) -> Bool)?
+  {
     do {
-      let now = Date()
       let local = try WorkflowPreferences(rules.local, profile: profile).fields
-      guard shown(local, connection: connection), permitsInterruption(local, at: now) else { return false }
-      guard let published = rules.published else { return true }
-      let record = try WorkflowPreferences.object(published)
-      guard record["profile"] as? String == profile else { return false }
-      let remote = try WorkflowPreferences.checked(record)
-      return shown(remote, connection: connection) && permitsInterruption(remote, at: now)
-    } catch { return false }
+      var copies = [local]
+      if let published = rules.published {
+        let record = try WorkflowPreferences.object(published)
+        guard record["profile"] as? String == profile else { return nil }
+        copies.append(try WorkflowPreferences.checked(record))
+      }
+      guard copies.allSatisfy({ shown($0, connection: connection) }) else { return nil }
+      return { instant in copies.allSatisfy { permitsInterruption($0, at: instant) } }
+    } catch { return nil }
   }
 
   public func profiles() throws -> [ProfileDetails] { try vault.profiles(account: account) }
@@ -210,7 +213,7 @@ import MailDomain
   )
     async throws -> Selection
   {
-    try vault.beginPreferences(account: account, profile: profile)
+    try await vault.acquirePreferences(account: account, profile: profile)
     defer { vault.endPreferences() }
     let local = try await vault.open(field.file, account: account)
     var document = try WorkflowPreferences(local.document, profile: profile)
@@ -308,13 +311,13 @@ import MailDomain
   }
 
   private func localPreferences(_ file: PreferenceFile, profile: String) async throws -> StoredPreferences {
-    try vault.beginPreferences(account: account, profile: profile)
+    try await vault.acquirePreferences(account: account, profile: profile)
     defer { vault.endPreferences() }
     return try await vault.open(file, account: account)
   }
 
   private func save(_ file: PreferenceFile, profile: String, revision: Int, document: String) async throws -> Int {
-    try vault.beginPreferences(account: account, profile: profile)
+    try await vault.acquirePreferences(account: account, profile: profile)
     defer { vault.endPreferences() }
     return try await vault.save(file, account: account, revision: revision, document: document)
   }

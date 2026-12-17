@@ -506,8 +506,10 @@ func deletedDuringWriteStaysDeleted(afterMutation: Bool) async throws {
   let vault = DeliveryFixture()
   let entry = try await vault.admit()
   var counts = [Int?]()
+  var preferenceRefreshes = 0
   let runtime = RefreshCoordinator(outbox: vault.reopen(), workers: [worker, await other.worker()],
     hold: { _ in false }, release: {}, route: { $0 == "route" ? id : nil },
+    refreshReminderPreferences: { preferenceRefreshes += 1 },
     reconcile: { counts = $0.map(\.1) })
   defer { runtime.retire() }
   let window = try await worker.open(profile: "personal")
@@ -515,6 +517,7 @@ func deletedDuringWriteStaysDeleted(afterMutation: Bool) async throws {
   #expect(await runtime.handleWake(.foreground) == .synchronized)
   await worker.close(window)
   #expect(await runtime.handleWake(.push("obsolete")) == .ignored)
+  #expect(preferenceRefreshes == 1)
   let before = await gmail.histories
   let unrelated = await other.histories
   await gmail.change(["3", "3"], to: ["INBOX", "UNREAD"], event: "messagesAdded")
@@ -526,6 +529,7 @@ func deletedDuringWriteStaysDeleted(afterMutation: Bool) async throws {
   release.yield()
   #expect(await push.value == .synchronized)
   #expect(await background.value == .synchronized)
+  #expect(preferenceRefreshes == 3)
   #expect(await gmail.histories == before + 1)
   #expect(arrivals.withLock { $0 } == ["3"] && counts == [3, 1])
   #expect(runtime.progress[id]?.scope == gmail.scope)

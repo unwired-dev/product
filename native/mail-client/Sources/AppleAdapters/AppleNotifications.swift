@@ -70,7 +70,7 @@ extension AppleSession: NotificationOperations {
   }
 
   public func post(in scope: MailboxScope, previews: Bool, archive: String, read: String,
-    alerts: (NotificationRules) -> [MailAlert]) async throws
+    alerts: (NotificationRules) -> MailBatch?) async throws
   {
     guard let epoch = scope.connection.epoch, let profile = scope.profile else { return }
     let connection = scope.connection.id
@@ -82,8 +82,8 @@ extension AppleSession: NotificationOperations {
       guard rules.enabled else { return }
       try await access.withNotificationAccess {
         let local = try await vault.openPreferences(.inbox, account: account)
-        let batch = alerts((rules.enabled, local.document, rules.published))
-        guard !batch.isEmpty else { return }
+        guard let batch = alerts((rules.enabled, local.document, rules.published)),
+          !batch.alerts.isEmpty, batch.permitted(.now) else { return }
         let center = UNUserNotificationCenter.current()
         let category = "new-mail." + connection
         var categories = await center.notificationCategories().filter { $0.identifier != category }
@@ -95,7 +95,7 @@ extension AppleSession: NotificationOperations {
         ], intentIdentifiers: []))
         center.setNotificationCategories(categories)
         let sound = badges(profile: profile) ? Self.newMailSound() : nil
-        for alert in batch {
+        for alert in batch.alerts {
           try Task.checkCancellation()
           let held = try vault.mailbox(account: account, connection: connection, profile: profile)
           guard held.epoch == epoch, held.generation == scope.generation,
@@ -107,6 +107,7 @@ extension AppleSession: NotificationOperations {
           content.categoryIdentifier = category
           content.threadIdentifier = profile
           content.userInfo = ["account": account, "connection": connection, "epoch": epoch, "message": alert.message]
+          guard batch.permitted(.now) else { return }
           try? await center.add(UNNotificationRequest(identifier: connection + "." + alert.message,
             content: content, trigger: nil))
         }

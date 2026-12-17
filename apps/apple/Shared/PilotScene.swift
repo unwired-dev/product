@@ -184,7 +184,12 @@ import SwiftUI
           let outbox = try drafts.outbox()
           refresh?.retire()
           refresh = RefreshCoordinator(outbox: outbox, workers: workers, hold: adapter.holdDelivery,
-            release: adapter.releaseDelivery, route: adapter.pushRoute, reconcile: policy.reconcile)
+            release: adapter.releaseDelivery, route: adapter.pushRoute,
+            refreshReminderPreferences: {
+              await policy.refreshReminderPreferences { profile in
+                try await PreferenceStore(adapter, account: account).synchronize(.inbox, profile: profile)
+              }
+            }, reconcile: policy.reconcile)
         } catch {
           refresh?.retire()
           refresh = nil

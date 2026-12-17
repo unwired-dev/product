@@ -11,6 +11,7 @@ public typealias ProfileDetails = (
 
 @MainActor public protocol PreferenceOperations: AnyObject {
   func beginPreferences(account: String, profile: String) throws
+  func acquirePreferences(account: String, profile: String) async throws
   func endPreferences()
   func profiles(account: String) throws -> [ProfileDetails]
   func editProfile(account: String, profile: ProfileDetails, creating: Bool) throws

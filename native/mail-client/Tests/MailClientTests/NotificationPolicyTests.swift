@@ -9,6 +9,7 @@ import Testing
   var settings: NotificationSettings = (true, false, true)
   var rules: NotificationRules = (true, nil, nil)
   var mail = [MailAlert]()
+  var submissionTimes = [Date]()
   var counts = [Int]()
   var document: String?
   var preferences: String?
@@ -18,9 +19,13 @@ import Testing
   func badges(profile: String) -> Bool { profile != "silent" }
   func setBadge(_ count: Int, account: String) async throws { counts.append(count) }
   func post(in scope: MailboxScope, previews: Bool, archive: String, read: String,
-    alerts: (NotificationRules) -> [MailAlert]) async throws
+    alerts: (NotificationRules) -> MailBatch?) async throws
   {
-    mail += alerts(rules)
+    guard let batch = alerts(rules) else { return }
+    for alert in batch.alerts {
+      guard batch.permitted(submissionTimes.isEmpty ? .now : submissionTimes.removeFirst()) else { return }
+      mail.append(alert)
+    }
   }
   func reminders(account: String) async throws -> StoredPreferences { (3, document) }
   func schedule(_ alerts: [ReminderAlert], account: String, previews: Bool,
@@ -68,6 +73,20 @@ import Testing
   #expect(sink.mail.count == 2)
   #expect(sink.mail.last?.title == row.address)
   #expect(sink.mail.last?.body == row.subject)
+}
+
+@Test @MainActor func quietHoursCanBeginDuringOneArrivalBatch() async {
+  let sink = NotificationFixture()
+  let policy = sink.policy(DraftFixture())
+  sink.rules.published = #"{"profile":"personal","fields":{"quietEnabled":{"value":true,"at":1}}}"#
+  let day = Calendar.current.startOfDay(for: .now)
+  sink.submissionTimes = [21, 22].map { Calendar.current.date(bySettingHour: $0, minute: 0, second: 0, of: day)! }
+  let rows = ["one", "two"].map { id in
+    InboxMessage(id: id, threadId: id, sender: "", address: "from@example.org", subject: "", preview: "",
+      receivedAt: "", labels: ["INBOX", "UNREAD"], recipients: nil, attachment: nil, list: nil)
+  }
+  await policy.arrived(rows, in: sink.scope)
+  #expect(sink.mail.map(\.message) == ["one"])
 }
 
 @Test func quietScheduleUsesWallClockAcrossBothClockChanges() throws {
@@ -164,9 +183,17 @@ import Testing
   #expect(sink.schedules.last?.first?.id == #"send-reminder.2222222222000.["personal","d"]"#)
   #expect(sink.schedules.last?.first?.title == "")
   #expect(sink.schedules.last?.first?.body == "notifications.reminder")
+  var pulled = [String]()
+  await policy.refreshReminderPreferences { profile in
+    pulled.append(profile)
+    sink.preferences = #"{"profiles":[{"profile":"personal","fields":{"quietUntil":{"value":null,"at":1}}}]}"#
+  }
+  #expect(pulled == ["personal"])
+  await policy.reconcile(unread: [])
+  #expect(sink.schedules.last?.isEmpty == true)
   drafts.beforeRead = { throw DraftFailure.unavailable }
   await policy.reconcile(unread: [])
-  #expect(sink.schedules.count == 2)
+  #expect(sink.schedules.count == 3)
   sink.preferences = #"{"profiles":[{"profile":"personal","fields":{"quietUntil":{"value":2222222222001,"at":1}}}]}"#
   await policy.reconcile(unread: [])
   #expect(sink.schedules.last?.isEmpty == true)

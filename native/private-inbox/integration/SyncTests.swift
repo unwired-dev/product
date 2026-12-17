@@ -995,11 +995,17 @@ extension PrivateInboxTests {
     let account = session.account
     let key = try #require(adapter.backupPrompt(account: account).recovery)
     _ = try await first.synchronize(.confirmBackup(String(key.suffix(4))), for: account)
-    let (_, secondAdapter, second) = fixture.device(cache: caches[1])
+    let (otherStore, secondAdapter, second) = fixture.device(cache: caches[1])
     _ = try await second.signIn(.google)
     _ = try await second.synchronize(.recover(key), for: account)
     let a = PreferenceStore(adapter, account: account)
     let b = PreferenceStore(secondAdapter, account: account)
+    // Notification Settings can open while another scene holds registration.
+    try adapter.beginCommand()
+    let waiting = Task { try await a.quietSchedule(profile: "default") }
+    await Task.yield()
+    adapter.endCommand()
+    #expect(try await waiting.value == PreferenceStore.QuietSchedule())
     fixture.backend.offline = true
     let work = try a.saveProfile(name: " Work ", color: "green", icon: nil)
     defer { _ = try? a.badges(profile: work, setting: true) }
@@ -1166,6 +1172,24 @@ extension PrivateInboxTests {
     try await recent.synchronize(.compose, profile: "default")
     try await delayed.synchronize(.compose, profile: "default")
     #expect(try await delayed.selection(hidden, profile: "default").choice == .hidden(true))
+
+    // A server refusal belongs to the requesting device. Even reenrollment
+    // into the same account must not let a late response purge the new keys.
+    let original = try store.saved()
+    let replacement = try otherStore.saved().product
+    try await a.selection(.quietEnabled, profile: "default", setting: .quietEnabled(true))
+    fixture.backend.beforePut = { _, _ in
+      fixture.backend.beforePut = nil
+      var switched = original
+      switched.product = replacement
+      try store.save(switched)
+      throw RegistrationError.revoked
+    }
+    await #expect(throws: SessionFailure.self) { try await a.synchronize(.inbox, profile: "default") }
+    #expect(fixture.backend.beforePut == nil)
+    #expect(try store.saved().product?.trustedDeviceId == replacement?.trustedDeviceId)
+    #expect(try store.loadVault(account.id) != nil)
+    try store.save(original)
 
     fixture.backend.revoked.insert(try #require(store.saved().product?.trustedDeviceId))
     await #expect(throws: SessionFailure.revoked) { try await a.retryPending() }

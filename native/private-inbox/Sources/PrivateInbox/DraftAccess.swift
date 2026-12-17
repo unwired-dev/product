@@ -182,7 +182,7 @@ import Foundation
 
   // Never hold registration across transport. Recheck the initiating device before
   // accepting a reply or processing a revocation, including for a lazy download.
-  private func remote<T>(signedIn: Bool = true, _ work: (DraftSync) async throws -> T) async throws -> T {
+  func remote<T>(signedIn: Bool = true, _ work: (DraftSync) async throws -> T) async throws -> T {
     try await gate.perform {
       try validate()
       let sync = try store.draftSync(owner: account, signedIn: signedIn)
