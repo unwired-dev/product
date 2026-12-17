@@ -96,7 +96,8 @@ mise exec -- pnpm turbo run check-types
 mise exec -- pnpm test
 mise exec -- pnpm test:tooling
 mise exec -- pnpm test:native-runner
-mise exec -- swiftlint lint --strict
+mise exec -- pnpm format:swift
+mise exec -- pnpm lint:swift
 mise exec -- node scripts/check-changesets.mjs
 mise exec -- node --test scripts/check-changesets.test.mjs scripts/release.test.mjs scripts/auto-merge.test.mjs
 ```

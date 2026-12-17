@@ -8,7 +8,8 @@ contract of each target you change.
 
 Swift work is done when every package you touched builds with its tests, the
 affected tests pass, the build prints no warnings beyond the
-[demoted ones](#warnings-fail-the-build) and [SwiftLint](#swiftlint) passes.
+[demoted ones](#warnings-fail-the-build), and swift-format and SwiftLint pass
+([Format and lint](#format-and-lint)).
 If you changed code that also compiles for iOS, the iOS pilot build must pass
 too.
 
@@ -89,21 +90,77 @@ deliberately keeps an API. Add a comment naming the reason. `PrivateInbox`
 keeps `DeprecatedDeclaration` as a warning for one deprecated iOS call; add no
 new deprecated calls.
 
-## SwiftLint
+## Follow the Google Swift Style Guide
 
-[`.swiftlint.yml`](../../.swiftlint.yml) checks every Swift file in the
-repository, and the SwiftLint job in CI fails on any violation. Its custom rules
-flag the replaced APIs in the table above and in the SwiftUI conventions.
+Write Swift by the [Google Swift Style Guide](https://google.github.io/swift/).
+swift-format applies its layout. Its other rules that matter most here:
 
-- **Run:** `mise exec -- swiftlint lint --strict` from the repository root.
+- **Naming:** follow the
+  [Swift API Design Guidelines](https://www.swift.org/documentation/api-design-guidelines/).
+  Hide details with access control, not an underscore prefix.
+- **Control flow:** exit early with `guard`. Move a loop body's only `if` into
+  `for … where`. Write `case .labeled(let label, let value)`, not
+  `case let .labeled(label, value)`.
+- **Types:** nest a helper type in the type it serves, such as `Parser.Error`,
+  and use a caseless `enum` as a namespace. Return an optional for a single
+  obvious failure, never a sentinel such as `-1`, and throw an error enum when
+  there are several.
+- **Operators:** define no new operators, and overload existing ones only with
+  the standard library's meaning.
+- **Comments:** write `//` and `///`, never `/* */`. A doc comment starts with
+  a one-sentence summary that ends with a period.
+
+The guide is looser than this repository in two places. Force unwraps and
+`try!` need a reason here even in tests ([Failure](#write-current-swift)), and a
+file may hold several small related types.
+
+## Keep builds fast
+
+Give the type checker less to infer, as
+[Apple's build efficiency practices](https://developer.apple.com/documentation/xcode/improving-build-efficiency-with-good-coding-practices)
+describe:
+
+- **Annotate types** when a property or constant is initialized from a closure,
+  a `reduce` or a long chain: `var total: Double = values.reduce(1) { … }`.
+- **Split long expressions** that mix literals, optionals, operators and nested
+  ternaries into named constants or `if let`. When the compiler is "unable to
+  type-check this expression in reasonable time", split it; do not add casts.
+- **Type callbacks and delegates** with a protocol or concrete type, never
+  `AnyObject` or `Any`, so the compiler does not search every type for the
+  method.
+- **Expose little to Objective-C:** keep declarations `private` where you can,
+  and mark `@objc` only what the React Native bridge calls. Objective-C files
+  import a framework's headers by framework name, as in
+  `#import <React/RCTBridgeModule.h>`, so the compiler reuses its module map.
+
+To find slow code, build with
+`-Xswiftc -Xfrontend -Xswiftc -warn-long-function-bodies=100` and
+`-Xswiftc -Xfrontend -Xswiftc -warn-long-expression-type-checking=100`, then
+fix the functions and expressions it names. Warnings fail the build, so the
+build stops at the first ones. CI does not enforce these limits because the
+times vary by machine.
+
+## Format and lint
+
+Both run from the repository root, and CI fails on any finding.
+
+- **swift-format** owns layout: 100 columns and two-space indents
+  ([`.swift-format`](../../.swift-format)). It ships with Xcode, so it needs
+  nothing installed. `mise exec -- pnpm format:swift:fix` formats every
+  tracked Swift file and `mise exec -- pnpm format:swift` checks them. Both
+  list files with `git ls-files`, because `--recursive` also formats `.build`,
+  Pods and `node_modules`.
+- **SwiftLint** ([`.swiftlint.yml`](../../.swiftlint.yml)) checks correctness
+  and idioms, and its custom rules flag the replaced APIs in the table above
+  and in the SwiftUI conventions. Run `mise exec -- pnpm lint:swift`.
   `mise exec -- swiftlint --fix` corrects the rules it can; review what it
   changed.
 - **Fix the code:** disable a rule only on one line, with
-  `// swiftlint:disable:next <rule>`, where the code is right as written, such as
-  a cast to a CoreFoundation type. The comment above it says why.
+  `// swiftlint:disable:next <rule>`, where the code is right as written, such
+  as a cast to a CoreFoundation type. The comment above it says why.
 - **New rules:** enable a rule only if it can tell right code from wrong
   without types. `empty_count`, for one, flags `XCUIElementQuery.count`, which
-  has no `isEmpty`.
+  has no `isEmpty`. Leave layout to swift-format.
 
 ## Build and test fast
 
