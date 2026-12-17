@@ -43,7 +43,16 @@ import MailDomain
         try await reconcile()
         let profiles = ProfileDirectory(vault: vault)
         try await profiles.refresh(command)
-        if case .refresh = command { try await vault.reportActivity() }
+        switch command {
+        case .refresh: try await vault.reportActivity()
+        case .recover:
+          // Admission is complete. A later refresh can retry the report.
+          do { try await vault.reportActivity() }
+          catch let failure as SessionFailure where [.deleted, .revoked, .locked, .cancelled].contains(failure) {
+            throw failure
+          } catch is CancellationError { throw SessionFailure.cancelled } catch { return }
+        default: break
+        }
         return
       } catch SyncFailure.rotationRequired where attempt == 0 {
         try await vault.catchUp()

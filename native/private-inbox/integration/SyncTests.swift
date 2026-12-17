@@ -243,7 +243,8 @@ import Testing
 }
 
 extension PrivateInboxTests {
-  @Test @MainActor func interruptedLegacyReplacementResumesAgainstTheSameConfirmedWrapper() async throws {
+  @Test(arguments: [true, false]) @MainActor
+  func interruptedLegacyReplacementResumesAgainstTheSameConfirmedWrapper(superseded: Bool) async throws {
     let fixture = SyncFixture()
     defer { fixture.cleanup() }
     let (store, adapter, session) = fixture.device()
@@ -262,6 +263,18 @@ extension PrivateInboxTests {
     let (_, _, restarted) = fixture.device(reopening: store)
     _ = try await restarted.restore()
     var displayed: String?
+    if superseded {
+      let winner = try KeyRingEnvelope.recovery(vault.ring, key: .generate(), account: account.id)
+      fixture.backend.recovery[account.id] = winner
+      fixture.recoveryRevision += 1
+      await #expect(throws: SyncFailure.changed) {
+        try await restarted.synchronize(.replaceRecoveryKey { displayed = $0 }, for: account)
+      }
+      #expect(displayed == nil && fixture.replacements == 0)
+      #expect(try store.publishedVault().replacement == .superseded)
+      #expect(fixture.backend.recovery[account.id] == winner)
+      return
+    }
     _ = try await restarted.synchronize(.replaceRecoveryKey { displayed = $0 }, for: account)
     #expect(displayed == key.display)
     #expect(fixture.backend.recovery[account.id] == envelope)

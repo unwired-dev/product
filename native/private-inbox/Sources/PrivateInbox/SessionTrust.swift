@@ -158,11 +158,13 @@ extension SessionVault {
   private func reports() async throws -> (values: [String: TrustedDeviceRecord], revisions: [String: Double]) {
     var values = [String: TrustedDeviceRecord]()
     var revisions = [String: Double]()
-    try await pages("device.") { rows in
+    try await pages("device.", unreadable: { revisions[$0] = $1 }) { rows in
       for row in rows { revisions[row.payloadIdentifier] = row.updatedAt }
       for case let fields as [String: Any] in try store.openProfileRecords(rows.map(object)) {
-        let report = try JSONDecoder().decode(TrustedDeviceRecord.self,
-          from: JSONSerialization.data(withJSONObject: fields))
+        guard let report = try? JSONDecoder().decode(TrustedDeviceRecord.self,
+          from: JSONSerialization.data(withJSONObject: fields)),
+          !report.device.isEmpty, !report.deviceKind.isEmpty, (1...9_007_199_254_740_991).contains(report.version),
+          abs(report.activeAt) <= 8_640_000_000_000_000 else { continue }
         values[report.device] = report
       }
     }
@@ -262,8 +264,14 @@ extension SessionVault {
     if let previous, case .proposed(let bytes, let saved, let expected) = previous {
       key = try RecoveryKey(bytes: bytes)
       envelope = saved
-      if current.encryptedPayload == saved || current.updatedAt != expected {
+      if current.encryptedPayload == saved || (expected != nil && current.updatedAt != expected) {
         return try resolveReplacement(previous, account: account, winner: current)
+      }
+      if expected == nil, current.encryptedPayload != vault.recoveryEnvelope {
+        // A pre-revision proposal must never overwrite another device's key.
+        vault.replacement = .superseded
+        try store.saveVault(vault)
+        throw WriteFailure.changed
       }
     } else {
       key = .generate()
@@ -301,7 +309,7 @@ extension SessionVault {
       return try resolveReplacement(proposal, account: account, winner: winner)
     case 400, 401, 403, 409:
       // A refusal only settles this request. A prior attempt may still commit.
-      if previous != proposal {
+      if previous == nil || previous == .superseded {
         var held = try replacementVault(proposal, account: account)
         held.replacement = previous
         try store.saveVault(held)

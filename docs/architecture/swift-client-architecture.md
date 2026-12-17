@@ -190,15 +190,18 @@ prompt. The [existing protocol](private-product-sync.md) and Convex routes are u
   Keychain before submitting the wrapped existing ring and verifier. After a
   lost response, seeing the old revision still leaves the proposal pending.
   An authenticated retry reads the winner or repeats the same conditional
-  write. A device missing its encryption key can recover an exact winner
-  after fresh sign-in and device proof, but cannot publish a replacement.
+  write. An older proposal without a revision can resume against its
+  original confirmed wrapper only. A device missing its encryption key
+  can recover an exact winner after fresh sign-in and device proof, but
+  cannot publish a replacement.
   Confirmation checks the final group and re-reads
   the authoritative wrapper before retiring the proposal.
   The Trusted Devices list takes membership and registration dates from
   the roster. Only [sealed device reports](../adr/devices.md#adr-0079-report-a-trusted-devices-kind-and-last-activity-in-sealed-records)
   supply another device’s kind and last activity. Each device refreshes
-  its own report at sync after 15 minutes or if missing, unreadable or
-  reporting a different kind.
+  its own report after recovery and on sync after 15 minutes or if missing,
+  unreadable or reporting a different kind. An unreadable report keeps
+  its revision for repair and does not hide the rest of the roster.
 - [SyncCoordinator](../../native/mail-client/Sources/MailEngine/PrivateSync/SyncCoordinator.swift)
   takes the descriptor reconciliation rules from
   [product-sync.ts](../../packages/mail-core/src/product-sync.ts). The vault

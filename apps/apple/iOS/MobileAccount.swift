@@ -654,7 +654,7 @@
                   .frame(width: 60, height: 60).background(colors.content, in: Circle()).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 4) {
                   Text(device.name).font(regular ? .headline : .title3.weight(.semibold))
-                  if let kind = device.kind {
+                  if let kind = device.kind, ["iphone", "ipad", "mac"].contains(kind) {
                     Text(text("revocation.kind_" + kind)).font(.subheadline).foregroundStyle(colors.secondary)
                   }
                 }
