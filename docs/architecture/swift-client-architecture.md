@@ -1034,10 +1034,14 @@ the trusted device roster and account removal controls. Open a device
 to see when it joined. Sign out to remove the current installation.
 Removing another device requires fresh Product Sign-In and confirmation
 of a new Recovery Key. Each window confirms or cancels only the proposal
-it showed. A submitted removal survives a lost reply. The receipt and
-the adopted epoch determine whether the confirmed key is still current.
+it showed. A submitted removal survives a lost reply. A temporary roster
+change can reject a retry while the original request can still commit.
+Keep the original proposal until a receipt settles it or a change makes
+it impossible to commit. The receipt and adopted epoch determine whether
+the confirmed key is still current.
 If restoration discovers that another key has superseded it, the account
-keeps that warning until Account & Devices displays it. A vanished device
+keeps that warning through reenrollment until Account & Devices displays
+it. A vanished device
 or a Cancel from an outdated window refreshes the list without removing
 another device or discarding a newer proposal.
 Email Accounts

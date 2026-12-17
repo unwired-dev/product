@@ -102,6 +102,17 @@ extension SessionVault {
     return try store.prepareSignOut()
   }
 
+  struct RemovalReceipt: Decodable {
+    let keyEpoch: Int
+    let recoveryKeyCurrent: Bool
+  }
+
+  func removalReceipt(_ id: String) async throws -> RemovalReceipt? {
+    let path = "productAccount:getKeyRotationProposal"
+    let (status, data) = try await request(.query, path, ["proposalId": id])
+    return try RegistrationBackend.decode(status: status, data: data, path: path)
+  }
+
   @discardableResult public func catchUp() async throws -> (proposal: String, current: Bool)? {
     guard let product = try store.saved().product else { throw RegistrationError.unavailable }
     let account = product.productAccountId
@@ -113,16 +124,9 @@ extension SessionVault {
         let ciphertextBase64: String
         let encapsulatedKeyBase64: String
       }
-      struct Receipt: Decodable {
-        let keyEpoch: Int
-        let recoveryKeyCurrent: Bool
-      }
-      var proposal: Receipt?
+      var proposal: RemovalReceipt?
       if let pending = vault.revocation, pending.submitted {
-        let path = "productAccount:getKeyRotationProposal"
-        let (status, data) = try await request(
-          .query, path, ["proposalId": pending.request.proposalId])
-        proposal = try RegistrationBackend.decode(status: status, data: data, path: path)
+        proposal = try await removalReceipt(pending.request.proposalId)
       }
       var rotation: Rotation?
       if try store.keys.read(store.deviceKeyAccount(account)) != nil {

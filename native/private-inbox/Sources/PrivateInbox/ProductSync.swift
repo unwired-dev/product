@@ -260,9 +260,11 @@ extension RegistrationStore {
       throw RegistrationError.unavailable
     }
     let account = product.productAccountId
+    let vault = try loadVault(account)
     guard try keys.read(deviceKeyAccount(account)) == nil,
-      try loadVault(account)?.holdsUnsettledKeys != true
+      vault?.holdsUnsettledKeys != true
     else { throw RegistrationError.unavailable }
+    saved.supersededRemoval = vault?.supersededRemoval ?? saved.supersededRemoval
     saved.deviceIdentifier = UUID().uuidString
     product.pending = true
     saved.product = product
@@ -441,7 +443,7 @@ extension RegistrationStore {
   func confirmAdmission() async throws -> Bool {
     var saved = try saved()
     guard let product = saved.product, product.pending == true,
-      let vault = try loadVault(product.productAccountId)
+      var vault = try loadVault(product.productAccountId)
     else { throw RegistrationError.unavailable }
     let account = product.productAccountId
     struct Completion: Decodable {
@@ -459,6 +461,11 @@ extension RegistrationStore {
     guard completion.admitted, let trustedDeviceId = completion.trustedDeviceId else {
       try keys.remove(vaultAccount(account))
       return false
+    }
+    if let notice = saved.supersededRemoval {
+      vault.supersededRemoval = notice
+      try saveVault(vault)
+      saved.supersededRemoval = nil
     }
     saved.product = ProductRegistrationReceipt(
       productAccountId: account, trustedDeviceId: trustedDeviceId,

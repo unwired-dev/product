@@ -121,7 +121,6 @@
       .onChange(of: selectedDevice) {
         confirmRemoval = false
         removalEntry = ""
-        if selectedDevice != nil { removalNotice = nil }
       }
       .onChange(of: state) {
         recovery = ""
@@ -753,6 +752,7 @@
       #if REGISTRATION
         guard !busy, let window = anchor.window, let adapter = session.adapter else { return }
         busy = true
+        let target = proposal?.device
         removalNotice = nil
         removalEntry = ""
         Task {
@@ -779,10 +779,12 @@
             case (.revoke, SyncFailure.changed): selectedDevice = nil
             case (.confirmRevocation, SyncFailure.rejected): removalNotice = text("revocation.mismatch")
             case (.confirmRevocation(_, let shown, _), SyncFailure.changed):
-              if let proposal, proposal.device == selectedDevice, shown != proposal.proposal {
+              if selectedDevice == nil { await loadDevices(account) }
+              if let proposal, proposal.device == target, shown != proposal.proposal {
+                if trusted?.contains(where: { $0.id == proposal.device }) == true {
+                  selectedDevice = proposal.device
+                }
                 removalNotice = text("revocation.renewed")
-              } else if selectedDevice == nil {
-                await loadDevices(account)
               } else {
                 selectedDevice = nil
               }
@@ -825,7 +827,10 @@
           if let trusted {
             ForEach(trusted) { device in
               if device.id != trusted.first?.id { Divider() }
-              Button { selectedDevice = device.id } label: {
+              Button {
+                removalNotice = nil
+                selectedDevice = device.id
+              } label: {
                 HStack(spacing: 12) {
                   Image(systemName: deviceSymbol(device))
                     .frame(width: regular ? 20 : 24).foregroundStyle(colors.ink)

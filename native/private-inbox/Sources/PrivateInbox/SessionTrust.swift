@@ -411,6 +411,20 @@ extension SessionVault {
       else { throw RegistrationError.unavailable }
       return true
     case 409 where code == "KEY_ROTATION_CONFLICT" || code == "TRUSTED_DEVICE_ALREADY_REMOVED":
+      if submitted {
+        // A retry can lose a roster race while the first request can still
+        // commit. A newly admitted device might leave again. Only a newer
+        // wrapper or a vanished original device makes that request obsolete.
+        if code == "KEY_ROTATION_CONFLICT",
+          try await recovery().updatedAt <= pending.request.expectedRecoveryUpdatedAt {
+          let roster = Set(try await devices().map(\.id))
+          let original = pending.request.envelopes.map(\.trustedDeviceId) + [pending.request.trustedDeviceId]
+          guard !roster.isSuperset(of: original) else { throw RegistrationError.unavailable }
+        }
+        // Read after the irreversible change, in case the first request won.
+        if try await removalReceipt(id) != nil { return true }
+      }
+      guard try store.publishedVault().revocation?.request.proposalId == id else { throw WriteFailure.changed }
       try store.discardRevocation()
       if code == "KEY_ROTATION_CONFLICT", try trust().deviceKey {
         try await catchUp()

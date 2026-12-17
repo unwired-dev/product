@@ -263,6 +263,8 @@ struct SavedRegistration: Codable {
   var product: ProductRegistrationReceipt?
   // Profile metadata survives replacement of the key-ring vault during authorized re-enrollment.
   var profiles: Data?
+  // Carry only the warning's opaque identifier while this account reenrolls.
+  var supersededRemoval: String?
   // The single mailbox of records written before Mailbox Connections; read as one connection.
   var mailboxCredential: Data?
   var mailbox: GmailRegistrationReceipt?
