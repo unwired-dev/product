@@ -1,6 +1,7 @@
 import Foundation
 import MailContent
 import MailDomain
+import Synchronization
 
 // A move into another provider's Mailbox Connection of the same Profile, queued on the source
 // (ADR 0015, cross-provider Move). It copies the source's bytes into the destination folder and
@@ -34,21 +35,22 @@ struct Transfer: Codable, Equatable, Sendable {
   }
 }
 
-// The workers a queued move can reach. A move whose destination has no worker here waits.
-actor TransferPeers {
+// Every live worker that takes copies registers itself when it is made, so a queued move finds
+// its destination at once, even before any window opens.
+final class TransferPeers: Sendable {
   static let shared = TransferPeers()
   private struct Entry { weak var worker: MailboxWorker? }
-  private var entries = [[String]: Entry]()
+  private let entries = Mutex([[String]: Entry]())
 
-  func add(_ workers: [MailboxWorker]) {
-    entries = entries.filter { $0.value.worker != nil }
-    for worker in workers {
+  func add(_ worker: MailboxWorker) {
+    entries.withLock { entries in
+      entries = entries.filter { $0.value.worker != nil }
       entries[[worker.scope.account.id, worker.scope.connection.id]] = Entry(worker: worker)
     }
   }
 
   func worker(_ destination: Transfer.Destination) -> MailboxWorker? {
-    entries[[destination.account, destination.connection]]?.worker
+    entries.withLock { $0[[destination.account, destination.connection]]?.worker }
   }
 }
 
@@ -168,7 +170,6 @@ extension MailboxWorker {
       folders.contains(where: { $0.utf8.elementsEqual(folder.utf8) }), !row.message.isDraft
     else { throw MailboxFailure.invalidated }
     try validate(row, in: inbox)
-    await TransferPeers.shared.add([self, target])
     let destination = Transfer.Destination(
       account: target.scope.account.id, connection: target.scope.connection.id,
       profile: owner.profile, folder: folder, epoch: target.scope.connection.epoch)
@@ -190,7 +191,7 @@ extension MailboxWorker {
   // source from Trash and queues our copy for the destination's Trash. Nothing is expunged.
   func permitsTransferUndo(_ id: UUID) async -> Bool {
     if let done = moved[id] {
-      guard let target = await TransferPeers.shared.worker(done.transfer.destination),
+      guard let target = TransferPeers.shared.worker(done.transfer.destination),
         target.receives(done.transfer.destination)
       else { return false }
       return await target.trashes(done.transfer.destination.folder)
@@ -207,7 +208,7 @@ extension MailboxWorker {
       }
     }
     let transfer = done.transfer
-    guard let target = await TransferPeers.shared.worker(transfer.destination),
+    guard let target = TransferPeers.shared.worker(transfer.destination),
       target.receives(transfer.destination), await target.trashes(transfer.destination.folder)
     else { throw MailboxFailure.unavailable }
     try await update { state in
@@ -245,12 +246,14 @@ extension MailboxWorker {
   func dispatchTransfers() async throws {
     guard readsSource else { return }
     for item in try await read().1.transfers ?? [] where !item.isBlocked {
-      guard let target = await TransferPeers.shared.worker(item.destination) else {
+      guard let target = TransferPeers.shared.worker(item.destination) else {
         // An unreachable destination counts as a failed attempt, so the move can block for the
         // person to retry or discard instead of hiding the message indefinitely.
         var waited = item
         waited.attempts += 1
-        try? await replace(item, with: waited)
+        do { try await replace(item, with: waited) } catch let failure as MailboxFailure
+          where [.deviceRevoked, .cancelled].contains(failure)
+        { throw failure } catch is CancellationError { throw CancellationError() } catch {}
         continue
       }
       do {

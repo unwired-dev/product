@@ -128,8 +128,6 @@ import MailDomain
 
   public func handleWake(_ wake: Wake) async -> Result {
     guard !retired, !Task.isCancelled else { return .ignored }
-    // A move queued before a restart finds its destination without a window.
-    await TransferPeers.shared.add(workers)
     let tasks: [Task<Result, Never>]
     if case .push(let hint) = wake {
       guard !hint.isEmpty, let id = route(hint),

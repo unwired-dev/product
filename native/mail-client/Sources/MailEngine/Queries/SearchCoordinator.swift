@@ -568,7 +568,6 @@ extension SearchCoordinator {
 
   public func reconnect() async throws -> [MailboxScope: MailboxFailure] {
     var failures = [MailboxScope: MailboxFailure]()
-    await TransferPeers.shared.add(workers)
     for worker in workers where includes(worker, in: view) {
       try check(request)
       do {

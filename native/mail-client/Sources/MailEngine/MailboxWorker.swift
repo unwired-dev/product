@@ -254,6 +254,7 @@ public actor MailboxWorker {
     owner = MailboxOwner(scope, profile: profile)
     self.now = now
     self.arrived = arrived
+    if imap != nil { TransferPeers.shared.add(self) }
   }
 
   public func open(profile: String) async throws -> Inbox {
