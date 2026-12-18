@@ -171,7 +171,7 @@ extension MailboxWorker {
     let id = UUID()
     try await update(expectedRevision: row.searchRevision) { state in
       guard let message = state.projected.first(where: row.message.identifies),
-        message.inView("INBOX"),
+        message.inView("INBOX"), !message.isDraft,
         state.pending?.contains(where: { $0.message.id == message.id }) != true
       else { throw MailboxFailure.invalidated }
       let item = Transfer(id: id, owner: owner, message: message, destination: destination)
