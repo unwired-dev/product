@@ -439,7 +439,11 @@ private let sender = Draft.Sender(
     try await model.session.checkpoint()
     model.edit { $0.subject = "Edited again" }
     let repository = model.session.repository
-    vault.beforeCommit = { repository.adopt([model.retire()].compactMap(\.self)) }
+    vault.beforeCommit = {
+      repository.adopt([model.retire()].compactMap(\.self))
+      // Hold the action open long enough for an adoption that does not wait for it.
+      for _ in 0..<100 { await Task.yield() }
+    }
     await model.perform(action)
     #expect(try await repository.recovered(profile: "personal").isEmpty)
     #expect(vault.recovery.isEmpty)
