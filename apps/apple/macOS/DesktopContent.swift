@@ -10,11 +10,6 @@ struct DesktopContent: View {
     Group {
       if host.kind == .settings {
         DesktopSettings(mail: current, catalog: catalog, selection: $host.settingsSection)
-          .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-              MacCommandButton(catalog: catalog) { host.palette.toggle() }
-            }
-          }
       } else if let current, current === host.mail {
         GeometryReader { bounds in
           Group {
@@ -69,6 +64,12 @@ struct DesktopContent: View {
           ReaderCommands(host: host, catalog: catalog, width: available)
             .offset(x: leading, y: 12)
         }
+        if host.kind == .settings {
+          MacCommandButton(catalog: catalog, width: 270) { host.palette.toggle() }
+            .opacity(host.palette ? 0 : 1)
+            .frame(maxWidth: .infinity, alignment: .trailing).padding(.trailing, 15)
+            .offset(y: 10)
+        }
         if host.palette {
           Button {
             host.palette = false
@@ -80,7 +81,7 @@ struct DesktopContent: View {
           let width = min(460, bounds.size.width - 16)
           let origin = reader ? leading : source?.minX ?? (bounds.size.width - width - 16)
           let x = min(max(8, origin), bounds.size.width - width - 8)
-          let y = reader ? 12 : max(4, source?.minY ?? 6)
+          let y = reader ? 12 : max(4, source?.minY ?? 10)
           CommandPanel(host: host, height: max(80, bounds.size.height - y - 100))
             .frame(width: width).offset(x: x, y: y)
         }
@@ -298,19 +299,41 @@ private struct DesktopSettings: View {
 
   private func title(_ key: String) -> String { catalog.text("settings.destinations." + key) }
 
+  /// Matches the Inbox sidebar's rows, whose selection stays quiet while focused.
+  private func row(_ name: String, _ symbol: String) -> some View {
+    Button {
+      selection = name
+    } label: {
+      HStack(spacing: 8) {
+        Image(systemName: symbol).frame(width: 16)
+          .foregroundStyle(MailColors(scheme: scheme).ink).accessibilityHidden(true)
+        Text(title(name)).fontWeight(selection == name ? .semibold : .regular)
+      }
+      .padding(.horizontal, 8).frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+      .background(
+        selection == name ? Color.primary.opacity(0.12) : .clear, in: .rect(cornerRadius: 6)
+      )
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain).accessibilityAddTraits(selection == name ? .isSelected : [])
+  }
+
   var body: some View {
     NavigationSplitView {
-      List(selection: $selection) {
-        ForEach(
-          sections.filter { search.isEmpty || title($0).localizedCaseInsensitiveContains(search) },
-          id: \.self
-        ) { name in
-          Label(
-            title(name),
-            systemImage: name == "profiles"
-              ? "person.crop.square.stack" : name == "language" ? "translate" : "at"
-          ).listItemTint(MailColors(scheme: scheme).ink)
-        }
+      ScrollView {
+        VStack(spacing: 0) {
+          ForEach(
+            sections.filter {
+              search.isEmpty || title($0).localizedCaseInsensitiveContains(search)
+            },
+            id: \.self
+          ) { name in
+            row(
+              name,
+              name == "profiles"
+                ? "rectangle.stack.person.crop" : name == "language" ? "translate" : "at")
+          }
+        }.padding(.leading, 16).padding(.trailing, 8)
       }
       .searchable(text: $search, placement: .sidebar)
       .toolbar(removing: .sidebarToggle)
@@ -365,6 +388,11 @@ private struct DesktopSettings: View {
         }
       }
       .formStyle(.grouped).navigationTitle(title(selection))
+      .toolbar {
+        ToolbarItem(placement: .navigation) {
+          Text(title(selection)).font(.title3.weight(.semibold)).padding(.leading, 9)
+        }.sharedBackgroundVisibility(.hidden)
+      }
     }
   }
 }

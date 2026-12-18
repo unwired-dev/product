@@ -97,7 +97,10 @@ import SwiftUI
 
   func show() {
     if window.isMiniaturized { window.deminiaturize(nil) }
+    let opening = !window.isVisible
     window.makeKeyAndOrderFront(nil)
+    // AppKit would otherwise focus Search, the only text field.
+    if opening, kind == .settings { window.makeFirstResponder(nil) }
   }
 
   func connect(_ current: MacMail?) {

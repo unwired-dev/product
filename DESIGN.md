@@ -646,7 +646,7 @@ form accessories, keyboards, status bar).
   and [Drafts](docs/drafts.md#composing) own its states, Expand, Close, Discard,
   interactivity beside it and save behavior.
   On the Mac it opens as a bottom-anchored overlay docked across the reading
-  pane's full width, as the inline composer frame shows, at 70% of the available
+  pane's full width, as the inline composer frame shows, at 70% of the window
   height, clamped from 420 to 720pt. On regular-width iPad a reply or forward
   docks across the reading column's lower two thirds, at most 720pt tall as the
   Portrait Compose Inline frame draws it, and a new message opens as

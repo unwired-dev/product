@@ -32,7 +32,9 @@ private struct ComposerHost: ViewModifier {
           let card = placement == .card
           let height = bounds.size.height
           #if os(macOS)
-            let dockHeight = min(height, min(720, max(420, height * 0.7)))
+            // 70% of the whole window, which continues under the toolbar.
+            let window = height + bounds.safeAreaInsets.top
+            let dockHeight = min(height, min(720, max(420, window * 0.7)))
           #else
             let dockHeight = min(720, height * 2 / 3)
           #endif

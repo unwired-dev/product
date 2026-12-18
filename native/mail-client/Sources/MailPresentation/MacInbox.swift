@@ -25,12 +25,17 @@
   public struct MacCommandButton: View {
     private let catalog: InterfaceCatalog
     private let compact: Bool
+    private let width: CGFloat
     @Environment(\.colorScheme) private var scheme
     private let action: () -> Void
 
-    public init(catalog: InterfaceCatalog, compact: Bool = false, action: @escaping () -> Void) {
+    public init(
+      catalog: InterfaceCatalog, compact: Bool = false, width: CGFloat = 301,
+      action: @escaping () -> Void
+    ) {
       self.catalog = catalog
       self.compact = compact
+      self.width = width
       self.action = action
     }
 
@@ -48,7 +53,7 @@
         }
         .font(.system(size: 13)).foregroundStyle(MailColors(scheme: scheme).secondary)
         .padding(.leading, 14).padding(.trailing, 8)
-        .frame(width: compact ? 75 : 301, height: compact ? 32 : 36)
+        .frame(width: compact ? 75 : width, height: compact ? 32 : 36)
       }
       .buttonStyle(.plain).modifier(MacControlGlass()).help(catalog.text("commands.openPalette"))
       .accessibilityLabel(catalog.text("commands.open"))
