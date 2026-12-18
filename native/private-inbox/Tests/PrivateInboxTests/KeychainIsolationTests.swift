@@ -20,6 +20,11 @@ private final class RecordingKeychain: DeviceKeychain.Store {
 
   func lock(_ locked: Bool) { state.withLock { $0.locked = locked } }
 
+  // Every stored account, without recording a read.
+  var stored: [String] {
+    state.withLock { $0.items.keys.map { String($0.split(separator: "/")[1]) } }
+  }
+
   func read(service: String, account: String) throws -> Data? {
     let main = Thread.isMainThread
     return try state.withLock { state in
@@ -31,8 +36,11 @@ private final class RecordingKeychain: DeviceKeychain.Store {
   }
 
   func accounts(service: String) throws -> [String] {
-    state.withLock { state in
-      state.items.keys.compactMap { key in
+    let main = Thread.isMainThread
+    return state.withLock { state in
+      state.reads += 1
+      if main { state.mainThreadReads.append("*") }
+      return state.items.keys.compactMap { key in
         key.hasPrefix(service + "/") ? String(key.dropFirst(service.count + 1)) : nil
       }
     }
@@ -67,18 +75,19 @@ extension PrivateInboxTests {
       keys: DeviceKeychain(service: service, items: .init(keychain)), google: google)
     _ = try await first.signIn()
     #expect(try await first.authorizeGmail()["kind"] == "connected")
+    let account = try #require(try first.saved().product?.productAccountId)
+    _ = try first.setMailAssistance(owner: account, profiles: ["default"], privateCloud: [])
 
     // A relaunched process holds no item until it reads them all off the main actor.
     let keys = DeviceKeychain(service: service, items: .init(keychain))
+    let launched = (reads: keychain.reads, main: keychain.mainThreadReads)
     await keys.warm()
-    let warmed = keychain.reads
-    let launched = keychain.mainThreadReads
-    #expect(warmed > 0)
+    #expect(keychain.reads > launched.reads)
+    #expect(keychain.mainThreadReads == launched.main)
     let store = sync.store(keys: keys, google: google)
     let vault = SessionVault(store)
     func routes() throws {
       let saved = try store.saved()
-      let account = try #require(saved.product?.productAccountId)
       let connection = try #require(saved.connections.first?.id)
       let drafts = try vault.drafts(account: account)
       // Draft, send and delivery.
@@ -89,21 +98,36 @@ extension PrivateInboxTests {
       _ = try store.mailAssistance()
       _ = try vault.pushRoute("synthetic-route")
       try store.settleRevocation(keyEpoch: 1)
+      // Every other item a route reads, such as the device key, and one that does not exist.
+      for item in keychain.stored { _ = try keys.read(item) }
+      #expect(try keys.read("mail-assistance.account-other") == nil)
     }
+    let warmed = (reads: keychain.reads, main: keychain.mainThreadReads)
     try routes()
-    #expect(keychain.mainThreadReads == launched)
-    #expect(keychain.reads == warmed)
+    #expect(keychain.mainThreadReads == warmed.main)
+    #expect(keychain.reads == warmed.reads)
+
+    // A write replaces the copy, so the next read needs no query.
+    #expect(try store.mailAssistance()["profiles"] as? [String] == ["default"])
+    _ = try store.setMailAssistance(owner: account, profiles: [], privateCloud: [])
+    #expect(try store.mailAssistance()["profiles"] as? [String] == [])
+    #expect(keychain.reads == warmed.reads)
 
     // A locked device drops the copy, so a read fails as the Keychain does, and unlocking reads
-    // every item off the main actor again.
+    // every item off the main actor again before restoration continues.
     keychain.lock(true)
     keys.items.protectedData(available: false)
     #expect(throws: PrivateInboxError.locked) { try store.saved() }
     keychain.lock(false)
+    let locked = (reads: keychain.reads, main: keychain.mainThreadReads)
     keys.items.protectedData(available: true)
-    await keys.warm()
-    let unlocked = keychain.mainThreadReads
+    await vault.beginRestoration()
+    vault.endCommand()
+    #expect(keychain.reads > locked.reads)
+    let unlocked = (reads: keychain.reads, main: keychain.mainThreadReads)
+    #expect(unlocked.main == locked.main)
     try routes()
-    #expect(keychain.mainThreadReads == unlocked)
+    #expect(keychain.mainThreadReads == unlocked.main)
+    #expect(keychain.reads == unlocked.reads)
   }
 }

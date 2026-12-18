@@ -71,15 +71,16 @@ struct DeviceKeychain {
 
   // Reads every item of the service on a serial queue, off the main actor and the cooperative
   // pool, and again each time protected data becomes available. A failure leaves reads to the
-  // Keychain.
+  // Keychain. On iOS the copy is used only once UIKit reports protected data available.
   func warm() async {
-    items.remember(self)
-    await withCheckedContinuation { continuation in
-      Items.queue.async {
-        load()
-        continuation.resume()
+    #if os(iOS)
+      // UIKit delivers its protected-data notifications on the main actor too, so none is missed.
+      await MainActor.run {
+        items.confirm(available: UIApplication.shared.isProtectedDataAvailable)
       }
-    }
+    #endif
+    items.remember(self)
+    await Items.settle()
   }
 
   fileprivate func load() {
@@ -118,40 +119,57 @@ extension DeviceKeychain {
 
     private struct State {
       var items: [Key: Data?] = [:]
-      // Services whose every item is in `items`, so any other account is absent.
+      // Services whose every item is in `items` or being written, so any other account is absent.
       var complete: Set<String> = []
-      // Advances whenever a value may be stale, so a read that started earlier fills nothing.
+      // Items with a write in progress, which only the Keychain answers.
+      var writing: [Key: Int] = [:]
+      // Advances on every write, failure and lock change, so a read or write that started earlier
+      // fills nothing.
       var epoch = 0
-      var available = true
+      var available: Bool
       var warmed: [String: DeviceKeychain] = [:]
+      #if os(iOS)
+        var observations: [NotificationCenter.ObservationToken] = []
+      #endif
     }
 
+    // On iOS nothing is kept until `warm()` confirms that protected data is available.
     static let system: Items = {
-      let items = Items(SystemKeychain())
       #if os(iOS)
-        // The process observes for its lifetime, so it never removes these observers.
+        let items = Items(SystemKeychain(), available: false)
         let center = NotificationCenter.default
-        _ = center.addObserver(of: UIApplication.self, for: .protectedDataWillBecomeUnavailable) {
-          _ in items.protectedData(available: false)
-        }
-        _ = center.addObserver(of: UIApplication.self, for: .protectedDataDidBecomeAvailable) {
-          _ in items.protectedData(available: true)
-        }
+        let observations = [
+          center.addObserver(of: UIApplication.self, for: .protectedDataWillBecomeUnavailable) {
+            _ in items.protectedData(available: false)
+          },
+          center.addObserver(of: UIApplication.self, for: .protectedDataDidBecomeAvailable) {
+            _ in items.protectedData(available: true)
+          },
+        ]
+        items.state.withLock { $0.observations = observations }
+        return items
+      #else
+        return Items(SystemKeychain())
       #endif
-      return items
     }()
     static let queue = DispatchQueue(label: "dev.unwired.keychain", qos: .userInitiated)
 
     let store: any Store
-    private let state = Mutex(State())
+    private let state: Mutex<State>
 
-    init(_ store: any Store) {
+    init(_ store: any Store, available: Bool = true) {
       self.store = store
+      state = Mutex(State(available: available))
+    }
+
+    // Returns once every read the queue already holds, such as the one after unlock, finished.
+    static func settle() async {
+      await withCheckedContinuation { continuation in queue.async { continuation.resume() } }
     }
 
     func cached(_ key: Key) -> Lookup {
       state.withLock { state in
-        guard state.available else { return .unknown(state.epoch) }
+        guard state.available, state.writing[key] == nil else { return .unknown(state.epoch) }
         if let data = state.items[key] { return .known(data) }
         return state.complete.contains(key.service) ? .known(nil) : .unknown(state.epoch)
       }
@@ -159,25 +177,34 @@ extension DeviceKeychain {
 
     func fill(_ key: Key, _ data: Data?, epoch: Int) {
       state.withLock { state in
-        guard state.available, state.epoch == epoch, state.items[key] == nil else { return }
+        guard state.available, state.epoch == epoch, state.writing[key] == nil,
+          state.items[key] == nil
+        else { return }
         state.items[key] = .some(data)
       }
     }
 
+    // Keeps the written value only when nothing else wrote, failed or changed lock state
+    // meanwhile; otherwise the next read asks the Keychain.
     func write(_ key: Key, _ data: Data?, _ operation: (any Store) throws -> Void) throws {
-      do {
-        try operation(store)
-      } catch {
-        forget { state in
+      let started = state.withLock { state in
+        state.writing[key, default: 0] += 1
+        state.epoch += 1
+        return state.epoch
+      }
+      var failure: (any Error)?
+      do { try operation(store) } catch { failure = error }
+      state.withLock { state in
+        state.writing[key] = state.writing[key].flatMap { $0 > 1 ? $0 - 1 : nil }
+        if failure == nil, state.available, state.epoch == started {
+          state.items[key] = .some(data)
+        } else {
           state.items[key] = nil
           state.complete.remove(key.service)
         }
-        throw error
+        state.epoch += 1
       }
-      state.withLock { state in
-        guard state.available else { return }
-        state.items[key] = .some(data)
-      }
+      if let failure { throw failure }
     }
 
     var epoch: Int { state.withLock { $0.epoch } }
@@ -191,6 +218,17 @@ extension DeviceKeychain {
 
     func remember(_ keychain: DeviceKeychain) {
       state.withLock { $0.warmed[keychain.service] = keychain }
+      Self.queue.async { keychain.load() }
+    }
+
+    func confirm(available: Bool) {
+      state.withLock { state in
+        guard state.available != available else { return }
+        state.available = available
+        state.items = [:]
+        state.complete = []
+        state.epoch += 1
+      }
     }
 
     func protectedData(available: Bool) {
@@ -202,13 +240,6 @@ extension DeviceKeychain {
         return available ? Array(state.warmed.values) : []
       }
       for keychain in warmed { Self.queue.async { keychain.load() } }
-    }
-
-    private func forget(_ change: (inout State) -> Void) {
-      state.withLock { state in
-        change(&state)
-        state.epoch += 1
-      }
     }
   }
 
