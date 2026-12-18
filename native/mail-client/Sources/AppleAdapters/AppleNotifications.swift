@@ -12,6 +12,16 @@ extension AppleSession: NotificationOperations {
     return choice as? Bool == true
   }
 
+  // A replaced mailbox, a Draft that changed meanwhile and turned off notifications are expected,
+  // so each keeps a failure that error reporting leaves out.
+  private func notify<T>(_ work: () async throws -> T) async throws -> T {
+    do { return try await work() } catch PrivateInboxError.mailboxInvalidated {
+      throw MailboxFailure.invalidated
+    } catch let error as UNError where error.code == .notificationsNotAllowed {
+      throw SessionFailure.declined
+    } catch { return try await run { throw error } }
+  }
+
   public func notificationSettings() async -> NotificationSettings {
     let status = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
     return (
@@ -41,7 +51,7 @@ extension AppleSession: NotificationOperations {
   }
 
   public func setBadge(_ count: Int, account: String) async throws {
-    try await run {
+    try await notify {
       try await vault.drafts(account: account).withNotificationAccess {
         try await UNUserNotificationCenter.current().setBadgeCount(count)
       }
@@ -89,7 +99,7 @@ extension AppleSession: NotificationOperations {
     guard let epoch = scope.connection.epoch, let profile = scope.profile else { return }
     let connection = scope.connection.id
     let account = scope.account.id
-    try await run {
+    try await notify {
       let access = try vault.drafts(account: account)
       let rules = try await access.notificationRules(
         connection: connection, epoch: epoch,
@@ -117,12 +127,13 @@ extension AppleSession: NotificationOperations {
         center.setNotificationCategories(categories)
         var sound: UNNotificationSound?
         if badges(profile: profile) { sound = await Self.newMailSound() }
+        var refused: (any Error)?
         for alert in batch.alerts {
           try Task.checkCancellation()
           let held = try vault.mailbox(account: account, connection: connection, profile: profile)
           guard held.epoch == epoch, held.generation == scope.generation,
             !previews || Self.previewsEnabled
-          else { return }
+          else { break }
           let content = UNMutableNotificationContent()
           content.title = alert.title
           content.body = alert.body
@@ -132,12 +143,15 @@ extension AppleSession: NotificationOperations {
           content.userInfo = [
             "account": account, "connection": connection, "epoch": epoch, "message": alert.message,
           ]
-          guard batch.permitted(.now) else { return }
-          try? await center.add(
-            UNNotificationRequest(
-              identifier: connection + "." + alert.message,
-              content: content, trigger: nil))
+          guard batch.permitted(.now) else { break }
+          do {
+            try await center.add(
+              UNNotificationRequest(
+                identifier: connection + "." + alert.message,
+                content: content, trigger: nil))
+          } catch { refused = refused ?? error }
         }
+        if let refused { throw refused }
       }
     }
   }
@@ -176,7 +190,7 @@ extension AppleSession: NotificationOperations {
   #endif
 
   public func reminders(account: String) async throws -> StoredPreferences {
-    try await run { try await vault.drafts(account: account).reminders() }
+    try await notify { try await vault.drafts(account: account).reminders() }
   }
 
   public func schedule(
@@ -184,7 +198,7 @@ extension AppleSession: NotificationOperations {
     draftRevision: Int, reminderRevision: Int,
     permitted: ([ReminderAlert], String?) -> [ReminderAlert]
   ) async throws {
-    try await run {
+    try await notify {
       try await vault.drafts(account: account).withNotificationAccess {
         try await vault.checkNotificationRevisions(
           account: account, drafts: draftRevision,
@@ -204,9 +218,10 @@ extension AppleSession: NotificationOperations {
             stale))
         var utc = Calendar(identifier: .gregorian)
         utc.timeZone = .gmt
+        var refused: (any Error)?
         for alert in alerts {
           try Task.checkCancellation()
-          guard !previews || Self.previewsEnabled else { return }
+          guard !previews || Self.previewsEnabled else { break }
           let due = Date(timeIntervalSince1970: Double(alert.dueAt) / 1000)
           guard due > .now else { continue }
           let components = utc.dateComponents(
@@ -217,11 +232,14 @@ extension AppleSession: NotificationOperations {
           content.sound = .default
           content.threadIdentifier = alert.profile
           content.userInfo = ["account": account, "draft": alert.draft]
-          try? await center.add(
-            UNNotificationRequest(
-              identifier: alert.id, content: content,
-              trigger: UNCalendarNotificationTrigger(dateMatching: components, repeats: false)))
+          do {
+            try await center.add(
+              UNNotificationRequest(
+                identifier: alert.id, content: content,
+                trigger: UNCalendarNotificationTrigger(dateMatching: components, repeats: false)))
+          } catch { refused = refused ?? error }
         }
+        if let refused { throw refused }
       }
     }
   }

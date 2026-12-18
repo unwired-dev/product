@@ -16,21 +16,35 @@ import Testing
   var preferences: String?
   var schedules = [[ReminderAlert]]()
   var failures = [any Error]()
+  // Requests the system refuses: a message's identifier, "badge" or "schedule".
+  var refuses = Set<String>()
+
+  private func request(_ name: String) throws {
+    if refuses.contains(name) { throw SessionFailure.unavailable }
+  }
 
   func notificationSettings() async -> NotificationSettings { settings }
   func badges(profile: String) -> Bool { profile != "silent" }
-  func setBadge(_ count: Int, account: String) async throws { counts.append(count) }
+  func setBadge(_ count: Int, account: String) async throws {
+    try request("badge")
+    counts.append(count)
+  }
   func post(
     in scope: MailboxScope, previews: Bool, archive: String, read: String,
     alerts: (NotificationRules) -> MailBatch?
   ) async throws {
     guard let batch = alerts(rules) else { return }
+    var refused: (any Error)?
     for alert in batch.alerts {
       guard batch.permitted(submissionTimes.isEmpty ? .now : submissionTimes.removeFirst()) else {
-        return
+        break
       }
-      mail.append(alert)
+      do {
+        try request(alert.message)
+        mail.append(alert)
+      } catch { refused = refused ?? error }
     }
+    if let refused { throw refused }
   }
   func reminders(account: String) async throws -> StoredPreferences { (3, document) }
   func schedule(
@@ -39,6 +53,7 @@ import Testing
     permitted: ([ReminderAlert], String?) -> [ReminderAlert]
   ) async throws {
     schedules.append(permitted(alerts, preferences))
+    try request("schedule")
   }
 
   func policy(_ drafts: DraftFixture) -> NotificationPolicy {
@@ -104,6 +119,32 @@ import Testing
   }
   await policy.arrived(rows, in: sink.scope)
   #expect(sink.mail.map(\.message) == ["one"])
+}
+
+@Test @MainActor func refusedRequestsAreRecordedAndLaterOnesStillRun() async {
+  let sink = NotificationFixture()
+  let policy = sink.policy(DraftFixture())
+  let rows = ["one", "two", "three"].map { id in
+    InboxMessage(
+      id: id, threadId: id, sender: "", address: "from@example.org", subject: "", preview: "",
+      receivedAt: "", labels: ["INBOX", "UNREAD"], recipients: nil, attachment: nil, list: nil)
+  }
+  sink.refuses = ["one"]
+  await policy.arrived(Array(rows[..<2]), in: sink.scope)
+  #expect(sink.failures as? [SessionFailure] == [.unavailable])
+  await policy.arrived([rows[2]], in: sink.scope)
+  #expect(sink.mail.map(\.message) == ["two", "three"])
+
+  // A refused badge doesn't hold back the reminders, and both are set again next time.
+  sink.refuses = ["badge", "schedule"]
+  await policy.reconcile(unread: [(sink.scope, 2)])
+  #expect(sink.schedules.count == 1)
+  #expect(sink.failures.count == 3)
+  sink.refuses = []
+  await policy.reconcile(unread: [(sink.scope, 2)])
+  #expect(sink.counts == [2])
+  #expect(sink.schedules.count == 2)
+  #expect(sink.failures.count == 3)
 }
 
 @Test func quietScheduleUsesWallClockAcrossBothClockChanges() throws {

@@ -139,7 +139,11 @@ can request delivery of a validated batch and record a fixed `operation-failed`
 or `sync-failed` code while reporting is on. It cannot supply arbitrary errors or
 read installation credentials. The pilot scene records failures of local vault
 and sync work this way. Offline, cancelled, locked, conflicting, replaced and
-signed-out stores are expected, and no report is kept for them. The vault moves
+signed-out stores are expected, and no report is kept for them. Refused alerts,
+reminders, badge counts, push registration steps and background task requests
+are recorded the same way, at most once per batch of alerts. A person who turned
+off notifications or Background App Refresh declined them, so that is not
+recorded either. The vault moves
 native reports into the saved queue in one write and fences every acknowledgement
 by the consent generation.
 Withdrawal cancels requests and purges the queue and cache synchronously.

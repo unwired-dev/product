@@ -135,7 +135,10 @@ final class UnwiredMac: NSObject, NSApplicationDelegate, NSWindowRestoration {
 
 #if REGISTRATION
   extension UnwiredMac {
-    func applicationDidBecomeActive(_ notification: Notification) { events.session.activate() }
+    func applicationDidBecomeActive(_ notification: Notification) {
+      events.retryFailed()
+      events.session.activate()
+    }
     func application(_ application: NSApplication, open urls: [URL]) {
       for url in urls { _ = AppleSession.handleRedirect(url) }
     }
@@ -143,6 +146,12 @@ final class UnwiredMac: NSObject, NSApplicationDelegate, NSWindowRestoration {
       _ application: NSApplication, didRegisterForRemoteNotificationsWithDeviceToken token: Data
     ) {
       events.session.registered(token)
+    }
+    func application(
+      _ application: NSApplication,
+      didFailToRegisterForRemoteNotificationsWithError error: any Error
+    ) {
+      events.failed("push", error) { application.registerForRemoteNotifications() }
     }
     func application(
       _ application: NSApplication, didReceiveRemoteNotification payload: [String: Any]

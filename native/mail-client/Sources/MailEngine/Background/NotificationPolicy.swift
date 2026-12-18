@@ -27,36 +27,37 @@ import MailDomain
     else { return }
     let settings = await adapter.notificationSettings()
     guard settings.authorized, !Task.isCancelled else { return }
-    try? await adapter.post(
-      in: scope, previews: settings.previews,
-      archive: text("contextMenu.archive", [:]), read: text("contextMenu.read", [:])
-    ) { rules in
-      guard rules.enabled else { return nil }
-      let permitted: @MainActor (Date) -> Bool
-      do {
-        guard
-          let rule = try PreferenceStore.interruptions(
-            rules, profile: profile, connection: scope.connection.id)
-        else { return nil }
-        permitted = rule
-      } catch {
-        // Unreadable rules post nothing, because the mailbox may be hidden or quiet.
-        failed(error)
-        return nil
-      }
-      var seen = Set<String>()
-      let alerts: [MailAlert] = rows.compactMap { row in
-        guard row.unread, row.inView("INBOX"), !row.id.isEmpty, seen.insert(row.id).inserted else {
+    do {
+      try await adapter.post(
+        in: scope, previews: settings.previews,
+        archive: text("contextMenu.archive", [:]), read: text("contextMenu.read", [:])
+      ) { rules in
+        guard rules.enabled else { return nil }
+        let permitted: @MainActor (Date) -> Bool
+        do {
+          guard
+            let rule = try PreferenceStore.interruptions(
+              rules, profile: profile, connection: scope.connection.id)
+          else { return nil }
+          permitted = rule
+        } catch {
+          // Unreadable rules post nothing, because the mailbox may be hidden or quiet.
+          failed(error)
           return nil
         }
-        guard settings.previews else { return (row.id, "", text("notifications.newMail", [:])) }
-        return (
-          row.id, row.sender.isEmpty ? row.address : row.sender,
-          row.subject.isEmpty ? text("notifications.noSubject", [:]) : row.subject
-        )
+        var seen = Set<String>()
+        let alerts: [MailAlert] = rows.compactMap { row in
+          guard row.unread, row.inView("INBOX"), !row.id.isEmpty, seen.insert(row.id).inserted
+          else { return nil }
+          guard settings.previews else { return (row.id, "", text("notifications.newMail", [:])) }
+          return (
+            row.id, row.sender.isEmpty ? row.address : row.sender,
+            row.subject.isEmpty ? text("notifications.noSubject", [:]) : row.subject
+          )
+        }
+        return (alerts, permitted)
       }
-      return (alerts, permitted)
-    }
+    } catch { failed(error) }
   }
 
   // Only a connected wake pulls settings. Editing a Draft or reconciling its
@@ -97,7 +98,7 @@ import MailDomain
     let settings = await adapter.notificationSettings()
     guard !Task.isCancelled else { return }
     if let count = badge(unread, settings) {
-      try? await adapter.setBadge(count, account: account.id)
+      do { try await adapter.setBadge(count, account: account.id) } catch { failed(error) }
     }
     // A locked or malformed file is not an empty schedule.
     do {
@@ -131,7 +132,7 @@ import MailDomain
         alerts, account: account.id, previews: settings.previews,
         draftRevision: listed.revision, reminderRevision: stored.revision,
         permitted: PreferenceStore.permittedReminders)
-    } catch { return }
+    } catch { failed(error) }
   }
 
   private func badge(_ unread: [(MailboxScope, Int?)], _ settings: NotificationSettings) -> Int? {

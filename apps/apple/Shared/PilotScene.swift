@@ -182,7 +182,12 @@ import SwiftUI
 
     func registered(_ token: Data) {
       self.token = token
-      if refresh != nil { Task { await adapter?.registerPush(token) } }
+      if refresh != nil { Task { await registerPush() } }
+    }
+
+    // A failed step stays due, so the next activation registers again.
+    private func registerPush() async {
+      do { try await adapter?.registerPush(token) } catch { reporting.record(error) }
     }
 
     func stores(_ session: AccountSession, _ adapter: AppleSession) throws -> [AppleMailbox] {
@@ -286,7 +291,7 @@ import SwiftUI
         guard active, !Task.isCancelled, current === refresh else { return }
         current.observe()
         // The vault renews only watches due for refresh, including on the warm poll path.
-        await adapter?.registerPush(token)
+        await registerPush()
       }
     }
 

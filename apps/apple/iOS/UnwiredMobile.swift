@@ -17,6 +17,7 @@ struct UnwiredMobile: App {
     }
     #if REGISTRATION
       .onChange(of: phase, initial: true) {
+        if phase == .active { events.retryFailed() }
         if phase == .active && UIApplication.shared.isProtectedDataAvailable {
           events.session.activate()
         } else {
@@ -29,6 +30,7 @@ struct UnwiredMobile: App {
 
 #if REGISTRATION
   import BackgroundTasks
+  import MailDomain
   import UserNotifications
 
   extension BackgroundEvents: UIApplicationDelegate {
@@ -57,8 +59,16 @@ struct UnwiredMobile: App {
         let request = BGProcessingTaskRequest(identifier: id)
         request.requiresNetworkConnectivity = true
         request.earliestBeginDate = Date(timeIntervalSinceNow: 900)
-        try? await BGTaskScheduler.shared.submitTaskRequest(request)
+        do { try await BGTaskScheduler.shared.submitTaskRequest(request) } catch {
+          await self.unscheduled(id, error)
+        }
       }
+    }
+
+    private func unscheduled(_ id: String, _ error: any Error) {
+      // Turning off Background App Refresh is the person's choice, not a failure.
+      let allowed = UIApplication.shared.backgroundRefreshStatus == .available
+      failed(id, allowed ? error : SessionFailure.declined) { self.schedule(id) }
     }
 
     private func run(_ task: BGTask) {
@@ -78,6 +88,13 @@ struct UnwiredMobile: App {
       _ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken token: Data
     ) {
       session.registered(token)
+    }
+
+    func application(
+      _ application: UIApplication,
+      didFailToRegisterForRemoteNotificationsWithError error: any Error
+    ) {
+      failed("push", error) { application.registerForRemoteNotifications() }
     }
 
     func application(

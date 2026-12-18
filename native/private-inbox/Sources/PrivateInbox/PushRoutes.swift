@@ -177,7 +177,7 @@ extension RegistrationStore {
     // a new APNs token replaces it for the routes already registered.
     let rerouted = device != saved.pushDevice && saved.connections.contains { $0.pushRoute != nil }
     guard rerouted || !due.isEmpty else { return }
-    try await attempt {
+    let registered = try await attempt {
       let _: Ignored = try await self.relay(
         .mutation, "pushRelay:registerDevice",
         ["apnsToken": device.token, "apnsEnvironment": device.environment], product)
@@ -185,6 +185,8 @@ extension RegistrationStore {
       next.pushDevice = device
       try self.save(next)
     }
+    // Renewing the watches now would leave nothing due to register this device again.
+    guard registered else { return }
     for connection in due {
       try await attempt {
         let (verification, expiration) = try await self.watch(connection, product, topic: topic)
@@ -211,12 +213,16 @@ extension RegistrationStore {
   }
 
   // Runs a push step; a failure other than the end of this device's access waits for a later one.
-  private func attempt(_ step: () async throws -> Void) async throws {
+  @discardableResult private func attempt(_ step: () async throws -> Void) async throws -> Bool {
     do { try await step() } catch let error as RegistrationError where error.endsAccess {
       throw error
     } catch {
       Self.logger.error("Gmail push step failed")
+      // Offline is expected, as is a sign-in this process has not verified yet.
+      if session != nil, SessionVault.failureCode(error) == "unavailable" { reportFailure() }
+      return false
     }
+    return true
   }
 
   // Watches the connection's Inbox on `topic`, then proves its ownership to the relay.
