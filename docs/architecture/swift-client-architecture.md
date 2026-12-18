@@ -291,7 +291,8 @@ Documents directory only after the manifest is complete. It excludes
 external document providers because they can upload local files.
 Cancellation or an invalidated mailbox discards the staging directory.
 Startup and mailbox removal also clear abandoned staging files.
-The Settings flow still awaits approved designs.
+[#4376](https://github.com/unwired-dev/product/issues/4376) adds the approved
+Storage & Export screens, the fixed export folder and MBOX output.
 
 ### On-device assistance and translation
 
@@ -1186,9 +1187,17 @@ remote choices and conflicts even if publishing local edits fails.
 A mail wake, including an IMAP IDLE change, refreshes
 the preferences of Profiles with reminders owned by this device before
 reconciling their alerts. New mail checks quiet hours again at each alert.
-Privacy & Data holds the on-device assistance controls. The Swift pilot
-does not yet offer every maintained Settings destination, the alias verification form,
-or Recovery Key replacement. While a device is pending,
+Privacy & Data holds the on-device assistance controls. The services for
+Recovery Key replacement, alias verification and Storage & Export have no
+screens yet. [#4374](https://github.com/unwired-dev/product/issues/4374),
+[#4375](https://github.com/unwired-dev/product/issues/4375) and
+[#4376](https://github.com/unwired-dev/product/issues/4376) add them.
+[#4377](https://github.com/unwired-dev/product/issues/4377) adds the composer's
+assistance results, [#4378](https://github.com/unwired-dev/product/issues/4378) the
+pending and conflicting Quiet states, and
+[#4373](https://github.com/unwired-dev/product/issues/4373) the Signatures, Templates
+and Appearance destinations. All six block the
+[cutover](https://github.com/unwired-dev/product/issues/4294). While a device is pending,
 the approval code is available only in the active scene. Leaving the scene
 clears the Recovery Key entry. Sign In keeps the native Back control when
 pushed from another page and hides it at a cold signed-out start.
