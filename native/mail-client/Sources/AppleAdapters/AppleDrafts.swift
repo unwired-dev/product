@@ -88,7 +88,9 @@ private struct AppleDrafts: DeliveryOperations {
   }
 
   func profile(_ connection: String) throws -> String {
-    do { return try access.profile(connection) } catch { throw DraftFailure.stale }
+    do { return try access.profile(connection) } catch PrivateInboxError.mailboxInvalidated {
+      throw DraftFailure.stale
+    } catch { throw SessionFailure(rawValue: SessionVault.failureCode(error)) ?? .unavailable }
   }
 
   func read() async throws -> (revision: Int, document: String?) { try await run(access.read) }

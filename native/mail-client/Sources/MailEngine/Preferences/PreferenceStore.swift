@@ -179,8 +179,9 @@ import MailDomain
     }
   }
 
-  // Either copy can contain a hide the other device has not seen yet.
-  static func interruptions(_ rules: NotificationRules, profile: String, connection: String)
+  // Either copy can contain a hide the other device has not seen yet. Nil means hidden; a copy
+  // that cannot be read throws.
+  static func interruptions(_ rules: NotificationRules, profile: String, connection: String) throws
     -> (@MainActor (Date) -> Bool)?
   {
     do {
@@ -188,12 +189,12 @@ import MailDomain
       var copies = [local]
       if let published = rules.published {
         let record = try WorkflowPreferences.object(published)
-        guard record["profile"] as? String == profile else { return nil }
+        guard record["profile"] as? String == profile else { throw SyncFailure.rejected }
         copies.append(try WorkflowPreferences.checked(record))
       }
       guard copies.allSatisfy({ shown($0, connection: connection) }) else { return nil }
       return { instant in copies.allSatisfy { permitsInterruption($0, at: instant) } }
-    } catch { return nil }
+    } catch { throw SyncFailure.rejected }
   }
 
   public func profiles() throws -> [ProfileDetails] { try vault.profiles(account: account) }

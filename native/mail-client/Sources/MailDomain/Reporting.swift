@@ -4,10 +4,27 @@ public enum DeletionPhase: String, Sendable {
   public var outstanding: Bool { self == .pending || self == .offline || self == .failed }
 }
 
+/// A failure worth reporting. Offline, cancelled, locked and replaced stores are expected.
+public enum ReportedFailure: Sendable {
+  case operation, sync
+
+  // Adapters also map an unreachable provider to unavailable. Classify only local work here.
+  public init?(_ error: any Error) {
+    switch error {
+    case SessionFailure.unavailable, MailboxFailure.unavailable, DraftFailure.unavailable,
+      DraftFailure.invalid:
+      self = .operation
+    case SyncFailure.rejected: self = .sync
+    default: return nil
+    }
+  }
+}
+
 public typealias ReportingState = (enabled: Bool, generation: Int, deletion: DeletionPhase)
 
 @MainActor public protocol ReportingOperations {
   func state() throws -> ReportingState
+  func record(_ failure: ReportedFailure)
   func consent(_ enabled: Bool, generation: Int, renew: Bool) throws
   func beginDeletion(generation: Int) throws
   func delete(generation: Int) async throws

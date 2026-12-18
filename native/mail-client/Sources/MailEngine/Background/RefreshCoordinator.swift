@@ -37,6 +37,7 @@ import MailDomain
   private var revision = -1
   private let hold: (@escaping @MainActor () -> Void) -> Bool
   private let release: () -> Void
+  private let retryDelay: Duration
   private var resuming = 0
   private var reconciling: Task<Void, Never>?
   private var dirty = false
@@ -48,12 +49,14 @@ import MailDomain
     release: @escaping () -> Void, route: @escaping (String) -> String?,
     refreshReminderPreferences: @escaping () async -> Void = {},
     reconcile: @escaping ([(MailboxScope, Int?)]) async -> Void,
-    reminders: @escaping (String) async -> [String: Int] = { _ in [:] }
+    reminders: @escaping (String) async -> [String: Int] = { _ in [:] },
+    retryDelay: Duration = .seconds(2)
   ) {
     self.outbox = outbox
     self.workers = workers.filter { $0.scope.account.id == outbox.repository.vault.accountID }
     self.hold = hold
     self.release = release
+    self.retryDelay = retryDelay
     self.route = route
     self.refreshReminderPreferences = refreshReminderPreferences
     self.reconcile = reconcile
@@ -116,7 +119,14 @@ import MailDomain
     }
     resuming += 1
     await outbox.resume(coalescing: true)
-    let saved = try? await outbox.repository.read()
+    var saved = try? await outbox.repository.read()
+    // A failed read is not an empty Outbox. Retry until the OS or the caller ends this time.
+    while saved == nil || outbox.readFailed, held, !active, !retired {
+      do { try await Task.sleep(for: retryDelay) } catch { break }
+      guard held, !active, !retired else { break }
+      await outbox.resume(coalescing: true)
+      saved = try? await outbox.repository.read()
+    }
     resuming -= 1
     if let saved {
       pending(saved.revision, saved.document)

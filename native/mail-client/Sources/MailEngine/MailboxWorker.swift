@@ -338,7 +338,12 @@ public actor MailboxWorker {
   }
 
   func notification(_ action: RefreshCoordinator.Action, message: String) async throws {
-    if let graph, roles.isEmpty, action == .archive { roles = try await graph.discover() }
+    if let graph, roles.isEmpty, action == .archive {
+      // The only provider request here. Every later failure is the saved mailbox's.
+      do { roles = try await graph.discover() } catch MailboxFailure.unavailable {
+        throw SessionFailure.offline
+      }
+    }
     let inbox = try await open(profile: owner.profile)
     defer { close(inbox) }
     var iterator = inbox.snapshots.makeAsyncIterator()

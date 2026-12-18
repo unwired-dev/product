@@ -764,7 +764,10 @@ extension DraftAccess {
       if status == 401 || status == 403,
         (try? verified(connection, generation: generation, provider: .microsoftGraph)) == address
       {
-        try? store.markMailbox(connection, access: "authorization")
+        do { try store.markMailbox(connection, access: "authorization") } catch {
+          // The handoff answer still counts. A locked store is expected and marks on the next refusal.
+          if error as? PrivateInboxError != .locked { store.reportFailure() }
+        }
       }
       return (status, body)
     }

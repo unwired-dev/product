@@ -17,7 +17,7 @@ import PrivateInbox
       self.init(
         try await SessionVault.application(
           window: window, withdrawNotifications: withdrawNotifications))
-    } catch { throw SessionFailure.unavailable }
+    } catch { throw Self.failure(error) }
   }
 
   public static func handleRedirect(_ url: URL) -> Bool {
@@ -25,7 +25,7 @@ import PrivateInbox
   }
 
   // Never forward an SDK error, response body or transport URL to the engine.
-  private func failure(_ error: any Error) -> SessionFailure {
+  private static func failure(_ error: any Error) -> SessionFailure {
     if let failure = error as? SessionFailure { return failure }
     if let refusal = error as? SessionVault.Refusal {
       switch refusal {
@@ -39,7 +39,7 @@ import PrivateInbox
   }
 
   func read<T>(_ work: () throws -> T) throws -> T {
-    do { return try work() } catch { throw failure(error) }
+    do { return try work() } catch { throw Self.failure(error) }
   }
 
   func run<T>(_ work: () async throws -> T) async throws -> T {
@@ -48,7 +48,7 @@ import PrivateInbox
     } catch SessionVault.WriteFailure.changed { throw SyncFailure.changed } catch SessionVault
       .WriteFailure.mismatch
     { throw SyncFailure.rejected } catch {
-      throw failure(error)
+      throw Self.failure(error)
     }
   }
 

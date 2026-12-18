@@ -437,6 +437,8 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
   var mailboxAuthorization: (grant: MailboxGrant, receipt: GmailRegistrationReceipt?)?
   // Wake hints waiting for JavaScript; removing a route drops its own.
   var stopErrorReporting: @MainActor () throws -> Void = {}
+  // Records a local failure that no caller can return. It carries no error, so nothing can leak.
+  var reportFailure: @MainActor () -> Void = {}
   // The platform host withdraws delivered mail alerts at every native cleanup entry point.
   var withdrawNotifications: @MainActor (String?) -> Void = { _ in }
   var wakes = PushWakes.shared
@@ -887,9 +889,10 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
     guard !(next.mailboxCacheRemovals ?? []).contains(id) else {
       throw RegistrationError.unavailable
     }
-    // The descriptors this device last read; absent before it ever read them.
-    let vault = try? loadVault(product.productAccountId)
-    let observedEpoch = try? vault.flatMap {
+    // The descriptors this device last read; absent before it ever read them. A vault that cannot
+    // be read is not absent: the connection would record that this device never saw them.
+    let vault = try loadVault(product.productAccountId)
+    let observedEpoch = try vault.flatMap {
       try $0.descriptorEpochs?[$0.ring.identifier("mailbox", receipt.account)]
     }
     if next.connection(id) == nil {
@@ -924,17 +927,18 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
   // A connection that did not verify: open from its cache only, waiting for Gmail authorization
   // again, or unverified while it already waits.
   func markMailbox(_ id: String, access: String) throws {
-    verifiedMailboxes.remove(id)
     switch access {
     case "cached": cacheOnlyMailboxes.insert(id)
     case "unverified": break
     case "authorization":
-      cacheOnlyMailboxes.remove(id)
+      // Until the request is saved, the connection stays verified so the next refusal asks again.
       var saved = try saved()
       saved.update(id) { $0.authorizationNeeded = true }
       try save(saved)
+      cacheOnlyMailboxes.remove(id)
     default: throw RegistrationError.unavailable
     }
+    verifiedMailboxes.remove(id)
   }
 
   // Why the latest mailbox authorization ended without a usable mailbox.

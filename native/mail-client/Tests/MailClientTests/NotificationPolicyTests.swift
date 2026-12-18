@@ -15,6 +15,7 @@ import Testing
   var document: String?
   var preferences: String?
   var schedules = [[ReminderAlert]]()
+  var failures = [any Error]()
 
   func notificationSettings() async -> NotificationSettings { settings }
   func badges(profile: String) -> Bool { profile != "silent" }
@@ -41,8 +42,10 @@ import Testing
   }
 
   func policy(_ drafts: DraftFixture) -> NotificationPolicy {
-    NotificationPolicy(self, account: scope.account, drafts: DraftRepository(drafts)) {
-      key, values in
+    NotificationPolicy(
+      self, account: scope.account, drafts: DraftRepository(drafts),
+      failed: { self.failures.append($0) }
+    ) { key, values in
       values["recipients"] ?? key
     }
   }
@@ -69,8 +72,11 @@ import Testing
   await policy.arrived([row], in: sink.scope)
   sink.rules = (true, #"{"profiles":[\#(hidden)]}"#, nil)
   await policy.arrived([row], in: sink.scope)
+  #expect(sink.failures.isEmpty)
+  // A copy that cannot be read may hide this mailbox.
   sink.rules = (true, nil, "{}")
   await policy.arrived([row], in: sink.scope)
+  #expect(sink.failures as? [SyncFailure] == [.rejected])
   sink.rules = (false, nil, nil)
   await policy.arrived([row], in: sink.scope)
   sink.rules.enabled = true

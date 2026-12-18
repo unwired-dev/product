@@ -79,6 +79,12 @@ struct DraftSyncTests {
     backend.records[owner]?[try phone.identifier(draft: "draft-gone")] = nil
     let vanished = try await mac.push(id: "draft-gone", version: 2, draft: "{}", expected: gone)
     #expect(vanished["committed"] as? Bool == false)
+    // A read that fails does not prove that the record is gone.
+    backend.beforeGet = { throw URLError(.notConnectedToInternet) }
+    await #expect(throws: URLError.self) {
+      _ = try await mac.push(id: "draft-gone", version: 2, draft: "{}", expected: gone)
+    }
+    backend.beforeGet = nil
     backend.beforePut = { _, _ in throw URLError(.timedOut) }
     await #expect(throws: URLError.self) {
       _ = try await mac.push(id: "draft-1", version: 2, draft: "{}", expected: updatedAt)

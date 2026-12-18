@@ -1109,7 +1109,7 @@ func graphEditDiscardsOnlyKnownUnsentPreparation(uncertain: Bool) async throws {
     hold: {
       expire = $0; return allowed
     },
-    release: { expire = nil }, route: { _ in nil }, reconcile: { _ in })
+    release: { expire = nil }, route: { _ in nil }, reconcile: { _ in }, retryDelay: .zero)
   defer { runtime.retire() }
   vault.time = entry.sendAt - 5_000
   await runtime.resumeDelivery(foreground: true)
@@ -1124,11 +1124,48 @@ func graphEditDiscardsOnlyKnownUnsentPreparation(uncertain: Bool) async throws {
   let queued = try #require(try await processor.list(profile: "personal").first)
   #expect(queued.sendAt == entry.sendAt && queued.claim == .held)
   #expect(vault.submissions.isEmpty && expire == nil)
-  vault.beforeRead = { throw MailboxFailure.locked }
-  await runtime.resumeDelivery(foreground: false)
-  #expect(vault.submissions.isEmpty)
+  // The OS ends this time while the store is still locked.
+  func unreadable() {
+    vault.beforeRead = {
+      unreadable()
+      throw MailboxFailure.locked
+    }
+  }
+  unreadable()
+  let locked = Task { await runtime.resumeDelivery(foreground: false) }
+  while expire == nil { await Task.yield() }
+  expire?()
+  #expect(await !locked.value)
+  #expect(vault.submissions.isEmpty && expire == nil)
+  vault.beforeRead = nil
   async let activation = runtime.resumeDelivery(foreground: true)
   async let concurrent = runtime.resumeDelivery(foreground: true)
   _ = await (activation, concurrent)
   #expect(vault.claims == [entry.id] && vault.submissions == [entry.message])
+}
+
+@Test(.timeLimit(.minutes(1))) @MainActor func backgroundDeliveryOutlastsAFailedOutboxRead()
+  async throws
+{
+  let vault = DeliveryFixture()
+  let entry = try await vault.admit()
+  var releases = 0
+  let runtime = RefreshCoordinator(
+    outbox: vault.reopen(), workers: [], hold: { _ in true }, release: { releases += 1 },
+    route: { _ in nil }, reconcile: { _ in }, retryDelay: .zero)
+  defer { runtime.retire() }
+  vault.time = entry.sendAt
+  // The first pass, the read after it and the pass of the first retry find the store locked.
+  var failures = 3
+  func unreadable() {
+    vault.beforeRead = {
+      failures -= 1
+      if failures > 0 { unreadable() }
+      #expect(releases == 0)
+      throw MailboxFailure.locked
+    }
+  }
+  unreadable()
+  await runtime.resumeDelivery(foreground: false)
+  #expect(failures == 0 && vault.submissions == [entry.message])
 }

@@ -11,6 +11,11 @@ import MailDomain
 
   public func state() throws -> ReportingState { try vault.state() }
 
+  /// Keeps a fixed code while reporting is on. The next activation sends it.
+  public func record(_ error: any Error) {
+    if let failure = ReportedFailure(error) { vault.record(failure) }
+  }
+
   public func setEnabled(_ enabled: Bool, observed: ReportingState) throws {
     if enabled {
       let current = try state()

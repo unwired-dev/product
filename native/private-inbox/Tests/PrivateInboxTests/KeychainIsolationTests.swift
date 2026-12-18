@@ -131,6 +131,49 @@ extension PrivateInboxTests {
     #expect(keychain.reads == unlocked.reads)
   }
 
+  @Test @MainActor func unreadableItemsAreNotMistakenForMissingOnes() async throws {
+    let keychain = RecordingKeychain()
+    let keys = DeviceKeychain(
+      service: "dev.unwired.keychain.tests.\(UUID().uuidString)", items: .init(keychain))
+    let backend = SyntheticProductSyncBackend()
+    let google = SyntheticGoogleRegistrationProvider()
+    google.scopes = [RegistrationStore.gmailScope]
+    let store = backend.store(keys: keys, google: google)
+    _ = try await store.signIn()
+    _ = try await store.authorizeGmail()
+    let connection = try #require(try store.saved().connections.first)
+
+    // A refused mailbox stays verified until the request to authorize it again is saved.
+    keychain.lock(true)
+    keys.items.protectedData(available: false)
+    #expect(throws: PrivateInboxError.locked) {
+      try store.markMailbox(connection.id, access: "authorization")
+    }
+    #expect(store.verifiedMailboxes.contains(connection.id))
+    keychain.lock(false)
+    keys.items.protectedData(available: true)
+    try store.markMailbox(connection.id, access: "authorization")
+    #expect(!store.verifiedMailboxes.contains(connection.id))
+
+    // A failed read does not prove that a Synced Draft is gone.
+    let owner = try #require(try store.saved().product?.productAccountId)
+    let drafts = try store.draftSync(owner: owner)
+    backend.beforeGet = { throw URLError(.notConnectedToInternet) }
+    await #expect(throws: URLError.self) {
+      _ = try await drafts.push(id: "gone", version: 2, draft: "{}", expected: 1)
+    }
+    backend.beforeGet = nil
+    let gone = try await drafts.push(id: "gone", version: 2, draft: "{}", expected: 1)
+    #expect(gone["committed"] as? Bool == false)
+
+    // A damaged vault must not pass for one that never read the descriptors.
+    try keys.save(Data("{}".utf8), account: store.vaultAccount(owner))
+    #expect(throws: (any Error).self) {
+      try store.addConnection(credential: connection.credential, receipt: connection.receipt)
+    }
+    #expect(try store.saved().connection(connection.id)?.authorizationNeeded == true)
+  }
+
   // iOS reports a lock some seconds before the Keychain locks, so a later launch read that still
   // finds protected data available must not start the copy.
   @Test func aLockNoticeOutlastsTheLaunchRead() throws {

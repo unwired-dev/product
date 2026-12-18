@@ -59,8 +59,12 @@ public struct UnsavedDraft {
   }
 
   public func edit(_ draft: Draft) throws {
-    guard !closed, !busy, draft.id == value.id,
-      try repository.vault.profile(draft.connection) == profile
+    guard draft.id == value.id else { throw DraftFailure.stale }
+    try apply(draft)
+  }
+
+  private func apply(_ draft: Draft) throws {
+    guard !closed, !busy, try repository.vault.profile(draft.connection) == profile
     else { throw DraftFailure.stale }
     try draft.validate()
     retainedAssets.formUnion(draft.assets.map(\.id))
@@ -149,14 +153,20 @@ public struct UnsavedDraft {
       return
     }
     guard base == original else { return }
+    var moved = value
+    moved.id = copy.id
+    moved.conflict = true
+    do { try apply(moved) } catch {
+      // Still on the original. The next Save or close follows the move first.
+      pendingMoves.append((original, copy))
+      return
+    }
     base = copy
-    value.id = copy.id
-    value.conflict = true
-    try? edit(value)
   }
 
   private func freeze() async throws {
     guard !closed, !busy, imports.isEmpty else { throw DraftFailure.busy }
+    followPending()
     assistance?.cancel()
     busy = true
     timer?.cancel()
@@ -166,10 +176,15 @@ public struct UnsavedDraft {
 
   private func unfreeze() {
     busy = false
-    for (original, copy) in pendingMoves { follow(original, to: copy) }
-    pendingMoves.removeAll()
+    followPending()
     for waiter in waiting { waiter.resume() }
     waiting.removeAll()
+  }
+
+  private func followPending() {
+    let moves = pendingMoves
+    pendingMoves.removeAll()
+    for (original, copy) in moves { follow(original, to: copy) }
   }
 
   package var changed: Bool { !base.sameContent(as: value) }

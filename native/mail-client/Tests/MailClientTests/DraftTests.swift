@@ -1,6 +1,6 @@
 import Foundation
 import MailDomain
-import MailEngine
+@testable import MailEngine
 import Testing
 
 // Exercise the maintained v1 document through the editor and a shared revision.
@@ -25,8 +25,10 @@ import Testing
   var failAfterImport = false
 
   var invalidated = false
+  var profileFailure: SessionFailure?
 
   func profile(_ connection: String) throws -> String {
+    if let profileFailure { throw profileFailure }
     if invalidated { throw DraftFailure.stale }
     return "personal"
   }
@@ -268,6 +270,28 @@ import Testing
   #expect(left.recovery.isEmpty)
   try await editor.close(discard: true)
   #expect(try await author.list(profile: "personal").isEmpty)
+}
+
+@Test @MainActor func lockedStoreKeepsTheEditorOnItsDraftUntilTheMoveSucceeds() async throws {
+  let vault = DraftFixture()
+  let repository = DraftRepository(vault)
+  let draft = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
+  _ = try await repository.create(draft, profile: "personal")
+  let editor = try await repository.open(id: draft.id, profile: "personal")
+  let copy = draft.copyForConflict()
+  _ = try await repository.create(copy, profile: "personal")
+  vault.profileFailure = .locked
+  editor.follow(draft, to: copy)
+  #expect(editor.value == draft && editor.base == draft)
+  vault.profileFailure = nil
+  var edited = draft
+  edited.subject = "typed before the move"
+  try editor.edit(edited)
+  _ = try await editor.save()
+  edited.id = copy.id
+  edited.conflict = true
+  // The Save follows the move instead of changing the original.
+  #expect(try await repository.list(profile: "personal").map(\.draft) == [draft, edited])
 }
 
 @Test(arguments: [("v1-", [1.0]), ("", [2.0]), ("v2-", [2.0]), ("v1-", [2.0, 2.0])]) @MainActor

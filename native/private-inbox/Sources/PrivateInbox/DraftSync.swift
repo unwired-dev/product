@@ -279,7 +279,7 @@ struct SavedSearchRecord: SyncedRecord, Equatable {
       // Convex refuses a compare-and-set against a record that was deleted meanwhile: that is a
       // conflict for the next pull. Any other failure is reported.
       guard error as? ProductSyncWriteFailure == .payloadChanged, expected != nil,
-        (try? await backend.get(try signedIn(), product, identifier)) == .some(nil)
+        try await backend.get(try signedIn(), product, identifier) == nil
       else { throw error }
       return nil
     }

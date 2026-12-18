@@ -6,15 +6,18 @@ import MailDomain
   private let account: MailboxScope.Account
   private let drafts: DraftRepository
   private let text: (String, [String: String]) -> String
+  private let failed: (any Error) -> Void
 
   public init(
     _ adapter: any NotificationOperations, account: MailboxScope.Account,
-    drafts: DraftRepository, text: @escaping (String, [String: String]) -> String
+    drafts: DraftRepository, failed: @escaping (any Error) -> Void = { _ in },
+    text: @escaping (String, [String: String]) -> String
   ) {
     self.adapter = adapter
     self.account = account
     self.drafts = drafts
     self.text = text
+    self.failed = failed
   }
 
   // The committed provider checkpoint owns replay protection across batches and launches.
@@ -28,11 +31,19 @@ import MailDomain
       in: scope, previews: settings.previews,
       archive: text("contextMenu.archive", [:]), read: text("contextMenu.read", [:])
     ) { rules in
-      guard rules.enabled,
-        let permitted = PreferenceStore.interruptions(
-          rules,
-          profile: profile, connection: scope.connection.id)
-      else { return nil }
+      guard rules.enabled else { return nil }
+      let permitted: @MainActor (Date) -> Bool
+      do {
+        guard
+          let rule = try PreferenceStore.interruptions(
+            rules, profile: profile, connection: scope.connection.id)
+        else { return nil }
+        permitted = rule
+      } catch {
+        // Unreadable rules post nothing, because the mailbox may be hidden or quiet.
+        failed(error)
+        return nil
+      }
       var seen = Set<String>()
       let alerts: [MailAlert] = rows.compactMap { row in
         guard row.unread, row.inView("INBOX"), !row.id.isEmpty, seen.insert(row.id).inserted else {
