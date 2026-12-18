@@ -236,6 +236,11 @@ private let sender = Draft.Sender(
     let stored = try await DraftRepository(vault).list(profile: "personal")
     #expect(stored.first?.draft.body.text == "Last native edit" && attempts == 1)
     try #require(model.notice == .save(.save) && model.editor.view.isEditable)
+    // Quit asks first. Cancel keeps the editor and the return it still owes.
+    await model.perform(.close)
+    #expect(model.question)
+    model.keepEditing()
+    try #require(model.notice == .save(.save))
     occupied = false
     await model.retrySave()
     #expect(model.closed && received?.value.body.text == "Edited after refusal")
@@ -411,8 +416,10 @@ private let sender = Draft.Sender(
     let repository = DraftRepository(vault)
     model.edit { $0.subject = "Newer subject" }
     model.editor.view.string = "Last input"
-    model.handOff(to: repository)
-    model.tearDown()
+    retired.invalidated = true
+    let unsaved = try #require(model.retire())
+    #expect(model.retire() == nil && !model.editor.view.isEditable)
+    repository.adopt([unsaved])
     let offered = try await repository.recovered(profile: "personal")
     #expect(offered.map(\.subject) == ["Newer subject"])
     #expect(offered.map(\.body.text) == ["Last input"])
@@ -420,6 +427,48 @@ private let sender = Draft.Sender(
       id: model.draft.id, profile: "personal", restoring: true)
     #expect(try await restored.save().draft.body.text == "Last input")
     #expect(vault.recovery.isEmpty)
+  }
+
+  // A locked Keychain drops the runtime and then reuses the same repository.
+  @Test(arguments: [ComposerModel.Action.discard, .save]) @MainActor
+  func retiredEditorKeepsNothingAfterItsActionFinishes(_ action: ComposerModel.Action) async throws
+  {
+    let vault = DraftFixture()
+    let model = try await openComposer(vault)
+    model.edit { $0.subject = "Edited" }
+    try await model.session.checkpoint()
+    model.edit { $0.subject = "Edited again" }
+    let repository = model.session.repository
+    vault.beforeCommit = { repository.adopt([model.retire()].compactMap(\.self)) }
+    await model.perform(action)
+    #expect(try await repository.recovered(profile: "personal").isEmpty)
+    #expect(vault.recovery.isEmpty)
+    #expect(
+      try await repository.list(profile: "personal").map(\.draft.subject)
+        == (action == .save ? ["Edited again"] : []))
+  }
+
+  @Test @MainActor func retiredEditorsOfferTheNewestEditOrTheLastCheckpoint() async throws {
+    let vault = DraftFixture()
+    let model = try await openComposer(vault)
+    let repository = model.session.repository
+    let other = try await repository.open(id: model.draft.id, profile: "personal")
+    var older = other.value
+    older.subject = "Older"
+    older.updatedAt += 1
+    try other.edit(older)
+    model.edit { $0.subject = "Newest" }
+    let edits = [try #require(model.retire()), try #require(other.retire(older))]
+    repository.adopt(edits)
+    #expect(try await repository.recovered(profile: "personal").map(\.subject) == ["Newest"])
+
+    let restored = try await repository.open(
+      id: model.draft.id, profile: "personal", restoring: true)
+    var next = restored.value
+    next.subject = "Too late"
+    vault.refuseJournal = true
+    repository.adopt([try #require(restored.retire(next))])
+    #expect(try await repository.recovered(profile: "personal").map(\.subject) == ["Newest"])
   }
 
   @Test @MainActor func undoRetiresCheckpointWhileUnchangedPeerStaysOpen() async throws {

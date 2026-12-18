@@ -323,12 +323,16 @@ import Observation
     onKeepEditing?()
   }
   #if os(macOS)
-    /// Call while the editor is still mounted, before its window drops this composer.
-    public func handOff(to drafts: DraftRepository) {
-      guard !closed, !detached else { return }
+    /// Tear down while the editor is still mounted, and return its last native text.
+    public func retire() -> UnsavedDraft? {
+      guard !closed, !detached else { return nil }
       var value = draft
-      if let text = editor.finalText, let body = try? value.body.editing(text) { value.body = body }
-      session.handOff(value, to: drafts)
+      if let text = editor.finalText, let body = try? value.body.editing(text), body != value.body {
+        value.body = body
+        value.updatedAt = Date.now.timeIntervalSince1970 * 1000
+      }
+      tearDown()
+      return session.retire(value)
     }
   #endif
 
@@ -395,7 +399,13 @@ import Observation
           draft.assets.isEmpty && draft.quoted == nil && draft.to.isEmpty && draft.cc.isEmpty
           && draft.bcc.isEmpty && draft.entries == nil
           && (draft.subject + body).allSatisfy(\.isWhitespace)
-        if !empty && session.changed { question = true; return }
+        if !empty && session.changed {
+          question = true
+          // Keeping the editor also keeps the return it still owes.
+          retryHandoff = retry
+          if retry != nil { problem = .save(.save) }
+          return
+        }
         try await session.close(empty ? .empty : .keep)
       case .discard:
         try await session.close(discard: true)

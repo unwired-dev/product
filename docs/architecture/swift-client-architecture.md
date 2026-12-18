@@ -1117,8 +1117,8 @@ Quit checks each editor’s final native text before it retires the runtime.
 
 Each `DesktopWindow` binds a `MacInbox` to one Profile. Menu validation and
 dispatch resolve the key window again for each action. The reader and Command
-Palette share that window’s selection. A selection change invalidates the
-open palette. Reply uses the receiving mailbox, even when All Inboxes has a
+Palette share that window’s selection. A selection change withdraws the
+open palette’s message commands and keeps its Draft commands. Reply uses the receiving mailbox, even when All Inboxes has a
 different default sender. The Swift Mac composer quotes plain text. Forward
 requires a complete attachment list and is unavailable for messages with
 resolved inline images. The reader checks again after loading response
@@ -1144,8 +1144,9 @@ independently of the selected message. The sidebar opens saved Drafts and
 the Profile’s pending Outbox entries. Undo returns the message to Drafts
 before opening the editor. On launch the key Inbox offers Restore or Discard
 for unsaved changes in its Profile. Adding, removing or moving a mailbox replaces
-the Mac runtime and closes every open composer. The editors’ last text first moves
-to the new account repository, and the key Inbox offers it in the same way.
+the Mac runtime and closes every open composer. Their last text stays in memory
+until the same account’s next runtime journals it, and the key Inbox offers it in the
+same way. Signing out drops it, and a Draft being discarded is not offered again.
 Other windows observe the same committed
 changes without starting another delivery processor. Removing the Profile’s
 last mailbox leaves local Drafts and recovery available. The editor keeps

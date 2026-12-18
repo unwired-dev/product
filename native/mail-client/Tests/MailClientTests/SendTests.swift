@@ -267,6 +267,16 @@ import Testing
     await work.reload()
     #expect(work.drafts.isEmpty && vault.submissions.isEmpty)
   }
+
+  @Test @MainActor func macOutgoingTextIncludesTableCells() throws {
+    let cell = #"{"blocks":[{"kind":"paragraph","spans":[{"text":"CELL"}]}]}"#
+    func row(_ a: String, _ b: String) -> String {
+      "[" + [a, b].map { cell.replacing("CELL", with: $0) }.joined(separator: ",") + "]"
+    }
+    let table = #"{"kind":"table","rows":["# + row("Day", "Room") + "," + row("Monday", "4") + "]}"
+    let block = try JSONDecoder().decode(Draft.Block.self, from: Data(table.utf8))
+    #expect(MacOutgoing.text(block) == "Day\tRoom\nMonday\t4")
+  }
 #endif
 
 @Test @MainActor func aliasesBelongToOneActiveMailboxIncarnation() async throws {

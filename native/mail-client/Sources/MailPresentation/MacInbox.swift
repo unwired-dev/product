@@ -319,7 +319,8 @@
           pages: snapshot.coverage.first { $0.scope == id.thread.scope }?.revealed)
       }
       return MacPlace(
-        profile: profile, view: .init(mailbox: mailbox, folder: folder), selected: selected)
+        profile: profile, view: .init(mailbox: mailbox, folder: folder),
+        selected: selected ?? pending)
     }
 
     private var mailbox: String? {
@@ -335,22 +336,30 @@
 
     func observe() async {
       guard !noMailboxes else { return }
-      let restored = pending
-      pending = nil
       let view: MailView =
         if showingArchive, let mailbox {
           .folder(connection: mailbox, name: "ARCHIVED")
         } else { .inboxes }
       await model.observe(
-        profile: profile, view: view, query: query, initialPages: restored?.pages ?? 0
-      ) { rows in
-        guard let restored else { return nil }
-        return rows.first {
+        profile: profile, view: view, query: query, initialPages: pending?.pages ?? 0
+      ) { [weak self] value in
+        guard let self, let restored = pending else { return nil }
+        guard model.selection == nil else { pending = nil; return nil }
+        let row = value.rows.first {
           let connection = $0.id.thread.scope.connection
           return connection.id == restored.mailbox && $0.id.message == restored.id
             && (restored.epoch == nil || restored.epoch == connection.epoch)
             && (restored.receivedAt == nil || restored.receivedAt == $0.id.receivedAt)
-        }?.id
+        }
+        // A mailbox that failed to open may still bring the message back.
+        if row != nil
+          || !value.coverage.contains(where: {
+            $0.scope.connection.id == restored.mailbox && $0.failure != nil
+          })
+        {
+          pending = nil
+        }
+        return row?.id
       }
     }
 

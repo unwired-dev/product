@@ -87,7 +87,15 @@ import Observation
           case .account(let current) = try adapter.state(), !current.pendingDevice,
           refresh.matches(
             account: current.account, scopes: try session.stores(current, adapter).map(\.scope))
-        else { mail = nil; return }
+        else {
+          replaceMail(nil)
+          // A locked account keeps the text for its next runtime. A signed-out one does not.
+          switch try? session.adapter?.state() {
+          case .account, nil: break
+          default: unsaved = []
+          }
+          return
+        }
         // A failed Draft publication stays local until a later activation or reconnect.
         Task { try? await refresh.drafts.synchronize() }
         // Activation and reconnect both publish the refreshed session, including when workers are reused.
@@ -127,16 +135,26 @@ import Observation
             session.activate()
           }
         }
-        // Replacing the runtime closes every composer, so move unsaved text to the new repository.
-        for window in UnwiredMac.shared.windows { window.composer?.handOff(to: refresh.drafts) }
         // Drafts from removed mailboxes still belong to the Default Profile.
-        mail = MacMail(
-          refresh: refresh, connections: connections, identities: windows.identities,
-          profiles: profiles, profileStyles: styles, startupProfile: "default",
-          places: windows.places,
-          collections: try adapter.collections(account: account), assistance: session.assistance)
+        replaceMail(
+          MacMail(
+            refresh: refresh, connections: connections, identities: windows.identities,
+            profiles: profiles, profileStyles: styles, startupProfile: "default",
+            places: windows.places,
+            collections: try adapter.collections(account: account), assistance: session.assistance))
+        refresh.drafts.adopt(unsaved)
+        unsaved = []
         mail?.synchronizeCollections()
-      } catch { mail = nil }
+      } catch { replaceMail(nil) }
+    }
+
+    /// Text from composers that a registration change closed. Removing a mailbox leaves no
+    /// runtime for a while, so it waits here for the account's next repository.
+    @ObservationIgnored private var unsaved = [UnsavedDraft]()
+
+    private func replaceMail(_ next: MacMail?) {
+      unsaved += UnwiredMac.shared.windows.compactMap { $0.composer?.retire() }
+      mail = next
     }
   #endif
 }

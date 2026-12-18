@@ -36,6 +36,7 @@ struct CommandPanel: View {
   ]
 
   @State private var stale = false
+  @State private var moved = false
 
   private var entries: [Entry] {
     guard !stale else { return [] }
@@ -133,6 +134,8 @@ struct CommandPanel: View {
         _ action: MacInbox.Command, _ key: String, _ hint: String, _ word: String?,
         in group: String? = nil, always: Bool = false
       ) {
+        // Message commands end with the selection they were opened for. Draft ones do not.
+        guard !moved || group != nil else { return }
         let enabled = host.allows(action)
         guard enabled || always else { return }
         // Beside an open Draft the list stays short; typing searches every command.
@@ -173,7 +176,9 @@ struct CommandPanel: View {
       command(.allInboxes, "native.allInboxes", "⌘1", "inbox", in: go)
       let archive = catalog.text("native.archive")
       let gmail = catalog.text("inbox.gmail")
-      if !search.isEmpty, matches(archive + " " + gmail), let target, host.allows(.goToArchive) {
+      if !moved, !search.isEmpty, matches(archive + " " + gmail), let target,
+        host.allows(.goToArchive)
+      {
         rows.append(
           Entry(
             id: "goToArchive", section: go, title: archive, hint: "", symbol: "archivebox",
@@ -355,7 +360,7 @@ struct CommandPanel: View {
     // A background edit can make Send available. Only user input may retarget Return.
     .onChange(of: search, initial: true) { selected = rows.first { !$0.disabled }?.id }
     .onChange(of: moving) { selected = rows.first { !$0.disabled }?.id }
-    .onChange(of: host.inbox?.selectedID) { stale = true }
+    .onChange(of: host.inbox?.selectedID) { moved = true }
     .onChange(of: host.inbox.map(ObjectIdentifier.init)) { stale = true }
     .onChange(of: host.composer.map(ObjectIdentifier.init)) { stale = true }
   }
@@ -382,11 +387,10 @@ struct CommandPanel: View {
 
   private func row(_ entry: Entry) -> some View {
     let active = entry.id == selected && !entry.disabled
-    let spoken = entry.hint.replacingOccurrences(
-      of: "⌘", with: catalog.text("shortcuts.key.command") + " "
-    )
-    .replacingOccurrences(of: "⇧", with: catalog.text("shortcuts.key.shift") + " ")
-    .replacingOccurrences(of: "⌫", with: catalog.text("shortcuts.key.delete"))
+    let spoken = entry.hint
+      .replacing("⌘", with: catalog.text("shortcuts.key.command") + " ")
+      .replacing("⇧", with: catalog.text("shortcuts.key.shift") + " ")
+      .replacing("⌫", with: catalog.text("shortcuts.key.delete"))
     // The frames draw the magnifiers larger than the other symbols.
     let symbol: CGFloat = entry.symbol.hasSuffix(".magnifyingglass") ? 14 : 12
     return Button {

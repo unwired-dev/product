@@ -228,6 +228,7 @@
     "keyboardShortcuts": "Keyboard Shortcuts",
     "settings": "Settings…",
     "settingsTitle": "Settings",
+    "inboxUnavailable": "Inbox Unavailable",
     "newMessageTitle": "New Message"
   },
   "shortcuts": {
@@ -1218,6 +1219,7 @@
     },
     "foldersLimited": "Some folders or older matches were not searched. The search covers the newest 50 matches in each of up to 50 folders including the Inbox, without Trash and Spam.",
     "placeholder": "Search",
+    "clear": "Clear Search",
     "close": "Close Search",
     "allMailboxes": "All Mailboxes",
     "currentMailbox": "Current Mailbox",

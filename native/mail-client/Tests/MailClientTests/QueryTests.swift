@@ -1439,6 +1439,40 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
     #expect(restored.model.selection == older.id)
   }
 
+  @Test(.timeLimit(.minutes(1))) @MainActor func macSelectionReturnsWithItsRecoveredMailbox()
+    async throws
+  {
+    let a = Gmail(count: 1), b = Gmail(count: 1)
+    var connections = [InboxConnection]()
+    for (name, store) in [("a", a), ("b", b)] {
+      let worker = await store.worker()
+      try await worker.refresh()
+      connections.append(InboxConnection(address: name + "@example.org", worker: worker) {})
+    }
+    let first = try #require(MacInbox(profile: "personal", connections: connections))
+    let observing = Task { await first.observe() }
+    defer { observing.cancel() }
+    try await waitFor { first.model.snapshot?.rows.count == 2 }
+    let id = try #require(
+      first.model.snapshot?.rows.first { $0.id.thread.scope == b.scope }?.id)
+    first.model.select(id)
+    let place = try #require(first.place)
+    observing.cancel()
+    await observing.value
+
+    await b.lock(true)
+    let restored = try #require(
+      MacInbox(profile: "personal", connections: connections, restoring: place))
+    let reopening = Task { await restored.observe() }
+    defer { reopening.cancel() }
+    try await waitFor { restored.model.snapshot != nil }
+    #expect(restored.model.selection == nil)
+    #expect(restored.place?.selected == place.selected)
+    await b.lock(false)
+    await restored.model.reconnect()
+    try await waitFor { restored.model.selection == id }
+  }
+
   @Test @MainActor func macMailboxRemovalKeepsLocalDraftsAndRecoveryInTheirProfile() async throws {
     let vault = DeliveryFixture()
     let draft = try vault.draft()

@@ -13,6 +13,7 @@ import Testing
   var cloud = [String: DraftRecordValue]()
   var refuseWrite = false
   var refuseForget = false
+  var refuseJournal = false
   var loseReply = false
   var stale = false
   var retained: [String] = []
@@ -23,7 +24,12 @@ import Testing
   var stored = [String: Data]()
   var failAfterImport = false
 
-  func profile(_ connection: String) throws -> String { "personal" }
+  var invalidated = false
+
+  func profile(_ connection: String) throws -> String {
+    if invalidated { throw DraftFailure.stale }
+    return "personal"
+  }
   func read() async throws -> (revision: Int, document: String?) {
     let snapshot = (revision, document)
     let hook = beforeRead
@@ -59,6 +65,7 @@ import Testing
 
   func recoveries() async throws -> [DraftJournal] { Array(recovery.values) }
   func journal(id: String, document: String, assets: [String]) async throws -> String {
+    if invalidated || refuseJournal { throw DraftFailure.stale }
     if failAfterImport && !stored.isEmpty {
       failAfterImport = false
       throw DraftFailure.unavailable

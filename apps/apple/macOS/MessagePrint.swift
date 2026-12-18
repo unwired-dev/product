@@ -43,6 +43,8 @@ final class MessagePrint: NSObject, WKNavigationDelegate {
     info.isVerticallyCentered = false
     info.horizontalPagination = .fit
     let operation = view.printOperation(with: info)
+    // WebKit's printing view starts with a zero frame, which the print panel can trap on.
+    operation.view?.frame = view.bounds
     operation.runModal(
       for: window, delegate: self, didRun: #selector(done(_:success:context:)), contextInfo: nil)
   }

@@ -2,6 +2,12 @@ import Foundation
 import MailDomain
 import Observation
 
+/// An editor's last text, kept while a registration change replaces its repository.
+public struct UnsavedDraft {
+  let session: DraftSession
+  let edit: Draft
+}
+
 // One open composer. Only explicit Save commits the authored version. The first
 // edit starts the journal deadline, so continuous typing cannot postpone it.
 @Observable @MainActor public final class DraftSession {
@@ -29,12 +35,14 @@ import Observation
   // A restored Draft keeps its ID, so compare the saved version too.
   public func isEditing(_ draft: Draft) -> Bool { !closed && base.sameContent(as: draft) }
 
-  private let repository: DraftRepository
+  let repository: DraftRepository
   private let profile: String
-  private var base: Draft
+  private(set) var base: Draft
   private var timer: Task<Void, Never>?
   private var writing: Task<Void, Error>?
   private var busy = false
+  private var discarding = false
+  private var waiting = [CheckedContinuation<Void, Never>]()
   private var pendingMoves = [(Draft, Draft)]()
   private var checkpoints = [(version: Draft, token: String)]()
   private var staged = [String: DraftAsset]()
@@ -85,12 +93,18 @@ import Observation
     try await task.value
   }
 
-  /// Keep `edit` recoverable for the same account after this session's repository is replaced.
-  package func handOff(_ edit: Draft, to next: DraftRepository) {
-    guard !closed, next.vault.accountID == repository.vault.accountID,
-      !base.sameContent(as: edit)
-    else { return }
-    next.adopt(edit, base: base)
+  /// Stop editing without saving. A Draft that the user is discarding has nothing to keep.
+  package func retire(_ edit: Draft) -> UnsavedDraft? {
+    guard !closed else { return nil }
+    closed = true
+    timer?.cancel()
+    return discarding ? nil : UnsavedDraft(session: self, edit: edit)
+  }
+
+  // A Save or checkpoint that started before `retire` still decides what is left to keep.
+  func settle() async {
+    if busy { await withCheckedContinuation { waiting.append($0) } }
+    _ = await writing?.result
   }
 
   private func writeCheckpoint(_ edit: Draft, base: Draft) async throws {
@@ -154,6 +168,8 @@ import Observation
     busy = false
     for (original, copy) in pendingMoves { follow(original, to: copy) }
     pendingMoves.removeAll()
+    for waiter in waiting { waiter.resume() }
+    waiting.removeAll()
   }
 
   package var changed: Bool { !base.sameContent(as: value) }
@@ -199,6 +215,8 @@ import Observation
   }
 
   package func close(_ action: Close) async throws {
+    discarding = action == .discard || action == .empty
+    defer { discarding = false }
     try await freeze()
     defer { unfreeze() }
     if action == .discard || action == .empty {

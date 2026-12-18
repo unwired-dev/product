@@ -50,9 +50,9 @@ struct DesktopContent: View {
         }
       } else {
         ContentUnavailableView {
-          Label("Inbox Unavailable", systemImage: "lock")
+          Label(catalog.text("native.inboxUnavailable"), systemImage: "lock")
         } actions: {
-          Button("Try Again") { MacRuntime.shared.start() }
+          Button(catalog.text("common.retry")) { MacRuntime.shared.start() }
         }
       }
     }
@@ -230,7 +230,7 @@ private struct InboxBar: View {
         if !Task.isCancelled { inbox.search(query) }
       }
       if !query.isEmpty {
-        Button("Clear Search", systemImage: "xmark.circle.fill") { query = "" }
+        Button(catalog.text("search.clear"), systemImage: "xmark.circle.fill") { query = "" }
           .labelStyle(.iconOnly).buttonStyle(.plain)
       }
     }
@@ -251,7 +251,7 @@ private struct InboxBar: View {
     .background {
       GeometryReader { bounds in
         LinearGradient(
-          colors: [.clear, Color(nsColor: .textBackgroundColor)], startPoint: .top,
+          colors: [.clear, MailColors(scheme: scheme).content], startPoint: .top,
           endPoint: .bottom
         )
         .padding(.leading, bounds.size.width > 900 ? 252 : 0)

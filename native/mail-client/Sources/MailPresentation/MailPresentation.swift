@@ -100,8 +100,7 @@ import Observation
   func observe(
     profile: String, view: MailView = .inboxes, pins: Set<MailboxProjection.PinID> = [],
     query: String = "", initialPages: Int = 0,
-    restoring: @escaping @MainActor ([MailboxProjection.Row]) -> MailboxProjection.ID? = { _ in nil
-    }
+    restoring: @escaping @MainActor (MailboxProjection) -> MailboxProjection.ID? = { _ in nil }
   ) async {
     guard !Task.isCancelled else { return }
     let previous = window
@@ -129,11 +128,10 @@ import Observation
         [weak self] value, ready in
         guard let self, window === coordinator else { return }
         let subject = selected?.message.subject
-        let first = snapshot == nil
         snapshot = value
         if value.spamRejected { failed = true }
         loadedQuery = query
-        if first, let id = restoring(value.rows) { select(id) }
+        if let id = restoring(value) { select(id) }
         if !saving { archived = ready }
         if subject != selected?.message.subject { assistance?.cancel() }
         if selection != nil && selected == nil { select(nil) }

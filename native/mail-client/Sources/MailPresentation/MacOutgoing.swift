@@ -166,8 +166,15 @@
         ])
     }
 
+    static func text(_ block: Draft.Block) -> String {
+      if let spans = block.spans { return spans.map(\.text).joined() }
+      return (block.rows ?? []).map { row in
+        row.map { $0.blocks.map(text).joined(separator: " ") }.joined(separator: "\t")
+      }.joined(separator: "\n")
+    }
+
     private func text(_ draft: Draft) -> String {
-      draft.body.map { $0.spans?.map(\.text).joined() ?? "" }.joined(separator: "\n")
+      draft.body.map(Self.text).joined(separator: "\n")
     }
 
     private func edited(_ draft: Draft) -> String {
@@ -301,7 +308,7 @@
               .padding(.bottom, folder == .drafts ? 12 : 16)
             VStack(alignment: .leading, spacing: 17) {
               ForEach(draft.body.indices, id: \.self) { index in
-                Text(draft.body[index].spans?.map(\.text).joined() ?? "")
+                Text(Self.text(draft.body[index]))
               }
             }.font(.title3).lineSpacing(4).textSelection(.enabled)
           }.frame(maxWidth: .infinity, alignment: .leading)

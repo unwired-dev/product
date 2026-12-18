@@ -123,19 +123,34 @@ struct Recovery: Codable {
     }
   }
 
-  // A registration change retires the repository that opened an editor. Journal its unsaved
-  // edit here, before any window lists recoveries, so the same question offers it back.
-  func adopt(_ edit: Draft, base: Draft) {
+  // A registration change retires the repository that opened an editor. Journal the unsaved
+  // edits here, before any window lists recoveries, so the same question offers them back.
+  public func adopt(_ unsaved: [UnsavedDraft]) {
     let prior = adopting
     adopting = Task {
       await prior?.value
-      do {
-        try await readRecovery()
-        let token = try await record(edit, base: base)
-        previous?[edit.id] = Recovery(version: edit, base: base, token: token)
-      } catch {
-        // The last checkpoint on disk stays recoverable.
+      // A Draft has one recovery record, so the newest of two windows' edits goes last.
+      for draft in unsaved.sorted(by: { $0.edit.updatedAt < $1.edit.updatedAt }) {
+        await adopt(draft)
       }
+    }
+  }
+
+  private func adopt(_ unsaved: UnsavedDraft) async {
+    let edit = unsaved.edit
+    await unsaved.session.settle()
+    let base = unsaved.session.base
+    guard unsaved.session.repository.vault.accountID == vault.accountID,
+      // A completed Save moved the base to this edit or to its conflict copy.
+      base.id == edit.id, !base.sameContent(as: edit), (try? edit.validate()) != nil
+    else { return }
+    do {
+      try await readRecovery()
+      let token = try await record(edit, base: base)
+      previous?[edit.id] = Recovery(version: edit, base: base, token: token)
+    } catch {
+      // The editor's last checkpoint is still on disk. Offer that.
+      if let record = try? await records()[edit.id] { previous?[edit.id] = record }
     }
   }
 
@@ -146,14 +161,23 @@ struct Recovery: Codable {
   }
 
   private func loadRecovery() async throws {
-    await adopting?.value
-    try await readRecovery()
+    repeat {
+      while let task = adopting {
+        await task.value
+        if adopting == task { adopting = nil }
+      }
+      try await readRecovery()
+    } while adopting != nil
   }
 
   private func readRecovery() async throws {
     guard previous == nil else { return }
+    let records = try await records()
+    if previous == nil { previous = records }
+  }
+
+  private func records() async throws -> [String: Recovery] {
     let entries = try await vault.recoveries()
-    guard previous == nil else { return }
     var records = [String: Recovery]()
     for entry in entries {
       let data = Data(entry.document.utf8)
@@ -170,7 +194,7 @@ struct Recovery: Codable {
       recovery.token = entry.token
       records[entry.id] = recovery
     }
-    previous = records
+    return records
   }
 
   // A peer tombstone can commit before an editor checkpoints under its new
