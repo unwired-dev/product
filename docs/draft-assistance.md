@@ -188,7 +188,10 @@ results for changed details on Mac, and on iPhone and iPad.
     original and rewritten value (a changed link says it goes somewhere else; an
     uncertain one says it can't be confirmed as the same date, number, amount
     or link) and lists the
-    kept details. Matching preserves occurrence counts and the order inside each
+    kept details. It never lists a detail it does not check, such as a name, and
+    never sums up the edits ([iPhone](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=820-44397),
+    [iPad](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=817-121613)).
+    Matching preserves occurrence counts and the order inside each
     complete detail; it ignores the order of separate details. Reassigning the
     same values to different people or sentences still needs the person's reading.
     The apply action then becomes **Use Rewrite with Changes**,

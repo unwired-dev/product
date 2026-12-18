@@ -166,6 +166,16 @@ Core Spotlight mail indexing is separately off by default and stored as a device
 - Locking does not suspend background mail work, but Spotlight results for that Profile must be rebuilt by the indexing path after a later authenticated unlock.
 - The integration layer that adds multi-Profile selection must call the interruption model with the selected Profile identity; the Default Profile remains the safe fallback until then.
 
+### Amendment — 2026-12-18: Unresolved Quiet conflicts
+
+The product owner decided what applies while two Trusted Devices' changes to the
+same Quiet or Quiet Schedule value wait for an explicit choice
+([ADR 0022](product-sync.md#adr-0022-save-workflow-preferences-offline-with-explicit-conflicts)):
+the quieter value, the one that holds back more notifications, such as Quiet over
+Notify or an end at 7:30 over 7:00. An unresolved conflict therefore never shows a
+notification that one device was told to hold back. The choice then applies on
+every Trusted Device.
+
 ## ADR 0055: Integrate Profile-scoped Settings behind the release gate
 
 Status: released by issue #133 after the gate's dependencies closed. The adaptive Settings

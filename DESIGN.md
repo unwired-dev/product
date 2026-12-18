@@ -731,7 +731,12 @@ form accessories, keyboards, status bar).
   the Mac's card at 1.15×, 23pt beneath the format bar, its marker 12/15 medium
   and its message 17/25. On the Mac a running request shows that card too, with
   its marker, a 16pt activity indicator and its text, and Cancel alone on its row
-  ([#3280](https://github.com/unwired-dev/product/issues/3280)). Draft Translate keeps its rimmed panel. With an
+  ([#3280](https://github.com/unwired-dev/product/issues/3280)). On iPhone and iPad the
+  results of Generate a Draft…, Suggest Reply and Translate to… use that same
+  tinted card ([iPhone](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3279-3393),
+  [iPad](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3280-7953));
+  until [#4377](https://github.com/unwired-dev/product/issues/4377) builds it, Draft
+  Translate keeps its rimmed panel there. It keeps that panel on the Mac. With an
   expanded iPad reply, or the iPhone sheet with the keyboard hidden, the card
   sits in the composer chrome the
   [#3258 frames](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=2832-2)
@@ -796,6 +801,26 @@ form accessories, keyboards, status bar).
   destinations end in a 17pt semibold `chevron.right` in `labelTertiary`. An
   iPhone pop-up's `chevron.up.chevron.down` is light, 12.3pt and at 88.5%
   opacity in its 22pt `fill/control` disc, to match the frames' softer artwork.
+- **Quiet settings on iPhone and iPad:** in Notifications, a Profile
+  Interruptions row opens the Quiet menu with the current end time checked and
+  End Quiet last ([iPhone](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3244-2934),
+  [iPad](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3247-6348)).
+  An edited row says Waiting to sync until Private Sync confirms it. When two
+  devices changed the same value, a Status Card directly above its group offers
+  Keep This iPhone (or iPad) and Keep with the other device's name, and each
+  version has a row with its device and time. Until the person chooses, the
+  [quieter value applies](docs/adr/profiles.md#amendment--2026-12-18-unresolved-quiet-conflicts)
+  ([iPhone](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3259-2670),
+  [iPad](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3260-6616),
+  [#4378](https://github.com/unwired-dev/product/issues/4378)).
+- **Account setup forms on iPhone and iPad:** iCloud Mail opens the IMAP form with
+  only Email Address and Password; Sign In appears once both are filled and the
+  form names both servers ([iPhone](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3208-284),
+  [iPad](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3208-2663)).
+  Continue stays enabled with an empty Recovery Key and shows an inline
+  `status/destructive` error, not an alert
+  ([iPhone](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3213-404),
+  [iPad](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3214-842)).
 - **Icons:** SF Symbols only, regular weight, tinted with a color token. The
   approved compose Writing tools control uses `sparkles`; other controls never use
   sparkle or "AI" iconography. A provider tile in Add a Mailbox shows an SF
