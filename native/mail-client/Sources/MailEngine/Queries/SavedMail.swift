@@ -90,7 +90,11 @@ extension MailboxWorker {
           available = body != nil
           coverage.checkedBodies += 1
           if body != nil { coverage.savedBodies += 1 }
-        } catch let error as MailboxFailure where error != .unavailable { throw error } catch {
+        } catch let error as MailboxFailure where error != .unavailable {
+          throw error
+        } catch is CancellationError {
+          throw CancellationError()
+        } catch {
           coverage.bodyFailure = true
         }
         guard query.matches(message, body: body) else { continue }

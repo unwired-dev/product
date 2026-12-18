@@ -65,7 +65,7 @@ extension AppleSession: NotificationOperations {
     guard let connection else {
       center.removeAllPendingNotificationRequests()
       center.removeAllDeliveredNotifications()
-      center.setBadgeCount(0) { _ in }
+      Task { try? await center.setBadgeCount(0) }
       return
     }
     Task {

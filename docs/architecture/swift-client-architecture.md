@@ -753,8 +753,11 @@ lists 100 messages or folds changes into at most 20 existing segments.
 `GmailHistoryStore` uses the vault's existing encrypted segment commit and
 read operations. A lost revision race retries from the winning document at
 most twice. Windows share foreground refreshes. Background work yields to
-refreshes and explicit body reads. Identical body opens share the worker's
-load, with two body reads per connection and four per account.
+refreshes and explicit body reads. Cancelling the last caller of a refresh or
+backfill step cancels its work, and the next one starts after that work ends.
+A caller cancelled while it waits in a queue leaves it at once. Identical body
+opens share the worker's load, with two body reads per connection and four per
+account.
 
 The [queue](../../native/mail-client/Sources/MailEngine/ActionQueue.swift)
 saves each intent before publishing its projection. The account calls

@@ -37,7 +37,14 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore {
   private(set) var admissions = [[String]]()
   private(set) var savedBodies = [String: String]()
 
-  func body(id: String, readOnly: Bool) -> String? { savedBodies[id] }
+  private var onBody: (@Sendable () async throws -> Void)?
+  func beforeBody(_ action: @Sendable @escaping () async throws -> Void) { onBody = action }
+  func body(id: String, readOnly: Bool) async throws -> String? {
+    let action = onBody
+    onBody = nil
+    try await action?()
+    return savedBodies[id]
+  }
   func cache(_ document: String, id: String, protectedIDs: [String], revision: MailboxRevision)
     throws(MailboxFailure)
   {

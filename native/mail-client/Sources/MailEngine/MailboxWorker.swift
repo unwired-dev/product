@@ -98,7 +98,7 @@ public actor MailboxWorker {
   public private(set) var searchLimited = false
   private var roles: GraphReader.Roles = [:]
   private var failedFolders = Set<String>()
-  private var categoryWaiters: [CheckedContinuation<Void, Never>]?
+  private let categoryEdits = WaitLine()
   private var historyRun = GraphReader.HistoryRun()
   let owner: MailboxOwner
   private let now: @Sendable () -> Int64
@@ -1019,12 +1019,18 @@ public actor MailboxWorker {
           }
           if step.done { state.synchronizedAt = max(started, state.synchronizedAt ?? "") }
           try await commit(state, over: base)
-          if !step.arrivals.isEmpty { await arrived(step.arrivals) }
+          await report(step.arrivals)
           if step.done { return }
           break
         } catch MailboxFailure.conflict where attempt < 2 { catalog = nil }
       }
     }
+  }
+
+  // The commit already passed these arrivals, so no later refresh finds them again.
+  private func report(_ arrivals: [InboxMessage]) async {
+    guard !arrivals.isEmpty else { return }
+    await withTaskCancellationShield { await arrived(arrivals) }
   }
 
   /// One opportunity advances one page or fold. Let foreground work run between steps.
@@ -1197,11 +1203,7 @@ actor BodyReads {
       loads[connection, default: 0] >= 2 || loads.values.reduce(0, +) >= 4
     {
       try Task.checkCancellation()
-      await withTaskCancellationHandler {
-        await wait(account)
-      } onCancel: {
-        Task { await self.wake(account) }
-      }
+      await wait(account)
     }
     try Task.checkCancellation()
     active[account, default: [:]][connection, default: 0] += 1
@@ -1218,17 +1220,23 @@ actor BodyReads {
   }
 
   private func wait(_ account: String) async {
-    await withCheckedContinuation { waiting[account, default: []].append($0) }
+    await withTaskCancellationHandler {
+      await withCheckedContinuation { waiting[account, default: []].append($0) }
+    } onCancel: {
+      Task { await self.wake(account) }
+    }
   }
 
-  func idle(_ account: String) async {
-    while interactive[account] != nil { await wait(account) }
+  func idle(_ account: String) async throws {
+    while interactive[account] != nil {
+      try Task.checkCancellation()
+      await wait(account)
+    }
   }
 }
 
 actor ReadScheduler {
-  private var available = 4
-  private var waiting = [CheckedContinuation<Void, Never>]()
+  private let slots = WaitLine(slots: 4)
 
   // Page fan-out and action reconciliation share the connection's four slots.
   func metadata(_ id: GmailMessageID, on transport: any GmailTransport) async throws -> GmailReply {
@@ -1236,20 +1244,11 @@ actor ReadScheduler {
   }
 
   func metadata(_ operation: @Sendable () async throws -> GmailReply) async throws -> GmailReply {
-    if available > 0 {
-      available -= 1
-    } else {
-      await withCheckedContinuation { waiting.append($0) }
-    }
-    defer {
-      if waiting.isEmpty { available += 1 } else { waiting.removeFirst().resume() }
-    }
-    try Task.checkCancellation()
-    return try await operation()
+    try await slots.run(operation)
   }
 
-  private var current: Task<Void, Error>?
-  private var speculative: Task<Bool, Error>?
+  private var current: SharedWork<Void>?
+  private var speculative: SharedWork<Bool>?
   private struct BodyLoad {
     let task: Task<CachedBody?, Error>
     var readers = Set<UUID>()
@@ -1292,29 +1291,50 @@ actor ReadScheduler {
   }
 
   func refresh(_ operation: @escaping @Sendable () async throws -> Void) async throws {
-    if let current { return try await current.value }
-    let active = speculative
-    let task = Task {
-      _ = await active?.result
-      try await operation()
+    try Task.checkCancellation()
+    if let current, current.join() { return try await current.value() }
+    // Abandoned work can still be committing. Never run beside it.
+    let abandoned = current?.task
+    let active = speculative?.task
+    let work = SharedWork(
+      Task {
+        _ = await abandoned?.result
+        _ = await active?.result
+        try Task.checkCancellation()
+        try await operation()
+      })
+    current = work
+    defer { if current === work { current = nil } }
+    try await work.value()
+  }
+
+  // Backfill follows a refresh without keeping it alive. A cancelled refresh did not fail.
+  private func afterRefresh() async throws {
+    while let work = current {
+      let result = await work.task.result
+      if !work.task.isCancelled { try result.get() }
+      if current === work { return }
     }
-    current = task
-    defer { current = nil }
-    try await task.value
   }
 
   func background(_ account: String, _ operation: @escaping @Sendable () async throws -> Bool)
     async throws -> Bool
   {
-    if let current { try await current.value }
-    await BodyReads.shared.idle(account)
-    if let current { try await current.value }
-    if let speculative { return try await speculative.value }
+    try await afterRefresh()
+    try await BodyReads.shared.idle(account)
+    try await afterRefresh()
     try Task.checkCancellation()
-    let task = Task(priority: .utility) { try await operation() }
-    speculative = task
-    defer { speculative = nil }
-    return try await task.value
+    if let speculative, speculative.join() { return try await speculative.value() }
+    let abandoned = speculative?.task
+    let work = SharedWork(
+      Task(priority: .utility) {
+        _ = await abandoned?.result
+        try Task.checkCancellation()
+        return try await operation()
+      })
+    speculative = work
+    defer { if speculative === work { speculative = nil } }
+    return try await work.value()
   }
 }
 
@@ -1368,7 +1388,7 @@ extension MailboxWorker {
         failedFolders.remove(view)
         try await commit(state, over: base)
         discover = false
-        if !step.arrivals.isEmpty { await arrived(step.arrivals) }
+        await report(step.arrivals)
         if step.done { views.removeFirst() }
         if views.isEmpty { return }
         conflicts = 0
@@ -1519,18 +1539,12 @@ extension MailboxWorker {
   /// Creation and recoloring return Graph's saved value. A successful deletion returns nil.
   public func changeCategory(_ edit: CategoryEdit, in inbox: Inbox) async throws -> GraphCategory? {
     guard let graph else { throw MailboxFailure.invalidated }
-    if categoryWaiters == nil {
-      categoryWaiters = []
-    } else {
-      await withCheckedContinuation { categoryWaiters?.append($0) }
-    }
-    defer {
-      if categoryWaiters?.isEmpty == true {
-        categoryWaiters = nil
-      } else {
-        categoryWaiters?.removeFirst().resume()
-      }
-    }
+    return try await categoryEdits.run { try await edited(edit, graph: graph, in: inbox) }
+  }
+
+  private func edited(_ edit: CategoryEdit, graph: GraphReader, in inbox: Inbox) async throws
+    -> GraphCategory?
+  {
     switch edit {
     case .create(let name, let color):
       guard GraphCategory.label(name) != nil, GraphCategory.validColor(color) else {
@@ -1604,7 +1618,7 @@ extension MailboxWorker {
         }
         try Task.checkCancellation()
         try await commit(next.snapshot(), over: base, files: files)
-        if !arrivals.isEmpty { await arrived(arrivals) }
+        await report(arrivals)
         return
       } catch MailboxFailure.conflict where attempt < 2 { continue }
     }
