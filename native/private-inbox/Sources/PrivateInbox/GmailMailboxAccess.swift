@@ -430,6 +430,7 @@ extension GmailMailboxAccess {
     case move(UInt32, String, String), copy(UInt32, String, String), expunge(UInt32), receipt(
       String)
     case history(String, UInt32, UInt32?, [UInt32])
+    case append(String, Data, [String], Date?)
   }
 
   // Only one queue head can be in flight per connection. Hold its answer before
@@ -470,7 +471,7 @@ extension GmailMailboxAccess {
           Task { @MainActor in self.closeIMAP(session) }
         }
         switch request {
-        case .move, .copy, .mark, .expunge: break
+        case .move, .copy, .mark, .expunge, .append: break
         default: try Task.checkCancellation()
         }
         return data
@@ -571,6 +572,15 @@ extension GmailMailboxAccess {
       return try await store.imapExpunge(
         connection: connection, address: address, generation: generation, session: session, uid: uid
       )
+    case .append(let folder, let message, let flags, let date):
+      let stored = try flags.map { name in
+        guard let flag = ImapStoredFlag(rawValue: name) else { throw RegistrationError.unavailable }
+        return flag
+      }
+      return try await store.imapAppendMoved(
+        connection: connection, address: address, generation: generation, session: session,
+        folder: folder, message: message, flags: stored, date: date,
+        permitted: { (try? self.validate()) != nil })
     }
   }
 }

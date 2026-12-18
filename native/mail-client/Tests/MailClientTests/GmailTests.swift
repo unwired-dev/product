@@ -30,6 +30,8 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore {
   private(set) var requests = 0
   private(set) var mailboxReads = 0
   private var fullMessage: String?
+  private(set) var rawSources = [String: Data]()
+  func supplyRaw(_ id: String, _ bytes: Data) { rawSources[id] = bytes }
   func supplyMessage(_ json: String) { fullMessage = json }
   private(set) var bodyRequests = 0
   private(set) var admissions = [[String]]()

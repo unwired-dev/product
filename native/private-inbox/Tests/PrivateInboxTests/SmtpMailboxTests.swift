@@ -255,7 +255,7 @@ extension PrivateInboxTests {
     let session = try await SwiftMailImap().open(imap, password: "synthetic-password")
     do {
       #expect(try await session.search("Sent", for: sent, newest: 1).total == 0)
-      try await session.append("Sent", message: copy)
+      _ = try await session.append("Sent", message: copy, flags: [.seen], date: nil)
       #expect(try await session.search("Sent", for: sent, newest: 1).total == 1)
       await session.close()
     } catch {

@@ -44,6 +44,8 @@ public actor SearchCoordinator {
   private var current = MailboxProjection()
   public private(set) var selection = Set<MailboxProjection.ID>()
   private var receipts = [MailboxScope: MailboxWorker.Undo]()
+  // The latest move into another connection, which Undo reverses instead of `receipts`.
+  private var moved: (scope: MailboxScope, id: UUID)?
   private var changing = false
 
   public init(account: MailboxScope.Account, profile: String, workers: [MailboxWorker]) throws {
@@ -65,6 +67,7 @@ public actor SearchCoordinator {
     current = MailboxProjection()
     selection = []
     receipts = [:]
+    moved = nil
     let opened = sources.values
     sources = [:]
     await Windows.shared.remove(self)
@@ -292,6 +295,55 @@ public actor SearchCoordinator {
 
   public func offers(_ action: Action) -> Bool { plan(action) != nil }
 
+  public struct MoveTarget: Sendable, Hashable {
+    public let scope: MailboxScope
+    public let folder: String
+  }
+
+  // The selected message's folders in this Profile's other connections, where both providers
+  // support a cross-provider move (ADR 0011: capabilities, not provider names).
+  public func moveTargets() async -> [MoveTarget] {
+    guard let (row, source) = moving(), source.worker.readsSource else { return [] }
+    var targets = [MoveTarget]()
+    for worker in workers where worker.scope != row.id.thread.scope && worker.takesCopies {
+      targets += await worker.copyFolders().map { MoveTarget(scope: worker.scope, folder: $0) }
+    }
+    return targets
+  }
+
+  public func move(to target: MoveTarget) async throws -> Outcome {
+    guard let (row, source) = moving(),
+      let worker = workers.first(where: { $0.scope == target.scope })
+    else { throw MailboxFailure.invalidated }
+    changing = true
+    if observer == nil { request = UUID() }
+    defer { changing = false }
+    selection = []
+    receipts = [:]
+    moved = nil
+    do {
+      let id = try await source.worker.transfer(
+        row.source, in: source.inbox, to: worker, folder: target.folder)
+      if !closed { moved = (row.id.thread.scope, id) }
+    } catch MailboxFailure.deviceRevoked {
+      throw await revoke()
+    }
+    var outcome = Outcome()
+    outcome.changed = 1
+    outcome.hasUndo = moved != nil
+    return outcome
+  }
+
+  private func moving() -> (MailboxProjection.Row, Source)? {
+    guard !changing, !closed, selection.count == 1,
+      let row = current.rows.first(where: { selection.contains($0.id) }), row.message.draft != true,
+      row.message.inView("INBOX"),
+      let status = current.coverage.first(where: { $0.scope == row.id.thread.scope }),
+      !status.cacheOnly, status.failure == nil, let source = sources[row.id.thread.scope]
+    else { return nil }
+    return (row, source)
+  }
+
   public func apply(_ action: Action, reportSpamFailure: (@Sendable () -> Void)? = nil) async throws
     -> Outcome
   {
@@ -301,6 +353,7 @@ public actor SearchCoordinator {
     defer { changing = false }
     selection = []
     receipts = [:]
+    moved = nil
     var outcome = Outcome()
     typealias Part = (MailboxScope, Int, MailboxWorker.Undo?, MailboxFailure?)
     try await withThrowingTaskGroup(of: Part.self) { group in
@@ -331,6 +384,10 @@ public actor SearchCoordinator {
   }
 
   public func canUndo() async -> Bool {
+    if let moved {
+      guard !closed, let source = sources[moved.scope] else { return false }
+      return await source.worker.permitsTransferUndo(moved.id) && self.moved?.id == moved.id
+    }
     guard !closed, !receipts.isEmpty else { return false }
     let checking = receipts
     for (scope, undo) in checking {
@@ -346,12 +403,23 @@ public actor SearchCoordinator {
   }
 
   public func undo() async throws -> Outcome {
-    guard !changing, !closed, !receipts.isEmpty else { throw MailboxFailure.invalidated }
+    guard !changing, !closed, !receipts.isEmpty || moved != nil else {
+      throw MailboxFailure.invalidated
+    }
     changing = true
     if observer == nil { request = UUID() }
     defer { changing = false }
     guard await canUndo() else { throw revoked ? MailboxFailure.deviceRevoked : .unavailable }
     var outcome = Outcome()
+    if let moved {
+      guard let source = sources[moved.scope] else { throw MailboxFailure.invalidated }
+      do { try await source.worker.undoTransfer(moved.id) } catch MailboxFailure.deviceRevoked {
+        throw await revoke()
+      }
+      if self.moved?.id == moved.id { self.moved = nil }
+      outcome.changed = 1
+      return outcome
+    }
     for (scope, undo) in receipts {
       guard let source = sources[scope] else { throw MailboxFailure.invalidated }
       do {

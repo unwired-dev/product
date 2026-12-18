@@ -139,7 +139,10 @@ struct InboxState: Codable, Sendable {
   var labelsLimited: Bool?
   var graphHistory: GraphHistory?
   var imap: IMAPState?
+  var transfers: [Transfer]?
   var isGraph: Bool { checkpoint.kind.hasPrefix("graph-") }
+  // A message moving to another connection has left every view of this one.
+  func moving(_ id: String) -> Bool { transfers?.contains { $0.message.id == id } == true }
 
   private func validCheckpoint(graph: Bool) -> Bool {
     if graph {
@@ -172,9 +175,18 @@ struct InboxState: Codable, Sendable {
           [
             "messages", "pending", "version", "checkpoint", "notificationHistoryId",
             "synchronizedAt", "labels", "views", "history", "graphHistory", "labelsLimited",
+            "transfers",
           ].contains($0.key)
         })
     else { throw MailboxFailure.unavailable }
+    let transfers = state.transfers ?? []
+    guard !graph || transfers.isEmpty, Set(transfers.map(\.id)).count == transfers.count,
+      Set(transfers.map(\.message.id)).count == transfers.count,
+      transfers.allSatisfy({
+        $0.valid && $0.owner.account == owner.account && $0.owner.connection == owner.connection
+          && $0.owner.epoch == owner.epoch
+      })
+    else { throw MailboxFailure.invalidated }
     for item in state.pending ?? [] {
       guard item.owner.account == owner.account, item.owner.connection == owner.connection,
         item.owner.epoch == owner.epoch, graph ? item.action.graphValid : item.action.valid,
@@ -278,6 +290,8 @@ struct InboxState: Codable, Sendable {
       rows[row.id] = row.withLabels(
         isGraph ? item.action.graphApplied(to: row.labels) : item.action.applied(to: row.labels))
     }
+    // A message moving to another connection leaves at once, as a same-connection move does.
+    for item in transfers ?? [] { rows[item.message.id] = nil }
     let sorted = rows.values.filter { $0.inView("INBOX") }.sorted(by: InboxMessage.newer)
     return Array(sorted.prefix(max(200, messages.count)))
   }

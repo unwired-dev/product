@@ -102,8 +102,20 @@ extension PrivateInboxTests {
     do {
       let copy = ImapSearchCriterion.messageId(messageId("Implicit"))
       #expect(try await sent.search("Sent", for: copy, newest: 1).total == 0)
-      try await sent.append("Sent", message: message("Implicit"))
+      _ = try await sent.append("Sent", message: message("Implicit"), flags: [.seen], date: nil)
       #expect(try await sent.search("Sent", for: copy, newest: 1).total == 1)
+      // A message moved from another connection arrives byte for byte, its 8-bit body included.
+      let moved =
+        Data(
+          ("Message-ID: <moved-\(token)@example.test>\r\nSubject: Moved\r\n"
+            + "Content-Type: text/plain; charset=iso-8859-1\r\n"
+            + "Content-Transfer-Encoding: 8bit\r\n\r\nCaf").utf8) + Data([0xE9, 0x0D, 0x0A])
+      let filed = try #require(
+        try await sent.append("Archive", message: moved, flags: [.flagged], date: nil))
+      let stored = try await imapProvider.message(
+        imap(ports[0], "alex"), password: password, folder: "Archive",
+        uidValidity: filed.uidValidity, uid: filed.uid, limit: RegistrationStore.imapMessageLimit)
+      #expect(stored == moved)
       await sent.close()
     } catch {
       await sent.close()

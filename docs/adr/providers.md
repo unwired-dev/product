@@ -31,6 +31,77 @@ Provider Mail Actions will update local mailbox presentation immediately and per
 
 EWS action coalescing changes only scheduling: it does not change credential handling, expose additional mail content, or move persistence outside the existing device-local Pending Provider Action boundary.
 
+### Amendment — 2026-12-18: Move to another provider's Mailbox Connection
+
+The product owner approved on 2026-12-17 that Move may target a folder in
+another Mailbox Connection of the same Profile, including one with another
+provider ([#4352](https://github.com/unwired-dev/product/issues/4352)). Such a
+move is two ordered steps on two connections, never a cross-provider
+transaction.
+
+- **Queue and order.** The move is one Pending Provider Action on the source
+  connection, kept in its device-local encrypted mailbox state. The message
+  leaves the source's presentation at once. Each attempt revalidates the
+  Trusted Device through each connection's own provider write. It reads the
+  source's original RFC 5322 bytes, copies them into the destination folder
+  and confirms the copy. Only then does it queue the source message's move to
+  the source's Trash, which the source queue settles like any other action. A
+  later action on the same message waits behind the move.
+- **What moves.** The original bytes move unchanged: headers, body and
+  attachments, including 8-bit content that is not UTF-8. Read state and the
+  star become the destination's `\Seen` and `\Flagged` flags, and the received
+  date becomes its `INTERNALDATE`. Labels, categories, other folder
+  memberships and the Thread stay with the source
+  ([ADR 0009](#adr-0009-keep-thread-identity-scoped-to-one-mailbox-connection)).
+  So do product-owned state such as Pins. Drafts are not offered.
+- **At the source.** The source message moves to the source's Trash, where the
+  provider keeps it recoverable for its own retention period (Gmail empties
+  Trash after 30 days). In Gmail, trashing removes the message from all its
+  labels. The client never expunges or permanently deletes the source.
+- **Proof of the copy.** A move requires exactly one valid `Message-ID` in the
+  source bytes; without one no copy could be proven, so the move is refused,
+  nothing is copied and the message returns. Before its first APPEND the
+  action records the destination folder's `UIDVALIDITY` and `UIDNEXT`. A copy
+  counts as this move's only when it has that `UIDVALIDITY`, the same
+  `Message-ID` and a UID at or above the recorded `UIDNEXT`, or when the
+  server's `APPENDUID` names it. A copy the destination already held, such as
+  the same message delivered to both accounts, is never mistaken for it.
+- **Failure and partial copies.** An interrupted or ambiguous attempt
+  reconciles before it retries: if the destination holds this move's copy, it
+  is not appended again and the source is trashed once. A changed
+  `UIDVALIDITY` cannot prove either outcome, so the action stops as
+  user-action-required. So does the fifth failed attempt, for example while
+  the destination is offline or needs reauthorization. The message stays out
+  of the source's presentation until the person retries or discards the
+  action. Discard returns it and leaves any copy the destination may hold. A
+  definite refusal (a missing destination folder, a rejected APPEND or no
+  usable `Message-ID`) appends nothing, returns the message and reports the
+  failure. Only the source queue waits on a blocked move; the destination's
+  queue continues.
+- **Undo.** Until an APPEND may have been sent, Undo removes the queued move
+  without a provider call. After the move completes, Undo queues the source
+  message's return from Trash, then queues this move's copy, named by its
+  recorded UID, for the destination's Trash. It never touches another copy,
+  and nothing is expunged. While a copy is being made, Undo is unavailable.
+- **Privacy.** The bytes travel from the device to the destination provider
+  over that connection's authenticated TLS session. They never reach Convex
+  or any other backend, are never written to disk and are never logged. They
+  are held in memory for one attempt, at most 40 MB, and each retry reads the
+  source again. The durable action holds only identifiers: the source message
+  and its metadata, the destination connection, Profile and folder, and the
+  recorded folder state. Logs and diagnostics carry neither the `Message-ID`
+  nor folder names. Destinations are limited to the same Product Account and
+  Profile when the move is offered, queued and dispatched. The copy then
+  synchronizes and caches like any other message of the destination.
+- **Capabilities.** A connection offers this move only when its adapter
+  declares the needed capability
+  ([ADR 0011](#adr-0011-preserve-provider-native-mail-adapters)): the source
+  reads original bytes and the destination accepts a byte-exact APPEND with
+  flags and date, and can move the copy to a trustworthy Trash for Undo. A
+  destination's Drafts, All Mail and Trash are not offered. Gmail sources and IMAP destinations, such as iCloud, ship
+  first. Gmail and Microsoft destinations and IMAP and Microsoft sources follow
+  in [#4392](https://github.com/unwired-dev/product/issues/4392).
+
 ## ADR 0031: Refresh On-Premises Exchange Connection OAuth authorization on device
 
 An On-Premises Exchange Connection uses OAuth 2.0 authorization code with PKCE through the system authentication session. The Apple target supplies the organization's HTTPS authorization endpoint, HTTPS token endpoint, public client identifier, callback scheme, and EWS scope. Unwired does not accept or bundle a client secret.

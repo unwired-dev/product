@@ -11,7 +11,9 @@ public actor MailboxWorker {
     var searchRevision: Int?
     var source: (segment: String?, original: InboxMessage)?
 
-    fileprivate func current(in state: InboxState) -> InboxMessage? {
+    func current(in state: InboxState) -> InboxMessage? {
+      // A message moving to another connection has left every view of this one.
+      if state.moving(message.id) { return nil }
       if let imap {
         guard let state = state.imap, !state.visible([imap]).isEmpty else { return nil }
         if searchRevision != nil { return message }
@@ -103,8 +105,10 @@ public actor MailboxWorker {
   private var bodyObservers = [UUID: @Sendable () -> Void]()
   private var searches = [UUID: UUID]()
   private var undoable = [UUID: Undo]()
+  // Cross-provider moves this process completed, until their Undo is used or replaced.
+  var moved = [UUID: (transfer: Transfer, uid: UInt32)]()
   private var undoInFlight = Set<UUID>()
-  private var published: InboxState?
+  private(set) var published: InboxState?
   private var latest = (revision: -1, cacheOnly: false, publication: 0)
   let reads = ReadScheduler()
   private var gmail: GmailReader {
@@ -208,7 +212,7 @@ public actor MailboxWorker {
 
   func takeSpamFailure(in inbox: Inbox) -> Bool { spamFailures.remove(inbox.id) != nil }
 
-  private var rejected: UUID? {
+  var rejected: UUID? {
     didSet {
       if let rejected {
         if let origin = spamOrigins.removeValue(forKey: rejected) {
@@ -233,7 +237,8 @@ public actor MailboxWorker {
   public init(
     mailbox: some MailboxStore, profile: String,
     arrived: @escaping @Sendable ([InboxMessage]) async -> Void = { _ in },
-    now: @escaping @Sendable () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) }
+    now: @escaping @Sendable () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) },
+    transferPeer: Bool = true
   ) {
     self.mailbox = mailbox
     if let transport = mailbox as? any GraphTransport, transport.isMicrosoft {
@@ -250,6 +255,7 @@ public actor MailboxWorker {
     owner = MailboxOwner(scope, profile: profile)
     self.now = now
     self.arrived = arrived
+    if imap != nil && transferPeer { TransferPeers.shared.add(self) }
   }
 
   public func open(profile: String) async throws -> Inbox {
@@ -276,7 +282,8 @@ public actor MailboxWorker {
     }
     result.cacheOnly = cacheOnly
     result.graph = state.isGraph
-    result.pending = state.imap?.pending?.count ?? state.pending?.count ?? 0
+    result.pending =
+      (state.imap?.pending?.count ?? state.pending?.count ?? 0) + (state.transfers?.count ?? 0)
     result.failedFolders = failedFolders
     result.paused = paused || gmailPause != nil
     result.refreshing = refreshing
@@ -421,7 +428,8 @@ public actor MailboxWorker {
           },
           pending: progress.pending,
           blocked: blockedMove?.token
-            ?? state.pending?.first.flatMap { $0.count >= 5 ? $0.id : nil },
+            ?? state.pending?.first.flatMap { $0.count >= 5 ? $0.id : nil }
+            ?? state.transfers?.first(where: \.isBlocked)?.id,
           rejected: rejected, labels: state.labels ?? [],
           labelsLimited: state.labelsLimited == true, graphRoles: Set(roles.values),
           imapRoles: imapRoles, imap: folderState,
@@ -430,7 +438,7 @@ public actor MailboxWorker {
     }
   }
 
-  private func read(displayOnly: Bool = false) async throws -> (MailboxDocument, InboxState) {
+  func read(displayOnly: Bool = false) async throws -> (MailboxDocument, InboxState) {
     guard scope.profile == nil || scope.profile == owner.profile else {
       throw MailboxFailure.invalidated
     }
@@ -463,11 +471,14 @@ public actor MailboxWorker {
         return (document, state.snapshot())
       }
       var state = try InboxState.decode(document.document, owner: owner, graph: graph != nil)
-      if state.pending?.contains(where: { $0.owner != owner }) == true {
+      if state.pending?.contains(where: { $0.owner != owner }) == true
+        || state.transfers?.contains(where: { $0.owner != owner }) == true
+      {
         // Another device moved this connection. The new Profile can read the Inbox,
         // but never project, overwrite or send the previous Profile's pending actions.
         guard displayOnly, scope.profile == owner.profile else { throw MailboxFailure.invalidated }
         state.pending = nil
+        state.transfers = nil
         return (MailboxDocument(revision: document.revision, document: nil, cacheOnly: true), state)
       }
       return (document, state)
@@ -500,7 +511,7 @@ public actor MailboxWorker {
   }
 
   // Reapply just this transition to the winning document. Never replay a provider call.
-  private func update<Value>(
+  func update<Value>(
     expectedRevision: Int? = nil, settling: IMAPState.Settlement? = nil,
     rejection: UUID? = nil,
     _ change: (inout InboxState) throws -> Value
@@ -774,6 +785,9 @@ public actor MailboxWorker {
 
   func dispatch(_ recovery: (UUID, Recovery)?) async throws {
     if let imap { return try await dispatchIMAP(imap, recovery) }
+    var recovery = recovery
+    if let (id, action) = recovery, try await recoverTransfer(id, action) { recovery = nil }
+    try await dispatchTransfers()
     if let (id, action) = recovery {
       try await update { state in
         guard let head = state.pending?.first, head.id == id, head.count >= 5 else {
@@ -1138,7 +1152,9 @@ public actor MailboxWorker {
     try await checkRevision()
     return rows.compactMap { row, segment in
       let message = state.project(row)
-      guard message.inView(graph == nil ? "ALL_MAIL" : folder) else { return nil }
+      guard message.inView(graph == nil ? "ALL_MAIL" : folder), !state.moving(row.id) else {
+        return nil
+      }
       return Row(
         window: inbox.id, message: message, folder: graph == nil ? nil : folder,
         source: (segment, row))
@@ -1384,9 +1400,10 @@ extension MailboxWorker {
         .folder(connection: scope.connection.id, name: label), in: inbox)
       guard !route.dropped, let view = state.views?.first(where: { $0.label == label })
       else { throw MailboxFailure.unavailable }
-      return view.messages.map(state.project).filter { $0.inView(label) }.map {
-        Row(window: inbox.id, message: $0, folder: label)
-      }
+      return view.messages.map(state.project).filter { $0.inView(label) && !state.moving($0.id) }
+        .map {
+          Row(window: inbox.id, message: $0, folder: label)
+        }
     }
     guard let graph, windows[inbox.id] != nil, GraphReader.valid(label), label != "INBOX",
       ["ARCHIVE", "TRASH", "SPAM", "SENT"].contains(label)
@@ -1443,7 +1460,7 @@ extension MailboxWorker {
     }
     searchLimited = results.limited
     return (
-      results.rows.map {
+      results.rows.filter { !state.moving($0.id) }.map {
         Row(window: inbox.id, message: state.project($0), searchRevision: base.revision.number)
       },
       results.limited
@@ -1539,7 +1556,7 @@ extension MailboxWorker {
     }
   }
 
-  private func changeIMAP(
+  func changeIMAP(
     expectedRevision: Int? = nil, settling: IMAPState.Settlement? = nil,
     rejection: UUID? = nil,
     _ operation: (inout IMAPState) throws -> Void

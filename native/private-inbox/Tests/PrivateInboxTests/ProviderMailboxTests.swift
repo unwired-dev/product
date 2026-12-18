@@ -161,7 +161,8 @@ extension PrivateInboxTests {
           let filed = try await lookup()
           record("\(provider.name): \(filed) Sent copy filed by the provider")
           if filed == 0 {
-            try await session.append(sent, message: message(from: provider, to: sender))
+            _ = try await session.append(
+              sent, message: message(from: provider, to: sender), flags: [.seen], date: nil)
           }
           #expect(try await lookup() == 1)
           // Sent holds exactly this one outgoing copy, also when searched by text.

@@ -208,7 +208,9 @@
     func move(_ uid: UInt32, to destination: String) async throws -> ImapCopy? { nil }
     func copy(_ uid: UInt32, to destination: String) async throws -> ImapCopy? { nil }
     func expunge(_ uid: UInt32) async throws {}
-    func append(_ folder: String, message: Data) async throws {}
+    func append(_ folder: String, message: Data, flags: [ImapStoredFlag], date: Date?) async throws
+      -> ImapCopy?
+    { nil }
     func close() async { lock.withLock { closed = true } }
   }
 
