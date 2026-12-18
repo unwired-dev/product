@@ -5,6 +5,7 @@
   // Executable references for the #4267 ledger. Keep the protected outcomes independent
   // of the evidence list so deleting the last scenario cannot also erase the obligation.
   private enum Outcome: String, CaseIterable {
+    case mobileNavigation, incomingLink
     case unsupportedInvite, responseRecovery, imapAnswer, oneClick, requestUndo, staleReader,
       cancelledExport
     case writerExclusion, latestRollback, incompatibleUpgrade
@@ -92,6 +93,23 @@
   private let pilot = [
     Workflow(
       inputs: [
+        Reference("apps/mobile/src/mail-link.tsx", "function OpenedMailLinks("),
+        Reference("apps/mobile/src/scene-place.ts", "function useScenePlace("),
+        Reference("apps/mobile/src/command-palette.tsx", "function PaletteHint("),
+      ],
+      owner: Reference(
+        "\(client)/Sources/MailPresentation/MobileScene.swift", "final class MobileScene"),
+      scenarios: [
+        Scenario(
+          test: Reference(
+            archive, "func coldNotificationAndCancelledNavigationStayInTheReceivingScene("),
+          covers: [.mobileNavigation]),
+        Scenario(
+          test: Reference(archive, "func incomingLinkCannotChooseSenderOrSend("),
+          covers: [.incomingLink]),
+      ]),
+    Workflow(
+      inputs: [
         Reference("\(core)/src/invitations.ts", "function invitationReply("),
         Reference("apps/mobile/src/invitation.tsx", "function InvitationCard("),
         Reference("apps/macos/src/invitation.tsx", "function InvitationCard("),
@@ -164,12 +182,15 @@
       inputs: [
         Reference("apps/mobile/src/sync-status.tsx", "const syncStatusOf ="),
         Reference("apps/macos/src/sync-status.tsx", "const syncStatusOf ="),
-        Reference("apps/apple/iOS/UnwiredMobile.swift", "PilotScene()"),
+        Reference("apps/apple/iOS/UnwiredMobile.swift", "MobileWindow()"),
+        Reference("apps/apple/iOS/MobileWindow.swift", "MobileInbox(scene: scene)"),
+        Reference(
+          "\(client)/Sources/MailPresentation/MobileInbox.swift",
+          "model: scene.inbox, connections: scene.connections"),
         Reference("apps/apple/macOS/UnwiredMac.swift", "MacRuntime.shared.start()"),
         Reference("apps/apple/macOS/MacRuntime.swift", "try await pilotConnections()"),
         Reference("apps/apple/macOS/DesktopContent.swift", "inbox.view {"),
         Reference("\(client)/Sources/MailPresentation/MacInbox.swift", "MailWindow("),
-        Reference("apps/apple/Shared/PilotScene.swift", "InboxView(connections: mailboxes)"),
         Reference("\(client)/Sources/MailPresentation/InboxView.swift", "model.showOlder(page)"),
         Reference("apps/mobile/src/mailbox-folders.tsx", "function useSearchedHistory("),
         Reference("apps/macos/src/mailbox-folders.tsx", "function useSearchedHistory("),

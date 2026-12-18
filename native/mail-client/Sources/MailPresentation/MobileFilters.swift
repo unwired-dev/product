@@ -1,0 +1,287 @@
+#if os(iOS)
+  import SwiftUI
+
+  private let filterPopoverWidth: CGFloat = 420
+
+  struct FilterControl: View {
+    @Bindable var scene: MobileScene
+    let compact: Bool
+    @Environment(\.colorScheme) private var scheme
+
+    private var summary: String {
+      let filter = scene.filter
+      let count = [filter.unread, filter.today, !filter.excluded.isEmpty].count { $0 }
+      if count > 1 { return scene.catalog.text("filters.several", count: count) }
+      if !filter.excluded.isEmpty {
+        let included = scene.filterMailboxes.count { !filter.excluded.contains($0.worker.scope) }
+        return included == 0
+          ? scene.catalog.text("filters.none")
+          : scene.catalog.text("filters.mailboxes", count: included)
+      }
+      return scene.catalog.text(scene.filter.today ? "filters.today" : "filters.unread")
+    }
+
+    var body: some View {
+      let colors = MailColors(scheme: scheme)
+      let diameter: CGFloat = compact ? 48 : 46
+      let activeSize: CGFloat = compact ? 36 : 32
+      let wideSummary = scene.filtering && !compact
+      HStack(spacing: 0) {
+        Button {
+          scene.filtering.toggle()
+        } label: {
+          Image(systemName: "line.3.horizontal.decrease").accessibilityHidden(true)
+            .font(scene.filtering ? .body.weight(.medium) : .title3)
+            .scaleEffect(x: 1, y: 1.2)
+            .foregroundStyle(scene.filtering ? .white : colors.primary)
+            .frame(width: activeSize, height: activeSize)
+            .background(scene.filtering ? colors.accent : .clear, in: Circle())
+            .padding(.trailing, wideSummary ? 4 : 0)
+            .frame(width: wideSummary ? 44 : diameter, height: diameter)
+            .contentShape(Circle())
+        }
+        .accessibilityLabel(scene.catalog.text("filters.filter"))
+        .accessibilityAddTraits(scene.filtering ? .isSelected : [])
+        if scene.filtering {
+          Button {
+            scene.editingFilters = true
+          } label: {
+            VStack(alignment: .leading, spacing: 0) {
+              Text(scene.catalog.text("filters.filteredBy")).fontWeight(.semibold).foregroundStyle(
+                colors.primary)
+              HStack(spacing: 4) {
+                Text(summary)
+                Image(systemName: "chevron.down").font(.caption2).accessibilityHidden(true)
+              }
+            }
+            .font(compact ? .caption : .footnote)
+            .padding(.leading, compact ? 2 : 0).padding(.trailing, compact ? 16 : 12)
+            .frame(minHeight: diameter)
+            .contentShape(Rectangle())
+          }
+          .accessibilityLabel(
+            scene.catalog.text("filters.filteredByLabel", values: ["label": summary])
+          )
+          .accessibilityHint(scene.catalog.text("filters.openHint"))
+        }
+      }
+      .frame(minWidth: wideSummary ? 126 : nil, alignment: .leading)
+      .background {
+        Color.clear.frame(height: wideSummary ? 40 : diameter)
+          .glassEffect(.regular.tint(colors.glassTint))
+      }
+      .background(alignment: .leading) {
+        // The system centers its popover on the source. Align their leading edges beside the sidebar.
+        Color.clear
+          .frame(
+            width: wideSummary && scene.sidebarWidth > 0 ? filterPopoverWidth : nil,
+            height: wideSummary ? 40 : diameter
+          )
+          .allowsHitTesting(false)
+          .popover(isPresented: $scene.editingFilters) {
+            FilterChoices(scene: scene, compact: compact, draft: scene.filter)
+              .background { if !compact { ArrowlessPopover(above: true) } }
+              .presentationCompactAdaptation(.sheet)
+          }
+      }
+    }
+  }
+
+  // SwiftUI exposes the arrow edge but cannot hide the arrow. As in the Expo popover,
+  // UIKit centers an arrowless presentation on its source rect beside the toolbar.
+  struct ArrowlessPopover: UIViewControllerRepresentable {
+    let above: Bool
+    var reader: UIView?
+    func makeUIViewController(context: Context) -> PlacementController {
+      let controller = PlacementController()
+      controller.reader = reader
+      controller.above = above
+      return controller
+    }
+    func updateUIViewController(_ controller: PlacementController, context: Context) {
+      controller.reader = reader
+      controller.above = above
+    }
+
+    final class PlacementController: UIViewController {
+      weak var reader: UIView?
+      var above = true {
+        didSet {
+          guard above != oldValue, let popover = parent?.popoverPresentationController else {
+            return
+          }
+          place(popover)
+        }
+      }
+      private var observations: [NSKeyValueObservation] = []
+      private var anchor = CGRect.null
+      private var placed = CGRect.null
+      private var placing = false
+      private weak var toolbarItem: UIBarButtonItem?
+
+      override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        var host: UIViewController = self
+        while let parent = host.parent { host = parent }
+        guard let popover = host.popoverPresentationController else { return }
+        (host as? UIHostingController<AnyView>)?.safeAreaRegions = []
+        place(popover)
+        // SwiftUI resets the source when the split changes. The content can resize independently.
+        observations = [
+          host.observe(\.preferredContentSize) { [weak self, weak popover] _, _ in
+            MainActor.assumeIsolated { if let popover { self?.place(popover) } }
+          },
+          popover.observe(\.sourceRect) { [weak self] popover, _ in
+            MainActor.assumeIsolated { self?.place(popover) }
+          },
+        ]
+      }
+
+      override func viewWillLayoutSubviews() {
+        super.viewWillLayoutSubviews()
+        if reader != nil, let popover = parent?.popoverPresentationController {
+          place(popover)
+        }
+      }
+
+      private func place(_ popover: UIPopoverPresentationController) {
+        guard !placing else { return }
+        placing = true
+        defer { placing = false }
+        // SwiftUI promotes toolbar menus to bar items. UIKit ignores sourceRect for these.
+        if let item = (popover.sourceItem as? UIBarButtonItem) ?? toolbarItem,
+          let reader, reader.window != nil,
+          let frame = item.frame(in: reader), !frame.isEmpty
+        {
+          toolbarItem = item
+          anchor = frame
+          if popover.sourceItem != nil {
+            popover.sourceItem = nil
+            popover.sourceView = reader
+          }
+        } else if popover.sourceRect != placed {
+          anchor = popover.sourceRect
+        }
+        let height = popover.presentedViewController.preferredContentSize.height
+        guard !anchor.isNull, height > 0 else { return }
+        let rect = CGRect(
+          x: anchor.minX, y: above ? anchor.minY - 13 - height : anchor.maxY + 13,
+          width: anchor.width, height: height)
+        guard rect != popover.sourceRect || !popover.permittedArrowDirections.isEmpty else {
+          return
+        }
+        popover.permittedArrowDirections = []
+        popover.sourceRect = rect
+        placed = popover.sourceRect
+      }
+    }
+  }
+
+  private struct FilterChoices: View {
+    let scene: MobileScene
+    let compact: Bool
+    @State private var draft: InboxFilter
+    @Environment(\.colorScheme) private var scheme
+
+    init(scene: MobileScene, compact: Bool, draft: InboxFilter) {
+      self.scene = scene
+      self.compact = compact
+      _draft = State(initialValue: draft)
+    }
+
+    var body: some View {
+      let colors = MailColors(scheme: scheme)
+      let catalog = scene.catalog
+      let inset: CGFloat = compact ? 16 : 14
+      let corner: CGFloat = compact ? 20 : 10
+      VStack(spacing: 0) {
+        Text(catalog.text("filters.title")).font(.headline).accessibilityAddTraits(.isHeader)
+          .frame(maxWidth: .infinity, minHeight: 44)
+          .overlay(alignment: .trailing) {
+            Button {
+              scene.applyFilter(draft)
+            } label: {
+              Image(systemName: "checkmark").foregroundStyle(.white)
+                .frame(width: 44, height: 44).background(colors.accent, in: Circle())
+            }.accessibilityLabel(catalog.text("filters.apply"))
+          }
+        ScrollView {
+          VStack(alignment: .leading, spacing: compact ? 10 : 8) {
+            let mailboxes = scene.filterMailboxes
+            if mailboxes.count > 1 {
+              Text(catalog.text("filters.includeFrom")).font(
+                (compact ? Font.footnote : .subheadline).weight(.semibold)
+              )
+              .foregroundStyle(colors.secondary).padding(.horizontal, inset).padding(
+                .top, compact ? 25 : 15)
+              VStack(spacing: 0) {
+                ForEach(mailboxes, id: \.worker.scope) { mailbox in
+                  let scope = mailbox.worker.scope
+                  let included = !draft.excluded.contains(scope)
+                  if scope != mailboxes.first?.worker.scope { Divider() }
+                  Button {
+                    if included {
+                      draft.excluded.insert(scope)
+                    } else {
+                      draft.excluded.remove(scope)
+                    }
+                  } label: {
+                    HStack(spacing: compact ? 12 : 9) {
+                      Image(systemName: "tray").foregroundStyle(colors.ink).frame(width: 20)
+                        .accessibilityHidden(true)
+                      Text(mailbox.address).lineLimit(1).truncationMode(.middle)
+                      Spacer()
+                      if included {
+                        Image(systemName: "checkmark").accessibilityHidden(true).foregroundStyle(
+                          colors.ink)
+                      }
+                    }.padding(.horizontal, inset).frame(minHeight: compact ? 48 : 47).contentShape(
+                      Rectangle())
+                  }
+                  .accessibilityAddTraits(included ? .isSelected : [])
+                }
+              }.background(colors.filterRow, in: .rect(cornerRadius: corner))
+            }
+            Text(catalog.text("filters.include")).font(
+              (compact ? Font.footnote : .subheadline).weight(.semibold)
+            )
+            .foregroundStyle(colors.secondary).padding(.horizontal, inset)
+            .padding(.top, mailboxes.count > 1 ? (compact ? 18 : 9) : 24)
+            Button {
+              draft.unread.toggle()
+            } label: {
+              HStack(spacing: compact ? 12 : 9) {
+                Image(systemName: "envelope.badge").foregroundStyle(colors.ink)
+                  .font(.body).imageScale(compact ? .medium : .small).frame(width: 20)
+                  .accessibilityHidden(true)
+                Text(catalog.text("filters.unread"))
+                Spacer()
+                if draft.unread {
+                  Image(systemName: "checkmark").accessibilityHidden(true).foregroundStyle(
+                    colors.ink)
+                }
+              }.padding(.horizontal, inset).frame(minHeight: compact ? 48 : 47).contentShape(
+                Rectangle())
+            }
+            .background(colors.filterRow, in: .rect(cornerRadius: corner))
+            .accessibilityAddTraits(draft.unread ? .isSelected : [])
+            Toggle(isOn: $draft.today) {
+              HStack(spacing: compact ? 12 : 9) {
+                Image(systemName: "calendar").foregroundStyle(colors.ink)
+                  .font(compact ? .body : .system(size: 18)).frame(width: 20).accessibilityHidden(
+                    true)
+                Text(catalog.text("filters.onlyToday"))
+              }
+            }
+            .padding(.horizontal, inset).frame(minHeight: compact ? 57 : 55)
+            .background(colors.filterRow, in: .rect(cornerRadius: corner))
+          }
+        }.fixedSize(horizontal: false, vertical: !compact)
+      }
+      .buttonStyle(.plain).foregroundStyle(colors.primary)
+      .padding(.horizontal, 16).padding(.top, compact ? 14 : 20).padding(.bottom, compact ? 16 : 11)
+      .frame(width: compact ? nil : filterPopoverWidth)
+      .background(colors.filterSheet.ignoresSafeArea())
+    }
+  }
+#endif

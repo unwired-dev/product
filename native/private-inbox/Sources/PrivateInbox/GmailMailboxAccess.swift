@@ -65,7 +65,7 @@ public struct MailboxSnapshot: Sendable {
       epoch = mailbox.epoch
       generation = store.mailboxGeneration(connection).uuidString
       profile = try store.profile(of: mailbox, saved: saved)
-      profiles = saved.profiles
+      profiles = try saved.accessProfiles()
       choices = provider == .imap ? try store.imapChoices(for: mailbox, saved: saved) : [:]
       // Stale work must not start authorization recovery for a replacement connection.
       if let expected, self != expected { throw PrivateInboxError.mailboxInvalidated }
@@ -118,6 +118,52 @@ public struct MailboxSnapshot: Sendable {
     }
   }
 
+  // The explicit cached snapshot must never trigger even a revocation query.
+  // Keep the gate and local account, device, grant, generation and Profile
+  // checks on both sides of each encrypted read.
+  public func exportSnapshot() async throws -> (address: String, snapshot: MailboxSnapshot) {
+    try await perform(preflight: false) {
+      (owner.address, try await store.readMailbox(connection, requireOwner: true))
+    }
+  }
+
+  public func exportBody(id: String) async throws -> String? {
+    try await perform(preflight: false) { try await savedBody(id) }
+  }
+
+  public func exportStaging() throws -> URL {
+    try validate()
+    return try store.draftOwner().0.mailExportStaging
+  }
+
+  // Hold the same registration gate as mailbox commits, replacement and
+  // account purge until the complete snapshot has been moved into place.
+  public func publishExport(
+    _ revisions: [(GmailMailboxAccess, Int)], move: @Sendable () throws -> Void
+  ) async throws {
+    try await gate.perform {
+      guard !revisions.isEmpty else { throw PrivateInboxError.mailboxInvalidated }
+      for (source, revision) in revisions {
+        try Task.checkCancellation()
+        guard source.gate === gate, source.store === store, source.account == account else {
+          throw PrivateInboxError.mailboxInvalidated
+        }
+        try source.validate()
+        let current = try await store.readMailbox(source.connection, requireOwner: true)
+        guard current.revision == revision else { throw PrivateInboxError.conflict }
+      }
+      // Recheck synchronously after the last suspension, including owners
+      // that were checked before the other mailboxes were read.
+      try validate()
+      for (source, _) in revisions { try source.validate() }
+      guard try store.draftOwner().0.isProtectedDataAvailable() else {
+        throw PrivateInboxError.locked
+      }
+      try Task.checkCancellation()
+      try move()
+    }
+  }
+
   public func read() async throws -> MailboxSnapshot {
     try await perform(preflight: true) {
       try await store.readMailbox(connection, requireOwner: true)
@@ -153,6 +199,17 @@ public struct MailboxSnapshot: Sendable {
     case metadata(message: String)
     case body(message: String, part: String?)
     case modify(message: String, add: [String], remove: [String])
+  }
+
+  public func acceptedAliases() async throws -> [String] {
+    guard provider == .gmail else { throw PrivateInboxError.mailboxInvalidated }
+    return try await perform(preflight: true) {
+      let aliases = try await store.acceptedAliases(
+        connection: connection, address: owner.address,
+        generation: generation, gate: gate)
+      try Task.checkCancellation()
+      return aliases
+    }
   }
 
   public func request(_ request: Request) async throws -> (status: Int, body: String) {
@@ -296,15 +353,17 @@ extension GmailMailboxAccess {
     do {
       return try await perform(preflight: false) {
         let connection = self.connection
+        let protected = files.union(store.presentedAttachments)
         let file = try await store.bodyWork(
           connection: connection, address: owner.address, generation: generation, verified: true,
           discard: { try $0.discardAttachment(connection: connection, file: $1) }
         ) { cache, _ in
           try cache.saveAttachment(
-            connection: connection, name: name, bytes: bytes, protectedFiles: files)
+            connection: connection, name: name, bytes: bytes, protectedFiles: protected)
         }
         saved = file
         try Task.checkCancellation()
+        store.presentedAttachments.insert(file)
         return file
       }
     } catch {
@@ -326,14 +385,16 @@ extension GmailMailboxAccess {
 }
 
 extension GmailMailboxAccess {
+  private func savedBody(_ id: String) async throws -> String? {
+    let reply = try await store.readMessageBodies(
+      connection: connection, address: owner.address,
+      generation: generation, ids: [id])
+    return (reply["documents"] as? [Any])?.first as? String
+  }
+
   public func body(id: String, readOnly: Bool = false) async throws -> String? {
     try await perform(preflight: true) {
-      if readOnly {
-        let reply = try await store.readMessageBodies(
-          connection: connection, address: owner.address,
-          generation: generation, ids: [id])
-        return (reply["documents"] as? [Any])?.first as? String
-      }
+      if readOnly { return try await savedBody(id) }
       return try await store.openMessageBody(
         connection: connection, address: owner.address,
         generation: generation, id: id)["document"] as? String

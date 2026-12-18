@@ -154,7 +154,7 @@ Build both schemes as above. Check each app's Info.plist for the configured
 `<reversed-client-ID>:/oauth2callback` to the SDK for state validation.
 This configuration adds Sign in with Apple entitlements. Each activation
 rechecks the saved session, including after unlocking. An activation during
-another command waits for it to finish. There is no registration screen.
+another command waits for it to finish. The [mobile host](#iphone-and-ipad-interactions) presents registration. The Mac host has no registration screen.
 This configuration cannot run with the synthetic pilot.
 Regenerate without the flag to return to the ordinary configuration.
 
@@ -185,6 +185,23 @@ prompt. The [existing protocol](private-product-sync.md) and Convex routes are u
   A later sign-in requests admission. Only a sealed approval or Recovery Key
   proof can supply missing keys. PrivateInbox saves the ring before admission
   or rotation acknowledgement. A submitted removal survives a lost reply.
+  Recovery Key replacement requires fresh Product Sign-In. PrivateInbox
+  saves the proposed key, wrapper and expected revision in the device-only
+  Keychain before submitting the wrapped existing ring and verifier. After a
+  lost response, seeing the old revision still leaves the proposal pending.
+  An authenticated retry reads the winner or repeats the same conditional
+  write. An older proposal without a revision can resume against its
+  original confirmed wrapper only. A device missing its encryption key
+  can recover an exact winner after fresh sign-in and device proof, but
+  cannot publish a replacement.
+  Confirmation checks the final group and re-reads
+  the authoritative wrapper before retiring the proposal.
+  The Trusted Devices list takes membership and registration dates from
+  the roster. Only [sealed device reports](../adr/devices.md#adr-0079-report-a-trusted-devices-kind-and-last-activity-in-sealed-records)
+  supply another device’s kind and last activity. Each device refreshes
+  its own report after recovery and on sync after 15 minutes or if missing,
+  unreadable or reporting a different kind. An unreadable report keeps
+  its revision for repair and does not hide the rest of the roster.
 - [SyncCoordinator](../../native/mail-client/Sources/MailEngine/PrivateSync/SyncCoordinator.swift)
   takes the descriptor reconciliation rules from
   [product-sync.ts](../../packages/mail-core/src/product-sync.ts). The vault
@@ -233,10 +250,49 @@ Both Swift targets copy the [shared catalogs](../localization.md). The installat
 [reporting policy](telemetry.md#swift-client) is independent of Product Sign-In.
 The hosted [two-device test](../../native/private-inbox/integration/SyncTests.swift)
 exercises the account and Profile boundary. [Settings tests](../../native/mail-client/Tests/MailClientTests/SettingsTests.swift)
-exercise regional and plural fallback and withdrawal during capture. The registration
-build has no new screens. [#4290](https://github.com/unwired-dev/product/issues/4290)
+exercise regional and plural fallback and withdrawal during capture. The [mobile host](#iphone-and-ipad-interactions) exposes notification and assistance choices. [#4290](https://github.com/unwired-dev/product/issues/4290)
 and [#4291](https://github.com/unwired-dev/product/issues/4291) own interactive host
 parity and [#4292](https://github.com/unwired-dev/product/issues/4292) owns rollback qualification.
+
+### Downloaded copies
+
+The Swift storage service counts encrypted message bodies and downloaded
+attachments by mailbox. It excludes files in use by native presentations
+and markers for messages without a stored body. Search uses the existing
+mailbox and body stores without a separate index.
+
+Clearing requires the inventory the person confirmed. The vault checks the
+account, connection generations, mailbox owners and files again under the
+registration gate and storage lock. A stale inventory requires another look.
+Only downloadable copies are removed. Message lists, Pins, pending changes,
+Drafts and the Outbox stay on the device.
+
+### Export cached mail
+
+The [launch amendment](../adr/0069-expand-the-apple-launch-to-power-user-mail.md#export-cached-mail-on-the-device-2026-12-17)
+limits **Export Synced Data** to mail already on the device.
+[CachedMailExport](../../native/mail-client/Sources/MailEngine/Queries/CachedMailExport.swift)
+reads the encrypted mailbox windows, saved history and locally available
+message bodies. It checks account and mailbox ownership on each read. The
+registration gate covers the final revision checks, ownership checks and
+move together. These local reads make no network
+requests, including provider authorization or device status checks.
+
+The snapshot contains one numbered EML file per cached message, grouped by
+mailbox. The JSON manifest maps mailbox addresses to directories and lists
+the messages for which only a preview was available. Files contain readable
+text and selected message headers. Only original To and Cc headers identify
+recipients. The searchable recipient list can include blind recipients.
+Files omit raw HTML, attachments, remote content, credentials and key material.
+[LocalMailExport](../../native/mail-client/Sources/AppleAdapters/LocalMailExport.swift)
+requires confirmation that the files will be unencrypted. It stages the set
+privately and moves it into the chosen folder in the app’s on-device
+Documents directory only after the manifest is complete. It excludes
+external document providers because they can upload local files.
+Cancellation or an invalidated mailbox discards the staging directory.
+Startup and mailbox removal also clear abandoned staging files.
+[#4376](https://github.com/unwired-dev/product/issues/4376) adds the approved
+Storage & Export screens, the fixed export folder and MBOX output.
 
 ### On-device assistance and translation
 
@@ -257,6 +313,20 @@ run a fresh on-device session or translate with an installed language pair.
 No request fetches mail, downloads languages, saves a preview or falls back to a server.
 The reader cancels on navigation. A Draft edit, editor teardown or Send retires the
 preview. Only accepting the current result can make an undoable editor change.
+
+For Writing tools, [DraftDetailCheck](../../native/mail-client/Sources/MailEngine/Assistance/DraftDetailCheck.swift)
+compares the captured text and proposed edit on the device using the
+[detail rules](../draft-assistance.md). It uses the editor’s replacement logic
+to check links behind the selected words. If the text is identical, the editor
+keeps every original link. Hidden destinations stay out of the model input.
+Only the open preview holds the comparison.
+
+The open composer scopes review actions to the displayed request and phase.
+Editing the body while a text tool is running or awaiting acceptance discards
+its output and keeps the tool choice for Rewrite Again. A clarification has
+no output to discard. Edit Draft returns focus to the editor without asking
+the model again. Acceptance uses the editor’s Undo stack, and a later edit
+retires the shortcut to undo that replacement.
 
 The [synthetic cases](../../native/mail-client/Tests/MailClientTests/AssistanceTests.swift)
 and [hosted Keychain check](../../native/private-inbox/integration/SyncTests.swift)
@@ -287,8 +357,9 @@ read from. A commit to a different scope fails before file access. A refused
 Gmail grant requires mailbox authorization. A revoked device instead triggers
 the vault’s account cleanup and a distinct device-revoked result.
 
-A changed registration, connection incarnation or saved Profile projection
-invalidates a handle. A cache-only connection can read but cannot commit or
+A changed registration, connection incarnation or Profile ownership
+invalidates a handle. A change to the Default Sending Identity refreshes
+open windows without retiring their mailboxes or Drafts. A cache-only connection can read but cannot commit or
 reach the provider. The Swift pilot refuses another provider subject's or address's
 cache even at the current revision. The maintained clients keep their existing
 replacement flow, which sees an empty document and can replace it. The
@@ -341,6 +412,17 @@ preservation. Work and school tenants also lack live qualification. Neither Swif
 host adds a separate Graph client or changes release routing.
 
 ### IMAP and SMTP
+
+For a new connection, bind the reviewed endpoints and transient form passwords
+with `AppleSession.imapLogin`. Pass that operation and the expected Product
+Account to `SessionCoordinator.connectIMAP`. The admitted device rechecks
+Product Sign-In and verifies both logins before saving either credential.
+Only a refusal of the iCloud address’s local part on the reviewed server
+permits one retry with the full address. When no usable mailbox exists,
+the session remembers the setup failure across restarts. An unclassified
+server failure after sign-in uses `imap-offline`. An existing connection
+requires explicit password repair. On iPhone and iPad, **Add a Mailbox** opens
+the iCloud Mail or Other IMAP Account form. The password repair screen is still pending.
 
 Open the assigned Profile through `AppleSession.mailbox`. The shared worker
 uses [IMAPReader](../../native/mail-client/Sources/MailEngine/IMAP/IMAPReader.swift)
@@ -542,7 +624,12 @@ as the window observing its worker.
 [NotificationPolicy](../../native/mail-client/Sources/MailEngine/Background/NotificationPolicy.swift)
 receives unread arrivals after each provider commit. The vault opens the
 connection rule and checks ownership against Private Sync. A hidden mailbox,
-unreadable policy or stale generation suppresses the alert. Show Sender and
+unreadable policy or stale generation suppresses the alert. The Profile’s
+Quiet Schedule uses local wall-clock minutes, including the start and
+excluding the end. Equal times quiet the whole day. A quiet period in either
+the local or published encrypted preferences suppresses new mail alerts.
+Local reminder scheduling checks the due time against saved quiet periods.
+Mail refresh and badge counts continue. Show Sender and
 Subject follows [ADR 0077](../adr/0077-remove-friction-that-privacy-does-not-require.md).
 Archive and Mark as Read resolve the listed message in the current connection
 incarnation and use the worker's durable queue. Only locally owned reminders
@@ -747,11 +834,50 @@ subscribes per window. It clears the selection when the message leaves the Inbox
 the subscription ends. The worker checks the subscription before and after the
 encrypted body read. Only [MailContent](../../native/mail-client/Sources/MailContent/MailContent.swift)
 output reaches the [nonpersistent reader host](../../apps/apple/Shared/IsolatedDocument.swift).
-Remote content and external navigation stay disabled. On Mac, once a document
+External navigation stays disabled. Remote images load only on iPhone and iPad,
+as [below](#remote-images-on-iphone-and-ipad). On Mac, once a document
 loads, the pilot prepares one blank view with a fresh nonpersistent store.
 The next selection takes it only when ready. A view that displayed mail is
 never reused. The [Mac benchmark](../native-journeys.md#swift-mac-warm-cache-comparison)
 measures the cost across both connections.
+
+For populated mobile fixtures, generate the testing project with
+`mise exec -- ruby apps/apple/create-project.rb --testing --mobile-fixtures=inbox`
+or replace `inbox` with `search`, `reading`, `invitation`, `series`, `meeting` or
+`ambiguous`. Build the same Debug simulator scheme.
+Each variant appends its name to the mock mobile bundle identifier.
+Start with a fresh install to reset the local dates and encrypted mailbox.
+The Inbox variant gives Personal two mailboxes with nine and three unread
+messages. Choose All Inboxes to see both in Filters.
+Open Ana’s Lisbon message for Commands, or open “Signing the lease
+on Thursday” in Drafts for the local PDF. The unsent draft resets at launch.
+Search for `lisbon` in the Search variant for four matches. The iPhone has a
+second mailbox for widening the search. The iPad uses one mailbox for the
+scope-free search state. In the Reading variant, open Lindqvist Studio’s
+“Invoice 2026-114” and choose Message Zoom from More. Starting at 100%, three
+Zoom In steps reach the approved 150% panel. In the Invitation variant, open
+Lena Fischer’s “Invitation: Q4 roadmap review” in All Inboxes. The cached
+meeting names the Gmail address alone. The reader formats the Lisbon time
+on the device. Choosing a response reports offline without queuing mail.
+The Series, Meeting and Ambiguous variants show that invitation as a weekly
+series, one meeting in a series, and an update that names no one meeting.
+No variant supplies registration, provider
+delivery or access to personal files.
+
+The same testing flag accepts `settings`, `pending`, `signin` and `connect`.
+Each has its own mock bundle identifier. Settings starts over the populated
+Inbox and uses sample devices and connections. Pending shows the design
+example’s approval code and the empty Recovery Key field. These builds do
+not contact an identity provider, request notification permission or submit
+enrollment or removal commands. Use the registration configuration for live
+account operations.
+
+For the [approved mobile retry and notification states](https://github.com/unwired-dev/product/issues/4290#issuecomment-7805982824),
+use `unavailable` to open Inbox Unavailable and retry into the local Inbox.
+Use `signout` or `deletion` for the two unconfirmed removal states. Each
+offers only Try Again because the user already confirmed the operation.
+Use `offer` for the notification alert over a single Gmail Inbox. Neither
+button is the default. Only registration builds can enable notifications.
 
 Run the [signed journey](../native-journeys.md#swift-inbox-pilot) separately from the
 package replay. The controlled session does not qualify live authorization, release
@@ -773,8 +899,10 @@ and checks the mailbox revision before sealing the body and descriptors.
 Attachment bytes stay out of the body cache. If an inline image or invitation
 is unavailable or requires renewed authorization, the reader still saves
 readable text for offline use while the vault permits access. A later online
-open retries missing data. Gmail quota responses during an open or download
-pause background work for that connection.
+open retries missing data. If Gmail lists a file without its body metadata,
+the reader also keeps the text available and blocks Forward until it can
+verify the full attachment list. Gmail quota responses during an open or
+download pause background work for that connection.
 
 For IMAP, obtain an `AppleMessageSource` from the
 session for the assigned Profile. The [vault handle](../../native/private-inbox/Sources/PrivateInbox/IMAPMailboxAccess.swift)
@@ -804,11 +932,28 @@ with a shared deadline and byte budget. Closing the reader or losing the rich
 view must call `close()` to cancel requests and reject late results.
 No provider credentials, cookies or referrers go to image hosts.
 
-This step supplies engine operations. The signed pilot still opens synthetic
-cached mail. Settings persistence, shared allocation across live windows and
-host controls remain with the corresponding migration steps.
+The signed pilot still opens synthetic cached mail. Shared allocation across live
+windows and the Mac controls remain with the corresponding migration steps.
 Keep the [maintained reader contract](../gmail-inbox.md#mime-inline-images)
 and [IMAP recovery behavior](../imap-mailboxes.md#reading) for qualification.
+
+#### Remote images on iPhone and iPad
+
+[RemoteContentSettings](../../native/mail-client/Sources/MailPresentation/RemoteContent.swift)
+reads and writes the device-local value the Expo client saved, including each
+mailbox's own choice. **Ask** is the default, and missing or unreadable settings
+ask. Privacy & Data offers **Ask**, **Never** and **Always Load** for the device.
+Under Ask, the reader explains what loading reveals before it offers
+**Load Images**. That permission covers one opening of one message. Choosing
+Never in any window ends it.
+
+`RemoteImageHost` runs app code in WebKit's isolated world while page scripts
+stay off. It reports placeholders within one viewport of the visible range and
+replaces them with validated `data:` images, six sources at a time. Never
+restores the descriptions. Images are kept only while the message is open. The
+Authorized Remote Content Cache, **Clear Remote Content** and printed remote
+images are not migrated yet. Sender trust and the per-mailbox controls belong to
+[#4372](https://github.com/unwired-dev/product/issues/4372).
 
 ### Message actions
 
@@ -818,10 +963,34 @@ commands to the same worker as the Inbox. The native host supplies the
 confirmation, export and print panels. Export rechecks a downloaded attachment
 and releases the protected copy when the panel finishes or cancels. Print uses
 the passive reader document or escaped text without fetching resources.
+On iPad, Print and Export as PDF share one presentation across windows.
+Both use the plain alternative when the reader falls back to text. Export
+renders the page in memory. The host rechecks the reader and its displayed
+alternative before offering a protected, subject-named copy to the
+system Save to Files panel. Closing the panel removes the copy. Startup
+clears abandoned files from the same directory as the maintained client.
+
+On iPhone and iPad, Message Zoom scales only the displayed formatted document.
+It stays dimmed for plain text and after a WebKit fallback. Changing or closing
+the selection drops that window’s override. Use for All Messages stores the
+level in `UnwiredMessageZoom` on this device. Settings → Reading uses the same
+levels and stores Fit Wide Messages to the Screen in `UnwiredFitWideMessages`
+(default on). After navigation, app-owned layout code in WebKit’s isolated client
+world scales wide content to the viewport and keeps the top character or the
+same point in an image visible on zoom. Page scripts stay disabled. Layout
+failure falls back to readable text. The stored document, Print, PDF and Draft
+content stay unchanged. On iPhone the Reply menu holds the
+message actions, leaving Message Zoom in More.
 
 [Invitation responses](../../native/mail-client/Sources/MailEngine/Reader/InvitationResponses.swift)
 use the [maintained revision key](../invitation-responses.md). Swift preserves
 the original UID and decodes calendar addresses once for matching and delivery.
+The mobile reader shows the meeting and response above the message body.
+A different organizer zone adds a second time. Responses use the open
+mailbox only, including in All Inboxes. Changing the selection invalidates
+the old card’s actions. The [J1 decision](https://github.com/unwired-dev/product/issues/4290#issuecomment-7822761053)
+leaves Add to Calendar to #1280 and automatic organizer changes to #1281.
+Reading an invitation or responding requires no Calendar access.
 As in the maintained reader, a cancellation without a meeting start falls back
 to the unreadable invitation state and offers no reply. A newer IMAP answer
 supersedes unsent older revisions of the same occurrence. Gmail and Graph
@@ -911,7 +1080,12 @@ same lock as deletion. The last editor retires only checkpoints it owns.
 Invalidate the model on account replacement.
 The [native control](../../native/mail-client/Sources/MailPresentation/BodyEditor.swift)
 accepts plain text. A pending input method composition or a missing control
-cannot acknowledge the body. Tables and inline images stay in the semantic
+cannot acknowledge the body. On iPhone and iPad, typing `/` at the start of
+a block opens [Slash commands](../../native/mail-client/Sources/MailPresentation/SlashMenu.swift)
+at the caret. The native text view keeps focus. A Basic Block choice removes
+the query and changes the block kind in one undoable edit. Attach File removes
+the query before opening the same file picker as the toolbar. Neither action
+replaces the formatting of adjacent text. Tables and inline images stay in the semantic
 document and require the maintained editor for body editing and sending.
 [ADR 0080](../adr/0080-edit-the-draft-body-in-the-tiptap-page.md) still governs
 a page editor. The Swift composer uses no page, HTML or reader bridge.
@@ -991,6 +1165,181 @@ leave Work without a mailbox and check Manage Profiles. The pilot uses synthetic
 responses and the encrypted local Draft and Outbox stores. It does not send
 mail to a provider. Test real restoration with macOS set to retain windows
 on Quit and without the journey runner’s `-ApplePersistenceIgnoreState YES`.
+
+### iPhone and iPad interactions
+
+[UnwiredMobile](../../apps/apple/iOS/UnwiredMobile.swift) creates one
+[MobileWindow](../../apps/apple/iOS/MobileWindow.swift) per SwiftUI scene.
+Use the registration configuration for an enrolled account. The ordinary
+configuration still admits no account. The separate Debug testing application
+uses the same scene with synthetic workers and an in-memory Draft repository.
+It cannot submit messages or import personal files.
+
+| Expo responsibility                                                                                                                                                  | Swift owner                                                                                                                                                                                                                                                                                                                                                          |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Root layout](../../apps/mobile/app/_layout.tsx), [native intents](../../apps/mobile/app/+native-intent.tsx) and [scene place](../../apps/mobile/src/scene-place.ts) | The window receives OAuth callbacks, mailto and unwired-mail links. Notification taps wait for the addressed scene and registration. [MobileScene](../../native/mail-client/Sources/MailPresentation/MobileScene.swift) checks the account and mailbox incarnation before revealing a notification. A mailto link opens a reviewable Draft from the startup Profile. |
+| [Inbox](../../apps/mobile/src/inbox.tsx) and [command palette](../../apps/mobile/src/command-palette.tsx)                                                            | [MobileInbox](../../native/mail-client/Sources/MailPresentation/MobileInbox.swift) keeps selection, search, commands and navigation in the window. Use Command-K, swipe down on the phone header or use Commands on iPad. Command-F focuses saved mail search. Long press a message for actions.                                                                     |
+| [Composer](../../apps/mobile/src/composer.tsx) and cancellation                                                                                                      | One [composer host](../../native/mail-client/Sources/MailPresentation/Composer.swift) surrounds the compact stack and regular columns. It keeps the editor across size changes. A route out of an edited Draft asks to save, discard or keep editing. Checkpoints use the account journal.                                                                           |
+| Account and system permission presentation                                                                                                                           | [MobileAccount](../../apps/apple/iOS/MobileAccount.swift) anchors sign-in and consent in the initiating window. Device notification authorization and the encrypted choice for each mailbox are separate. [Message actions](../../native/mail-client/Sources/MailPresentation/MobileMessageActions.swift) present native sharing and printing.                       |
+
+Settings opens in the iPhone navigation stack or in an iPad workspace
+with a searchable sidebar. Account & Devices shows the signed-in identity,
+the trusted device roster and account removal controls. Open a device
+to see when it joined. Sign out to remove the current installation.
+Removing another device requires fresh Product Sign-In and confirmation
+of a new Recovery Key. Each window confirms or cancels only the proposal
+it showed. A submitted removal survives a lost reply. A temporary roster
+change can reject a retry while the original request can still commit.
+Keep the original proposal until a receipt settles it or a change makes
+it impossible to commit. The receipt and adopted epoch determine whether
+the confirmed key is still current.
+If restoration discovers that another key has superseded it, the account
+keeps that warning through reenrollment until Account & Devices displays
+it. A vanished device
+or a Cancel from an outdated window refreshes the list without removing
+another device or discarding a newer proposal.
+Email Accounts shows mailbox access, verified sending addresses and
+consent actions. The native picker checks the active Profile, mailbox
+incarnation, primary address, access and prior choice before committing
+the encrypted default. A conflicting choice is read back for review.
+The Swift alias service reads accepted Gmail Send As addresses. For
+Microsoft and SMTP, it sends a single message from the proposed address
+to itself. Both sending the code and publishing the address require an
+unexpired Product Sign-In for this account, including after Google renewal.
+A code is valid on the requesting device for up to ten minutes
+and five attempts. Sending another code on the same connection
+invalidates the old one. Only the verified address and mailbox binding
+enter encrypted Product Sync. The verification message bypasses Drafts
+and the Outbox so it cannot be retried on another device.
+
+On iPhone and iPad, From groups the active Profile's sending addresses
+by mailbox and shows the provider and default. Manage Sending Identities
+opens Email Accounts after the usual Draft close decision. Replies and
+forwards match the original To and Cc within the receiving mailbox.
+The registration remembers earlier addresses for that mailbox incarnation
+before attempting Product Sync. A matching live alias supplies the current
+spelling, including when only the capitalization has changed.
+A remembered address can identify an unavailable sender, but cannot
+authorize delivery. Gmail requires a current accepted Send As address.
+For Microsoft and SMTP, an authenticated pull replaces the manual proofs in
+the device Keychain, including withdrawals. After relaunch without Product
+Sign-In, the client can use those proofs only after a fresh trusted-device
+check for the same account and mailbox incarnation.
+
+The Outbox checks that a selected alias still belongs to the original
+mailbox when accepting a Draft, claiming it and handing it to the provider.
+The Outbox stores the mailbox address separately from From. A rename stops
+a queued send even if the old address now appears as an alias.
+Gmail authorization refusals stop the send. Usage limits remain retryable.
+The message keeps its From header. Ordinary SMTP delivery uses the
+connection address on the envelope. If the alias is withdrawn before
+submission, the Outbox stops and keeps the Draft available for editing.
+If the provider already accepted the message, Sent filing and uncertain
+delivery checks continue against that mailbox without resending.
+Notifications separates device authorization from mailbox choices. On
+iPhone and iPad, the active Profile owns the Quiet Schedule. The start,
+end and switch sync independently. A window checks the schedule it showed
+before saving an edit so it cannot silently replace another window's change.
+Settings waits for local registration access. Private Sync releases that
+access during network requests and checks the initiating trusted device
+before accepting a result or handling revocation. A successful pull saves
+remote choices and conflicts even if publishing local edits fails.
+A mail wake, including an IMAP IDLE change, refreshes
+the preferences of Profiles with reminders owned by this device before
+reconciling their alerts. New mail checks quiet hours again at each alert.
+Privacy & Data holds the on-device assistance controls. The services for
+Recovery Key replacement, alias verification and Storage & Export have no
+screens yet. [#4374](https://github.com/unwired-dev/product/issues/4374),
+[#4375](https://github.com/unwired-dev/product/issues/4375) and
+[#4376](https://github.com/unwired-dev/product/issues/4376) add them.
+[#4377](https://github.com/unwired-dev/product/issues/4377) adds the composer's
+assistance results, [#4378](https://github.com/unwired-dev/product/issues/4378) the
+pending and conflicting Quiet states, and
+[#4373](https://github.com/unwired-dev/product/issues/4373) the Signatures, Templates
+and Appearance destinations. All six block the
+[cutover](https://github.com/unwired-dev/product/issues/4294). While a device is pending,
+the approval code is available only in the active scene. Leaving the scene
+clears the Recovery Key entry. Sign In keeps the native Back control when
+pushed from another page and hides it at a cold signed-out start.
+
+Filter starts with unread mail. Tap **Filtered by** to edit Unread and Only
+Mail from Today, then apply the choices or dismiss to cancel. The list uses
+the device’s local day. Search starts with an empty list in Current Mailbox
+or across the visible mailboxes when opened from All Inboxes.
+All Mailboxes reads the Profile’s Inbox preferences before searching saved
+mail in its visible connections. Results name their mailbox, appear newest
+first and bypass the filter. Replies use the mailbox that owns the result.
+Refreshing the same visible mailboxes preserves selection and Undo. Close
+Search restores the original mailbox and filter. The unread count covers
+the entire mailbox. Mobile rows use the device’s local calendar to show
+the time today, Yesterday, the weekday or a short date. VoiceOver gets
+the full date and time, including in Search without day dividers.
+
+The reader’s More menu and row accessibility actions offer Move to Spam
+only for writable messages outside Spam and Trash. The action includes
+eligible saved messages in the same Thread and mailbox, even when Search
+matches only one. Drafts are excluded, including on replay. Microsoft must
+report a Junk folder and IMAP must support moving to a single resolved Junk
+folder. Undo withdraws unsent moves and restores each moved member to its
+original folder or Gmail labels. Undo also checks for newly marked Drafts.
+IMAP keeps a copied message pending while deletion of its source is uncertain.
+The initiating window receives a permanent refusal of either operation even
+if Search changed or closed before the next reconnect.
+
+New Message in the Inbox requires its mailbox to support sending. A reader
+covering the list prefers its own mailbox. For receive-only mail it uses
+the Profile default, or the first usable sender if no default is set. A
+default awaiting authorization stays in From and blocks Send until the
+user selects a usable sender. During Search only the covering iPhone reader
+offers New Message.
+
+The All Inboxes command opens the current Profile’s visible Inboxes.
+Filters offers Include Mail From when more than one mailbox is visible.
+The checklist affects the list without changing Search or the Profile’s
+default sender. If fewer than two mailboxes remain visible, Filters clears
+mailbox exclusions and keeps any Unread or Today filter. Inbox returns to
+the individual mailbox. Switching Inboxes within the same Profile keeps
+Undo Send available until its original deadline.
+
+The regular iPad palette follows the
+[approved wide input](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T/Unwired-Mail?node-id=113-32785).
+It shows ⌘K in the Inbox heading and anchors commands to the input that
+opened them. The regular composer card places Commands between New Message
+and From without a ⌘K key cap. With a
+message selected and no field focused, Delete moves it to Trash and
+Shift-Command-U toggles its read state when the mailbox permits. Shift-L,
+the reader toolbar, the row menu and Commands toggle the selected Thread’s
+Pin. Windows share Pins within one account runtime. Registration stores
+edits in the encrypted collection before syncing. Windows serialize local
+Pin edits and share a sync pass. An edit during that pass requests another
+pass, and foreground polling retries offline edits across all Profiles.
+The synthetic pilot keeps
+Pins in memory. Move to… stays visible with a reason while the reader has
+no folder picker. Snooze remains unavailable. The pilot has no delivery
+service or access to personal files.
+
+Scene storage holds digests for the mailbox and selected message. All Inboxes
+also saves a digest of the account and Profile so it can reopen without a
+selection if the reader’s mailbox disappears. Restoration matches these
+digests only against the current workers and visible rows. Search text,
+Draft content and authorization callbacks stay out of scene storage. Cold
+routes take precedence over a saved selection. A link to a message outside
+the loaded Inbox cannot reveal it. A thread link selects its matching Inbox
+row. The registration screen supports Gmail consent. To offer Microsoft mail, set
+`UNWIRED_MICROSOFT_CLIENT_ID` to the public application UUID and register
+`msauth.<bundle-id>://auth` for the generated iOS bundle ID, including any
+push override. After the first mailbox connects, accepting the alert enables
+its encrypted switch and requests system authorization. Keep the
+maintained client for first-time IMAP setup and Recovery Key backup.
+
+For [#4300](https://github.com/unwired-dev/product/issues/4300), keep the Expo
+[design, localization, private-inbox and third-party-notices plugins](../../apps/mobile/plugins),
+[build-native, test-native, test-visual, verify-native and verify-bundle scripts](../../apps/mobile/scripts),
+[Inbox, registration, composer and draft-sync tests](../../apps/mobile/test)
+and [native Inbox journeys](../../apps/mobile/native-tests/InboxTests.swift).
+The Expo release and rollback build consumes them through rollout acceptance
+in [#4294](https://github.com/unwired-dev/product/issues/4294). [#4295](https://github.com/unwired-dev/product/issues/4295)
+owns removal after the final fallback and comparison runs retire.
 
 ### Encrypted upgrades and rollback
 
@@ -1095,6 +1444,8 @@ accepts rollout and [#4300](https://github.com/unwired-dev/product/issues/4300) 
 
 | Ledger entry              | Last consumers to check                                                                                                                 | Shared owner and evidence to keep                                                                                                                                                                                                                                                                     |
 | ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| iPhone and iPad           | Expo Router, mobile account, Inbox and composer hosts, native journeys and release plugins                                              | [Swift scene owners and fallback inventory](#iphone-and-ipad-interactions). Keep notification, route, interrupted edit, layout and accessibility coverage.                                                                                                                                            |
+| Mac desktop               | React Native macOS `window.tsx`, desktop composer routing, `AppDelegate.mm`, command, sidebar, text editor, file drop and print bridges | [AppKit windows](#mac-windows-and-commands) and shared presentation cover independent selection and editor handoff. Keep the Pod and Metro builds, `verify-native.ts` and `WindowTests.swift` for fallback through #4300 and #4294. #4295 owns removal.                                               |
 | Reader actions            | Both maintained invitation cards, unsubscribe banners, Outbox rows and native print and export bridges                                  | [Message actions](#message-actions). Keep malformed input, interrupted response, confirmation, Undo, cancellation and connection replacement tests.                                                                                                                                                   |
 | On-device assistance      | Both maintained readers, composers, Settings and the qualification runner                                                               | [Shared session and Apple providers](#on-device-assistance-and-translation). Keep consent, stale result, input privacy, installed-language and Undo checks.                                                                                                                                           |
 | Settings and reporting    | Both maintained Settings hosts, localization bundle, reporting bootstrap and collector                                                  | [Shared owners and evidence](#settings-language-and-diagnostics). Keep native projection and cancellation checks.                                                                                                                                                                                     |
@@ -1109,7 +1460,6 @@ accepts rollout and [#4300](https://github.com/unwired-dev/product/issues/4300) 
 | IMAP and SMTP             | Expo and React Native macOS IMAP Inbox, history, actions, Outbox and the controlled and certification servers                           | [IMAP and SMTP](#imap-and-smtp) keep UID identity, IDLE cancellation, move recovery, envelope privacy and separate Sent filing. Retain the shared SwiftMail engine.                                                                                                                                   |
 | Microsoft mail            | Expo and React Native macOS Inbox, search, attachments and Outbox, plus the synthetic Graph provider                                    | [Graph reader and shared worker](#microsoft-mail) cover expiry, moves and stale pages. Keep the provider, vault and delivery recovery tests through rollout and rollback qualification.                                                                                                               |
 | Unified mail and search   | Both hosts’ mailbox-folders, sync-status, mailbox-views, saved-body-search, Saved Searches, Pins and bulk actions                       | [Scoped mail and search](#scoped-mail-and-search) owns cross-connection identity, coverage and grouped Undo. Keep maintained readers, vault bridges and tests for rollback through #4294 and the #4300 audit before #4295.                                                                            |
-| Mac desktop               | React Native macOS `window.tsx`, desktop composer routing, `AppDelegate.mm`, command, sidebar, text editor, file drop and print bridges | [AppKit windows](#mac-windows-and-commands) and shared presentation cover independent selection and editor handoff. Keep the Pod and Metro builds, `verify-native.ts` and `WindowTests.swift` for fallback through #4300 and #4294. #4295 owns removal.                                               |
 | Comparison builds         | Expo and React Native macOS release and journey runners                                                                                 | Retain each host's `native:build` and the `open-read-relaunch` build and journey fixture. Keep synthetic selection outside distribution builds.                                                                                                                                                       |
 
 ### Allowed direct imports

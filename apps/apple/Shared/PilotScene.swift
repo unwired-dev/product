@@ -46,8 +46,18 @@ import SwiftUI
             address: fixture.address, worker: MailboxWorker(mailbox: store, profile: "personal")
           ) {})
       }
-      return [InboxConnection(readOnlyInboxes: connections)] + connections
+      #if os(macOS)
+        return [InboxConnection(readOnlyInboxes: connections)] + connections
+      #else
+        return connections
+      #endif
     }
+    #if os(iOS)
+      if let mode = Bundle.main.object(forInfoDictionaryKey: "UnwiredMobileFixtures") as? String {
+        return try await MobileWindow.fixtures(
+          mode: mode, directory: directory, identifier: identifier)
+      }
+    #endif
     guard let url = Bundle.main.url(forResource: "archive-v1", withExtension: "json")
     else { throw MailboxFailure.unavailable }
     let trace = try JSONDecoder().decode(PilotTrace.self, from: Data(contentsOf: url))
@@ -129,9 +139,15 @@ import SwiftUI
     private var activation: Task<Void, Never>?
     private var poller: Task<Void, Never>?
     private var active = false
+    #if os(iOS)
+      let mobile = MobileInstallation()
+    #endif
     var refreshChanged: (() -> Void)?
     private(set) var refresh: RefreshCoordinator? {
       didSet {
+        #if os(iOS)
+          if refresh == nil { mobile.update(self) }
+        #endif
         guard refreshChanged != nil else { return }
         // A push can replace workers outside activation. Publish a matching account context.
         if refresh == nil { refreshChanged?() } else { refreshAssistance() }
@@ -199,7 +215,13 @@ import SwiftUI
           refresh?.retire()
           refresh = RefreshCoordinator(
             outbox: outbox, workers: workers, hold: adapter.holdDelivery,
-            release: adapter.releaseDelivery, route: adapter.pushRoute, reconcile: policy.reconcile,
+            release: adapter.releaseDelivery, route: adapter.pushRoute,
+            refreshReminderPreferences: {
+              await policy.refreshReminderPreferences { profile in
+                try await PreferenceStore(adapter, account: account).synchronize(
+                  .inbox, profile: profile)
+              }
+            }, reconcile: policy.reconcile,
             reminders: policy.reminderDeadlines)
         } catch {
           refresh?.retire()
@@ -227,6 +249,9 @@ import SwiftUI
         defer { if !Task.isCancelled { activation = nil } }
         let current = await prepare(restoring: restoring)
         refreshAssistance()
+        #if os(iOS)
+          mobile.update(self)
+        #endif
         guard active, !Task.isCancelled, let current, current === refresh else { return }
         if restoring || !current.active { await current.resumeDelivery(foreground: true) }
         _ = await current.handleWake(.foreground)
@@ -285,53 +310,6 @@ import SwiftUI
         if active { activate() }
       }
       return try await operation(coordinator)
-    }
-  }
-#endif
-
-struct PilotScene: Scene {
-  var body: some Scene {
-    WindowGroup {
-      #if PILOT_TESTING
-        PilotWindow()
-      #elseif REGISTRATION
-        Color.clear
-          .onOpenURL { _ = AppleSession.handleRedirect($0) }
-      #else
-        // No production account is admitted during the pilot.
-        EmptyView()
-      #endif
-    }
-    #if os(macOS)
-      .defaultSize(width: 1280, height: 800)
-      .windowToolbarStyle(.unified(showsTitle: false))
-    #endif
-  }
-}
-
-#if PILOT_TESTING
-  private struct PilotWindow: View {
-    @State private var mailboxes: [InboxConnection] = []
-    @State private var unavailable = false
-
-    var body: some View {
-      Group {
-        if !mailboxes.isEmpty {
-          InboxView(connections: mailboxes) { rich, fallback in
-            IsolatedDocument(rich: rich, fallback: fallback)
-          }
-        } else if unavailable {
-          ContentUnavailableView {
-            Label("Inbox Unavailable", systemImage: "lock")
-          } actions: {
-            Button("Try Again") { unavailable = false }
-          }
-        } else {
-          ProgressView().task {
-            do { mailboxes = try await pilotConnections() } catch { unavailable = true }
-          }
-        }
-      }
     }
   }
 #endif

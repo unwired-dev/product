@@ -71,18 +71,81 @@ func gmailStopsOptionalReadsAndKeepsText(failure: String) async throws {
     """
     {"id":"1","threadId":"1","payload":{"mimeType":"multipart/mixed","parts":[
       {"mimeType":"text/html","body":{"size":\(html.count),"data":"\(html.base64EncodedString())"}},
+      {"mimeType":"text/plain","filename":"attached.txt","body":{"attachmentId":"file","size":20}},
       {"mimeType":"text/calendar","body":{"size":12,"attachmentId":"\(failure)"}},
       {"mimeType":"image/png","headers":[{"name":"Content-ID","value":"<local>"}],
        "body":{"size":42,"attachmentId":"must-not-fetch"}}
     ]}}
     """)
-  #expect(try await worker.reader(row, in: inbox).plainText == "Hi")
+  let live = try await worker.presentation(row, in: inbox) { Transfer() }
+  #expect(live.body.plainText == "Hi" && live.attachmentFailure == .unavailable)
   if failure == "limited" {
     await #expect(throws: MailboxFailure.gmailLimit(until: nil)) { try await worker.backfillStep() }
   }
   await store.useCache(true)
-  #expect(try await worker.reader(row, in: inbox).plainText == "Hi")
+  let saved = try await worker.presentation(row, in: inbox) { Transfer() }
+  #expect(saved.body.plainText == "Hi" && saved.attachmentFailure == .unavailable)
   #expect(await store.bodyRequests == 2)
+}
+
+@Test func gmailMissingAttachmentBodyKeepsTextAndBlocksForwardUntilRetry() async throws {
+  let store = Gmail(count: 1)
+  let worker = await store.worker()
+  try await worker.refresh()
+  let inbox = try await worker.open(profile: "personal")
+  var snapshots = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await snapshots.next()?.rows.first)
+  let message = """
+    {"id":"1","threadId":"1","payload":{"mimeType":"multipart/mixed","parts":[
+      {"mimeType":"text/plain","body":{"size":2,"data":"aGk"}},
+      {"mimeType":"application/pdf","filename":"plan.pdf","body":{"size":3,"attachmentId":"file"}},
+      {"mimeType":"text/calendar","filename":"invite.ics"}
+    ]}}
+    """
+  await store.supplyMessage(message)
+  for offline in [false, true] {
+    await store.useCache(offline)
+    let reader = try await worker.presentation(row, in: inbox) { Transfer() }
+    #expect(reader.body.plainText == "hi" && reader.attachmentFailure == .unavailable)
+    #expect(reader.attachments.isEmpty)
+  }
+  #expect(await store.bodyRequests == 1)
+  await store.supplyMessage(
+    message.replacingOccurrences(
+      of: #""invite.ics""#,
+      with: #""invite.ics","body":{"size":3,"data":"YWJj"}"#))
+  for offline in [false, true] {
+    await store.useCache(offline)
+    let reader = try await worker.presentation(row, in: inbox) { Transfer() }
+    #expect(reader.attachmentFailure == nil)
+    #expect(reader.attachments.map(\.name) == ["plan.pdf", "invite.ics"])
+  }
+  #expect(await store.bodyRequests == 2)
+}
+
+@Test func gmailDownloadRechecksOnlyTheRequestedFileWhenASiblingBodyDisappears() async throws {
+  let store = Gmail(count: 1)
+  let worker = await store.worker()
+  try await worker.refresh()
+  let inbox = try await worker.open(profile: "personal")
+  var snapshots = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await snapshots.next()?.rows.first)
+  let message = """
+    {"id":"1","threadId":"1","payload":{"mimeType":"multipart/mixed","parts":[
+      {"mimeType":"application/pdf","filename":"plan.pdf","body":{"size":3,"data":"YWJj"}},
+      {"mimeType":"text/calendar","filename":"invite.ics","body":{"size":2,"data":"aGk"}}
+    ]}}
+    """
+  await store.supplyMessage(message)
+  let reader = try await worker.presentation(row, in: inbox) { Transfer() }
+  let plan = reader.forwardedFile(try #require(reader.attachments.first))
+  let invite = reader.forwardedFile(try #require(reader.attachments.last))
+  let partial = message.replacingOccurrences(of: #","body":{"size":2,"data":"aGk"}"#, with: "")
+  await store.supplyMessage(partial)
+  #expect(try await plan() == Data("abc".utf8))
+  await #expect(throws: MailboxFailure.unavailable) { try await invite() }
+  await store.supplyMessage(partial.replacingOccurrences(of: "plan.pdf", with: "changed.pdf"))
+  await #expect(throws: MailboxFailure.unavailable) { try await plan() }
 }
 
 @Test(arguments: [false, true])
@@ -206,6 +269,35 @@ func gmailRequiredReadsPauseBackfillOnQuota(download: Bool) async throws {
   let parsed = try MIMEMessage(MIMEInput(message: id, bytes: source))
   let descriptor = try #require(try parsed.attachments().first)
   #expect(try parsed.download(descriptor) == binary)
+}
+
+@Test func responsesUseOnlyVisibleCorrespondenceFromTheBodyCache() throws {
+  let parsed = try mime(
+    """
+    From: me@example.org
+    To: guest@example.org, alias@example.org
+    Reply-To: team@example.org
+    Cc: copy@example.org
+    Bcc: secret@example.org
+    Message-ID: <mail@example.org>
+    References: <parent@example.org>
+
+    Body
+    """)
+  let cached = try JSONEncoder().encode(parsed.headers)
+  let fields = try #require(JSONDecoder().decode(ActionHeaders.self, from: cached).correspondence)
+  #expect(!String(decoding: cached, as: UTF8.self).contains("secret"))
+  let sender = Draft.Sender(connection: "home", address: "me@example.org")
+  let reply = sender.response(
+    .replyAll, message: "one", subject: "Plan", headers: fields,
+    received: "Sunday", readable: "Body", identities: ["alias@example.org"])
+  #expect(reply.to.map(\.address) == ["team@example.org", "guest@example.org"])
+  #expect(reply.cc.map(\.address) == ["copy@example.org"])
+  #expect(reply.response?.references == ["<parent@example.org>", "<mail@example.org>"])
+  let forward = sender.response(
+    .forward, message: "one", subject: "Plan", headers: fields,
+    received: "Sunday", readable: "Body")
+  #expect(forward.quoted?.text.contains("secret") == false)
 }
 
 @Test func repeatedHeadersLegacyTextAndSelectiveCalendar() throws {
@@ -420,6 +512,7 @@ private actor Transfer: RemoteImages {
   await source.replace(input)
   #expect(try await reader.download(at: 0) == "file")
   #expect(await source.saved == Data([1, 0, 255]))
+  let forwarded = reader.forwardedFile(descriptor)
   await source.holdSave()
   let saving = Task { try await reader.download(at: 0) }
   var writes = source.writes.stream.makeAsyncIterator()
@@ -428,6 +521,10 @@ private actor Transfer: RemoteImages {
   await source.finishSave()
   await #expect(throws: MailboxFailure.invalidated) { _ = try await saving.value }
   #expect(await source.saved == nil)
+  #expect(try await forwarded() == Data([1, 0, 255]))
+  await source.replace(try MIMEInput(message: id, bytes: Data(other.utf8)))
+  await #expect(throws: (any Error).self) { _ = try await forwarded() }
+  await source.replace(input)
   let stale = IMAPMessageID(scope: scope, folder: "INBOX", uidValidity: 6, uid: 11)
   await #expect(throws: MailboxFailure.invalidated) {
     _ = try await MessageReader.open(stale, from: source, transfer: { Transfer() })

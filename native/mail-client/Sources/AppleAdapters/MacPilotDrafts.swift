@@ -106,6 +106,11 @@
         generation: mailbox.scope.generation, provider: .gmail, access: .verified)
     }
 
+    public func aliases(_ mailbox: DeliveryMailbox) -> [String] { [] }
+    public func rememberAliases(_ current: [String], for mailbox: DeliveryMailbox) -> [String] {
+      current
+    }
+
     public func claim(_ id: String, from mailbox: DeliveryMailbox) throws -> Bool {
       try sender(mailbox.connection) == mailbox
     }

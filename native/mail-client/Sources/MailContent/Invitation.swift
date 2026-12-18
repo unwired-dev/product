@@ -15,6 +15,19 @@ public struct Invitation: Sendable {
   public let cancelled: Bool
   public var ambiguous: Bool { weeklyStarts != nil && recurrence != nil }
 
+  package var organizerName: String? {
+    guard
+      let name = organizerLine.parameters["CN"]?.trimmingCharacters(in: ["\""])
+        .trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty
+    else { return nil }
+    return name
+  }
+
+  package func invites(_ address: String) -> Bool {
+    !cancelled && !ambiguous
+      && attendees.count(where: { $0.lowercased() == address.lowercased() }) == 1
+  }
+
   private let organizerLine: Line
   private let title: Line?
   private let guests: [Line]

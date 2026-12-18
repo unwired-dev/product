@@ -164,7 +164,13 @@ results never appear in the palette. The vocabulary lives in the
   header, the composer's top bar and the Account page's title row, and at the
   top of a reader, Thread or composer that is loading, cannot open its storage
   or has no message or Draft to show, so one is on screen in every size class
-  (a composer sheet's loading or failed state shows none). In a compact window
+  (a composer sheet's loading or failed state shows none). The
+  [regular-width composer card](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3137-794)
+  places Commands between New Message and From, with Close first and Send
+  last. The 200 × 32.2pt input shows the command symbol and Commands without
+  a ⌘K key cap. Focusing it adds the focus ring and esc key cap in place.
+  The 460pt palette opens 8pt below the input, aligned to its leading edge,
+  without moving the format bar or fields. In a compact window
   ([#2133](https://github.com/unwired-dev/product/issues/2133)) a reader or
   Thread shown alone puts it in the navigation bar after the
   system Back with the mailbox's unread count, and the subject keeps its own
@@ -198,7 +204,10 @@ results never appear in the palette. The vocabulary lives in the
   top. Only the compact window's navigation-bar and From-row inputs show the ⌘K
   key cap, as the approved frames draw it
   ([#2670](https://github.com/unwired-dev/product/issues/2670)); the
-  regular-width inputs show the symbol and Commands alone.
+  regular-width inputs in Expo show the symbol and Commands alone.
+  The [Swift mobile host](architecture/swift-client-architecture.md#iphone-and-ipad-interactions)
+  follows the [wide iPad frame](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T/Unwired-Mail?node-id=113-32785)
+  with a ⌘K key cap in the Inbox heading and results beneath the active input.
 - On iPhone and iPad the palette is a panel attached to the top of the screen
   with the input focused, the software keyboard shown when needed, and the
   commands beneath; any command can be tapped without typing. Commands the

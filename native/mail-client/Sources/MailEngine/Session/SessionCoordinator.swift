@@ -1,5 +1,29 @@
 import MailDomain
 
+extension IMAPSetup {
+  public static func iCloud(address: String) -> Self {
+    Self(
+      address: address, host: "imap.mail.me.com", port: 993,
+      username: String(address.prefix { $0 != "@" }),
+      smtpHost: "smtp.mail.me.com", smtpPort: 587, startTLS: true, smtpUsername: address)
+  }
+}
+
+extension IMAPLogin {
+  @MainActor fileprivate func verify(_ vault: any SessionOperations, account: MailboxScope.Account)
+    async throws
+  {
+    do {
+      try await connect(vault, account, setup.username)
+    } catch SessionFailure.imapRefused
+      where setup == .iCloud(address: setup.address) && setup.username != setup.address
+    {
+      try Task.checkCancellation()
+      try await connect(vault, account, setup.address)
+    }
+  }
+}
+
 // One coordinator per application. Reject a competing interaction instead of queueing a
 // second prompt that could run against a different registration.
 @MainActor public final class SessionCoordinator {
@@ -143,6 +167,60 @@ import MailDomain
     return try vault.state()
   }
 
+  // Both consent and password setup require the original, admitted Product Account.
+  private func confirmSetup(_ account: AccountSession, replacing connection: String? = nil)
+    async throws -> AccountSession?
+  {
+    do {
+      try await reconfirm(account.provider)
+    } catch let failure as SessionFailure
+      where [.unavailable, .offline, .invalidIdentity].contains(failure)
+    {
+      if failure == .offline,
+        account.mailboxes.contains(where: {
+          $0.id != connection && $0.access != .authorizationRequired
+        })
+      {
+        throw failure
+      }
+      try vault.forgetAccess()
+      try vault.pauseSetup(account.provider == .apple ? "unavailable" : "interrupted")
+      return nil
+    }
+    guard case .account(let confirmed) = try vault.state(), !confirmed.pendingDevice,
+      confirmed.account == account.account
+    else { throw SessionFailure.unavailable }
+    return confirmed
+  }
+
+  public func connectIMAP(_ login: IMAPLogin, for account: MailboxScope.Account) async throws
+    -> SessionState
+  {
+    try await perform { state in
+      guard case .account(let current) = state, current.account == account, !current.pendingDevice
+      else {
+        throw SessionFailure.invalidIdentity
+      }
+      try await vault.retryCleanup()
+      guard let confirmed = try await confirmSetup(current) else { return try vault.state() }
+      do {
+        try await login.verify(vault, account: account)
+      } catch let failure as SessionFailure {
+        guard confirmed.mailboxes.allSatisfy({ $0.access == .authorizationRequired }) else {
+          throw failure
+        }
+        switch failure {
+        case .imapRefused, .imapInsecure, .smtpRefused, .smtpInsecure, .cancelled:
+          try vault.pauseSetup(failure.rawValue)
+        case .offline, .unavailable: try vault.pauseSetup("imap-offline")
+        default: throw failure
+        }
+        return try vault.state()
+      }
+      return try await synchronizeIfAvailable()
+    }
+  }
+
   public func authorize(
     _ provider: ConsentProvider, connection: String? = nil, chooseAccount: Bool = false
   ) async throws -> SessionState {
@@ -154,27 +232,9 @@ import MailDomain
         guard account.mailboxes.contains(where: { $0.id == connection && $0.consent == provider })
         else { throw SessionFailure.unavailable }
       }
-      do {
-        try await reconfirm(account.provider)
-      } catch let failure as SessionFailure {
-        switch failure {
-        case .unavailable, .offline, .invalidIdentity:
-          if failure == .offline,
-            account.mailboxes.contains(where: {
-              $0.id != connection && $0.access != .authorizationRequired
-            })
-          {
-            throw failure
-          }
-          try vault.forgetAccess()
-          try vault.pauseSetup(account.provider == .apple ? "unavailable" : "interrupted")
-          return try vault.state()
-        default: throw failure
-        }
+      guard let confirmed = try await confirmSetup(account, replacing: connection) else {
+        return try vault.state()
       }
-      guard case .account(let confirmed) = try vault.state(), !confirmed.pendingDevice,
-        confirmed.account == account.account
-      else { throw SessionFailure.unavailable }
       let suggest =
         provider == .gmail && !chooseAccount && account.mailboxes.isEmpty
         && account.provider == .google
@@ -255,21 +315,24 @@ extension SessionCoordinator {
     case refresh
     case recover(String)
     case confirmBackup(String)
+    case replaceRecoveryKey(present: @MainActor (String) -> Void)
     case approve(request: String, code: String)
     case decline(request: String)
     case revoke(device: String)
-    case confirmRevocation(String)
-    case cancelRevocation
+    case confirmRevocation(String, proposal: String, settled: @MainActor (Bool) -> Void = { _ in })
+    case cancelRevocation(proposal: String)
     case move(MailboxScope.Connection, from: String, to: String)
+    case chooseSender(MailboxScope, address: String, replacing: String?)
   }
 
-  public func devices(for account: MailboxScope.Account) async throws -> (
-    pending: [String], trusted: [String]
+  public func devices(for account: MailboxScope.Account, renew: Bool = false) async throws -> (
+    pending: [String], trusted: [TrustedDeviceSummary]
   ) {
-    var devices: (pending: [String], trusted: [String])?
+    var devices: (pending: [String], trusted: [TrustedDeviceSummary])?
     _ = try await perform { state in
       guard case .account(let current) = state, current.account == account, !current.pendingDevice
       else { throw SessionFailure.invalidIdentity }
+      if renew { try await renewSignIn(current.provider) }
       try vault.beginSync()
       devices = try await vault.roster()
       return state
@@ -293,7 +356,12 @@ extension SessionCoordinator {
       }
       try await vault.retryCleanup()
       switch command {
-      case .revoke: try await renewSignIn(current.provider)
+      case .replaceRecoveryKey, .revoke:
+        guard !current.pendingDevice else { throw SessionFailure.unavailable }
+        try await renewSignIn(current.provider)
+        guard case .account(let active) = try vault.state(), active.account == account,
+          !active.pendingDevice
+        else { throw SessionFailure.invalidIdentity }
       case .recover(let entry):
         guard vault.readsAsRecoveryKey(entry) else { throw SyncFailure.rejected }
         if current.provider == .apple {
@@ -303,6 +371,11 @@ extension SessionCoordinator {
         }
       case .refresh where current.pendingDevice && current.provider == .google:
         try await reconfirm(.google)
+      case .chooseSender(let scope, _, _):
+        guard !current.pendingDevice, scope.account == account else {
+          throw SessionFailure.invalidIdentity
+        }
+        if current.provider == .google { try await reconfirm(.google) }
       default: break
       }
       let sync = SyncCoordinator(vault: vault)
@@ -315,7 +388,7 @@ extension SessionCoordinator {
         try await sync.synchronize(command)
       } catch SessionFailure.staleAuthentication {
         switch command {
-        case .confirmRevocation: break
+        case .confirmRevocation, .chooseSender: break
         case .refresh where current.pendingDevice && current.provider == .apple: break
         default: throw SessionFailure.staleAuthentication
         }

@@ -43,14 +43,19 @@ public struct GraphCategory: Decodable, Sendable {
   }
 }
 
+extension InboxMessage {
+  var isLegacySentDraft: Bool {
+    draft == nil && labels.contains("SENT") && recipients?.isEmpty == true
+  }
+}
+
 extension Pending.Change {
   var destination: String? {
     switch kind {
     case .archive: "ARCHIVE"
     case .trash: "TRASH"
     case .spam: "SPAM"
-    case .restore: "INBOX"
-    case .move: add.first
+    case .restore, .move: add.first
     default: nil
     }
   }
@@ -61,6 +66,10 @@ extension Pending.Change {
       return (kind == .label ? add : remove).count == 1 && (add + remove).count == 1
         && (add + remove).allSatisfy { GraphCategory.name($0) != nil }
     case .move, .restore:
+      if kind == .restore, remove == ["SPAM"], add.count == 1 {
+        return GraphReader.valid(add[0]) && !["DRAFT", "SPAM", "TRASH"].contains(add[0])
+          && !add[0].hasPrefix("CATEGORY_")
+      }
       return add.count == 1 && remove.count <= 1 && add != remove
         && (kind == .restore ? add == ["INBOX"] : GraphReader.roles[add[0]] == nil)
         && (add + remove).allSatisfy { GraphReader.valid($0) && !$0.hasPrefix("CATEGORY_") }
@@ -79,12 +88,14 @@ extension GraphReader {
   struct Placement: Decodable {
     let id, parentFolderId: String
     let isRead: Bool
+    let isDraft: Bool?
     let categories: [String]
   }
 
-  func membership(_ message: InboxMessage, roles: Roles, change: Pending.Change? = nil) async throws
-    -> [String]?
-  {
+  func membership(
+    _ message: InboxMessage, roles: Roles, change: Pending.Change? = nil,
+    protectingDrafts: Bool = false
+  ) async throws -> [String]? {
     let id = message.id
     func placement(_ reply: GmailReply) throws -> Placement {
       let value: Placement = try decode(reply, status: reply.status == 201 ? 201 : 200)
@@ -95,7 +106,7 @@ extension GraphReader {
     }
     func current() async throws -> GmailReply {
       try await request(
-        .read(Self.root + "messages/\(id)?$select=id,parentFolderId,isRead,categories"))
+        .read(Self.root + "messages/\(id)?$select=id,parentFolderId,isRead,categories,isDraft"))
     }
     let reply: GmailReply
     if let change {
@@ -128,8 +139,12 @@ extension GraphReader {
       if reply.status == 404 { return nil }
     }
     let result = try placement(reply)
-    return [roles[result.parentFolderId] ?? result.parentFolderId]
-      + (result.isRead ? [] : ["UNREAD"])
+    if protectingDrafts && change == nil {
+      guard let draft = result.isDraft else { throw MailboxFailure.unavailable }
+      if draft { return ["DRAFT"] }
+    }
+    let folder = roles[result.parentFolderId] ?? result.parentFolderId
+    return [folder] + (result.isRead ? [] : ["UNREAD"])
       + result.categories.compactMap(GraphCategory.label)
   }
 

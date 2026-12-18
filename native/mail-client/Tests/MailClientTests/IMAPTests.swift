@@ -23,6 +23,8 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
   private var mode = "MOVE"
   private var closed = 0
   nonisolated let idle = AsyncStream.makeStream(of: Void.self)
+  private var signalIdle = false
+  func announceChange() { signalIdle = true }
   var invitationSequence = 1
   func reviseInvitation() { invitationSequence += 1 }
   private var sent = 0
@@ -50,6 +52,8 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
 
   func cancelOnReply() { cancelReply = true }
   func setFlags(_ values: [String]) { flags = values }
+  private var draftsRole = false
+  func markFiledAsDrafts() { draftsRole = true }
   func setFlags(_ values: [String], in folder: String, uid: UInt32) {
     overrides["\(uid).\(folder)"] = values
   }
@@ -134,6 +138,7 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
       ]
       if ambiguous { folders.append(["name": "Second", "attributes": ["\\Sent"]]) }
       if combined { folders[2]["attributes"] = ["\\Sent", "\\All"] }
+      if draftsRole { folders[2]["attributes"] = ["\\Drafts"] }
       if skipped {
         folders.remove(at: 1)
         return try json(["folders": folders, "skippable": ["s%v*D"]])
@@ -180,6 +185,10 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
       ])
     case .idle:
       idle.continuation.yield(())
+      if signalIdle {
+        signalIdle = false
+        return try json(["events": ["exists"]])
+      }
       try await Task.sleep(for: .seconds(600))
       throw MailboxFailure.unavailable
     case .flags(let uids):
@@ -280,6 +289,79 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
   #expect(await store.changes == ["move", "move"])
 }
 
+@Test(arguments: [true, false]) func imapSpamRefusesNewDraftOnReplay(copy: Bool) async throws {
+  let store = IMAPFixture(choices: ["junk": "Saved"])
+  if copy { await store.useCopy() }
+  let worker = MailboxWorker(mailbox: store, profile: "personal")
+  try await worker.refresh()
+  let inbox = try await worker.open(profile: "personal")
+  var updates = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await updates.next()?.rows.first)
+  try await worker.organize(.spam, row, in: inbox)
+  await store.setFlags(["\\Draft"])
+  try await worker.reconnect()
+  #expect(await store.changes.isEmpty)
+  #expect(try IMAPState.decode(await store.read().document).pending?.isEmpty == true)
+  await worker.close(inbox)
+}
+
+@Test func imapSpamChecksTheSourceFolderAtAdmissionAndReplay() async throws {
+  let store = IMAPFixture(choices: ["junk": "Saved"])
+  let worker = MailboxWorker(mailbox: store, profile: "personal")
+  try await worker.refresh()
+  let inbox = try await worker.open(profile: "personal")
+  let row = try #require(try await worker.folder("Filed", in: inbox).first)
+  try await worker.organize(.spam, row, in: inbox)
+  await store.markFiledAsDrafts()
+  try await worker.reconnect()
+  #expect(await store.changes.isEmpty)
+  try await worker.refresh()
+  let current = try #require(try await worker.folder("Filed", in: inbox).first)
+  await #expect(throws: MailboxFailure.invalidated) {
+    try await worker.organize(.spam, current, in: inbox)
+  }
+  await worker.close(inbox)
+}
+
+@Test func imapSpamUndoTargetsTheOriginalSentFolder() async throws {
+  let store = IMAPFixture(choices: ["junk": "Saved"])
+  await store.allowMoves()
+  let worker = MailboxWorker(mailbox: store, profile: "personal")
+  try await worker.refresh()
+  let inbox = try await worker.open(profile: "personal")
+  let row = try #require(try await worker.folder("Filed", in: inbox).first)
+  let undo = try #require(try await worker.organize(.spam, row, in: inbox))
+  try await worker.reconnect()
+  try await worker.undo(undo, in: inbox)
+  let pending = try IMAPState.decode(await store.read().document).pending
+  #expect(pending?.first?.action.destination == "Filed")
+  await store.setFlags(["\\Draft"])
+  try await worker.reconnect()
+  #expect(await store.changes == ["move"])
+  #expect(await worker.takeSpamFailure(in: inbox))
+  await worker.close(inbox)
+}
+
+@Test func imapSpamRetainsCopyWhenDraftSourceDeletionIsUncertain() async throws {
+  let store = IMAPFixture(choices: ["junk": "Saved"])
+  await store.useCopy()
+  let worker = MailboxWorker(mailbox: store, profile: "personal")
+  try await worker.refresh()
+  let inbox = try await worker.open(profile: "personal")
+  let row = try #require(try await worker.folder("Filed", in: inbox).first)
+  try await worker.organize(.spam, row, in: inbox)
+  await #expect(throws: MailboxFailure.unavailable) { try await worker.reconnect() }
+  await store.setFlags(["\\Deleted"], in: "Filed", uid: 3)
+  await store.markFiledAsDrafts()
+  await #expect(throws: MailboxFailure.unavailable) { try await worker.reconnect() }
+  #expect(try IMAPState.decode(await store.read().document).pending?.first?.copied != nil)
+  await store.setFlags([], in: "Filed", uid: 3)
+  try await worker.reconnect()
+  #expect(try IMAPState.decode(await store.read().document).pending?.isEmpty == true)
+  #expect(await store.changes == ["copy", "delete 3"])
+  await worker.close(inbox)
+}
+
 @Test func imapHistorySettlementAndChosenSpam() async throws {
   let store = IMAPFixture(choices: ["junk": "Saved", "trash": "Filed"])
   let worker = MailboxWorker(mailbox: store, profile: "personal")
@@ -349,6 +431,29 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
   let fresh = try await worker.search(
     "from:pat after:2026/01/01 status before:2026-02-30", in: inbox)
   #expect(fresh.compactMap { $0.message.recipients } == [["sam@example.org"]])
+}
+
+@Test(.timeLimit(.minutes(1))) @MainActor
+func idleRefreshesReminderPreferencesBeforeReconciliation() async throws {
+  let vault = DeliveryFixture()
+  let store = IMAPFixture(account: vault.accountID)
+  let worker = MailboxWorker(mailbox: store, profile: "personal")
+  try await worker.refresh()
+  await store.announceChange()
+  var refreshed = false
+  var reconciled = false
+  let runtime = RefreshCoordinator(
+    outbox: vault.reopen(), workers: [worker],
+    hold: { _ in false }, release: {}, route: { _ in nil },
+    refreshReminderPreferences: { refreshed = true },
+    reconcile: { _ in reconciled = refreshed })
+  defer { runtime.retire() }
+  var events = store.idle.stream.makeAsyncIterator()
+  runtime.observe()
+  // The second IDLE starts after processing the first one's change.
+  try #require(await events.next() != nil)
+  try #require(await events.next() != nil)
+  #expect(reconciled)
 }
 
 @Test(.timeLimit(.minutes(1))) func imapResetSearchAndCancellation() async throws {
@@ -593,6 +698,8 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
     var snapshots = window.snapshots.makeAsyncIterator()
     let snapshot = try #require(await snapshots.next())
     #expect(snapshot.rows.count == 1 && snapshot.pending == 0 && snapshot.cacheOnly)
+    let saved = try await other.saved(.inboxes, in: window, query: SavedQuery(""), pins: [])
+    #expect(saved.cacheOnly && saved.rows.count == 1)
     await #expect(throws: MailboxFailure.invalidated) { try await other.reconnect() }
     #expect(await moved.changes.isEmpty)
   }

@@ -60,6 +60,9 @@ public final class PrivateInboxStore: @unchecked Sendable {
   // Downloaded Attachments, in plaintext so the system can preview or share them: one directory
   // per connection outside backups, cleared with the connection's cache and at launch.
   private let attachments: URL
+  var mailExportStaging: URL {
+    directory.appendingPathComponent("mail-export-staging", isDirectory: true)
+  }
   private let keychain: DeviceKeychain
   private let protectedDataAvailable: @Sendable () -> Bool
   private let sync: @Sendable (URL) throws -> Void
@@ -167,7 +170,8 @@ public final class PrivateInboxStore: @unchecked Sendable {
 
   private func clearStaging(_ staging: Staging) throws {
     var urls = [
-      staging.recoveryKeyExports, staging.messagePDFExports, staging.pickedDraftFiles, attachments,
+      staging.recoveryKeyExports, staging.messagePDFExports, staging.pickedDraftFiles,
+      mailExportStaging, attachments,
     ]
     #if os(iOS)
       // expo-print's rendered PDFs are staged here before Export as PDF.
@@ -992,7 +996,7 @@ public final class PrivateInboxStore: @unchecked Sendable {
       try removeURLs(
         ([path] + (includingLegacy ? ["mailbox.enc", "bodies"] : [])).map {
           directory.appendingPathComponent($0)
-        } + [try attachmentURL(connection)])
+        } + [try attachmentURL(connection), mailExportStaging])
     }
   }
 
@@ -1008,7 +1012,7 @@ public final class PrivateInboxStore: @unchecked Sendable {
           "mail-templates.enc", "send-reminders.enc", "blocked-senders.enc",
           "inbox-preferences.enc", "reading-preferences.enc", "compose-preferences.enc",
           "pins.enc", "unsubscribe-requests.enc", "window-places.enc", "saved-searches.enc",
-        ].map { directory.appendingPathComponent($0) } + [attachments])
+        ].map { directory.appendingPathComponent($0) } + [attachments, mailExportStaging])
     }
   }
 
@@ -1318,6 +1322,67 @@ public final class PrivateInboxStore: @unchecked Sendable {
     let tier: BodyTier
     let read: Date
     let size: Int
+  }
+
+  // Only list files the person can clear. The store has no separate search
+  // index. Search reads mailbox metadata and these encrypted body files.
+  public struct Downloads: Sendable, Equatable {
+    public struct Mailbox: Sendable, Equatable {
+      public let messages, attachments, bytes: Int
+    }
+
+    public let mailboxes: [String: Mailbox]
+    fileprivate let owner: String
+    fileprivate let generations: [String: UUID]
+    fileprivate let files: [URL: Date]
+  }
+
+  func downloads(
+    owner: String, connections: [String: (address: String, subject: String)],
+    generations: [String: UUID], protected: Set<String>, clearing confirmed: Downloads?
+  ) throws -> Downloads {
+    try transaction {
+      var totals = [String: Downloads.Mailbox]()
+      var files = [URL: Date]()
+      let downloaded = try attachmentFiles().filter {
+        !protected.contains($0.url.deletingLastPathComponent().lastPathComponent)
+      }
+      for (id, identity) in connections {
+        let mailbox = try readMailbox(
+          file: try connectionPath(id, "mailbox.enc"), authenticating: mailboxAssociatedData)
+        if let mailbox, mailbox.address != identity.address || mailbox.subject != identity.subject {
+          throw PrivateInboxError.mailboxInvalidated
+        }
+        let messages = try bodies(id).filter {
+          $0.tier != .excluded && $0.file.pathExtension == $0.tier.rawValue
+        }
+        let items = downloaded.filter {
+          $0.url.deletingLastPathComponent().deletingLastPathComponent().lastPathComponent == id
+        }
+        guard mailbox != nil || (messages.isEmpty && items.isEmpty) else {
+          throw PrivateInboxError.mailboxInvalidated
+        }
+        var bytes = 0
+        for body in messages {
+          files[body.file] = body.read
+          bytes += body.size
+        }
+        for item in items {
+          files[item.url.deletingLastPathComponent()] = item.date
+          bytes += item.size
+        }
+        totals[id] = .init(messages: messages.count, attachments: items.count, bytes: bytes)
+      }
+      try Task.checkCancellation()
+      let inventory = Downloads(
+        mailboxes: totals, owner: owner, generations: generations, files: files)
+      if let confirmed {
+        guard confirmed == inventory else { throw PrivateInboxError.conflict }
+        try requireProtectedData()
+        try removeURLs(Array(files.keys))
+      }
+      return inventory
+    }
   }
 
   // One connection's bodies, or with none named, every connection's: the limit is device-wide.

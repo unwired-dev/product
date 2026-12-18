@@ -12,7 +12,7 @@ import Observation
   }
 
   let session: DraftSession
-  let senders: [Draft.Sender]
+  var senders: [Draft.Sender]
   let templates: [Draft.Template]
   private let admit: (DraftRevision) async throws -> Void
   private struct Handoff {
@@ -24,12 +24,18 @@ import Observation
   private let opening: Placement
   private let openedID: String
   var expanded = false
+  var picking = false
+  #if os(iOS)
+    var slash: SlashMenu?
+  #endif
   public private(set) var closed = false
   public private(set) var busy = false
   public private(set) var question = false
   private(set) var problem: Problem?
   private(set) var notices: [Draft.Field: Draft.EntryNotice] = [:]
   private(set) var offered: Draft.Sender?
+  // A mobile window retains its editor while protected data hides the whole view hierarchy.
+  weak var mobileOwner: MobileScene?
   private var detached = false
   private var reading = Set<String>()
   @ObservationIgnored lazy var editor = BodyEditor(self)
@@ -40,7 +46,6 @@ import Observation
     draft.copies == true || !draft.cc.isEmpty || !draft.bcc.isEmpty || draft.entries?.cc != nil
       || draft.entries?.bcc != nil
   }
-  var picking = false
   var confirmingDiscard = false
   func showCopies() { edit { $0.copies = true } }
 
@@ -88,6 +93,10 @@ import Observation
     }
   }
 
+  var senderAvailable: Bool {
+    senders.contains { $0.connection == draft.connection && $0.address == draft.from }
+  }
+
   var sendProblem: Problem? {
     if moved { return .moved }
     var value = draft
@@ -97,9 +106,7 @@ import Observation
     guard Draft.Recipient.sendable(value.from),
       recipients.allSatisfy({ Draft.Recipient.sendable($0.address) })
     else { return .address }
-    if !senders.contains(where: { $0.connection == value.connection && $0.address == value.from }) {
-      return .sender
-    }
+    if !senderAvailable { return .sender }
     if !reading.isEmpty || value.assets.contains(where: { $0.state != .complete }) {
       return .attachment
     }
@@ -137,6 +144,15 @@ import Observation
 
   public func assist(_ action: DraftAssistance) {
     guard let assistance, assistance.enabled, let selection = editor.selection else { return }
+    if case .edit = action {
+      let text = draft.body.text
+      guard let indices = Range(NSRange(selection), in: text),
+        hasVisibleText(selection.isEmpty ? text : String(text[indices]))
+      else { return }
+      #if os(iOS)
+        if mobileOwner?.compact == false { expanded = true }
+      #endif
+    }
     assistance.draft(draft, selection: selection, action: action)
   }
 
@@ -149,6 +165,38 @@ import Observation
     edit { caret = try $0.apply(live) }
     if draft != old { editor.replace(body: old.body, caret: caret) }
     assistance.cancel()
+  }
+
+  var rewrite: AssistanceSession.Rewrite? { assistance?.rewrite }
+
+  enum ReviewAction { case close, editDraft, retry, apply, undo }
+
+  func respond(to displayed: AssistanceSession.Rewrite, with action: ReviewAction) {
+    guard let assistance, let live = rewrite, live.id == displayed.id else { return }
+    switch (action, live.phase) {
+    case (.close, _): assistance.cancel()
+    case (.editDraft, .failed(.clarification)):
+      assistance.cancel()
+      #if os(macOS)
+        editor.view.window?.makeFirstResponder(editor.view)
+      #else
+        editor.view.becomeFirstResponder()
+      #endif
+    case (.retry, .failed(.clarification)), (.retry, .failed(.ineligible)),
+      (.retry, .failed(.refused)), (.retry, .failed(.language)):
+      break
+    case (.retry, .failed), (.retry, .dropped), (.retry, .preview):
+      assist(.edit(live.tool))
+    case (.apply, .preview(let preview)):
+      let previous = draft.body
+      accept(preview)
+      if draft.body != previous { assistance.applied(live.tool) }
+    case (.undo, .applied):
+      guard let undo = editor.view.undoManager, undo.canUndo else { return }
+      assistance.cancel()
+      undo.undo()
+    default: break
+    }
   }
 
   public func placement(compact: Bool) -> Placement {
@@ -268,7 +316,12 @@ import Observation
     }
   }
 
-  public func keepEditing() { question = false }
+  var onKeepEditing: (() -> Void)?
+  func dismissQuestion() { question = false }
+  public func keepEditing() {
+    question = false
+    onKeepEditing?()
+  }
   public func tearDown() {
     retryHandoff = nil
     assistance?.cancel()
@@ -297,6 +350,7 @@ import Observation
 
   private func perform(_ action: Action, handoff: Handoff?) async {
     guard !busy, !closed, !detached, !Task.isCancelled else { return }
+    defer { if !closed && !question { onKeepEditing?() } }
     assistance?.cancel()
     question = false
     let retry = retryHandoff

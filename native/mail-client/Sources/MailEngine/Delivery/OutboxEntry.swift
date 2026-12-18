@@ -13,6 +13,8 @@ public struct OutboxEntry: Codable, Equatable, Sendable {
   let message: FrozenMessage
   public internal(set) var sendAt: Double
   let epoch: String?
+  // Older queued messages could only use the primary address as From.
+  var mailboxAddress: String?
   public internal(set) var state: State
   public internal(set) var invitation: InvitationRecord?
   public internal(set) var unsubscribe: ListRequest?
@@ -26,8 +28,8 @@ public struct OutboxEntry: Codable, Equatable, Sendable {
     request?.answered = other.unsubscribe?.answered
     request?.predecessorSentAt = other.unsubscribe?.predecessorSentAt
     return invitation == other.invitation && request == other.unsubscribe && id == other.id
-      && message == other.message && epoch == other.epoch && sendAt == other.sendAt
-      && draft == other.draft
+      && message == other.message && epoch == other.epoch && mailboxAddress == other.mailboxAddress
+      && sendAt == other.sendAt && draft == other.draft
   }
 
   func moving(to state: State, _ problem: DeliveryFailure? = nil) -> Self {

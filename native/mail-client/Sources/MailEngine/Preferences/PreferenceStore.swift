@@ -3,8 +3,26 @@ import MailDomain
 
 // Bound to the account that opened Settings. Never infer the owner from a later session.
 @MainActor public struct PreferenceStore {
+  public struct QuietSchedule: Equatable, Sendable {
+    public var enabled = false
+    public var start = 22 * 60
+    public var end = 7 * 60
+
+    public init() {}
+
+    // Compare wall-clock minutes on both sides of a clock change. Matching
+    // endpoints cover the full day, and the end of a shorter period is exclusive.
+    public func contains(_ instant: Date, calendar: Calendar = .current) -> Bool {
+      guard enabled else { return false }
+      let minute =
+        calendar.component(.hour, from: instant) * 60 + calendar.component(.minute, from: instant)
+      return start < end ? (start..<end).contains(minute) : minute >= start || minute < end
+    }
+  }
+
   public enum Field: Equatable {
     case density, groupByThread, previewLines, markRead, hiddenSuggestion(String)
+    case quietEnabled, quietStart, quietEnd, quietUntil
 
     var file: PreferenceFile {
       switch self {
@@ -21,12 +39,17 @@ import MailDomain
       case .previewLines: "previewLines"
       case .markRead: "markRead"
       case .hiddenSuggestion(let address): "hiddenSuggestion:" + address.lowercased()
+      case .quietEnabled: "quietEnabled"
+      case .quietStart: "quietStart"
+      case .quietEnd: "quietEnd"
+      case .quietUntil: "quietUntil"
       }
     }
   }
 
   public enum Choice: Equatable, Sendable {
     case density(Density), groupByThread(Bool), previewLines(Int), markRead(Reading), hidden(Bool)
+    case quietEnabled(Bool), quietStart(Int), quietEnd(Int), quietUntil(Double?)
     public enum Density: String, Sendable { case comfortable, compact }
     public enum Reading: String, Sendable { case immediately, afterTwoSeconds, manually }
 
@@ -36,6 +59,9 @@ import MailDomain
       case .markRead(let timing): timing.rawValue
       case .groupByThread(let value), .hidden(let value): value
       case .previewLines(let lines): lines
+      case .quietEnabled(let value): value
+      case .quietStart(let minutes), .quietEnd(let minutes): minutes
+      case .quietUntil(let instant): instant.map { $0 as Any } ?? NSNull()
       }
     }
   }
@@ -59,23 +85,115 @@ import MailDomain
     self.now = now
   }
 
-  // Either copy can contain a hide the other device has not seen yet.
-  static func visible(_ rules: NotificationRules, profile: String, connection: String) -> Bool {
-    func shown(_ fields: Fields) -> Bool {
-      guard let section = fields["sectionShown:" + connection] else { return true }
-      guard let value = section["value"] as? NSNumber, CFGetTypeID(value) == CFBooleanGetTypeID()
-      else { return false }
-      return value.boolValue && section["conflict"] == nil
-    }
-    do {
-      guard try shown(WorkflowPreferences(rules.local, profile: profile).fields) else {
-        return false
+  // Independent fields let edits to different controls merge across devices.
+  private static func schedule(_ fields: Fields) throws -> QuietSchedule {
+    var schedule = QuietSchedule()
+    for field in [Field.quietEnabled, .quietStart, .quietEnd] {
+      guard let record = fields[field.key] else { continue }
+      guard record["conflict"] == nil else { throw SyncFailure.changed }
+      switch field.decode(record["value"]) {
+      case .quietEnabled(let value): schedule.enabled = value
+      case .quietStart(let value): schedule.start = value
+      case .quietEnd(let value): schedule.end = value
+      default: throw SyncFailure.rejected
       }
-      guard let published = rules.published else { return true }
-      let record = try WorkflowPreferences.object(published)
-      guard record["profile"] as? String == profile else { return false }
-      return try shown(WorkflowPreferences.checked(record))
-    } catch { return false }
+    }
+    return schedule
+  }
+
+  public func quietSchedule(profile: String) async throws -> QuietSchedule {
+    let local = try await localPreferences(.inbox, profile: profile)
+    return try Self.schedule(WorkflowPreferences(local.document, profile: profile).fields)
+  }
+
+  public func editSchedule(profile: String, from old: QuietSchedule, to new: QuietSchedule)
+    async throws
+  {
+    try await vault.acquirePreferences(account: account, profile: profile)
+    defer { vault.endPreferences() }
+    let local = try await vault.open(.inbox, account: account)
+    var document = try WorkflowPreferences(local.document, profile: profile)
+    guard try Self.schedule(document.fields) == old else { throw SyncFailure.changed }
+    guard (0..<1440).contains(new.start), (0..<1440).contains(new.end) else {
+      throw SyncFailure.rejected
+    }
+    if new.enabled != old.enabled {
+      document.choose(Field.quietEnabled.key, value: new.enabled, at: now())
+    }
+    if new.start != old.start { document.choose(Field.quietStart.key, value: new.start, at: now()) }
+    if new.end != old.end { document.choose(Field.quietEnd.key, value: new.end, at: now()) }
+    try await vault.save(
+      .inbox, account: account, revision: local.revision, document: document.encoded())
+  }
+
+  private static func permitsInterruption(_ fields: Fields, at instant: Date) -> Bool {
+    guard let schedule = try? schedule(fields), !schedule.contains(instant) else { return false }
+    if let field = fields[Field.quietUntil.key] {
+      guard field["conflict"] == nil,
+        case .quietUntil(let end?) = Field.quietUntil.decode(field["value"]),
+        end <= instant.timeIntervalSince1970 * 1000
+      else { return false }
+    }
+    return true
+  }
+
+  static func permittedReminders(_ alerts: [ReminderAlert], preferences: String?) -> [ReminderAlert]
+  {
+    guard let preferences else { return alerts }
+    var byProfile = [String: Fields]()
+    return alerts.filter { alert in
+      if byProfile[alert.profile] == nil {
+        byProfile[alert.profile] = try? WorkflowPreferences(preferences, profile: alert.profile)
+          .fields
+      }
+      guard let fields = byProfile[alert.profile] else { return false }
+      return permitsInterruption(
+        fields, at: Date(timeIntervalSince1970: Double(alert.dueAt) / 1000))
+    }
+  }
+
+  private static func shown(_ fields: Fields, connection: String) -> Bool {
+    guard let section = fields["sectionShown:" + connection] else { return true }
+    guard let value = section["value"] as? NSNumber, CFGetTypeID(value) == CFBooleanGetTypeID()
+    else { return false }
+    return value.boolValue && section["conflict"] == nil
+  }
+
+  package func visibleInboxes(_ workers: [MailboxWorker], profile: String) async throws
+    -> [MailboxWorker]
+  {
+    let local = try await localPreferences(.inbox, profile: profile)
+    return try Self.visibleInboxes(
+      workers, account: account, profile: profile, document: local.document)
+  }
+
+  static func visibleInboxes(
+    _ workers: [MailboxWorker], account: String, profile: String, document: String?
+  ) throws
+    -> [MailboxWorker]
+  {
+    let fields = try WorkflowPreferences(document, profile: profile).fields
+    return workers.filter {
+      $0.scope.account.id == account && $0.owner.profile == profile
+        && shown(fields, connection: $0.scope.connection.id)
+    }
+  }
+
+  // Either copy can contain a hide the other device has not seen yet.
+  static func interruptions(_ rules: NotificationRules, profile: String, connection: String)
+    -> (@MainActor (Date) -> Bool)?
+  {
+    do {
+      let local = try WorkflowPreferences(rules.local, profile: profile).fields
+      var copies = [local]
+      if let published = rules.published {
+        let record = try WorkflowPreferences.object(published)
+        guard record["profile"] as? String == profile else { return nil }
+        copies.append(try WorkflowPreferences.checked(record))
+      }
+      guard copies.allSatisfy({ shown($0, connection: connection) }) else { return nil }
+      return { instant in copies.allSatisfy { permitsInterruption($0, at: instant) } }
+    } catch { return nil }
   }
 
   public func profiles() throws -> [ProfileDetails] { try vault.profiles(account: account) }
@@ -117,7 +235,7 @@ import MailDomain
   )
     async throws -> Selection
   {
-    try vault.beginPreferences(account: account, profile: profile)
+    try await vault.acquirePreferences(account: account, profile: profile)
     defer { vault.endPreferences() }
     let local = try await vault.open(field.file, account: account)
     var document = try WorkflowPreferences(local.document, profile: profile)
@@ -145,6 +263,10 @@ import MailDomain
         field.decode((primary?["fields"] as? Fields)?[field.key]?["value"]) ?? .previewLines(1)
     case .markRead: fallback = .markRead(.immediately)
     case .hiddenSuggestion: fallback = .hidden(false)
+    case .quietUntil: fallback = .quietUntil(0)
+    case .quietEnabled: fallback = .quietEnabled(false)
+    case .quietStart: fallback = .quietStart(QuietSchedule().start)
+    case .quietEnd: fallback = .quietEnd(QuietSchedule().end)
     }
     return Selection(
       choice: field.decode(stored?["value"]) ?? fallback, pending: stored?["base"] != nil,
@@ -227,7 +349,7 @@ import MailDomain
   private func localPreferences(_ file: PreferenceFile, profile: String) async throws
     -> StoredPreferences
   {
-    try vault.beginPreferences(account: account, profile: profile)
+    try await vault.acquirePreferences(account: account, profile: profile)
     defer { vault.endPreferences() }
     return try await vault.open(file, account: account)
   }
@@ -235,7 +357,7 @@ import MailDomain
   private func save(_ file: PreferenceFile, profile: String, revision: Int, document: String)
     async throws -> Int
   {
-    try vault.beginPreferences(account: account, profile: profile)
+    try await vault.acquirePreferences(account: account, profile: profile)
     defer { vault.endPreferences() }
     return try await vault.save(file, account: account, revision: revision, document: document)
   }
@@ -245,6 +367,21 @@ private extension PreferenceStore.Field {
   func decode(_ value: Any?) -> PreferenceStore.Choice? {
     guard let value else { return nil }
     switch self {
+    case .quietUntil:
+      if value is NSNull { return .quietUntil(nil) }
+      guard let end = value as? NSNumber, CFGetTypeID(end) != CFBooleanGetTypeID(),
+        (0...8_640_000_000_000_000).contains(end.doubleValue)
+      else { return nil }
+      return .quietUntil(end.doubleValue)
+    case .quietEnabled:
+      guard let flag = value as? Bool, CFGetTypeID(value as CFTypeRef) == CFBooleanGetTypeID()
+      else { return nil }
+      return .quietEnabled(flag)
+    case .quietStart, .quietEnd:
+      guard let minutes = value as? Int, (0..<1440).contains(minutes),
+        CFGetTypeID(value as CFTypeRef) != CFBooleanGetTypeID()
+      else { return nil }
+      return self == .quietStart ? .quietStart(minutes) : .quietEnd(minutes)
     case .density:
       return (value as? String).flatMap(PreferenceStore.Choice.Density.init).map { .density($0) }
     case .markRead:
@@ -338,7 +475,7 @@ private struct WorkflowPreferences {
       remote = try Self.checked(record).mapValues(Self.plain)
     }
     var outgoing = remote
-    var sending = self
+    var pending = Fields()
     for key in Set(fields.keys).union(remote.keys) {
       let incoming = remote[key]
       guard var local = fields[key] else { fields[key] = incoming; continue }
@@ -372,12 +509,16 @@ private struct WorkflowPreferences {
       // it may encounter on the next pull, without including that history on the wire.
       if local["base"] != nil && !key.hasPrefix("hiddenSuggestion:") {
         local["sent"] = plain
-        sending.fields[key] = local
       }
+      pending[key] = local
       outgoing[key] = plain
       fields[key] = plain
     }
     guard !NSDictionary(dictionary: remote).isEqual(to: outgoing) else { return (nil, nil) }
+    // Keep what the pull already settled, including conflicts. Only the fields
+    // awaiting this upload still need their local edit and retry metadata.
+    var sending = self
+    sending.fields.merge(pending) { _, edit in edit }
     return try (Self.json(["profile": profile, "fields": outgoing]), sending.encoded())
   }
 }

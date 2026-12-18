@@ -95,19 +95,9 @@ private func headers(_ draft: Draft, date: Date, messageId: String?) throws -> S
   guard !recipients.isEmpty, sendable(draft.from), recipients.allSatisfy({ sendable($0.address) }),
     draft.entries?.to == nil, draft.entries?.cc == nil, draft.entries?.bcc == nil
   else { throw DraftFailure.invalid }
-  let formatter = DateFormatter()
-  formatter.locale = Locale(identifier: "en_US_POSIX")
-  formatter.timeZone = TimeZone(secondsFromGMT: 0)
-  formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss Z"
-  let subject = clean(draft.subject)
-  let tokens = subject.components(separatedBy: " ")
-  let simple =
-    !subject.contains("  ") && !subject.contains("=?") && tokens.allSatisfy { quoted($0) != nil }
   var result = "From: " + draft.from + crlf + addresses("To", draft.to)
   result += addresses("Cc", draft.cc) + addresses("Bcc", draft.bcc)
-  result +=
-    header("Subject", simple ? tokens : words(subject)) + "Date: " + formatter.string(from: date)
-    + crlf
+  result += subjectAndDate(draft.subject, date)
   if let messageId { result += "Message-ID: <\(messageId)>" + crlf }
   if let reply = draft.response, reply.kind != .forward {
     func ids(_ values: [String]) -> [String] {
@@ -117,6 +107,37 @@ private func headers(_ draft: Draft, date: Date, messageId: String?) throws -> S
     result += header("References", ids(reply.references ?? []))
   }
   return result + "MIME-Version: 1.0" + crlf
+}
+
+private func subjectAndDate(_ value: String, _ date: Date) -> String {
+  let formatter = DateFormatter()
+  formatter.locale = Locale(identifier: "en_US_POSIX")
+  formatter.timeZone = TimeZone(secondsFromGMT: 0)
+  formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss Z"
+  let subject = clean(value)
+  let tokens = subject.components(separatedBy: " ")
+  let simple =
+    !subject.contains("  ") && !subject.contains("=?") && tokens.allSatisfy { quoted($0) != nil }
+  return header("Subject", simple ? tokens : words(subject)) + "Date: "
+    + formatter.string(from: date) + crlf
+}
+
+// Reconstruct only fields in the saved message. No provider headers, routing
+// metadata, raw HTML, links to remote images or account credentials.
+package func savedMessage(
+  _ message: InboxMessage, plainText: String?, to: [Draft.Recipient], cc: [Draft.Recipient]
+) throws -> Data {
+  let date = try Date.ISO8601FormatStyle().parse(message.receivedAt)
+  let from = sendable(message.address) ? message.address : "unknown@invalid.invalid"
+  var output = Writer()
+  output.literal = header("From", words(clean(message.sender)) + ["<\(from)>"])
+  output.literal += addresses("To", to.filter { sendable($0.address) })
+  output.literal += addresses("Cc", cc.filter { sendable($0.address) })
+  output.literal += subjectAndDate(message.subject, date)
+  output.literal += "MIME-Version: 1.0" + crlf
+  if plainText == nil { output.literal += "X-Unwired-Preview-Only: yes" + crlf }
+  output.text("plain", plainText ?? message.preview)
+  return Data((output.literal + crlf).utf8)
 }
 
 private func contentType(_ asset: DraftAsset) -> String {

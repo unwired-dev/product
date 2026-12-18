@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 // Retain the maintained registration format, including fields other clients own.
@@ -107,35 +108,32 @@ private struct ProfileState {
       })
     for (row, value) in zip(rows, values) {
       guard var fields = value as? Fields else {
+        // The opaque identifier cannot tell us which Profile lost its default.
+        // Retain each version and revision so an older record cannot restore it.
+        if row.payloadIdentifier.hasPrefix("profile-sending."),
+          var defaults = state["sending"] as? [Fields]
+        {
+          for index in defaults.indices { defaults[index]["identity"] = nil }
+          state["sending"] = defaults
+          changed = true
+        }
         readable = false
         continue
       }
       let kind = fields.removeValue(forKey: "kind") as? String
-      fields["updatedAt"] = row.updatedAt
-      if kind == "sending" {
-        guard let profile = fields["profile"] as? String, !profile.isEmpty,
-          let version = fields["version"] as? Int, version > 0
-        else { readable = false; continue }
-        var sending = state["sending"] as? [Fields] ?? []
-        if let index = sending.firstIndex(where: { $0["profile"] as? String == profile }) {
-          guard version > (sending[index]["version"] as? Int ?? 0) else { continue }
-          sending[index] = fields
-        } else {
-          sending.append(fields)
-        }
-        state["sending"] = sending
-        changed = true
-        continue
-      }
       let definition = kind == "profile"
-      let key = definition ? "id" : "record"
-      guard Self.valid(fields, definition: definition), let id = fields[key] as? String,
-        let version = fields["version"] as? Int
+      let sending = kind == "sending"
+      fields["updatedAt"] = row.updatedAt
+      let key = sending ? "profile" : definition ? "id" : "record"
+      guard sending || Self.valid(fields, definition: definition),
+        let id = fields[key] as? String, !id.isEmpty,
+        let version = fields["version"] as? Int, version > 0
       else {
         readable = false
         continue
       }
       var items = definition ? definitions : owners
+      if sending { items = state["sending"] as? [Fields] ?? [] }
       if let index = items.firstIndex(where: { $0[key] as? String == id }) {
         let known = items[index]
         guard version >= (known["version"] as? Int ?? 0) else {
@@ -156,7 +154,13 @@ private struct ProfileState {
       } else {
         items.append(fields)
       }
-      if definition { definitions = items } else { owners = items }
+      if sending {
+        state["sending"] = items
+      } else if definition {
+        definitions = items
+      } else {
+        owners = items
+      }
       changed = true
     }
     if changed {
@@ -165,6 +169,20 @@ private struct ProfileState {
       try store.recordProfiles(state)
     }
     return readable
+  }
+}
+
+extension SavedRegistration {
+  // A sending preference changes new messages, never the ownership of open mail or Drafts.
+  func accessProfiles() throws -> Data? {
+    guard profiles != nil else { return nil }
+    let profile = try ProfileState(profiles)
+    var fields = profile.state
+    fields["sending"] = nil
+    if profile.definitions.isEmpty { fields["profiles"] = nil }
+    if profile.owners.isEmpty { fields["owners"] = nil }
+    return fields.isEmpty
+      ? nil : try JSONSerialization.data(withJSONObject: fields, options: .sortedKeys)
   }
 }
 
@@ -261,9 +279,77 @@ extension SessionVault {
     return try await commitProfiles(records)
   }
 
-  private func commitProfiles(_ records: [(ProfileState.Fields, ProfileState.Fields?)]) async throws
-    -> Bool
-  {
+  // Include the sealed identity's record and epoch even when its mailbox is absent locally.
+  public func senderRevisions(account: String) throws -> [String: String] {
+    let state = try profileState(account)
+    var result = [String: String]()
+    for fields in state.state["sending"] as? [ProfileState.Fields] ?? [] {
+      guard let profile = fields["profile"] as? String, result[profile] == nil else {
+        throw WriteFailure.changed
+      }
+      let bytes = try JSONSerialization.data(withJSONObject: fields, options: .sortedKeys)
+      result[profile] = Data(SHA256.hash(data: bytes)).base64EncodedString()
+    }
+    return result
+  }
+
+  public func chooseSender(
+    _ connection: String, account: String, profile: String, epoch: String,
+    generation: String, address: String, descriptorRevision: Double, replacing: String?
+  ) async throws {
+    let access = try drafts(account: account)
+    let saved = try store.saved()
+    guard let mailbox = saved.connection(connection),
+      try store.profile(of: mailbox, saved: saved) == profile,
+      let sender = try access.sender(connection), sender.epoch == epoch,
+      sender.generation == generation,
+      sender.address == address, sender.verified, !sender.refused
+    else { throw WriteFailure.changed }
+    guard try senderRevisions(account: account)[profile] == replacing else {
+      throw WriteFailure.changed
+    }
+    let previous = try access.defaultSenders()[profile]
+    if previous?.connection == connection, previous?.address == address { return }
+    let state = try ProfileState(saved.profiles)
+    let current = (state.state["sending"] as? [ProfileState.Fields])?.first {
+      $0["profile"] as? String == profile
+    }
+    let ring = try store.publishedVault().ring
+    let record = try ring.identifier("mailbox", mailbox.receipt.account)
+    let owner = state.owners.first { $0["record"] as? String == record }
+    var ownership: ProfileState.Fields = [
+      "payloadIdentifier": try ring.identifier("mailbox-profile", record)
+    ]
+    // Omitting expectedUpdatedAt checks that no assignment has appeared since refresh.
+    ownership["expectedUpdatedAt"] = owner?["updatedAt"]
+    var checks: [ProfileState.Fields] = [
+      ["payloadIdentifier": record, "expectedUpdatedAt": descriptorRevision], ownership,
+    ]
+    if let assigned = owner?["profile"] as? String, assigned != "default",
+      owner?["epoch"] as? String == epoch
+    {
+      guard
+        let revision = state.definitions.first(where: { $0["id"] as? String == assigned })?[
+          "updatedAt"]
+      else { throw WriteFailure.changed }
+      checks.append([
+        "payloadIdentifier": try ring.identifier("profile", assigned),
+        "expectedUpdatedAt": revision,
+      ])
+    }
+    let choice: ProfileState.Fields = [
+      "kind": "sending", "profile": profile,
+      "identity": ["record": record, "epoch": epoch, "address": address],
+    ]
+    guard try await commitProfiles([(choice, current)], checks: checks) else {
+      throw WriteFailure.changed
+    }
+  }
+
+  private func commitProfiles(
+    _ records: [(ProfileState.Fields, ProfileState.Fields?)],
+    checks: [ProfileState.Fields] = []
+  ) async throws -> Bool {
     struct Reply: Decodable {
       let committed: Bool
       let payloads: [StoredPayload]
@@ -284,7 +370,10 @@ extension SessionVault {
     }
     let reply: Reply = try await write(
       "productSync:putEncryptedPayloadsAtomically",
-      ["checks": [], "deletes": [], "writes": writes])
+      ["checks": checks, "deletes": [], "writes": writes])
+    // A conflict also returns the checked mailbox descriptor. Only the normal
+    // refresh path can open the mixed record types and adopt a new owner.
+    if !reply.committed && !checks.isEmpty { return false }
     let ids = Set(reply.payloads.map(\.payloadIdentifier))
     guard ids.count == reply.payloads.count, ids.isSubset(of: expected.keys),
       !reply.committed || ids.count == expected.count

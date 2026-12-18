@@ -75,6 +75,8 @@ public enum Submission: Sendable {
   var isCurrent: Bool { get }
   func receivingAddress(_ scope: MailboxScope) throws -> String
   func sender(_ connection: String) throws -> DeliveryMailbox?
+  func aliases(_ mailbox: DeliveryMailbox) async throws -> [String]
+  func rememberAliases(_ current: [String], for mailbox: DeliveryMailbox) async throws -> [String]
   func verify(_ mailbox: DeliveryMailbox) async throws
   func claim(_ id: String, from mailbox: DeliveryMailbox) async throws -> Bool
   func prepare(

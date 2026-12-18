@@ -45,7 +45,9 @@ import PrivateInbox
   func run<T>(_ work: () async throws -> T) async throws -> T {
     do { return try await work() } catch SessionVault.WriteFailure.rotation {
       throw SyncFailure.rotationRequired
-    } catch SessionVault.WriteFailure.changed { throw SyncFailure.changed } catch {
+    } catch SessionVault.WriteFailure.changed { throw SyncFailure.changed } catch SessionVault
+      .WriteFailure.mismatch
+    { throw SyncFailure.rejected } catch {
       throw failure(error)
     }
   }
@@ -163,6 +165,33 @@ import PrivateInbox
 }
 
 extension AppleSession {
+  /// Fills in a manual form from the servers its address's domain publishes.
+  public static func discover(_ form: IMAPForm) async -> IMAPForm {
+    guard let domain = form.lookup,
+      let found = await SessionVault.discoverIMAP(domain: domain)
+    else { return form }
+    var result = form
+    result.discovered(
+      domain, host: found.host, port: found.port, smtpHost: found.smtpHost,
+      smtpPort: found.smtpPort, implicitTLS: found.implicitTLS)
+    return result
+  }
+
+  public static func imapLogin(_ setup: IMAPSetup, password: String, smtpPassword: String? = nil)
+    -> IMAPLogin
+  {
+    IMAPLogin(setup) { operations, account, username in
+      guard let session = operations as? AppleSession else { throw SessionFailure.unavailable }
+      try await session.run {
+        try await session.vault.connectIMAP(
+          account: account.id, address: setup.address, host: setup.host,
+          port: setup.port, username: username, password: password, smtpHost: setup.smtpHost,
+          smtpPort: setup.smtpPort, startTLS: setup.startTLS, smtpUsername: setup.smtpUsername,
+          smtpPassword: smtpPassword)
+      }
+    }
+  }
+
   public func repairIMAP(
     account: MailboxScope.Account, connection: String, profile: String,
     password: String, smtpPassword: String? = nil

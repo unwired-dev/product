@@ -1,0 +1,2525 @@
+#if REGISTRATION || PILOT_TESTING
+  import AppleAdapters
+  import AuthenticationServices
+  import MailDomain
+  import MailEngine
+  import MailPresentation
+  import SwiftUI
+  import UserNotifications
+
+  #if REGISTRATION
+    private var catalog: InterfaceCatalog { ApplicationSession.shared.catalog }
+  #else
+    private let catalog = InterfaceCatalog()
+  #endif
+
+  private func text(_ key: String, _ values: [String: String] = [:]) -> String {
+    catalog.text(key, values: values)
+  }
+
+  // A pushed Settings page can remain visible while its parent is offscreen.
+  // Resolve the shared palette against the visible control's current traits.
+  @dynamicMemberLookup
+  private struct AccountColors {
+    subscript(dynamicMember key: KeyPath<MailColors, Color> & Sendable) -> Color {
+      Color(
+        uiColor: UIColor { @Sendable traits in
+          let palette = MailColors(scheme: traits.userInterfaceStyle == .dark ? .dark : .light)
+          return UIColor(palette[keyPath: key])
+        })
+    }
+  }
+
+  private struct QuietButton: ButtonStyle {
+    let colors: AccountColors
+    let regular: Bool
+    @Environment(\.isEnabled) private var enabled
+
+    func makeBody(configuration: Configuration) -> some View {
+      let height: CGFloat = regular ? 32 : 36
+      let reach = (44 - height) / 2
+      return configuration.label
+        .foregroundStyle(enabled ? colors.primary : colors.disabledText)
+        .padding(.horizontal, 14).padding(.vertical, 4).frame(minHeight: height)
+        .background(
+          enabled ? colors.quiet : colors.disabledFill, in: .rect(cornerRadius: regular ? 7 : 6)
+        )
+        .opacity(configuration.isPressed ? 0.6 : 1)
+        .padding(.vertical, reach).contentShape(.rect).padding(.vertical, -reach)
+    }
+  }
+
+  // A page behind another page cannot show an alert, so only the visible one does.
+  private struct PageStatus: ViewModifier {
+    let busy: Bool
+    @Binding var failed: Bool
+    let retry: () -> Void
+    @State private var visible = false
+
+    func body(content: Content) -> some View {
+      content
+        .disabled(busy)
+        .overlay {
+          if busy {
+            ProgressView(text("registration.connecting")).padding().background(
+              .regularMaterial, in: .rect(cornerRadius: 16))
+          }
+        }
+        // Closing the page does not clear the failure, so the next page shows it.
+        .alert(
+          text("registration.setupFailed"),
+          isPresented: Binding(get: { failed && visible }, set: { _ in })
+        ) {
+          Button(text("common.retry")) {
+            failed = false
+            retry()
+          }
+          Button(text("common.cancel"), role: .cancel) { failed = false }
+        }
+        .onAppear { visible = true }
+        .onDisappear { visible = false }
+    }
+  }
+
+  private struct RemovalDialog: ViewModifier {
+    @Binding var isPresented: Bool
+    let title: String
+    let action: String
+    let message: String
+    let perform: () -> Void
+
+    func body(content: Content) -> some View {
+      content.confirmationDialog(title, isPresented: $isPresented) {
+        Button(action, role: .destructive, action: perform)
+      } message: {
+        Text(message)
+      }
+    }
+  }
+
+  struct MobileRetry: View {
+    let title: String
+    let symbol: String
+    var message: String?
+    let retry: () -> Void
+
+    var body: some View {
+      let colors = AccountColors()
+      ContentUnavailableView {
+        Label(title, systemImage: symbol)
+          .font(UIDevice.current.userInterfaceIdiom == .pad ? .headline : .title3.weight(.semibold))
+          .foregroundStyle(colors.secondary)
+      } description: {
+        if let message {
+          Text(message).font(.subheadline).foregroundStyle(colors.secondary).frame(maxWidth: 300)
+        }
+      } actions: {
+        Button(text("common.retry"), action: retry)
+          .font(.footnote).buttonStyle(.bordered).controlSize(.large).tint(colors.ink)
+          .padding(.top, message == nil ? 16 : 0)
+      }
+      .background(colors.content.ignoresSafeArea())
+    }
+  }
+
+  private func accountGroup<Content: View>(
+    _ key: String?, regular: Bool, @ViewBuilder content: () -> Content
+  ) -> some View {
+    let colors = AccountColors()
+    return VStack(alignment: .leading, spacing: regular ? 8 : 10) {
+      if let key {
+        Text(key).font(regular ? .footnote.weight(.semibold) : .subheadline.weight(.semibold))
+          .foregroundStyle(colors.secondary).frame(minHeight: regular ? 16 : 20)
+          .padding(.leading, regular ? 14 : 16).accessibilityAddTraits(.isHeader)
+      }
+      VStack(alignment: .leading, spacing: 0, content: content)
+        .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, regular ? 14 : 16)
+        .foregroundStyle(colors.primary)
+        .background(colors.quiet, in: .rect(cornerRadius: regular ? 12 : 16))
+    }
+  }
+
+  private struct ReadingSettings: View {
+    let regular: Bool
+    @AppStorage("UnwiredMessageZoom") private var zoom = 100
+    @AppStorage("UnwiredFitWideMessages") private var fitWide = true
+    private let colors = AccountColors()
+
+    var body: some View {
+      let device = UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone"
+      let height: CGFloat = regular ? 46 : 52
+      VStack(alignment: .leading, spacing: regular ? 20 : 24) {
+        accountGroup(text("reading.appText"), regular: regular) {
+          LabeledContent(text("reading.textSize")) {
+            Text(text("reading.followsSystem")).foregroundStyle(colors.secondary)
+          }.frame(minHeight: height)
+        }
+        VStack(alignment: .leading, spacing: regular ? 8 : 10) {
+          accountGroup(text("reading.received"), regular: regular) {
+            LabeledContent(text("reading.zoom_" + device)) {
+              let percent = MessageZoom(zoom).percent
+              PopUp(
+                title: text("reading.zoom_" + device),
+                value: text("reading.percent", ["value": percent.formatted()]),
+                selection: Binding(get: { percent }, set: { zoom = $0 }), regular: regular
+              ) {
+                ForEach(MessageZoom.levels, id: \.self) { value in
+                  Text(text("reading.percent", ["value": value.formatted()])).tag(value)
+                }
+              }
+            }.frame(minHeight: height)
+            Divider()
+            Toggle(text("reading.fitWide_" + device), isOn: $fitWide)
+              .tint(colors.accent).frame(minHeight: regular ? 51 : 56)
+          }
+          Text(text("reading.footer_" + device)).font(regular ? .footnote : .subheadline)
+            .foregroundStyle(colors.secondary).padding(.horizontal, regular ? 14 : 16)
+        }
+      }
+    }
+  }
+
+  /// The iPad frames draw a pop-up value with their own chevron disc; iPhone keeps the system's.
+  private struct PopUp<Value: Hashable, Options: View>: View {
+    let title: String
+    let value: String
+    let selection: Binding<Value>
+    let regular: Bool
+    @ViewBuilder let options: Options
+    @Environment(\.isEnabled) private var enabled
+    private let colors = AccountColors()
+
+    var body: some View {
+      if regular {
+        Menu {
+          Picker(title, selection: selection) { options }
+        } label: {
+          HStack(spacing: 14) {
+            Text(value).font(.subheadline.weight(.semibold))
+            Image(systemName: "chevron.up.chevron.down").font(.caption2.weight(.semibold))
+              .frame(width: 18, height: 18).background(colors.control, in: .circle)
+              .accessibilityHidden(true)
+          }
+          .foregroundStyle(enabled ? colors.primary : colors.secondary)
+          .frame(minHeight: 44).contentShape(.rect)
+        }
+        .buttonStyle(.plain).accessibilityLabel(title).accessibilityValue(value)
+      } else {
+        Picker(selection: selection) {
+          options
+        } label: {
+          Text(title)
+        } currentValueLabel: {
+          Text(value)
+        }
+        .labelsHidden().pickerStyle(.menu).tint(colors.primary)
+      }
+    }
+  }
+
+  private struct PrivacyRow<Value: View>: View {
+    let title: String
+    var icon: String?
+    var detail: String?
+    let regular: Bool
+    @ViewBuilder let value: Value
+    private let colors = AccountColors()
+
+    var body: some View {
+      LabeledContent {
+        value.foregroundStyle(colors.secondary)
+      } label: {
+        HStack(spacing: regular ? 12 : 14) {
+          if let icon {
+            Image(systemName: icon)
+              .font(regular ? (icon == "paperclip" ? .caption2 : .subheadline) : .body)
+              .foregroundStyle(colors.ink).frame(width: regular ? 20 : 22)
+              .accessibilityHidden(true)
+          }
+          VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+            if let detail {
+              Text(detail).font(.footnote)
+                .lineHeight(regular ? nil : .multiple(factor: 18 / 13))
+                .foregroundStyle(colors.secondary)
+            }
+          }
+        }
+      }
+      .padding(.vertical, detail == nil ? 0 : regular ? 10 : 13)
+      .frame(minHeight: detail == nil ? (regular ? 46 : 52) : (regular ? 61 : 68))
+    }
+  }
+
+  private struct RemoteContentGroup: View {
+    let regular: Bool
+    private let settings = RemoteContentSettings.shared
+
+    var body: some View {
+      accountGroup(text("remoteContent.title"), regular: regular) {
+        PrivacyRow(title: text("settings.remoteContent"), icon: "photo", regular: regular) {
+          PopUp(
+            title: text("settings.remoteContent"),
+            value: text("remoteContent.policies." + settings.policy.rawValue),
+            selection: Binding(get: { settings.policy }, set: { settings.choose($0) }),
+            regular: regular
+          ) {
+            ForEach([RemoteContentSettings.Policy.ask, .never, .always], id: \.self) {
+              Text(text("remoteContent.policies." + $0.rawValue)).tag($0)
+            }
+          }
+        }
+        Divider()
+        // The iPhone frames leave this row without a symbol.
+        PrivacyRow(
+          title: text("settings.trackingPixels"), icon: regular ? "eye" : nil,
+          detail: text("settings.trackingPixelsDetail"), regular: regular
+        ) { Text(text("settings.alwaysBlocked")) }
+        Divider()
+        PrivacyRow(
+          title: text("settings.attachmentDownloads"), icon: "paperclip", regular: regular
+        ) { Text(text("settings.whenOpened")) }
+      }
+    }
+  }
+
+  private struct AssistanceGroup: View {
+    let regular: Bool
+    let profiles: [(id: String, name: String)]
+    let enabled: (String) -> Bool
+    let setEnabled: (Bool, String) -> Void
+    let check: () async -> AssistanceFailure?
+    var active = "default"
+    @State private var choice: String?
+    @State private var availability: String?
+    private var profile: String { choice ?? active }
+    @Environment(\.scenePhase) private var phase
+    private let colors = AccountColors()
+
+    var body: some View {
+      let device = UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone"
+      VStack(alignment: .leading, spacing: regular ? 8 : 10) {
+        HStack(spacing: regular ? 10 : 9) {
+          Text(text("mailAssistance.title"))
+            .font(regular ? .footnote.weight(.semibold) : .subheadline.weight(.semibold))
+            .foregroundStyle(colors.secondary).accessibilityAddTraits(.isHeader)
+          Label(text("settings.onDevice"), systemImage: "cpu")
+            .labelStyle(.titleAndIcon).labelIconToTitleSpacing(4)
+            .font(.caption.weight(.semibold)).foregroundStyle(colors.onDevice)
+        }.frame(minHeight: regular ? 16 : 20).padding(.leading, regular ? 14 : 16)
+        accountGroup(nil, regular: regular) {
+          Toggle(isOn: Binding(get: { enabled(profile) }, set: { setEnabled($0, profile) })) {
+            VStack(alignment: .leading, spacing: 2) {
+              Text(text("mailAssistance.title"))
+              Text(text("mailAssistance.detail_" + device)).font(.footnote)
+                .lineHeight(regular ? nil : .multiple(factor: 18 / 13))
+                .foregroundStyle(colors.secondary)
+            }
+          }
+          .tint(colors.accent).padding(.vertical, regular ? 10 : 13)
+          .frame(minHeight: regular ? 61 : 68)
+          Divider()
+          PrivacyRow(title: text("mailAssistance.profileTitle"), regular: regular) {
+            if profiles.count > 1 {
+              Picker(
+                text("mailAssistance.profileTitle"),
+                selection: Binding(get: { profile }, set: { choice = $0 })
+              ) {
+                ForEach(profiles, id: \.id) { Text($0.name).tag($0.id) }
+              }.labelsHidden().pickerStyle(.menu).tint(colors.primary)
+            } else {
+              Text(profiles.first?.name ?? "")
+            }
+          }
+          Divider()
+          PrivacyRow(title: text("settings.availability"), regular: regular) {
+            Text(availability ?? text("mailAssistance.checking"))
+              .multilineTextAlignment(.trailing)
+          }
+        }
+        Text(text("mailAssistance.footer")).font(regular ? .footnote : .subheadline)
+          .foregroundStyle(colors.secondary).padding(.horizontal, regular ? 14 : 16)
+      }
+      .task(id: phase) {
+        guard phase == .active else { return }
+        switch await check() {
+        case nil: availability = text("mailAssistance.available_" + device)
+        case .notReady: availability = text("summary.model-not-ready")
+        case let reason? where [.ineligible, .disabled, .locale, .language].contains(reason):
+          availability = text("mailAssistance." + reason.rawValue)
+        default: availability = text("mailAssistance.unavailable")
+        }
+      }
+    }
+  }
+
+  struct MobileAccount: View {
+    #if REGISTRATION
+      let anchor: UIView
+    #endif
+    let state: SessionState?
+    let firstMailbox: (MailboxScope) -> Void
+    let retry: () -> Void
+    #if REGISTRATION
+      private var microsoft: Bool {
+        Bundle.main.object(forInfoDictionaryKey: "UnwiredMicrosoftClientID") != nil
+      }
+      private var session: ApplicationSession { .shared }
+    #else
+      private let microsoft = true
+      @State private var sampleAssistance = true
+    #endif
+    @Environment(MobileScene.self) private var scene: MobileScene?
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.horizontalSizeClass) private var size
+    @Environment(\.scenePhase) private var phase
+    @State private var busy = false
+    @State private var failed = false
+    @State private var signingOut = false
+    private enum Provider: String, Identifiable {
+      case gmail, icloud, microsoft, other
+      var id: Self { self }
+    }
+    @State private var selected = Provider.gmail
+    @State private var addingIMAP: Provider?
+    @State private var imapFailure: String?
+    @State private var recovery = ""
+    @State private var emptyRecovery = false
+    @AccessibilityFocusState private var recoveryError: Bool
+    @State private var deleting = false
+    @State private var page: Page?
+    @State private var query = ""
+    @State private var languageOverride = catalog.override
+    @State private var trusted: [TrustedDeviceSummary]?
+    @State private var rosterFailure: SessionFailure?
+    @State private var selectedDevice: String?
+    @State private var confirmRemoval = false
+    @State private var removalNotice: String?
+    @State private var supersededRemoval: String?
+    @State private var removalEntry = ""
+    @State private var proposal: (device: String, proposal: String, submitted: Bool)?
+    private var regular: Bool { size == .regular && UIDevice.current.userInterfaceIdiom == .pad }
+
+    var body: some View {
+      Group {
+        if inPhoneStack { content } else { NavigationStack { content } }
+      }
+      .modifier(status)
+      .sheet(item: $addingIMAP) { provider in
+        IMAPSetupSheet(
+          icloud: provider == .icloud, regular: regular, busy: busy, failure: imapFailure
+        ) { connectIMAP($0) }
+      }
+      .interactiveDismissDisabled(busy)
+      .onChange(of: phase) {
+        if phase != .active { recovery = ""; removalEntry = "" }
+      }
+      .onChange(of: page) { if page != .account { selectedDevice = nil } }
+      .onChange(of: selectedDevice) {
+        confirmRemoval = false
+        removalEntry = ""
+      }
+      .onChange(of: state) { before, now in
+        guard !sameAccount(before, now) else { return }
+        failed = false
+        recovery = ""
+        emptyRecovery = false
+        signingOut = false
+        deleting = false
+        trusted = nil
+        rosterFailure = nil
+        selectedDevice = nil
+        removalNotice = nil
+        supersededRemoval = nil
+        proposal = nil
+        page = nil
+      }
+    }
+
+    // Restoration and renewal update mailbox access and sign-in providers. That must not close
+    // a page, hide its failure or refuse a command.
+    private func sameAccount(_ before: SessionState?, _ now: SessionState?) -> Bool {
+      guard case .account(let before) = before, case .account(let now) = now else {
+        return before == now
+      }
+      return before.account == now.account && before.pendingDevice == now.pendingDevice
+        && before.setupReason == now.setupReason
+        && before.mailboxes.map(\.id) == now.mailboxes.map(\.id)
+    }
+
+    private var status: PageStatus {
+      PageStatus(busy: busy, failed: $failed, retry: retry)
+    }
+
+    // Elsewhere the root wraps the stack, so it covers the pushed pages too.
+    @ViewBuilder private func pushed<Content: View>(_ content: Content) -> some View {
+      if inPhoneStack { content.modifier(status) } else { content }
+    }
+
+    private var inPhoneStack: Bool {
+      scene != nil && size == .compact && UIDevice.current.userInterfaceIdiom == .phone
+    }
+
+    @ViewBuilder private var content: some View {
+      switch state {
+      case nil:
+        unavailable(text("locked.title"), text("locked.description"))
+      case .signedOut, .interrupted:
+        signIn
+      case .removing(let removal, let acknowledged):
+        if acknowledged || removal == .revoked {
+          unavailable(text("registration.setupFailed"), "")
+        } else {
+          let deleting = removal == .deletion
+          let key = deleting ? "deletion" : "sign-out"
+          MobileRetry(
+            title: text("registration.removalPending." + key), symbol: "person.crop.circle",
+            message: text("accountRemoval." + key)
+          ) {
+            perform { coordinator in
+              if deleting { return try await coordinator.deleteAccount() }
+              return try await coordinator.signOut()
+            }
+          }
+        }
+      case .account(let account):
+        if account.pendingDevice {
+          pending(account)
+        } else if account.mailboxes.isEmpty {
+          connect(account)
+        } else {
+          settings(account).onAppear {
+            if scene?.showSendingIdentities == true {
+              scene?.showSendingIdentities = false
+              page = .mailboxes
+            }
+          }
+        }
+      }
+    }
+
+    private func unavailable(_ title: String, _ detail: String) -> some View {
+      ContentUnavailableView {
+        Label(title, systemImage: "lock")
+      } description: {
+        Text(detail)
+      } actions: {
+        Button(text("common.retry"), action: retry)
+      }
+    }
+
+    @ScaledMetric(relativeTo: .title2) private var signInTitleSize: CGFloat = 25
+
+    private var signIn: some View {
+      GeometryReader { proxy in
+        HStack(spacing: 0) {
+          if regular {
+            VStack(alignment: .leading, spacing: 10) {
+              Spacer()
+              Circle().fill(Color(red: 194 / 255, green: 65 / 255, blue: 42 / 255)).frame(
+                width: 14, height: 14)
+              Text(text("onboarding.brand.name")).font(.system(size: signInTitleSize))
+              Text(text("onboarding.brand.tagline")).font(.subheadline)
+                .foregroundStyle(.white.opacity(0.7))
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, min(64, proxy.size.width * 0.053))
+            .padding(.bottom, min(117, proxy.size.height * 0.15))
+            .frame(width: min(460, proxy.size.width * 0.38), alignment: .leading)
+            .background(
+              Color(red: 21 / 255, green: 23 / 255, blue: 27 / 255), in: .rect(cornerRadius: 24)
+            )
+            .padding(.leading, 16).padding(.vertical, 16)
+            .ignoresSafeArea(edges: .bottom)
+          }
+          ScrollView {
+            VStack(alignment: .leading, spacing: regular ? 14 : 12) {
+              VStack(alignment: .leading, spacing: regular ? 14 : 10) {
+                Text("Sign in to Unwired").font(
+                  regular ? .system(size: signInTitleSize) : .largeTitle.bold()
+                )
+                .foregroundStyle(colors.primary).accessibilityAddTraits(.isHeader)
+                Text(text("onboarding.signIn.description")).font(bodyFont).foregroundStyle(
+                  colors.secondary)
+              }.padding(.horizontal, regular ? 0 : 8)
+              if case .interrupted = state {
+                Button(text("common.retry"), action: retry)
+              }
+              if !regular { Spacer(minLength: 44) }
+              AppleButton(dark: scheme == .dark, regular: regular) {
+                perform { try await $0.signIn(.apple) }
+              }
+              .id(scheme).frame(height: regular ? 46 : 52)
+              .frame(maxWidth: regular ? 368 : .infinity).padding(.top, regular ? 32 : 0)
+              Button {
+                perform { try await $0.signIn(.google) }
+              } label: {
+                Text("Continue with Google").font(regular ? .subheadline : .headline)
+                  .foregroundStyle(colors.primary)
+                  .frame(maxWidth: regular ? 368 : .infinity, minHeight: regular ? 46 : 52)
+                  .background(
+                    regular ? colors.quiet : .clear,
+                    in: .rect(cornerRadius: regular ? 7 : 26)
+                  )
+                  .overlay(RoundedRectangle(cornerRadius: regular ? 7 : 26).stroke(.quaternary))
+              }.buttonStyle(.plain)
+              Text(text("onboarding.signIn.finePrint")).font(.footnote)
+                .foregroundStyle(colors.secondary)
+                .multilineTextAlignment(regular ? .leading : .center)
+                .frame(maxWidth: regular ? 368 : .infinity, alignment: regular ? .leading : .center)
+                .padding(.top, regular ? 28 : 0)
+            }
+            .frame(
+              maxWidth: regular ? 393 : .infinity,
+              minHeight: regular ? 0 : max(0, proxy.size.height - 129), alignment: .leading
+            )
+            .padding(.horizontal, 16).padding(.top, regular ? 16 : 90).padding(
+              .bottom, regular ? 24 : 39
+            )
+            .frame(maxWidth: .infinity, minHeight: proxy.size.height)
+          }.padding(.leading, regular ? 9 : 0)
+        }
+      }.background(colors.content.ignoresSafeArea())
+        .toolbarVisibility(inPhoneStack ? .automatic : .hidden, for: .navigationBar)
+    }
+
+    #if PILOT_TESTING
+      static func fixture(_ mode: String) -> MobileAccount {
+        if mode == "signout" || mode == "deletion" {
+          return MobileAccount(
+            state: .removing(mode == "signout" ? .signOut : .deletion, acknowledged: false),
+            firstMailbox: { _ in }, retry: {})
+        }
+        let mailboxes: [SessionMailbox] =
+          mode == "settings"
+          ? [
+            .init(id: "gmail", consent: .gmail, access: .verified),
+            .init(id: "icloud", consent: nil, access: .verified),
+            .init(id: "work", consent: .microsoft, access: .authorizationRequired),
+          ] : []
+        let pending = mode == "pending"
+        let provider: ProductProvider = pending ? .google : .apple
+        let account = AccountSession(
+          id: "pilot", provider: provider, providers: [.apple, .google],
+          pendingDevice: pending, mailboxes: mailboxes, setupReason: nil)
+        return MobileAccount(
+          state: mode == "signin" ? .signedOut(nil) : .account(account),
+          firstMailbox: { _ in }, retry: {})
+      }
+    #endif
+
+    private func enrollment(_ account: AccountSession) -> String? {
+      guard phase == .active else { return nil }
+      #if REGISTRATION
+        return try? session.adapter?.backupPrompt(account: account.account).enrollment
+      #else
+        return "G5Q3 9HKN QE6F ZPF8 5X28 F5PK TQFV WD1D 1KPD YKGB P96N 9NWF DGEH QWWF"
+      #endif
+    }
+
+    private func displayedCode(_ code: String) -> String {
+      let groups = code.split { $0 == "-" || $0.isWhitespace }
+      let count = regular ? 6 : 2
+      return stride(from: 0, to: groups.count, by: count).map {
+        groups.dropFirst($0).prefix(count).joined(separator: " ")
+      }.joined(separator: "\n")
+    }
+
+    private func enrollmentField<Content: View>(_ key: String, @ViewBuilder label: () -> Content)
+      -> some View
+    {
+      VStack(alignment: .leading, spacing: 7) {
+        Text(text(key + ".title")).font(.subheadline.weight(.semibold))
+          .foregroundStyle(colors.secondary).padding(.horizontal, 16).accessibilityAddTraits(
+            .isHeader)
+        label().frame(maxWidth: .infinity, minHeight: regular ? 44 : 50)
+          .padding(.horizontal, 16).background(
+            colors.quiet, in: .rect(cornerRadius: regular ? 10 : 16))
+        Text(text(key + ".description")).font(regular ? .footnote : .subheadline)
+          .lineHeight(regular ? .multiple(factor: 16 / 13) : .normal)
+          .foregroundStyle(colors.secondary).padding(.horizontal, 16)
+          .frame(minHeight: regular ? 48 : 90, alignment: .top)
+      }
+    }
+
+    private func approvalButton(_ key: String, action: @escaping () -> Void) -> some View {
+      Button(action: action) {
+        Text(text(key)).font(.footnote.weight(.semibold)).foregroundStyle(.white)
+          .frame(maxWidth: .infinity, minHeight: regular ? 44 : 50)
+          .background(colors.accent, in: .rect(cornerRadius: regular ? 7 : 25))
+      }.buttonStyle(.plain)
+    }
+
+    private func pending(_ account: AccountSession) -> some View {
+      let code = enrollment(account)
+      return ScrollView {
+        VStack(alignment: .leading, spacing: regular ? 20 : 10) {
+          Text(text("registration.devicePending.title")).font(.largeTitle.bold())
+            .foregroundStyle(colors.primary)
+            .accessibilityAddTraits(.isHeader)
+            .frame(minHeight: regular ? 45 : 41)
+          Text(
+            text(
+              code == nil
+                ? "registration.devicePending.retry" : "registration.devicePending.approval")
+          )
+          .foregroundStyle(colors.secondary)
+          Text(
+            text(
+              "registration.account", ["provider": text("providers." + account.provider.rawValue)])
+          )
+          .foregroundStyle(colors.secondary).padding(.top, regular ? 0 : 18)
+          if let code {
+            enrollmentField("privateSync.enrollment-pending") {
+              Text(displayedCode(code)).font(.title2.weight(.medium)).lineSpacing(3)
+                .foregroundStyle(colors.primary)
+                .multilineTextAlignment(.center).privacySensitive().fixedSize(
+                  horizontal: false, vertical: true
+                )
+                .frame(minHeight: regular ? 109 : 227)
+            }
+          }
+          approvalButton("enrollment.check") {
+            perform { try await $0.synchronize(for: account.account) }
+          }
+          enrollmentField("recovery") {
+            SecureField(
+              "", text: $recovery,
+              prompt: Text(text("recovery.label")).foregroundStyle(colors.secondary)
+            )
+            .accessibilityLabel(text("recovery.label")).font(bodyFont)
+            .onChange(of: recovery) { if !recovery.isEmpty { emptyRecovery = false } }
+            .autocorrectionDisabled().textInputAutocapitalization(.never)
+          }
+          approvalButton("recovery.unlock") {
+            let entry = recovery
+            recovery = ""
+            emptyRecovery = entry.isEmpty
+            guard !entry.isEmpty else {
+              recoveryError = true
+              return
+            }
+            perform { try await $0.synchronize(.recover(entry), for: account.account) }
+          }
+          if emptyRecovery {
+            Text(text("recovery.rejected")).font(.footnote).foregroundStyle(colors.destructive)
+              .accessibilityFocused($recoveryError)
+              .onAppear { recoveryError = true }
+          }
+          Label(text("recovery.lost"), systemImage: "info.circle").labelIconToTitleSpacing(5)
+            .font(regular ? .subheadline : .footnote).foregroundStyle(colors.secondary)
+            .lineHeight(.multiple(factor: regular ? 18 / 15 : 16 / 13))
+            .padding(regular ? 14 : 12).background(colors.quiet, in: .rect(cornerRadius: 10))
+          removal(plain: regular).font(bodyFont)
+        }
+        .frame(maxWidth: regular ? 420 : .infinity, alignment: .leading)
+        .padding(.horizontal, 24).padding(.top, 64).padding(.bottom, 32)
+        .frame(maxWidth: .infinity)
+      }.background(colors.content.ignoresSafeArea()).toolbarVisibility(.hidden, for: .navigationBar)
+    }
+
+    private var signOut: some View {
+      Button(role: .destructive) {
+        signingOut = true
+      } label: {
+        Text(text("accountRemoval.signOut")).foregroundStyle(colors.destructive)
+          .frame(minHeight: 44).contentShape(.rect)
+      }.modifier(signOutDialog)
+    }
+
+    // The dialogs stay on their buttons: on iPhone the Settings root is off screen behind a page,
+    // and a dialog attached there does not open.
+    private var signOutDialog: RemovalDialog {
+      RemovalDialog(
+        isPresented: $signingOut, title: text("accountRemoval.signOut"),
+        action: text("accountRemoval.signOut"), message: text("accountRemoval.signOutConfirm")
+      ) { perform { try await $0.signOut() } }
+    }
+
+    private var deletionDialog: RemovalDialog {
+      RemovalDialog(
+        isPresented: $deleting, title: text("accountRemoval.delete"),
+        action: text("accountRemoval.deletePermanently"),
+        message: text("accountRemoval.deleteConfirm")
+      ) { perform { try await $0.deleteAccount() } }
+    }
+
+    // The system's bordered fill is darker than the frames' quiet button.
+    private func quiet(_ title: String, action: @escaping () -> Void) -> some View {
+      Button(title, action: action).buttonStyle(QuietButton(colors: colors, regular: regular))
+    }
+
+    private func removal(plain: Bool) -> some View {
+      group {
+        if plain {
+          Button {
+            signingOut = true
+          } label: {
+            Text(text("settings.signOut")).foregroundStyle(colors.primary)
+              .frame(maxWidth: .infinity, minHeight: 55, alignment: .leading).contentShape(.rect)
+          }.buttonStyle(.plain).modifier(signOutDialog)
+        } else {
+          HStack {
+            Text(text("settings.signOut"))
+            Spacer()
+            quiet(text("settings.signOutButton")) { signingOut = true }.modifier(signOutDialog)
+          }.frame(minHeight: regular ? 55 : 62)
+        }
+        Divider()
+        Button(role: .destructive) {
+          deleting = true
+        } label: {
+          Text(text("settings.delete")).foregroundStyle(colors.destructive)
+            .frame(minHeight: 44).contentShape(.rect)
+        }.modifier(deletionDialog).frame(minHeight: regular ? 46 : 52)
+      }
+    }
+
+    private enum Page: String, Hashable {
+      case account, mailboxes, profiles, reading, notifications, privacy, language
+      var title: String { text("settings.destinations." + rawValue) }
+      var icon: String {
+        switch self {
+        case .account: "person.crop.circle"
+        case .mailboxes: "at"
+        case .profiles: "person.crop.rectangle.stack"
+        case .reading: "text.book.closed"
+        case .notifications: "bell"
+        case .privacy: "hand.raised"
+        case .language: "translate"
+        }
+      }
+    }
+
+    private let colors = AccountColors()
+    private var bodyFont: Font { regular ? .subheadline : .body }
+    private var scopes: [MailboxScope] {
+      #if REGISTRATION
+        guard case .account(let current) = state else { return [] }
+        return session.refresh?.workers.map(\.scope).filter { $0.account == current.account } ?? []
+      #else
+        return []
+      #endif
+    }
+
+    private func group<Content: View>(_ key: String? = nil, @ViewBuilder content: () -> Content)
+      -> some View
+    {
+      accountGroup(key, regular: regular, content: content)
+    }
+
+    private func card(_ account: AccountSession, detail: Bool) -> some View {
+      let plain = regular && !detail
+      let contact: String?
+      let name: String
+      #if REGISTRATION
+        contact = try? session.adapter?.contactEmail(account: account.account)
+        name = detail ? text("settings.productAccount") : contact ?? text("settings.productAccount")
+      #else
+        contact = "mara.novak@icloud.com"
+        name = "Mara Novak"
+      #endif
+      let diameter: CGFloat = detail ? (regular ? 55 : 62) : (regular ? 37 : 52)
+      let provider = text("providers." + account.provider.rawValue)
+      let subtitle =
+        detail
+        // The sentence joins a line here, so it drops its full stop.
+        ? [
+          contact,
+          text("registration.account", ["provider": provider]).trimmingCharacters(
+            in: .punctuationCharacters),
+        ].compactMap { $0 }.joined(separator: " · ")
+        : (regular ? Page.account.title : text("settings.accountPrivateSync"))
+      return HStack(spacing: detail ? (regular ? 17 : 18) : (regular ? 12 : 14)) {
+        Circle().fill(colors.monogram).frame(width: diameter, height: diameter)
+          .overlay {
+            #if PILOT_TESTING
+              Text("MN").font(
+                (detail ? (regular ? .body : .title3) : bodyFont).weight(.semibold)
+              )
+              .foregroundStyle(.white)
+            #else
+              Image(systemName: "person.fill").foregroundStyle(.white)
+            #endif
+          }.accessibilityHidden(true)
+        VStack(alignment: .leading, spacing: 3) {
+          Text(name).font(
+            regular
+              ? (detail ? .headline : .subheadline.weight(.semibold)) : .title3.weight(.semibold)
+          ).foregroundStyle(colors.primary)
+          Text(subtitle).font(detail ? .subheadline : .footnote).foregroundStyle(colors.secondary)
+        }.frame(maxWidth: .infinity, alignment: .leading)
+        if !regular && !detail {
+          Image(systemName: "chevron.right").accessibilityHidden(true).font(.caption)
+            .foregroundStyle(colors.secondary)
+        }
+      }.padding(.horizontal, detail ? (regular ? 18 : 21) : (regular ? 9 : 16))
+        .frame(minHeight: detail ? (regular ? 88 : 104) : (regular ? 51 : 76))
+        .background(
+          plain ? (page == .account ? colors.selection : .clear) : colors.quiet,
+          in: .rect(cornerRadius: regular ? 11 : (detail ? 16 : 22))
+        )
+        .contentShape(Rectangle()).privacySensitive()
+    }
+
+    @ViewBuilder private func settings(_ account: AccountSession) -> some View {
+      if regular {
+        HStack(alignment: .top, spacing: 27) {
+          VStack(alignment: .leading, spacing: 5) {
+            back
+            HStack(spacing: 4) {
+              Image(systemName: "magnifyingglass").font(.footnote).accessibilityHidden(true)
+              TextField(
+                "Search", text: $query,
+                prompt: Text("Search").foregroundStyle(colors.secondary)
+              ).foregroundStyle(colors.primary).autocorrectionDisabled()
+            }.font(.subheadline).foregroundStyle(colors.secondary).padding(.horizontal, 10).frame(
+              minHeight: 32
+            ).background(
+              colors.quiet, in: .rect(cornerRadius: 10))
+            destinations(account).padding(.top, 6)
+          }.padding(.horizontal, 9).padding(.vertical, 7).frame(width: 249).glassEffect(
+            .regular.tint(colors.glassTint), in: .rect(cornerRadius: 22))
+          VStack(alignment: .leading, spacing: 12) {
+            let selected = page ?? .privacy
+            let device = selected == .account ? selectedSummary : nil
+            let title = device?.name ?? selected.title
+            HStack {
+              if device != nil {
+                Button {
+                  selectedDevice = nil
+                } label: {
+                  Image(systemName: "chevron.left").frame(width: 44, height: 44)
+                }.accessibilityLabel(text("settings.back"))
+              }
+              Text(title).font(.headline).foregroundStyle(colors.primary)
+                .accessibilityAddTraits(.isHeader)
+              Spacer()
+              MobileAccountTitle(title).frame(maxWidth: 300)
+            }.frame(minHeight: 44)
+            if let device {
+              deviceDetail(device, account)
+            } else {
+              detail(selected, account).id(selected).padding(.top, selected == .account ? 0 : 12)
+            }
+          }.frame(maxWidth: .infinity, maxHeight: .infinity).tint(colors.ink)
+        }.padding(.leading, 8).padding(.trailing, 32).padding(.top, 8).padding(.bottom, 18)
+          .ignoresSafeArea(.container, edges: .bottom)
+          .background(colors.content.ignoresSafeArea())
+      } else {
+        destinations(account)
+          .navigationTitle(text("settings.title")).navigationBarTitleDisplayMode(.inline)
+          .toolbar {
+            if !inPhoneStack { ToolbarItem(placement: .topBarLeading) { back } }
+            ToolbarItem(placement: .principal) { MobileAccountTitle(text("settings.title")) }
+          }
+          .navigationDestination(item: $page) { destination in
+            pushed(detail(destination, account))
+              .tint(colors.ink)
+              .navigationTitle(destination.title).navigationBarTitleDisplayMode(.inline)
+              .toolbar {
+                ToolbarItem(placement: .principal) { MobileAccountTitle(destination.title) }
+              }
+              .navigationDestination(item: $selectedDevice) { id in
+                if let device = trusted?.first(where: { $0.id == id }) {
+                  pushed(deviceDetail(device, account))
+                    .navigationTitle(device.name).navigationBarTitleDisplayMode(.inline)
+                }
+              }
+          }
+      }
+    }
+
+    private var back: some View {
+      Button {
+        dismiss()
+      } label: {
+        Image(systemName: "chevron.left").frame(width: 44, height: 44)
+      }.accessibilityLabel(text("settings.backToMail")).buttonStyle(.plain).glassEffect(
+        .regular.tint(colors.glassTint), in: Circle())
+    }
+
+    private func destinations(_ account: AccountSession) -> some View {
+      let sections: [(String, [Page])] = [
+        ("accounts", [.mailboxes, .profiles]), ("mail", [.reading]),
+        ("automation", [.notifications]),
+        ("application", [.language, .privacy]),
+      ]
+      return ScrollView {
+        VStack(alignment: .leading, spacing: 10) {
+          if query.isEmpty || Page.account.title.localizedCaseInsensitiveContains(query) {
+            Button {
+              page = .account
+            } label: {
+              card(account, detail: false)
+            }
+            .accessibilityAddTraits(page == .account ? .isSelected : [])
+          }
+          ForEach(sections, id: \.0) { section in
+            let rows = section.1.filter {
+              query.isEmpty || $0.title.localizedCaseInsensitiveContains(query)
+            }
+            if !rows.isEmpty {
+              if regular {
+                Text(text("settings.sections." + section.0)).font(.footnote.weight(.semibold))
+                  .foregroundStyle(colors.secondary).padding(.leading, 9)
+                  .padding(.top, 2).padding(.bottom, -5)
+              }
+              VStack(spacing: 0) {
+                ForEach(rows, id: \.self) { row in
+                  if !regular && row != rows.first { Divider().padding(.horizontal, 16) }
+                  let selected = regular && (page ?? .privacy) == row
+                  Button {
+                    page = row
+                  } label: {
+                    HStack(spacing: regular ? 10 : 12) {
+                      Image(systemName: row.icon)
+                        .font(regular && row == .language ? .footnote : .subheadline)
+                        .accessibilityHidden(true)
+                        .frame(width: regular ? 18 : 24).foregroundStyle(colors.ink)
+                      Text(row.title).fontWeight(selected ? .semibold : .regular)
+                        .foregroundStyle(colors.primary)
+                      Spacer()
+                      if !regular {
+                        Image(systemName: "chevron.right").accessibilityHidden(true)
+                          .foregroundStyle(.tertiary)
+                      }
+                    }.frame(minHeight: regular ? 32 : 52).padding(.horizontal, regular ? 9 : 16)
+                      .background(selected ? colors.selection : .clear, in: .rect(cornerRadius: 10))
+                      .contentShape(Rectangle())
+                  }.accessibilityAddTraits(selected ? .isSelected : [])
+                }
+              }.background(regular ? Color.clear : colors.quiet, in: .rect(cornerRadius: 22))
+            }
+          }
+        }.buttonStyle(.plain).font(bodyFont).padding(.horizontal, regular ? 0 : 16).padding(
+          .top, regular ? 0 : 8)
+      }.background(regular ? Color.clear : colors.content)
+    }
+
+    @ViewBuilder private func detail(_ page: Page, _ account: AccountSession) -> some View {
+      if page == .notifications {
+        let profile = scene?.activeProfile ?? "default"
+        MobileNotifications(
+          account: account, scopes: scopes, profile: profile, profiles: profiles(account),
+          regular: regular
+        )
+        .id(profile)
+      } else {
+        ScrollView {
+          VStack(alignment: .leading, spacing: regular ? 20 : 24) {
+            switch page {
+            case .account: devices(account)
+            case .mailboxes: emailAccounts(account)
+            case .reading: ReadingSettings(regular: regular)
+            case .profiles:
+              group(Page.profiles.title) {
+                ForEach(profiles(account), id: \.id) { profile in
+                  Label(profile.name, systemImage: "person.crop.circle").frame(minHeight: 52)
+                }
+              }
+            case .privacy: privacy(account)
+            case .language:
+              group(Page.language.title) {
+                languageRow(text("language.systemDefault"), code: nil)
+                ForEach(catalog.languages, id: \.code) { language in
+                  languageRow(language.name, code: language.code)
+                }
+              }
+            case .notifications: EmptyView()
+            }
+          }.font(bodyFont).padding(.horizontal, regular ? 0 : 16)
+            .padding(.top, regular ? 0 : (page == .account ? 8 : 21)).padding(.bottom, 24)
+        }.background(colors.content.ignoresSafeArea()).privacySensitive()
+          .task(id: page == .mailboxes && phase == .active) {
+            if page == .mailboxes && phase == .active { await scene?.refreshSenders() }
+          }
+      }
+    }
+
+    private func languageRow(_ title: String, code: String?) -> some View {
+      Button {
+        catalog.override = code
+        languageOverride = catalog.override
+      } label: {
+        HStack {
+          Text(title)
+          Spacer()
+          if languageOverride == code { Image(systemName: "checkmark").accessibilityHidden(true) }
+        }.frame(minHeight: 52).contentShape(Rectangle())
+      }.accessibilityAddTraits(languageOverride == code ? .isSelected : [])
+    }
+
+    private func profiles(_ account: AccountSession) -> [(id: String, name: String)] {
+      #if REGISTRATION
+        let others = (try? session.adapter?.profiles(account: account.account.id)) ?? []
+        return [("default", text("profiles.primary"))]
+          + others.filter { $0.id != "default" }.map { ($0.id, $0.name) }
+      #else
+        return [("default", "Personal"), ("work", "Work")]
+      #endif
+    }
+
+    private func privacy(_ account: AccountSession) -> some View {
+      VStack(alignment: .leading, spacing: regular ? 20 : 23) {
+        RemoteContentGroup(regular: regular)
+        #if REGISTRATION
+          if let assistance = session.assistance, assistance.accountID == account.account.id {
+            AssistanceGroup(
+              regular: regular, profiles: profiles(account),
+              enabled: { assistance.enabled(profile: $0) },
+              setEnabled: { enabled, profile in
+                do { try assistance.setEnabled(enabled, profile: profile) } catch { failed = true }
+              }, check: assistance.unavailability,
+              active: scene?.activeProfile ?? "default")
+          }
+        #else
+          AssistanceGroup(
+            regular: regular, profiles: [("default", "Personal")],
+            enabled: { _ in sampleAssistance }, setEnabled: { on, _ in sampleAssistance = on },
+            check: { nil })
+        #endif
+      }
+    }
+
+    private func caption(_ title: String, _ detail: String, warning: Bool = false) -> some View {
+      VStack(alignment: .leading, spacing: 2) {
+        Text(title).lineHeight(regular ? nil : .multiple(factor: 22 / 17))
+        Text(detail).font(.footnote).lineHeight(regular ? nil : .multiple(factor: 18 / 13))
+          .foregroundStyle(warning ? colors.warning : colors.secondary)
+      }.padding(.vertical, regular ? 10 : 13)
+        .frame(minHeight: regular ? 61 : 68, alignment: .leading)
+    }
+
+    private func deviceSymbol(_ device: TrustedDeviceSummary) -> String {
+      switch device.kind {
+      case "iphone": "iphone"
+      case "ipad": "ipad"
+      case "mac": "laptopcomputer"
+      default: "laptopcomputer.and.iphone"
+      }
+    }
+
+    private func activity(_ device: TrustedDeviceSummary) -> String {
+      if device.current {
+        return text(
+          UIDevice.current.userInterfaceIdiom == .pad
+            ? "revocation.thisIpad" : "revocation.thisIphone")
+      }
+      guard let activeAt = device.activeAt else {
+        let added = Date(timeIntervalSince1970: device.registeredAt / 1000)
+        return text(
+          "revocation.added", ["date": added.formatted(date: .abbreviated, time: .omitted)])
+      }
+      let date = Date(timeIntervalSince1970: activeAt / 1000)
+      let calendar = Calendar.autoupdatingCurrent
+      let today = calendar.isDateInToday(date)
+      if today || calendar.isDateInYesterday(date) {
+        return text(
+          today ? "revocation.lastActiveToday" : "revocation.lastActiveYesterday",
+          ["time": date.formatted(date: .omitted, time: .shortened)])
+      }
+      return text(
+        "revocation.lastActive", ["date": date.formatted(.relative(presentation: .named))])
+    }
+
+    private var selectedSummary: TrustedDeviceSummary? {
+      trusted?.first { $0.id == selectedDevice }
+    }
+
+    private func deviceRow(_ key: String, _ value: String) -> some View {
+      HStack {
+        Text(text("revocation." + key))
+        Spacer()
+        Text(value).foregroundStyle(colors.secondary).multilineTextAlignment(.trailing)
+      }.frame(minHeight: regular ? 46 : 52)
+    }
+
+    private func deviceDetail(_ device: TrustedDeviceSummary, _ account: AccountSession)
+      -> some View
+    {
+      let name = ["name": device.name]
+      let currentProposal = proposal?.device == device.id
+      return ScrollView {
+        VStack(alignment: .leading, spacing: regular ? 20 : 26) {
+          if regular || !currentProposal {
+            group {
+              HStack(spacing: 16) {
+                Image(systemName: deviceSymbol(device)).font(.title2)
+                  .frame(width: 60, height: 60).background(colors.content, in: Circle())
+                  .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 4) {
+                  Text(device.name).font(regular ? .headline : .title3.weight(.semibold))
+                  if let kind = device.kind, ["iphone", "ipad", "mac"].contains(kind) {
+                    Text(text("revocation.kind_" + kind)).font(.subheadline).foregroundStyle(
+                      colors.secondary)
+                  }
+                }
+              }.padding(.horizontal, 2).frame(minHeight: regular ? 87 : 92)
+            }
+            group {
+              if device.current {
+                deviceRow("status", text("revocation.currentDevice"))
+                Divider()
+              }
+              let added = Date(timeIntervalSince1970: device.registeredAt / 1000)
+              deviceRow("addedLabel", added.formatted(date: .abbreviated, time: .omitted))
+              if !device.current, let active = device.activeAt {
+                Divider()
+                deviceRow(
+                  "lastActiveLabel",
+                  Date(timeIntervalSince1970: active / 1000)
+                    .formatted(date: .abbreviated, time: .shortened))
+              }
+            }
+          }
+          if device.current {
+            Text(
+              text(
+                UIDevice.current.userInterfaceIdiom == .pad
+                  ? "revocation.signOutIpad" : "revocation.signOutIphone")
+            )
+            .font(.footnote).foregroundStyle(colors.secondary)
+          } else if currentProposal, let proposal {
+            removalForm(device.name, account, id: proposal.proposal, submitted: proposal.submitted)
+          } else if proposal == nil {
+            if device.activeAt == nil {
+              Text(text("revocation.notReported")).font(.footnote).foregroundStyle(colors.secondary)
+            }
+            group {
+              Button(role: .destructive) {
+                confirmRemoval = true
+              } label: {
+                Text(text("settings.remove")).foregroundStyle(colors.destructive)
+              }.accessibilityLabel(text("revocation.remove", name)).frame(
+                minHeight: regular ? 46 : 52)
+            }
+          }
+          if let removalNotice {
+            Text(removalNotice).font(.footnote).foregroundStyle(colors.warning)
+          }
+        }.font(bodyFont).padding(.horizontal, regular ? 0 : 16)
+          .padding(.top, regular ? 0 : 8).padding(.bottom, 24)
+      }
+      .background(colors.content.ignoresSafeArea()).privacySensitive()
+      .alert(text("revocation.confirmTitle", name), isPresented: $confirmRemoval) {
+        Button(text("revocation.cancel"), role: .cancel) {}
+        Button(text("revocation.remove", name), role: .destructive) {
+          removeDevice(.revoke(device: device.id), account)
+        }
+      } message: {
+        Text(text("revocation.confirmPhone", name))
+      }
+    }
+
+    private func removalKey(_ account: AccountSession, id: String) -> String? {
+      #if REGISTRATION
+        guard phase == .active, let adapter = session.adapter,
+          (try? adapter.preparedRemoval(account: account.account))?.proposal == id
+        else { return nil }
+        return try? adapter.backupPrompt(account: account.account).recovery
+      #else
+        return nil
+      #endif
+    }
+
+    @ViewBuilder private func removalForm(
+      _ deviceName: String, _ account: AccountSession,
+      id: String, submitted: Bool
+    ) -> some View {
+      let name = ["name": deviceName]
+      if let key = removalKey(account, id: id) {
+        VStack(alignment: .leading, spacing: 10) {
+          Text(text("revocation.proposal", name)).font(.footnote.weight(.semibold))
+          group {
+            Text(key).font(.body.monospaced()).fixedSize(horizontal: false, vertical: true)
+              .accessibilityLabel(key.replacingOccurrences(of: "-", with: ", ")).padding(
+                .vertical, 12)
+          }
+          Text(text("revocation.prompt", name)).font(.footnote).foregroundStyle(colors.secondary)
+          group {
+            TextField(text("revocation.label"), text: $removalEntry)
+              .textInputAutocapitalization(.characters).autocorrectionDisabled().frame(
+                minHeight: 44)
+          }
+          let actions =
+            regular ? AnyLayout(HStackLayout(spacing: 12)) : AnyLayout(VStackLayout(spacing: 12))
+          actions {
+            Button(role: .destructive) {
+              removeDevice(
+                .confirmRevocation(removalEntry, proposal: id) { current in
+                  removalNotice = text(current ? "revocation.removed" : "revocation.superseded")
+                }, account)
+            } label: {
+              Text(text("revocation.remove", name)).frame(
+                maxWidth: regular ? nil : .infinity, minHeight: 44)
+            }.buttonStyle(.borderedProminent)
+              // White text needs the Light red in both appearances.
+              .tint(MailColors(scheme: .light).destructive).disabled(removalEntry.count != 4)
+            if !submitted {
+              Button(text("revocation.cancel"), role: .cancel) {
+                removeDevice(.cancelRevocation(proposal: id), account)
+              }.frame(minHeight: 44)
+            }
+          }
+        }
+      } else if phase == .active {
+        Button(text("common.retry")) { selectedDevice = nil }
+      }
+    }
+
+    private func removeDevice(_ command: SessionCoordinator.SyncCommand, _ account: AccountSession)
+    {
+      #if REGISTRATION
+        guard !busy, let window = anchor.window, let adapter = session.adapter else { return }
+        busy = true
+        let target = proposal?.device
+        removalNotice = nil
+        removalEntry = ""
+        Task {
+          defer { busy = false }
+          do {
+            let result = try await session.perform(in: window) { coordinator in
+              guard sameAccount(try adapter.state(), state) else {
+                throw SessionFailure.invalidIdentity
+              }
+              return try await coordinator.synchronize(command, for: account.account)
+            }
+            guard sameAccount(result, state) else { retry(); return }
+            proposal = try adapter.preparedRemoval(account: account.account)
+            if selectedDevice == nil {
+              await loadDevices(account)
+            } else if case .cancelRevocation = command {
+              selectedDevice = nil
+            } else if proposal?.device != selectedDevice {
+              selectedDevice = nil
+            }
+          } catch {
+            guard sameAccount(try? adapter.state(), state) else { retry(); return }
+            proposal = try? adapter.preparedRemoval(account: account.account)
+            switch (command, error) {
+            case (_, SessionFailure.cancelled): return
+            case (.revoke, SyncFailure.changed): selectedDevice = nil
+            case (.confirmRevocation, SyncFailure.rejected):
+              removalNotice = text("revocation.mismatch")
+            case (.confirmRevocation(_, let shown, _), SyncFailure.changed):
+              if selectedDevice == nil { await loadDevices(account) }
+              if let proposal, proposal.device == target, shown != proposal.proposal {
+                if trusted?.contains(where: { $0.id == proposal.device }) == true {
+                  selectedDevice = proposal.device
+                }
+                removalNotice = text("revocation.renewed")
+              } else {
+                selectedDevice = nil
+              }
+            case (.confirmRevocation, _) where proposal == nil:
+              removalNotice = text("revocation.prepare-failed")
+            case (.confirmRevocation, _): removalNotice = text("revocation.unconfirmed")
+            case (.cancelRevocation(let shown), _):
+              if proposal?.proposal == shown, proposal?.submitted == false {
+                removalNotice = text("revocation.cancel-failed")
+              } else {
+                selectedDevice = nil
+              }
+            default: removalNotice = text("revocation.prepare-failed")
+            }
+          }
+        }
+      #else
+        removalNotice = text("revocation.prepare-failed")
+      #endif
+    }
+
+    @ViewBuilder private func devices(_ account: AccountSession) -> some View {
+      card(account, detail: true)
+      if let proposal, trusted?.contains(where: { $0.id == proposal.device }) != true,
+        rosterFailure != nil || trusted != nil
+      {
+        removalForm(
+          text("revocation.device"), account, id: proposal.proposal, submitted: proposal.submitted)
+      }
+      if let supersededRemoval, selectedDevice == nil {
+        Text(text("revocation.superseded")).foregroundStyle(colors.secondary)
+          .task(id: phase) {
+            #if REGISTRATION
+              guard phase == .active, !Task.isCancelled else { return }
+              _ = try? session.adapter?.supersededRemoval(
+                account: account.account, acknowledging: supersededRemoval)
+            #endif
+          }
+      } else if let removalNotice, selectedDevice == nil {
+        Text(removalNotice).foregroundStyle(colors.secondary)
+      }
+      VStack(alignment: .leading, spacing: 10) {
+        group(text("revocation.title")) {
+          if let trusted {
+            ForEach(trusted) { device in
+              if device.id != trusted.first?.id { Divider() }
+              Button {
+                removalNotice = nil
+                selectedDevice = device.id
+              } label: {
+                HStack(spacing: 12) {
+                  Image(systemName: deviceSymbol(device)).font(regular ? .caption : .subheadline)
+                    .symbolRenderingMode(.monochrome)
+                    .frame(minWidth: regular ? 20 : 24).foregroundStyle(colors.ink)
+                  caption(device.name, activity(device))
+                  Spacer()
+                  if device.current {
+                    Text(text("revocation.currentDevice")).fontWeight(regular ? .medium : .regular)
+                      .foregroundStyle(colors.secondary)
+                  }
+                  Image(systemName: "chevron.right")
+                    .font(regular ? .footnote.weight(.semibold) : .body)
+                    .padding(.leading, regular ? 0 : -3)
+                    .foregroundStyle(
+                      regular ? AnyShapeStyle(colors.secondary) : AnyShapeStyle(.tertiary)
+                    ).accessibilityHidden(true)
+                }.contentShape(Rectangle())
+              }.buttonStyle(.plain).accessibilityHint(text("revocation.showsDetails"))
+            }
+          } else if let rosterFailure {
+            let renew = rosterFailure == .staleAuthentication
+            let title =
+              renew
+              ? text(
+                "registration.signInAgain",
+                ["provider": text("providers." + account.provider.rawValue)])
+              : text("common.retry")
+            Button(title) { Task { await loadDevices(account, renew: renew) } }.frame(minHeight: 52)
+              .foregroundStyle(colors.ink)
+          } else {
+            ProgressView().frame(minHeight: 52)
+          }
+        }.task(id: selectedDevice) { if selectedDevice == nil { await loadDevices(account) } }
+        Text(text("revocation.footer")).font(regular ? .footnote : .subheadline)
+          .foregroundStyle(colors.secondary).padding(.horizontal, regular ? 14 : 16)
+      }
+      group(text("recovery.label")) {
+        HStack(spacing: 12) {
+          Image(systemName: "key").font(regular ? .caption2 : .footnote).accessibilityHidden(true)
+            .frame(minWidth: regular ? 20 : 24)
+            .foregroundStyle(colors.ink)
+          caption(text("recovery.label"), text("privateSync.recovery-key.description"))
+        }
+      }.padding(.top, regular ? 0 : 1)
+      let other: ProductProvider = account.provider == .apple ? .google : .apple
+      if !account.providers.contains(other) {
+        Button(text("signInMethods.link", ["provider": text("providers." + other.rawValue)])) {
+          perform { try await $0.link(other) }
+        }
+      }
+      VStack(alignment: .leading, spacing: 10) {
+        removal(plain: false)
+        Text("Accounts are managed separately in Email Accounts.")
+          .font(regular ? .footnote : .subheadline).foregroundStyle(colors.secondary)
+          .padding(.horizontal, regular ? 14 : 16)
+      }
+    }
+
+    private func loadDevices(_ account: AccountSession, renew: Bool = false) async {
+      trusted = nil
+      rosterFailure = nil
+      #if REGISTRATION
+        supersededRemoval = try? session.adapter?.supersededRemoval(account: account.account)
+        guard let window = anchor.window else { rosterFailure = .unavailable; return }
+        do {
+          var devices: [TrustedDeviceSummary]?
+          let current = try await session.perform(in: window) { coordinator in
+            devices = try await coordinator.devices(for: account.account, renew: renew).trusted
+            guard let state = try session.adapter?.state() else { throw SessionFailure.unavailable }
+            return state
+          }
+          guard sameAccount(current, state), !Task.isCancelled else { return }
+          trusted = devices
+          proposal = try session.adapter?.preparedRemoval(account: account.account)
+        } catch {
+          guard !Task.isCancelled else { return }
+          rosterFailure = error as? SessionFailure ?? .unavailable
+          proposal = try? session.adapter?.preparedRemoval(account: account.account)
+        }
+      #else
+        let tablet = UIDevice.current.userInterfaceIdiom == .pad
+        let now = Date.now.timeIntervalSince1970 * 1000
+        trusted = [
+          .init(
+            id: "mac", name: "Mara’s MacBook Pro", kind: "mac", registeredAt: 1791676800000,
+            activeAt: now - 3600000, current: false),
+          .init(
+            id: "phone", name: "Mara’s iPhone", kind: "iphone", registeredAt: 1791676800000,
+            activeAt: tablet ? now - 3600000 : nil, current: !tablet),
+          .init(
+            id: "pad", name: "iPad Air", kind: "ipad", registeredAt: 1791676800000,
+            activeAt: tablet ? nil : now - 259200000, current: tablet),
+        ]
+      #endif
+    }
+
+    private func mailboxDetails(_ mailbox: SessionMailbox, _ account: AccountSession) -> (
+      address: String, provider: String, profile: String, status: String
+    ) {
+      #if REGISTRATION
+        let adapter = session.adapter
+        let scope = scopes.first { $0.connection.id == mailbox.id }
+        let drafts = try? adapter?.drafts(account: account.account) as? any DeliveryOperations
+        let address =
+          scope.flatMap { try? adapter?.identity(in: $0).address }
+          ?? (try? drafts?.sender(mailbox.id)?.address)
+        let provider = text("mailProviders." + (mailbox.consent?.rawValue ?? "imap"))
+        let profile = scope?.profile ?? (try? adapter?.assignedProfile(mailbox.id))
+        let name = profiles(account).first { $0.id == profile }?.name ?? ""
+        let status: String =
+          switch mailbox.access {
+          case .verified: text("mailboxes.states.connected")
+          case .cached: text("mailboxes.states.cached", ["provider": provider])
+          case .authorizationRequired:
+            text("mailboxes.states.authorization", ["provider": provider])
+          case .unverified: text("registration.connecting")
+          }
+        return (address ?? provider, provider, name, status)
+      #else
+        switch mailbox.id {
+        case "gmail": return ("mara.novak@gmail.com", "Gmail", "Personal", "Synced just now")
+        case "icloud":
+          return ("mara.novak@icloud.com", "iCloud Mail", "Personal", "Synced 2 min ago")
+        default: return ("mara.novak@northwind.cz", "Microsoft 365", "Work", "Needs sign-in")
+        }
+      #endif
+    }
+
+    @ViewBuilder private func emailAccounts(_ account: AccountSession) -> some View {
+      group(text("settings.mailboxConnections")) {
+        ForEach(account.mailboxes, id: \.id) { mailbox in
+          let data = mailboxDetails(mailbox, account)
+          let repair = mailbox.access == .authorizationRequired
+          HStack(spacing: 12) {
+            Image(systemName: "at").font(regular ? .caption : bodyFont).accessibilityHidden(true)
+              .frame(minWidth: regular ? 20 : 24)
+              .foregroundStyle(colors.ink)
+            caption(
+              // Break a long address after the @ instead of hyphenating its domain.
+              data.address.replacing("@", with: "@\u{200B}"),
+              [data.provider, data.profile, regular && !repair ? "" : data.status]
+                .filter { !$0.isEmpty }.joined(separator: " · "), warning: repair)
+            Spacer(minLength: 0)
+            if repair, let provider = mailbox.consent, provider != .microsoft || microsoft {
+              quiet(text("mailboxes.signIn")) {
+                perform { try await $0.authorize(provider, connection: mailbox.id) }
+              }.accessibilityHint(data.address)
+            } else if regular && !repair {
+              Text(data.status).fontWeight(.medium).foregroundStyle(colors.secondary)
+            }
+          }
+          Divider()
+        }
+        NavigationLink {
+          pushed(connect(account))
+        } label: {
+          HStack(spacing: 12) {
+            if regular {
+              Image(systemName: "plus").font(.title3).frame(minWidth: 20).accessibilityHidden(true)
+            }
+            Text(text("mailboxes.addConnection"))
+          }.foregroundStyle(colors.ink).frame(minHeight: regular ? 46 : 52)
+        }
+        #if REGISTRATION
+          if scopes.isEmpty {
+            Button(text("common.retry"), action: retry).foregroundStyle(colors.ink)
+          }
+        #endif
+      }
+      if let scene { sendingSettings(scene, account) }
+    }
+
+    @ViewBuilder private func sendingSettings(_ scene: MobileScene, _ account: AccountSession)
+      -> some View
+    {
+      let choices = scene.sendingConnections
+      let revision = scene.senderRevision
+      if let current = scene.profileSender {
+        let selected = choices.first { $0.sender == current }
+        let title = text("mailboxes.defaultConnection")
+        group(text("mailboxes.sending")) {
+          HStack {
+            caption(
+              title,
+              regular
+                ? text("mailboxes.defaultDetail")
+                : text("mailboxes.defaultAddress", ["address": current.address]))
+            Spacer(minLength: 0)
+            PopUp(
+              title: title,
+              value: regular ? current.address : selected?.provider ?? current.address,
+              selection: Binding(
+                get: { selected?.scope },
+                set: { scope in
+                  guard let scope else { return }
+                  scene.chooseDefault(scope, replacing: revision) { command in
+                    perform { try await $0.synchronize(command, for: account.account) }
+                  }
+                }), regular: regular
+            ) {
+              if selected == nil { Text(current.address).tag(MailboxScope?.none).disabled(true) }
+              ForEach(choices, id: \.scope) { choice in
+                VStack {
+                  Text(choice.sender.address.replacing("@", with: "@\u{200B}"))
+                  Text(scene.senderDescription(choice.sender))
+                }
+                .tag(Optional(choice.scope))
+                .disabled(
+                  !account.mailboxes.contains {
+                    $0.id == choice.sender.connection && $0.access == .verified
+                  })
+              }
+            }
+            .disabled(choices.isEmpty)
+          }
+        }
+      }
+      let aliases = choices.flatMap { choice in
+        choice.aliases.map { (sender: $0, primary: choice.sender.address) }
+      }
+      VStack(alignment: .leading, spacing: 10) {
+        if !aliases.isEmpty {
+          group(text("mailboxes.identities")) {
+            ForEach(aliases.indices, id: \.self) { index in
+              if index != 0 { Divider() }
+              HStack {
+                caption(
+                  aliases[index].sender.address,
+                  text("mailboxes.aliasOf", ["address": aliases[index].primary]))
+                Spacer()
+                Text(text("mailboxes.verified")).foregroundStyle(colors.secondary)
+              }
+            }
+          }
+        }
+        Text(text("mailboxes.allowSending")).font(regular ? .footnote : .subheadline)
+          .foregroundStyle(colors.secondary).padding(.horizontal, regular ? 14 : 16)
+      }
+    }
+
+    private func connect(_ account: AccountSession) -> some View {
+      ScrollView {
+        VStack(alignment: .leading, spacing: 12) {
+          let profile = profiles(account).first?.name ?? text("profiles.primary")
+          Text(regular ? text("mailboxes.addTo", ["profile": profile]) : text("mailboxes.addTitle"))
+            .font(regular ? .title3 : .largeTitle.bold()).foregroundStyle(colors.primary)
+            .padding(.bottom, regular ? 6 : 0)
+            .accessibilityAddTraits(.isHeader)
+          Text(
+            regular
+              ? text("mailboxes.addChoose") : text("mailboxes.addDescription", ["profile": profile])
+          )
+          .font(regular ? .subheadline : .body).foregroundStyle(colors.secondary)
+          if let reason = account.setupReason {
+            let key = "registration.mailboxNeeded." + reason
+            let detail = text(key, ["provider": text("providers." + account.provider.rawValue)])
+            Text(detail == key ? text("registration.setupFailed") : detail).font(.callout)
+          }
+          VStack(spacing: 0) {
+            provider(.gmail)
+            Divider()
+            provider(.icloud)
+            if microsoft { Divider(); provider(.microsoft) }
+            Divider()
+            provider(.other)
+          }
+          .background(regular ? .clear : colors.quiet)
+          .clipShape(.rect(cornerRadius: regular ? 12 : 20))
+          .overlay { if regular { RoundedRectangle(cornerRadius: 12).stroke(.quaternary) } }
+          .padding(.top, regular ? 8 : 16)
+          if regular {
+            Button(text("mailboxes.continue")) { choose(selected) }
+              .font(.subheadline.weight(.semibold)).buttonStyle(.borderedProminent)
+              .tint(colors.accent).buttonBorderShape(.roundedRectangle(radius: 7))
+              .padding(.top, 7)
+              .frame(maxWidth: .infinity, alignment: .trailing)
+          }
+          if account.provider == .google && account.mailboxes.isEmpty {
+            Button(text("registration.chooseMailbox")) {
+              perform { try await $0.authorize(.gmail, chooseAccount: true) }
+            }
+          }
+          if account.mailboxes.isEmpty {
+            VStack(alignment: .leading, spacing: 0) {
+              Button {
+                perform { try await $0.signIn(account.provider) }
+              } label: {
+                Text(
+                  text(
+                    "registration.signInAgain",
+                    ["provider": text("providers." + account.provider.rawValue)])
+                )
+                .frame(minHeight: 44).contentShape(.rect)
+              }
+              signOut
+            }
+          }
+        }.tint(colors.ink)
+          .frame(maxWidth: 510, alignment: .leading).padding(24)
+          .padding(.top, !regular && account.mailboxes.isEmpty ? 64 : 0)
+          .frame(maxWidth: .infinity)
+      }.defaultScrollAnchor(regular ? .center : .top, for: .alignment)
+        .background(colors.content.ignoresSafeArea())
+        .toolbarVisibility(account.mailboxes.isEmpty ? .hidden : .automatic, for: .navigationBar)
+    }
+
+    private func choose(_ provider: Provider) {
+      switch provider {
+      case .gmail: perform { try await $0.authorize(.gmail) }
+      case .microsoft: perform { try await $0.authorize(.microsoft) }
+      case .icloud, .other:
+        imapFailure = nil
+        addingIMAP = provider
+      }
+    }
+
+    private func connectIMAP(_ form: IMAPForm) {
+      guard case .account(let before) = state, let setup = form.setup else { return }
+      imapFailure = nil
+      let login = AppleSession.imapLogin(
+        setup, password: form.password,
+        smtpPassword: form.smtpPassword.isEmpty ? nil : form.smtpPassword)
+      perform {
+        try await $0.connectIMAP(login, for: before.account)
+      } settled: { result in
+        // The first connection reports a refusal as its setup reason instead of throwing.
+        var reason = "failed"
+        var options = [String: String]()
+        var key = "imap.failure."
+        switch result {
+        case .success(.account(let after)) where after.setupReason != nil:
+          reason = after.setupReason ?? reason
+          // Product Sign-In could not be confirmed, so no mail server was contacted.
+          if reason == "unavailable" || reason == "interrupted" {
+            key = "registration.mailboxNeeded."
+            options["provider"] = text("providers." + before.provider.rawValue)
+          }
+        case .success:
+          addingIMAP = nil
+          return true
+        case .failure(SessionFailure.invalidIdentity), .failure(SessionFailure.busy),
+          .failure(SessionFailure.locked):
+          imapFailure = text("registration.setupFailed")
+          return false
+        case .failure(let failure): reason = (failure as? SessionFailure)?.rawValue ?? reason
+        }
+        if reason == SessionFailure.cancelled.rawValue { return false }
+        let message = text(key + reason, options)
+        imapFailure = message == key + reason ? text("imap.failure.failed") : message
+        return false
+      }
+    }
+
+    private func provider(_ provider: Provider) -> some View {
+      let symbol =
+        switch provider {
+        case .gmail: "envelope"
+        case .icloud: "icloud"
+        case .microsoft: "building.2"
+        case .other: "at"
+        }
+      let key = "onboarding.providers." + provider.rawValue
+      let device = key + (regular ? ".detail_ipad" : ".detail_iphone")
+      let detail = text(device) == device ? text(key + ".detail") : text(device)
+      let chosen = regular && selected == provider
+      return Button {
+        if regular { selected = provider } else { choose(provider) }
+      } label: {
+        HStack(spacing: 14) {
+          Image(systemName: symbol).fontWeight(.semibold)
+            .foregroundStyle(chosen ? colors.accent : colors.primary)
+            .frame(minWidth: regular ? 32 : 36, minHeight: regular ? 32 : 36)
+            .background(
+              chosen ? .white : regular ? colors.quiet : colors.content,
+              in: .rect(cornerRadius: regular ? 7 : 9)
+            )
+            .overlay {
+              RoundedRectangle(cornerRadius: 9).strokeBorder(regular ? .clear : colors.rule)
+            }
+            .accessibilityHidden(true)
+          VStack(alignment: .leading, spacing: regular ? 2 : 4) {
+            Text(text(key + ".name")).fontWeight(regular ? .semibold : .regular)
+            Text(detail).font(.footnote)
+              .foregroundStyle(chosen ? .white : colors.secondary)
+          }.frame(maxWidth: .infinity, alignment: .leading)
+          if !regular {
+            Image(systemName: "chevron.right").font(.caption).foregroundStyle(colors.secondary)
+              .accessibilityHidden(true)
+          }
+        }.font(bodyFont).foregroundStyle(chosen ? .white : colors.primary)
+          .padding(.horizontal, 16).frame(minHeight: regular ? 61 : 66)
+          .background(chosen ? colors.accent : .clear).contentShape(Rectangle())
+      }.buttonStyle(.plain).accessibilityAddTraits(chosen ? .isSelected : [])
+    }
+
+    private func perform(
+      _ operation: @escaping (SessionCoordinator) async throws -> SessionState,
+      settled: ((Result<SessionState, any Error>) -> Bool)? = nil
+    ) {
+      #if REGISTRATION
+        guard !busy else { return }
+        guard let window = anchor.window else { failed = true; return }
+        busy = true
+        Task {
+          defer { busy = false }
+          do {
+            let result = try await session.perform(in: window) { coordinator in
+              // Another window may have changed accounts while restoration was finishing.
+              guard sameAccount(try session.adapter?.state(), state) else {
+                throw SessionFailure.invalidIdentity
+              }
+              return try await operation(coordinator)
+            }
+            if case .account(let before) = state, before.mailboxes.isEmpty,
+              case .account(let after) = result, after.account == before.account,
+              after.mailboxes.count == 1, let mailbox = after.mailboxes.first,
+              mailbox.access != .authorizationRequired, let adapter = session.adapter,
+              let store = try? adapter.mailbox(
+                account: after.account, connection: mailbox.id,
+                profile: adapter.assignedProfile(mailbox.id))
+            {
+              firstMailbox(store.scope)
+            }
+            // `retry` closes Settings, and with it the form that shows a refusal.
+            // A second attempt compares against this state before restoration finishes.
+            if settled?(.success(result)) ?? true {
+              retry()
+            } else {
+              session.mobile.update(session)
+            }
+          } catch {
+            if let settled {
+              if case .account(let before) = state,
+                case .account(let now) = try? session.adapter?.state(),
+                now.account == before.account
+              {
+                _ = settled(.failure(error))
+                session.mobile.update(session)
+              } else {
+                addingIMAP = nil
+                retry()
+              }
+            } else if (error as? SessionFailure) == .cancelled
+              || !sameAccount(try? session.adapter?.state(), state)
+            {
+              retry()
+            } else {
+              failed = true
+            }
+          }
+        }
+      #else
+        // The isolated pilot has no registration, provider or delivery capabilities.
+        if let settled { _ = settled(.failure(SessionFailure.unavailable)) } else { failed = true }
+      #endif
+    }
+  }
+
+  private struct IMAPSetupSheet: View {
+    let icloud: Bool
+    let regular: Bool
+    let busy: Bool
+    let failure: String?
+    let connect: (IMAPForm) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var scheme
+    @State private var height: CGFloat = 590
+    @State private var form: IMAPForm
+    @State private var separate = false
+    private let colors = AccountColors()
+
+    init(
+      icloud: Bool, regular: Bool, busy: Bool, failure: String?,
+      connect: @escaping (IMAPForm) -> Void
+    ) {
+      self.icloud = icloud
+      self.regular = regular
+      self.busy = busy
+      self.failure = failure
+      self.connect = connect
+      _form = State(initialValue: IMAPForm(icloud: icloud))
+    }
+
+    private var title: String { text(icloud ? "imap.providers.icloud" : "imap.providers.other") }
+    private var ownSender: Bool { separate || !form.servers.smtpUsername.isEmpty }
+
+    var body: some View {
+      NavigationStack {
+        ScrollView {
+          VStack(alignment: .leading, spacing: 14) {
+            if regular {
+              Text(title).font(.headline)
+                .accessibilityAddTraits(.isHeader)
+            }
+            Text(
+              icloud
+                ? text("imap.appPassword", ["provider": title]) : text("imap.enterSettings")
+            ).font(.subheadline).foregroundStyle(colors.secondary)
+              .padding(.horizontal, regular ? 0 : 8)
+            group(nil) {
+              row("imap.emailAddress") {
+                TextField(
+                  "", text: Binding(get: { form.address }, set: { form.enter(address: $0) })
+                ).keyboardType(.emailAddress).textContentType(.emailAddress)
+                  .accessibilityLabel(text("imap.emailAddress"))
+              }
+              divider
+              row("imap.password") {
+                SecureField("", text: $form.password).textContentType(.password)
+                  .accessibilityLabel(text("imap.password"))
+              }
+            }
+            if !icloud {
+              group("imap.incoming") {
+                server(\.host, \.port, label: "imap.host", port: "imap.port")
+                divider
+                row("imap.usernameLabel") {
+                  TextField("", text: field(\.username), prompt: Text(form.address))
+                    .textContentType(.username).accessibilityLabel(text("imap.username"))
+                }
+                divider
+                row("imap.securityLabel") {
+                  Text(text("imap.security.tls")).accessibilityLabel(text("imap.securityLabel"))
+                    .accessibilityValue(text("imap.security.tls"))
+                }
+              }
+              group("imap.outgoing") {
+                server(\.smtpHost, \.smtpPort, label: "imap.smtpHost", port: "imap.smtpPort")
+                divider
+                row("imap.securityLabel", boxed: false) {
+                  menu(
+                    text("imap.smtpSecurity"),
+                    value: text(form.startTLS ? "imap.security.starttls" : "imap.security.tls"),
+                    Binding(
+                      get: { form.startTLS },
+                      set: {
+                        form.edit(\.startTLS, $0)
+                      })
+                  ) {
+                    Text(text("imap.security.tls")).tag(false)
+                    Text(text("imap.security.starttls")).tag(true)
+                  }
+                }
+                divider
+                row("imap.usernameLabel", boxed: false) {
+                  menu(
+                    text("imap.outgoing") + ", " + text("imap.usernameLabel"),
+                    value: text(ownSender ? "imap.otherUsername" : "imap.sameAsIncoming"),
+                    Binding(
+                      get: { ownSender },
+                      set: {
+                        separate = $0
+                        if !$0 {
+                          form.edit(\.smtpUsername, "")
+                          form.smtpPassword = ""
+                        }
+                      })
+                  ) {
+                    Text(text("imap.sameAsIncoming")).tag(false)
+                    Text(text("imap.otherUsername")).tag(true)
+                  }
+                }
+                if ownSender {
+                  divider
+                  row("imap.usernameLabel") {
+                    TextField(
+                      "",
+                      text: Binding(
+                        get: { form.servers.smtpUsername },
+                        set: {
+                          // Keep this row while its text is cleared to type another name.
+                          separate = true
+                          form.edit(\.smtpUsername, $0)
+                        }), prompt: Text(text("imap.sameAsIncoming"))
+                    ).textContentType(.username).accessibilityLabel(text("imap.smtpUsername"))
+                  }
+                  divider
+                  row("imap.password") {
+                    SecureField(
+                      "", text: $form.smtpPassword, prompt: Text(text("imap.sameAsIncoming"))
+                    ).textContentType(.password).accessibilityLabel(text("imap.smtpPassword"))
+                  }
+                }
+              }
+            }
+            if !icloud, let domain = form.foundDomain {
+              Label(
+                text("imap.found", ["domain": domain]),
+                systemImage: regular ? "checkmark" : "checkmark.circle.fill"
+              ).font(.footnote).foregroundStyle(colors.secondary)
+                .padding(.horizontal, regular ? 12 : 16).padding(.vertical, regular ? 9 : 0)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(regular ? colors.quiet : .clear, in: .rect(cornerRadius: 10))
+            }
+            if let failure {
+              Text(failure).font(.footnote).foregroundStyle(colors.destructive)
+                .padding(.horizontal, regular ? 0 : 16)
+                .onAppear { AccessibilityNotification.Announcement(failure).post() }
+            }
+            if regular {
+              ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) { actions }
+                VStack(alignment: .leading, spacing: 12) { actions }
+              }.buttonBorderShape(.roundedRectangle(radius: 8)).padding(.top, 6)
+            }
+          }
+          .font(regular ? .subheadline : .body).foregroundStyle(colors.primary)
+          .autocorrectionDisabled().textInputAutocapitalization(.never)
+          .padding(.horizontal, regular ? 28 : 16).padding(.top, regular ? 28 : 14)
+          // The iPad sheet adds its own safe area below the buttons.
+          .padding(.bottom, regular ? 8 : 14)
+          .onGeometryChange(for: CGFloat.self) {
+            $0.size.height
+          } action: {
+            height = $0
+          }
+        }
+        .scrollBounceBehavior(.basedOnSize).scrollDismissesKeyboard(.immediately)
+        .disabled(busy).background(regular ? .clear : colors.content)
+        .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
+        .toolbarVisibility(regular ? .hidden : .automatic, for: .navigationBar)
+        .toolbar {
+          ToolbarItem(placement: .principal) {
+            Text(title).font(.headline).foregroundStyle(colors.primary)
+              .accessibilityAddTraits(.isHeader)
+          }
+          ToolbarItem(placement: .topBarLeading) {
+            Button(text("onboarding.back"), systemImage: "chevron.left") { dismiss() }
+              .disabled(busy)
+          }
+          ToolbarItem(placement: .topBarTrailing) {
+            signIn.buttonStyle(.glassProminent)
+          }
+        }
+      }
+      // A scroll view has no ideal height, so the fitted sheet takes the form's.
+      .frame(idealHeight: height)
+      .tint(colors.ink).interactiveDismissDisabled(busy).privacySensitive()
+      .presentationDragIndicator(regular ? .hidden : .visible)
+      .presentationSizing(.form.fitted(horizontal: false, vertical: true))
+      .presentationBackground {
+        if regular {
+          // The frame's glass shows the dimmed page through it. The sheet's own glass does not.
+          Color.clear.glassEffect(.regular.tint(colors.glassTint), in: .rect)
+            .overlay(.black.opacity(scheme == .light ? 0.055 : 0))
+        } else {
+          colors.content
+        }
+      }
+      .task(id: form.lookup == nil ? nil : form.address) {
+        guard form.lookup != nil else { return }
+        do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
+        #if REGISTRATION
+          let found = await AppleSession.discover(form)
+          // The address or a server may have changed while the lookup ran.
+          guard !Task.isCancelled, form.lookup != nil, found.address == form.address else { return }
+          let passwords = (form.password, form.smtpPassword)
+          form = found
+          (form.password, form.smtpPassword) = passwords
+        #endif
+      }
+    }
+
+    @ViewBuilder private var divider: some View {
+      if !regular { Divider().padding(.leading, 16) }
+    }
+
+    @ViewBuilder private var signIn: some View {
+      if busy {
+        ProgressView().accessibilityLabel(text("imap.connecting"))
+      } else {
+        Button {
+          // A sender whose fields are hidden signs in as the incoming account.
+          if !ownSender { form.smtpPassword = "" }
+          connect(form)
+          form.password = ""
+          form.smtpPassword = ""
+        } label: {
+          // The system otherwise picks a dark label on the accent.
+          Text(text("imap.signIn")).fontWeight(.semibold)
+            .foregroundStyle(form.setup == nil ? AnyShapeStyle(.primary) : AnyShapeStyle(.white))
+        }.tint(colors.accent).disabled(form.setup == nil)
+      }
+    }
+
+    @ViewBuilder private var actions: some View {
+      Button(text("onboarding.back")) { dismiss() }
+        .buttonStyle(QuietButton(colors: colors, regular: true))
+      Spacer(minLength: 0)
+      Button(text("common.cancel")) { dismiss() }
+        .buttonStyle(QuietButton(colors: colors, regular: true))
+      signIn.buttonStyle(.borderedProminent)
+    }
+
+    private func field(_ path: WritableKeyPath<IMAPForm.Servers, String>) -> Binding<String> {
+      Binding(get: { form.servers[keyPath: path] }, set: { form.edit(path, $0) })
+    }
+
+    private func group<Content: View>(
+      _ title: String?, @ViewBuilder content: () -> Content
+    ) -> some View {
+      VStack(alignment: .leading, spacing: 6) {
+        if let title {
+          Text(text(title)).font(.footnote.weight(regular ? .semibold : .regular))
+            .foregroundStyle(colors.secondary)
+            .padding(.leading, regular ? Self.labels + 12 : 16)
+            .accessibilityAddTraits(.isHeader)
+        }
+        VStack(spacing: 0, content: content)
+          .background(regular ? .clear : colors.quiet, in: .rect(cornerRadius: 22))
+      }
+    }
+
+    // The iPad form's label column.
+    private static let labels: CGFloat = 149
+
+    private func row<Content: View>(
+      _ title: String, boxed: Bool = true, @ViewBuilder content: () -> Content
+    ) -> some View {
+      // The server row boxes its two fields itself, and a menu’s box is part of its target.
+      let content = Group {
+        if boxed { Boxed(shown: regular, content: content()) } else { content() }
+      }
+      return ViewThatFits(in: .horizontal) {
+        HStack(spacing: 12) {
+          Text(text(title)).fixedSize()
+            .frame(minWidth: regular ? Self.labels : 124, alignment: regular ? .trailing : .leading)
+            .accessibilityHidden(true)
+          content.frame(minWidth: 150, idealWidth: 150, maxWidth: .infinity, alignment: .leading)
+        }
+        VStack(alignment: .leading, spacing: 4) {
+          Text(text(title)).accessibilityHidden(true)
+          content.frame(maxWidth: .infinity, alignment: .leading)
+        }.padding(.vertical, 8)
+      }.padding(.horizontal, regular ? 0 : 16).frame(minHeight: regular ? 44 : 48)
+    }
+
+    private func server(
+      _ host: WritableKeyPath<IMAPForm.Servers, String>,
+      _ port: WritableKeyPath<IMAPForm.Servers, String>, label: String, port portLabel: String
+    ) -> some View {
+      row("imap.server", boxed: false) {
+        // The iPhone port field reaches the divider to keep a 44 pt target.
+        HStack(spacing: regular ? 12 : 0) {
+          Boxed(
+            shown: regular,
+            content: TextField("", text: field(host)).keyboardType(.URL)
+              .accessibilityLabel(text(label)))
+          if !regular { Divider().frame(height: 22) }
+          Boxed(
+            shown: regular,
+            content: TextField("", text: field(port)).keyboardType(.numberPad)
+              .multilineTextAlignment(regular ? .leading : .trailing)
+              .foregroundStyle(regular ? colors.primary : colors.secondary)
+              .accessibilityLabel(text(portLabel))
+              .frame(minWidth: regular ? 48 : 44, alignment: regular ? .leading : .trailing)
+          ).fixedSize(horizontal: true, vertical: false)
+        }
+      }
+    }
+
+    private func menu<Content: View>(
+      _ title: String, value: String, _ selection: Binding<Bool>,
+      @ViewBuilder content: () -> Content
+    ) -> some View {
+      Menu {
+        Picker(title, selection: selection, content: content)
+      } label: {
+        HStack {
+          Text(value).multilineTextAlignment(.leading)
+          Spacer(minLength: 8)
+          Image(systemName: "chevron.down").font(regular ? .footnote : .caption2)
+            .foregroundStyle(colors.secondary)
+            .accessibilityHidden(true)
+        }
+        .padding(.horizontal, regular ? 10 : 0).frame(minHeight: 36)
+        .background(regular ? colors.content : .clear, in: .rect(cornerRadius: 8))
+        .overlay {
+          RoundedRectangle(cornerRadius: 8)
+            .strokeBorder(regular ? colors.rule : .clear, lineWidth: 0.5)
+        }
+        .frame(minHeight: 44).contentShape(Rectangle())
+      }
+      .tint(colors.primary).accessibilityLabel(title).accessibilityValue(value)
+    }
+
+    // An iPad field's box, with the focus ring the form draws.
+    private struct Boxed<Content: View>: View {
+      let shown: Bool
+      let content: Content
+      @FocusState private var focused: Bool
+
+      var body: some View {
+        let colors = AccountColors()
+        if shown {
+          // The tap only widens the field’s target to 44pt; the field keeps its own trait.
+          // swiftlint:disable:next accessibility_trait_for_button
+          content.focused($focused).padding(.horizontal, 10)
+            .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+            .background(colors.content, in: .rect(cornerRadius: 8))
+            .overlay {
+              RoundedRectangle(cornerRadius: 8)
+                .strokeBorder(focused ? colors.accent : colors.rule, lineWidth: focused ? 2 : 0.5)
+            }
+            .frame(minHeight: 44).contentShape(Rectangle()).onTapGesture { focused = true }
+        } else {
+          // The tap only widens the field’s target to 44pt; the field keeps its own trait.
+          // swiftlint:disable:next accessibility_trait_for_button
+          content.focused($focused).frame(minHeight: 44)
+            .contentShape(Rectangle()).onTapGesture { focused = true }
+        }
+      }
+    }
+  }
+
+  private struct AppleButton: UIViewRepresentable {
+    let dark: Bool
+    let regular: Bool
+    let action: () -> Void
+    func makeUIView(context: Context) -> ASAuthorizationAppleIDButton {
+      ASAuthorizationAppleIDButton(type: .signIn, style: dark ? .white : .black)
+    }
+    func updateUIView(_ button: ASAuthorizationAppleIDButton, context: Context) {
+      button.cornerRadius = regular ? 7 : 26
+      button.addAction(UIAction(identifier: .init("signIn")) { _ in action() }, for: .touchUpInside)
+    }
+  }
+
+  private struct MobileNotifications: View {
+    let account: AccountSession
+    let scopes: [MailboxScope]
+    let profile: String
+    let profiles: [(id: String, name: String)]
+    let regular: Bool
+    @State private var schedule = PreferenceStore.QuietSchedule()
+    @State private var loaded = false
+    @State private var saving = false
+    @State private var interruptions = [String: PreferenceStore.Choice]()
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.openURL) private var openURL
+    @Environment(\.dynamicTypeSize) private var typeSize
+    #if PILOT_TESTING
+      @State private var badge = "inbox"
+    #else
+      @AppStorage("dev.unwired.notification-badge") private var badge = "off"
+    #endif
+    @AppStorage("dev.unwired.notification-sound") private var sound = "default"
+    @AppStorage("dev.unwired.notification-previews") private var previews = true
+    @State private var permission: UNAuthorizationStatus?
+    @State private var failed = false
+    @State private var requesting = false
+    private var allowed: Bool { permission == .authorized || permission == .provisional }
+
+    var body: some View {
+      ScrollView {
+        VStack(alignment: .leading, spacing: regular ? 20 : 24) {
+          accountGroup(text("notifications.onThisDevice"), regular: regular) {
+            authorization
+            Divider()
+            deviceChoices
+          }
+          accountGroup(text("notifications.quietSchedule"), regular: regular) {
+            Toggle(isOn: setting(\.enabled)) {
+              HStack(spacing: 12) {
+                if !regular {
+                  Image(systemName: "clock").foregroundStyle(AccountColors().ink)
+                    .frame(minWidth: 24).accessibilityHidden(true)
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                  Text(text("notifications.quietSchedule"))
+                  Text(text("notifications.quietScheduleDetail"))
+                    .font(.footnote).foregroundStyle(AccountColors().secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+              }
+            }.frame(minHeight: regular ? 61 : 86)
+            Divider()
+            time(text("notifications.starts"), \.start)
+            Divider()
+            time(text("notifications.ends"), \.end)
+          }.disabled(!allowed || !loaded || saving)
+          accountGroup(text("notifications.interruptions"), regular: regular) {
+            ForEach(profiles, id: \.id) { item in
+              if item.id != profiles.first?.id { Divider() }
+              LabeledContent {
+                interruption(item.id).foregroundStyle(AccountColors().secondary)
+              } label: {
+                HStack(spacing: 12) {
+                  Image(systemName: "person.crop.rectangle.stack")
+                    .font(regular ? .caption2 : .body)
+                    .foregroundStyle(AccountColors().ink).frame(minWidth: regular ? 20 : 24)
+                    .accessibilityHidden(true)
+                  Text(item.name)
+                }
+              }.frame(minHeight: regular ? 46 : 52).privacySensitive()
+            }
+          }
+          #if REGISTRATION
+            accountGroup(text("notifications.perMailbox"), regular: regular) {
+              if scopes.isEmpty { Text(text("notifications.noMailboxes")).padding(.vertical) }
+              ForEach(scopes, id: \.self) { scope in
+                if scope != scopes.first { Divider() }
+                let mailbox = account.mailboxes.first { $0.id == scope.connection.id }
+                let provider = text("mailProviders." + (mailbox?.consent?.rawValue ?? "imap"))
+                MailboxNotifications(scope: scope, provider: provider, request: request).padding(
+                  .vertical, 10)
+              }
+            }
+            Text(text("notifications.perMailboxDetail")).font(.footnote).foregroundStyle(
+              AccountColors().secondary)
+          #endif
+        }.padding(.horizontal, regular ? 0 : 16).padding(.top, regular ? 0 : 21).padding(
+          .bottom, 24)
+      }.background(MailColors(scheme: scheme).content)
+        .font(regular ? .subheadline : .body).tint(AccountColors().accent)
+        .disabled(requesting)
+        #if REGISTRATION
+          .task(id: phase) {
+            if phase == .active {
+              permission = await UNUserNotificationCenter.current().notificationSettings()
+                .authorizationStatus
+              await loadPreferences()
+            }
+          }
+          .onChange(of: allowed) { reconcile() }
+          .onChange(of: badge) { reconcile() }
+          .onChange(of: previews) {
+            Task {
+              if !previews { await AppleSession.withdrawReminderPreviews() }
+              await ApplicationSession.shared.refresh?.updateNotifications()
+            }
+          }
+        #else
+          .onAppear {
+            permission = .authorized
+            if !loaded { schedule.enabled = true; loaded = true }
+          }
+        #endif
+        .alert(text("notifications.changeFailed"), isPresented: $failed) {
+          Button(text("common.ok")) {}
+        }
+    }
+
+    private var authorization: some View {
+      LabeledContent(text("notifications.authorization")) {
+        if allowed {
+          Text(text("notifications.allowed")).foregroundStyle(AccountColors().secondary)
+        } else if permission == .notDetermined {
+          Button(text("notifications.allow")) { Task { await request() } }
+            .foregroundStyle(AccountColors().ink)
+        } else if permission != nil {
+          Button(text("notifications.openSettings")) {
+            if let url = URL(string: UIApplication.openNotificationSettingsURLString) {
+              openURL(url)
+            }
+          }.foregroundStyle(AccountColors().ink)
+        } else {
+          ProgressView()
+        }
+      }.frame(minHeight: regular ? 46 : 52)
+    }
+
+    private var deviceChoices: some View {
+      Group {
+        Toggle(
+          text("notifications.shortBadge"),
+          isOn: Binding(get: { badge == "inbox" }, set: { badge = $0 ? "inbox" : "off" })
+        )
+        .accessibilityLabel(text("notifications.badge"))
+        .frame(minHeight: regular ? 50 : 56)
+        Divider()
+        Toggle(
+          text("notifications.shortSound"),
+          isOn: Binding(get: { sound != "none" }, set: { sound = $0 ? "default" : "none" })
+        )
+        .accessibilityLabel(text("notifications.sound"))
+        .frame(minHeight: regular ? 50 : 56)
+        Divider()
+        LabeledContent(text("notifications.lockScreen")) {
+          PopUp(
+            title: text("notifications.lockScreen"),
+            value: text(previews ? "notifications.senderAndSubject" : "notifications.newMail"),
+            selection: $previews, regular: regular
+          ) {
+            Text(text("notifications.senderAndSubject")).tag(true)
+            Text(text("notifications.newMail")).tag(false)
+          }
+          .fixedSize(horizontal: !typeSize.isAccessibilitySize, vertical: false)
+        }.frame(minHeight: regular ? 46 : 52)
+      }.disabled(!allowed)
+    }
+
+    @ViewBuilder private func interruption(_ id: String) -> some View {
+      #if REGISTRATION
+        if case .quietUntil(let until) = interruptions[id] {
+          if let until {
+            let end = Date(timeIntervalSince1970: until / 1000)
+            if end > .now {
+              let time = end.formatted(
+                .dateTime.weekday(regular ? .abbreviated : .wide).hour().minute())
+              Text(text("notifications.quietUntil", ["time": time]))
+            } else {
+              Text(text("notifications.notify"))
+            }
+          } else {
+            Text(text("notifications.quiet"))
+          }
+        } else {
+          Text("—")
+        }
+      #else
+        if id == "work" {
+          Text(text("notifications.quietUntil", ["time": regular ? "Mon 8:00" : "Monday 8:00"]))
+        } else {
+          Text(text("notifications.notify"))
+        }
+      #endif
+    }
+
+    // A fixed date and zone keep every local minute selectable, even on a clock-change day.
+    private func time(_ title: String, _ key: WritableKeyPath<PreferenceStore.QuietSchedule, Int>)
+      -> some View
+    {
+      let minutes = setting(key)
+      let clock = Calendar(identifier: .gregorian)
+      let date = Binding<Date>(
+        get: { Date(timeIntervalSince1970: Double(minutes.wrappedValue * 60)) },
+        set: {
+          let time = clock.dateComponents(in: .gmt, from: $0)
+          if let hour = time.hour, let minute = time.minute {
+            minutes.wrappedValue = hour * 60 + minute
+          }
+        })
+      return DatePicker(title, selection: date, displayedComponents: .hourAndMinute)
+        .environment(\.timeZone, .gmt).datePickerStyle(.compact)
+        .frame(minHeight: regular ? 46 : 52)
+    }
+
+    private func setting<V>(_ key: WritableKeyPath<PreferenceStore.QuietSchedule, V>) -> Binding<V>
+    {
+      Binding(
+        get: { schedule[keyPath: key] },
+        set: { value in
+          guard loaded, !saving else { return }
+          let prior = schedule
+          var updated = prior
+          updated[keyPath: key] = value
+          guard updated != schedule else { return }
+          #if REGISTRATION
+            saving = true
+            Task {
+              defer { saving = false }
+              do {
+                guard let adapter = ApplicationSession.shared.adapter else {
+                  throw SessionFailure.unavailable
+                }
+                let store = PreferenceStore(adapter, account: account.account)
+                try await store.editSchedule(profile: profile, from: prior, to: updated)
+                schedule = updated
+                reconcile()
+                try? await store.synchronize(.inbox, profile: profile)
+                await loadPreferences()
+                reconcile()
+              } catch { await loadPreferences(); failed = true }
+            }
+          #else
+            schedule = updated
+          #endif
+        })
+    }
+
+    #if REGISTRATION
+      private func loadPreferences() async {
+        guard !Task.isCancelled else { return }
+        loaded = false
+        do {
+          guard let adapter = ApplicationSession.shared.adapter else {
+            throw SessionFailure.unavailable
+          }
+          let store = PreferenceStore(adapter, account: account.account)
+          schedule = try await store.quietSchedule(profile: profile)
+          for item in profiles {
+            let selection = try await store.selection(.quietUntil, profile: item.id)
+            interruptions[item.id] = selection.competing == nil ? selection.choice : nil
+          }
+          loaded = true
+        } catch { if !Task.isCancelled { failed = true } }
+      }
+    #endif
+
+    private func reconcile() {
+      #if REGISTRATION
+        Task { await ApplicationSession.shared.refresh?.updateNotifications() }
+      #endif
+    }
+
+    private func request() async {
+      #if REGISTRATION
+        guard !requesting else { return }
+        requesting = true
+        defer { requesting = false }
+        let center = UNUserNotificationCenter.current()
+        if await center.notificationSettings().authorizationStatus == .notDetermined {
+          do { _ = try await center.requestAuthorization(options: [.alert, .sound, .badge]) } catch
+          { failed = true }
+        }
+        permission = await center.notificationSettings().authorizationStatus
+      #endif
+    }
+  }
+
+  #if REGISTRATION
+    private struct MailboxNotifications: View {
+      let scope: MailboxScope
+      let provider: String
+      let request: () async -> Void
+      @State private var choice: (address: String, enabled: Bool, version: Int)?
+      @State private var failed = false
+      @State private var busy = false
+
+      var body: some View {
+        VStack(alignment: .leading) {
+          if let choice {
+            Toggle(
+              text("notifications.mailbox", ["provider": provider, "address": choice.address]),
+              isOn: Binding(
+                get: { choice.enabled },
+                set: { enabled in
+                  Task { await update((enabled, choice.version)) }
+                })
+            )
+            .privacySensitive()
+          } else if !failed {
+            LabeledContent(provider) { ProgressView() }
+          }
+          if failed {
+            Text(text("notifications.changeFailed")).font(.footnote)
+            Button(text("common.retry")) { Task { await update() } }
+          }
+        }
+        .disabled(busy)
+        .task { await update() }
+      }
+
+      private func update(_ change: (enabled: Bool, version: Int)? = nil) async {
+        guard !busy else { return }
+        busy = true
+        defer { busy = false }
+        do {
+          if change?.enabled == true { await request() }
+          guard let adapter = ApplicationSession.shared.adapter else {
+            throw SessionFailure.unavailable
+          }
+          choice = try await adapter.notificationChoice(in: scope, change: change)
+          failed = false
+        } catch {
+          failed = true
+        }
+      }
+    }
+  #endif
+#endif

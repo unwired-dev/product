@@ -107,15 +107,22 @@ package struct GmailPart: Decodable, Sendable {
 
   package var headers: ActionHeaders { message.headers }
 
-  package func attachments() throws -> [ReceivedAttachment] {
+  private func attachmentParts() throws -> [MIMEPart] {
     let parts = message.attachmentParts
     guard parts.count <= 500 else { throw MIMEFailure.limit }
-    return parts.compactMap { part in
-      guard let body = bodies[part.locator] else { return nil }
-      return ReceivedAttachment(
-        locator: part.locator, name: safeFilename(part.fields.filename ?? ""),
-        mimeType: part.fields.type, size: body.size)
-    }
+    return parts
+  }
+
+  private func attachment(_ part: MIMEPart) throws -> (file: ReceivedAttachment, body: Body) {
+    guard let body = bodies[part.locator] else { throw MailboxFailure.unavailable }
+    let file = ReceivedAttachment(
+      locator: part.locator, name: safeFilename(part.fields.filename ?? ""),
+      mimeType: part.fields.type, size: body.size)
+    return (file, body)
+  }
+
+  package func attachments() throws -> [ReceivedAttachment] {
+    try attachmentParts().map { try attachment($0).file }
   }
 
   package func text(_ type: String, fetch: Fetch) async throws -> String? {
@@ -138,8 +145,11 @@ package struct GmailPart: Decodable, Sendable {
   }
 
   package func download(_ file: ReceivedAttachment, fetch: Fetch) async throws -> Data {
-    guard file.downloadable, try attachments().contains(file), let body = bodies[file.locator]
+    guard file.downloadable,
+      let part = try attachmentParts().first(where: { $0.locator == file.locator })
     else { throw MailboxFailure.unavailable }
+    let (current, body) = try attachment(part)
+    guard current == file else { throw MailboxFailure.unavailable }
     return try await body.bytes(limit: file.size, fetch: fetch)
   }
 }

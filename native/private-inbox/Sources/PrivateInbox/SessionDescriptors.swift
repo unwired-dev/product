@@ -1,7 +1,7 @@
 import Foundation
 
 extension SessionVault {
-  public enum WriteFailure: Error { case rotation, changed }
+  public enum WriteFailure: Error { case rotation, changed, mismatch }
 
   func write<Value: Decodable>(_ path: String, _ arguments: [String: Any]) async throws -> Value {
     do {
@@ -12,9 +12,29 @@ extension SessionVault {
     } catch ProductSyncWriteFailure.payloadChanged { throw WriteFailure.changed }
   }
 
-  func pages(_ prefix: String, consume: ([StoredPayload]) throws -> Void) async throws {
+  // Keep the CAS revision even if the device that wrote the envelope
+  // used a schema this version cannot decode. Other readers stay strict.
+  private struct ListedPayload: Decodable {
+    let payloadIdentifier: String
+    let updatedAt: Double
+    let row: StoredPayload?
+
+    private enum Field: CodingKey { case payloadIdentifier, updatedAt }
+
+    init(from decoder: Decoder) throws {
+      let fields = try decoder.container(keyedBy: Field.self)
+      payloadIdentifier = try fields.decode(String.self, forKey: .payloadIdentifier)
+      updatedAt = try fields.decode(Double.self, forKey: .updatedAt)
+      row = try? StoredPayload(from: decoder)
+    }
+  }
+
+  func pages(
+    _ prefix: String, unreadable: ((String, Double) -> Void)? = nil,
+    consume: ([StoredPayload]) throws -> Void
+  ) async throws {
     struct Page: Decodable {
-      let page: [StoredPayload]
+      let page: [ListedPayload]
       let isDone: Bool
       let continueCursor: String
     }
@@ -36,7 +56,11 @@ extension SessionVault {
             && identifiers.insert($0.payloadIdentifier).inserted
         })
       else { throw RegistrationError.unavailable }
-      try consume(page.page)
+      for record in page.page where record.row == nil {
+        guard let unreadable else { throw RegistrationError.unavailable }
+        unreadable(record.payloadIdentifier, record.updatedAt)
+      }
+      try consume(page.page.compactMap(\.row))
       if page.isDone { return }
       guard seen.insert(page.continueCursor).inserted else { break }
       cursor = page.continueCursor

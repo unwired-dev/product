@@ -469,8 +469,9 @@ form accessories, keyboards, status bar).
   [iOS](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=2806-213517)).
   Unread shows a stronger sender weight, with the subject regular, and an accent
   dot; on iPhone every sender outside search is semibold, so the dot alone marks
-  unread. On iPhone and iPad, search uses regular sender and subject text with only
-  the query's matching words emphasized; unread results retain the dot.
+  unread. Search emphasizes matching words in sender and subject and retains
+  the unread dot. Search text is regular except for semibold senders in the
+  [Swift iPhone results](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=96-5878).
   A 1pt separator (1.15pt on iPad) across the row's full width, drawn as the
   row's last point, ends each row, except a selected row, a row directly above a
   date divider and iPhone's lifted menu preview.
@@ -623,7 +624,11 @@ form accessories, keyboards, status bar).
   Mac frames. A read selection offers Mark as Unread. iPhone
   and iPad show a panel attached to the top with the input, Cancel and 44pt rows;
   iPad keeps the command input in the Inbox heading and in the reader and
-  composer headers too; a compact window's reader shows it in the navigation
+  composer headers too. The [regular-width iPad composer](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3137-794)
+  orders its top bar Close, New Message, Commands, From and Send. The 200 × 32.2pt
+  input omits the ⌘K key cap. It focuses in place with an esc key cap and a
+  460pt palette aligned to its leading edge 8pt below it. The format bar and
+  fields stay in place. A compact window's reader shows the input in the navigation
   bar and its composer sheet on the From row, both ending in the ⌘K key cap. The [Command Palette guide](docs/command-palette.md) owns
   its entry points, including iPhone's header swipe.
 - **Toolbar:** one fixed reader toolbar of glass button groups over the reading
@@ -744,7 +749,12 @@ form accessories, keyboards, status bar).
   the Mac's card at 1.15×, 23pt beneath the format bar, its marker 12/15 medium
   and its message 17/25. On the Mac a running request shows that card too, with
   its marker, a 16pt activity indicator and its text, and Cancel alone on its row
-  ([#3280](https://github.com/unwired-dev/product/issues/3280)). Draft Translate keeps its rimmed panel. With an
+  ([#3280](https://github.com/unwired-dev/product/issues/3280)). On iPhone and iPad the
+  results of Generate a Draft…, Suggest Reply and Translate to… use that same
+  tinted card ([iPhone](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3279-3393),
+  [iPad](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3280-7953));
+  until [#4377](https://github.com/unwired-dev/product/issues/4377) builds it, Draft
+  Translate keeps its rimmed panel there. It keeps that panel on the Mac. With an
   expanded iPad reply, or the iPhone sheet with the keyboard hidden, the card
   sits in the composer chrome the
   [#3258 frames](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=2832-2)
@@ -809,6 +819,27 @@ form accessories, keyboards, status bar).
   destinations end in a 17pt semibold `chevron.right` in `labelTertiary`. An
   iPhone pop-up's `chevron.up.chevron.down` is light, 12.3pt and at 88.5%
   opacity in its 22pt `fill/control` disc, to match the frames' softer artwork.
+- **Quiet settings on iPhone and iPad:** in Notifications, a Profile
+  Interruptions row opens the Quiet menu with the current end time checked and
+  End Quiet last ([iPhone](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3244-2934),
+  [iPad](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3247-6348)).
+  An edited row says Waiting to sync until Private Sync confirms it. When two
+  devices changed the same value, a Status Card directly above its group offers
+  Keep This iPhone (or iPad) and Keep with the other device's name, and each
+  version has a row with its device and time. Until the person chooses, a
+  notification is held back when
+  [either version would hold it back](docs/adr/profiles.md#amendment--2026-12-18-unresolved-quiet-conflicts)
+  ([iPhone](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3259-2670),
+  [iPad](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3260-6616),
+  [#4378](https://github.com/unwired-dev/product/issues/4378)).
+- **Account setup forms on iPhone and iPad:** iCloud Mail opens the IMAP form with
+  only Email Address and Password; Sign In appears once both are filled and the
+  form names both servers ([iPhone](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3208-284),
+  [iPad](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3208-2663)).
+  Continue stays enabled with an empty Recovery Key and shows an inline
+  `status/destructive` error, not an alert
+  ([iPhone](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3213-404),
+  [iPad](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3214-842)).
 - **Icons:** SF Symbols only, regular weight, tinted with a color token. The
   approved compose Writing tools control uses `sparkles`; other controls never use
   sparkle or "AI" iconography. A provider tile in Add a Mailbox shows an SF
@@ -887,6 +918,18 @@ These frame sizes differ from the device on purpose. Here the system wins:
   between full-width strokes
   ([#3603](https://github.com/unwired-dev/product/issues/3603)).
 
+- **Search scope control:** the iPhone search frames draw it 36pt high. The
+  Swift client uses the system's segmented control, which is 32pt high, in a
+  44pt row. Its right edge follows the result rows at x386, where the frames
+  draw it to x390.
+- **System glass on iPhone and iPad:** toasts, toolbar buttons, the composer's Close,
+  the list's Refresh, menus and popovers, such as Message Zoom, keep the system's own
+  glass, which Dark draws lighter than the frames' `surface/panel`. Glass the app draws itself takes `material/glass-tint`.
+- **Swift account pages:** on iPad, Add a Mailbox fills the window, where the frames draw
+  a sheet over the Inbox. The IMAP form adds an incoming Username row, and its iPad
+  fields are 36pt high in 44pt rows, so that each is a 44pt target. The footers of the
+  page that waits for approval use `text/secondary`, which has more contrast than the
+  frames' grey.
 - **iPhone Settings Row symbols:** the frames resize each row's symbol instance
   into the same 22.5 × 16.3pt box, stretching it wider and shorter than its
   artwork (`at` 19 × 19.5pt, `bell` 18 × 19pt). The app keeps the symbols'
@@ -1038,7 +1081,8 @@ app follows under the issue named:
 - **iPhone composer body:** the body fills the sheet and the fields are below
   the fold, which waits for #2119.
 - **iPhone reader navigation bar:** Back and the Previous and Next capsule are
-  system bar items, so UIKit places them 4pt higher than the Thread frames,
+  system bar items, so UIKit places them 4pt higher than the Thread frames
+  (Settings pages' titles and Back sit higher in the same way),
   draws their chevrons at the bar's symbol size, weight and tint (`#0F0F0F`
   Light, `#FFFFFF` Dark, where the frames draw label at 85%) and draws its own
   Liquid Glass, with a capsule about 100pt wide where the frames draw 88pt

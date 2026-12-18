@@ -3,6 +3,63 @@ import MailDomain
 
 enum ReplacementMode { case template, typing, assistance }
 
+/// Positions are UTF-16 offsets in the native editor, including the newline between blocks.
+package struct SlashQuery: Equatable {
+  package let range: Range<Int>
+  package let text: String
+  private let block: Int
+
+  package init?(_ body: [Draft.Block], selection: Range<Int>) {
+    guard selection.isEmpty, selection.lowerBound >= 0, body.supportsNativeEditing else {
+      return nil
+    }
+    let caret = selection.lowerBound
+    var start = 0
+    for (index, line) in body.enumerated() {
+      guard let spans = line.spans else { return nil }
+      let value = spans.map(\.text).joined()
+      let end = start + value.utf16.count
+      if caret > end {
+        start = end + 1
+        continue
+      }
+      let position = String.Index(utf16Offset: caret - start, in: value)
+      guard line.kind != .code, position == value.endIndex || value.indices.contains(position)
+      else { return nil }
+      let typed = value[..<position].drop(while: \.isWhitespace)
+      guard typed.first == "/" else { return nil }
+      range = (caret - typed.utf16.count)..<caret
+      var offset = start
+      for span in spans {
+        offset += span.text.utf16.count
+        if offset > range.lowerBound {
+          guard span.marks?.contains(.code) != true else { return nil }
+          break
+        }
+      }
+      text = String(typed.dropFirst())
+      block = index
+      return
+    }
+    return nil
+  }
+
+  package func matches(_ title: String) -> Bool {
+    let wanted = text.drop(while: \.isWhitespace).lowercased()
+    let label = title.lowercased()
+    return label.hasPrefix(wanted) || label.contains(" " + wanted)
+  }
+
+  package func apply(to body: inout [Draft.Block], kind: Draft.Block.Kind?) throws {
+    let end = range.upperBound
+    guard kind != .table, SlashQuery(body, selection: end..<end) == self else {
+      throw DraftFailure.invalid
+    }
+    body = try body.replacing(range, with: Draft.paragraphs(""), mode: .typing).body
+    if let kind { body[block].kind = kind }
+  }
+}
+
 extension Array where Element == Draft.Block {
   public var text: String {
     map { $0.spans?.map(\.text).joined() ?? "\u{fffc}" }.joined(separator: "\n")
@@ -13,10 +70,25 @@ extension Array where Element == Draft.Block {
   }
 
   /// A native text change replaces only the changed range. Keep semantic runs on either side.
-  package func editing(_ input: String) throws -> Self {
+  package func editing(_ input: String, replacing range: NSRange? = nil) throws -> Self {
     let old = text
     if old.utf8.elementsEqual(input.utf8) { return self }
     guard supportsNativeEditing, !input.contains("\u{fffc}") else { throw DraftFailure.invalid }
+    // Repeated characters make a text diff ambiguous. Trust the native edit only
+    // when it accounts for the complete change, including any autocorrection.
+    if let range, let removed = Range(range, in: old) {
+      let length = input.utf16.count - (old.utf16.count - range.length)
+      if length >= 0,
+        let inserted = Range(NSRange(location: range.location, length: length), in: input),
+        old[..<removed.lowerBound].utf8.elementsEqual(input[..<inserted.lowerBound].utf8),
+        old[removed.upperBound...].utf8.elementsEqual(input[inserted.upperBound...].utf8)
+      {
+        return try replacing(
+          range.location..<NSMaxRange(range), with: Draft.paragraphs(String(input[inserted])),
+          mode: .typing
+        ).body
+      }
+    }
     let prefix = zip(old, input).prefix { $0.utf8.elementsEqual($1.utf8) }.count
     let before = old.dropFirst(prefix)
     let after = input.dropFirst(prefix)

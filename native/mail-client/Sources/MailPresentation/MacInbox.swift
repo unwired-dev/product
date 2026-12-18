@@ -178,8 +178,8 @@
     public var manageProfiles: () -> Void = {}
     public var moveTo: () -> Void = {}
     public var zoom: Int? {
-      get { model.zoom }
-      set { if zoomable { model.zoom = newValue } }
+      get { model.messageZoom?.percent }
+      set { if zoomable { model.messageZoom = newValue.map(MessageZoom.init) } }
     }
     public var zoomable: Bool { outgoing?.folder == nil && model.body?.rich != nil }
     public var compose: () -> Void = {}
@@ -232,7 +232,7 @@
       guard selectedID == selection, allows(.moveTo), destinations.contains(destination) else {
         return
       }
-      model.change(.move(destination.id))
+      model.change(.move(destination.id), selection)
     }
 
     public func response(
@@ -244,7 +244,7 @@
       else { throw DraftFailure.stale }
       let reader = try await coordinator.responseReader(selection, transfer: transfer)
       guard coordinator === model.window, selectedID == selection,
-        let headers = reader.responseFields,
+        let headers = reader.correspondence,
         kind != .forward
           || (allows(.forward) && reader.attachmentInventoryComplete
             && reader.body.canForwardAsText)
@@ -403,7 +403,7 @@
           && selectedID.map { sendable.contains($0.thread.scope.connection.id) } == true
           && selectedMessage?.draft != true
           && (command != .forward || model.body?.canForwardAsText == true)
-      case .toggleRead: model.canToggleRead
+      case .toggleRead: model.selected.map(model.canMarkRead) == true
       case .moveTo: canMoveToArchive || (!model.saving && !destinations.isEmpty)
       case .pin: !pinning && pins != nil && selectedID != nil
       case .zoomIn, .zoomOut, .actualSize: zoomable
@@ -434,16 +434,18 @@
       case .reply: respond(.reply)
       case .replyAll: respond(.replyAll)
       case .forward: respond(.forward)
-      case .toggleRead: model.change(.toggleRead)
+      case .toggleRead: if let selectedID { model.change(.toggleRead, selectedID) }
       case .moveTo: moveTo()
       case .drafts: outgoing?.folder = .drafts
       case .pin: togglePin()
       case .zoomIn, .zoomOut, .actualSize:
-        let levels = [50, 75, 85, 100, 115, 125, 150, 175, 200, 250, 300]
-        let current = zoom ?? UserDefaults.standard.integer(forKey: "UnwiredMessageZoom")
-        let index = levels.firstIndex(of: current) ?? 3
-        let next = command == .actualSize ? 3 : index + (command == .zoomIn ? 1 : -1)
-        if levels.indices.contains(next) { zoom = levels[next] }
+        let current =
+          model.messageZoom
+          ?? MessageZoom(UserDefaults.standard.integer(forKey: "UnwiredMessageZoom"))
+        let next =
+          command == .actualSize
+          ? MessageZoom(100) : command == .zoomIn ? current.larger : current.smaller
+        if let next { zoom = next.percent }
       case .allInboxes: choose(0)
       case .goToArchive:
         guard let archiveIndex else { return }
@@ -455,7 +457,7 @@
       case .nextMessage: model.select(adjacent(1))
       case .previousMessage: model.select(adjacent(-1))
       case .archive: model.archive()
-      case .delete: model.change(.trash)
+      case .delete: if let selectedID { model.change(.trash, selectedID) }
       case .undo: model.restore()
       case .print: printMessage()
       }

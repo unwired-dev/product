@@ -10,6 +10,7 @@ final class ControlledImap: ImapProvider, @unchecked Sendable {
   private let lock = NSLock()
   private var calls: [(String, String)] = []
   var failure: ImapFailure?
+  var refusedUsername: String?
   static let messages = [
     ImapEnvelope(
       uid: 11, flags: ["\\Seen"], received: 1_760_000_000_000,
@@ -31,6 +32,7 @@ final class ControlledImap: ImapProvider, @unchecked Sendable {
   }
   func verify(_ account: ImapAccount, password: String) async throws {
     try record("verify", password)
+    if account.username == refusedUsername { throw ImapFailure.authentication }
   }
   // Sessions opened, in order; with `holdFolders`, a session's folder listing waits for its close.
   var holdFolders = false

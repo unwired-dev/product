@@ -80,6 +80,7 @@ public actor MailboxWorker {
     }
     let id = UUID()
     fileprivate let items: [Item]
+    fileprivate let spamOrigin: SpamOrigin?
     var count: Int { items.count }
   }
 
@@ -100,6 +101,7 @@ public actor MailboxWorker {
   let owner: MailboxOwner
   private let now: @Sendable () -> Int64
   private var windows: [UUID: AsyncStream<Snapshot>.Continuation] = [:]
+  private var bodyObservers = [UUID: @Sendable () -> Void]()
   private var searches = [UUID: UUID]()
   private var undoable = [UUID: Undo]()
   private var undoInFlight = Set<UUID>()
@@ -196,9 +198,27 @@ public actor MailboxWorker {
     return syncFailure ?? backfillFailure
   }
 
+  // Only the initiating window consumes a permanent refusal. The queue
+  // may settle during a background reconnect, after the action returned.
+  fileprivate struct SpamOrigin: Sendable {
+    let subscription: UUID
+    let report: (@Sendable () -> Void)?
+  }
+  private var spamOrigins = [UUID: SpamOrigin]()
+  private var spamFailures = Set<UUID>()
+
+  func takeSpamFailure(in inbox: Inbox) -> Bool { spamFailures.remove(inbox.id) != nil }
+
   private var rejected: UUID? {
     didSet {
       if let rejected {
+        if let origin = spamOrigins.removeValue(forKey: rejected) {
+          if let report = origin.report {
+            report()
+          } else if windows[origin.subscription] != nil {
+            spamFailures.insert(origin.subscription)
+          }
+        }
         undoable = undoable.filter { !$0.value.items.contains { $0.id == rejected } }
       }
     }
@@ -268,16 +288,17 @@ public actor MailboxWorker {
     } else {
       result.destinations = state.labels ?? []
     }
+    result.graph = state.isGraph
     result.pending = state.imap?.pending?.count ?? state.pending?.count ?? 0
     result.failedFolders = failedFolders
     result.paused = paused || gmailPause != nil
     result.refreshing = refreshing
     result.syncFailure = reportedFailure
-    (result.canArchive, result.canTrash) = moves(state.imap)
+    (result.canArchive, result.canTrash, result.canSpam) = moves(state.imap)
     if let folders = state.imap?.folders.resolving(choices) {
-      result.excludedFromTrash = Set(
+      result.protectedFolders = Set(
         folders.filter {
-          $0.roles.contains("trash") || $0.roles.contains("junk")
+          $0.roles.contains("trash") || $0.roles.contains("junk") || $0.roles.contains("drafts")
         }.map(\.name))
     }
     result.measure(state)
@@ -324,9 +345,28 @@ public actor MailboxWorker {
   public func close(_ inbox: Inbox) { close(inbox.id) }
 
   private func close(_ id: UUID) {
+    spamFailures.remove(id)
+    bodyObservers[id] = nil
     windows.removeValue(forKey: id)?.finish()
     searches[id] = nil
     undoable[id] = nil
+  }
+
+  func observeBodies(in inbox: Inbox, changed: @escaping @Sendable () -> Void) {
+    if windows[inbox.id] != nil { bodyObservers[inbox.id] = changed }
+  }
+
+  private func bodiesChanged() {
+    // Admission may evict other bodies without changing the mailbox revision.
+    for changed in bodyObservers.values { changed() }
+  }
+
+  func validateScan(_ base: MailboxDocument) async throws {
+    // Display-only reads suppress a previous Profile's pending operations.
+    let fresh = try await read(displayOnly: true).0
+    guard fresh.revision == base.revision, fresh.cacheOnly == base.cacheOnly else {
+      throw MailboxFailure.conflict
+    }
   }
 
   func savedState(_ view: MailView, in inbox: Inbox) async throws -> (
@@ -342,16 +382,20 @@ public actor MailboxWorker {
     return (base, state, coverage)
   }
 
-  private func moves(_ state: IMAPState?) -> (archive: Bool, trash: Bool) {
+  private func moves(_ state: IMAPState?) -> (archive: Bool, trash: Bool, spam: Bool) {
     guard let state else {
+      guard graph != nil else { return (true, true, true) }
       return (
-        graph == nil || roles.values.contains("ARCHIVE"),
-        graph == nil || roles.values.contains("TRASH")
+        roles.values.contains("ARCHIVE"), roles.values.contains("TRASH"),
+        roles.values.contains("SPAM")
       )
     }
-    guard state.capabilities?.moves == true else { return (false, false) }
+    guard state.capabilities?.moves == true else { return (false, false, false) }
     let folders = state.folders.resolving(imap?.transport.imapChoices ?? [:])
-    return (folders.unique("archive") != nil, folders.unique("trash") != nil)
+    return (
+      folders.unique("archive") != nil, folders.unique("trash") != nil,
+      folders.unique("junk") != nil
+    )
   }
 
   private func publish(
@@ -364,6 +408,12 @@ public actor MailboxWorker {
     let visible = state.projected
     let progress = status ?? coverage(state, cacheOnly: cacheOnly)
     let folderState = state.imap
+    if !spamOrigins.isEmpty {
+      let active = Set(
+        folderState?.pending?.compactMap { UUID(uuidString: $0.id) } ?? state.pending?.map(\.id)
+          ?? [])
+      spamOrigins = spamOrigins.filter { active.contains($0.key) }
+    }
     if let head = folderState?.pending?.first, head.blocked {
       if blockedMove?.id != head.id { blockedMove = (head.id, UUID()) }
     } else {
@@ -516,7 +566,9 @@ public actor MailboxWorker {
     {
       return nil
     }
-    return BodyAdmission(revision: revision, inbox: state.projected, now: now())
+    return BodyAdmission(revision: revision, inbox: state.projected, now: now()) { [weak self] in
+      await self?.bodiesChanged()
+    }
   }
 
   private func pauseGmailReads(until: Int64?) async {
@@ -584,9 +636,10 @@ public actor MailboxWorker {
   }
 
   /// Validate and append all intents against one document. Retrying a CAS never sends mail.
-  func organize(_ action: GmailAction, rows: [Row], in inbox: Inbox, acknowledged: Int? = nil)
-    async throws -> Undo?
-  {
+  func organize(
+    _ action: GmailAction, rows: [Row], in inbox: Inbox, acknowledged: Int? = nil,
+    reportSpamFailure: (@Sendable () -> Void)? = nil
+  ) async throws -> Undo? {
     guard let first = rows.first, Set(rows.map { $0.message.id }).count == rows.count,
       rows.allSatisfy({ $0.searchRevision == first.searchRevision })
     else { throw MailboxFailure.invalidated }
@@ -613,6 +666,10 @@ public actor MailboxWorker {
       for row in rows {
         let id = UUID()
         guard let message = row.current(in: state) else { throw MailboxFailure.invalidated }
+        guard
+          change.kind != .spam
+            || (!message.isDraft && !(state.isGraph && message.isLegacySentDraft))
+        else { throw MailboxFailure.invalidated }
         if let original = row.imap {
           guard folderState != nil else { throw MailboxFailure.invalidated }
           try folderState?.enqueue(
@@ -624,12 +681,18 @@ public actor MailboxWorker {
           try state.validate(message)
           pending.append(Pending(id: id, owner: owner, message: message, action: change))
         }
-        if message.inView("INBOX"), change.remove.contains("INBOX") {
+        if change.kind == .spam || (message.inView("INBOX") && change.remove.contains("INBOX")) {
+          let original =
+            state.isGraph
+            ? Array(
+              message.labels.filter { $0 != "UNREAD" && !$0.hasPrefix("CATEGORY_") }.prefix(1))
+            : change.remove.filter(message.labels.contains)
+          guard !state.isGraph || !original.isEmpty else { throw MailboxFailure.invalidated }
           items.append(
             Undo.Item(
               id: id, message: message,
               change: .init(
-                kind: .restore, add: ["INBOX"],
+                kind: .restore, add: original,
                 remove: change.add.filter { !message.labels.contains($0) })))
         }
       }
@@ -651,8 +714,13 @@ public actor MailboxWorker {
         }
       }
     }
+    let origin =
+      change.kind == .spam ? SpamOrigin(subscription: inbox.id, report: reportSpamFailure) : nil
+    if let origin {
+      for item in items { spamOrigins[item.id] = origin }
+    }
     guard items.count == rows.count, windows[inbox.id] != nil else { return nil }
-    let receipt = Undo(items: items)
+    let receipt = Undo(items: items, spamOrigin: origin)
     undoable[inbox.id] = receipt
     return receipt
   }
@@ -670,20 +738,38 @@ public actor MailboxWorker {
       throw MailboxFailure.invalidated
     }
     defer { undoInFlight.remove(undo.id) }
-    try await update { state in
+    let inverses = try await update { state in
       guard undoable[inbox.id]?.id == undo.id else { throw MailboxFailure.invalidated }
+      var ids = [UUID]()
       if var current = state.imap {
-        for item in undo.items { try current.undo(item.id, original: item.message, owner: owner) }
+        for item in undo.items {
+          if let id = try current.undo(
+            item.id, original: item.message, owner: owner, spam: undo.spamOrigin != nil)
+          {
+            ids.append(id)
+          }
+        }
         state = current.snapshot()
       } else {
         var pending = state.pending ?? []
         for item in undo.items {
           try state.validate(item.message)
-          pending.append(
-            Pending(id: UUID(), owner: owner, message: item.message, action: item.change))
+          if let index = pending.firstIndex(where: {
+            $0.id == item.id && $0.action.kind == .spam && $0.attempts.isEmpty
+          }) {
+            pending.remove(at: index)
+            continue
+          }
+          let id = UUID()
+          pending.append(Pending(id: id, owner: owner, message: item.message, action: item.change))
+          ids.append(id)
         }
         state.pending = pending
       }
+      return ids
+    }
+    if let origin = undo.spamOrigin {
+      for id in inverses { spamOrigins[id] = origin }
     }
     if undoable[inbox.id]?.id == undo.id { undoable[inbox.id] = nil }
   }
@@ -726,10 +812,13 @@ public actor MailboxWorker {
       }
       var observed = state
       if let graph, roles.isEmpty { roles = try await graph.discover() }
+      let undoSpam = head.action.kind == .restore && head.action.remove == ["SPAM"]
       func membership(_ item: Pending, write: Bool = false) async throws -> [String]? {
         let change = write ? item.action : nil
         if let graph {
-          return try await graph.membership(item.message, roles: roles, change: change)
+          return try await graph.membership(
+            item.message, roles: roles, change: change,
+            protectingDrafts: item.action.kind == .spam || undoSpam)
         }
         return try await queueRequest(prepared: write ? item : nil) {
           try await $0.membership(item.message, change: change)
@@ -739,8 +828,17 @@ public actor MailboxWorker {
         graph == nil ? action.applied(to: labels) : action.graphApplied(to: labels)
       }
       var labels = try await membership(head)
+      // A message can become a Draft while the queue is offline. Settle
+      // through the normal rejection path without sending a modification.
+      if (head.action.kind == .spam || undoSpam) && labels?.contains("DRAFT") == true {
+        labels = nil
+      }
+      // Reconcile but don't move mail again after another client has already taken it out of Spam.
+      let alreadyRestored = undoSpam && labels?.contains("SPAM") == false
       var catalog: [GmailLabel]?
-      if head.refused != true, let before = labels, applied(head.action, to: before) != before {
+      if head.refused != true, !alreadyRestored, let before = labels,
+        applied(head.action, to: before) != before
+      {
         guard head.count < 5 else { throw MailboxFailure.unavailable }
         if graph == nil && !head.action.custom.isEmpty {
           catalog = try await queueRequest { try await $0.labels() }
@@ -804,7 +902,7 @@ public actor MailboxWorker {
         if let catalog, current.labels == observed.labels { current.adopt(catalog) }
         // Only our requested memberships can supersede an independent refresh.
         // Never revive a row that a newer history page has deleted.
-        if changed && (cached == nil || head.refused == true) { return }
+        if changed && (cached == nil || head.refused == true || alreadyRestored) { return }
         let row = labels.map { provider in
           let message = cached ?? head.message
           return message.withLabels(changed ? applied(head.action, to: message.labels) : provider)

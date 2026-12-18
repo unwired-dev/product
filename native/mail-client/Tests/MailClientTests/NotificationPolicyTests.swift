@@ -10,8 +10,10 @@ import Testing
   var settings: NotificationSettings = (true, false, true)
   var rules: NotificationRules = (true, nil, nil)
   var mail = [MailAlert]()
+  var submissionTimes = [Date]()
   var counts = [Int]()
   var document: String?
+  var preferences: String?
   var schedules = [[ReminderAlert]]()
 
   func notificationSettings() async -> NotificationSettings { settings }
@@ -19,16 +21,23 @@ import Testing
   func setBadge(_ count: Int, account: String) async throws { counts.append(count) }
   func post(
     in scope: MailboxScope, previews: Bool, archive: String, read: String,
-    alerts: (NotificationRules) -> [MailAlert]
+    alerts: (NotificationRules) -> MailBatch?
   ) async throws {
-    mail += alerts(rules)
+    guard let batch = alerts(rules) else { return }
+    for alert in batch.alerts {
+      guard batch.permitted(submissionTimes.isEmpty ? .now : submissionTimes.removeFirst()) else {
+        return
+      }
+      mail.append(alert)
+    }
   }
   func reminders(account: String) async throws -> StoredPreferences { (3, document) }
   func schedule(
     _ alerts: [ReminderAlert], account: String, previews: Bool,
-    draftRevision: Int, reminderRevision: Int
+    draftRevision: Int, reminderRevision: Int,
+    permitted: ([ReminderAlert], String?) -> [ReminderAlert]
   ) async throws {
-    schedules.append(alerts)
+    schedules.append(permitted(alerts, preferences))
   }
 
   func policy(_ drafts: DraftFixture) -> NotificationPolicy {
@@ -74,6 +83,82 @@ import Testing
   #expect(sink.mail.last?.body == row.subject)
 }
 
+@Test @MainActor func quietHoursCanBeginDuringOneArrivalBatch() async {
+  let sink = NotificationFixture()
+  let policy = sink.policy(DraftFixture())
+  sink.rules.published = #"{"profile":"personal","fields":{"quietEnabled":{"value":true,"at":1}}}"#
+  let day = Calendar.current.startOfDay(for: .now)
+  sink.submissionTimes = [21, 22].map {
+    Calendar.current.date(bySettingHour: $0, minute: 0, second: 0, of: day)!
+  }
+  let rows = ["one", "two"].map { id in
+    InboxMessage(
+      id: id, threadId: id, sender: "", address: "from@example.org", subject: "", preview: "",
+      receivedAt: "", labels: ["INBOX", "UNREAD"], recipients: nil, attachment: nil, list: nil)
+  }
+  await policy.arrived(rows, in: sink.scope)
+  #expect(sink.mail.map(\.message) == ["one"])
+}
+
+@Test func quietScheduleUsesWallClockAcrossBothClockChanges() throws {
+  var local = Calendar(identifier: .gregorian)
+  local.timeZone = try #require(TimeZone(identifier: "America/New_York"))
+  var schedule = PreferenceStore.QuietSchedule()
+  schedule.enabled = true
+  func quiet(_ moment: String) throws -> Bool {
+    let instant = try Date(moment, strategy: .iso8601)
+    return schedule.contains(instant, calendar: local)
+  }
+  // Spring forward skips 02:00. The end remains 07:00 local.
+  #expect(try !quiet("2026-03-08T02:59:00Z"))
+  #expect(try quiet("2026-03-08T03:00:00Z"))
+  #expect(try quiet("2026-03-08T10:59:00Z"))
+  #expect(try !quiet("2026-03-08T11:00:00Z"))
+  // Both occurrences of 01:30 are inside this same-day interval.
+  schedule.start = 60
+  schedule.end = 120
+  #expect(try quiet("2026-11-01T05:30:00Z"))
+  #expect(try quiet("2026-11-01T06:30:00Z"))
+  #expect(try !quiet("2026-11-01T07:00:00Z"))
+}
+
+@Test @MainActor func quietSchedulesRespectProfileAndBothCopiesWithoutSuppressingBadges() async {
+  let sink = NotificationFixture()
+  let policy = sink.policy(DraftFixture())
+  let row = InboxMessage(
+    id: "m", threadId: "t", sender: "", address: "from@example.org",
+    subject: "private", preview: "", receivedAt: "", labels: ["INBOX", "UNREAD"],
+    recipients: nil, attachment: nil, list: nil)
+  let quiet = #"{"profile":"personal","fields":{"quietUntil":{"value":8640000000000000,"at":1}}}"#
+  let local = #"{"profiles":[\#(quiet)]}"#
+  sink.rules = (true, local, nil)
+  await policy.arrived([row], in: sink.scope)
+  sink.rules = (true, nil, quiet)
+  await policy.arrived([row], in: sink.scope)
+  let indefinite = quiet.replacingOccurrences(of: "8640000000000000", with: "null")
+  let schedule =
+    #"{"profile":"personal","fields":{"quietEnabled":{"value":true,"at":1},"quietStart":{"value":420,"at":1}}}"#
+  let conflicted = schedule.replacingOccurrences(
+    of: #""value":true"#,
+    with: #""value":false,"conflict":{"value":true,"at":2}"#)
+  let invalid = schedule.replacingOccurrences(of: "420", with: "1440")
+  for value in [indefinite, schedule, conflicted, invalid] {
+    sink.rules = (true, nil, value)
+    await policy.arrived([row], in: sink.scope)
+    sink.rules = (true, #"{"profiles":[\#(value)]}"#, nil)
+    await policy.arrived([row], in: sink.scope)
+  }
+  #expect(sink.mail.isEmpty)
+  await policy.reconcile(unread: [(sink.scope, 2)])
+  #expect(sink.counts == [2])
+  sink.rules = (true, local.replacingOccurrences(of: "personal", with: "work"), nil)
+  await policy.arrived([row], in: sink.scope)
+  #expect(sink.mail.count == 1)
+  sink.rules = (true, nil, quiet.replacingOccurrences(of: "8640000000000000", with: "1"))
+  await policy.arrived([row], in: sink.scope)
+  #expect(sink.mail.count == 2)
+}
+
 @Test @MainActor func badgeWaitsForCountedProfilesAndClearsWhenDisabled() async {
   let sink = NotificationFixture()
   let policy = sink.policy(DraftFixture())
@@ -116,9 +201,26 @@ import Testing
   #expect(sink.schedules.last?.first?.id == #"send-reminder.2222222222000.["personal","d"]"#)
   #expect(sink.schedules.last?.first?.title == "")
   #expect(sink.schedules.last?.first?.body == "notifications.reminder")
+  var pulled = [String]()
+  await policy.refreshReminderPreferences { profile in
+    pulled.append(profile)
+    sink.preferences =
+      #"{"profiles":[{"profile":"personal","fields":{"quietUntil":{"value":null,"at":1}}}]}"#
+  }
+  #expect(pulled == ["personal"])
+  await policy.reconcile(unread: [])
+  #expect(sink.schedules.last?.isEmpty == true)
   drafts.beforeRead = { throw DraftFailure.unavailable }
   await policy.reconcile(unread: [])
-  #expect(sink.schedules.count == 2)
+  #expect(sink.schedules.count == 3)
+  sink.preferences =
+    #"{"profiles":[{"profile":"personal","fields":{"quietUntil":{"value":2222222222001,"at":1}}}]}"#
+  await policy.reconcile(unread: [])
+  #expect(sink.schedules.last?.isEmpty == true)
+  sink.preferences =
+    #"{"profiles":[{"profile":"personal","fields":{"quietUntil":{"value":2222222222000,"at":1}}}]}"#
+  await policy.reconcile(unread: [])
+  #expect(sink.schedules.last?.count == 1)
   drafts.document = nil
   await policy.reconcile(unread: [])
   #expect(sink.schedules.last?.isEmpty == true)

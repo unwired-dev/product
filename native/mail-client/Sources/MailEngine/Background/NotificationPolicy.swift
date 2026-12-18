@@ -29,10 +29,12 @@ import MailDomain
       archive: text("contextMenu.archive", [:]), read: text("contextMenu.read", [:])
     ) { rules in
       guard rules.enabled,
-        PreferenceStore.visible(rules, profile: profile, connection: scope.connection.id)
-      else { return [] }
+        let permitted = PreferenceStore.interruptions(
+          rules,
+          profile: profile, connection: scope.connection.id)
+      else { return nil }
       var seen = Set<String>()
-      return rows.compactMap { row in
+      let alerts: [MailAlert] = rows.compactMap { row in
         guard row.unread, row.inView("INBOX"), !row.id.isEmpty, seen.insert(row.id).inserted else {
           return nil
         }
@@ -42,6 +44,27 @@ import MailDomain
           row.subject.isEmpty ? text("notifications.noSubject", [:]) : row.subject
         )
       }
+      return (alerts, permitted)
+    }
+  }
+
+  // Only a connected wake pulls settings. Editing a Draft or reconciling its
+  // badge locally must not require network access or overwrite offline changes.
+  public func refreshReminderPreferences(_ refresh: (String) async throws -> Void) async {
+    guard drafts.vault.accountID == account.id,
+      let document = try? await adapter.reminders(account: account.id).document,
+      let reminders = try? JSONDecoder().decode(Reminders.self, from: Data(document.utf8))
+    else { return }
+    let profiles = Set(
+      (reminders.notifies ?? []).compactMap { key -> String? in
+        guard let pair = try? JSONDecoder().decode([String].self, from: Data(key.utf8)),
+          pair.count == 2, !pair[0].isEmpty
+        else { return nil }
+        return pair[0]
+      })
+    for profile in profiles.sorted() {
+      guard !Task.isCancelled else { return }
+      try? await refresh(profile)
     }
   }
 
@@ -95,7 +118,8 @@ import MailDomain
       try Task.checkCancellation()
       try await adapter.schedule(
         alerts, account: account.id, previews: settings.previews,
-        draftRevision: listed.revision, reminderRevision: stored.revision)
+        draftRevision: listed.revision, reminderRevision: stored.revision,
+        permitted: PreferenceStore.permittedReminders)
     } catch { return }
   }
 

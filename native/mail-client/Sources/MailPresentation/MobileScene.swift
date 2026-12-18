@@ -1,0 +1,762 @@
+import CryptoKit
+import Foundation
+import MailDomain
+import MailEngine
+import Observation
+
+/// Notification payloads are locators, never authority to read a mailbox or send mail.
+nonisolated public enum MailDestination: Equatable, Sendable {
+  case message(account: String, connection: String, epoch: String, message: String)
+  case reminder(account: String, draft: String)
+  case link(URL)
+
+  public init?(notification: [AnyHashable: Any]) {
+    guard let account = notification["account"] as? String, !account.isEmpty else { return nil }
+    if let draft = notification["draft"] as? String, !draft.isEmpty {
+      self = .reminder(account: account, draft: draft)
+    } else {
+      guard let connection = notification["connection"] as? String, !connection.isEmpty,
+        let epoch = notification["epoch"] as? String, !epoch.isEmpty,
+        let message = notification["message"] as? String, !message.isEmpty
+      else { return nil }
+      self = .message(account: account, connection: connection, epoch: epoch, message: message)
+    }
+  }
+}
+
+extension Draft.Sender {
+  var choiceID: [String] { [connection, address] }
+
+  // Same allow-list as mail-core's withMailLink. A link cannot choose From or a reply thread.
+  func message(link: URL) throws -> Draft {
+    guard link.scheme?.lowercased() == "mailto",
+      let parts = URLComponents(url: link, resolvingAgainstBaseURL: false), parts.host == nil
+    else { throw DraftFailure.invalid }
+    func values(_ name: String) -> [String] {
+      (parts.queryItems ?? []).filter { $0.name.lowercased() == name }.compactMap(\.value)
+    }
+    var draft = message()
+    for field in Draft.Field.allCases {
+      var recipients = values(field.rawValue.lowercased())
+      if field == .to { recipients.insert(parts.path, at: 0) }
+      draft.enter(recipients.joined(separator: ", "), in: field, finish: true)
+    }
+    draft.subject = values("subject").first?.replacing(#/\R+/#, with: " ") ?? ""
+    draft.body = Draft.paragraphs(
+      (values("body").first ?? "").replacingOccurrences(of: "\u{fffc}", with: ""))
+    return draft
+  }
+}
+
+extension InboxConnection {
+  var worker: MailboxWorker { workers[0] }
+  var profile: String { worker.scope.profile ?? "personal" }
+  var sender: Draft.Sender { .init(connection: worker.scope.connection.id, address: address) }
+
+  // Scene restoration lives outside the vault. Never write an address, query or mail identifier there.
+  func bookmark(_ message: String? = nil) -> String {
+    let scope = worker.scope
+    return digest([scope.account.id, profile, scope.connection.id, scope.connection.epoch, message])
+  }
+
+  var profileBookmark: String { digest([worker.scope.account.id, profile]) }
+
+  private func digest(_ fields: [String?]) -> String {
+    guard let bytes = try? JSONEncoder().encode(fields) else { return "" }
+    return Data(SHA256.hash(data: bytes)).base64EncodedString()
+  }
+
+  func model() -> InboxModel {
+    InboxModel(workers: workers, readOnly: readOnly, assistance: assistance)
+  }
+}
+
+struct InboxFilter: Equatable {
+  var unread = true
+  var today = false
+
+  var excluded = Set<MailboxScope>()
+  var active: Bool { unread || today || !excluded.isEmpty }
+
+  func includes(_ message: InboxMessage, now: Date, calendar: Calendar = .autoupdatingCurrent)
+    -> Bool
+  {
+    guard !unread || message.unread else { return false }
+    guard today else { return true }
+    guard let received = message.received else { return false }
+    return calendar.isDate(received, inSameDayAs: now)
+  }
+}
+
+/// One cache per signed-in runtime, shared by its windows. The offline pilot keeps pins in memory.
+@Observable public final class MobilePins {
+  private let stores: [String: MailCollections]?
+  private var values = [String: Set<MailboxProjection.PinID>]()
+  private var saving = Set<MailboxProjection.PinID>()
+  private var revisions = [String: Int]()
+  private var syncing: Task<Void, Never>?
+  private var requested = false
+
+  public init() { stores = nil }
+
+  public init(vault: any CollectionOperations, workers: [MailboxWorker]) {
+    stores = MailCollections.forAccount(vault, workers: workers)
+  }
+
+  func state(_ row: MailboxProjection.Row) -> Bool? {
+    guard !saving.contains(row.pin) else { return nil }
+    return values[row.id.thread.profile]?.contains(row.pin) ?? (stores == nil ? false : nil)
+  }
+
+  private func load(_ store: MailCollections, profile: String) async {
+    revisions[profile, default: 0] += 1
+    let revision = revisions[profile]
+    let pins = try? await store.pinned()
+    if revisions[profile] == revision { values[profile] = pins }
+  }
+
+  // Every account poll retries offline edits, even if no window shows their Profile.
+  public func reconnect() async {
+    guard let stores else { return }
+    requested = true
+    if let syncing { await syncing.value; return }
+    let task = Task {
+      defer { syncing = nil }
+      while requested {
+        requested = false
+        for (profile, store) in stores {
+          if values[profile] == nil { await load(store, profile: profile) }
+          do { try await store.synchronizePins() } catch SyncFailure.changed {
+            try? await store.synchronizePins()
+          } catch { /* The next account poll retries from the durable document. */  }
+          await load(store, profile: profile)
+        }
+      }
+    }
+    syncing = task
+    await task.value
+  }
+
+  func set(_ row: MailboxProjection.Row, pinned: Bool, in mailboxes: [InboxConnection]) async throws
+  {
+    guard mailboxes.contains(where: { $0.worker.scope == row.id.thread.scope }) else {
+      throw MailboxFailure.invalidated
+    }
+    guard state(row) == !pinned else { return }
+    let profile = row.id.thread.profile
+    saving.insert(row.pin)
+    defer { saving.remove(row.pin) }
+    if let stores {
+      guard let store = stores[profile] else { throw MailboxFailure.invalidated }
+      try await store.pin(row.pin, pinned: pinned)
+      await load(store, profile: profile)
+      Task { await reconnect() }
+    } else if pinned {
+      values[profile, default: []].insert(row.pin)
+    } else {
+      values[profile]?.remove(row.pin)
+    }
+  }
+}
+
+/// One instance per window. The account owns the workers, Draft repository and delivery processor.
+@Observable public final class MobileScene {
+  let pins: MobilePins
+  var pinError: String?
+
+  func setPin(_ row: MailboxProjection.Row, pinned: Bool) {
+    Task {
+      guard !retired, inbox.snapshot?.rows.contains(where: { $0.id == row.id }) == true else {
+        return
+      }
+      do { try await pins.set(row, pinned: pinned, in: profileMailboxes) } catch {
+        pinError = catalog.text(pinned ? "pins.pinFailed" : "pins.unpinFailed")
+      }
+    }
+  }
+
+  let connections: [InboxConnection]
+  let drafts: DraftRepository
+  let catalog: InterfaceCatalog
+  private let transfer: (@Sendable () -> any RemoteImages)?
+  private let preferences: PreferenceStore?
+  private var defaultSenders: [String: Draft.Sender] = [:]
+  private var senderRevisions: [String: String]? = [:]
+  public var senderRevision: String? { senderRevisions?[activeProfile] }
+  private var aliases: [MailboxScope: [Draft.Sender]] = [:]
+  private var knownAliases: [MailboxScope: [Draft.Sender]] = [:]
+  let outbox: OutboxProcessor?
+  private(set) var index = 0
+  private(set) var inbox: InboxModel
+  var connection: InboxConnection { connections[index] }
+  public var activeProfile: String { connection.profile }
+  var composer: ComposerModel?
+  var compact = false
+  var commandSource: UUID?
+  var palette = false { didSet { if !palette { commandSource = nil } } }
+  public var account = false
+  public var showSendingIdentities = false
+  var draftList = false
+  var readerWidth: CGFloat = 0
+  let hasSettings: Bool
+  public typealias SavePDF =
+    @MainActor (Data, String, @MainActor (URL) async throws -> Bool) async throws -> Bool
+  let savePDF: SavePDF?
+  var hasAccount: Bool { outbox != nil }
+  var query = ""
+  var filter = InboxFilter()
+  var filtering = false
+  var editingFilters = false
+  var sidebarWidth: CGFloat = 0
+  var searchFocused = false
+  var searching = false {
+    didSet {
+      if !searching {
+        query = ""
+        searchAll = false
+      }
+    }
+  }
+  var profileMailboxes: [InboxConnection] {
+    connections.filter {
+      $0.worker.scope.account == connection.worker.scope.account && $0.profile == connection.profile
+    }
+  }
+  private(set) var allInboxes = false
+  var combined: Bool { allInboxes || searchAll }
+  var filterMailboxes: [InboxConnection] {
+    guard allInboxes, let snapshot = inbox.snapshot else { return [] }
+    let visible = Set(snapshot.coverage.map(\.scope))
+    return profileMailboxes.filter { visible.contains($0.worker.scope) }
+  }
+
+  private var notices = [String: InboxModel.Notices]()
+
+  private func replaceInbox() {
+    inbox.select(nil)
+    inbox =
+      combined
+      ? InboxModel(workers: profileMailboxes.map(\.worker), preferences: preferences)
+      : connection.model()
+    if let previous = notices[connection.profileBookmark] {
+      inbox.notices = previous
+    } else {
+      notices[connection.profileBookmark] = inbox.notices
+    }
+    inbox.transfer = transfer
+  }
+
+  var searchAll = false {
+    didSet {
+      if oldValue != searchAll && !allInboxes { replaceInbox() }
+    }
+  }
+  var readerMailbox: InboxConnection? {
+    guard let id = inbox.selection else { return nil }
+    return profileMailboxes.first { $0.worker.scope == id.thread.scope }
+  }
+  var newMessageSender: Draft.Sender? {
+    if compact, let readerMailbox {
+      if readerMailbox.canSend { return readerMailbox.sender }
+    } else if !allInboxes {
+      return connection.canSend ? connection.sender : nil
+    }
+    return profileSender
+  }
+
+  public var profileSender: Draft.Sender? {
+    guard senderRevisions != nil else { return nil }
+    return defaultSenders[activeProfile] ?? profileMailboxes.first(where: \.canSend)?.sender
+  }
+
+  public var sendingConnections:
+    [(scope: MailboxScope, sender: Draft.Sender, provider: String, aliases: [Draft.Sender])]
+  {
+    profileMailboxes.filter(\.canSend).map {
+      ($0.worker.scope, $0.sender, $0.providerLabel ?? $0.address, aliases[$0.worker.scope] ?? [])
+    }
+  }
+
+  public func chooseDefault(
+    _ scope: MailboxScope, replacing revision: String?,
+    synchronize: (SessionCoordinator.SyncCommand) -> Void
+  ) {
+    guard !retired, senderRevisions != nil,
+      let choice = sendingConnections.first(where: { $0.scope == scope })
+    else { return }
+    if outbox == nil {
+      defaultSenders[activeProfile] = choice.sender
+    } else {
+      synchronize(.chooseSender(scope, address: choice.sender.address, replacing: revision))
+    }
+  }
+
+  var senderProfileName: String {
+    if let profile = try? preferences?.profiles().first(where: { $0.id == activeProfile }) {
+      return profile.name
+    }
+    return hasAccount ? catalog.text("profiles.primary") : "Personal"
+  }
+
+  public func senderDescription(_ sender: Draft.Sender) -> String {
+    guard
+      let mailbox = profileMailboxes.first(where: { $0.sender.connection == sender.connection }),
+      var provider = mailbox.providerLabel
+    else { return "" }
+    if mailbox.sender.address != sender.address {
+      provider = catalog.text("drafts.aliasProvider", values: ["provider": provider])
+    }
+    if sender == profileSender {
+      provider = catalog.text("drafts.defaultIdentity", values: ["provider": provider])
+    }
+    return provider
+  }
+
+  private var senders: [Draft.Sender] {
+    profileMailboxes.filter(\.canSend).flatMap { [$0.sender] + (aliases[$0.worker.scope] ?? []) }
+  }
+
+  public func refreshSenders() async {
+    guard let outbox else { return }
+    let profile = connection.profileBookmark
+    for mailbox in profileMailboxes where mailbox.canSend {
+      let scope = mailbox.worker.scope
+      let choices = try? await outbox.aliases(in: scope)
+      guard !retired, !Task.isCancelled, profile == connection.profileBookmark else { return }
+      aliases[scope] = choices?.current ?? []
+      if let choices {
+        var seen = Set<String>()
+        let earlier = knownAliases[scope] ?? []
+        knownAliases[scope] = (choices.current + choices.known + earlier).filter {
+          seen.insert($0.address.lowercased()).inserted
+        }
+      }
+      composer?.senders = senders
+    }
+  }
+
+  func mailboxLabel(for id: MailboxProjection.ID) -> String? {
+    guard combined,
+      let mailbox = profileMailboxes.first(where: { $0.worker.scope == id.thread.scope })
+    else { return nil }
+    return catalog.text("inbox.inMailbox", values: ["mailbox": mailbox.address])
+  }
+  var failure = false
+  var undo: OutboxEntry?
+  private var undoing = false
+  private(set) var opening = false
+  private var routed = false
+  private var retired = false
+  private var pending: Route?
+  private var requested: (id: String, thread: Bool)?
+  private var restored: String?
+
+  public init(
+    connections: [InboxConnection], drafts: DraftRepository, outbox: OutboxProcessor?,
+    defaultSenders: [String: Draft.Sender] = [:], catalog: InterfaceCatalog,
+    preferences: PreferenceStore? = nil,
+    pins: MobilePins = MobilePins(), settings: Bool = false, savePDF: SavePDF? = nil,
+    transfer: (@Sendable () -> any RemoteImages)? = nil
+  ) {
+    precondition(!connections.isEmpty && connections.allSatisfy { $0.workers.count == 1 })
+    self.connections = connections
+    self.pins = pins
+    self.savePDF = savePDF
+    self.preferences = preferences
+    self.drafts = drafts
+    self.outbox = outbox
+    hasSettings = outbox != nil || settings
+    self.catalog = catalog
+    self.transfer = transfer
+    let initial =
+      outbox == nil
+      ? 0
+      : connections.firstIndex {
+        $0.profile == Self.startupProfile(account: $0.worker.scope.account.id)
+      } ?? 0
+    index = initial
+    inbox = connections[initial].model()
+    notices[connections[initial].profileBookmark] = inbox.notices
+    inbox.transfer = transfer
+    for item in connections {
+      let scope = item.worker.scope
+      knownAliases[scope] = item.previousAliases.map {
+        Draft.Sender(connection: scope.connection.id, address: $0)
+      }
+      if outbox == nil { aliases[scope] = knownAliases[scope] }
+    }
+    updateDefaults(defaultSenders, revisions: [:])
+  }
+
+  public func updateDefaults(_ values: [String: Draft.Sender], revisions: [String: String]?) {
+    defaultSenders = values
+    senderRevisions = revisions
+    for item in connections {
+      let scope = item.worker.scope
+      if let sender = values[item.profile], sender.connection == item.sender.connection,
+        sender != item.sender, knownAliases[scope]?.contains(sender) != true
+      {
+        knownAliases[scope, default: []].append(sender)
+      }
+    }
+  }
+
+  private static func startupProfile(account: String) -> String {
+    UserDefaults.standard.string(forKey: "dev.unwired.preference.startup-profile:\(account)")
+      ?? "default"
+  }
+
+  public func checkpoint() {
+    guard let composer, !composer.closed, !composer.busy else { return }
+    if let body = composer.editor.finalText {
+      composer.edit { $0.body = try $0.body.editing(body) }
+    }
+    Task { try? await composer.session.checkpoint() }
+  }
+
+  public func retire() {
+    retired = true
+    composer?.tearDown()
+    pending = nil
+    inbox.select(nil)
+  }
+
+  func restore(mailbox: String?, message: String?, unifiedProfile: String? = nil) {
+    guard !routed, composer == nil, !opening else { return }
+    if let target = connections.firstIndex(where: {
+      $0.bookmark() == mailbox && (unifiedProfile == nil || $0.profileBookmark == unifiedProfile)
+    }) {
+      switchTo(target, unified: unifiedProfile != nil)
+      restored = message
+    } else if let unifiedProfile,
+      let target = connections.firstIndex(where: { $0.profileBookmark == unifiedProfile })
+    {
+      switchTo(target, unified: true)
+    }
+  }
+
+  func loaded() {
+    guard inbox.loadedQuery == "", let snapshot = inbox.snapshot else { return }
+    let connection = connection
+    if let requested {
+      self.requested = nil
+      let row = snapshot.rows.first {
+        requested.thread ? $0.id.thread.thread == requested.id : $0.id.message == requested.id
+      }
+      inbox.select(row?.id)
+      failure = row == nil
+    } else if let restored {
+      self.restored = nil
+      inbox.select(
+        snapshot.rows.first {
+          $0.id.thread.scope == connection.worker.scope
+            && connection.bookmark($0.id.message) == restored
+        }?.id)
+    }
+  }
+
+  var showsCurrentResults: Bool {
+    inbox.loadedQuery == query
+      && (!searching || !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+  }
+
+  func visibleRows(_ rows: [MailboxProjection.Row], now: Date) -> [MailboxProjection.Row] {
+    guard showsCurrentResults else { return [] }
+    guard filtering && !searching else { return rows }
+    return rows.filter {
+      !filter.excluded.contains($0.id.thread.scope) && filter.includes($0.message, now: now)
+    }
+  }
+
+  func applyFilter(_ value: InboxFilter) {
+    filter = value
+    filtering = value.active
+    reconcileFilter(visible: filterMailboxes.map(\.worker.scope))
+    editingFilters = false
+  }
+
+  func reconcileFilter(visible: [MailboxScope]) {
+    filter.excluded.formIntersection(visible.count > 1 ? visible : [])
+    if !filter.active {
+      filtering = false
+      filter = InboxFilter()
+    }
+  }
+
+  private func switchTo(_ target: Int, unified: Bool = false) {
+    applyFilter(InboxFilter(unread: false))
+    requested = nil
+    restored = nil
+    searching = false
+    if target != index || unified != allInboxes {
+      if connections[target].profileBookmark != connection.profileBookmark { undo = nil }
+      index = target
+      allInboxes = unified
+      replaceInbox()
+    }
+  }
+
+  enum Route {
+    case mailbox(Int), inbox, allInboxes, search, drafts, account, sendingIdentities, incoming(
+      MailDestination)
+  }
+
+  func choose(_ target: Int) {
+    if allInboxes || index != target { navigate(.mailbox(target)) }
+  }
+
+  func navigate(_ route: Route) {
+    guard !retired, !opening else { return }
+    palette = false
+    editingFilters = false
+    guard let composer else { show(route); return }
+    guard pending == nil, !composer.busy, !composer.question else { return }
+    pending = route
+    Task {
+      await composer.perform(.close)
+      if !composer.closed && !composer.question { pending = nil }
+    }
+  }
+
+  func finishNavigation() {
+    guard let pending else { return }
+    self.pending = nil
+    show(pending)
+  }
+
+  public func receive(_ destination: MailDestination) {
+    routed = true
+    navigate(.incoming(destination))
+  }
+
+  private func show(_ route: Route) {
+    account = false
+    showSendingIdentities = false
+    draftList = false
+    switch route {
+    case .mailbox(let index): switchTo(index)
+    case .allInboxes:
+      inbox.select(nil)
+      if !allInboxes { switchTo(index, unified: true) } else { searching = false }
+    case .inbox, .search:
+      inbox.select(nil)
+      if case .search = route {
+        searching = true
+      } else if allInboxes {
+        switchTo(index)
+      } else {
+        searching = false
+      }
+    case .account: account = true
+    case .sendingIdentities:
+      showSendingIdentities = true
+      account = true
+    case .drafts: draftList = true
+    case .incoming(let destination): handle(destination)
+    }
+  }
+
+  private func handle(_ destination: MailDestination) {
+    switch destination {
+    case .message(let account, let connection, let epoch, let message):
+      guard
+        let target = connections.firstIndex(where: {
+          let scope = $0.worker.scope
+          return scope.account.id == account && scope.connection.id == connection
+            && scope.connection.epoch == epoch
+        })
+      else { failure = true; return }
+      reveal(target, message)
+    case .reminder(let account, let id):
+      guard account == connection.worker.scope.account.id else { failure = true; return }
+      open(id: id, reminder: true)
+    case .link(let url):
+      if url.scheme?.lowercased() == "unwired-mail" { follow(url); return }
+      guard senderRevisions != nil else { failure = true; return }
+      do {
+        let owner = connection.worker.scope.account.id
+        let profile = hasAccount ? Self.startupProfile(account: owner) : connection.profile
+        let candidates = connections.indices.filter {
+          connections[$0].worker.scope.account.id == owner && connections[$0].profile == profile
+        }
+        let sender =
+          defaultSenders[profile]
+          ?? candidates.map { connections[$0] }.first(where: \.canSend)?.sender
+        guard let sender,
+          let target = candidates.first(where: {
+            connections[$0].sender.connection == sender.connection
+          }) ?? candidates.first
+        else { throw DraftFailure.unavailable }
+        let draft = try sender.message(link: url)
+        switchTo(target)
+        open(new: draft)
+      } catch { failure = true }
+    }
+  }
+
+  private func reveal(_ target: Int, _ id: String, thread: Bool = false) {
+    switchTo(target)
+    requested = (id, thread)
+    loaded()
+  }
+
+  // Expo Router's message and thread links. Legacy links address the Default Profile.
+  private func follow(_ url: URL) {
+    guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+      parts.user == nil, parts.password == nil, parts.port == nil
+    else { failure = true; return }
+    if (parts.host ?? "").isEmpty && parts.path.isEmpty { show(.inbox); return }
+    let items = parts.queryItems ?? []
+    let path = parts.percentEncodedPath.split(separator: "/")
+    let selectedProfile = items.first { $0.name == "profileId" }
+    let legacy = connection.worker.scope.profile == nil ? "personal" : "default"
+    let profile = selectedProfile == nil ? legacy : selectedProfile?.value
+    guard let profile, !profile.isEmpty, let kind = parts.host,
+      ["message", "thread"].contains(kind),
+      path.count == 1, let id = path[0].removingPercentEncoding, !id.isEmpty,
+      Set(items.map(\.name)).count == items.count,
+      let mailbox = items.first(where: { $0.name == "mailbox" })?.value,
+      items.allSatisfy({
+        $0.name == "mailbox" || ($0.name == "profileId" && $0.value == profile)
+          || ($0.name == "folder" && $0.value == "INBOX")
+      }),
+      let target = connections.firstIndex(where: {
+        $0.profile == profile && $0.worker.scope.connection.id == mailbox
+      })
+    else { failure = true; return }
+    reveal(target, id, thread: kind == "thread")
+  }
+
+  func undoSend(_ entry: OutboxEntry) {
+    guard !undoing, entry == undo, let outbox else { return }
+    undoing = true
+    let profile = connection.profile
+    Task {
+      defer { undoing = false }
+      do {
+        let draft = try await outbox.undo(entry, profile: profile)
+        if entry == undo { undo = nil }
+        if connection.profile == profile, composer == nil { open(id: draft.id) }
+      } catch { failure = true }
+    }
+  }
+
+  var canRespond: Bool {
+    // Do not choose the primary sender while the first alias lookup is still in flight.
+    guard let mailbox = readerMailbox, mailbox.canSend, aliases[mailbox.worker.scope] != nil else {
+      return false
+    }
+    return inbox.body != nil && (!hasAccount || inbox.presentation?.correspondence != nil)
+      && !opening && composer == nil
+  }
+
+  func respond(_ kind: Draft.Response.Kind) {
+    guard canRespond, let mailbox = readerMailbox, let message = inbox.selected?.message,
+      let body = inbox.body
+    else { return }
+    let reader = inbox.presentation
+    if kind == .forward, reader?.attachmentFailure != nil { failure = true; return }
+    // The search index may include Bcc. Only the opened body supplies correspondence headers.
+    var headers = reader?.correspondence ?? [:]
+    if headers["from"] == nil { headers["from"] = message.address }
+    let identities = profileMailboxes.flatMap {
+      [$0.sender] + (knownAliases[$0.worker.scope] ?? [])
+    }
+    let sender = mailbox.sender.receiving(headers, among: identities)
+    let draft = sender.response(
+      kind, message: message.id, thread: message.threadId,
+      subject: message.subject, headers: headers, received: message.receivedAt,
+      readable: body.plainText,
+      identities: identities.map(\.address), files: reader?.attachments ?? [])
+    let files = kind == .forward ? reader.map { $0.attachments.map($0.forwardedFile) } : nil
+    open(new: draft, forwarding: files)
+  }
+
+  var recoveryProfile: String? {
+    guard !retired, !opening, composer == nil, !account, !draftList, !editingFilters, !palette,
+      !failure
+    else { return nil }
+    return connection.profile
+  }
+
+  func recovery(in profile: String) async -> Draft? {
+    guard recoveryProfile == profile else { return nil }
+    do {
+      let records = try await drafts.recovered(profile: profile)
+      guard !Task.isCancelled, recoveryProfile == profile else { return nil }
+      return records.first
+    } catch { return nil }
+  }
+
+  func answerRecovery(id: String, profile: String, restore: Bool) {
+    guard recoveryProfile == profile else { return }
+    if restore { open(id: id, recovering: true); return }
+    opening = true
+    Task {
+      defer { opening = false }
+      guard !retired, connection.profile == profile, composer == nil else { return }
+      do { try await drafts.discardRecovery(id: id, profile: profile) } catch { failure = true }
+    }
+  }
+
+  func open(
+    new: Draft? = nil, id: String? = nil, recovering: Bool = false, reminder: Bool = false,
+    forwarding: [@Sendable () async throws -> Data]? = nil
+  ) {
+    guard !retired, !opening, composer == nil else { return }
+    let draft = new ?? (id == nil ? newMessageSender?.message() : nil)
+    if id == nil {
+      guard let draft else { return }
+      let sender = Draft.Sender(connection: draft.connection, address: draft.from)
+      guard
+        sender == defaultSenders[connection.profile]
+          || profileMailboxes.contains(where: {
+            $0.canSend
+              && ($0.sender == sender || knownAliases[$0.worker.scope]?.contains(sender) == true)
+          })
+      else { return }
+    }
+    opening = true
+    Task { [self] in
+      defer { opening = false }
+      do {
+        if reminder, let id {
+          // A reminder may arrive in a different Profile from the one on screen.
+          var visited = Set<String>()
+          for (target, item) in connections.enumerated() where visited.insert(item.profile).inserted
+          {
+            if try await drafts.list(profile: item.profile).contains(where: { $0.draft.id == id }) {
+              guard !retired else { return }
+              switchTo(target)
+              break
+            }
+          }
+        }
+        let profile = connection.profile
+        let session: DraftSession
+        if let id {
+          session = try await drafts.open(id: id, profile: profile, restoring: recovering)
+        } else {
+          guard let draft else { return }
+          let value = try await drafts.create(draft, profile: profile)
+          session = try await drafts.open(id: value.draft.id, profile: profile)
+        }
+        guard !retired else { return }
+        composer = ComposerModel(
+          session: session, senders: senders, assistance: connection.assistance,
+          compact: compact
+        ) { [weak self] revision in
+          guard let self, !retired, let outbox else { throw DraftFailure.unavailable }
+          undo = try await outbox.admit(revision, profile: profile)
+        }
+        composer?.mobileOwner = self
+        composer?.onKeepEditing = { [weak self] in self?.pending = nil }
+        if let forwarding, let composer, let assets = new?.attachments {
+          for (asset, read) in zip(assets, forwarding) {
+            await composer.importForwardedFile(asset, read: read)
+          }
+        }
+      } catch { failure = true }
+    }
+  }
+}

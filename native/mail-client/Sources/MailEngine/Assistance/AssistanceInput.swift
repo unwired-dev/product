@@ -14,6 +14,8 @@ struct AssistanceInput {
   var omitted = false
   var target: String?
   var range: Range<Int>?
+  // Used locally to compare link destinations. The model receives only text.
+  var rewriteBody: [Draft.Block]?
   static let limit = 6000
 
   private static func encode(_ fields: [String: String]) throws -> String {
@@ -129,7 +131,8 @@ struct AssistanceInput {
     case .edit(let tool):
       let range = selection.isEmpty ? whole : selection
       return try Self(
-        text: encode(["operation": tool.rawValue, "authoredText": authored(range)]), range: range)
+        text: encode(["operation": tool.rawValue, "authoredText": authored(range)]), range: range,
+        rewriteBody: draft.body)
     case .translate(let target):
       return try Self(text: authored(selection), target: target, range: selection)
     }
@@ -143,13 +146,21 @@ extension Draft {
     guard let range = preview.range, let indices = Range(NSRange(range), in: source) else {
       throw DraftFailure.stale
     }
-    let selected = source[indices]
-    let before = selected.prefix(while: \.isWhitespace)
-    let after = selected.dropFirst(before.count).reversed().prefix(while: \.isWhitespace).reversed()
-    let replacement = String(before) + preview.text + String(after)
-    if replacement.utf8.elementsEqual(selected.utf8) { return range.upperBound }
-    let edited = try body.replacing(range, with: Draft.paragraphs(replacement), mode: .assistance)
+    let edited = try body.applying(preview.text, at: range, selected: source[indices])
     body = edited.body
     return edited.caret
+  }
+}
+
+extension Array where Element == Draft.Block {
+  // Detail review and acceptance must see the same destination links and whitespace.
+  func applying(_ result: String, at range: Range<Int>, selected: Substring) throws
+    -> (body: Self, caret: Int)
+  {
+    let before = selected.prefix(while: \.isWhitespace)
+    let after = selected.dropFirst(before.count).reversed().prefix(while: \.isWhitespace).reversed()
+    let replacement = String(before) + result + String(after)
+    if replacement.utf8.elementsEqual(selected.utf8) { return (self, range.upperBound) }
+    return try replacing(range, with: Draft.paragraphs(replacement), mode: .assistance)
   }
 }

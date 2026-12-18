@@ -7,6 +7,74 @@ import Testing
 private let sender = Draft.Sender(
   connection: "home", address: "me@example.org", signature: Draft.paragraphs("Me"))
 
+@Test func slashCommandEditsOnlyItsBlockAndPreservesStyledText() throws {
+  let prefix = "👋\n  "
+  var body = Draft.paragraphs(prefix + "/hea")
+  body[1].kind = .heading2
+  var suffix = try #require(Draft.paragraphs("Invoice").first?.spans?.first)
+  suffix.marks = [.bold]
+  let caret = body.text.utf16.count
+  body[1].spans?.append(suffix)
+  let query = try #require(SlashQuery(body, selection: caret..<caret))
+  #expect(query.matches("Heading 2"))
+  #expect(!query.matches("Subheading"))
+  #expect(query.range.lowerBound == prefix.utf16.count)
+  let original = body
+  try query.apply(to: &body, kind: .heading2)
+  #expect(body.text == prefix + "Invoice")
+  #expect(body[0] == original[0])
+  #expect(body[1].kind == .heading2)
+  #expect(body[1].spans?.last == suffix)
+  #expect(throws: DraftFailure.invalid) { try query.apply(to: &body, kind: .quote) }
+  #expect(body.text == prefix + "Invoice")
+  body = original
+  try query.apply(to: &body, kind: .quote)
+  #expect(body[1].kind == .quote)
+  #expect(body[1].spans?.last == suffix)
+  body = original
+  try query.apply(to: &body, kind: nil)
+  #expect(body[1].kind == .heading2)
+  #expect(body.text == prefix + "Invoice")
+}
+
+@Test func slashCommandStylesSubsequentTypingWithoutAddingALine() throws {
+  var body = Draft.paragraphs("/he")
+  let query = try #require(SlashQuery(body, selection: 3..<3))
+  try query.apply(to: &body, kind: .heading1)
+  #expect(body.text.isEmpty)
+  #expect(query.range.lowerBound == 0)
+  body = try body.editing("Invoice")
+  #expect(body.count == 1)
+  #expect(body.first?.kind == .heading1)
+  #expect(body.text == "Invoice")
+}
+
+@Test func slashCommandsIgnoreCodeAndNonemptySelections() throws {
+  var body = Draft.paragraphs("/  li")
+  let query = try #require(SlashQuery(body, selection: 5..<5))
+  #expect(query.matches("Numbered List"))
+  #expect(!query.matches("Outline"))
+  #expect(SlashQuery(Draft.paragraphs("/👋"), selection: 2..<2) == nil)
+  #expect(SlashQuery(body, selection: 1..<5) == nil)
+  #expect(SlashQuery(Draft.paragraphs("a/b"), selection: 3..<3) == nil)
+  body[0].kind = .code
+  #expect(SlashQuery(body, selection: 5..<5) == nil)
+  body[0].kind = .paragraph
+  body[0].spans?[0].marks = [.code]
+  #expect(SlashQuery(body, selection: 5..<5) == nil)
+}
+
+@Test func receivingAliasUsesOnlyVisibleAddressesOfTheSelectedMailbox() {
+  let alias = Draft.Sender(connection: "home", address: "alias@example.org")
+  let other = Draft.Sender(connection: "away", address: "away@example.org")
+  let headers = ["to": "away@example.org", "cc": "My group: Name <ALIAS@example.org>;"]
+  #expect(sender.receiving(headers, among: [other, alias]) == alias)
+  #expect(sender.receiving(headers, among: [other]) == sender)
+  #expect(sender.receiving(["to": sender.address, "cc": alias.address], among: [alias]) == sender)
+  #expect(
+    sender.receiving(["bcc": alias.address, "from": alias.address], among: [alias]) == sender)
+}
+
 @Test func replyKeepsAnotherIdentityInTheSameProfile() {
   let headers = ["from": "other@example.org", "to": "me@example.org, guest@example.org"]
   func addresses(_ kind: Draft.Response.Kind) -> [String] {
@@ -384,6 +452,34 @@ private let sender = Draft.Sender(
     let restored = try await DraftRepository(vault).open(
       id: draft.id, profile: "personal", restoring: true)
     #expect(restored.value == draft)
+  }
+
+  @Test @MainActor func slashCommandPreservesIdenticalLinkedSuffixThroughUndo() async throws {
+    var draft = sender.message()
+    draft.body = Draft.paragraphs("1")
+    draft.body[0].spans?[0].link = "https://example.org/one"
+    let model = try await openComposer(DraftFixture(), draft: draft)
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 440, height: 500),
+      styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+    let editor = model.editor
+    window.contentView = editor.view
+    for (offset, character) in ["/", "1"].enumerated() {
+      editor.view.string = editor.text.prefix(offset) + character + editor.text.dropFirst(offset)
+      editor.changed(replacing: NSRange(location: offset, length: 0))
+    }
+    let undo = try #require(editor.view.undoManager)
+    undo.removeAllActions()
+    let previous = model.draft.body
+    let query = try #require(SlashQuery(previous, selection: 2..<2))
+    model.edit { try query.apply(to: &$0.body, kind: .heading1) }
+    editor.replace(body: previous, caret: 0)
+    #expect(model.draft.body[0].spans == draft.body[0].spans)
+    undo.undo()
+    #expect(editor.text == "/11")
+    #expect(model.draft.body[0].spans?.last == draft.body[0].spans?.first)
   }
 
   @Test(arguments: [false, true]) @MainActor

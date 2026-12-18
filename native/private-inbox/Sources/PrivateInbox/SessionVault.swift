@@ -33,6 +33,14 @@ import Foundation
 
   init(_ store: RegistrationStore) { self.store = store }
 
+  /// The mail servers a domain's SRV records name.
+  public static func discoverIMAP(domain: String) async -> (
+    host: String, port: Int, smtpHost: String, smtpPort: Int, implicitTLS: Bool
+  )? {
+    guard let found = await MailServiceDiscovery.servers(domain: domain) else { return nil }
+    return (found.imap.host, found.imap.port, found.smtp.host, found.smtp.port, found.implicitTLS)
+  }
+
   public static func failureCode(_ error: any Error) -> String {
     if error is CancellationError || (error as? URLError)?.code == .cancelled { return "cancelled" }
     return RegistrationStore.rejectionCode(error)
@@ -53,6 +61,32 @@ import Foundation
 
   public func drafts(account: String) throws -> DraftAccess {
     try DraftAccess(store: store, gate: gate, account: account)
+  }
+
+  public func downloads(account: String, clearing confirmed: PrivateInboxStore.Downloads? = nil)
+    async throws -> PrivateInboxStore.Downloads
+  {
+    try await gate.perform {
+      let saved = try store.saved()
+      guard saved.product?.productAccountId == account else {
+        throw PrivateInboxError.mailboxInvalidated
+      }
+      let identities = saved.connections.reduce(
+        into: [String: (address: String, subject: String)]()
+      ) {
+        $0[$1.id] = ($1.receipt.address, $1.receipt.subject)
+      }
+      let generations = Dictionary(
+        uniqueKeysWithValues: identities.keys.map { ($0, store.mailboxGeneration($0)) })
+      let protected = store.presentedAttachments
+      return try await store.draftWork { cache, owner in
+        guard owner == account else { throw PrivateInboxError.mailboxInvalidated }
+        try Task.checkCancellation()
+        return try cache.downloads(
+          owner: owner, connections: identities, generations: generations,
+          protected: protected, clearing: confirmed)
+      }.1
+    }
   }
 
   public func mailbox(account: String, connection: String, profile: String) throws
@@ -201,6 +235,32 @@ import Foundation
 }
 
 extension SessionVault {
+  // SessionCoordinator holds the installation gate for both logins. Adding a
+  // mailbox must not replace an existing connection or silently repair it.
+  public func connectIMAP(
+    account: String, address: String, host: String, port: Int, username: String,
+    password: String, smtpHost: String, smtpPort: Int, startTLS: Bool, smtpUsername: String,
+    smtpPassword: String?
+  ) async throws {
+    let saved = try store.saved()
+    let incoming = try ImapAccount(host: host, port: port, username: username)
+    let outgoing = try SmtpAccount(
+      host: smtpHost, port: smtpPort, startTLS: startTLS, username: smtpUsername)
+    let receipt = GmailRegistrationReceipt(
+      subject: incoming.subject, address: address, provider: .imap)
+    guard let product = saved.product, product.productAccountId == account, product.pending != true,
+      saved.accountRemoval == nil
+    else { throw RegistrationError.unavailable }
+    guard saved.connection(MailboxConnection.id(receipt)) == nil else {
+      throw RegistrationError.alreadyConnected
+    }
+    try await store.requireTrustedDevice(product)
+    try Task.checkCancellation()
+    _ = try await store.connectImap(
+      address: address, account: incoming, password: password,
+      smtp: outgoing, smtpPassword: smtpPassword)
+  }
+
   // A password repair can renew only this connection's already reviewed
   // endpoints. Legacy receive-only accounts still need full endpoint setup.
   public func repairIMAP(

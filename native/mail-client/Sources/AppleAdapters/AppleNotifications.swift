@@ -20,12 +20,44 @@ extension AppleSession: NotificationOperations {
     )
   }
 
+  public func notificationChoice(
+    in scope: MailboxScope, change: (enabled: Bool, version: Int)? = nil
+  )
+    async throws -> (address: String, enabled: Bool, version: Int)
+  {
+    guard let epoch = scope.connection.epoch, let profile = scope.profile else {
+      throw SessionFailure.unavailable
+    }
+    return try await run {
+      let access = try vault.drafts(account: scope.account.id)
+      let choice = try await access.notificationChoice(
+        connection: scope.connection.id, epoch: epoch,
+        generation: scope.generation, profile: profile, change: change)
+      let address = try access.receivingAddress(
+        connection: scope.connection.id,
+        generation: scope.generation, epoch: epoch)
+      return (address, choice.enabled, choice.version)
+    }
+  }
+
   public func setBadge(_ count: Int, account: String) async throws {
     try await run {
       try await vault.drafts(account: account).withNotificationAccess {
         try await UNUserNotificationCenter.current().setBadgeCount(count)
       }
     }
+  }
+
+  // Withdraw sensitive reminders even if the Draft store cannot be read to reschedule them.
+  public static func withdrawReminderPreviews() async {
+    let center = UNUserNotificationCenter.current()
+    let prefix = "send-reminder.preview."
+    let pending = await center.pendingNotificationRequests()
+    center.removePendingNotificationRequests(
+      withIdentifiers: pending.map(\.identifier).filter { $0.hasPrefix(prefix) })
+    let delivered = await center.deliveredNotifications()
+    center.removeDeliveredNotifications(
+      withIdentifiers: delivered.map(\.request.identifier).filter { $0.hasPrefix(prefix) })
   }
 
   public static func withdrawNotifications(_ connection: String?) {
@@ -52,7 +84,7 @@ extension AppleSession: NotificationOperations {
 
   public func post(
     in scope: MailboxScope, previews: Bool, archive: String, read: String,
-    alerts: (NotificationRules) -> [MailAlert]
+    alerts: (NotificationRules) -> MailBatch?
   ) async throws {
     guard let epoch = scope.connection.epoch, let profile = scope.profile else { return }
     let connection = scope.connection.id
@@ -65,8 +97,9 @@ extension AppleSession: NotificationOperations {
       guard rules.enabled else { return }
       try await access.withNotificationAccess {
         let local = try await vault.openPreferences(.inbox, account: account)
-        let batch = alerts((rules.enabled, local.document, rules.published))
-        guard !batch.isEmpty else { return }
+        guard let batch = alerts((rules.enabled, local.document, rules.published)),
+          !batch.alerts.isEmpty, batch.permitted(.now)
+        else { return }
         let center = UNUserNotificationCenter.current()
         let category = "new-mail." + connection
         var categories = await center.notificationCategories().filter { $0.identifier != category }
@@ -83,7 +116,7 @@ extension AppleSession: NotificationOperations {
             ], intentIdentifiers: []))
         center.setNotificationCategories(categories)
         let sound = badges(profile: profile) ? Self.newMailSound() : nil
-        for alert in batch {
+        for alert in batch.alerts {
           try Task.checkCancellation()
           let held = try vault.mailbox(account: account, connection: connection, profile: profile)
           guard held.epoch == epoch, held.generation == scope.generation,
@@ -98,6 +131,7 @@ extension AppleSession: NotificationOperations {
           content.userInfo = [
             "account": account, "connection": connection, "epoch": epoch, "message": alert.message,
           ]
+          guard batch.permitted(.now) else { return }
           try? await center.add(
             UNNotificationRequest(
               identifier: connection + "." + alert.message,
@@ -137,13 +171,16 @@ extension AppleSession: NotificationOperations {
 
   public func schedule(
     _ alerts: [ReminderAlert], account: String, previews: Bool,
-    draftRevision: Int, reminderRevision: Int
+    draftRevision: Int, reminderRevision: Int,
+    permitted: ([ReminderAlert], String?) -> [ReminderAlert]
   ) async throws {
     try await run {
       try await vault.drafts(account: account).withNotificationAccess {
         try await vault.checkNotificationRevisions(
           account: account, drafts: draftRevision,
           reminders: reminderRevision)
+        let local = try await vault.openPreferences(.inbox, account: account)
+        let alerts = permitted(alerts, local.document)
         let center = UNUserNotificationCenter.current()
         let wanted = previews && !Self.previewsEnabled ? Set<String>() : Set(alerts.map(\.id))
         func stale(_ id: String) -> Bool {

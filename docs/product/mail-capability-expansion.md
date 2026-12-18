@@ -215,11 +215,15 @@ not Thread muting.
 - [Mail Commitments](mail-commitments.md) and [Agent access](agent-access.md).
 - [Siri AI search and open](#siri-ai-search-and-open), planned alongside the
   existing App Intents work with its own confirmed interview scope below.
-- Existing deferred Spotlight, Android/Windows, bulk mailbox import/export and
-  shared/delegated-mailbox directions remain visible for scope exploration.
-  Their earlier exclusion from the Apple launch remains unchanged. Individual
-  delegation is included in this expansion; team/shared-inbox/CRM work remains
-  separate.
+- The [2026-12-17 amendment to ADR 0069](../adr/0069-expand-the-apple-launch-to-power-user-mail.md#export-cached-mail-on-the-device-2026-12-17)
+  includes a local snapshot of cached mail at launch. After the person confirms
+  that the export is unencrypted, the app saves readable EML or MBOX files by
+  mailbox and a JSON manifest to a new folder in its own on-device folder.
+  Exclude secrets and make no server requests. Bulk import and export of uncached
+  mail remain deferred. [#4376](https://github.com/unwired-dev/product/issues/4376) adds the screen.
+- Spotlight, Android/Windows and shared/delegated mailboxes remain outside
+  the Apple launch. Individual delegation is included in this expansion.
+  Team, shared-inbox and CRM work remain separate.
 
 ## Siri AI search and open
 
