@@ -1139,6 +1139,18 @@ Expand and Return pass a saved revision
 to a new editor. A refused transfer leaves the source editable and Retry
 repeats the transfer. Zoom belongs to the selected message in that window.
 
+The sidebar follows the approved Populated Inbox frames
+([#4353](https://github.com/unwired-dev/product/issues/4353)): Favorites lists All
+Inboxes, Pins and the Unified Mailboxes Sent, Archive, All Mail, Spam and Trash; each
+Mailbox Connection has a section with its Inbox, folders or labels and, for Gmail,
+Archive; Saved Searches follow. Each section collapses per window. All Inboxes and
+each Inbox count the unread mail the last Inbox view loaded. The window place keeps
+the view in the maintained `MailViewSchema`, which has no Saved Search, so a window
+that showed one reopens in All Inboxes. Refresh is in the View menu (⌘R), as the
+frames have no toolbar button. With Mail Assistance on for the Profile, the reader
+offers Summarize for a local body and shows the Summary card; All Inboxes scopes the
+request to the selected message’s mailbox.
+
 All Inboxes uses the Profile’s [Default Sending Identity](../drafts.md#composing)
 independently of the selected message. The sidebar opens saved Drafts and
 the Profile’s pending Outbox entries. Undo returns the message to Drafts
