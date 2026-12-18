@@ -1202,6 +1202,6 @@ func graphEditDiscardsOnlyKnownUnsentPreparation(uncertain: Bool) async throws {
   while vault.beforeRead == nil { await Task.yield() }
   while vault.beforeRead != nil { await Task.yield() }
   await opened.resumeDelivery(foreground: true)
-  _ = await waiting.value
+  #expect(await waiting.value)
   #expect(vault.submissions == [entry.message] && releases == 2)
 }

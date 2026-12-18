@@ -141,6 +141,8 @@ import MailDomain
       // A foreground call that overlapped this one could not release the time itself.
       settleHold()
     }
+    // The app opened during this call and took over delivery, so its time must not expire.
+    if !foreground && active { return !retired }
     return saved != nil && !retired && (active || !spent)
   }
 
