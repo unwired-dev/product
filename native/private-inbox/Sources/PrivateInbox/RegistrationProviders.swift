@@ -53,6 +53,11 @@ extension SessionVault {
     withdrawNotifications: @escaping @MainActor (String?) -> Void
   ) async throws -> SessionVault {
     let cache = try await PrivateInboxStore.applicationStore(runtime: .swift)
+    // Later main-actor reads of the registration, Product Account vault and Mail Assistance
+    // Enablement then make no Keychain query.
+    if let bundle = Bundle.main.bundleIdentifier {
+      await DeviceKeychain(service: bundle + ".google-registration").warm()
+    }
     if let shared { return shared }
     let store = try RegistrationStore.application(mailCache: cache, presentation: window)
     store.stopErrorReporting = { try ErrorReportingRuntime.shared.disableForAccountRemoval() }

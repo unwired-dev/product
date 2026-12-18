@@ -115,7 +115,8 @@ extension AppleSession: NotificationOperations {
                 icon: UNNotificationActionIcon(systemImageName: "envelope.open")),
             ], intentIdentifiers: []))
         center.setNotificationCategories(categories)
-        let sound = badges(profile: profile) ? Self.newMailSound() : nil
+        var sound: UNNotificationSound?
+        if badges(profile: profile) { sound = await Self.newMailSound() }
         for alert in batch.alerts {
           try Task.checkCancellation()
           let held = try vault.mailbox(account: account, connection: connection, profile: profile)
@@ -141,29 +142,38 @@ extension AppleSession: NotificationOperations {
     }
   }
 
-  private static func newMailSound() -> UNNotificationSound? {
+  private static func newMailSound() async -> UNNotificationSound? {
     guard let name = UserDefaults.standard.string(forKey: "dev.unwired.notification-sound") else {
       return .default
     }
     if name == "none" { return nil }
     #if os(macOS)
-      let file = name + ".aiff"
-      let manager = FileManager.default
-      let system = URL(filePath: "/System/Library/Sounds")
-      if (try? manager.contentsOfDirectory(atPath: system.path))?.contains(file) == true {
-        let sounds = URL.libraryDirectory.appending(path: "Sounds", directoryHint: .isDirectory)
-        let destination = sounds.appending(path: file)
-        if !manager.fileExists(atPath: destination.path) {
-          do {
-            try manager.createDirectory(at: sounds, withIntermediateDirectories: true)
-            try manager.copyItem(at: system.appending(path: file), to: destination)
-          } catch { return .default }
-        }
+      if let file = await installedSound(name + ".aiff") {
         return UNNotificationSound(named: UNNotificationSoundName(file))
       }
     #endif
     return .default
   }
+
+  #if os(macOS)
+    // Copies a system sound where notifications can play it, off the main actor.
+    @concurrent nonisolated private static func installedSound(_ file: String) async -> String? {
+      let manager = FileManager.default
+      let system = URL(filePath: "/System/Library/Sounds")
+      guard (try? manager.contentsOfDirectory(atPath: system.path))?.contains(file) == true else {
+        return nil
+      }
+      let sounds = URL.libraryDirectory.appending(path: "Sounds", directoryHint: .isDirectory)
+      let destination = sounds.appending(path: file)
+      if !manager.fileExists(atPath: destination.path) {
+        do {
+          try manager.createDirectory(at: sounds, withIntermediateDirectories: true)
+          try manager.copyItem(at: system.appending(path: file), to: destination)
+        } catch { return nil }
+      }
+      return file
+    }
+  #endif
 
   public func reminders(account: String) async throws -> StoredPreferences {
     try await run { try await vault.drafts(account: account).reminders() }
