@@ -70,8 +70,16 @@ public struct MessageZoom: Equatable {
     private var inset: CGFloat { compact ? 16 : 14 }
 
     var body: some View {
+      // The largest text sizes are taller than the popover can be.
+      ViewThatFits(in: .vertical) {
+        panel
+        ScrollView { panel }
+      }
+    }
+
+    private var panel: some View {
       let values = ["value": String(zoom.percent)]
-      VStack(alignment: .leading, spacing: 10) {
+      return VStack(alignment: .leading, spacing: 10) {
         Text(catalog.text("reading.zoomTitle", values: values))
           .font(.headline).accessibilityAddTraits(.isHeader)
         Text(catalog.text("reading.zoomResets"))
@@ -107,7 +115,7 @@ public struct MessageZoom: Equatable {
         if let target { change(target) }
       } label: {
         Text(catalog.text(key))
-          .font(compact ? .body : .subheadline)
+          .font(compact ? .body : .subheadline).padding(.vertical, 6)
           .frame(maxWidth: .infinity, minHeight: compact ? 52 : 46, alignment: .leading)
           .padding(.horizontal, inset).contentShape(Rectangle())
       }
