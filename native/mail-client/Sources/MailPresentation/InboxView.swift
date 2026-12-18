@@ -212,8 +212,6 @@ struct MailWindow<Document: View, Settings: View>: View {
               )
             ) { detail() }
             #if os(iOS)
-              // A window can also grow from here straight to three columns.
-              .onAppear { visibility = .all }
               .navigationDestination(
                 isPresented: Binding(
                   get: { UIDevice.current.userInterfaceIdiom == .phone && mobile?.account == true },
@@ -222,6 +220,10 @@ struct MailWindow<Document: View, Settings: View>: View {
               ) { settings() }
             #endif
         }
+        #if os(iOS)
+          // A window can also grow from here straight to three columns.
+          .onAppear { visibility = .all }
+        #endif
       } else {
         #if os(iOS)
           GeometryReader { bounds in

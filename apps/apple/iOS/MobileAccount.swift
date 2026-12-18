@@ -58,12 +58,16 @@
               .regularMaterial, in: .rect(cornerRadius: 16))
           }
         }
+        // Only a button clears the failure. If the page closes first, the next one shows it.
         .alert(
           text("registration.setupFailed"),
-          isPresented: Binding(get: { failed && visible }, set: { if !$0 { failed = false } })
+          isPresented: Binding(get: { failed && visible }, set: { _ in })
         ) {
-          Button(text("common.retry"), action: retry)
-          Button(text("common.cancel"), role: .cancel) {}
+          Button(text("common.retry")) {
+            failed = false
+            retry()
+          }
+          Button(text("common.cancel"), role: .cancel) { failed = false }
         }
         .onAppear { visible = true }
         .onDisappear { visible = false }
@@ -410,7 +414,6 @@
       .onChange(of: state) {
         recovery = ""
         emptyRecovery = false
-        failed = false
         signingOut = false
         deleting = false
         trusted = nil
