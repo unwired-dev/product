@@ -154,7 +154,7 @@ extension IMAPReader {
 
   func recovered(_ item: IMAPState.Intent) async throws -> Outcome? {
     guard item.blocked else { return nil }
-    let data = try await transport.imap(.receipt(item.id), session: "")
+    let data = try await transport.imap(.receipt(item.id), session: nil)
     let reply = try JSONDecoder().decode(Receipt.self, from: data)
     guard let copied = reply.copied else { return nil }
     if !copied { return .applied(reply.mapping) }

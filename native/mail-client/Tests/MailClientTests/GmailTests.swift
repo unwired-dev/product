@@ -55,7 +55,8 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore {
 
   init(count: Int, account: String = "account", profile: String? = nil) {
     scope = MailboxScope(
-      account: account, connection: UUID().uuidString, epoch: "1", generation: "1",
+      account: account, connection: .init(stringLiteral: UUID().uuidString), epoch: "1",
+      generation: "1",
       profile: profile)
     for index in 1...count { labels[String(index)] = ["INBOX", "UNREAD", "Label_2"] }
   }
@@ -199,7 +200,9 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore {
           ["mimeType": "text/plain", "body": ["attachmentId": "text", "size": bytes.count]],
         ],
       ]
-      return json(["id": message.id, "threadId": message.threadId, "payload": payload])
+      return json([
+        "id": message.id, "threadId": message.threadId?.rawValue ?? "", "payload": payload,
+      ])
     case .profile: return json(["historyId": String(head), "messagesTotal": labels.count])
     case .labels:
       labelReads += 1

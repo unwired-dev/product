@@ -20,11 +20,11 @@ import MailDomain
   private var running: Task<Void, Never>?
   private var wake: Task<Void, Never>?
   private var nextWake: Double?
-  private var retryAt = [String: Double]()
+  private var retryAt = [Draft.ID: Double]()
   private var needsPass = false
   private var active = false
   private var generation = 0
-  private var answers = [String: (entry: OutboxEntry, answer: DeliveryAnswer, at: Double)]()
+  private var answers = [Draft.ID: (entry: OutboxEntry, answer: DeliveryAnswer, at: Double)]()
 
   init(
     _ repository: DraftRepository, delivery: any DeliveryOperations,
@@ -36,9 +36,9 @@ import MailDomain
   }
 
   // Resolve each sender once for the Profile's saved Drafts, without attempting delivery.
-  package func draftWarnings(_ drafts: [Draft]) -> Set<String> {
+  package func draftWarnings(_ drafts: [Draft]) -> Set<Draft.ID> {
     let connections = Set(drafts.map(\.connection))
-    var verified = [String: String]()
+    var verified = [MailboxScope.Connection.ID: String]()
     for connection in connections {
       if let mailbox = try? vault.sender(connection), mailbox.access == .verified {
         verified[connection] = mailbox.address
@@ -163,7 +163,7 @@ import MailDomain
         if retiring || entry.claim != nil
           || document.drafts.contains(where: { $0.id == restored.id })
         {
-          restored.id = UUID().uuidString.lowercased()
+          restored.id = .unique()
         }
         document.drafts.append(restored)
         attempted = restored
@@ -232,7 +232,7 @@ import MailDomain
     }
   }
 
-  private func retry(_ id: String) {
+  private func retry(_ id: Draft.ID) {
     let date = now() + 30_000
     retryAt[id] = date
     schedule(at: date)
@@ -332,7 +332,7 @@ import MailDomain
   }
 
   private func verified(
-    _ connection: String, address: String? = nil, epoch: String?,
+    _ connection: MailboxScope.Connection.ID, address: String? = nil, epoch: String?,
     provider: DeliveryProvider
   ) async throws -> DeliveryMailbox {
     func current() throws -> DeliveryMailbox {

@@ -58,7 +58,7 @@ package actor ArchiveTranscript: GmailTransport {
     let id = message.id
     let expected = id == target ? thread : id
     if let desired {
-      guard message.threadId == expected else { throw .invalidated }
+      guard message.threadId?.rawValue == expected else { throw .invalidated }
       let reply: Reply
       if id == target && replies.indices.contains(requests) {
         reply = replies[requests]
@@ -95,7 +95,7 @@ package actor ArchiveTranscript: GmailTransport {
 /// The encrypted mailbox and action queue are owned by the vault and worker.
 public struct PilotTrace: Decodable, Sendable {
   public struct Scenario: Decodable, Sendable {
-    package let connection: String
+    package let connection: MailboxScope.Connection.ID
     let replies: [ArchiveTranscript.Reply]
   }
 
@@ -127,7 +127,7 @@ public struct PilotTrace: Decodable, Sendable {
   public func provider(for scenario: Scenario, directory: URL) throws -> any GmailTransport {
     let scope = MailboxScope(
       account: account, connection: scenario.connection, epoch: "1", generation: UUID().uuidString)
-    let file = directory.appending(path: scenario.connection + ".json")
+    let file = directory.appending(path: scenario.connection.rawValue + ".json")
     return try ArchiveTranscript(
       scope: scope, target: target, replies: scenario.replies, file: file, unread: unreadIDs)
   }

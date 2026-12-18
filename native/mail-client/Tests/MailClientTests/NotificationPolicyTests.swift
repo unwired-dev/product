@@ -70,7 +70,7 @@ import Testing
   let sink = NotificationFixture()
   let policy = sink.policy(DraftFixture())
   let row = InboxMessage(
-    id: "m", threadId: "t", sender: "", address: "from@example.org",
+    id: "m", thread: "t", sender: "", address: "from@example.org",
     subject: "private", preview: "", receivedAt: "", labels: ["INBOX", "UNREAD"],
     recipients: nil, attachment: nil, list: nil)
   var read = row, archived = row
@@ -114,7 +114,8 @@ import Testing
   }
   let rows = ["one", "two"].map { id in
     InboxMessage(
-      id: id, threadId: id, sender: "", address: "from@example.org", subject: "", preview: "",
+      id: id, thread: .init(stringLiteral: id), sender: "", address: "from@example.org",
+      subject: "", preview: "",
       receivedAt: "", labels: ["INBOX", "UNREAD"], recipients: nil, attachment: nil, list: nil)
   }
   await policy.arrived(rows, in: sink.scope)
@@ -126,7 +127,8 @@ import Testing
   let policy = sink.policy(DraftFixture())
   let rows = ["one", "two", "three"].map { id in
     InboxMessage(
-      id: id, threadId: id, sender: "", address: "from@example.org", subject: "", preview: "",
+      id: id, thread: .init(stringLiteral: id), sender: "", address: "from@example.org",
+      subject: "", preview: "",
       receivedAt: "", labels: ["INBOX", "UNREAD"], recipients: nil, attachment: nil, list: nil)
   }
   sink.refuses = ["one"]
@@ -186,7 +188,7 @@ import Testing
   let sink = NotificationFixture()
   let policy = sink.policy(DraftFixture())
   let row = InboxMessage(
-    id: "m", threadId: "t", sender: "", address: "from@example.org",
+    id: "m", thread: "t", sender: "", address: "from@example.org",
     subject: "private", preview: "", receivedAt: "", labels: ["INBOX", "UNREAD"],
     recipients: nil, attachment: nil, list: nil)
   let quiet = #"{"profile":"personal","fields":{"quietUntil":{"value":8640000000000000,"at":1}}}"#

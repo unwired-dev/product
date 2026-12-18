@@ -1522,6 +1522,12 @@ connection incarnation in references to provider data. Include folder identity
 and UIDVALIDITY for IMAP UIDs. An email address, row index or bare provider ID
 is never sufficient to select an owner.
 
+Declare one as [`Identifier`](../../native/mail-client/Sources/MailDomain/Identifier.swift)
+of its owner, as `Draft.ID` and `MailboxScope.Connection.ID` do. It is never
+empty and is encoded as the bare string, so stored documents and Private Sync
+records keep their format. Use its `rawValue` only where a value leaves the
+typed code: the vault, a notification's `userInfo`, a document key or a digest.
+
 Keep the semantic document, safe display values and immutable, `Sendable`
 snapshots here. Keep SDK objects, credential-bearing transport envelopes, private
 keys, provider tokens and mutable reference graphs out. Define capabilities only at boundaries

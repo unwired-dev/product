@@ -29,8 +29,8 @@
 
     private func folderName(_ index: Int, _ folder: String) -> String {
       if folder == "ARCHIVED" { return catalog.text("mailboxes.archive") }
-      let id = connections[index].workers.first?.scope.connection.id ?? ""
-      return folders[id]?.first { $0.id == folder }?.name ?? folder
+      let id = connections[index].workers.first?.scope.connection.id
+      return id.flatMap { folders[$0] }?.first { $0.id == folder }?.name ?? folder
     }
 
     /// The list's title for the window's destination.
@@ -85,7 +85,7 @@
           self.catalog.text("inbox.rowLabel_mailbox", values: ["row": row, "mailbox": name])
         }
         return (
-          "mailbox:" + id, provider + " · " + name,
+          "mailbox:" + id.rawValue, provider + " · " + name,
           rows.map { $0.labeled(label($0.title)) }
         )
       }

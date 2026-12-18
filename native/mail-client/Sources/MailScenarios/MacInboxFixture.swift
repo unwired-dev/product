@@ -11,7 +11,7 @@ public enum MacInboxFixture: String, CaseIterable, Sendable {
 
   private func scope(empty: Bool) -> MailboxScope {
     MailboxScope(
-      account: empty ? "mac-no-mail" : "mac-design", connection: rawValue,
+      account: empty ? "mac-no-mail" : "mac-design", connection: .init(stringLiteral: rawValue),
       epoch: "1", generation: "1", profile: rawValue)
   }
 
@@ -123,7 +123,7 @@ private actor DesignMailbox: GmailTransport {
       guard message.scope == scope else { throw MailboxFailure.invalidated }
       var labels = changes[id] ?? (unread.contains(id) ? ["INBOX", "UNREAD"] : ["INBOX"])
       if case .modify(_, let add, let remove) = request {
-        guard message.threadId == thread else { throw MailboxFailure.invalidated }
+        guard message.threadId?.rawValue == thread else { throw MailboxFailure.invalidated }
         labels.subtract(remove)
         labels.formUnion(add)
         var updated = changes

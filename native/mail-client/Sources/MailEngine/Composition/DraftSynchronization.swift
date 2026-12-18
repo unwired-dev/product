@@ -2,7 +2,7 @@ import Foundation
 import MailDomain
 
 private struct Publication {
-  let id: String
+  let id: Draft.ID
   let prior: DraftBase?
   let local: Draft?
 
@@ -42,7 +42,7 @@ private func same(_ lhs: Draft?, _ rhs: Draft?) -> Bool {
 
 extension DraftDocument {
   // Only edits that differ from a confirmed publication can be stranded by a failed pass.
-  fileprivate var unconfirmed: Set<String> {
+  fileprivate var unconfirmed: Set<Draft.ID> {
     let bases = Dictionary(uniqueKeysWithValues: synced.map { ($0.id, $0) })
     return Set(
       drafts.compactMap { draft in
@@ -55,11 +55,11 @@ extension DraftDocument {
 
   // A sealed record version names one immutable value. An absent, unreadable,
   // replayed or unsupported record cannot authorize an overwrite or deletion.
-  fileprivate mutating func merge(_ pull: (records: [DraftRecordValue], unreadable: [String]))
+  fileprivate mutating func merge(_ pull: (records: [DraftRecordValue], unreadable: [Draft.ID]))
     throws -> Merge
   {
     var result = Merge()
-    var removed = [String: (draft: Draft, version: Int)]()
+    var removed = [Draft.ID: (draft: Draft, version: Int)]()
     var skipped = Set(pull.unreadable)
     // An ordinary admission hides the Draft locally. Until Undo closes,
     // a background sync must neither retire it remotely nor import it again.
@@ -128,12 +128,13 @@ extension DraftDocument {
     // A peer's copy can arrive before its tombstone. Follow only an
     // untouched copy of the exact publication the tombstone replaced.
     // Untagged or ambiguous siblings stay available for explicit selection.
-    var matches = [String: [(Draft, Draft)]]()
+    var matches = [Draft.ID: [(Draft, Draft)]]()
     for record in bases.values where record.version == 1 {
       guard let copy = record.draft, copy.conflict == true, copy == listed[copy.id],
-        let marker = copy.id.range(of: "-conflict-", options: .backwards),
-        let source = removed[String(copy.id[..<marker.lowerBound])],
-        copy.id[marker.upperBound...].hasPrefix("v\(source.version)-")
+        let marker = copy.id.rawValue.range(of: "-conflict-", options: .backwards),
+        let root = Draft.ID(rawValue: String(copy.id.rawValue[..<marker.lowerBound])),
+        let source = removed[root],
+        copy.id.rawValue[marker.upperBound...].hasPrefix("v\(source.version)-")
       else { continue }
       var rebound = source.draft
       rebound.id = copy.id
@@ -193,7 +194,7 @@ extension DraftRepository {
     try await task.value
   }
 
-  private func pass(_ pending: inout Set<String>) async throws -> Bool {
+  private func pass(_ pending: inout Set<Draft.ID>) async throws -> Bool {
     let current = try await read().document
     pending = current.unconfirmed
     let known = Set(current.drafts.map(\.id) + current.synced.map(\.id))

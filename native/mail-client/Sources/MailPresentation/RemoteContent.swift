@@ -1,4 +1,5 @@
 import Foundation
+import MailDomain
 import MailEngine
 import Observation
 import SwiftUI
@@ -32,7 +33,9 @@ import WebKit
 
   public var policy: Policy { saved.policy }
 
-  func policy(for connection: String) -> Policy { saved.overrides[connection] ?? saved.policy }
+  func policy(for connection: MailboxScope.Connection.ID) -> Policy {
+    saved.overrides[connection.rawValue] ?? saved.policy
+  }
 
   public func choose(_ policy: Policy) {
     var next = saved

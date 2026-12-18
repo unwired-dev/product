@@ -1,28 +1,32 @@
 import Foundation
 
-public typealias DraftRecordValue = (id: String, version: Int, updatedAt: Double, draft: String?)
-public typealias DraftJournal = (id: String, document: String, token: String)
+public typealias DraftRecordValue = (
+  id: Draft.ID, version: Int, updatedAt: Double, draft: String?
+)
+public typealias DraftJournal = (id: Draft.ID, document: String, token: String)
 
 // Only this editor's checkpoints may be removed along with an empty Draft.
-public typealias EmptyDraftClose = (id: String, tokens: Set<String>)
+public typealias EmptyDraftClose = (id: Draft.ID, tokens: Set<String>)
 
 // One account and Trusted Device. Only the repository opens the combined document.
 @MainActor public protocol DraftOperations {
   var accountID: String { get }
-  func profile(_ connection: String) throws -> String
+  func profile(_ connection: MailboxScope.Connection.ID) throws -> String
   func read() async throws -> (revision: Int, document: String?)
   func commit(
     _ document: String, expected: Int, keep: [String], consuming: String?,
     closingEmpty: EmptyDraftClose?
   ) async throws -> Int
   func recoveries() async throws -> [DraftJournal]
-  func journal(id: String, document: String, assets: [String]) async throws -> String
-  func forget(id: String, token: String) async throws
+  func journal(id: Draft.ID, document: String, assets: [String]) async throws -> String
+  func forget(id: Draft.ID, token: String) async throws
   func pickedBytes(_ url: URL) async throws -> Data
   func store(id: String, bytes: Data) async throws -> String
   func bytes(id: String, digest: String) async throws -> Data
   func download(id: String, digest: String, size: Int) async throws -> Data
   func upload(id: String, digest: String, size: Int) async throws
-  func pull(known: [String]) async throws -> (records: [DraftRecordValue], unreadable: [String])
-  func push(id: String, version: Int, draft: String?, expected: Double?) async throws -> Double?
+  func pull(known: [Draft.ID]) async throws -> (
+    records: [DraftRecordValue], unreadable: [Draft.ID]
+  )
+  func push(id: Draft.ID, version: Int, draft: String?, expected: Double?) async throws -> Double?
 }

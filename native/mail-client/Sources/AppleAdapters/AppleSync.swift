@@ -76,7 +76,15 @@ extension AppleSession: PrivateSyncOperations {
   }
 
   public func localMailboxes() throws -> (connections: [SyncConnection], removals: [SyncRemoval]) {
-    try read(vault.localMailboxes)
+    let local = try read(vault.localMailboxes)
+    return (
+      try local.connections.map {
+        (
+          try Self.connection($0.id), $0.record, $0.epoch, $0.published, $0.fresh, $0.usable,
+          $0.observed
+        )
+      }, local.removals
+    )
   }
   public func descriptors(readback: Bool) async throws -> [String: SyncedDescriptor] {
     try await run { try await vault.descriptors(readback: readback) }
@@ -88,22 +96,24 @@ extension AppleSession: PrivateSyncOperations {
       try await vault.publish(record, epoch: epoch, removed: removed, revision: revision)
     }
   }
-  public func checkpoint(_ id: String, epoch: String?, published: Bool) throws {
-    try read { try vault.checkpoint(id, epoch: epoch, published: published) }
+  public func checkpoint(_ id: MailboxScope.Connection.ID, epoch: String?, published: Bool) throws {
+    try read { try vault.checkpoint(id.rawValue, epoch: epoch, published: published) }
   }
   public func settleRemovals(_ records: [String]) async throws {
     try await run { try await vault.settleRemovals(records) }
   }
-  public func purgeMailbox(_ id: String) async throws {
-    try await run { try await vault.purgeMailbox(id) }
+  public func purgeMailbox(_ id: MailboxScope.Connection.ID) async throws {
+    try await run { try await vault.purgeMailbox(id.rawValue) }
   }
   public func refreshProfiles() async throws { try await run(vault.refreshProfiles) }
   public func reportActivity() async throws { try await run(vault.reportActivity) }
-  public func assignedProfile(_ connection: String) throws -> String {
-    try read { try vault.assignedProfile(connection) }
+  public func assignedProfile(_ connection: MailboxScope.Connection.ID) throws -> String {
+    try read { try vault.assignedProfile(connection.rawValue) }
   }
-  public func assign(_ connection: String, to profile: String) async throws -> Bool {
-    try await run { try await vault.assign(connection, to: profile) }
+  public func assign(_ connection: MailboxScope.Connection.ID, to profile: String) async throws
+    -> Bool
+  {
+    try await run { try await vault.assign(connection.rawValue, to: profile) }
   }
   public func senderRevisions(account: MailboxScope.Account) throws -> [String: String] {
     try read { try vault.senderRevisions(account: account.id) }
@@ -117,7 +127,7 @@ extension AppleSession: PrivateSyncOperations {
     }
     try await run {
       try await vault.chooseSender(
-        scope.connection.id, account: scope.account.id, profile: profile,
+        scope.connection.id.rawValue, account: scope.account.id, profile: profile,
         epoch: epoch, generation: scope.generation, address: address,
         descriptorRevision: descriptorRevision,
         replacing: replacing)
@@ -132,12 +142,12 @@ extension AppleSession: PrivateSyncOperations {
 }
 
 extension AppleSession {
-  public func mailbox(account: MailboxScope.Account, connection: String, profile: String) throws
-    -> AppleMailbox
-  {
+  public func mailbox(
+    account: MailboxScope.Account, connection: MailboxScope.Connection.ID, profile: String
+  ) throws -> AppleMailbox {
     do {
-      return AppleMailbox(
-        try vault.mailbox(account: account.id, connection: connection, profile: profile))
+      return try AppleMailbox(
+        vault.mailbox(account: account.id, connection: connection.rawValue, profile: profile))
     } catch { throw failure(error) }
   }
 }

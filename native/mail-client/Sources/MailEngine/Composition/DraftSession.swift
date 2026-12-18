@@ -134,7 +134,7 @@ public struct UnsavedDraft {
       && (value.sameContent(as: version) || version.sameContent(as: checkpoints.last?.version))
   }
 
-  private func clearCheckpoints(keeping current: String? = nil) async throws {
+  private func clearCheckpoints(keeping current: Draft.ID? = nil) async throws {
     while let checkpoint = checkpoints.first(where: { $0.version.id != current }) {
       let id = checkpoint.version.id
       if let peer = repository.otherEditor(of: id, besides: self, holding: checkpoint.version) {

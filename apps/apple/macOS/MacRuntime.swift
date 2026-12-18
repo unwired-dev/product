@@ -235,7 +235,7 @@ import Observation
     refresh.outgoingChanged = { [weak self] in self?.version += 1 }
   }
 
-  func defaultSender(_ profile: String) -> String? {
+  func defaultSender(_ profile: String) -> MailboxScope.Connection.ID? {
     identities.first { $0.profile == profile && $0.chosen }?.id
   }
 
@@ -274,7 +274,7 @@ import Observation
   #endif
 
   enum DraftSource {
-    case new(String)
+    case new(MailboxScope.Connection.ID)
     case response(Draft)
     case existing(Draft, restoring: Bool = false)
   }

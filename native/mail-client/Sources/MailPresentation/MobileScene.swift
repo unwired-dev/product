@@ -6,16 +6,19 @@ import Observation
 
 /// Notification payloads are locators, never authority to read a mailbox or send mail.
 nonisolated public enum MailDestination: Equatable, Sendable {
-  case message(account: String, connection: String, epoch: String, message: String)
-  case reminder(account: String, draft: String)
+  case message(
+    account: String, connection: MailboxScope.Connection.ID, epoch: String, message: String)
+  case reminder(account: String, draft: Draft.ID)
   case link(URL)
 
   public init?(notification: [AnyHashable: Any]) {
     guard let account = notification["account"] as? String, !account.isEmpty else { return nil }
-    if let draft = notification["draft"] as? String, !draft.isEmpty {
+    if let draft = (notification["draft"] as? String).flatMap(Draft.ID.init) {
       self = .reminder(account: account, draft: draft)
     } else {
-      guard let connection = notification["connection"] as? String, !connection.isEmpty,
+      guard
+        let connection = (notification["connection"] as? String).flatMap(
+          MailboxScope.Connection.ID.init),
         let epoch = notification["epoch"] as? String, !epoch.isEmpty,
         let message = notification["message"] as? String, !message.isEmpty
       else { return nil }
@@ -25,7 +28,7 @@ nonisolated public enum MailDestination: Equatable, Sendable {
 }
 
 extension Draft.Sender {
-  var choiceID: [String] { [connection, address] }
+  var choiceID: [String] { [connection.rawValue, address] }
 
   // Same allow-list as mail-core's withMailLink. A link cannot choose From or a reply thread.
   func message(link: URL) throws -> Draft {
@@ -56,7 +59,9 @@ extension InboxConnection {
   // Scene restoration lives outside the vault. Never write an address, query or mail identifier there.
   func bookmark(_ message: String? = nil) -> String {
     let scope = worker.scope
-    return digest([scope.account.id, profile, scope.connection.id, scope.connection.epoch, message])
+    return digest([
+      scope.account.id, profile, scope.connection.id.rawValue, scope.connection.epoch, message,
+    ])
   }
 
   var profileBookmark: String { digest([worker.scope.account.id, profile]) }
@@ -615,7 +620,8 @@ struct InboxFilter: Equatable {
       ["message", "thread"].contains(kind),
       path.count == 1, let id = path[0].removingPercentEncoding, !id.isEmpty,
       Set(items.map(\.name)).count == items.count,
-      let mailbox = items.first(where: { $0.name == "mailbox" })?.value,
+      let mailbox = items.first(where: { $0.name == "mailbox" })?.value
+        .flatMap(MailboxScope.Connection.ID.init),
       items.allSatisfy({
         $0.name == "mailbox" || ($0.name == "profileId" && $0.value == profile)
           || ($0.name == "folder" && $0.value == "INBOX")
@@ -664,7 +670,7 @@ struct InboxFilter: Equatable {
     }
     let sender = mailbox.sender.receiving(headers, among: identities)
     let draft = sender.response(
-      kind, message: message.id, thread: message.threadId,
+      kind, message: message.id, thread: message.thread,
       subject: message.subject, headers: headers, received: message.receivedAt,
       readable: body.plainText,
       identities: identities.map(\.address), files: reader?.attachments ?? [])
@@ -688,7 +694,7 @@ struct InboxFilter: Equatable {
     } catch { return nil }
   }
 
-  func answerRecovery(id: String, profile: String, restore: Bool) {
+  func answerRecovery(id: Draft.ID, profile: String, restore: Bool) {
     guard recoveryProfile == profile else { return }
     if restore { open(id: id, recovering: true); return }
     opening = true
@@ -700,7 +706,7 @@ struct InboxFilter: Equatable {
   }
 
   func open(
-    new: Draft? = nil, id: String? = nil, recovering: Bool = false, reminder: Bool = false,
+    new: Draft? = nil, id: Draft.ID? = nil, recovering: Bool = false, reminder: Bool = false,
     forwarding: [@Sendable () async throws -> Data]? = nil
   ) {
     guard !retired, !opening, composer == nil else { return }

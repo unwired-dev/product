@@ -9,7 +9,7 @@ import MailDomain
   public enum Action: Sendable { case archive, read }
   public let outbox: OutboxProcessor
   public let workers: [MailboxWorker]
-  package let reminders: (String) async -> [String: Int]
+  package let reminders: (String) async -> [Draft.ID: Int]
   public var outgoingChanged: (() -> Void)?
   public var drafts: DraftRepository { outbox.repository }
 
@@ -22,13 +22,15 @@ import MailDomain
     return (try? drafts.vault.profile(first.connection.id)) == first.profile
   }
 
-  private let route: (String) -> String?
+  private let route: (String) -> MailboxScope.Connection.ID?
   private let refreshReminderPreferences: () async -> Void
   private let reconcile: ([(MailboxScope, Int?)]) async -> Void
-  private var running = [String: Task<Result, Never>]()
+  private var running = [MailboxScope.Connection.ID: Task<Result, Never>]()
   private enum Signal { case push(String), idle }
-  private var pendingSignal = [String: Signal]()
-  private enum Observation: Hashable { case idle(String), backfill(String) }
+  private var pendingSignal = [MailboxScope.Connection.ID: Signal]()
+  private enum Observation: Hashable {
+    case idle(MailboxScope.Connection.ID), backfill(MailboxScope.Connection.ID)
+  }
   private var observers = [Observation: Task<Void, Never>]()
   private var retired = false
   public private(set) var active = false
@@ -42,15 +44,15 @@ import MailDomain
   private var queued = false
   private var reconciling: Task<Void, Never>?
   private var dirty = false
-  public private(set) var progress = [String: MailboxProjection.Coverage]()
+  public private(set) var progress = [MailboxScope.Connection.ID: MailboxProjection.Coverage]()
 
   public init(
     outbox: OutboxProcessor, workers: [MailboxWorker],
     hold: @escaping (@escaping @MainActor () -> Void) -> Bool,
-    release: @escaping () -> Void, route: @escaping (String) -> String?,
+    release: @escaping () -> Void, route: @escaping (String) -> MailboxScope.Connection.ID?,
     refreshReminderPreferences: @escaping () async -> Void = {},
     reconcile: @escaping ([(MailboxScope, Int?)]) async -> Void,
-    reminders: @escaping (String) async -> [String: Int] = { _ in [:] },
+    reminders: @escaping (String) async -> [Draft.ID: Int] = { _ in [:] },
     retryDelay: Duration = .seconds(2)
   ) {
     self.outbox = outbox
@@ -266,7 +268,7 @@ import MailDomain
   /// Only the opaque identifiers in the delivered notification are authoritative.
   /// The worker resolves the current row and revalidates it inside queue intake.
   public func perform(
-    _ action: Action, account: String, connection: String, epoch: String,
+    _ action: Action, account: String, connection: MailboxScope.Connection.ID, epoch: String,
     message: String
   ) async throws {
     guard !retired, !epoch.isEmpty, !message.isEmpty,

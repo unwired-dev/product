@@ -177,7 +177,9 @@ extension OutboxProcessor {
     confirmRepeat: @MainActor () async -> Bool = { false }
   ) async throws -> InvitationStatus {
     guard let context = reader.context, let event = reader.invitation else { return .unavailable }
-    let key = [context.scope.connection.id, event.uid, String(describing: event.recurrence)]
+    let key = [
+      context.scope.connection.id.rawValue, event.uid, String(describing: event.recurrence),
+    ]
     guard responding.insert(key).inserted else { throw DraftFailure.busy }
     defer { responding.remove(key) }
     let status = try await invitationStatus(reader)
@@ -219,7 +221,7 @@ extension OutboxProcessor {
     draft.body = Draft.paragraphs(choice.rawValue.capitalized)
     draft.response = .init(
       .reply, message: source.id, connection: mailbox.connection,
-      thread: mailbox.provider == .gmail ? source.threadId : nil, inReplyTo: reader.messageID,
+      thread: mailbox.provider == .gmail ? source.thread : nil, inReplyTo: reader.messageID,
       references: [reader.messageID].compactMap(\.self))
     let token = UUID().uuidString.lowercased().replacing("-", with: "")
     let frozen = try await freezeMessage(

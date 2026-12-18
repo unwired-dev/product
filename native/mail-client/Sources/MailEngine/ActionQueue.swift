@@ -3,7 +3,8 @@ import MailDomain
 
 // The vault generation expires on process restart. The connection epoch survives it.
 struct MailboxOwner: Codable, Equatable, Sendable {
-  let account, connection, profile: String
+  let account, profile: String
+  let connection: MailboxScope.Connection.ID
   let epoch: String?
 
   init(_ scope: MailboxScope, profile: String) {
@@ -218,7 +219,7 @@ struct InboxState: Codable, Sendable {
   func validate(_ target: InboxMessage) throws {
     guard
       isGraph ? GraphReader.valid(target.id) : target.id.wholeMatch(of: #/[0-9A-Za-z]+/#) != nil,
-      !target.threadId.isEmpty,
+      target.thread != nil,
       !messages.contains(where: { $0.id == target.id && !target.identifies($0) })
     else { throw MailboxFailure.invalidated }
   }
@@ -306,7 +307,7 @@ actor ActionQueue {
 
   func drain(_ worker: MailboxWorker, recovery: (UUID, MailboxWorker.Recovery)? = nil) async throws
   {
-    let key = [worker.scope.account.id, worker.scope.connection.id]
+    let key = [worker.scope.account.id, worker.scope.connection.id.rawValue]
     let line = lines[key] ?? WaitLine()
     lines[key] = line
     try await line.run { try await worker.dispatch(recovery) }

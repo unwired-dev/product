@@ -10,12 +10,12 @@ public enum MailView: Sendable, Equatable {
     case spam = "SPAM"
     case trash = "TRASH"
   }
-  case inboxes, pins, unified(Role), folder(connection: String, name: String)
+  case inboxes, pins, unified(Role), folder(connection: MailboxScope.Connection.ID, name: String)
 }
 
 extension MailboxWorker.Row {
   // The maintained Pins record identifies IMAP by UIDVALIDITY, UID and folder.
-  var pinKey: String { imap == nil && !message.threadId.isEmpty ? message.threadId : message.id }
+  var pinKey: String { (imap == nil ? message.thread?.rawValue : nil) ?? message.id }
 }
 
 public struct MailboxProjection: Sendable {
@@ -54,7 +54,7 @@ public struct MailboxProjection: Sendable {
       id = ID(
         thread: ThreadID(
           scope: scope, profile: profile,
-          thread: message.threadId.isEmpty ? message.id : message.threadId),
+          thread: message.thread?.rawValue ?? message.id),
         message: message.id, receivedAt: message.receivedAt)
     }
 

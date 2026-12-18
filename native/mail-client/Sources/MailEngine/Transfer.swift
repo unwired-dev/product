@@ -8,7 +8,8 @@ import Synchronization
 // only then queues the source's move to Trash: two ordered steps, never one transaction.
 struct Transfer: Codable, Equatable, Sendable {
   struct Destination: Codable, Equatable, Sendable {
-    let account, connection, profile, folder: String
+    let account, profile, folder: String
+    let connection: MailboxScope.Connection.ID
     let epoch: String?
   }
 
@@ -48,7 +49,7 @@ final class TransferPeers: Sendable {
         let live = list.filter { $0.worker != nil }
         return live.isEmpty ? nil : live
       }
-      entries[[worker.scope.account.id, worker.scope.connection.id], default: []].append(
+      entries[[worker.scope.account.id, worker.scope.connection.id.rawValue], default: []].append(
         Entry(worker: worker))
     }
   }
@@ -58,7 +59,9 @@ final class TransferPeers: Sendable {
   func worker(_ destination: Transfer.Destination) -> MailboxWorker? {
     // Load each weak reference once: a lazy view would read it again after it may have cleared.
     entries.withLock { entries in
-      for entry in (entries[[destination.account, destination.connection]] ?? []).reversed() {
+      for entry in (entries[[destination.account, destination.connection.rawValue]] ?? [])
+        .reversed()
+      {
         if let worker = entry.worker { return worker }
       }
       return nil
@@ -183,8 +186,8 @@ extension MailboxWorker {
     else { throw MailboxFailure.invalidated }
     try validate(row, in: inbox)
     let destination = Transfer.Destination(
-      account: target.scope.account.id, connection: target.scope.connection.id,
-      profile: owner.profile, folder: folder, epoch: target.scope.connection.epoch)
+      account: target.scope.account.id, profile: owner.profile, folder: folder,
+      connection: target.scope.connection.id, epoch: target.scope.connection.epoch)
     let id = UUID()
     try await update(expectedRevision: row.searchRevision) { state in
       // Search and history rows of a message still in the Inbox resolve as well as cached ones.

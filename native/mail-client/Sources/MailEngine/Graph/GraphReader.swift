@@ -162,7 +162,7 @@ struct GraphReader: Sendable {
           .lowercased() ?? ""
       }
       return try InboxMessage(
-        id: id, threadId: conversationId == "" ? id : conversationId ?? id,
+        id: id, thread: conversationId.flatMap(ProviderThread.ID.init) ?? .init(rawValue: id),
         sender: name.isEmpty ? address : name, address: address, subject: subject ?? "",
         preview: bodyPreview ?? "",
         receivedAt: date(receivedDateTime), labels: labels,

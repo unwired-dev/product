@@ -17,12 +17,13 @@
       isMicrosoft = index == 2 || index == 3
       isIMAP = index == 4
       scope = .init(
-        account: "fixture", connection: "box\(index)", epoch: "1", generation: "session")
-      file = directory.appending(path: scope.connection.id)
+        account: "fixture", connection: .init(stringLiteral: "box\(index)"), epoch: "1",
+        generation: "session")
+      file = directory.appending(path: scope.connection.id.rawValue)
       let now = Date(timeIntervalSince1970: 1_758_000_000)
       let messages = (1...50).map { number in
         InboxMessage(
-          id: "m\(number)", threadId: "t\(number)", sender: "Sender \(number)",
+          id: "m\(number)", thread: .init(stringLiteral: "t\(number)"), sender: "Sender \(number)",
           address: "sender@example.org", subject: "Update \(number)", preview: "Synthetic message",
           receivedAt: now.addingTimeInterval(-Double(number * 5 + index)).ISO8601Format(),
           labels: ["INBOX", "UNREAD"], recipients: nil, attachment: nil, list: nil)
@@ -79,10 +80,10 @@
       -> String
     { throw .unavailable }
     func discard(_ file: String) throws(MailboxFailure) { throw .unavailable }
-    func imap(_ request: IMAPRequest, session: String) throws -> Data {
+    func imap(_ request: IMAPRequest, session: IMAPSession.ID?) throws -> Data {
       throw MailboxFailure.unavailable
     }
-    func closeIMAP(_ session: String) {}
+    func closeIMAP(_ session: IMAPSession.ID) {}
   }
 
   @Test func unifiedInbox250Threads() async throws {

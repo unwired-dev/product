@@ -4,10 +4,13 @@ import MailContent
 
 extension Draft {
   public struct Sender: Sendable, Equatable {
-    public let connection, address: String
+    public let connection: MailboxScope.Connection.ID
+    public let address: String
     public let signature: [Block]?
 
-    public init(connection: String, address: String, signature: [Block]? = nil) {
+    public init(
+      connection: MailboxScope.Connection.ID, address: String, signature: [Block]? = nil
+    ) {
       self.connection = connection
       self.address = address
       self.signature = signature
@@ -130,7 +133,7 @@ extension Draft.Sender {
 
   /// Headers belong to the receiving connection. The reader supplies its readable alternative only.
   public func response(
-    _ kind: Draft.Response.Kind, message: String, thread: String? = nil,
+    _ kind: Draft.Response.Kind, message: String, thread: ProviderThread.ID? = nil,
     subject: String, headers: [String: String], received: String, readable: String,
     identities: [String] = [], files: [ReceivedAttachment] = []
   ) -> Draft {

@@ -263,7 +263,9 @@ private struct Writer {
   }
   let thread = draft.response?.thread
   let id = provider != .imap && thread?.connection == draft.connection ? thread?.id : nil
-  guard provider == .microsoft || id == nil || id?.wholeMatch(of: #/[0-9A-Za-z]{1,100}/#) != nil
+  guard
+    provider == .microsoft || id == nil
+      || id?.rawValue.wholeMatch(of: #/[0-9A-Za-z]{1,100}/#) != nil
   else { throw DraftFailure.invalid }
   return FrozenMessage(segments: writer.segments, size: writer.size, threadId: id)
 }

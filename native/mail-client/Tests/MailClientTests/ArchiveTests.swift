@@ -59,7 +59,7 @@
     }
 
     struct Scenario: Decodable {
-      let connection: String
+      let connection: MailboxScope.Connection.ID
       let replies: [ArchiveTranscript.Reply]
       let steps: [Step]
     }
@@ -195,7 +195,7 @@
           body: """
             {"historyId":"\(next)","history":[{"id":"\(next)","labelsAdded":[{"message":{"id":"132"}}]}]}
             """)
-      case .metadata(let id) where id.threadId.isEmpty:
+      case .metadata(let id) where id.threadId == nil:
         let labels = await provider.inInbox ? #"["INBOX","UNREAD"]"# : "[]"
         return GmailReply(
           status: 200,
@@ -236,9 +236,9 @@
     try JSONEncoder().encode(file).write(to: url)
   }
 
-  private func scope(_ connection: String, account: String = "test", epoch: String = "1")
-    -> MailboxScope
-  {
+  private func scope(
+    _ connection: MailboxScope.Connection.ID, account: String = "test", epoch: String = "1"
+  ) -> MailboxScope {
     MailboxScope(
       account: account, connection: connection, epoch: epoch, generation: UUID().uuidString)
   }
@@ -305,7 +305,7 @@
     try JSONEncoder().encode(Mailbox.File(revision: 0, document: source.document)).write(to: url)
     let fixture: MobileMailbox = otherMailbox ? .icloud : .gmail
     let vault = ScenarioDrafts()
-    let owner = scope(fixture.rawValue, account: vault.accountID)
+    let owner = scope(.init(stringLiteral: fixture.rawValue), account: vault.accountID)
     let provider = ArchiveTranscript(scope: owner, target: "132", replies: [])
     let mailbox = Mailbox(scope: owner, provider: provider, url: url)
     await mailbox.cacheBodies(source.bodies)
@@ -530,7 +530,7 @@
     let connections = ["first", "second", "work", "other"].map { id in
       let profile = id == "work" ? "work" : "personal"
       let owner = MailboxScope(
-        account: id == "other" ? "other" : "test", connection: id,
+        account: id == "other" ? "other" : "test", connection: .init(stringLiteral: id),
         epoch: "1", generation: "g", profile: profile)
       let provider = ArchiveTranscript(scope: owner, target: "132", replies: [])
       let mailbox = Mailbox(scope: owner, provider: provider, url: url)
@@ -595,7 +595,7 @@
     let connections = ["z", "a", "work", "other"].map { id in
       let profile = id == "work" ? "work" : "personal"
       let owner = MailboxScope(
-        account: id == "other" ? "other" : "test", connection: id,
+        account: id == "other" ? "other" : "test", connection: .init(stringLiteral: id),
         epoch: "1", generation: "g", profile: profile)
       let provider = ArchiveTranscript(scope: owner, target: "132", replies: [])
       let mailbox = Mailbox(scope: owner, provider: provider, url: url)
@@ -674,7 +674,7 @@
     defer { try? FileManager.default.removeItem(at: url) }
     try seed(url, target: "132", count: 2)
     let connections = ["first", "second"].map { id in
-      let owner = scope(id, account: "account")
+      let owner = scope(.init(stringLiteral: id), account: "account")
       let provider = ArchiveTranscript(scope: owner, target: "132", replies: [])
       let mailbox = Mailbox(scope: owner, provider: provider, url: url)
       return InboxConnection(
@@ -753,7 +753,8 @@
     let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     let connections = ["default", "work"].map { profile in
       let owner = MailboxScope(
-        account: "account", connection: profile, epoch: "1", generation: "g", profile: profile)
+        account: "account", connection: .init(stringLiteral: profile), epoch: "1", generation: "g",
+        profile: profile)
       let provider = ArchiveTranscript(scope: owner, target: "132", replies: [])
       let mailbox = Mailbox(scope: owner, provider: provider, url: url)
       return InboxConnection(
@@ -885,7 +886,7 @@
     for name in ["one", "two"] {
       let url = directory.appending(path: name)
       try JSONEncoder().encode(Mailbox.File(revision: 0, document: seed.document)).write(to: url)
-      let owner = scope(name)
+      let owner = scope(.init(stringLiteral: name))
       let provider = ArchiveTranscript(scope: owner, target: "132", replies: [.ok])
       let mailbox = Mailbox(scope: owner, provider: provider, url: url)
       let worker = MailboxWorker(mailbox: mailbox, profile: "personal")
@@ -943,7 +944,7 @@
     for name in ["one", "two"] {
       let url = directory.appending(path: name)
       try JSONEncoder().encode(Mailbox.File(revision: 0, document: seed.document)).write(to: url)
-      let owner = scope(name)
+      let owner = scope(.init(stringLiteral: name))
       let provider = ArchiveTranscript(scope: owner, target: "132", replies: [.ok])
       let mailbox = Mailbox(scope: owner, provider: provider, url: url)
       let worker = MailboxWorker(mailbox: mailbox, profile: "personal")
@@ -963,7 +964,7 @@
     while inbox.model.snapshot == nil { try await Task.sleep(for: .milliseconds(5)) }
     watch.cancel()
     let rows = try #require(inbox.model.snapshot?.rows)
-    for name in ["one", "two"] {
+    for name: MailboxScope.Connection.ID in ["one", "two"] {
       let unread = rows.count { $0.id.thread.scope.connection.id == name && $0.message.unread }
       #expect(inbox.unread[name] == unread)
     }
@@ -1114,7 +1115,7 @@
     var replay: [Observation] = []
     var recoveredOfflineArchive = false
     var reconciledLostUndo = false
-    var pendingRestart: (connection: String, state: Observation)?
+    var pendingRestart: (connection: MailboxScope.Connection.ID, state: Observation)?
 
     for scenario in trace.cases {
       let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)

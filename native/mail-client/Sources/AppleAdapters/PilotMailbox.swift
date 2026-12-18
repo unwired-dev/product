@@ -16,7 +16,7 @@
       self.provider = provider
       scope = provider.scope
       connection = String(format: "%032x", slot)
-      address = provider.scope.connection.id + "@example.test"
+      address = provider.scope.connection.id.rawValue + "@example.test"
       store = PrivateInboxStore(directory: directory, service: identifier + ".private-inbox")
     }
 

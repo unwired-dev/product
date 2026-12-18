@@ -5,7 +5,7 @@ public typealias NotificationRules = (enabled: Bool, local: String?, published: 
 public typealias MailAlert = (message: String, title: String, body: String)
 public typealias MailBatch = (alerts: [MailAlert], permitted: @MainActor (Date) -> Bool)
 public typealias ReminderAlert = (
-  id: String, profile: String, draft: String, dueAt: Int, title: String, body: String
+  id: String, profile: String, draft: Draft.ID, dueAt: Int, title: String, body: String
 )
 
 @MainActor public protocol NotificationOperations: AnyObject {
