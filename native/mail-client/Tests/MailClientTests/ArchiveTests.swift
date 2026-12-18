@@ -982,6 +982,8 @@
     #expect(inbox.unread["two"] == unread)
     let place = try #require(inbox.place)
     #expect(place.view.mailbox == nil && place.view.unified == "ARCHIVE")
+    // The React Native client restores the message from the folder it was listed in.
+    #expect(place.selected?.folder == "ARCHIVED")
 
     let restored = try #require(
       MacInbox(profile: "personal", connections: accounts, restoring: place))
@@ -1019,6 +1021,16 @@
     defer { unknownWatch.cancel() }
     while unknown.place == nil { try await Task.sleep(for: .milliseconds(5)) }
     #expect(unknown.destination == .allInboxes && unknown.place?.selected == nil)
+    // A label the provider removed shows, and is saved as, its mailbox's Inbox.
+    let removed = try #require(
+      MacInbox(
+        profile: "personal", connections: accounts,
+        restoring: try written(#"{"mailbox":"one","folder":"Label_Removed"}"#)))
+    #expect(removed.destination == .mailbox(1, folder: "Label_Removed"))
+    let removedWatch = Task { await removed.observe() }
+    defer { removedWatch.cancel() }
+    while removed.place == nil { try await Task.sleep(for: .milliseconds(5)) }
+    #expect(removed.destination == .mailbox(1, folder: nil) && removed.place?.view.folder == nil)
 
     // A restored Pins window whose Pins cannot be read offers Try Again.
     let vault = PinsVault(account: try #require(accounts.first?.workers.first).scope.account)

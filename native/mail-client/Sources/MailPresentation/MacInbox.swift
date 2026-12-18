@@ -380,10 +380,19 @@
       guard let snapshot = model.snapshot else { return nil }
       let folder = destination.folder
       let selected = model.selection.map { id in
-        MacPlace.Selection(
+        let coverage = snapshot.coverage.first { $0.scope == id.thread.scope }
+        // Pins and Unified Mailboxes name the folder the selected message was listed from.
+        var listed = folder
+        switch destination {
+        case .pins: listed = snapshot.rows.first { $0.id == id }?.folder
+        case .unified:
+          listed = snapshot.rows.first { $0.id == id }?.folder ?? coverage?.folders.first
+        default: break
+        }
+        return MacPlace.Selection(
           mailbox: id.thread.scope.connection.id, id: id.message,
-          epoch: id.thread.scope.connection.epoch, receivedAt: id.receivedAt, folder: folder,
-          pages: snapshot.coverage.first { $0.scope == id.thread.scope }?.revealed)
+          epoch: id.thread.scope.connection.epoch, receivedAt: id.receivedAt,
+          folder: listed == "INBOX" ? nil : listed, pages: coverage?.revealed)
       }
       // The shared place has no Saved Search. Its window reopens in All Inboxes.
       let view: MacPlace.View =
@@ -445,6 +454,12 @@
       ) { [weak self] value in
         // A replaced model's last projection belongs to the view it showed.
         guard let self, model === current else { return nil }
+        // A folder the provider removed lists its mailbox's Inbox, so the window names the Inbox.
+        if case .mailbox(let index, let folder?) = destination, folder != "ARCHIVED",
+          value.coverage.contains(where: { $0.dropped })
+        {
+          destination = .mailbox(index, folder: nil)
+        }
         learn(value)
         guard let restored = pending else { return nil }
         guard current.selection == nil else { pending = nil; return nil }
