@@ -677,8 +677,11 @@ struct MailWindow<Document: View, Settings: View>: View {
             of: word, options: [.caseInsensitive, .diacriticInsensitive],
             range: start..<text.endIndex), !match.isEmpty, let span = Range(match, in: result)
           {
-            result[span].inlinePresentationIntent = .stronglyEmphasized
-            if let ink { result[span].swiftUI.foregroundColor = ink }
+            if let ink {
+              result[span].swiftUI.foregroundColor = ink
+            } else {
+              result[span].inlinePresentationIntent = .stronglyEmphasized
+            }
             start = match.upperBound
           }
         }

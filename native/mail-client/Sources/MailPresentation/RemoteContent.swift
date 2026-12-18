@@ -89,7 +89,7 @@ public final class RemoteImageHost: NSObject, WKScriptMessageHandler {
   public func observe(label: String) async {
     #if os(iOS)
       let symbol = UIImage(
-        systemName: "photo", withConfiguration: UIImage.SymbolConfiguration(pointSize: 21))
+        systemName: "photo", withConfiguration: UIImage.SymbolConfiguration(pointSize: 18))
       let icon = symbol?.pngData()?.base64EncodedString() ?? ""
     #else
       let icon = ""

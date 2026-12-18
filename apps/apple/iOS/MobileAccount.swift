@@ -135,7 +135,7 @@
           }
         }
       }
-      .padding(.vertical, detail == nil ? 0 : 10)
+      .padding(.vertical, detail == nil ? 0 : regular ? 10 : 13)
       .frame(minHeight: detail == nil ? (regular ? 46 : 52) : (regular ? 61 : 68))
     }
   }
@@ -186,14 +186,14 @@
     var body: some View {
       let device = UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone"
       VStack(alignment: .leading, spacing: regular ? 8 : 10) {
-        HStack(spacing: 10) {
+        HStack(spacing: regular ? 10 : 6) {
           Text(text("mailAssistance.title"))
             .font(regular ? .footnote.weight(.semibold) : .subheadline.weight(.semibold))
             .foregroundStyle(colors.secondary).accessibilityAddTraits(.isHeader)
           Label(text("settings.onDevice"), systemImage: "cpu")
-            .labelStyle(.titleAndIcon).font(.footnote.weight(.medium))
-            .foregroundStyle(colors.onDevice)
-        }.padding(.leading, regular ? 14 : 16)
+            .labelStyle(.titleAndIcon).labelIconToTitleSpacing(4)
+            .font(.caption.weight(.semibold)).foregroundStyle(colors.onDevice)
+        }.frame(minHeight: regular ? 16 : 20).padding(.leading, regular ? 14 : 16)
         accountGroup(nil, regular: regular) {
           Toggle(isOn: Binding(get: { enabled(profile) }, set: { setEnabled($0, profile) })) {
             VStack(alignment: .leading, spacing: 2) {
@@ -202,7 +202,8 @@
                 .foregroundStyle(colors.secondary)
             }
           }
-          .tint(colors.accent).padding(.vertical, 10).frame(minHeight: regular ? 61 : 68)
+          .tint(colors.accent).padding(.vertical, regular ? 10 : 13)
+          .frame(minHeight: regular ? 61 : 68)
           Divider()
           PrivacyRow(title: text("mailAssistance.profileTitle"), regular: regular) {
             if profiles.count > 1 {
@@ -593,7 +594,7 @@
               .accessibilityFocused($recoveryError)
               .onAppear { recoveryError = true }
           }
-          Label(text("recovery.lost"), systemImage: "info.circle")
+          Label(text("recovery.lost"), systemImage: "info.circle").labelIconToTitleSpacing(5)
             .font(regular ? .subheadline : .footnote).foregroundStyle(colors.secondary)
             .padding(regular ? 14 : 12).background(colors.quiet, in: .rect(cornerRadius: 10))
           removal.font(bodyFont)
@@ -605,7 +606,11 @@
     }
 
     private var signOut: some View {
-      Button(text("accountRemoval.signOut"), role: .destructive) { signingOut = true }
+      Button(role: .destructive) {
+        signingOut = true
+      } label: {
+        Text(text("accountRemoval.signOut")).foregroundStyle(colors.destructive)
+      }
     }
 
     private var removal: some View {
@@ -676,11 +681,14 @@
         ? [contact, text("registration.account", ["provider": provider])].compactMap { $0 }.joined(
           separator: " · ")
         : (regular ? Page.account.title : text("settings.accountPrivateSync"))
-      return HStack(spacing: regular && !detail ? 12 : 14) {
+      return HStack(spacing: detail ? (regular ? 14 : 18) : (regular ? 12 : 14)) {
         Circle().fill(colors.monogram).frame(width: diameter, height: diameter)
           .overlay {
             #if PILOT_TESTING
-              Text("MN").font(bodyFont.weight(.semibold)).foregroundStyle(.white)
+              Text("MN").font(
+                detail && !regular ? .title3.weight(.semibold) : bodyFont.weight(.semibold)
+              )
+              .foregroundStyle(.white)
             #else
               Image(systemName: "person.fill").foregroundStyle(.white)
             #endif
@@ -695,6 +703,7 @@
         Spacer(minLength: 0)
         if !regular && !detail {
           Image(systemName: "chevron.right").accessibilityHidden(true).font(.caption)
+            .foregroundStyle(colors.secondary)
         }
       }.padding(.horizontal, detail ? (regular ? 18 : 21) : (regular ? 9 : 16))
         .frame(minHeight: detail ? (regular ? 88 : 104) : (regular ? 51 : 76))
@@ -927,7 +936,8 @@
       VStack(alignment: .leading, spacing: 2) {
         Text(title)
         Text(detail).font(.footnote).foregroundStyle(warning ? colors.warning : colors.secondary)
-      }.padding(.vertical, 10).frame(minHeight: regular ? 61 : 68, alignment: .leading)
+      }.padding(.vertical, regular ? 10 : 13)
+        .frame(minHeight: regular ? 61 : 68, alignment: .leading)
     }
 
     private func deviceSymbol(_ device: TrustedDeviceSummary) -> String {
@@ -1411,22 +1421,24 @@
       let aliases = choices.flatMap { choice in
         choice.aliases.map { (sender: $0, primary: choice.sender.address) }
       }
-      if !aliases.isEmpty {
-        group(text("mailboxes.identities")) {
-          ForEach(aliases.indices, id: \.self) { index in
-            if index != 0 { Divider() }
-            HStack {
-              caption(
-                aliases[index].sender.address,
-                text("mailboxes.aliasOf", ["address": aliases[index].primary]))
-              Spacer()
-              Text(text("mailboxes.verified")).foregroundStyle(colors.secondary)
+      VStack(alignment: .leading, spacing: 10) {
+        if !aliases.isEmpty {
+          group(text("mailboxes.identities")) {
+            ForEach(aliases.indices, id: \.self) { index in
+              if index != 0 { Divider() }
+              HStack {
+                caption(
+                  aliases[index].sender.address,
+                  text("mailboxes.aliasOf", ["address": aliases[index].primary]))
+                Spacer()
+                Text(text("mailboxes.verified")).foregroundStyle(colors.secondary)
+              }
             }
           }
         }
+        Text(text("mailboxes.allowSending")).font(regular ? .footnote : .subheadline)
+          .foregroundStyle(colors.secondary).padding(.horizontal, regular ? 14 : 16)
       }
-      Text(text("mailboxes.allowSending")).font(regular ? .footnote : .subheadline)
-        .foregroundStyle(colors.secondary).padding(.horizontal, regular ? 14 : 16)
     }
 
     private func connect(_ account: AccountSession) -> some View {
@@ -1555,7 +1567,11 @@
             .background(
               chosen ? .white : regular ? colors.quiet : colors.content,
               in: .rect(cornerRadius: regular ? 7 : 9)
-            ).accessibilityHidden(true)
+            )
+            .overlay {
+              RoundedRectangle(cornerRadius: 9).strokeBorder(regular ? .clear : colors.rule)
+            }
+            .accessibilityHidden(true)
           VStack(alignment: .leading, spacing: regular ? 2 : 1) {
             Text(text(key + ".name")).fontWeight(regular ? .semibold : .regular)
             Text(detail).font(.footnote)
@@ -1789,6 +1805,10 @@
         .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
         .toolbarVisibility(regular ? .hidden : .automatic, for: .navigationBar)
         .toolbar {
+          ToolbarItem(placement: .principal) {
+            Text(title).font(.headline).foregroundStyle(colors.primary)
+              .accessibilityAddTraits(.isHeader)
+          }
           ToolbarItem(placement: .topBarLeading) {
             Button(text("onboarding.back"), systemImage: "chevron.left") { dismiss() }
               .disabled(busy)
@@ -1799,6 +1819,7 @@
         }
       }
       .tint(colors.ink).interactiveDismissDisabled(busy).privacySensitive()
+      .presentationDragIndicator(regular ? .hidden : .visible)
       .presentationBackground(regular ? AnyShapeStyle(.regularMaterial) : .init(colors.content))
       .task(id: form.lookup == nil ? nil : form.address) {
         guard form.lookup != nil else { return }
@@ -1822,13 +1843,17 @@
       if busy {
         ProgressView().accessibilityLabel(text("imap.connecting"))
       } else {
-        Button(text("imap.signIn")) {
+        Button {
           // A sender whose fields are hidden signs in as the incoming account.
           if !ownSender { form.smtpPassword = "" }
           connect(form)
           form.password = ""
           form.smtpPassword = ""
-        }.fontWeight(.semibold).tint(colors.accent).disabled(form.setup == nil)
+        } label: {
+          // The system otherwise picks a dark label on the accent.
+          Text(text("imap.signIn")).fontWeight(.semibold)
+            .foregroundStyle(form.setup == nil ? AnyShapeStyle(.primary) : AnyShapeStyle(.white))
+        }.tint(colors.accent).disabled(form.setup == nil)
       }
     }
 
@@ -1896,9 +1921,10 @@
           Boxed(
             shown: regular,
             content: TextField("", text: field(port)).keyboardType(.numberPad)
+              .multilineTextAlignment(regular ? .leading : .trailing)
               .foregroundStyle(regular ? colors.primary : colors.secondary)
               .accessibilityLabel(text(portLabel))
-              .frame(minWidth: regular ? 48 : 44, alignment: regular ? .leading : .trailing)
+              .frame(minWidth: regular ? 48 : 32, alignment: regular ? .leading : .trailing)
           ).fixedSize(horizontal: true, vertical: false)
         }
       }

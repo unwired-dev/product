@@ -28,9 +28,10 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
     control.selectedSegmentTintColor = UIColor { @Sendable traits in
       UIColor(MailColors(scheme: traits.userInterfaceStyle == .dark ? .dark : .light).accent)
     }
-    control.setTitleTextAttributes([.foregroundColor: UIColor.white], for: .selected)
+    let font = UIFont.preferredFont(forTextStyle: .subheadline)
+    control.setTitleTextAttributes([.foregroundColor: UIColor.white, .font: font], for: .selected)
     control.setTitleTextAttributes(
-      [.foregroundColor: UIColor.label.withAlphaComponent(0.85)], for: .normal)
+      [.foregroundColor: UIColor.label.withAlphaComponent(0.85), .font: font], for: .normal)
   }()
 
   private extension MobileScene {
