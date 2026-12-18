@@ -44,17 +44,20 @@ final class TransferPeers: Sendable {
 
   func add(_ worker: MailboxWorker) {
     entries.withLock { entries in
-      let key = [worker.scope.account.id, worker.scope.connection.id]
-      entries[key] = (entries[key] ?? []).filter { $0.worker != nil } + [Entry(worker: worker)]
+      entries = entries.compactMapValues { list in
+        let live = list.filter { $0.worker != nil }
+        return live.isEmpty ? nil : live
+      }
+      entries[[worker.scope.account.id, worker.scope.connection.id], default: []].append(
+        Entry(worker: worker))
     }
   }
 
-  // The oldest live worker of the move's generation and Profile: a short-lived one, such as the Outbox's for Sent filing, never
-  // replaces the session's, and its release never removes it.
+  // The newest live session worker: a reauthorized connection's replacement wins over the worker
+  // it retires. Callers still check that it receives the move's generation and Profile.
   func worker(_ destination: Transfer.Destination) -> MailboxWorker? {
     entries.withLock { entries in
-      entries[[destination.account, destination.connection]]?.lazy.compactMap(\.worker)
-        .first { $0.receives(destination) }
+      entries[[destination.account, destination.connection]]?.lazy.compactMap(\.worker).last
     }
   }
 }

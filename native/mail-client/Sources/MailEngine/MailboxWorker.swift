@@ -237,7 +237,8 @@ public actor MailboxWorker {
   public init(
     mailbox: some MailboxStore, profile: String,
     arrived: @escaping @Sendable ([InboxMessage]) async -> Void = { _ in },
-    now: @escaping @Sendable () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) }
+    now: @escaping @Sendable () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) },
+    transferPeer: Bool = true
   ) {
     self.mailbox = mailbox
     if let transport = mailbox as? any GraphTransport, transport.isMicrosoft {
@@ -254,7 +255,7 @@ public actor MailboxWorker {
     owner = MailboxOwner(scope, profile: profile)
     self.now = now
     self.arrived = arrived
-    if imap != nil { TransferPeers.shared.add(self) }
+    if imap != nil && transferPeer { TransferPeers.shared.add(self) }
   }
 
   public func open(profile: String) async throws -> Inbox {
