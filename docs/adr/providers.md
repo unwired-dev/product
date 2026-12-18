@@ -97,7 +97,8 @@ transaction.
   declares the needed capability
   ([ADR 0011](#adr-0011-preserve-provider-native-mail-adapters)): the source
   reads original bytes and the destination accepts a byte-exact APPEND with
-  flags and date. Gmail sources and IMAP destinations, such as iCloud, ship
+  flags and date, and can move the copy to a trustworthy Trash for Undo. A
+  destination's Drafts, All Mail and Trash are not offered. Gmail sources and IMAP destinations, such as iCloud, ship
   first. Gmail and Microsoft destinations and IMAP and Microsoft sources follow
   in [#4392](https://github.com/unwired-dev/product/issues/4392).
 

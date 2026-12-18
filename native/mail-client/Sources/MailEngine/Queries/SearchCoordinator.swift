@@ -337,6 +337,7 @@ public actor SearchCoordinator {
   private func moving() -> (MailboxProjection.Row, Source)? {
     guard !changing, !closed, selection.count == 1,
       let row = current.rows.first(where: { selection.contains($0.id) }), row.message.draft != true,
+      row.message.inView("INBOX"),
       let status = current.coverage.first(where: { $0.scope == row.id.thread.scope }),
       !status.cacheOnly, status.failure == nil, let source = sources[row.id.thread.scope]
     else { return nil }
@@ -412,10 +413,10 @@ public actor SearchCoordinator {
     var outcome = Outcome()
     if let moved {
       guard let source = sources[moved.scope] else { throw MailboxFailure.invalidated }
-      self.moved = nil
       do { try await source.worker.undoTransfer(moved.id) } catch MailboxFailure.deviceRevoked {
         throw await revoke()
       }
+      if self.moved?.id == moved.id { self.moved = nil }
       outcome.changed = 1
       return outcome
     }

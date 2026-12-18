@@ -65,6 +65,7 @@ extension MailboxWorker {
     } else {
       var local = try InboxState.decode(base.document, owner: owner, graph: graph != nil)
       local.pending = nil
+      local.transfers = nil
       state = local
     }
     // The Pins route covers every saved folder, including those outside the unified Inbox.

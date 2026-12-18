@@ -110,7 +110,7 @@ private func firstRow(_ worker: MailboxWorker) async throws -> (
   let row = try #require(rows.first { $0.message.id == "1" })
   try await window.select([row.id])
   let targets = await window.moveTargets()
-  #expect(Set(targets.map(\.folder)) == ["INBOX", "Saved", "Filed", "Bin"])
+  #expect(Set(targets.map(\.folder)) == ["INBOX", "Saved", "Filed"])
   #expect(targets.allSatisfy { $0.scope == target.scope })
   let outcome = try await window.move(to: try #require(targets.first { $0.folder == "Saved" }))
   #expect(outcome.changed == 1 && outcome.hasUndo)
@@ -120,4 +120,23 @@ private func firstRow(_ worker: MailboxWorker) async throws -> (
   #expect(await window.canUndo())
   #expect(try await window.undo().changed == 1)
   #expect(!(await window.canUndo()))
+}
+
+// A renumbered destination folder cannot prove the lost APPEND's outcome: the move stops for the
+// person, the source stays, and discarding it returns the message.
+@Test func renumberedDestinationStopsTheMoveUntilDiscarded() async throws {
+  let (gmail, source, icloud, target) = try await connections()
+  await icloud.loseAppend()
+  let (inbox, row) = try await firstRow(source)
+  let id = try await source.transfer(row, in: inbox, to: target, folder: "Saved")
+  try await source.reconnect()
+  await icloud.resetArchive()
+  try await source.reconnect()
+  let blocked = try await source.read().1.transfers?.first
+  #expect(blocked?.id == id && blocked?.isBlocked == true)
+  #expect(await icloud.appended.count == 1)
+  #expect(await gmail.state("1").contains("INBOX"))
+  try await source.recover(id, .discard)
+  #expect(try await source.read().1.transfers?.isEmpty == true)
+  #expect(try await source.read().1.projected.contains { $0.id == "1" })
 }

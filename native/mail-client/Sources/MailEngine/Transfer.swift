@@ -25,6 +25,8 @@ struct Transfer: Codable, Equatable, Sendable {
   var attempts = 0
   var blocked: Bool?
 
+  var isBlocked: Bool { blocked == true || attempts >= 5 }
+
   var valid: Bool {
     attempts >= 0 && !destination.folder.isEmpty && destination.account == owner.account
       && destination.profile == owner.profile && destination.connection != owner.connection
@@ -56,18 +58,34 @@ private enum TransferFailure: Error { case renumbered }
 extension MailboxWorker {
   nonisolated var takesCopies: Bool { imap != nil }
 
-  // Selectable folders a moved message can go to. Drafts and a server's All Mail are left out.
+  // The same Product Account, connection generation and Profile the move was queued for.
+  nonisolated func receives(_ destination: Transfer.Destination) -> Bool {
+    takesCopies && scope.account.id == destination.account
+      && scope.connection.id == destination.connection
+      && scope.connection.epoch == destination.epoch && owner.profile == destination.profile
+  }
+
+  // Selectable folders a moved message can go to, on a server whose Undo can move the copy to a
+  // trustworthy Trash. Drafts, All Mail and Trash itself are left out.
   func copyFolders() -> [String] {
-    guard imap != nil, let state = published?.imap else { return [] }
+    guard let imap, let state = published?.imap, state.capabilities?.moves == true,
+      state.folders.resolving(imap.transport.imapChoices).unique("trash") != nil
+    else { return [] }
     return state.folders.filter {
-      $0.selectable && !$0.roles.contains("drafts") && !$0.roles.contains("all")
+      $0.selectable && Set($0.roles).isDisjoint(with: ["drafts", "all", "trash"])
     }.map(\.name)
   }
 
   func copyMark(_ folder: String) async throws -> Transfer.Mark {
     guard let imap else { throw MailboxFailure.invalidated }
-    let selection: IMAPReader.Selection = try await imap.session {
-      try await $0.read(.examine(folder))
+    let selection: IMAPReader.Selection = try await imap.session { session in
+      // A folder the server no longer lists is a definite refusal, not a retry.
+      guard
+        try await session.listing().folders.contains(where: {
+          $0.selectable && $0.name.utf8.elementsEqual(folder.utf8)
+        })
+      else { throw IMAPFailure.missingFolder }
+      return try await session.read(.examine(folder))
     }
     guard selection.uidValidity > 0, selection.uidNext > 0 else {
       throw MailboxFailure.unavailable
@@ -134,6 +152,7 @@ extension MailboxWorker {
     let folders = await target.copyFolders()
     guard readsSource, target.takesCopies, target.scope.account == scope.account,
       target.scope.connection.id != scope.connection.id, target.owner.profile == owner.profile,
+      (target.scope.profile ?? owner.profile) == owner.profile,
       folders.contains(where: { $0.utf8.elementsEqual(folder.utf8) }), !row.message.isDraft
     else { throw MailboxFailure.invalidated }
     try validate(row, in: inbox)
@@ -157,12 +176,15 @@ extension MailboxWorker {
   // Before an APPEND could have been sent, Undo drops the move. After the copy, it restores the
   // source from Trash and queues our copy for the destination's Trash. Nothing is expunged.
   func permitsTransferUndo(_ id: UUID) async -> Bool {
-    if moved[id] != nil { return true }
+    if let done = moved[id] {
+      return await TransferPeers.shared.worker(done.transfer.destination)?.receives(
+        done.transfer.destination) == true
+    }
     return (try? await read().1.transfers?.contains { $0.id == id && $0.mark == nil }) == true
   }
 
   func undoTransfer(_ id: UUID) async throws {
-    guard let done = moved.removeValue(forKey: id) else {
+    guard let done = moved[id] else {
       return try await update { state in
         guard let index = state.transfers?.firstIndex(where: { $0.id == id && $0.mark == nil })
         else { throw MailboxFailure.invalidated }
@@ -170,6 +192,9 @@ extension MailboxWorker {
       }
     }
     let transfer = done.transfer
+    guard let target = await TransferPeers.shared.worker(transfer.destination),
+      target.receives(transfer.destination)
+    else { throw MailboxFailure.unavailable }
     try await update { state in
       try state.validate(transfer.message)
       state.pending =
@@ -179,10 +204,9 @@ extension MailboxWorker {
             action: .init(kind: .restore, add: ["INBOX"], remove: ["TRASH"]))
         ]
     }
-    guard let target = await TransferPeers.shared.worker(transfer.destination) else {
-      throw MailboxFailure.unavailable
-    }
+    // A failure here leaves the Undo available: a second restore of a restored message is a no-op.
     try await target.trashCopy(done.uid, of: transfer)
+    moved[id] = nil
   }
 
   // Retry starts the attempts again; discard leaves the source where it is.
@@ -191,7 +215,7 @@ extension MailboxWorker {
       return false
     }
     try await update { state in
-      guard let index = state.transfers?.firstIndex(where: { $0.id == id && $0.blocked == true })
+      guard let index = state.transfers?.firstIndex(where: { $0.id == id && $0.isBlocked })
       else { throw MailboxFailure.invalidated }
       switch action {
       case .retry:
@@ -205,7 +229,7 @@ extension MailboxWorker {
 
   func dispatchTransfers() async throws {
     guard readsSource else { return }
-    for item in try await read().1.transfers ?? [] where item.blocked != true {
+    for item in try await read().1.transfers ?? [] where !item.isBlocked {
       guard let target = await TransferPeers.shared.worker(item.destination) else { continue }
       do {
         try await run(item, into: target)
@@ -229,22 +253,18 @@ extension MailboxWorker {
   }
 
   private func refuse(_ item: Transfer) async throws {
-    try await replace(item, with: nil)
-    rejected = item.id
+    try await update(rejection: item.id) { state in
+      guard let index = state.transfers?.firstIndex(of: item) else {
+        throw MailboxFailure.invalidated
+      }
+      state.transfers?.remove(at: index)
+    }
   }
 
   private func run(_ transfer: Transfer, into target: MailboxWorker) async throws {
     let destination = transfer.destination
-    guard target.scope.account.id == destination.account,
-      target.scope.connection.id == destination.connection,
-      target.scope.connection.epoch == destination.epoch,
-      target.owner.profile == destination.profile, target.takesCopies
-    else { return try await refuse(transfer) }
+    guard target.receives(destination) else { return try await refuse(transfer) }
     var item = transfer
-    guard item.attempts < 5 else {
-      item.blocked = true
-      return try await replace(transfer, with: item)
-    }
     item.attempts += 1
     try await replace(transfer, with: item)
     guard let source = mailbox as? any GmailSource else { throw MailboxFailure.invalidated }

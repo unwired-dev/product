@@ -361,9 +361,14 @@ enum ImapStoredFlag: String, Sendable {
         case .deleted: .deleted
         }
       }
-      let result = try await run { server in
-        try await server.append(
-          rawMessage: message, to: folder, flags: stored, internalDate: date)
+      // A tagged NO or a message over the server's APPENDLIMIT is a refusal: nothing arrived.
+      let result = try await change { server in
+        do {
+          return try await server.append(
+            rawMessage: message, to: folder, flags: stored, internalDate: date)
+        } catch IMAPError.appendLimitExceeded {
+          throw IMAPError.commandFailed("APPENDLIMIT")
+        }
       }
       guard let validity = result.uidValidity?.value, validity > 0, result.uids.count == 1,
         let uid = result.firstUID?.value, uid > 0

@@ -12,6 +12,8 @@ public actor MailboxWorker {
     var source: (segment: String?, original: InboxMessage)?
 
     fileprivate func current(in state: InboxState) -> InboxMessage? {
+      // A message moving to another connection has left every view of this one.
+      if state.transfers?.contains(where: { $0.message.id == message.id }) == true { return nil }
       if let imap {
         guard let state = state.imap, !state.visible([imap]).isEmpty else { return nil }
         if searchRevision != nil { return message }
@@ -278,7 +280,8 @@ public actor MailboxWorker {
     }
     result.cacheOnly = cacheOnly
     result.graph = state.isGraph
-    result.pending = state.imap?.pending?.count ?? state.pending?.count ?? 0
+    result.pending =
+      (state.imap?.pending?.count ?? state.pending?.count ?? 0) + (state.transfers?.count ?? 0)
     result.failedFolders = failedFolders
     result.paused = paused || gmailPause != nil
     result.refreshing = refreshing
@@ -424,7 +427,7 @@ public actor MailboxWorker {
           pending: progress.pending,
           blocked: blockedMove?.token
             ?? state.pending?.first.flatMap { $0.count >= 5 ? $0.id : nil }
-            ?? state.transfers?.first { $0.blocked == true }?.id,
+            ?? state.transfers?.first(where: \.isBlocked)?.id,
           rejected: rejected, labels: state.labels ?? [],
           labelsLimited: state.labelsLimited == true, graphRoles: Set(roles.values),
           imapRoles: imapRoles, imap: folderState,
