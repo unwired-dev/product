@@ -57,10 +57,14 @@ struct PushDevice: Codable, Equatable {
     guard payload["provider"] as? String == "gmail", let route = payload["routeId"] as? String,
       !route.isEmpty
     else { return complete("ignored") }
-    let wake = Wake(id: UUID().uuidString, route: route, complete: complete)
-    Task {
-      try? await Task.sleep(for: deadline)
-      settle(wake.id, "failed")
+    let id = UUID().uuidString
+    let timer = Task {
+      do { try await Task.sleep(for: deadline) } catch { return }
+      settle(id, "failed")
+    }
+    let wake = Wake(id: id, route: route) {
+      complete($0)
+      timer.cancel()
     }
     if let reader {
       self.reader = nil

@@ -416,6 +416,7 @@ struct RemoteTransport: Sendable {
       RemoteContentFetcher.byteLimit + RemoteContentFetcher.headerLimit + 64 * 1024
     private var received = Data()
     private var continuation: CheckedContinuation<Data, any Error>?
+    private var timer: Task<Void, Never>?
     // Whether request bytes may have left.
     private var sent = false
     private var cancelled = false
@@ -434,8 +435,8 @@ struct RemoteTransport: Sendable {
         guard !cancelled else { return continuation.resume(throwing: CancellationError()) }
         self.continuation = continuation
         // The continuous clock keeps counting while the device sleeps, as the budget's does.
-        Task { [weak self] in
-          try? await Task.sleep(until: deadline, clock: .continuous)
+        timer = Task { [weak self] in
+          do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
           guard let self else { return }
           queue.async { self.finish(.failure(RemoteContentError.unavailable)) }
         }
@@ -500,6 +501,7 @@ struct RemoteTransport: Sendable {
     private func finish(_ result: Result<Data, any Error>) {
       guard let continuation else { return }
       self.continuation = nil
+      timer?.cancel()
       connection.cancel()
       // Once the request may have left, failing to reach the server means no answer came back.
       continuation.resume(

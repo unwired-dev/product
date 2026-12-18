@@ -502,4 +502,16 @@ extension PrivateInboxTests {
     #expect(
       PushDevice(token: Data([0x0a, 0xff])) == PushDevice(token: "0aff", environment: "production"))
   }
+
+  @Test(.timeLimit(.minutes(1))) @MainActor func settledWakeReleasesItsDeadlineTimer() async throws
+  {
+    var wakes: PushWakes? = PushWakes(deadline: .seconds(600))
+    weak let released = wakes
+    wakes?.receive(["provider": "gmail", "routeId": "route-a"]) { _ in }
+    // Let the timer start, so it holds the queue while it sleeps.
+    try await Task.sleep(for: .milliseconds(10))
+    wakes?.drop(nil)
+    wakes = nil
+    while released != nil { try await Task.sleep(for: .milliseconds(5)) }
+  }
 }

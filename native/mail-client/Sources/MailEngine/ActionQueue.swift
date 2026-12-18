@@ -301,23 +301,14 @@ struct InboxState: Codable, Sendable {
 // prepare and send a connection's head. Intake and page reads never wait here.
 actor ActionQueue {
   static let shared = ActionQueue()
-  private var waiting: [[String]: [CheckedContinuation<Void, Never>]] = [:]
+  // One small line per connection, kept for the life of the process.
+  private var lines: [[String]: WaitLine] = [:]
 
   func drain(_ worker: MailboxWorker, recovery: (UUID, MailboxWorker.Recovery)? = nil) async throws
   {
     let key = [worker.scope.account.id, worker.scope.connection.id]
-    if waiting[key] != nil {
-      await withCheckedContinuation { waiting[key]?.append($0) }
-    } else {
-      waiting[key] = []
-    }
-    defer {
-      if waiting[key]?.isEmpty == true {
-        waiting[key] = nil
-      } else {
-        waiting[key]?.removeFirst().resume()
-      }
-    }
-    try await worker.dispatch(recovery)
+    let line = lines[key] ?? WaitLine()
+    lines[key] = line
+    try await line.run { try await worker.dispatch(recovery) }
   }
 }

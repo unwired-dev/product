@@ -63,7 +63,7 @@ import MailDomain
     outbox.repository.committed = { [weak self] revision, document, draftsChanged in
       self?.pending(revision, document)
       self?.outgoingChanged?()
-      if draftsChanged { Task { await self?.updateNotifications() } }
+      if draftsChanged { self?.notifications() }
     }
   }
 
@@ -263,10 +263,13 @@ import MailDomain
   }
 
   // A push reads all other saved listings locally. Never publish a partial badge.
-  public func updateNotifications() async {
-    guard !retired else { return }
+  public func updateNotifications() async { await notifications()?.value }
+
+  // Every caller shares the one task that `retire()` cancels.
+  @discardableResult private func notifications() -> Task<Void, Never>? {
+    guard !retired else { return nil }
     dirty = true
-    if let reconciling { return await reconciling.value }
+    if let reconciling { return reconciling }
     let task = Task {
       defer { reconciling = nil }
       while dirty && !retired {
@@ -285,6 +288,6 @@ import MailDomain
       }
     }
     reconciling = task
-    await task.value
+    return task
   }
 }
