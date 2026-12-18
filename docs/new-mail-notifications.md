@@ -13,8 +13,13 @@ sender or rule filtering. [#908](https://github.com/unwired-dev/product/issues/9
 matches content, grouping and actions to the design.
 
 The [Swift registration builds](architecture/swift-client-architecture.md#background-execution-and-notifications)
-share the arrival, badge, Archive, Mark as Read and reminder rules. The
-settings and navigation below describe the maintained release clients.
+share the arrival, badge, Archive, Mark as Read and reminder rules.
+In the Swift iPhone and iPad Settings, Quiet Schedule follows the active
+Mail Profile and synchronizes through encrypted Private Sync. Hours use
+the device’s local clock. The start is included and the end is excluded.
+Matching start and end times cover the full day. Quiet hours suppress
+new mail alerts and reminders due then. Mail and badge updates continue.
+The settings and navigation below describe the maintained release clients.
 
 ## Settings
 

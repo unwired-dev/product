@@ -1,5 +1,31 @@
 import Foundation
 
+// Keep the readable copy only for the lifetime of the system Save to Files panel.
+// Startup removes remnants from a terminated application.
+@MainActor public func withMessagePDF(
+  _ bytes: Data, subject: String,
+  present: @MainActor (URL) async throws -> Bool
+) async throws -> Bool {
+  var stem = subject.components(
+    separatedBy: CharacterSet(charactersIn: "/:").union(.controlCharacters)
+  )
+  .joined(separator: "-").trimmingCharacters(in: .whitespacesAndNewlines)
+  if stem.lowercased().hasSuffix(".pdf") { stem.removeLast(4) }
+  var name = ""
+  var remaining = 251
+  // File URLs on Apple filesystems can expose decomposed accents.
+  for character in stem.decomposedStringWithCanonicalMapping {
+    remaining -= character.utf8.count
+    guard remaining >= 0 else { break }
+    name.append(character)
+  }
+  name = (name.isEmpty ? "Message" : name) + ".pdf"
+  let file = try stageExport(
+    bytes, named: name, under: PrivateInboxStore.Staging.application.messagePDFExports)
+  defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+  return try await present(file)
+}
+
 // Writes `data` as `name` in a new folder under `root` for a system picker to copy, the folders
 // readable by this user only (0700) and the file too (0600). A file name cannot hold a slash or a
 // colon, so each becomes a hyphen; an empty, "." or ".." name is refused. Returns the file; remove

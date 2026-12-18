@@ -39,7 +39,7 @@ extension RegistrationStore {
     session = identity
     // An unanswered removal stays until it is settled; its proposal is the only way to learn whether
     // its confirmed Recovery Key is current.
-    if vault.revocation?.submitted == true { return false }
+    if vault.revocation?.submitted == true || vault.replacement != nil { return false }
     // Never discard a published or unanswered Recovery Key the person has not backed up.
     return !(vault.recoveryKey != nil && (!vault.recoveryKeyConfirmed || !vault.published))
   }

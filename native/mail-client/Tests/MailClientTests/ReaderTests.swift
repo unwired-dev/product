@@ -8,7 +8,7 @@ import Testing
       <a href=" https://example.org/a?x=1&amp;y=2&#9;"><b>Bank</b><small><small> suffix</small></small><span hidden>secret</span></a>
       <a href="javascript:bad()">Text</a><a href="https://example.org/empty">&#8203;</a>
       <img src="&#10;HTTPS://IMAGES.EXAMPLE:443/a%2Fb#one " srcset="secret" alt="Photo" data-remote="42">
-      <img src="https://images.example/caf%E9.jpg">
+      <img src="https://images.example/caf%E9.jpg" width="600" height="180">
       <img src="https://tracker.example/" width="1" height="1" alt="secret">
       <img src="http://images.example/plain"><img src="https://user@images.example/auth">
       """, text: "Plain alternative")
@@ -22,6 +22,8 @@ import Testing
   #expect(rich.document.contains("Čau &amp; &lt;script&gt;"))
   #expect(rich.document.contains(#"<a data-link="0"><b>Bank</b> suffix</a>"#))
   #expect(rich.document.contains(#"<span data-remote="0">Photo</span>"#))
+  #expect(
+    rich.document.contains(#"<span data-remote="1" data-width="600" data-height="180"></span>"#))
   for forbidden in ["<img", "href=", "src=", "example", "secret", "bad()", "42"] {
     #expect(!rich.document.contains(forbidden))
   }

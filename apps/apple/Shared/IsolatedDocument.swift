@@ -1,9 +1,10 @@
-#if PILOT_TESTING
+#if PILOT_TESTING || (os(iOS) && REGISTRATION)
   import MailDomain
   import SwiftUI
   import WebKit
 
   #if os(iOS)
+    import MailPresentation
     typealias PlatformView = UIViewRepresentable
   #else
     typealias PlatformView = NSViewRepresentable
@@ -13,6 +14,12 @@
   struct IsolatedDocument: PlatformView {
     let rich: ReaderBody.Rich
     @Binding var fallback: Bool
+    #if os(iOS)
+      @Environment(\.receivedMessageScale) private var scale
+      @AppStorage("UnwiredFitWideMessages") private var fitWide = true
+      @Environment(\.remoteImageAccess) private var remoteImages
+      @Environment(\.remoteImageLabel) private var imageLabel
+    #endif
 
     // A Mac selection can take one fresh, fully loaded blank view. Never return a
     // used view to the spare slot, even when two windows open messages together.
@@ -21,7 +28,44 @@
     #endif
 
     final class Coordinator: NSObject, WKNavigationDelegate {
-      #if os(macOS)
+      #if os(iOS)
+        let images = RemoteImageHost()
+        var label = ""
+        private var loaded = false
+        private var scale: CGFloat = 1
+        private var fitWide = true
+        private var layout: Task<Void, Never>?
+
+        func webView(_ view: WKWebView, didFinish navigation: WKNavigation!) {
+          loaded = true
+          measure(view)
+          Task { await images.observe(label: label) }
+        }
+
+        func update(_ view: WKWebView, scale: CGFloat, fitWide: Bool) {
+          guard self.scale != scale || self.fitWide != fitWide else { return }
+          self.scale = scale
+          self.fitWide = fitWide
+          if loaded { measure(view) }
+        }
+
+        func stop() {
+          layout?.cancel()
+          images.stop()
+        }
+
+        private func measure(_ view: WKWebView) {
+          layout?.cancel()
+          layout = Task { [scale, fitWide, fail] in
+            guard !Task.isCancelled else { return }
+            do {
+              try await MessageLayout.apply(to: view, scale: scale, fitWide: fitWide)
+            } catch {
+              if !Task.isCancelled { fail() }
+            }
+          }
+        }
+      #else
         var ready = false
 
         func webView(_ view: WKWebView, didFinish navigation: WKNavigation!) {
@@ -68,6 +112,9 @@
       let config = WKWebViewConfiguration()
       config.websiteDataStore = .nonPersistent()
       config.defaultWebpagePreferences.allowsContentJavaScript = false
+      #if os(iOS)
+        config.defaultWebpagePreferences.preferredContentMode = .mobile
+      #endif
       let view = WKWebView(frame: .zero, configuration: config)
       view.allowsLinkPreview = false
       return view
@@ -91,9 +138,18 @@
     }
 
     #if os(iOS)
-      func makeUIView(context: Context) -> WKWebView { makeView(context) }
-      func updateUIView(_ uiView: WKWebView, context: Context) {}
+      func makeUIView(context: Context) -> WKWebView {
+        let view = makeView(context)
+        context.coordinator.images.attach(to: view)
+        return view
+      }
+      func updateUIView(_ uiView: WKWebView, context: Context) {
+        context.coordinator.update(uiView, scale: scale, fitWide: fitWide)
+        context.coordinator.label = imageLabel
+        context.coordinator.images.update(remoteImages)
+      }
       static func dismantleUIView(_ view: WKWebView, coordinator: Coordinator) {
+        coordinator.stop()
         view.navigationDelegate = nil
         view.stopLoading()
       }

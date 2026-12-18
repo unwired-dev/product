@@ -1,7 +1,7 @@
 import Foundation
 
 // Unlike mailbox access, opening local Drafts does not need a live provider grant.
-// Invalidate the handle on replacement, removal or a change to the Profile projection.
+// Invalidate the handle on replacement, removal or a change to Profile ownership.
 @MainActor public final class DraftAccess {
   public typealias Record = (id: String, version: Int, updatedAt: Double, draft: String?)
   private struct Owner: Equatable {
@@ -15,7 +15,7 @@ import Foundation
         product.pending != true, saved.accountRemoval == nil
       else { throw PrivateInboxError.mailboxInvalidated }
       device = product.trustedDeviceId
-      profiles = saved.profiles
+      profiles = try saved.accessProfiles()
       connections = Dictionary(
         saved.connections.map { ($0.id, $0.epoch) }, uniquingKeysWith: { first, _ in first })
     }
@@ -114,15 +114,44 @@ import Foundation
   )
     async throws -> (enabled: Bool, published: String?)
   {
+    let result = try await notifications(
+      connection: connection, epoch: epoch,
+      generation: generation, profile: profile, delivery: true, change: nil)
+    return (result?.enabled == true, result?.published)
+  }
+
+  public func notificationChoice(
+    connection: String, epoch: String, generation: String, profile: String,
+    change: (enabled: Bool, version: Int)?
+  ) async throws -> (enabled: Bool, version: Int) {
+    guard
+      let result = try await notifications(
+        connection: connection, epoch: epoch,
+        generation: generation, profile: profile, delivery: false, change: change)
+    else { throw PrivateInboxError.mailboxInvalidated }
+    return (result.enabled, result.version)
+  }
+
+  private func notifications(
+    connection: String, epoch: String, generation: String, profile: String,
+    delivery: Bool, change: (enabled: Bool, version: Int)?
+  ) async throws -> (enabled: Bool, version: Int, published: String?)? {
     try validate()
     let saved = try store.saved()
     guard let mailbox = saved.connection(connection), mailbox.epoch == epoch,
       store.mailboxGeneration(connection).uuidString == generation,
       try store.profile(of: mailbox, saved: saved) == profile
     else { throw PrivateInboxError.mailboxInvalidated }
-    return try await remote {
-      try await $0.notificationRules(
-        mailbox: mailbox, epoch: epoch, profile: profile, saved: saved.profiles)
+    return try await remote { sync in
+      try await sync.notificationChoice(
+        mailbox: mailbox, epoch: epoch, profile: profile,
+        saved: saved.profiles, delivery: delivery, change: change
+      ) {
+        try validate()
+        guard store.mailboxGeneration(connection).uuidString == generation else {
+          throw PrivateInboxError.mailboxInvalidated
+        }
+      }
     }
   }
 
@@ -184,15 +213,21 @@ import Foundation
 
   // Never hold registration across transport. Recheck the initiating device before
   // accepting a reply or processing a revocation, including for a lazy download.
-  private func remote<T>(signedIn: Bool = true, _ work: (DraftSync) async throws -> T) async throws
-    -> T
-  {
+  func remote<T>(
+    signedIn: Bool = true, requireProof: Bool = false,
+    _ work: (DraftSync) async throws -> T
+  ) async throws -> T {
     try await gate.perform {
       try validate()
       let sync = try store.draftSync(owner: account, signedIn: signedIn)
       do {
         let result = try await gate.released {
-          try await store.requireNotRevoked(sync.product)
+          if requireProof {
+            guard let probe = store.deviceRevoked else { throw RegistrationError.unavailable }
+            if try await probe(sync.product) { throw RegistrationError.revoked }
+          } else {
+            try await store.requireNotRevoked(sync.product)
+          }
           try validate()
           return try await work(sync)
         }
@@ -239,7 +274,299 @@ import Foundation
   }
 }
 
+// Each verified address is sealed to one mailbox incarnation.
+// The message, code, challenge and provider credentials never enter this record.
+private struct VerifiedAliasRecord: SyncedRecord {
+  static let kind = "mailbox-alias"
+  static let field = "address"
+  static let schemaVersion = 1
+
+  let id: String
+  let version: Int
+  let content: String?
+}
+
 extension DraftAccess {
+  private func aliasScope(_ connection: String, generation: String, gmail: Bool = false) throws
+    -> String
+  {
+    _ = try verified(connection, generation: generation)
+    guard let mailbox = try store.saved().connection(connection),
+      (mailbox.receipt.mailProvider == .gmail) == gmail,
+      let epoch = mailbox.epoch, mailbox.published == true
+    else { throw PrivateInboxError.mailboxInvalidated }
+    let record = try store.publishedVault().ring.identifier("mailbox", mailbox.receipt.account)
+    return record + "\n" + epoch + "\n"
+  }
+
+  private func requireAliasSession() throws {
+    let saved = try store.saved()
+    guard let session = store.session, session.provider == saved.provider,
+      session.subject == saved.subject,
+      let expiry = session.tokenExpiresAt, expiry > Date().timeIntervalSince1970
+    else { throw RegistrationError.staleAuthentication }
+    _ = try store.draftSync(owner: account)
+  }
+
+  private func publishAlias(_ alias: String, connection: String, generation: String, token: UUID)
+    async throws
+  {
+    let scope = try aliasScope(connection, generation: generation)
+    let id = scope + alias.lowercased()
+    try await remote { sync in
+      try Task.checkCancellation()
+      let record = VerifiedAliasRecord(id: id, version: 1, content: alias)
+      try requireAliasSession()
+      guard store.aliasChallenges[connection] == token,
+        try aliasScope(connection, generation: generation) == scope
+      else {
+        throw PrivateInboxError.mailboxInvalidated
+      }
+      if try await sync.writeRecord(record, expected: nil) == nil {
+        let read = try await sync.readRecords(VerifiedAliasRecord.self, known: [id])
+        guard
+          read.records.contains(where: {
+            $0.id == id && $0.version == 1 && $0.draft?.lowercased() == alias.lowercased()
+          })
+        else { throw PrivateInboxError.conflict }
+      }
+    }
+    _ = try aliasScope(connection, generation: generation)
+  }
+
+  public func manualAliases(connection: String, generation: String) async throws -> [String] {
+    let scope = try aliasScope(connection, generation: generation)
+    let prior = try store.saved().connection(connection)?.manualProof
+    // Product Sign-In may be absent after relaunch. Only a fresh proof from
+    // the same trusted device can unlock the last confirmed manual proofs.
+    if (store.session?.tokenExpiresAt ?? 0) <= Date().timeIntervalSince1970 {
+      try await remote(signedIn: false, requireProof: true) { _ in }
+      guard try aliasScope(connection, generation: generation) == scope,
+        let proof = try store.saved().connection(connection)?.manualProof, proof.scope == scope,
+        proof.device == owner.device
+      else { throw RegistrationError.staleAuthentication }
+      return proof.addresses
+    }
+    let opened = try await remote { try await $0.readRecords(VerifiedAliasRecord.self, known: []) }
+    let aliases = Self.aliases(opened.records, in: scope)
+    let next = MailboxConnection.ManualProof(scope: scope, device: owner.device, addresses: aliases)
+    return try await gate.perform {
+      guard try aliasScope(connection, generation: generation) == scope else {
+        throw PrivateInboxError.mailboxInvalidated
+      }
+      var saved = try store.saved()
+      let current = saved.connection(connection)?.manualProof
+      guard current != next else { return aliases }
+      guard current == prior else { throw PrivateInboxError.conflict }
+      saved.update(connection) { $0.manualProof = next }
+      try store.save(saved)
+      return aliases
+    }
+  }
+
+  private static func aliases(_ records: [Record], in scope: String) -> [String] {
+    records.compactMap { row -> String? in
+      guard row.version == 1, let alias = row.draft, RegistrationStore.envelopeAddress(alias),
+        row.id == scope + alias.lowercased()
+      else { return nil }
+      return alias
+    }.sorted()
+  }
+
+  public func previousAliases(_ connection: String) throws -> [String] {
+    try validate()
+    guard let mailbox = try store.saved().connection(connection),
+      let history = mailbox.aliasHistory, history.epoch == mailbox.epoch
+    else { return [] }
+    return history.addresses
+  }
+
+  // An old Gmail definition can identify a reply, but only the live Send As
+  // list authorizes delivery. Manual proofs are already published on verification.
+  public func rememberAliases(connection: String, generation: String, current: [String])
+    async throws -> [String]
+  {
+    guard let sender = try sender(connection), sender.generation == generation else {
+      throw PrivateInboxError.mailboxInvalidated
+    }
+    let gmail = sender.provider == .gmail
+    // Recognition must survive a cold launch even if Product Sign-In cannot be restored.
+    func remember(_ learned: [String]) async throws -> [String] {
+      try await gate.perform {
+        _ = try verified(connection, generation: generation, provider: sender.provider)
+        var saved = try store.saved()
+        guard saved.connection(connection)?.epoch == sender.epoch else {
+          throw PrivateInboxError.mailboxInvalidated
+        }
+        let previous = try previousAliases(connection)
+        var seen = Set<String>()
+        let known = (current + previous + learned).filter {
+          RegistrationStore.envelopeAddress($0) && seen.insert($0.lowercased()).inserted
+        }
+        if known != previous {
+          saved.update(connection) {
+            $0.aliasHistory = .init(epoch: sender.epoch, addresses: known)
+          }
+          try store.save(saved)
+        }
+        return known
+      }
+    }
+    let local = try await remember([])
+    guard gmail else { return local }
+    let scope = try aliasScope(connection, generation: generation, gmail: true)
+    let learned = try await remote { sync in
+      let opened = try await sync.readRecords(VerifiedAliasRecord.self, known: [])
+      let known = Self.aliases(opened.records, in: scope)
+      let published = Set(known.map { $0.lowercased() })
+      for alias in current where !published.contains(alias.lowercased()) {
+        try Task.checkCancellation()
+        guard RegistrationStore.envelopeAddress(alias),
+          try aliasScope(connection, generation: generation, gmail: true) == scope
+        else {
+          throw PrivateInboxError.mailboxInvalidated
+        }
+        let record = VerifiedAliasRecord(id: scope + alias.lowercased(), version: 1, content: alias)
+        _ = try await sync.writeRecord(record, expected: nil)
+      }
+      return known
+    }
+    return try await remember(learned)
+  }
+}
+
+// A verification message is a device-local challenge. It must not be a
+// synchronized Draft, an Outbox entry, or a retryable submission.
+extension DraftAccess {
+  @MainActor public final class AliasChallenge {
+    fileprivate let token = UUID()
+    private let access: DraftAccess
+    private let connection, generation, alias: String
+    private var code: String?
+    private var attempts = 0
+    private let deadline = ContinuousClock.now.advanced(by: .seconds(600))
+
+    fileprivate init(access: DraftAccess, connection: String, generation: String, alias: String) {
+      self.access = access
+      self.connection = connection
+      self.generation = generation
+      self.alias = alias
+    }
+
+    private func current() throws -> String {
+      guard access.store.aliasChallenges[connection] == token else {
+        throw PrivateInboxError.mailboxInvalidated
+      }
+      return try access.verified(connection, generation: generation)
+    }
+
+    fileprivate func send() async throws {
+      try await access.gate.perform {
+        try Task.checkCancellation()
+        let address = try current()
+        try access.requireAliasSession()
+        guard let sender = try access.sender(connection), sender.provider != .gmail,
+          RegistrationStore.envelopeAddress(alias), alias.lowercased() != address.lowercased()
+        else { throw PrivateInboxError.mailboxInvalidated }
+        let code = String(Int.random(in: 100_000...999_999))
+        let date = DateFormatter()
+        date.locale = Locale(identifier: "en_US_POSIX")
+        date.timeZone = .gmt
+        date.dateFormat = "EEE, dd MMM yyyy HH:mm:ss Z"
+        let text = [
+          "From: \(alias)", "To: \(alias)", "Date: \(date.string(from: Date()))",
+          "Message-ID: <\(UUID().uuidString)@unwired.invalid>",
+          "Subject: Unwired Mail verification code",
+          "Content-Type: text/plain; charset=us-ascii", "", code, "",
+        ].joined(separator: "\r\n")
+        let permitted: @MainActor () -> Bool = { [self] in
+          !Task.isCancelled && (try? current()) == address
+            && (try? access.requireAliasSession()) != nil
+        }
+        switch sender.provider {
+        case .gmail: throw PrivateInboxError.mailboxInvalidated
+        case .imap:
+          _ = try await access.store.imapSend(
+            segments: [["text": text]], recipients: [alias],
+            connection: connection, address: address, generation: generation, verifying: alias,
+            permitted: permitted)
+        case .microsoftGraph:
+          let reply = try await access.store.graphSend(
+            segments: [["text": text]],
+            connection: connection, address: address, generation: generation, permitted: permitted,
+            gate: access.gate)
+          guard reply["status"] as? Int == 202 else { throw RegistrationError.unavailable }
+        }
+        try Task.checkCancellation()
+        _ = try current()
+        self.code = code
+      }
+    }
+
+    public func verify(_ input: String) async throws -> Bool {
+      guard let code, ContinuousClock.now < deadline, attempts < 5 else {
+        cancel()
+        throw PrivateInboxError.mailboxInvalidated
+      }
+      _ = try current()
+      attempts += 1
+      guard input == code else { return false }
+      self.code = nil
+      defer { cancel() }
+      try await access.publishAlias(
+        alias, connection: connection, generation: generation, token: token)
+      return true
+    }
+
+    public func cancel() {
+      code = nil
+      if access.store.aliasChallenges[connection] == token {
+        access.store.aliasChallenges[connection] = nil
+      }
+    }
+  }
+
+  public func startVerification(connection: String, generation: String, alias: String) async throws
+    -> AliasChallenge
+  {
+    _ = try aliasScope(connection, generation: generation)
+    let candidate = AliasChallenge(
+      access: self, connection: connection, generation: generation, alias: alias)
+    store.aliasChallenges[connection] = candidate.token
+    do {
+      try await candidate.send()
+      return candidate
+    } catch {
+      candidate.cancel()
+      throw error
+    }
+  }
+}
+
+extension DraftAccess {
+  // A default can require renewed authorization and have no active mailbox worker.
+  public func defaultSenders() throws -> [String: (connection: String, address: String)] {
+    struct Preferences: Decodable { let sending: [ProfileSendingRecord]? }
+    try validate()
+    let saved = try store.saved()
+    guard let data = saved.profiles,
+      let sending = try JSONDecoder().decode(Preferences.self, from: data).sending
+    else { return [:] }
+    var defaults = [String: (connection: String, address: String)]()
+    for mailbox in saved.connections {
+      let profile = try store.profile(of: mailbox, saved: saved)
+      guard let identity = sending.first(where: { $0.profile == profile })?.identity,
+        identity.epoch == mailbox.epoch,
+        identity.address == mailbox.receipt.address
+          || RegistrationStore.envelopeAddress(identity.address),
+        try store.publishedVault().ring.identifier("mailbox", mailbox.receipt.account)
+          == identity.record
+      else { continue }
+      defaults[profile] = (mailbox.id, identity.address)
+    }
+    return defaults
+  }
+
   public func sender(_ id: String) throws -> (
     address: String, epoch: String, generation: String, verified: Bool, refused: Bool,
     provider: MailProvider

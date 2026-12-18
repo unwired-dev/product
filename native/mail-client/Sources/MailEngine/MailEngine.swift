@@ -27,8 +27,12 @@ struct CachedBody: Codable {
   static func read(_ mailbox: any MailboxStore, id: String, readOnly: Bool) async throws
     -> CachedBody?
   {
-    guard let store = mailbox as? any CachedBodyStore,
-      let source = try await store.body(id: id, readOnly: readOnly),
+    guard let store = mailbox as? any CachedBodyStore else { return nil }
+    return decode(try await store.body(id: id, readOnly: readOnly), id: id)
+  }
+
+  static func decode(_ source: String?, id: String) -> CachedBody? {
+    guard let source,
       source.utf8.count <= 40 * 1024 * 1024,
       let body = try? JSONDecoder().decode(CachedBody.self, from: Data(source.utf8)),
       body.version == 2, body.id == id, body.excluded != true
@@ -66,6 +70,7 @@ struct BodyAdmission: Sendable {
   let revision: MailboxRevision
   let inbox: [InboxMessage]
   let now: Int64
+  let changed: @Sendable () async -> Void
 
   func save(_ body: CachedBody, in store: any WritableBodyStore) async throws {
     // Match message-body.ts recentWorkingSet. The cached Inbox is capped at 200 rows.
@@ -82,6 +87,7 @@ struct BodyAdmission: Sendable {
       try await store.cache(
         String(decoding: data, as: UTF8.self), id: body.id,
         protectedIDs: protectedIDs, revision: revision)
+      await changed()
     } catch MailboxFailure.conflict {}  // Each window revalidates the row before presentation.
   }
 }
@@ -122,13 +128,23 @@ extension MailboxWorker {
     let saved = cached?.presentation()
     try Task.checkCancellation()
     guard let graph else {
-      let fallback: ReaderContent? = saved.map {
-        ($0.body, cached?.attachments ?? [], nil, cached?.calendar, cached?.headers)
+      // A missing list means the provider has not finished resolving files.
+      // Keep the text readable but prevent Forward from silently dropping them.
+      func content(_ body: ReaderBody, _ cache: CachedBody) -> ReaderContent {
+        (
+          body, cache.attachments ?? [], cache.attachments == nil ? .unavailable : nil,
+          cache.calendar, cache.headers
+        )
       }
-      // Older text-only cache entries lack action headers. Reading their text
-      // does not require fetching attachment or action metadata.
-      if let fallback, cached?.headers == nil ? !actions : saved?.complete == true {
-        return fallback
+      let fallback = cached.flatMap { cache in saved.map { content($0.body, cache) } }
+      // Text-only entries can be read offline. Retry missing parts on newer
+      // entries, and refresh legacy addressing before enabling responses.
+      if let fallback {
+        if cached?.headers == nil {
+          if !actions { return fallback }
+        } else if saved?.complete == true, !actions || cached?.headers?.correspondence != nil {
+          return fallback
+        }
       }
       let access = try await bodyAccess(row, in: inbox)
       if imap == nil, mailbox is any GmailTransport, !access.cacheOnly {
@@ -141,9 +157,7 @@ extension MailboxWorker {
           guard let body, try await !bodyAccess(row, in: inbox).cacheOnly else {
             throw MailboxFailure.invalidated
           }
-          return (
-            body.presentation().body, body.attachments ?? [], nil, body.calendar, body.headers
-          )
+          return content(body.presentation().body, body)
         } catch let failure as MailboxFailure {
           switch failure {
           case .unavailable, .authorizationRequired, .gmailLimit: break
@@ -207,7 +221,8 @@ extension MailboxWorker {
     let fallback = saved?.body
     let readable = fallback?.rich != nil || fallback?.plainText.isEmpty == false || !files.isEmpty
     let complete = readable && identified && saved?.complete == true
-    if let fallback, readable, access.cacheOnly || complete && (!actions || cached?.headers != nil)
+    if let fallback, readable,
+      access.cacheOnly || complete && (!actions || cached?.headers?.correspondence != nil)
     {
       return (fallback, files, nil, cached?.calendar, cached?.headers)
     }

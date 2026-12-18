@@ -19,6 +19,8 @@ extension MailboxWorker.Row {
 }
 
 public struct MailboxProjection: Sendable {
+  package init() {}
+
   public struct ThreadID: Sendable, Hashable {
     public let scope: MailboxScope
     public let profile, thread: String
@@ -91,7 +93,9 @@ public struct MailboxProjection: Sendable {
     public internal(set) var pending = 0
     var canArchive = false
     var canTrash = false
-    var excludedFromTrash = Set<String>()
+    var canSpam = false
+    var protectedFolders = Set<String>()
+    var graph = false
   }
 
   public internal(set) var rows = [Row]()
@@ -102,6 +106,7 @@ public struct MailboxProjection: Sendable {
     let index: Int
   }
   package internal(set) var nextPage: Page?
+  package internal(set) var spamRejected = false
   public var unread: Int { rows.count { $0.message.unread } }
   public var threads: [ThreadID: [Row]] { Dictionary(grouping: rows + online, by: \.id.thread) }
 }
@@ -152,6 +157,19 @@ extension InboxState {
 }
 
 extension MailboxProjection {
+  package func canTrash(_ row: Row) -> Bool { removalSource(row)?.canTrash == true }
+  package func canSpam(_ row: Row) -> Bool { removalSource(row)?.canSpam == true }
+
+  private func removalSource(_ row: Row) -> Coverage? {
+    guard let status = coverage.first(where: { $0.scope == row.id.thread.scope }),
+      !status.cacheOnly, status.failure == nil, !row.message.isDraft,
+      !row.message.inView("TRASH"), !row.message.inView("SPAM")
+    else { return nil }
+    if let folder = row.source.imap?.folder, status.protectedFolders.contains(folder) { return nil }
+    if status.graph && row.message.isLegacySentDraft { return nil }
+    return status
+  }
+
   init(inbox: MailboxWorker.Snapshot, profile: String) {
     coverage = [inbox.coverage]
     rows = inbox.rows.map { Row($0, scope: inbox.revision.scope, profile: profile) }
@@ -163,7 +181,14 @@ extension MailboxProjection {
 
   init(parts: [MailboxProjection], subscription: UUID, pages: Int) {
     coverage = parts.flatMap(\.coverage)
-    rows = parts.flatMap(\.rows).sorted(by: Row.newer)
+    let rank = Dictionary(
+      uniqueKeysWithValues: coverage.enumerated().map { ($0.element.scope, $0.offset) })
+    rows = parts.flatMap(\.rows).sorted {
+      if $0.id.receivedAt != $1.id.receivedAt { return $0.id.receivedAt > $1.id.receivedAt }
+      let left = $0.id.thread.scope, right = $1.id.thread.scope
+      if left != right { return rank[left, default: 0] < rank[right, default: 0] }
+      return $0.id.message < $1.id.message
+    }
     if coverage.contains(where: { $0.revealed < $0.pages }) {
       nextPage = Page(subscription: subscription, index: pages + 1)
     }

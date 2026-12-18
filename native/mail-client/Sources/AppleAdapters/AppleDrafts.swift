@@ -3,6 +3,66 @@ import MailDomain
 import PrivateInbox
 
 extension AppleSession {
+  @MainActor public struct AliasVerification {
+    fileprivate let challenge: DraftAccess.AliasChallenge
+    fileprivate let session: AppleSession
+
+    public func verify(_ code: String) async throws -> Bool {
+      try await session.run { try await challenge.verify(code) }
+    }
+
+    public func cancel() { challenge.cancel() }
+  }
+
+  private func aliasAccess(_ scope: MailboxScope) throws -> DraftAccess {
+    let access = try vault.drafts(account: scope.account.id)
+    guard try access.profile(scope.connection.id) == scope.profile else {
+      throw PrivateInboxError.mailboxInvalidated
+    }
+    _ = try access.receivingAddress(
+      connection: scope.connection.id, generation: scope.generation,
+      epoch: scope.connection.epoch)
+    return access
+  }
+
+  public func verifyAlias(_ alias: String, in scope: MailboxScope) async throws -> AliasVerification
+  {
+    try await run {
+      let challenge = try await aliasAccess(scope).startVerification(
+        connection: scope.connection.id,
+        generation: scope.generation, alias: alias)
+      return AliasVerification(challenge: challenge, session: self)
+    }
+  }
+
+  public func manualAliases(in scope: MailboxScope) async throws -> [String] {
+    try await run {
+      try await aliasAccess(scope).manualAliases(
+        connection: scope.connection.id, generation: scope.generation)
+    }
+  }
+
+  public func identity(in scope: MailboxScope) throws -> (
+    address: String, canSend: Bool, previousAliases: [String]
+  ) {
+    try read {
+      let access = try vault.drafts(account: scope.account.id)
+      let address = try access.receivingAddress(
+        connection: scope.connection.id,
+        generation: scope.generation, epoch: scope.connection.epoch)
+      return (
+        address, try access.sender(scope.connection.id) != nil,
+        try access.previousAliases(scope.connection.id)
+      )
+    }
+  }
+
+  public func defaultSenders(account: MailboxScope.Account) throws -> [String: (
+    connection: String, address: String
+  )] {
+    try read { try vault.drafts(account: account.id).defaultSenders() }
+  }
+
   public func drafts(account: MailboxScope.Account) throws -> some DraftOperations {
     try read {
       AppleDrafts(
@@ -105,6 +165,33 @@ extension AppleDrafts: UnsubscribeOperations {
       connection: connection, address: sender.address,
       epoch: sender.epoch, generation: sender.generation, provider: provider,
       access: sender.refused ? .authorizationRequired : sender.verified ? .verified : .cached)
+  }
+
+  func aliases(_ mailbox: DeliveryMailbox) async throws -> [String] {
+    guard try sender(mailbox.connection) == mailbox, mailbox.access == .verified else {
+      throw DraftFailure.stale
+    }
+    let aliases: [String]
+    if mailbox.provider == .gmail {
+      let profile = try access.profile(mailbox.connection)
+      let source = try session.vault.mailbox(
+        account: accountID, connection: mailbox.connection, profile: profile)
+      aliases = try await AppleMailbox(source).acceptedGmailAliases()
+    } else {
+      aliases = try await run {
+        try await access.manualAliases(
+          connection: mailbox.connection, generation: mailbox.generation)
+      }
+    }
+    guard try sender(mailbox.connection) == mailbox else { throw DraftFailure.stale }
+    return aliases
+  }
+
+  func rememberAliases(_ current: [String], for mailbox: DeliveryMailbox) async throws -> [String] {
+    try await run {
+      try await access.rememberAliases(
+        connection: mailbox.connection, generation: mailbox.generation, current: current)
+    }
   }
 
   func verify(_ mailbox: DeliveryMailbox) async throws {

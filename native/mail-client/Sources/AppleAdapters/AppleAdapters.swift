@@ -2,6 +2,13 @@ import Foundation
 import MailDomain
 import PrivateInbox
 
+@MainActor public func saveMessagePDF(
+  _ bytes: Data, _ subject: String,
+  _ present: @MainActor (URL) async throws -> Bool
+) async throws -> Bool {
+  try await withMessagePDF(bytes, subject: subject, present: present)
+}
+
 public struct AppleMailbox: GmailHistoryStore, GmailTransport, GraphTransport {
   private let access: GmailMailboxAccess
   public let scope: MailboxScope
@@ -58,6 +65,10 @@ public struct AppleMailbox: GmailHistoryStore, GmailTransport, GraphTransport {
     } catch { throw failure(error) }
   }
 
+  public func acceptedGmailAliases() async throws(MailboxFailure) -> [String] {
+    do { return try await access.acceptedAliases() } catch { throw failure(error) }
+  }
+
   public func request(_ request: GmailRequest) async throws(MailboxFailure) -> GmailReply {
     let operation: GmailMailboxAccess.Request
     switch request {
@@ -80,6 +91,40 @@ public struct AppleMailbox: GmailHistoryStore, GmailTransport, GraphTransport {
       let reply = try await access.request(operation)
       return GmailReply(status: reply.status, body: reply.body)
     } catch { throw failure(error) }
+  }
+}
+
+extension AppleMailbox: MailExportSource {
+  func exportStaging() async throws -> URL {
+    try await access.exportStaging()
+  }
+
+  func publishExport(_ revisions: MailExportRevisions, move: @Sendable () throws -> Void)
+    async throws
+  {
+    let sources = try revisions.map { source, revision in
+      guard let mailbox = source as? AppleMailbox, mailbox.scope == revision.scope else {
+        throw MailboxFailure.invalidated
+      }
+      return (mailbox.access, revision.number)
+    }
+    do { try await access.publishExport(sources, move: move) } catch { throw failure(error) }
+  }
+
+  public func exportSnapshot() async throws -> (address: String, snapshot: MailboxDocument) {
+    do {
+      let (address, value) = try await access.exportSnapshot()
+      return (
+        address,
+        MailboxDocument(
+          revision: .init(scope: scope, number: value.revision),
+          document: value.document, cacheOnly: value.cacheOnly)
+      )
+    } catch { throw failure(error) }
+  }
+
+  public func exportBody(id: String) async throws -> String? {
+    do { return try await access.exportBody(id: id) } catch { throw failure(error) }
   }
 }
 

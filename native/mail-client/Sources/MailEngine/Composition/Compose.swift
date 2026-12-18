@@ -104,6 +104,29 @@ extension Draft {
 }
 
 extension Draft.Sender {
+  private static func recipients(_ text: String) -> [Draft.Recipient] {
+    Draft.Recipient.split(MIMEHeaders.unfolded(text)).compactMap {
+      Draft.Recipient.parse($0.replacing(#/^\s*(?:"(?:\\.|[^"\\])*"\s*|[^"<>@:]*):/#, with: ""))
+    }
+  }
+
+  // Match a visible delivery address only within the receiving mailbox.
+  // Another Profile or a second mailbox on the same thread cannot choose From.
+  package func receiving(_ headers: [String: String], among identities: [Self]) -> Self {
+    for key in ["to", "cc"] {
+      for recipient in Self.recipients(headers[key] ?? "") {
+        let target = recipient.address.lowercased()
+        if target == address.lowercased() { return self }
+        if let match = identities.first(where: {
+          $0.connection == connection && $0.address.lowercased() == target
+        }) {
+          return match
+        }
+      }
+    }
+    return self
+  }
+
   /// Headers belong to the receiving connection. The reader supplies its readable alternative only.
   public func response(
     _ kind: Draft.Response.Kind, message: String, thread: String? = nil,
@@ -136,9 +159,7 @@ extension Draft.Sender {
       }
     } else {
       func recipients(_ key: String) -> [Draft.Recipient] {
-        Draft.Recipient.split(clean(key)).compactMap {
-          Draft.Recipient.parse($0.replacing(#/^\s*(?:"(?:\\.|[^"\\])*"\s*|[^"<>@:]*):/#, with: ""))
-        }
+        Self.recipients(headers[key] ?? "")
       }
       let reply = recipients("reply-to")
       let original = recipients("to")

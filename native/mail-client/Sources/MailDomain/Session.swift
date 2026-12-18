@@ -8,8 +8,12 @@ public enum Removal: String, Sendable { case signOut, deletion, revoked }
 public enum SessionFailure: String, Error {
   case unavailable, locked, offline, cancelled, declined, busy
   case imapRefused = "imap-refused"
+  case imapInsecure = "imap-insecure"
+  case smtpRefused = "smtp-refused"
+  case smtpInsecure = "smtp-insecure"
   case invalidIdentity = "invalid-identity"
   case identityOwned = "identity-owned"
+  case alreadyConnected = "already-connected"
   case staleAuthentication = "stale-authentication"
   case mailboxUnavailable = "gmail-unavailable"
   case revoked, deleted, removalRefused, deletionAborted, appleRequired, backupRequired

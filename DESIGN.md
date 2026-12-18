@@ -468,8 +468,9 @@ form accessories, keyboards, status bar).
   [iOS](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=2806-213517)).
   Unread shows a stronger sender weight, with the subject regular, and an accent
   dot; on iPhone every sender outside search is semibold, so the dot alone marks
-  unread. On iPhone and iPad, search uses regular sender and subject text with only
-  the query's matching words emphasized; unread results retain the dot.
+  unread. Search emphasizes matching words in sender and subject and retains
+  the unread dot. Search text is regular except for semibold senders in the
+  [Swift iPhone results](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=96-5878).
   A 1pt separator (1.15pt on iPad) across the row's full width, drawn as the
   row's last point, ends each row, except a selected row, a row directly above a
   date divider and iPhone's lifted menu preview.
@@ -610,7 +611,11 @@ form accessories, keyboards, status bar).
   Selected Message · subject, App and Go To, and a footer names the keys. iPhone
   and iPad show a panel attached to the top with the input, Cancel and 44pt rows;
   iPad keeps the command input in the Inbox heading and in the reader and
-  composer headers too; a compact window's reader shows it in the navigation
+  composer headers too. The [regular-width iPad composer](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3137-794)
+  orders its top bar Close, New Message, Commands, From and Send. The 200 × 32.2pt
+  input omits the ⌘K key cap. It focuses in place with an esc key cap and a
+  460pt palette aligned to its leading edge 8pt below it. The format bar and
+  fields stay in place. A compact window's reader shows the input in the navigation
   bar and its composer sheet on the From row, both ending in the ⌘K key cap. The [Command Palette guide](docs/command-palette.md) owns
   its entry points, including iPhone's header swipe.
 - **Toolbar:** one fixed reader toolbar of glass button groups over the reading
@@ -896,6 +901,18 @@ These frame sizes differ from the device on purpose. Here the system wins:
   between full-width strokes
   ([#3603](https://github.com/unwired-dev/product/issues/3603)).
 
+- **Search scope control:** the iPhone search frames draw it 36pt high. The
+  Swift client uses the system's segmented control, which is 32pt high, in a
+  44pt row. Its right edge follows the result rows at x386, where the frames
+  draw it to x390.
+- **System glass on iPhone and iPad:** toasts, toolbar buttons, the composer's Close,
+  the list's Refresh, menus and popovers, such as Message Zoom, keep the system's own
+  glass, which Dark draws lighter than the frames' `surface/panel`. Glass the app draws itself takes `material/glass-tint`.
+- **Swift account pages:** on iPad, Add a Mailbox fills the window, where the frames draw
+  a sheet over the Inbox. The IMAP form adds an incoming Username row, and its iPad
+  fields are 36pt high in 44pt rows, so that each is a 44pt target. The footers of the
+  page that waits for approval use `text/secondary`, which has more contrast than the
+  frames' grey.
 - **iPhone Settings Row symbols:** the frames resize each row's symbol instance
   into the same 22.5 × 16.3pt box, stretching it wider and shorter than its
   artwork (`at` 19 × 19.5pt, `bell` 18 × 19pt). The app keeps the symbols'
@@ -1042,7 +1059,8 @@ app follows under the issue named:
 - **iPhone composer body:** the body fills the sheet and the fields are below
   the fold, which waits for #2119.
 - **iPhone reader navigation bar:** Back and the Previous and Next capsule are
-  system bar items, so UIKit places them 4pt higher than the Thread frames,
+  system bar items, so UIKit places them 4pt higher than the Thread frames
+  (Settings pages' titles and Back sit higher in the same way),
   draws their chevrons at the bar's symbol size, weight and tint (`#0F0F0F`
   Light, `#FFFFFF` Dark, where the frames draw label at 85%) and draws its own
   Liquid Glass, with a capsule about 100pt wide where the frames draw 88pt

@@ -533,7 +533,14 @@ extension RegistrationStore {
       Self.envelopeAddress(address), !password.isEmpty, smtpPassword?.isEmpty != true
     else { throw RegistrationError.unavailable }
     try await imap.verify(account, password: password)
+    try Task.checkCancellation()
     try await self.smtp.verify(smtp, password: smtpPassword ?? password)
+    try Task.checkCancellation()
+    let current = try saved()
+    guard current.accountRemoval == nil,
+      current.product?.productAccountId == product.productAccountId,
+      current.product?.trustedDeviceId == product.trustedDeviceId
+    else { throw RegistrationError.unavailable }
     let receipt = GmailRegistrationReceipt(
       subject: account.subject, address: address, provider: .imap)
     try addConnection(

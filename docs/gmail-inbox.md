@@ -228,8 +228,11 @@ windows' lists and the unread counts leave them out, and once the query is clear
   label also gives the number of saved and online results and where they were found.
   On iPad the first saved result sits directly under that heading and the others keep their day dividers
   beneath it ([#2372](https://github.com/unwired-dev/product/issues/2372)); iPhone lists them without dividers.
-  The words of the query are bold in each result's sender and subject, against
-  regular text even in unread results, which retain their unread dot.
+  The words of the query are bold in each result's sender and subject. The
+  Swift iPhone client follows the approved [Light](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=96-5878)
+  and [Dark](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=97-43770)
+  frames with semibold senders. Other result text stays regular, and unread
+  results retain their dot.
   On Mac, the Search heading's
   subtitle reports the result count, with Syncing and Offline taking precedence,
   and rows keep their ordinary sender and subject styling. Each result is an ordinary Inbox row that opens in the reader. While

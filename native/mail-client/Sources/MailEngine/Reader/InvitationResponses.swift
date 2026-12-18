@@ -90,6 +90,12 @@ extension MailboxStore {
 
 extension OutboxProcessor {
   func sender(for context: MessageReader.Context) throws -> DeliveryMailbox {
+    let sender = try mailbox(of: context)
+    guard sender.access != .authorizationRequired else { throw DeliveryFailure.authorization }
+    return sender
+  }
+
+  private func mailbox(of context: MessageReader.Context) throws -> DeliveryMailbox {
     let scope = context.scope
     guard scope.account.id == vault.accountID,
       try vault.profile(scope.connection.id) == context.profile,
@@ -97,22 +103,45 @@ extension OutboxProcessor {
       sender.epoch == (scope.connection.epoch ?? "legacy"),
       sender.generation == scope.generation
     else { throw DeliveryFailure.mailbox }
-    guard sender.access != .authorizationRequired else { throw DeliveryFailure.authorization }
     return sender
+  }
+
+  public func deliveryProvider(_ reader: MessageReader) -> DeliveryProvider? {
+    reader.context.flatMap { try? vault.sender($0.scope.connection.id) }?.provider
   }
 
   public func invitationStatus(_ reader: MessageReader) async throws -> InvitationStatus {
     guard let context = reader.context, let event = reader.invitation, !event.cancelled,
       !event.ambiguous
     else { return .unavailable }
-    try await reader.requireCurrent()
     if try vault.sender(context.scope.connection.id) == nil {
+      try await reader.requireCurrent()
       _ = try vault.receivingAddress(context.scope)
       return .receiveOnly
     }
-    let sender = try sender(for: context)
-    guard event.attendees.count(where: { $0.lowercased() == sender.address.lowercased() }) == 1
-    else { return .unavailable }
+    let sender: DeliveryMailbox
+    do { sender = try mailbox(of: context) } catch {
+      try await reader.requireCurrent()
+      throw error
+    }
+    let status = try await recordedStatus(event, in: context, from: sender)
+    // What may have left stays true when the mailbox needs signing in or the message moved.
+    switch status {
+    case .unknown, .older: return status
+    case .pending(let entry) where entry.state != .failed: return status
+    case .sent, .pending: break
+    default: try await reader.requireCurrent()
+    }
+    guard sender.access != .authorizationRequired || status == .unavailable else {
+      throw DeliveryFailure.authorization
+    }
+    return status
+  }
+
+  private func recordedStatus(
+    _ event: Invitation, in context: MessageReader.Context, from sender: DeliveryMailbox
+  ) async throws -> InvitationStatus {
+    guard event.invites(sender.address) else { return .unavailable }
     let (_, records) = try await context.worker.mailbox.invitationHistory()
     let latest = records.filter { $0.matches(event) }.max { $0.sequence < $1.sequence }
     if let latest, latest.sequence > event.sequence { return .older(latest) }
@@ -245,7 +274,7 @@ extension OutboxProcessor {
     guard case .unknown(let answer) = status, let context = reader.context,
       let boundary = answer.boundary, let match = boundary.wholeMatch(of: #/=_([a-z0-9]+)_[a-z]/#)
     else { return status }
-    let mailbox = try sender(for: context)
+    let mailbox = try mailbox(of: context)
     guard mailbox.provider != .imap, mailbox.access == .verified,
       let domain = mailbox.address.split(separator: "@").last
     else { return status }

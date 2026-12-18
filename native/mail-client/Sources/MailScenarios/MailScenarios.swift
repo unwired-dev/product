@@ -128,41 +128,44 @@ public struct PilotTrace: Decodable, Sendable {
       scope: scope, target: target, replies: scenario.replies, file: file, unread: unreadIDs)
   }
 
+  static let examples = [
+    (
+      "Tomáš Dvořák", "Smlouva k bytu na Vinohradech",
+      "Dobrý den, posílám upravenou verzi smlouvy. Prosím o kontrolu článku 4 a 7."
+    ),
+    (
+      "Ana Kovač", "Lisbon weekend — final plan",
+      "Flights are booked! Here is the plan for Friday, and one thing I need from you before Wednesday."
+    ),
+    (
+      "ČSA Booking", "Your trip to Lisbon is confirmed",
+      "Booking reference K7QX2M. Prague → Lisbon, Friday at 07:05."
+    ),
+    (
+      "Jonas Weber", "Climbing on Saturday?",
+      "The gym opens at nine. I can bring the spare harness if Ana is coming too."
+    ),
+    ("Mum", "Sunday lunch", "Dad is making svíčková again. Come at one and bring the photos."),
+    ("Apple", "Your receipt from Apple", "iCloud+ with 200 GB storage. Billed to Mara Novak."),
+    (
+      "Lukas Brandt", "Photos from the wedding",
+      "Finally sorted through them. The ones by the lake are my favourite."
+    ),
+    (
+      "Field Notes Weekly", "Issue 112: Quiet tools",
+      "This week: why the best software gets out of the way."
+    ),
+  ]
+  static let paragraphs = [
+    "Hi both,",
+    "Flights are booked! We leave Friday at 07:05 from Terminal 1, so let’s share a taxi at 5:30. I’ve reserved the apartment in Alfama for two nights; the host will meet us at noon.",
+    "One thing I need from you, Mara: could you book dinner for Saturday before Wednesday? Somewhere near Miradouro da Graça would be perfect.",
+    "Jonas, bring the good camera.", "Ana",
+  ]
+
   public func seed() throws -> (document: String, bodies: [String: String]) {
-    let examples = [
-      (
-        "Tomáš Dvořák", "Smlouva k bytu na Vinohradech",
-        "Dobrý den, posílám upravenou verzi smlouvy. Prosím o kontrolu článku 4 a 7."
-      ),
-      (
-        "Ana Kovač", "Lisbon weekend — final plan",
-        "Flights are booked! Here is the plan for Friday, and one thing I need from you before Wednesday."
-      ),
-      (
-        "ČSA Booking", "Your trip to Lisbon is confirmed",
-        "Booking reference K7QX2M. Prague → Lisbon, Friday at 07:05."
-      ),
-      (
-        "Jonas Weber", "Climbing on Saturday?",
-        "The gym opens at nine. I can bring the spare harness if Ana is coming too."
-      ),
-      ("Mum", "Sunday lunch", "Dad is making svíčková again. Come at one and bring the photos."),
-      ("Apple", "Your receipt from Apple", "iCloud+ with 200 GB storage. Billed to Mara Novak."),
-      (
-        "Lukas Brandt", "Photos from the wedding",
-        "Finally sorted through them. The ones by the lake are my favourite."
-      ),
-      (
-        "Field Notes Weekly", "Issue 112: Quiet tools",
-        "This week: why the best software gets out of the way."
-      ),
-    ]
-    let paragraphs = [
-      "Hi both,",
-      "Flights are booked! We leave Friday at 07:05 from Terminal 1, so let’s share a taxi at 5:30. I’ve reserved the apartment in Alfama for two nights; the host will meet us at noon.",
-      "One thing I need from you, Mara: could you book dinner for Saturday before Wednesday? Somewhere near Miradouro da Graça would be perfect.",
-      "Jonas, bring the good camera.", "Ana",
-    ]
+    let examples = Self.examples
+    let paragraphs = Self.paragraphs
     let letter =
       paragraphs.map { "<p>\($0)</p>" }.joined() + """
         <img onerror="bad()" src="https://example.test/pixel" width="1" height="1">
@@ -195,8 +198,8 @@ public struct PilotTrace: Decodable, Sendable {
       ]), bodies
     )
   }
+}
 
-  private func json(_ value: [String: Any]) throws -> String {
-    String(decoding: try JSONSerialization.data(withJSONObject: value), as: UTF8.self)
-  }
+func json(_ value: [String: Any]) throws -> String {
+  String(decoding: try JSONSerialization.data(withJSONObject: value), as: UTF8.self)
 }

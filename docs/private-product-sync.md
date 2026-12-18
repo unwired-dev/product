@@ -369,6 +369,12 @@ as ciphertext. Devices merge them Thread by Thread, the later change winning and
 winning at the same instant, and write by compare-and-set; a record that does not open, or
 names another connection, is never adopted or overwritten.
 
+When Swift saves a Default Sending Identity it checks the mailbox descriptor,
+Profile assignment and sending record in one transaction. A check without an
+expected revision requires the record to be absent. Deletions still require a
+revision. Deploy the Convex validator update before shipping the client.
+An older validator rejects a choice that depends on an absent assignment.
+
 Older clients can't keep Profiles apart either: they would show every Profile's
 connections in their only window. Convex fences them out without learning anything about
 the Profiles themselves:

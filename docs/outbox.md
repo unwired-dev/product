@@ -308,6 +308,11 @@ it.
   stored as handed to Gmail is unknown and is only reconciled, never resubmitted.
   A Sign in with Apple device sends after a relaunch without signing in again,
   although its Drafts wait for the next interactive sign-in to synchronize.
+  For a manual alias, the Swift client checks the trusted device again before
+  using the last verified list from its Keychain. Each authenticated refresh
+  replaces that list. A mailbox address change stops a queued message even if
+  the old address now works as an alias. A refused Gmail grant during either
+  alias check leaves the message in **Not sent** for the person to edit.
 
 ## Delivery rules
 

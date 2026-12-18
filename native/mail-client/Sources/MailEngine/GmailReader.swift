@@ -3,6 +3,8 @@ import MailContent
 import MailDomain
 
 extension InboxMessage {
+  var isDraft: Bool { draft == true || labels.contains("DRAFT") }
+
   static func newer(_ left: Self, _ right: Self) -> Bool {
     (left.receivedAt, left.id) > (right.receivedAt, right.id)
   }
@@ -196,17 +198,20 @@ struct GmailReader: Sendable {
 
   func body(_ message: InboxMessage) async throws -> (CachedBody, interruption: MailboxFailure?) {
     let (payload, fetch) = try await parts(message)
-    let files = try payload.attachments()
+    var interruption: MailboxFailure?
+    var files = [ReceivedAttachment]()
+    do { files = try payload.attachments() } catch MailboxFailure.unavailable {
+      interruption = .unavailable
+    }
     let html = try await payload.text("text/html", fetch: fetch)
     var text = try await payload.text("text/plain", fetch: fetch)
-    var interruption: MailboxFailure?
     var calendar: String?
     do { calendar = try await payload.text("text/calendar", fetch: fetch) } catch MailboxFailure
       .unavailable
     { interruption = .unavailable } catch let failure as MailboxFailure
       where failure.stopsOptionalReads
     { interruption = failure }
-    let calendarPending = interruption != nil
+    let filesPending = interruption != nil
     var references = [String]()
     let fallback = readerBody(html: html, text: text) { cid in
       references.append(cid); return nil
@@ -239,14 +244,14 @@ struct GmailReader: Sendable {
     }
     guard
       fallback.rich != nil || text != nil || calendar != nil
-        || (!imagesPending && !images.admitted.isEmpty) || (!calendarPending && !files.isEmpty)
+        || (!imagesPending && !images.admitted.isEmpty) || (!filesPending && !files.isEmpty)
     else { throw interruption ?? MailboxFailure.unavailable }
     // As in inbox-store.ts, missing images or attachment metadata allow a later
     // open to retry optional parts without losing the text on an offline restart.
     let body = CachedBody(
       version: 2, id: message.id, text: text, html: html, excluded: nil,
       images: imagesPending || references.isEmpty ? nil : images,
-      attachments: calendarPending ? nil : files, calendar: calendar, headers: payload.headers)
+      attachments: filesPending ? nil : files, calendar: calendar, headers: payload.headers)
     return (body, interruption)
   }
 

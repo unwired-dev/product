@@ -3,12 +3,17 @@ require 'xcodeproj'
 
 Dir.chdir(__dir__)
 testing = ARGV.delete('--testing')
+mobile = ARGV.find { |arg| arg.start_with?('--mobile-fixtures=') }&.split('=', 2)&.last
+fixtures = %w[inbox search reading invitation series meeting ambiguous settings pending signin connect unavailable signout deletion offer]
+abort "Use --testing --mobile-fixtures=<#{fixtures.join('|')}>" if mobile && !(testing && fixtures.include?(mobile))
 # Explicit opt-in only. Ordinary pilot builds have no service configuration.
 registration = ARGV.delete('--registration')
 if registration
   abort 'Registration and synthetic sessions are mutually exclusive' if testing
   client = ENV.fetch('UNWIRED_GOOGLE_CLIENT_ID')
   abort 'Invalid Google client ID' unless client.match?(/\A[0-9A-Za-z-]+\.apps\.googleusercontent\.com\z/)
+  microsoft = ENV.fetch('UNWIRED_MICROSOFT_CLIENT_ID', '').downcase
+  abort 'Invalid Microsoft client ID' unless microsoft.empty? || microsoft.match?(/\A[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\z/)
   topic = ENV.fetch('UNWIRED_GMAIL_PUBSUB_TOPIC', '')
   abort 'Invalid Gmail topic' unless topic.empty? || topic.match?(%r{\Aprojects/[a-z][a-z0-9-]{4,28}[a-z0-9]/topics/[A-Za-z][A-Za-z0-9._~%+-]{2,254}\z})
   deployment = ENV.fetch('UNWIRED_CONVEX_URL')
@@ -66,10 +71,29 @@ bootstrap = Dir['Shared/**/*.swift'].map { |file| shared.new_file(file.delete_pr
       rights[platform == :ios ? 'aps-environment' : 'com.apple.developer.aps-environment'] = 'development'
     end
     Xcodeproj::Plist.write_to_path(rights, entitlements)
+    schemes = [client.downcase.split('.').reverse.join('.')]
+    if platform == :ios
+      schemes.concat(%w[mailto unwired-mail])
+      unless microsoft.empty?
+        background['UnwiredMicrosoftClientID'] = microsoft
+        schemes << "msauth.#{identifier}"
+      end
+    end
     Xcodeproj::Plist.write_to_path({
       'GIDClientID' => client, 'UnwiredConvexURL' => deployment,
-      'CFBundleURLTypes' => [{ 'CFBundleURLSchemes' => [client.downcase.split('.').reverse.join('.')] }]
+      'CFBundleURLTypes' => [{ 'CFBundleURLSchemes' => schemes }]
     }.merge(background), info)
+  end
+
+  if testing && platform == :ios
+    info = "#{project.path.basename}/#{name}.plist"
+    FileUtils.mkdir_p(project.path)
+    attributes = { 'CFBundleURLTypes' => [{ 'CFBundleURLSchemes' => %w[mailto unwired-mail] }] }
+    if mobile
+      identifier += ".#{mobile}"
+      attributes['UnwiredMobileFixtures'] = mobile
+    end
+    Xcodeproj::Plist.write_to_path(attributes, info)
   end
 
   target.build_configurations.each do |config|
@@ -90,6 +114,7 @@ bootstrap = Dir['Shared/**/*.swift'].map { |file| shared.new_file(file.delete_pr
       settings['CODE_SIGN_ENTITLEMENTS'] = entitlements
     end
     if testing
+      settings['INFOPLIST_FILE'] = info if platform == :ios
       settings['SWIFT_ACTIVE_COMPILATION_CONDITIONS'] = '$(inherited) PILOT_TESTING'
       if platform == :osx
         settings['CODE_SIGN_ENTITLEMENTS'] = 'macOS/Pilot.entitlements'

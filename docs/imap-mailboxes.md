@@ -33,6 +33,13 @@ open the form (a Fastmail address fills in Fastmail's servers there): at once on
 after **Continue** on iPad, whose rows only choose the provider. On Mac
 **Add an IMAP Mailbox** lists the IMAP providers.
 
+In the Swift iPhone and iPad client, **iCloud Mail** and **Other IMAP Account** open the
+form in a sheet, and **Sign In** connects. **Username** under **Outgoing (SMTP)** stays
+**Same as incoming** until the person chooses **Other…**, which adds the SMTP user name
+and password. A mailbox that is already connected is refused before any server is
+contacted, and its saved password stays as it was. That client has no password repair
+screen yet.
+
 ## Endpoints and passwords
 
 | Provider           | IMAP server           | Port    | User name                          |

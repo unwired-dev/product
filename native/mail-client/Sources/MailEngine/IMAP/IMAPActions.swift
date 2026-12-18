@@ -53,6 +53,7 @@ extension IMAPState {
     let message: Message
     var attempts: Int
     var quiet, undoing: Bool?
+    var spamUndo: Bool?
     var copied: Copy?
     var owner: MailboxOwner?
 
@@ -74,9 +75,12 @@ extension IMAPState {
 
   mutating func enqueue(
     _ action: GmailAction, id: UUID, message: Message, owner: MailboxOwner,
-    choices: [String: String] = [:]
+    choices: [String: String] = [:], spamUndo: Bool = false
   ) throws {
     let kind = Pending.Change(action).kind
+    if kind == .spam && (message.draft == true || folders.isDrafts(message.folder)) {
+      throw MailboxFailure.invalidated
+    }
     let role = Action(kind: kind, destination: nil).role
     let destination: String?
     switch action {
@@ -88,7 +92,7 @@ extension IMAPState {
     }
     var item = Intent(
       id: id.uuidString, action: .init(kind: kind, destination: destination),
-      message: message, attempts: 0, owner: owner)
+      message: message, attempts: 0, spamUndo: spamUndo ? true : nil, owner: owner)
     guard item.valid,
       pending?.contains(where: { $0.message.id == message.id && $0.action.destination != nil })
         != true
@@ -194,12 +198,15 @@ extension IMAPReader {
         let reply: Flags = try await session.read(.flags([uid]))
         return reply.flags.first { $0.uid == uid }?.flags
       }
+      let protectDrafts = item.action.kind == .spam || item.spamUndo == true
       var destinationValid = true
       var missingCopy = false
       if let destination = item.action.destination {
         let listing = try await session.listing()
         destinationValid =
           listing.folders.contains { $0.selectable && $0.name.utf8.elementsEqual(destination.utf8) }
+          && !(protectDrafts
+            && (listing.folders.isDrafts(message.folder) || listing.folders.isDrafts(destination)))
           && (item.action.role.map {
             listing.folders.resolving(transport.imapChoices).unique($0) == destination
           } ?? true)
@@ -222,6 +229,10 @@ extension IMAPReader {
       guard selected.uidValidity == message.uidValidity else { return .refused }
       guard let source = try await flags(message.uid) else {
         return item.copied == nil || !destinationValid ? .absent : .applied(item.copied)
+      }
+      if protectDrafts && source.contains(where: { $0.lowercased() == "\\draft" }) {
+        guard item.copied != nil else { return .refused }
+        destinationValid = false
       }
       if !destinationValid {
         // STORE may have succeeded before UID EXPUNGE lost its reply. Keep the
@@ -265,18 +276,26 @@ extension IMAPState {
     if pending?.contains(where: { $0.id == id.uuidString && $0.attempts == 0 }) == true {
       return true
     }
-    guard canMove(to: "INBOX"), let target = try? restoreTarget(original) else { return false }
-    return target.valid && target.folder != "INBOX"
+    guard let target = try? restoreTarget(original) else { return false }
+    let folder = original.imapFolder
+    return target.valid && canMove(to: folder) && target.folder != folder
       && pending?.contains { $0.message.id == target.id && $0.action.destination != nil } != true
   }
 
-  mutating func undo(_ id: UUID, original: InboxMessage, owner: MailboxOwner) throws {
+  mutating func undo(_ id: UUID, original: InboxMessage, owner: MailboxOwner, spam: Bool) throws
+    -> UUID?
+  {
     if let index = pending?.firstIndex(where: { $0.id == id.uuidString && $0.attempts == 0 }) {
       pending?.remove(at: index)
-      return
+      return nil
     }
     let message = try restoreTarget(original)
-    try enqueue(.restore(from: message.folder), id: UUID(), message: message, owner: owner)
+    let folder = original.imapFolder
+    let restore: GmailAction =
+      folder == "INBOX" ? .restore(from: message.folder) : .move(to: folder, from: message.folder)
+    let inverse = UUID()
+    try enqueue(restore, id: inverse, message: message, owner: owner, spamUndo: spam)
+    return inverse
   }
 
   private func restoreTarget(_ original: InboxMessage) throws -> Message {

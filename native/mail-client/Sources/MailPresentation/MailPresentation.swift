@@ -5,26 +5,44 @@ import Observation
 /// Create one per scene. A selection never crosses a subscription boundary.
 @Observable final class InboxModel {
   private let workers: [MailboxWorker]
+  private let preferences: PreferenceStore?
   private var window: SearchCoordinator?
   private var reader: Task<Void, Never>?
+  private(set) var loadedQuery: String?
   private(set) var snapshot: MailboxProjection?
-  private(set) var selection: MailboxProjection.ID?
+  private(set) var selection: MailboxProjection.ID? {
+    didSet { if selection != oldValue { messageZoom = nil } }
+  }
+  var messageZoom: MessageZoom?
+  var transfer: (@Sendable () -> any RemoteImages)?
+  let remoteContent: RemoteContentSettings
+  // Permission belongs to this opening of the message and ends when the device chooses Never.
+  private var imageConsent: Int?
+  private(set) var presentation: MessageReader?
   private(set) var body: ReaderBody?
   private(set) var unavailable = false
   private(set) var saving = false
   private(set) var readerFailed = false
   private var failed = false
-  var actionFailed: Bool { failed || snapshot?.needsAttention == true }
+  // A queued refusal belongs to this scene even after its query subscription closes.
+  @Observable final class Notices { var spamRejected = false }
+  var notices = Notices()
+  var actionFailed: Bool { notices.spamRejected || failed || snapshot?.needsAttention == true }
   private var archived = false
+  private(set) var lastChange = SearchCoordinator.Action.archive
   private let comparison: Bool
   var readOnly: Bool { comparison || snapshot?.cacheOnly != false }
 
   private(set) var assistance: AssistanceSession?
 
   init(
-    workers: [MailboxWorker], readOnly: Bool = false, assistance settings: AssistanceSettings? = nil
+    workers: [MailboxWorker], readOnly: Bool = false,
+    assistance settings: AssistanceSettings? = nil,
+    preferences: PreferenceStore? = nil, remoteContent: RemoteContentSettings = .shared
   ) {
     self.workers = workers
+    self.remoteContent = remoteContent
+    self.preferences = preferences
     comparison = readOnly
     if let settings, workers.count == 1, let worker = workers.first,
       let profile = worker.scope.profile
@@ -33,6 +51,25 @@ import Observation
         self?.body != nil && self?.selected != nil
       }
     }
+  }
+
+  var remoteImages: RemoteImageAccess? {
+    guard let presentation, let connection = selection?.thread.scope.connection.id,
+      body?.rich?.remoteImages.isEmpty == false
+    else { return nil }
+    let policy = remoteContent.policy(for: connection)
+    let withdrawals = remoteContent.withdrawals
+    return RemoteImageAccess(
+      reader: presentation, policy: policy, consent: imageConsent == withdrawals,
+      withdrawals: withdrawals
+    ) { [remoteContent] in
+      remoteContent.policy(for: connection) == policy && remoteContent.withdrawals == withdrawals
+    }
+  }
+
+  /// Consent is for the message that asked, even if another one opened meanwhile.
+  func loadImages(for reader: MessageReader) {
+    if presentation === reader { imageConsent = remoteContent.withdrawals }
   }
 
   func assist(message id: String, translateTo target: String? = nil) {
@@ -48,30 +85,49 @@ import Observation
 
   func showOlder(_ page: MailboxProjection.Page) async { await window?.showOlder(page) }
 
-  func observe(profile: String, view: MailView = .inboxes, pins: Set<MailboxProjection.PinID> = [])
-    async
-  {
+  func canMarkRead(_ row: MailboxProjection.Row) -> Bool {
+    canChange && row.message.draft != true
+      && snapshot?.coverage.contains {
+        $0.scope == row.id.thread.scope && !$0.cacheOnly && $0.failure == nil
+      } == true
+  }
+
+  func canSpam(_ row: MailboxProjection.Row) -> Bool {
+    canChange && snapshot?.canSpam(row) == true
+  }
+
+  func observe(
+    profile: String, view: MailView = .inboxes, pins: Set<MailboxProjection.PinID> = [],
+    query: String = ""
+  ) async {
+    guard !Task.isCancelled else { return }
+    let previous = window
+    reset()
+    unavailable = false
+    await previous?.close()
     let coordinator: SearchCoordinator
     do {
       guard let account = workers.first?.scope.account else { throw MailboxFailure.unavailable }
-      coordinator = try SearchCoordinator(account: account, profile: profile, workers: workers)
+      let eligible = try await preferences?.visibleInboxes(workers, profile: profile) ?? workers
+      try Task.checkCancellation()
+      if eligible.isEmpty {
+        snapshot = MailboxProjection()
+        loadedQuery = query
+        return
+      }
+      coordinator = try SearchCoordinator(account: account, profile: profile, workers: eligible)
     } catch {
-      let previous = window
-      reset()
-      unavailable = true
-      await previous?.close()
+      if !Task.isCancelled { unavailable = true }
       return
     }
-    let previous = window
-    reset()
     window = coordinator
-    unavailable = false
-    await previous?.close()
     do {
-      try await coordinator.observe(view, pins: pins) { [weak self] value, ready in
+      try await coordinator.observe(view, pins: pins, query: query) { [weak self] value, ready in
         guard let self, window === coordinator else { return }
         let subject = selected?.message.subject
         snapshot = value
+        if value.spamRejected { failed = true }
+        loadedQuery = query
         if !saving { archived = ready }
         if subject != selected?.message.subject { assistance?.cancel() }
         if selection != nil && selected == nil { select(nil) }
@@ -84,19 +140,28 @@ import Observation
   }
 
   private func reset() {
-    select(nil)
     window = nil
+    select(nil)
     snapshot = nil
+    loadedQuery = nil
     saving = false
     archived = false
     failed = false
   }
 
   func select(_ id: MailboxProjection.ID?) {
+    if let window, let query = loadedQuery, !query.isEmpty,
+      let scope = (id ?? selection)?.thread.scope
+    {
+      Task { await window.recheckBodies(in: scope) }
+    }
     assistance?.cancel()
     readerFailed = false
     reader?.cancel()
+    if let presentation { Task { await presentation.close() } }
+    presentation = nil
     body = nil
+    imageConsent = nil
     selection = id
     guard let window, let id, selected != nil else {
       selection = nil
@@ -104,18 +169,58 @@ import Observation
     }
     reader = Task { [weak self] in
       do {
-        let result = try await window.reader(id)
-        if !Task.isCancelled { self?.body = result }
+        if let transfer = self?.transfer {
+          let result = try await window.presentation(id, transfer: transfer)
+          guard !Task.isCancelled else { await result.close(); return }
+          self?.presentation = result
+          self?.body = result.body
+        } else {
+          let result = try await window.reader(id)
+          if !Task.isCancelled { self?.body = result }
+        }
       } catch {
         if !Task.isCancelled { self?.readerFailed = true }
       }
     }
   }
 
+  func acknowledgeFailure() {
+    notices.spamRejected = false
+    failed = false
+  }
+
   func reconnect() async {
     guard let window else { return }
-    failed = false
+    acknowledgeFailure()
     await refresh(window)
+  }
+
+  // A pull must preserve this window's reader and Undo when the same mailboxes are still visible.
+  func refreshSearch(profile: String, connections: [InboxConnection]) async -> Bool {
+    let active = window
+    let eligible: [MailboxWorker]
+    do {
+      eligible = try await preferences?.visibleInboxes(workers, profile: profile) ?? workers
+    } catch {
+      guard !Task.isCancelled, window === active else { return false }
+      reset()
+      unavailable = true
+      await active?.close()
+      return false
+    }
+    guard !Task.isCancelled, window === active else { return false }
+    let scopes = Set(eligible.map(\.scope))
+    let changed = scopes != Set(snapshot?.coverage.map(\.scope) ?? [])
+    if changed {
+      reset()
+      await active?.close()
+    }
+    for connection in connections where scopes.contains(connection.worker.scope) {
+      await connection.reconnect()
+      if changed { try? await connection.worker.reconnect() }
+    }
+    if !changed, window === active { await reconnect() }
+    return changed && !Task.isCancelled && window == nil
   }
 
   private func refresh(_ window: SearchCoordinator) async {
@@ -131,9 +236,20 @@ import Observation
 
   func archive() {
     guard canArchive, let selection else { return }
-    apply { window in
-      try await window.select([selection])
-      return try await window.apply(.archive)
+    change(.archive, selection)
+  }
+
+  func change(_ action: SearchCoordinator.Action, _ id: MailboxProjection.ID) {
+    guard canChange, let row = snapshot?.rows.first(where: { $0.id == id }),
+      action != .toggleRead || canMarkRead(row), action != .spam || canSpam(row)
+    else { return }
+    lastChange = action
+    let report: @Sendable () -> Void = { [weak notices] in
+      Task { @MainActor in notices?.spamRejected = true }
+    }
+    apply(in: id.thread.scope) { window in
+      try await window.select([id])
+      return try await window.apply(action, reportSpamFailure: report)
     }
   }
 
@@ -143,11 +259,12 @@ import Observation
   }
 
   private func apply(
+    in scope: MailboxScope? = nil,
     _ change: @escaping (SearchCoordinator) async throws -> SearchCoordinator.Outcome
   ) {
     guard let window else { return }
     saving = true
-    failed = false
+    acknowledgeFailure()
     Task {
       defer { if self.window === window { saving = false } }
       do {
@@ -155,6 +272,7 @@ import Observation
         guard self.window === window else { return }
         failed = !outcome.failures.isEmpty
         await refresh(window)
+        if self.window === window { await window.settleActions(in: scope) }
       } catch {
         guard self.window === window else { return }
         failed = true

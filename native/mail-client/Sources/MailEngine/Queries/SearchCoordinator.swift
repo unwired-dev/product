@@ -24,13 +24,16 @@ public actor SearchCoordinator {
   }
 
   private enum Update: Sendable {
-    case subscribe(MailboxWorker.Inbox)
+    case subscribe(Source)
+    case rescan(MailboxScope)
+    case settled(UUID)
     case snapshot(MailboxWorker.Snapshot)
     case older(MailboxProjection.Page)
   }
 
   private var view: MailView = .inboxes
   private var observer: AsyncStream<Update>.Continuation?
+  private var refreshes = [UUID: CheckedContinuation<Void, Never>]()
   private let workers: [MailboxWorker]
   private nonisolated let account: MailboxScope.Account
   private let profile: String
@@ -222,12 +225,27 @@ public actor SearchCoordinator {
   }
 
   public func reader(_ id: MailboxProjection.ID) async throws -> ReaderBody {
+    try await read(id) { try await $0.reader($1, in: $2) }
+  }
+
+  package func presentation(
+    _ id: MailboxProjection.ID, transfer: @escaping @Sendable () -> any RemoteImages
+  )
+    async throws -> MessageReader
+  {
+    try await read(id) { try await $0.presentation($1, in: $2, transfer: transfer) }
+  }
+
+  private func read<T: Sendable>(
+    _ id: MailboxProjection.ID,
+    load: (MailboxWorker, MailboxWorker.Row, MailboxWorker.Inbox) async throws -> T
+  ) async throws -> T {
     let token = request
     guard let source = sources[id.thread.scope],
       let row = (current.rows + current.online).first(where: { $0.id == id })
     else { throw MailboxFailure.invalidated }
     do {
-      let body = try await source.worker.reader(row.source, in: source.inbox)
+      let body = try await load(source.worker, row.source, source.inbox)
       try check(token)
       return body
     } catch MailboxFailure.deviceRevoked {
@@ -242,7 +260,7 @@ public actor SearchCoordinator {
     selection = ids
   }
 
-  public enum Action: Sendable { case archive, trash, toggleRead }
+  public enum Action: Sendable { case archive, trash, spam, toggleRead }
   public struct Outcome: Sendable {
     public internal(set) var changed = 0
     public internal(set) var hasUndo = false
@@ -256,7 +274,8 @@ public actor SearchCoordinator {
     let change: GmailAction
     switch action {
     case .archive: change = .archive
-    case .trash: change = .trash
+    case .trash: return selected.allSatisfy(current.canTrash) ? (.trash, selected) : nil
+    case .spam: return selected.allSatisfy(current.canSpam) ? (.spam, selected) : nil
     case .toggleRead:
       let markRead = selected.contains { $0.message.unread }
       if markRead { selected.removeAll { !$0.message.unread } }
@@ -267,19 +286,15 @@ public actor SearchCoordinator {
         !status.cacheOnly, status.failure == nil, row.message.draft != true
       else { return nil }
       if action == .archive && !current.canArchive(row) { return nil }
-      if action == .trash
-        && (!status.canTrash || row.message.inView("TRASH") || row.message.inView("SPAM")
-          || row.source.imap.map { status.excludedFromTrash.contains($0.folder) } == true)
-      {
-        return nil
-      }
     }
     return (change, selected)
   }
 
   public func offers(_ action: Action) -> Bool { plan(action) != nil }
 
-  public func apply(_ action: Action) async throws -> Outcome {
+  public func apply(_ action: Action, reportSpamFailure: (@Sendable () -> Void)? = nil) async throws
+    -> Outcome
+  {
     guard let (change, selected) = plan(action) else { throw MailboxFailure.invalidated }
     changing = true
     if observer == nil { request = UUID() }
@@ -293,9 +308,13 @@ public actor SearchCoordinator {
         guard let source = sources[scope] else { outcome.failures[scope] = .invalidated; continue }
         group.addTask {
           do {
+            let targets =
+              action == .spam
+              ? try await source.worker.spamTargets(rows, in: source.inbox) : rows.map(\.source)
             let undo = try await source.worker.organize(
-              change, rows: rows.map(\.source), in: source.inbox)
-            return (scope, rows.count, undo, nil)
+              change, rows: targets, in: source.inbox,
+              reportSpamFailure: reportSpamFailure)
+            return (scope, targets.count, undo, nil)
           } catch { return (scope, 0, nil, error as? MailboxFailure ?? .unavailable) }
         }
       }
@@ -349,12 +368,32 @@ public actor SearchCoordinator {
 }
 
 extension SearchCoordinator {
+  package func recheckBodies(in scope: MailboxScope) {
+    observer?.yield(.rescan(scope))
+  }
+
+  // A queued action and its provider acknowledgement publish different revisions.
+  // Don't enable the next action against a result from before the acknowledgement.
+  package func settleActions(in changed: MailboxScope?) async {
+    guard let observer, !closed else { return }
+    for scope in sources.keys where changed == nil || changed == scope {
+      observer.yield(.rescan(scope))
+    }
+    let id = UUID()
+    await withCheckedContinuation { continuation in
+      refreshes[id] = continuation
+      if case .terminated = observer.yield(.settled(id)) {
+        refreshes.removeValue(forKey: id)?.resume()
+      }
+    }
+  }
+
   /// The page belongs to this subscription. Repeated callbacks from the same
   /// list end cannot advance the window twice.
   package func showOlder(_ page: MailboxProjection.Page) { observer?.yield(.older(page)) }
 
   package func observe(
-    _ view: MailView, pins: Set<MailboxProjection.PinID>,
+    _ view: MailView, pins: Set<MailboxProjection.PinID>, query: String = "",
     show: @MainActor @Sendable (MailboxProjection, Bool) -> Void
   ) async throws {
     guard observer == nil else { throw MailboxFailure.conflict }
@@ -367,11 +406,13 @@ extension SearchCoordinator {
     defer {
       observer = nil
       sink.finish()
+      for continuation in refreshes.values { continuation.resume() }
+      refreshes.removeAll()
     }
     let shown = workers.filter { includes($0, in: view) }
     var parts = [MailboxScope: MailboxProjection]()
     for worker in shown {
-      do { sink.yield(.subscribe(try await open(worker, token: token).inbox)) } catch MailboxFailure
+      do { sink.yield(.subscribe(try await open(worker, token: token))) } catch MailboxFailure
         .deviceRevoked
       {
         throw await revoke()
@@ -386,21 +427,34 @@ extension SearchCoordinator {
       defer { group.cancelAll() }
       var subscribed = Set<UUID>()
       var pages = 0
+      let filter = query.isEmpty ? nil : SavedQuery(query)
       for await update in updates {
         try check(token)
+        let usesSnapshot = filter == nil && view == .inboxes && pages == 0
         let reload: [MailboxScope]
         switch update {
-        case .subscribe(let inbox):
+        case .settled(let id):
+          refreshes.removeValue(forKey: id)?.resume()
+          continue
+        case .subscribe(let source):
+          let inbox = source.inbox
           guard subscribed.insert(inbox.id).inserted else { continue }
+          let scope = source.worker.scope
+          if filter != nil {
+            await source.worker.observeBodies(in: inbox) { sink.yield(.rescan(scope)) }
+          }
           group.addTask {
             for await snapshot in inbox.snapshots { sink.yield(.snapshot(snapshot)) }
             sink.finish()
           }
           continue
+        case .rescan(let scope):
+          guard !usesSnapshot else { continue }
+          reload = [scope]
         case .snapshot(let snapshot):
           let scope = snapshot.revision.scope
           if snapshot.coverage.failure == .deviceRevoked { throw await revoke() }
-          if snapshot.coverage.failure != nil || (view == .inboxes && pages == 0) {
+          if snapshot.coverage.failure != nil || usesSnapshot {
             parts[scope] = .init(inbox: snapshot, profile: profile)
             reload = []
           } else {
@@ -415,9 +469,9 @@ extension SearchCoordinator {
           guard let source = sources[scope] else { continue }
           do {
             parts[scope] = try await localMail(
-              view, source: source, filter: nil, pins: pins, token: token,
+              view, source: source, filter: filter, pins: pins, token: token,
               pages: pages, previous: parts[scope])
-          } catch MailboxFailure.conflict where parts[scope] != nil {
+          } catch MailboxFailure.conflict where filter == nil && parts[scope] != nil {
             // A newer snapshot will rebuild the revealed range. Don't clear
             // the window's selection while commits overtake the segment reads.
             continue
@@ -431,6 +485,11 @@ extension SearchCoordinator {
         guard parts.count == shown.count else { continue }
         current = MailboxProjection(
           parts: shown.compactMap { parts[$0.scope] }, subscription: token, pages: pages)
+        if case .snapshot(let snapshot) = update, snapshot.rejected != nil,
+          let source = sources[snapshot.revision.scope]
+        {
+          current.spamRejected = await source.worker.takeSpamFailure(in: source.inbox)
+        }
         let ready = await canUndo()
         try check(token)
         await show(current, ready)
@@ -445,9 +504,12 @@ extension SearchCoordinator {
       try check(request)
       do {
         try await worker.reconnect()
+        if let source = sources[worker.scope], await worker.takeSpamFailure(in: source.inbox) {
+          failures[worker.scope] = .unavailable
+        }
         if let observer, sources[worker.scope] == nil {
           let source = try await open(worker, token: request)
-          observer.yield(.subscribe(source.inbox))
+          observer.yield(.subscribe(source))
         }
       } catch MailboxFailure.deviceRevoked {
         throw await revoke()

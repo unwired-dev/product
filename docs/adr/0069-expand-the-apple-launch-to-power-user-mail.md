@@ -4,6 +4,25 @@ status: accepted
 
 # Expand the Apple launch to power-user mail
 
+## Export cached mail on the device, 2026-12-17
+
+The [owner's decision on #4290](https://github.com/unwired-dev/product/issues/4290#issuecomment-7812177578)
+supersedes the bulk export deferral below only for mail already cached on the
+device. At launch, a person can save a readable snapshot by mailbox as EML or
+MBOX files with a JSON manifest. Bulk import and export of uncached mail remain
+deferred.
+
+The snapshot lets people read their mail outside the app without contacting
+a server. It can be incomplete, and anyone with access to the files can read
+them. Before writing, explain that the export is unencrypted and require
+confirmation. Save only on the device. Exclude keys, passwords and other
+secrets. Make no server requests.
+
+The [owner's decision of 2026-12-18](https://github.com/unwired-dev/product/issues/4290#issuecomment-7833208034)
+fixes the iPhone and iPad destination: each export goes to a new folder under Unwired Mail in
+On My iPhone or On My iPad, without a save picker, because a picker can write
+to iCloud Drive and other file providers.
+
 ## Personal Outlook.com release waiver, 2026-12-08
 
 The owner accepted the existing personal Outlook.com evidence for public release in

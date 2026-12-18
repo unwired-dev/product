@@ -47,23 +47,38 @@ import MailDomain
 
   func perform(_ command: SessionCoordinator.SyncCommand) async throws {
     switch command {
-    case .approve(let id, let code): try await vault.answer(id, code: code)
+    case .approve(let id, let code):
+      guard try !vault.trust().backupRequired else { throw SessionFailure.backupRequired }
+      try await vault.answer(id, code: code)
     case .decline(let id): try await vault.answer(id, code: nil)
+    case .replaceRecoveryKey(let present):
+      let state = try vault.trust()
+      guard state.removalSubmitted == nil, !state.backupRequired || state.replacing else {
+        throw SessionFailure.backupRequired
+      }
+      try await vault.replaceRecoveryKey(present: present)
     case .revoke(let device):
       let state = try vault.trust()
       guard !state.backupRequired, state.removalSubmitted == nil else {
         throw SessionFailure.backupRequired
       }
       try await vault.prepareRemoval(device)
-    case .confirmRevocation(let entry):
+    case .confirmRevocation(let entry, let proposal, let settled):
       guard try vault.trust().removalSubmitted != nil else { return }
-      let activated = try await vault.activateRemoval(entry)
-      try await vault.catchUp()
-      guard activated else { throw SyncFailure.changed }
-      guard try vault.trust().removalSubmitted == nil else { throw SessionFailure.unavailable }
-    case .cancelRevocation:
-      if try vault.trust().removalSubmitted != nil { try vault.discardRemoval() }
-    case .refresh, .recover, .confirmBackup, .move: break
+      if let receipt = try await vault.catchUp() {
+        guard receipt.proposal == proposal else { throw SyncFailure.changed }
+        settled(receipt.current)
+        return
+      }
+      guard try await vault.activateRemoval(entry, proposal: proposal) else {
+        throw SyncFailure.changed
+      }
+      guard let receipt = try await vault.catchUp(), receipt.proposal == proposal
+      else { throw SessionFailure.unavailable }
+      settled(receipt.current)
+    case .cancelRevocation(let proposal):
+      try vault.discardRemoval(proposal: proposal)
+    case .refresh, .recover, .confirmBackup, .move, .chooseSender: break
     }
   }
 }

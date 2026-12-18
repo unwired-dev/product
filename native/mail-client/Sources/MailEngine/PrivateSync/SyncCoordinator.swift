@@ -5,17 +5,26 @@ import MailDomain
   let vault: any PrivateSyncOperations
 
   func synchronize(_ command: SessionCoordinator.SyncCommand) async throws {
+    let trust = TrustCoordinator(vault: vault)
+    if case .cancelRevocation = command {
+      // Discarding an unsubmitted proposal is local, even after sign-in expires.
+      return try await trust.perform(command)
+    }
     defer { vault.finishSync() }
     try vault.beginSync()
     if case .confirmBackup(let entry) = command {
-      try vault.confirmBackup(entry)
+      try await vault.confirmBackup(entry)
       return
     }
-    let trust = TrustCoordinator(vault: vault)
-    // A lost device key only permits replay of a previously confirmed proposal.
     let state = try vault.trust()
-    if case .confirmRevocation = command, !state.deviceKey, state.removalSubmitted == true {
-      try await vault.catchUp()
+    // Product Sign-In and device proof can recover the exact committed
+    // wrapper. The vault forbids a write without the device encryption key.
+    if case .replaceRecoveryKey = command, !state.deviceKey, state.replacing {
+      return try await trust.perform(command)
+    }
+    if case .confirmRevocation = command {
+      guard !state.pending, state.deviceKey || state.removalSubmitted == true
+      else { throw SessionFailure.unavailable }
       try await trust.perform(command)
       return
     }
@@ -26,14 +35,28 @@ import MailDomain
     }
     // A completed trust command must not be retried because of a later mailbox failure.
     switch command {
-    case .refresh, .move, .recover: break
+    case .refresh, .move, .recover, .chooseSender: break
     default: return try await trust.perform(command)
     }
     for attempt in 0...1 {
       do {
-        try await reconcile()
         let profiles = ProfileDirectory(vault: vault)
+        // A sender choice must validate the published descriptor as it stands.
+        // Ordinary reconciliation can republish a different local address.
+        if case .chooseSender = command { return try await profiles.refresh(command) }
+        try await reconcile()
         try await profiles.refresh(command)
+        switch command {
+        case .refresh: try await vault.reportActivity()
+        case .recover:
+          // Admission is complete. A later refresh can retry the report.
+          do { try await vault.reportActivity() } catch let failure as SessionFailure
+            where [.deleted, .revoked, .locked, .cancelled].contains(failure)
+          {
+            throw failure
+          } catch is CancellationError { throw SessionFailure.cancelled } catch { return }
+        default: break
+        }
         return
       } catch SyncFailure.rotationRequired where attempt == 0 {
         try await vault.catchUp()

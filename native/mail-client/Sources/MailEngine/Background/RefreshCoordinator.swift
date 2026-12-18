@@ -15,11 +15,12 @@ import MailDomain
     guard !retired, drafts.vault.accountID == account.id, workers.map(\.scope) == scopes,
       let first = scopes.first
     else { return false }
-    // Draft access also checks the Trusted Device and the full Profile projection.
+    // Draft access also checks the Trusted Device and Profile ownership.
     return (try? drafts.vault.profile(first.connection.id)) == first.profile
   }
 
   private let route: (String) -> String?
+  private let refreshReminderPreferences: () async -> Void
   private let reconcile: ([(MailboxScope, Int?)]) async -> Void
   private var running = [String: Task<Result, Never>]()
   private enum Signal { case push(String), idle }
@@ -42,6 +43,7 @@ import MailDomain
     outbox: OutboxProcessor, workers: [MailboxWorker],
     hold: @escaping (@escaping @MainActor () -> Void) -> Bool,
     release: @escaping () -> Void, route: @escaping (String) -> String?,
+    refreshReminderPreferences: @escaping () async -> Void = {},
     reconcile: @escaping ([(MailboxScope, Int?)]) async -> Void
   ) {
     self.outbox = outbox
@@ -49,6 +51,7 @@ import MailDomain
     self.hold = hold
     self.release = release
     self.route = route
+    self.refreshReminderPreferences = refreshReminderPreferences
     self.reconcile = reconcile
     outbox.activeMailbox = { [workers = self.workers] scope in workers.first { $0.scope == scope } }
     outbox.repository.committed = { [weak self] revision, document, draftsChanged in
@@ -139,7 +142,13 @@ import MailDomain
       let outcome = await task.value
       if outcome != .synchronized { result = outcome }
     }
-    guard !retired else { return .failed }
+    return await finishWake(result)
+  }
+
+  private func finishWake(_ result: Result) async -> Result {
+    guard !retired, !Task.isCancelled else { return .failed }
+    await refreshReminderPreferences()
+    guard !retired, !Task.isCancelled else { return .failed }
     await updateNotifications()
     return Task.isCancelled ? .failed : result
   }
@@ -211,8 +220,8 @@ import MailDomain
         observe(.idle(id)) { [weak self] in
           try? await worker.watchIMAP { [weak self] in
             guard let self else { throw MailboxFailure.cancelled }
-            _ = await self.refresh(worker, signal: .idle).value
-            await self.updateNotifications()
+            let result = await self.refresh(worker, signal: .idle).value
+            _ = await self.finishWake(result)
           }
         }
       }

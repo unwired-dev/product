@@ -8,6 +8,8 @@ enum RegistrationError: Error {
   case cancelled, declined, gmailUnavailable, invalidIdentity, unavailable
   // Linking: the identity belongs to another Product Account, or a sign-in is no longer recent.
   case identityOwned, staleAuthentication
+  // The mailbox is already connected; only a password repair may change it.
+  case alreadyConnected
   // The entry does not match the end of the Recovery Key shown for setup.
   case recoveryKeyMismatch
   // Enrollment: a mistyped approval code, or a request that can no longer be approved.
@@ -35,6 +37,7 @@ extension RegistrationError {
     case .invalidIdentity: "invalid-identity"
     case .unavailable: "unavailable"
     case .identityOwned: "identity-owned"
+    case .alreadyConnected: "already-connected"
     case .staleAuthentication: "stale-authentication"
     case .recoveryKeyMismatch: "recovery-key-mismatch"
     case .enrollmentCodeInvalid: "enrollment-code-invalid"
@@ -85,6 +88,13 @@ struct GoogleRegistrationIdentity {
   let idToken: String
   let accessToken: String
   let scopes: Set<String>
+  let tokenExpiresAt: Double
+
+  var productIdentity: ProductSignInIdentity {
+    ProductSignInIdentity(
+      provider: .google, subject: subject, idToken: idToken,
+      credential: credential, contactEmail: nil, tokenExpiresAt: tokenExpiresAt)
+  }
 }
 
 struct AppleRegistrationIdentity {
@@ -264,6 +274,8 @@ struct SavedRegistration: Codable {
   var product: ProductRegistrationReceipt?
   // Profile metadata survives replacement of the key-ring vault during authorized re-enrollment.
   var profiles: Data?
+  // Carry only the warning's opaque identifier while this account reenrolls.
+  var supersededRemoval: String?
   // The single mailbox of records written before Mailbox Connections; read as one connection.
   var mailboxCredential: Data?
   var mailbox: GmailRegistrationReceipt?
@@ -403,6 +415,8 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
   var imapReplies: [String: GmailMailboxAccess.MoveReply] = [:]
   // Connections whose Gmail access verified in this process, and those open from cache only.
   var verifiedMailboxes: Set<String> = [] { didSet { closeStaleImapSessions() } }
+  // The challenge holds its own code. Only its most recent handle may verify.
+  var aliasChallenges: [String: UUID] = [:]
   // Open IMAP sessions by their opaque handle, and the task closing abandoned ones.
   var imapHandles: [String: ImapHandle] = [:]
   var imapSessionLimits = ImapSessionLimits()
@@ -412,6 +426,7 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
   // A native callback purged custody; the shared flow still needs to present its removal notice.
   var pushRegistrationFailure: RegistrationError?
   var cacheOnlyMailboxes: Set<String> = []
+  var presentedAttachments: Set<String> = []
   // Only the current explicit consent can recreate a tombstone it encounters for the first time.
   var newlyAuthorizedMailboxes: Set<String> = []
   // The latest verified Product Sign-In in this process; Apple tokens cannot be renewed silently.
@@ -480,6 +495,16 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
   }
 
   func save(_ saved: SavedRegistration) throws {
+    var saved = saved
+    // Admission may be observed through a reconnect after a lost reply.
+    // Save the warning before dropping its durable copy in registration.
+    if let notice = saved.supersededRemoval, let product = saved.product, product.pending != true,
+      var vault = try loadVault(product.productAccountId)
+    {
+      vault.supersededRemoval = notice
+      try saveVault(vault)
+      saved.supersededRemoval = nil
+    }
     try keys.save(JSONEncoder().encode(saved), account: "registration")
   }
 
@@ -566,9 +591,7 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
     switch signInProvider {
     case .google:
       let identity = try await provider.signIn(mail: false, hint: hint, settings: false)
-      return ProductSignInIdentity(
-        provider: .google, subject: identity.subject, idToken: identity.idToken,
-        credential: identity.credential, contactEmail: nil)
+      return identity.productIdentity
     case .apple:
       let identity = try await appleProvider().signIn()
       return ProductSignInIdentity(
@@ -597,9 +620,7 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
     let saved = try saved()
     guard saved.provider == .google else { throw RegistrationError.unavailable }
     let google = try await provider.refresh(saved.identityCredential)
-    let renewed = ProductSignInIdentity(
-      provider: .google, subject: google.subject, idToken: google.idToken,
-      credential: google.credential, contactEmail: nil)
+    let renewed = google.productIdentity
     identity = renewed
     return ["matches": opens(saved, renewed)]
   }
@@ -686,6 +707,7 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
   // Forgets which connections verified, invalidating all suspended mailbox work, except for the
   // connections `keeping` names, which keep this process's access and work.
   func forgetMailboxAccess(keeping: Set<String> = []) {
+    aliasChallenges = aliasChallenges.filter { keeping.contains($0.key) }
     mailboxGenerations = mailboxGenerations.filter { keeping.contains($0.key) }
     verifiedMailboxes = verifiedMailboxes.intersection(keeping)
     cacheOnlyMailboxes = cacheOnlyMailboxes.intersection(keeping)

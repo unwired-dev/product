@@ -1,3 +1,21 @@
+import Foundation
+
+public protocol MailExportSource: Sendable {
+  func exportSnapshot() async throws -> (address: String, snapshot: MailboxDocument)
+  func exportBody(id: String) async throws -> String?
+}
+
+public typealias MailExportRevisions = [(source: any MailExportSource, revision: MailboxRevision)]
+
+public enum MailExportFile: Sendable {
+  case manifest, message(mailbox: Int, number: Int)
+}
+
+public protocol MailExportDestination: Sendable {
+  func beginMailbox(_ number: Int) throws
+  func write(_ bytes: Data, as file: MailExportFile) throws
+}
+
 /// The cached provider row shared with the maintained v1 mailbox document.
 public struct InboxMessage: Codable, Equatable, Sendable {
   public let id, threadId, sender, address, subject, preview, receivedAt: String

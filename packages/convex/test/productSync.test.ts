@@ -285,6 +285,47 @@ describe('productSync encrypted payloads', () => {
     ).resolves.toBeNull();
   });
 
+  it('checks that an unassigned mailbox is still unassigned when saving a default', async () => {
+    expect.assertions(3);
+    const { asUser, connect } = await connectAppleDevice();
+    const proof = {
+      trustedDeviceId: connect.trustedDeviceId,
+      mailProfileCapability: mailProfileCapabilityVersion,
+    };
+    await asUser.mutation(api.productSync.declareMailProfileCapability, {
+      capabilityVersion: mailProfileCapabilityVersion,
+      trustedDeviceId: connect.trustedDeviceId,
+    });
+    const payloadIdentifier = 'profile-sending.default';
+    const choose = (assignment: string) =>
+      asUser.mutation(api.productSync.putEncryptedPayloadsAtomically, {
+        ...proof,
+        checks: [{ payloadIdentifier: assignment }],
+        deletes: [],
+        writes: [{ encryptedPayload, payloadIdentifier }],
+      });
+    await asUser.mutation(api.productSync.putEncryptedPayloadsAtomically, {
+      ...proof,
+      checks: [],
+      deletes: [],
+      writes: [
+        { encryptedPayload, payloadIdentifier: 'mailbox-profile.assigned' },
+      ],
+    });
+    await expect(choose('mailbox-profile.assigned')).resolves.toMatchObject({
+      committed: false,
+    });
+    await expect(
+      asUser.query(api.productSync.getEncryptedPayloadForTrustedDevice, {
+        ...proof,
+        payloadIdentifier,
+      }),
+    ).resolves.toBeNull();
+    await expect(choose('mailbox-profile.absent')).resolves.toMatchObject({
+      committed: true,
+    });
+  });
+
   it('commits multi-record writes and deletes only when every revision matches', async () => {
     expect.assertions(5);
 

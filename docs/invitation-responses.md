@@ -89,6 +89,9 @@ separately.
   there, or a record saved before #1834 without a time, shows the plain unanswered
   card rather than an older answer that may no longer stand. A revision that
   changes only other details is unchanged.
+- The approved frames name the organizer by first name in **{organizer} changed
+  the time**, **Ask {organizer} to send it again** and **{organizer} invited
+  {addresses}**. The Swift client does so; the Expo client still writes the full name.
 - An older revision ([#1851](https://github.com/unwired-dev/product/issues/1851)),
   opened after this device recorded a response (confirmed or delivery unknown) to a
   higher SEQUENCE of the same meeting for the opened address, shows an **Older

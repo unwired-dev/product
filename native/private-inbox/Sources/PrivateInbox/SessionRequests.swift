@@ -102,7 +102,18 @@ extension SessionVault {
     return try store.prepareSignOut()
   }
 
-  public func catchUp() async throws {
+  struct RemovalReceipt: Decodable {
+    let keyEpoch: Int
+    let recoveryKeyCurrent: Bool
+  }
+
+  func removalReceipt(_ id: String) async throws -> RemovalReceipt? {
+    let path = "productAccount:getKeyRotationProposal"
+    let (status, data) = try await request(.query, path, ["proposalId": id])
+    return try RegistrationBackend.decode(status: status, data: data, path: path)
+  }
+
+  @discardableResult public func catchUp() async throws -> (proposal: String, current: Bool)? {
     guard let product = try store.saved().product else { throw RegistrationError.unavailable }
     let account = product.productAccountId
     if let vault = try store.loadVault(account), vault.published {
@@ -113,12 +124,9 @@ extension SessionVault {
         let ciphertextBase64: String
         let encapsulatedKeyBase64: String
       }
-      var proposal: Epoch?
+      var proposal: RemovalReceipt?
       if let pending = vault.revocation, pending.submitted {
-        let path = "productAccount:getKeyRotationProposal"
-        let (status, data) = try await request(
-          .query, path, ["proposalId": pending.request.proposalId])
-        proposal = try RegistrationBackend.decode(status: status, data: data, path: path)
+        proposal = try await removalReceipt(pending.request.proposalId)
       }
       var rotation: Rotation?
       if try store.keys.read(store.deviceKeyAccount(account)) != nil {
@@ -132,7 +140,14 @@ extension SessionVault {
           ])
         }
       }
-      if let proposal { try store.settleRevocation(keyEpoch: proposal.keyEpoch) }
+      var receipt: (proposal: String, current: Bool)?
+      if let proposal, let pending = vault.revocation {
+        try store.settleRevocation(
+          keyEpoch: proposal.keyEpoch, recoveryKeyCurrent: proposal.recoveryKeyCurrent)
+        let held = try store.publishedVault()
+        guard held.revocation == nil else { throw RegistrationError.unavailable }
+        receipt = (pending.request.proposalId, held.supersededRemoval == nil)
+      }
       if let rotation {
         do {
           let _: Epoch = try await result(
@@ -144,7 +159,9 @@ extension SessionVault {
           // Adoption is durable. A later sync can acknowledge it.
         }
       }
+      return receipt
     }
+    return nil
   }
 
   public func beginRemoval(deleting: Bool) async throws {

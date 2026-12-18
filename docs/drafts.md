@@ -52,6 +52,13 @@ transport and known native exit gaps.
 
 ## Composing
 
+- On Swift iPhone and iPad, **Settings → Email Accounts → Default Sending Connection**
+  sets the active Mail Profile's default to a verified connection's primary address.
+  Settings saves the encrypted setting only if the previous choice, mailbox and
+  Profile assignment still match. A newer choice on another device takes
+  precedence even when that mailbox is unavailable locally. Open Drafts keep
+  their From address and unsaved edits. Selecting an alias in **From** affects
+  only that Draft.
 - **New Message**, at the trailing edge of the Inbox's floating bar, starts a Draft from the
   mailbox the Inbox shows. Under **All Inboxes** it starts from the window Profile's
   **Default Sending Identity**, or its first usable mailbox when the Profile has none. A
@@ -62,7 +69,8 @@ transport and known native exit gaps.
   over the reader in a Mac window, docked across the reader's full width at its bottom edge, at
   70% of the window's height (420 to 720pt). On regular-width iPad a new message opens as a card
   centred on the window (at most 874pt wide, 30pt below the status bar and 36pt above the bottom
-  edge or docked keyboard) with Close, its title, From, **Expand** and **Send** in its header; a reply or
+  edge or docked keyboard). The Swift card header shows Close, the title,
+  Commands, From and **Send** in that order. A reply or
   forward docks across the reading column's lower two thirds (at most 720pt), titled **Reply**,
   **Reply All** or **Forward**, with Expand and Discard in its header and From and
   **Send** beneath its fields. A docked iPad software keyboard raises either above
@@ -112,7 +120,10 @@ transport and known native exit gaps.
   ([#3734](https://github.com/unwired-dev/product/issues/3734)); the Mac's
   [Draft editor page](draft-editor-evaluation.md) composer does the same, focusing its
   page body once the page is ready ([#3878](https://github.com/unwired-dev/product/issues/3878)).
-  The floating search and New Message bar hides while composing. On Mac,
+  The floating search and New Message bar hides while composing except behind
+  the [regular iPad card](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3137-797).
+  There the dimmed sidebar and Thread list stay usable, and New Message
+  remains disabled while the window has a Draft open. On Mac,
   **Search Mail** reveals it without closing the Draft; New Message remains
   available through the Command Palette and asks before switching the
   editor.

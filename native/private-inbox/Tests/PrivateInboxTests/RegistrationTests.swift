@@ -5,6 +5,7 @@ import Testing
 
 @MainActor final class SyntheticGoogleRegistrationProvider: GoogleRegistrationProvider {
   var subject = "synthetic-product-subject"
+  var tokenExpiresAt = Date().timeIntervalSince1970 + 3600
   var outcome: RegistrationError?
   var scopes: Set<String> = []
   var gmailAvailable = true
@@ -24,7 +25,7 @@ import Testing
     GoogleRegistrationIdentity(
       subject: subject, credential: Data("\(subject)#\(refreshes)".utf8),
       idToken: "synthetic-id-token-" + subject, accessToken: "synthetic-access-token",
-      scopes: scopes)
+      scopes: scopes, tokenExpiresAt: tokenExpiresAt)
   }
   // Whether each sign-in asked for the Gmail settings scope, and whether Google grants it.
   var settings: [Bool] = []
@@ -40,7 +41,8 @@ import Testing
     return GoogleRegistrationIdentity(
       subject: subject, credential: Data("\(subject)#settings".utf8),
       idToken: "synthetic-id-token-" + subject, accessToken: "synthetic-access-token",
-      scopes: grantsSettings ? scopes.union([RegistrationStore.gmailSettingsScope]) : scopes)
+      scopes: grantsSettings ? scopes.union([RegistrationStore.gmailSettingsScope]) : scopes,
+      tokenExpiresAt: tokenExpiresAt)
   }
   func refresh(_ credential: Data) async throws -> GoogleRegistrationIdentity {
     refreshed.append(credential)

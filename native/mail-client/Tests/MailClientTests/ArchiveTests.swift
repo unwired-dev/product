@@ -1,4 +1,5 @@
 #if os(macOS)
+  import AppKit
   import Foundation
   import MailDomain
   @testable import MailEngine
@@ -67,7 +68,7 @@
   }
 
   // Synthetic messages only. Reopen the file (including the revision) on every read.
-  private actor Mailbox: CachedBodyStore, GmailTransport {
+  private actor Mailbox: CachedBodyStore, GmailTransport, RemoteImages {
     struct File: Codable {
       let revision: Int
       let document: String
@@ -89,8 +90,16 @@
       self.url = url
     }
 
+    private var bodies: [String: String]?
+    func cacheBodies(_ values: [String: String]) { bodies = values }
+    func image(_ url: URL) async throws(MailboxFailure) -> Data? {
+      Issue.record("Unexpected image request")
+      return nil
+    }
+
     func body(id: String, readOnly: Bool) -> String? {
-      #"{"version":2,"id":"\#(id)","html":"<p onclick='hidden()'>Letter \#(id)</p>"}"#
+      if let bodies { return bodies[id] }
+      return #"{"version":2,"id":"\#(id)","html":"<p onclick='hidden()'>Letter \#(id)</p>"}"#
     }
 
     func offline(_ value: Bool) { cacheOnly = value }
@@ -221,6 +230,118 @@
     return try #require(await iterator.next())
   }
 
+  @Test(arguments: [false, true]) @MainActor
+  func mobileFixturesKeepMailboxScopeAndReopenTheLease(tablet: Bool) async throws {
+    let inbox = try MobileMailbox.gmail.seed(tablet: tablet)
+    let other = try MobileMailbox.icloud.seed(tablet: tablet)
+    #expect(inbox.unread.count == 9 && other.unread.count == 3)
+    #expect(Set(inbox.bodies.keys).isDisjoint(with: other.bodies.keys))
+    let search = try MobileMailbox.gmail.seed(tablet: tablet, sample: .search)
+    let messages = try JSONDecoder().decode(Saved.self, from: Data(search.document.utf8)).messages
+    let query = SavedQuery("lisbon")
+    let matches = messages.filter { query.matches($0, body: search.bodies[$0.id]) }
+      .sorted { $0.receivedAt > $1.receivedAt }
+    let ids =
+      tablet ? ["apartments", "132", "booking", "october"] : ["132", "booking", "reply", "tram"]
+    #expect(matches.map(\.id) == ids)
+    #expect(matches.allSatisfy { search.bodies[$0.id] != nil })
+    let reading = try MobileMailbox.gmail.seed(tablet: tablet, sample: .reading)
+    #expect(reading.unread.count == 3 && !reading.unread.contains("invoice"))
+    let cached = try #require(reading.bodies["invoice"])
+    let invoice = try JSONDecoder().decode(CachedBody.self, from: Data(cached.utf8))
+    #expect(invoice.presentation().body.rich?.document.contains("48 000 CZK") == true)
+    for seed in [inbox, search, other, reading] {
+      for (id, value) in seed.bodies {
+        let body = try JSONDecoder().decode(CachedBody.self, from: Data(value.utf8))
+        #expect(body.id == id && body.presentation().complete)
+        #expect(body.headers?.correspondence?["from"] != nil)
+      }
+    }
+
+    let vault = ScenarioDrafts()
+    let repository = DraftRepository(vault)
+    let draft = try vault.leaseDraft(tablet: tablet)
+    _ = try await repository.create(draft, profile: "personal")
+    let session = try await repository.open(id: draft.id, profile: "personal")
+    #expect(session.value.from == MobileMailbox.gmail.address)
+    #expect(session.value.body == draft.body)
+    let asset = try #require(session.value.assets.first)
+    let bytes = try await session.bytes(for: asset)
+    #expect((290_500..<291_500).contains(bytes.count))
+    let provider = try #require(CGDataProvider(data: bytes as CFData))
+    #expect(CGPDFDocument(provider)?.numberOfPages == 1)
+    await #expect(throws: DraftFailure.missingAsset) {
+      try await vault.bytes(id: asset.id, digest: "wrong")
+    }
+    try await session.close()
+  }
+
+  @Test(.timeLimit(.minutes(1)), arguments: [false, true]) @MainActor
+  func invitationUsesOnlyTheOpenedMailboxAndNeverQueuesOffline(otherMailbox: Bool) async throws {
+    let source = try MobileMailbox.gmail.seed(tablet: true, sample: .invitation)
+    let other = try MobileMailbox.icloud.seed(tablet: true, sample: .invitation)
+    #expect(source.unread.count == 9 && other.unread.count == 3)
+    #expect(!source.unread.contains("roadmap") && other.bodies["roadmap"] == nil)
+    let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: url) }
+    try JSONEncoder().encode(Mailbox.File(revision: 0, document: source.document)).write(to: url)
+    let fixture: MobileMailbox = otherMailbox ? .icloud : .gmail
+    let vault = ScenarioDrafts()
+    let owner = scope(fixture.rawValue, account: vault.accountID)
+    let provider = ArchiveTranscript(scope: owner, target: "132", replies: [])
+    let mailbox = Mailbox(scope: owner, provider: provider, url: url)
+    await mailbox.cacheBodies(source.bodies)
+    let worker = MailboxWorker(mailbox: mailbox, profile: "personal")
+    let connection = InboxConnection(address: fixture.address, worker: worker) {}
+    let directory = URL(filePath: #filePath).deletingLastPathComponent()
+      .appending(path: "../../../../packages/localization/catalogs.bundle").standardizedFileURL
+    let catalog = InterfaceCatalog(directory: directory, preferred: { ["en"] })
+    let sentence = "Your response applies only to Fri 13. 11."
+    for date in ["Fri 13. 11.", "Fri 13. 11"] {
+      #expect(catalog.text("invitation.oneMeetingDetail", values: ["date": date]) == sentence)
+    }
+    let scene = MobileScene(
+      connections: [connection], drafts: DraftRepository(vault), outbox: nil, catalog: catalog,
+      transfer: { mailbox })
+    let inbox = scene.inbox
+    let observing = Task { await inbox.observe(profile: "personal") }
+    defer { observing.cancel() }
+    while inbox.snapshot == nil { try await Task.sleep(for: .milliseconds(5)) }
+    let row = try #require(inbox.snapshot?.rows.first { $0.message.id == "roadmap" })
+    inbox.select(row.id)
+    while inbox.presentation == nil && !inbox.readerFailed {
+      try await Task.sleep(for: .milliseconds(5))
+    }
+    let reader = try #require(inbox.presentation)
+    let event = try #require(reader.invitation)
+    #expect(
+      event.organizerName == "Lena Fischer" && event.organizer == "lena.fischer@northwind.example")
+    #expect(event.location == "Room 3, Northwind Prague office")
+    #expect(event.start.at == 1_793_970_000_000 && event.timeZone == "Europe/Lisbon")
+    let schedule = InvitationTime(
+      start: event.start, end: event.end, zone: event.timeZone, name: "Lena", catalog: catalog,
+      device: try #require(TimeZone(identifier: "Europe/Prague")))
+    #expect(schedule.organizerTime?.contains("Lena in Lisbon") == true)
+    #expect(schedule.organizerTime?.contains("Prague") == true)
+    let same = InvitationTime(
+      start: event.start, end: event.end, zone: "Europe/Kiev", name: "Lena", catalog: catalog,
+      device: try #require(TimeZone(identifier: "Europe/Kyiv")))
+    #expect(same.organizerTime == nil)
+    let response = InvitationResponse()
+    await response.update(reader: reader, in: scene)
+    #expect(response.status == (otherMailbox ? .unavailable : .unanswered))
+    if !otherMailbox {
+      await response.update(reader: reader, in: scene, choice: .accepted)
+      #expect(response.failure == .offline)
+    }
+    inbox.select(nil)
+    let stale = InvitationResponse()
+    await stale.update(reader: reader, in: scene, choice: .declined)
+    #expect(stale.status == nil && stale.failure == nil)
+    #expect(try await vault.read().document == nil)
+    #expect(await provider.requests == 0)
+  }
+
   @Test(.timeLimit(.minutes(1))) @MainActor
   func windowsShareMailButNotSelection() async throws {
     let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
@@ -244,6 +365,12 @@
     #expect(first.body?.plainText == "Letter 132")
     #expect(second.body?.rich?.document.contains("Letter m1") == true)
     #expect(second.body?.rich?.document.contains("hidden") == false)
+    let zoom = MessageZoom(100)
+    #expect(MessageZoom(99) == zoom)
+    #expect(MessageZoom(50).smaller == nil && MessageZoom(300).larger == nil)
+    #expect(zoom.smaller?.percent == 85 && zoom.larger?.percent == 115)
+    second.messageZoom = zoom.larger
+    #expect(first.messageZoom == nil)
     let observing = try await worker.open(profile: "personal")
     let stale = try #require(try await snapshot(observing).rows.first { $0.message.id == "132" })
     first.archive()
@@ -253,7 +380,9 @@
     #expect(first.selection == nil && first.body == nil)
     #expect(second.selection?.message == "m1" && !second.canUndo)
     #expect(second.snapshot?.rows.map(\.message.id) == ["m1"])
+    #expect(second.messageZoom?.percent == 115)
     second.select(nil)
+    #expect(second.messageZoom == nil)
     #expect(second.body == nil && !second.canArchive)
     a.cancel()
     await a.value
@@ -268,6 +397,381 @@
     }
     try await worker.reconnect()
     #expect(await provider.effects == 1)
+  }
+
+  @Test func commandQueriesStartAtWordBoundariesInTitlesAndSynonyms() {
+    func move(_ query: String) -> Bool {
+      commandMatches(query, title: "Move to…", keywords: "folder label file")
+    }
+    #expect(move("mv"))
+    #expect(move("folder"))
+    #expect(move("MÓVE-to"))
+    #expect(!move("old"))
+    #expect(!move("folder old"))
+    #expect(!commandMatches("arch", title: "Search Mail"))
+  }
+
+  @Test @MainActor func searchRowDatesUseLocalDaysAndSpeakTheFullTimestamp() throws {
+    let directory = URL(filePath: #filePath).deletingLastPathComponent()
+      .appending(path: "../../../../packages/localization/catalogs.bundle").standardizedFileURL
+    let suite = UUID().uuidString
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let catalog = InterfaceCatalog(directory: directory, defaults: defaults)
+    catalog.override = "en"
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = try #require(TimeZone(identifier: "America/New_York"))
+    let now = try Date("2026-03-09T04:30:00Z", strategy: .iso8601)
+    func stamp(_ instant: String) throws -> (visible: String, spoken: String) {
+      catalog.rowDate(try Date(instant, strategy: .iso8601), now: now, calendar: calendar)
+    }
+    #expect(try stamp("2026-03-09T04:10:00Z").visible.contains(":10"))
+    let prior = try stamp("2026-03-09T03:45:00Z")
+    #expect(prior.visible == "Yesterday")
+    #expect(
+      prior.spoken.contains("Sunday") && prior.spoken.contains("2026")
+        && prior.spoken.contains(":45"))
+    #expect(try stamp("2026-03-08T04:55:00Z").visible == "Saturday")
+    #expect(try stamp("2026-03-03T05:30:00Z").visible == "Tuesday")
+    #expect(try stamp("2026-03-02T05:30:00Z").visible.contains("Mar"))
+
+    // Santiago skips midnight on September 6. The next local day starts 23 hours later.
+    calendar.timeZone = try #require(TimeZone(identifier: "America/Santiago"))
+    let arrival = try Date("2026-09-06T04:30:00Z", strategy: .iso8601)
+    func onDay(_ day: String) throws -> String {
+      let now = try Date("2026-09-\(day)T03:30:00Z", strategy: .iso8601)
+      return catalog.rowDate(arrival, now: now, calendar: calendar).visible
+    }
+    #expect(try onDay("07") == "Yesterday")
+    #expect(try onDay("08") == "Sunday")
+    #expect(try onDay("13").contains("Sep"))
+  }
+
+  @Test @MainActor func inboxFilterCombinesUnreadWithTheLocalCalendarDay() throws {
+    var row = try JSONDecoder().decode(InboxMessage.self, from: Data(message("132").utf8))
+    let now = try Date("2026-12-14T12:00:00Z", strategy: .iso8601)
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = .gmt
+    let both = InboxFilter(today: true)
+    #expect(!both.includes(row, now: now, calendar: calendar))
+    #expect(InboxFilter(unread: false, today: true).includes(row, now: now, calendar: calendar))
+    row.unread = true
+    #expect(both.includes(row, now: now, calendar: calendar))
+    calendar.timeZone = try #require(TimeZone(secondsFromGMT: -11 * 3600))
+    #expect(!both.includes(row, now: now, calendar: calendar))
+    #expect(InboxFilter().includes(row, now: now, calendar: calendar))
+  }
+
+  @Test(.timeLimit(.minutes(1))) @MainActor
+  func emptySearchHidesInboxUntilCancelledAndResultsBypassUnread() async throws {
+    let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: url) }
+    try seed(url, target: "132")
+    let owner = scope("offline")
+    let provider = ArchiveTranscript(scope: owner, target: "132", replies: [])
+    let worker = MailboxWorker(
+      mailbox: Mailbox(scope: owner, provider: provider, url: url), profile: "personal")
+    let connection = InboxConnection(address: "offline@example.org", worker: worker) {}
+    let scene = MobileScene(
+      connections: [connection], drafts: DraftRepository(DraftFixture()),
+      outbox: nil, catalog: InterfaceCatalog())
+    let inbox = scene.inbox
+    let observing = Task { await inbox.observe(profile: "personal") }
+    defer { observing.cancel() }
+    while inbox.snapshot == nil { try await Task.sleep(for: .milliseconds(5)) }
+    let rows = try #require(inbox.snapshot).rows
+    #expect(rows.count == 1)
+    scene.applyFilter(InboxFilter())
+    scene.navigate(.search)
+    #expect(!scene.showsCurrentResults && scene.visibleRows(rows, now: .now).isEmpty)
+    scene.query = "before:2026/12/16"
+    #expect(scene.visibleRows(rows, now: .now).isEmpty)
+    let search = Task { await inbox.observe(profile: "personal", query: scene.query) }
+    defer { search.cancel() }
+    while inbox.loadedQuery != scene.query { try await Task.sleep(for: .milliseconds(5)) }
+    let results = try #require(inbox.snapshot).rows
+    #expect(scene.visibleRows(results, now: .now).count == 1)
+    scene.query = ""
+    #expect(scene.visibleRows(results, now: .now).isEmpty)
+    let restored = Task { await inbox.observe(profile: "personal") }
+    defer { restored.cancel() }
+    while inbox.loadedQuery != "" { try await Task.sleep(for: .milliseconds(5)) }
+    #expect(!scene.showsCurrentResults)
+    scene.searching = false
+    #expect(
+      scene.showsCurrentResults && scene.filtering && scene.visibleRows(rows, now: .now).isEmpty)
+    scene.applyFilter(InboxFilter(unread: false))
+    #expect(scene.visibleRows(rows, now: .now).count == 1)
+  }
+
+  @Test(.timeLimit(.minutes(1))) @MainActor
+  func allInboxesScopesFiltersAndRestorationToTheOwningMailbox() async throws {
+    let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: url) }
+    try seed(url, target: "132")
+    let connections = ["first", "second", "work", "other"].map { id in
+      let profile = id == "work" ? "work" : "personal"
+      let owner = MailboxScope(
+        account: id == "other" ? "other" : "test", connection: id,
+        epoch: "1", generation: "g", profile: profile)
+      let provider = ArchiveTranscript(scope: owner, target: "132", replies: [])
+      let mailbox = Mailbox(scope: owner, provider: provider, url: url)
+      return InboxConnection(
+        address: id + "@example.org", worker: MailboxWorker(mailbox: mailbox, profile: profile)
+      ) {}
+    }
+    let scene = MobileScene(
+      connections: connections, drafts: DraftRepository(DraftFixture()),
+      outbox: nil, defaultSenders: ["personal": connections[0].sender], catalog: InterfaceCatalog())
+    let savedProfile = connections[1].profileBookmark
+    let restored = MobileScene(
+      connections: [connections[2], connections[3], connections[0]],
+      drafts: scene.drafts, outbox: nil, catalog: InterfaceCatalog())
+    restored.restore(
+      mailbox: connections[1].bookmark(), message: connections[1].bookmark("132"),
+      unifiedProfile: savedProfile)
+    #expect(restored.allInboxes && restored.index == 2 && restored.inbox.selection == nil)
+    scene.restore(
+      mailbox: connections[1].bookmark(), message: connections[1].bookmark("132"),
+      unifiedProfile: savedProfile)
+    let combined = scene.inbox
+    let observing = Task { await combined.observe(profile: "personal") }
+    defer { observing.cancel() }
+    while combined.snapshot == nil { try await Task.sleep(for: .milliseconds(5)) }
+    scene.loaded()
+    #expect(scene.readerMailbox?.address == "second@example.org")
+    #expect(scene.newMessageSender == connections[0].sender)
+    #expect(scene.filterMailboxes.map(\.address) == ["first@example.org", "second@example.org"])
+    let rows = try #require(combined.snapshot).rows
+    #expect(rows.count == 2)
+    scene.applyFilter(InboxFilter(unread: false, excluded: [connections[0].worker.scope]))
+    #expect(
+      scene.visibleRows(rows, now: .now).map(\.id.thread.scope) == [connections[1].worker.scope])
+    scene.navigate(.search)
+    #expect(scene.combined && scene.searching && scene.visibleRows(rows, now: .now).isEmpty)
+    scene.searching = false
+    #expect(scene.allInboxes && scene.filtering && scene.visibleRows(rows, now: .now).count == 1)
+    scene.reconcileFilter(visible: [connections[0].worker.scope])
+    #expect(!scene.filtering && scene.filter.excluded.isEmpty)
+    scene.applyFilter(InboxFilter(today: true, excluded: [connections[0].worker.scope]))
+    scene.reconcileFilter(visible: [connections[0].worker.scope])
+    #expect(scene.filtering && scene.filter.today && scene.filter.excluded.isEmpty)
+    let entry = try await DeliveryFixture().admit()
+    scene.undo = entry
+    scene.navigate(.inbox)
+    #expect(scene.undo == entry)
+    #expect(!scene.combined && !scene.filtering && scene.index == 1 && scene.inbox !== combined)
+    scene.navigate(.allInboxes)
+    scene.choose(1)
+    #expect(!scene.allInboxes && scene.index == 1 && scene.undo == entry)
+    scene.choose(2)
+    #expect(scene.undo == nil)
+  }
+
+  @Test(.timeLimit(.minutes(1)), arguments: [false, true]) @MainActor
+  func searchScopeKeepsTheSelectedMailboxForReplies(receiveOnly: Bool) async throws {
+    _ = NSApplication.shared
+    let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: url) }
+    try seed(url, target: "132")
+    let connections = ["z", "a", "work", "other"].map { id in
+      let profile = id == "work" ? "work" : "personal"
+      let owner = MailboxScope(
+        account: id == "other" ? "other" : "test", connection: id,
+        epoch: "1", generation: "g", profile: profile)
+      let provider = ArchiveTranscript(scope: owner, target: "132", replies: [])
+      let mailbox = Mailbox(scope: owner, provider: provider, url: url)
+      return InboxConnection(
+        address: id + "@example.org", worker: MailboxWorker(mailbox: mailbox, profile: profile),
+        canSend: !receiveOnly || id != "z"
+      ) {}
+    }
+    let blocked = Draft.Sender(connection: "needs-consent", address: "blocked@example.org")
+    let catalog = URL(filePath: #filePath).deletingLastPathComponent()
+      .appending(path: "../../../../packages/localization/catalogs.bundle").standardizedFileURL
+    let scene = MobileScene(
+      connections: connections, drafts: DraftRepository(DraftFixture()),
+      outbox: nil, defaultSenders: ["personal": blocked],
+      catalog: InterfaceCatalog(directory: catalog))
+    #expect(scene.newMessageSender?.connection == (receiveOnly ? nil : "z"))
+    scene.navigate(.allInboxes)
+    let combined = scene.inbox
+    let reading = Task { await combined.observe(profile: "personal") }
+    while combined.snapshot == nil { try await Task.sleep(for: .milliseconds(5)) }
+    #expect(combined.snapshot?.rows.map { $0.id.thread.scope.connection.id } == ["z", "a"])
+    reading.cancel()
+    await reading.value
+    scene.navigate(.inbox)
+    scene.navigate(.search)
+    scene.query = "before:2026/12/16"
+    scene.searchAll = true
+    let results = scene.inbox
+    let observing = Task { await results.observe(profile: "personal", query: scene.query) }
+    defer { observing.cancel() }
+    while results.snapshot == nil { try await Task.sleep(for: .milliseconds(5)) }
+    let rows = try #require(results.snapshot).rows
+    #expect(rows.map { $0.id.thread.scope.connection.id } == ["z", "a"])
+    if receiveOnly {
+      results.select(rows.first?.id)
+      #expect(scene.newMessageSender == nil)
+      scene.compact = true
+      #expect(scene.newMessageSender == blocked)
+      scene.open()
+      while scene.opening { try await Task.sleep(for: .milliseconds(5)) }
+      let editor = try #require(scene.composer)
+      #expect(editor.draft.from == blocked.address && editor.draft.connection == blocked.connection)
+      editor.enter("recipient@example.org", in: .to, finish: true)
+      #expect(editor.sendProblem == .sender)
+      scene.updateDefaults(["personal": connections[1].sender], revisions: ["personal": "new"])
+      #expect(scene.composer === editor && scene.profileSender == connections[1].sender)
+      #expect(editor.draft.from == blocked.address && editor.sendProblem == .sender)
+      #expect(editor.draft.to.count == 1)
+      editor.choose(connections[1].sender)
+      #expect(editor.draft.from == "a@example.org" && editor.sendProblem == nil)
+      scene.retire()
+      return
+    }
+    scene.compact = true
+    results.select(rows.last?.id)
+    #expect(scene.newMessageSender?.connection == "a")
+    #expect(scene.mailboxLabel(for: try #require(results.selection)) == "In a@example.org")
+    while results.body == nil && !results.readerFailed {
+      try await Task.sleep(for: .milliseconds(5))
+    }
+    try #require(scene.canRespond)
+    scene.respond(.reply)
+    while scene.opening { try await Task.sleep(for: .milliseconds(5)) }
+    #expect(scene.composer?.draft.from == "a@example.org")
+    #expect(scene.composer?.draft.connection == "a")
+    scene.searching = false
+    #expect(
+      !scene.searchAll && scene.readerMailbox == nil && scene.index == 0 && scene.inbox !== results)
+    scene.retire()
+  }
+
+  @Test(.timeLimit(.minutes(1))) @MainActor
+  func coldNotificationAndCancelledNavigationStayInTheReceivingScene() async throws {
+    _ = NSApplication.shared
+    let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: url) }
+    try seed(url, target: "132", count: 2)
+    let connections = ["first", "second"].map { id in
+      let owner = scope(id, account: "account")
+      let provider = ArchiveTranscript(scope: owner, target: "132", replies: [])
+      let mailbox = Mailbox(scope: owner, provider: provider, url: url)
+      return InboxConnection(
+        address: id + "@example.org", worker: MailboxWorker(mailbox: mailbox, profile: "personal")
+      ) {}
+    }
+    let vault = DraftFixture()
+    let drafts = DraftRepository(vault)
+    func window() -> MobileScene {
+      MobileScene(
+        connections: connections, drafts: drafts, outbox: nil, catalog: InterfaceCatalog())
+    }
+    let scene = window()
+    let other = window()
+    let payload = ["account": "account", "connection": "second", "epoch": "1", "message": "132"]
+    scene.receive(try #require(MailDestination(notification: payload)))
+    scene.restore(mailbox: connections[0].bookmark(), message: connections[0].bookmark("m1"))
+    #expect(scene.connection.worker === connections[1].worker && other.index == 0)
+    let live = scene.inbox
+    let task = Task { await live.observe(profile: "personal") }
+    defer { task.cancel() }
+    while live.snapshot == nil { try await Task.sleep(for: .milliseconds(5)) }
+    scene.loaded()
+    #expect(live.selection?.message == "132" && other.inbox.selection == nil)
+    other.restore(mailbox: scene.connection.bookmark(), message: scene.connection.bookmark("132"))
+    #expect(other.index == 1 && other.inbox !== live)
+    scene.receive(.message(account: "account", connection: "first", epoch: "old", message: "132"))
+    #expect(scene.failure && scene.inbox === live)
+    scene.failure = false
+    scene.receive(
+      .link(try #require(URL(string: "unwired-mail://message/132?mailbox=first&profileId=work"))))
+    #expect(scene.failure && scene.inbox === live)
+    scene.receive(.link(try #require(URL(string: "unwired-mail://message/m1?mailbox=second"))))
+    #expect(live.selection?.message == "m1")
+    scene.failure = false
+    scene.open()
+    while scene.opening { try await Task.sleep(for: .milliseconds(5)) }
+    let editor = try #require(scene.composer)
+    editor.editor.mount()
+    editor.editor.view.string = "Last input"
+    scene.compact.toggle()
+    scene.checkpoint()
+    #expect(editor.draft.body.text == "Last input")
+    editor.editor.unmount()
+    #expect(editor.editor.finalText == nil)
+    editor.editor.mount()
+    editor.editor.view.string = "Last input after unlock"
+    scene.choose(0)
+    while !editor.question { try await Task.sleep(for: .milliseconds(5)) }
+    editor.keepEditing()
+    #expect(editor.draft.body.text == "Last input after unlock" && scene.composer === editor)
+    await editor.perform(.save)
+    scene.finishNavigation()
+    #expect(
+      editor.closed && scene.inbox === live && scene.connection.worker === connections[1].worker)
+
+    let id = editor.draft.id
+    let interrupted = try await drafts.open(id: id, profile: "personal")
+    var edit = interrupted.value
+    edit.subject = "Interrupted"
+    try interrupted.edit(edit)
+    try await interrupted.checkpoint()
+    let relaunched = MobileScene(
+      connections: connections, drafts: DraftRepository(vault), outbox: nil,
+      catalog: InterfaceCatalog())
+    #expect(await relaunched.recovery(in: "personal")?.subject == "Interrupted")
+    relaunched.answerRecovery(id: id, profile: "work", restore: false)
+    #expect(await relaunched.recovery(in: "personal")?.id == id)
+    relaunched.answerRecovery(id: id, profile: "personal", restore: false)
+    while relaunched.opening { try await Task.sleep(for: .milliseconds(5)) }
+    #expect(await relaunched.recovery(in: "personal") == nil)
+    #expect(try await relaunched.drafts.list(profile: "personal").first?.draft == editor.draft)
+  }
+
+  @Test @MainActor func targetedLinksResolveProfilesBeforeMailboxSelection() throws {
+    let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    let connections = ["default", "work"].map { profile in
+      let owner = MailboxScope(
+        account: "account", connection: profile, epoch: "1", generation: "g", profile: profile)
+      let provider = ArchiveTranscript(scope: owner, target: "132", replies: [])
+      let mailbox = Mailbox(scope: owner, provider: provider, url: url)
+      return InboxConnection(
+        address: profile + "@example.org", worker: MailboxWorker(mailbox: mailbox, profile: profile)
+      ) {}
+    }
+    let scene = MobileScene(
+      connections: connections, drafts: DraftRepository(DraftFixture()), outbox: nil,
+      catalog: InterfaceCatalog())
+    func link(_ parameters: String) throws {
+      scene.failure = false
+      scene.receive(.link(try #require(URL(string: "unwired-mail://message/132?" + parameters))))
+    }
+    try link("mailbox=work&profileId=work")
+    #expect(scene.index == 1 && !scene.failure)
+    try link("mailbox=work")
+    #expect(scene.failure)
+    try link("mailbox=default&profileId=default&profileId=default")
+    #expect(scene.index == 1 && scene.failure)
+    try link("mailbox=default")
+    #expect(scene.index == 0 && !scene.failure)
+  }
+
+  @Test @MainActor func incomingLinkCannotChooseSenderOrSend() async throws {
+    let sender = Draft.Sender(connection: "home", address: "me@example.org")
+    let url = try #require(
+      URL(
+        string:
+          "mailto:a+b@example.org?cc=c%40example.org&bcc=b%40example.org&from=other@example.org&subject=A%0AB&body=x%0Ay&send=1"
+      ))
+    let draft = try sender.message(link: url)
+    #expect(
+      draft.to.map(\.address) == ["a+b@example.org"] && draft.cc.map(\.address) == ["c@example.org"]
+    )
+    #expect(draft.bcc.map(\.address) == ["b@example.org"] && draft.from == sender.address)
+    #expect(draft.subject == "A B" && draft.body.text == "x\ny" && draft.response == nil)
   }
 
   @Test(.timeLimit(.minutes(1))) @MainActor

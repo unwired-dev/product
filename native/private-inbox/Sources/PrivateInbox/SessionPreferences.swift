@@ -51,8 +51,9 @@ extension SessionVault {
   public func pullPreferences(_ file: PreferenceFile, account: String, profile: String) async throws
     -> (version: Int, updatedAt: Double, document: String)?
   {
-    let sync = try await store.prepareDraftSync(owner: account)
-    func pull<R: SyncedRecord>(_ type: R.Type) async throws -> (Int, Double, String)? {
+    func pull<R: SyncedRecord>(_ type: R.Type, _ sync: DraftSync) async throws -> (
+      Int, Double, String
+    )? {
       let id = try sync.identifier(type, profile)
       guard let session = sync.session else { throw RegistrationError.unavailable }
       guard let row = try await sync.backend.get(session, sync.product, id) else { return nil }
@@ -66,23 +67,18 @@ extension SessionVault {
       else { throw WriteFailure.changed }
       return (record.version, row.updatedAt, document)
     }
-    do { return try await pull(file.record) } catch {
-      try await store.draftSyncFailure(owner: account, error: error); throw error
-    }
+    return try await drafts(account: account).remote { try await pull(file.record, $0) }
   }
 
   public func pushPreferences(
     _ file: PreferenceFile, account: String, profile: String,
     document: String, version: Int, expected: Double?
   ) async throws -> Bool {
-    let sync = try await store.prepareDraftSync(owner: account)
-    func push<R: SyncedRecord>(_ type: R.Type) async throws -> Bool {
+    func push<R: SyncedRecord>(_ type: R.Type, _ sync: DraftSync) async throws -> Bool {
       let result = try await sync.push(
         R(id: profile, version: version, content: document), expected: expected)
       return result["committed"] as? Bool == true
     }
-    do { return try await push(file.record) } catch {
-      try await store.draftSyncFailure(owner: account, error: error); throw error
-    }
+    return try await drafts(account: account).remote { try await push(file.record, $0) }
   }
 }

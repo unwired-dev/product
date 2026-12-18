@@ -8,16 +8,22 @@ struct UnwiredMobile: App {
   #endif
 
   var body: some Scene {
-    PilotScene()
-      #if REGISTRATION
-        .onChange(of: phase, initial: true) {
-          if phase == .active && UIApplication.shared.isProtectedDataAvailable {
-            events.session.activate()
-          } else {
-            events.session.suspend()
-          }
-        }
+    WindowGroup {
+      #if REGISTRATION || PILOT_TESTING
+        MobileWindow()
+      #else
+        EmptyView()
       #endif
+    }
+    #if REGISTRATION
+      .onChange(of: phase, initial: true) {
+        if phase == .active && UIApplication.shared.isProtectedDataAvailable {
+          events.session.activate()
+        } else {
+          events.session.suspend()
+        }
+      }
+    #endif
   }
 }
 
@@ -82,7 +88,7 @@ struct UnwiredMobile: App {
     }
 
     func applicationProtectedDataWillBecomeUnavailable(_ application: UIApplication) {
-      session.suspend(locked: true)
+      session.mobile.lock(); session.suspend(locked: true)
     }
     func applicationProtectedDataDidBecomeAvailable(_ application: UIApplication) {
       if application.applicationState == .active { session.activate() }
