@@ -2,6 +2,7 @@ import Foundation
 import MailDomain
 import MailEngine
 import Observation
+import UniformTypeIdentifiers
 
 /// One per open composer. Only an acknowledged, stored revision crosses the admission boundary.
 @Observable public final class ComposerModel: Identifiable {
@@ -48,6 +49,18 @@ import Observation
   }
   var confirmingDiscard = false
   func showCopies() { edit { $0.copies = true } }
+  var needsRecipient: Bool {
+    draft.to.isEmpty && draft.cc.isEmpty && draft.bcc.isEmpty && draft.entries == nil
+  }
+
+  func title(in placement: Placement, catalog: InterfaceCatalog) -> String {
+    let newMessage = catalog.text("drafts.newMessage")
+    #if os(iOS)
+      if let response = draft.response { return catalog.text("message." + response.kind.rawValue) }
+      if placement == .card || placement == .full { return newMessage }
+    #endif
+    return placement == .window || draft.subject.isEmpty ? newMessage : draft.subject
+  }
 
   public var sheet: Bool { opening == .sheet }
   #if os(macOS)
@@ -290,6 +303,34 @@ import Observation
       if $0.attachments?.isEmpty == true { $0.attachments = nil }
     }
     if !draft.assets.contains(file) { reading.remove(file.id) }
+  }
+
+  #if os(macOS)
+    func accepts(dropped urls: [URL]) -> Bool {
+      !urls.isEmpty && urls.count <= 20 && urls.allSatisfy(\.isFileURL) && !busy && !question
+    }
+  #endif
+
+  /// The file importer's result. A failure shows the same problem as a file that was not added.
+  func imported(_ result: Result<URL, any Error>) async {
+    switch result {
+    case .success(let url): await attach([url])
+    case .failure: if !closed, !detached { problem = .attachment }
+    }
+  }
+
+  func attach(_ urls: [URL]) async {
+    for url in urls {
+      await attach(Self.asset(url)) { try await session.pickedBytes(url) }
+    }
+  }
+
+  /// The file's MIME type comes from its extension.
+  static func asset(_ url: URL) -> DraftAsset {
+    DraftAsset(
+      name: url.lastPathComponent,
+      type: UTType(filenameExtension: url.pathExtension)?.preferredMIMEType
+        ?? "application/octet-stream")
   }
 
   func attach(_ asset: DraftAsset, read: () async throws -> Data) async {

@@ -49,6 +49,29 @@ extension InboxMessage {
     #endif
     return received.formatted(date: .abbreviated, time: .omitted)
   }
+
+  /// The first letters of the sender's first two names.
+  var initials: String {
+    sender.split(separator: " ").prefix(2).compactMap(\.first).map(String.init).joined()
+  }
+}
+
+/// Where the Inbox list starts a day and where it draws a separator, from each row's day.
+nonisolated struct InboxDayMarks: Equatable {
+  /// A header above the row.
+  var day: Bool
+  /// A separator below the row.
+  var separator: Bool
+
+  static func marks(_ days: [String], showDays: Bool, searching: Bool) -> [Self] {
+    days.indices.map { index in
+      let day = days[index]
+      let next = days.indices.contains(index + 1) ? days[index + 1] : nil
+      return Self(
+        day: showDays && (index == 0 ? !searching : day != days[index - 1]),
+        separator: next.map { !showDays || $0 == day } ?? searching)
+    }
+  }
 }
 
 extension InterfaceCatalog {
@@ -129,6 +152,13 @@ public nonisolated struct MailColors {
   public var glassTint: Color { token(0xC6C6C6, 0x3B3B3B) }
   var avatar: Color { token(0xF1F1F4, 0x2C2C2E) }
   var avatarEdge: Color { token(0xD8D8DB, 0x424243) }
+  /// Text and symbols on an `accent` fill, such as a selected row.
+  public var accentOnFill: Color { .white }
+  /// Dims the content behind a touch card, such as the iPad New Message card.
+  var scrim: Color { .black.opacity(scheme == .light ? 0.22 : 0.4) }
+  var cardShadow: Color { .black.opacity(0.22) }
+  /// Above the Mac composer dock's top edge.
+  var dockShadow: Color { .black.opacity(0.08) }
 }
 
 public struct InboxConnection {
@@ -172,7 +202,7 @@ public struct InboxConnection {
 }
 
 struct MailWindow<Document: View, Settings: View>: View {
-  @State private var model: InboxModel
+  let model: InboxModel
   let connections: [InboxConnection]
   @Binding var connection: Int
   let render: (ReaderBody.Rich, Binding<Bool>) -> Document
@@ -205,7 +235,7 @@ struct MailWindow<Document: View, Settings: View>: View {
     settings: @escaping () -> Settings
   ) {
     self.settings = settings
-    _model = State(initialValue: model)
+    self.model = model
     self.connections = connections
     _connection = connection
     self.render = render
@@ -338,7 +368,7 @@ struct MailWindow<Document: View, Settings: View>: View {
                 let diameter: CGFloat = scale == 1 ? 22 : 28
                 Image(systemName: "person.fill")
                   .font(.system(size: diameter / 2))
-                  .foregroundStyle(.white)
+                  .foregroundStyle(colors.accentOnFill)
                   .frame(width: diameter, height: diameter)
                   .background(colors.monogram, in: Circle())
                   .accessibilityHidden(true)
@@ -720,12 +750,13 @@ struct MailWindow<Document: View, Settings: View>: View {
                   }
                 }
               #endif
+              let days = rows.map(\.message.day)
+              let marks = InboxDayMarks.marks(days, showDays: showDays, searching: searching)
               ForEach(rows.enumerated(), id: \.element.id) { index, row in
-                let day = row.message.day
-                if showDays && (index == 0 ? !searching : day != rows[index - 1].message.day) {
+                if marks[index].day {
                   HStack(spacing: 10) {
                     colors.rule.frame(height: 1)
-                    Text(day).fixedSize().accessibilityAddTraits(.isHeader)
+                    Text(days[index]).fixedSize().accessibilityAddTraits(.isHeader)
                     colors.rule.frame(height: 1)
                   }
                   .font(compact || scale > 1 ? .footnote : .subheadline)
@@ -737,9 +768,7 @@ struct MailWindow<Document: View, Settings: View>: View {
                     .padding(.top, index == 0 ? 0 : 4)
                   #endif
                 }
-                let next = rows.indices.contains(index + 1) ? rows[index + 1].message : nil
-                messageRow(row, separator: next.map { !showDays || $0.day == day } ?? searching)
-                  .id(row.id)
+                messageRow(row, separator: marks[index].separator).id(row.id)
               }
               if !searching, let page = snapshot.nextPage {
                 Color.clear.frame(height: 0).accessibilityHidden(true)
@@ -878,7 +907,7 @@ struct MailWindow<Document: View, Settings: View>: View {
       model.select(row.id)
     } label: {
       HStack(alignment: .top, spacing: compact ? 7 : 6) {
-        Circle().fill(selected ? .white : colors.unread)
+        Circle().fill(selected ? colors.accentOnFill : colors.unread)
           .frame(width: dot, height: dot)
           .padding(.top, compact ? 7 : 4 * scale).opacity(message.unread ? 1 : 0)
         VStack(alignment: .leading, spacing: scale > 1 ? 2 * scale : compact ? 2 : 1) {
@@ -892,15 +921,17 @@ struct MailWindow<Document: View, Settings: View>: View {
                 // The frames draw the Pin in the warning colour and the paperclip beside the time.
                 if pinned {
                   Image(systemName: "pin.fill").font(.system(size: 8))
-                    .foregroundStyle(selected ? .white : colors.warning).accessibilityHidden(true)
+                    .foregroundStyle(selected ? colors.accentOnFill : colors.warning)
+                    .accessibilityHidden(true)
                 }
                 if message.attachment == true {
                   Image(systemName: "paperclip").font(.system(size: 9))
-                    .foregroundStyle(selected ? .white : colors.secondary).accessibilityHidden(true)
+                    .foregroundStyle(selected ? colors.accentOnFill : colors.secondary)
+                    .accessibilityHidden(true)
                 }
               #endif
               Text(time).font(compact || scale == 1 ? .subheadline : .footnote)
-                .foregroundStyle(selected ? .white : colors.secondary)
+                .foregroundStyle(selected ? colors.accentOnFill : colors.secondary)
             }
             #if os(iOS)
               .layoutPriority(1)
@@ -908,9 +939,11 @@ struct MailWindow<Document: View, Settings: View>: View {
           }
           .frame(minHeight: compact ? 22 : nil)
           resultText(message.subject).frame(minHeight: compact ? 20 : nil)
-          let preview = resultText(message.preview, match: selected ? .white : colors.primary)
-            .foregroundStyle(selected ? .white : colors.secondary)
-            .frame(minHeight: compact ? 20 : nil)
+          let preview = resultText(
+            message.preview, match: selected ? colors.accentOnFill : colors.primary
+          )
+          .foregroundStyle(selected ? colors.accentOnFill : colors.secondary)
+          .frame(minHeight: compact ? 20 : nil)
           #if os(iOS)
             if mailbox != nil || pinned {
               let layout =
@@ -921,7 +954,7 @@ struct MailWindow<Document: View, Settings: View>: View {
                 if pinned { Image(systemName: "pin.fill").accessibilityHidden(true).font(.caption) }
                 if let mailbox {
                   Text(mailbox).font(.footnote).foregroundStyle(
-                    selected ? .white : colors.secondary
+                    selected ? colors.accentOnFill : colors.secondary
                   )
                   .truncationMode(.middle).layoutPriority(1)
                 }
@@ -936,7 +969,7 @@ struct MailWindow<Document: View, Settings: View>: View {
         .font(compact || scale != 1 ? .subheadline : .body)
         .lineLimit(type.isAccessibilitySize ? nil : 1)
       }
-      .foregroundStyle(selected ? Color.white : colors.primary)
+      .foregroundStyle(selected ? colors.accentOnFill : colors.primary)
       .fontWeight(.regular)
       .padding(.leading, compact ? 2 : 8 * scale)
       .padding(.trailing, compact ? 0 : 12 * scale)

@@ -43,10 +43,12 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
     }
   }
 
-  public struct MobileInbox<Document: View, Account: View>: View {
+  public struct MobileInbox<Document: View, Account: View, Guard: View>: View {
     @Bindable var scene: MobileScene
     let render: (ReaderBody.Rich, Binding<Bool>) -> Document
     let account: () -> Account
+    let focus: (ComposerTextView) -> Void
+    let sheetGuard: (@escaping () -> Void) -> Guard
     @Environment(\.horizontalSizeClass) private var size
     @Environment(\.scenePhase) private var phase
     @Environment(\.colorScheme) private var scheme
@@ -66,12 +68,16 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
 
     public init(
       scene: MobileScene, @ViewBuilder account: @escaping () -> Account,
-      render: @escaping (ReaderBody.Rich, Binding<Bool>) -> Document
+      render: @escaping (ReaderBody.Rich, Binding<Bool>) -> Document,
+      focus: @escaping (ComposerTextView) -> Void,
+      sheetGuard: @escaping (_ close: @escaping () -> Void) -> Guard
     ) {
       _ = searchAppearance
       self.scene = scene
       self.account = account
       self.render = render
+      self.focus = focus
+      self.sheetGuard = sheetGuard
     }
 
     private var searchBar: some View {
@@ -264,7 +270,10 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
           edges: scene.composer?.placement(compact: scene.compact) == .card && !scene.searchFocused
             ? .bottom : []
         )
-        .composer($scene.composer, readerWidth: scene.readerWidth, catalog: scene.catalog)
+        .composer(
+          $scene.composer, readerWidth: scene.readerWidth, catalog: scene.catalog, focus: focus,
+          sheetGuard: sheetGuard
+        )
         .onChange(of: scene.composer == nil) {
           if scene.composer == nil { scene.finishNavigation() }
         }

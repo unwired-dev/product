@@ -86,15 +86,12 @@ struct Reader<Document: View>: View {
       }
       HStack(alignment: compact ? .center : .top, spacing: 10) {
         if compact {
-          Text(
-            message.sender.split(separator: " ").prefix(2).compactMap(\.first).map(String.init)
-              .joined()
-          )
-          .font(.caption.weight(.semibold)).foregroundStyle(colors.secondary)
-          .frame(width: 36, height: 36)
-          .background(colors.avatar, in: Circle())
-          .overlay(Circle().strokeBorder(colors.avatarEdge))
-          .accessibilityHidden(true)
+          Text(message.initials)
+            .font(.caption.weight(.semibold)).foregroundStyle(colors.secondary)
+            .frame(width: 36, height: 36)
+            .background(colors.avatar, in: Circle())
+            .overlay(Circle().strokeBorder(colors.avatarEdge))
+            .accessibilityHidden(true)
         }
         VStack(alignment: .leading, spacing: metadataSpacing) {
           HStack {
