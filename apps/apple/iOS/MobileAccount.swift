@@ -90,16 +90,16 @@
         VStack(alignment: .leading, spacing: regular ? 8 : 10) {
           accountGroup(text("reading.received"), regular: regular) {
             LabeledContent(text("reading.zoom_" + device)) {
-              Picker(
-                text("reading.zoom_" + device),
-                selection: Binding(
-                  get: { MessageZoom(zoom).percent }, set: { zoom = $0 }
-                )
+              let percent = MessageZoom(zoom).percent
+              PopUp(
+                title: text("reading.zoom_" + device),
+                value: text("reading.percent", ["value": percent.formatted()]),
+                selection: Binding(get: { percent }, set: { zoom = $0 }), regular: regular
               ) {
                 ForEach(MessageZoom.levels, id: \.self) { value in
                   Text(text("reading.percent", ["value": value.formatted()])).tag(value)
                 }
-              }.labelsHidden().pickerStyle(.menu).tint(colors.primary)
+              }
             }.frame(minHeight: height)
             Divider()
             Toggle(text("reading.fitWide_" + device), isOn: $fitWide)
@@ -108,6 +108,44 @@
           Text(text("reading.footer_" + device)).font(regular ? .footnote : .subheadline)
             .foregroundStyle(colors.secondary).padding(.horizontal, regular ? 14 : 16)
         }
+      }
+    }
+  }
+
+  /// The iPad frames draw a pop-up value with their own chevron disc; iPhone keeps the system's.
+  private struct PopUp<Value: Hashable, Options: View>: View {
+    let title: String
+    let value: String
+    let selection: Binding<Value>
+    let regular: Bool
+    @ViewBuilder let options: Options
+    @Environment(\.isEnabled) private var enabled
+    private let colors = AccountColors()
+
+    var body: some View {
+      if regular {
+        Menu {
+          Picker(title, selection: selection) { options }
+        } label: {
+          HStack(spacing: 14) {
+            Text(value).font(.subheadline.weight(.semibold))
+            Image(systemName: "chevron.up.chevron.down").font(.caption2.weight(.semibold))
+              .frame(width: 18, height: 18).background(colors.control, in: .circle)
+              .accessibilityHidden(true)
+          }
+          .foregroundStyle(enabled ? colors.primary : colors.secondary)
+          .frame(minHeight: 44).contentShape(.rect)
+        }
+        .buttonStyle(.plain).accessibilityLabel(title).accessibilityValue(value)
+      } else {
+        Picker(selection: selection) {
+          options
+        } label: {
+          Text(title)
+        } currentValueLabel: {
+          Text(value)
+        }
+        .labelsHidden().pickerStyle(.menu).tint(colors.primary)
       }
     }
   }
@@ -147,14 +185,16 @@
     var body: some View {
       accountGroup(text("remoteContent.title"), regular: regular) {
         PrivacyRow(title: text("settings.remoteContent"), icon: "photo", regular: regular) {
-          Picker(
-            text("settings.remoteContent"),
-            selection: Binding(get: { settings.policy }, set: { settings.choose($0) })
+          PopUp(
+            title: text("settings.remoteContent"),
+            value: text("remoteContent.policies." + settings.policy.rawValue),
+            selection: Binding(get: { settings.policy }, set: { settings.choose($0) }),
+            regular: regular
           ) {
             ForEach([RemoteContentSettings.Policy.ask, .never, .always], id: \.self) {
               Text(text("remoteContent.policies." + $0.rawValue)).tag($0)
             }
-          }.labelsHidden().pickerStyle(.menu).tint(AccountColors().primary)
+          }
         }
         Divider()
         // The iPhone frames leave this row without a symbol.
@@ -525,6 +565,7 @@
           .padding(.horizontal, 16).background(
             colors.quiet, in: .rect(cornerRadius: regular ? 10 : 16))
         Text(text(key + ".description")).font(regular ? .footnote : .subheadline)
+          .lineHeight(regular ? .multiple(factor: 16 / 13) : .normal)
           .foregroundStyle(colors.secondary).padding(.horizontal, 16)
           .frame(minHeight: regular ? 48 : 90, alignment: .top)
       }
@@ -596,8 +637,9 @@
           }
           Label(text("recovery.lost"), systemImage: "info.circle").labelIconToTitleSpacing(5)
             .font(regular ? .subheadline : .footnote).foregroundStyle(colors.secondary)
+            .lineHeight(.multiple(factor: regular ? 18 / 15 : 16 / 13))
             .padding(regular ? 14 : 12).background(colors.quiet, in: .rect(cornerRadius: 10))
-          removal.font(bodyFont)
+          removal(plain: regular).font(bodyFont)
         }
         .frame(maxWidth: regular ? 420 : .infinity, alignment: .leading)
         .padding(.horizontal, 24).padding(.top, 64).padding(.bottom, 32)
@@ -613,14 +655,27 @@
       }
     }
 
-    private var removal: some View {
+    private var buttonShape: ButtonBorderShape {
+      regular ? .roundedRectangle(radius: 7) : .automatic
+    }
+
+    private func removal(plain: Bool) -> some View {
       group {
-        HStack {
-          Text(text("settings.signOut"))
-          Spacer()
-          Button(text("settings.signOutButton")) { signingOut = true }.buttonStyle(.bordered).tint(
-            colors.ink)
-        }.frame(minHeight: regular ? 55 : 62)
+        if plain {
+          Button {
+            signingOut = true
+          } label: {
+            Text(text("settings.signOut")).foregroundStyle(colors.primary)
+              .frame(maxWidth: .infinity, minHeight: 55, alignment: .leading).contentShape(.rect)
+          }.buttonStyle(.plain)
+        } else {
+          HStack {
+            Text(text("settings.signOut"))
+            Spacer()
+            Button(text("settings.signOutButton")) { signingOut = true }.buttonStyle(.bordered)
+              .buttonBorderShape(buttonShape).tint(colors.ink)
+          }.frame(minHeight: regular ? 55 : 62)
+        }
         Divider()
         Button(role: .destructive) {
           deleting = true
@@ -641,7 +696,7 @@
         case .reading: "text.book.closed"
         case .notifications: "bell"
         case .privacy: "hand.raised"
-        case .language: "character.bubble"
+        case .language: "translate"
         }
       }
     }
@@ -678,15 +733,19 @@
       let provider = text("providers." + account.provider.rawValue)
       let subtitle =
         detail
-        ? [contact, text("registration.account", ["provider": provider])].compactMap { $0 }.joined(
-          separator: " · ")
+        // The sentence joins a line here, so it drops its full stop.
+        ? [
+          contact,
+          text("registration.account", ["provider": provider]).trimmingCharacters(
+            in: .punctuationCharacters),
+        ].compactMap { $0 }.joined(separator: " · ")
         : (regular ? Page.account.title : text("settings.accountPrivateSync"))
-      return HStack(spacing: detail ? (regular ? 14 : 18) : (regular ? 12 : 14)) {
+      return HStack(spacing: detail ? (regular ? 17 : 18) : (regular ? 12 : 14)) {
         Circle().fill(colors.monogram).frame(width: diameter, height: diameter)
           .overlay {
             #if PILOT_TESTING
               Text("MN").font(
-                detail && !regular ? .title3.weight(.semibold) : bodyFont.weight(.semibold)
+                (detail ? (regular ? .body : .title3) : bodyFont).weight(.semibold)
               )
               .foregroundStyle(.white)
             #else
@@ -717,10 +776,10 @@
     @ViewBuilder private func settings(_ account: AccountSession) -> some View {
       if regular {
         HStack(alignment: .top, spacing: 27) {
-          VStack(alignment: .leading, spacing: 8) {
+          VStack(alignment: .leading, spacing: 5) {
             back
             HStack {
-              Image(systemName: "magnifyingglass").accessibilityHidden(true)
+              Image(systemName: "magnifyingglass").font(.footnote).accessibilityHidden(true)
               TextField(
                 "Search", text: $query,
                 prompt: Text("Search").foregroundStyle(colors.secondary)
@@ -729,7 +788,7 @@
               minHeight: 32
             ).background(
               colors.quiet, in: .rect(cornerRadius: 10))
-            destinations(account)
+            destinations(account).padding(.top, 6)
           }.padding(.horizontal, 9).padding(.vertical, 7).frame(width: 249).glassEffect(
             in: .rect(cornerRadius: 22))
           VStack(alignment: .leading, spacing: 12) {
@@ -814,6 +873,7 @@
               if regular {
                 Text(text("settings.sections." + section.0)).font(.footnote.weight(.semibold))
                   .foregroundStyle(colors.secondary).padding(.leading, 9)
+                  .padding(.top, 2).padding(.bottom, -5)
               }
               VStack(spacing: 0) {
                 ForEach(rows, id: \.self) { row in
@@ -1212,7 +1272,8 @@
                   caption(device.name, activity(device))
                   Spacer()
                   if device.current {
-                    Text(text("revocation.currentDevice")).foregroundStyle(colors.secondary)
+                    Text(text("revocation.currentDevice")).fontWeight(regular ? .medium : .regular)
+                      .foregroundStyle(colors.secondary)
                   }
                   Image(systemName: "chevron.right").font(.footnote.weight(.semibold))
                     .foregroundStyle(
@@ -1252,7 +1313,7 @@
         }
       }
       VStack(alignment: .leading, spacing: 10) {
-        removal
+        removal(plain: false)
         Text("Accounts are managed separately in Email Accounts.")
           .font(regular ? .footnote : .subheadline).foregroundStyle(colors.secondary)
           .padding(.horizontal, regular ? 14 : 16)
@@ -1347,9 +1408,10 @@
               Button(text("mailboxes.signIn")) {
                 perform { try await $0.authorize(provider, connection: mailbox.id) }
               }
-              .buttonStyle(.bordered).tint(colors.ink).accessibilityHint(data.address)
+              .buttonStyle(.bordered).buttonBorderShape(buttonShape).tint(colors.ink)
+              .accessibilityHint(data.address)
             } else if regular && !repair {
-              Text(data.status).foregroundStyle(colors.secondary)
+              Text(data.status).fontWeight(.medium).foregroundStyle(colors.secondary)
             }
           }
           Divider()
@@ -1387,7 +1449,9 @@
                 ? text("mailboxes.defaultDetail")
                 : text("mailboxes.defaultAddress", ["address": current.address]))
             Spacer(minLength: 0)
-            Picker(
+            PopUp(
+              title: title,
+              value: regular ? current.address : selected?.provider ?? current.address,
               selection: Binding(
                 get: { selected?.scope },
                 set: { scope in
@@ -1395,12 +1459,12 @@
                   scene.chooseDefault(scope, replacing: revision) { command in
                     perform { try await $0.synchronize(command, for: account.account) }
                   }
-                })
+                }), regular: regular
             ) {
               if selected == nil { Text(current.address).tag(MailboxScope?.none).disabled(true) }
               ForEach(choices, id: \.scope) { choice in
                 VStack {
-                  Text(choice.sender.address)
+                  Text(choice.sender.address.replacing("@", with: "@\u{200B}"))
                   Text(scene.senderDescription(choice.sender))
                 }
                 .tag(Optional(choice.scope))
@@ -1409,12 +1473,8 @@
                     $0.id == choice.sender.connection && $0.access == .verified
                   })
               }
-            } label: {
-              Text(title)
-            } currentValueLabel: {
-              Text(regular ? current.address : selected?.provider ?? current.address)
             }
-            .pickerStyle(.menu).labelsHidden().tint(colors.primary).disabled(choices.isEmpty)
+            .disabled(choices.isEmpty)
           }
         }
       }
@@ -1452,7 +1512,7 @@
             regular
               ? text("mailboxes.addChoose") : text("mailboxes.addDescription", ["profile": profile])
           )
-          .foregroundStyle(colors.secondary)
+          .font(regular ? .subheadline : .body).foregroundStyle(colors.secondary)
           if let reason = account.setupReason {
             let key = "registration.mailboxNeeded." + reason
             let detail = text(key, ["provider": text("providers." + account.provider.rawValue)])
@@ -1473,6 +1533,7 @@
           if regular {
             Button(text("mailboxes.continue")) { choose(selected) }
               .fontWeight(.semibold).buttonStyle(.borderedProminent).tint(colors.accent)
+              .buttonBorderShape(.roundedRectangle(radius: 7))
               .frame(maxWidth: .infinity, alignment: .trailing)
           }
           if account.provider == .google && account.mailboxes.isEmpty {
@@ -1493,6 +1554,7 @@
         }.tint(colors.ink)
           .frame(maxWidth: 510, alignment: .leading).padding(24)
           .padding(.top, !regular && account.mailboxes.isEmpty ? 64 : 0)
+          .frame(maxWidth: .infinity)
       }.defaultScrollAnchor(regular ? .center : .top, for: .alignment)
         .background(colors.content.ignoresSafeArea())
         .toolbarVisibility(account.mailboxes.isEmpty ? .hidden : .automatic, for: .navigationBar)
@@ -1657,6 +1719,7 @@
     let failure: String?
     let connect: (IMAPForm) -> Void
     @Environment(\.dismiss) private var dismiss
+    @State private var height: CGFloat = 590
     @State private var form: IMAPForm
     @State private var separate = false
     private let colors = AccountColors()
@@ -1798,7 +1861,14 @@
           }
           .font(regular ? .subheadline : .body).foregroundStyle(colors.primary)
           .autocorrectionDisabled().textInputAutocapitalization(.never)
-          .padding(.horizontal, regular ? 28 : 16).padding(.vertical, regular ? 28 : 14)
+          .padding(.horizontal, regular ? 28 : 16).padding(.top, regular ? 28 : 14)
+          // The iPad sheet adds its own safe area below the buttons.
+          .padding(.bottom, regular ? 8 : 14)
+          .onGeometryChange(for: CGFloat.self) {
+            $0.size.height
+          } action: {
+            height = $0
+          }
         }
         .scrollBounceBehavior(.basedOnSize).scrollDismissesKeyboard(.immediately)
         .disabled(busy).background(regular ? .clear : colors.content)
@@ -1818,8 +1888,11 @@
           }
         }
       }
+      // A scroll view has no ideal height, so the fitted sheet takes the form's.
+      .frame(idealHeight: height)
       .tint(colors.ink).interactiveDismissDisabled(busy).privacySensitive()
       .presentationDragIndicator(regular ? .hidden : .visible)
+      .presentationSizing(.form.fitted(horizontal: false, vertical: true))
       .presentationBackground(regular ? AnyShapeStyle(.regularMaterial) : .init(colors.content))
       .task(id: form.lookup == nil ? nil : form.address) {
         guard form.lookup != nil else { return }
@@ -2040,7 +2113,7 @@
                 VStack(alignment: .leading, spacing: 4) {
                   Text(text("notifications.quietSchedule"))
                   Text(text("notifications.quietScheduleDetail"))
-                    .font(regular ? .caption : .footnote).foregroundStyle(AccountColors().secondary)
+                    .font(.footnote).foregroundStyle(AccountColors().secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 }
               }
@@ -2079,7 +2152,7 @@
             Text(text("notifications.perMailboxDetail")).font(.footnote).foregroundStyle(
               AccountColors().secondary)
           #endif
-        }.padding(.horizontal, regular ? 0 : 16).padding(.top, regular ? 4 : 21).padding(
+        }.padding(.horizontal, regular ? 0 : 16).padding(.top, regular ? 0 : 21).padding(
           .bottom, 24)
       }.background(MailColors(scheme: scheme).content)
         .font(regular ? .subheadline : .body).tint(AccountColors().accent)
@@ -2147,11 +2220,15 @@
         .frame(minHeight: regular ? 50 : 56)
         Divider()
         LabeledContent(text("notifications.lockScreen")) {
-          Picker(text("notifications.lockScreen"), selection: $previews) {
+          PopUp(
+            title: text("notifications.lockScreen"),
+            value: text(previews ? "notifications.senderAndSubject" : "notifications.newMail"),
+            selection: $previews, regular: regular
+          ) {
             Text(text("notifications.senderAndSubject")).tag(true)
             Text(text("notifications.newMail")).tag(false)
-          }.labelsHidden().pickerStyle(.menu).tint(AccountColors().primary)
-            .fixedSize(horizontal: !typeSize.isAccessibilitySize, vertical: false)
+          }
+          .fixedSize(horizontal: !typeSize.isAccessibilitySize, vertical: false)
         }.frame(minHeight: regular ? 46 : 52)
       }.disabled(!allowed)
     }

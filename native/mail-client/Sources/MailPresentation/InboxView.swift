@@ -54,6 +54,7 @@ public nonisolated struct MailColors {
   public var warning: Color { token(0x9A5B00, 0xFFB340) }
   public var destructive: Color { token(0xD70015, 0xFF6961) }
   public var secondary: Color { token(0x4F4F54, 0xB0B0B5) }
+  public var control: Color { scheme == .light ? .black.opacity(0.08) : .white.opacity(0.07) }
   public var quiet: Color { scheme == .light ? .black.opacity(0.05) : .white.opacity(0.06) }
   var track: Color { scheme == .light ? .black.opacity(0.09) : .white.opacity(0.16) }
   var filterSheet: Color { token(0xF8F8F8, 0x1A1A1A) }
@@ -263,72 +264,73 @@ struct MailWindow<Document: View, Settings: View>: View {
 
   private var columns: some View {
     NavigationSplitView {
-      ScrollView {
-        VStack(alignment: .leading, spacing: 0) {
-          HStack(spacing: 8 * scale) {
-            let diameter: CGFloat = scale == 1 ? 22 : 28
-            Image(systemName: "person.fill")
-              .font(.system(size: diameter / 2))
-              .foregroundStyle(.white)
-              .frame(width: diameter, height: diameter)
-              .background(colors.monogram, in: Circle())
-              .accessibilityHidden(true)
-            #if os(iOS)
-              Text(mobile?.hasAccount == true ? "Profile" : "Personal").fontWeight(.semibold)
-            #else
-              Text("Personal").fontWeight(.semibold)
-            #endif
-          }
-          .padding(.leading, 8)
-          .frame(minHeight: 32 * scale)
-          .padding(.top, scale == 1 ? 4 : 10)
-          Text(scale == 1 ? "Gmail" : "Mailboxes").font(scale == 1 ? .subheadline : .footnote)
-            .fontWeight(.semibold).foregroundStyle(colors.secondary)
-            .padding(.leading, 8).padding(.top, 14).padding(.bottom, 4)
-          #if os(iOS)
-            if let mobile {
-              Button(mobile.catalog.text("inbox.allInboxes"), systemImage: "tray.2") {
-                mobile.navigate(.allInboxes)
-              }
-              .buttonStyle(.plain).padding(.horizontal, 8)
-              .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-              .background(
-                mobile.allInboxes ? colors.ink.opacity(0.12) : .clear, in: .rect(cornerRadius: 7)
-              )
-              .accessibilityAddTraits(mobile.allInboxes ? .isSelected : [])
+      VStack(alignment: .leading, spacing: 0) {
+        ScrollView {
+          VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8 * scale) {
+              let diameter: CGFloat = scale == 1 ? 22 : 28
+              Image(systemName: "person.fill")
+                .font(.system(size: diameter / 2))
+                .foregroundStyle(.white)
+                .frame(width: diameter, height: diameter)
+                .background(colors.monogram, in: Circle())
+                .accessibilityHidden(true)
+              #if os(iOS)
+                Text(mobile?.hasAccount == true ? "Profile" : "Personal").fontWeight(.semibold)
+              #else
+                Text("Personal").fontWeight(.semibold)
+              #endif
             }
-          #endif
-          ForEach(connections.indices, id: \.self) { index in
+            .padding(.leading, 8)
+            .frame(minHeight: 32 * scale)
+            .padding(.top, scale == 1 ? 4 : 10)
+            Text(scale == 1 ? "Gmail" : "Mailboxes").font(scale == 1 ? .subheadline : .footnote)
+              .fontWeight(.semibold).foregroundStyle(colors.secondary)
+              .padding(.leading, 8).padding(.top, 14).padding(.bottom, 4)
             #if os(iOS)
-              let active = index == connection && mobile?.allInboxes != true
-            #else
-              let active = index == connection
-            #endif
-            Button {
-              connection = index
-            } label: {
-              HStack {
-                Image(systemName: "tray").foregroundStyle(colors.ink).accessibilityHidden(true)
-                Text(connections[index].address).fontWeight(active ? .semibold : .regular)
+              if let mobile {
+                Button(mobile.catalog.text("inbox.allInboxes"), systemImage: "tray.2") {
+                  mobile.navigate(.allInboxes)
+                }
+                .fontWeight(mobile.allInboxes ? .semibold : .regular)
+                .buttonStyle(.plain).padding(.horizontal, 8)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .background(
+                  mobile.allInboxes ? colors.ink.opacity(0.12) : .clear, in: .rect(cornerRadius: 7)
+                )
+                .accessibilityAddTraits(mobile.allInboxes ? .isSelected : [])
               }
-              .padding(.horizontal, 8)
-              .frame(maxWidth: .infinity, minHeight: scale == 1 ? 28 : 44, alignment: .leading)
-              .background(
-                active ? colors.ink.opacity(scheme == .light ? 0.12 : 0.16) : .clear,
-                in: RoundedRectangle(cornerRadius: 6 * scale)
-              )
-              .contentShape(Rectangle())
+            #endif
+            ForEach(connections.indices, id: \.self) { index in
+              #if os(iOS)
+                let active = index == connection && mobile?.allInboxes != true
+              #else
+                let active = index == connection
+              #endif
+              Button {
+                connection = index
+              } label: {
+                HStack {
+                  Image(systemName: "tray").foregroundStyle(colors.ink).accessibilityHidden(true)
+                  Text(connections[index].address).fontWeight(active ? .semibold : .regular)
+                }
+                .padding(.horizontal, 8)
+                .frame(maxWidth: .infinity, minHeight: scale == 1 ? 28 : 44, alignment: .leading)
+                .background(
+                  active ? colors.ink.opacity(scheme == .light ? 0.12 : 0.16) : .clear,
+                  in: RoundedRectangle(cornerRadius: 6 * scale)
+                )
+                .contentShape(Rectangle())
+              }
+              .buttonStyle(.plain)
+              .accessibilityAddTraits(active ? .isSelected : [])
             }
-            .buttonStyle(.plain)
-            .accessibilityAddTraits(active ? .isSelected : [])
           }
+          .font(scale == 1 ? .body : .subheadline)
+          .foregroundStyle(colors.primary)
+          .padding(.horizontal, 16 * scale)
         }
-        .font(scale == 1 ? .body : .subheadline)
-        .foregroundStyle(colors.primary)
-        .padding(.horizontal, 16 * scale)
-      }
-      #if os(iOS)
-        .safeAreaInset(edge: .bottom, spacing: 0) {
+        #if os(iOS)
           if let mobile {
             VStack(alignment: .leading, spacing: 0) {
               Divider()
@@ -337,8 +339,8 @@ struct MailWindow<Document: View, Settings: View>: View {
             .font(.subheadline).padding(.horizontal, 29)
             .padding(.bottom, mobile.hasSettings ? 0 : 34)
           }
-        }
-      #endif
+        #endif
+      }
       .navigationSplitViewColumnWidth(236 * scale + 16)
       .navigationTitle("")
     } content: {
