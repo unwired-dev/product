@@ -17,9 +17,13 @@ extension AppleSession: NotificationOperations {
   private func notify<T>(_ work: () async throws -> T) async throws -> T {
     do { return try await work() } catch PrivateInboxError.mailboxInvalidated {
       throw MailboxFailure.invalidated
-    } catch let error as UNError where error.code == .notificationsNotAllowed {
-      throw SessionFailure.declined
-    } catch { return try await run { throw error } }
+    } catch {
+      // The system refuses with a code outside `UNError.Code` without permission, so ask for it.
+      if error is UNError, await !notificationSettings().authorized {
+        throw SessionFailure.declined
+      }
+      return try await run { throw error }
+    }
   }
 
   public func notificationSettings() async -> NotificationSettings {
