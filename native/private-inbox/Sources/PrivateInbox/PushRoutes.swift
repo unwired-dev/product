@@ -218,8 +218,8 @@ extension RegistrationStore {
       throw error
     } catch {
       Self.logger.error("Gmail push step failed")
-      // Offline is expected, as is a sign-in this process has not verified yet.
-      if session != nil, SessionVault.failureCode(error) == "unavailable" { reportFailure() }
+      // Offline is expected, as is a sign-in that this process has not verified or that expired.
+      if hasCurrentSession, SessionVault.failureCode(error) == "unavailable" { reportFailure() }
       return false
     }
     return true

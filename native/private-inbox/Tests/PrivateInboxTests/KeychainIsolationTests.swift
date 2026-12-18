@@ -64,8 +64,9 @@ private final class RecordingKeychain: DeviceKeychain.Store {
 }
 
 extension PrivateInboxTests {
-  // A Sign in with Apple relaunch verifies no sign-in, which must not count as a failure.
-  @Test @MainActor func notificationRulesAreOffWithoutAVerifiedSignIn() async throws {
+  // A Sign in with Apple relaunch verifies no sign-in, and its token expires without renewal.
+  // Neither may count as a failure.
+  @Test @MainActor func notificationRulesAreOffWithoutACurrentSignIn() async throws {
     let google = SyntheticGoogleRegistrationProvider()
     google.scopes = [RegistrationStore.gmailScope]
     let store = SyntheticProductSyncBackend().store(
@@ -79,7 +80,11 @@ extension PrivateInboxTests {
     let epoch = try #require(mailbox.epoch)
     let generation = store.mailboxGeneration(mailbox.id).uuidString
     let drafts = try SessionVault(store).drafts(account: account)
+    #expect(store.hasCurrentSession)
+    store.session?.tokenExpiresAt = Date().timeIntervalSince1970 - 1
+    #expect(!store.hasCurrentSession)
     store.session = nil
+    #expect(!store.hasCurrentSession)
 
     let rules = try await drafts.notificationRules(
       connection: mailbox.id, epoch: epoch, generation: generation, profile: "default")

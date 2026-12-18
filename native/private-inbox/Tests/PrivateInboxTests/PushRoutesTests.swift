@@ -201,6 +201,13 @@ extension PrivateInboxTests {
       #expect(failures == attempt)
     }
     #expect(relay.requests.allSatisfy { $0.path == "pushRelay:registerDevice" })
+    // Convex refuses an expired sign-in, which is expected.
+    let current = store.session
+    store.session?.tokenExpiresAt = Date().timeIntervalSince1970 - 1
+    try await store.routeMailboxes(device: device, topic: topic, now: due)
+    #expect(relay.requests.count == 3)
+    #expect(failures == 2)
+    store.session = current
     relay.refusal = "TRUSTED_DEVICE_REVOKED"
     await #expect(throws: RegistrationError.revoked) {
       try await store.routeMailboxes(device: device, topic: topic, now: due)

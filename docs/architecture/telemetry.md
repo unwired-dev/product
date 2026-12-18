@@ -143,8 +143,9 @@ signed-out stores are expected, and no report is kept for them. Refused alerts,
 reminders, badge counts, push registration steps and background task requests
 are recorded the same way, at most once per batch of alerts. A person who turned
 off notifications or Background App Refresh declined them, so that is not
-recorded either. Nor are alerts held back because this process has not verified
-the sign-in yet. The vault moves
+recorded either. The client also records nothing when it holds back an alert or
+a push registration step because the sign-in is unverified or expired, or the
+sync keys are not published yet. The vault moves
 native reports into the saved queue in one write and fences every acknowledgement
 by the consent generation.
 Withdrawal cancels requests and purges the queue and cache synchronously.

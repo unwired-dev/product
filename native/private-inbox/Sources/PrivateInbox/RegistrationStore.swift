@@ -431,6 +431,11 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
   var newlyAuthorizedMailboxes: Set<String> = []
   // The latest verified Product Sign-In in this process; Apple tokens cannot be renewed silently.
   var session: ProductSignInIdentity?
+  // Convex refuses an expired token, which waits for the next sign-in and isn't a failure.
+  var hasCurrentSession: Bool {
+    guard let session else { return false }
+    return session.tokenExpiresAt.map { $0 > Date().timeIntervalSince1970 } ?? true
+  }
   // The latest Product Sign-In in this process, verified or not; the next step presents it.
   var identity: ProductSignInIdentity?
   // The latest mailbox authorization, and its verified receipt, until a connection stores it.
