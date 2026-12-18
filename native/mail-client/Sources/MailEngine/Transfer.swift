@@ -56,8 +56,12 @@ final class TransferPeers: Sendable {
   // The newest live session worker: a reauthorized connection's replacement wins over the worker
   // it retires. Callers still check that it receives the move's generation and Profile.
   func worker(_ destination: Transfer.Destination) -> MailboxWorker? {
+    // Load each weak reference once: a lazy view would read it again after it may have cleared.
     entries.withLock { entries in
-      entries[[destination.account, destination.connection]]?.lazy.compactMap(\.worker).last
+      for entry in (entries[[destination.account, destination.connection]] ?? []).reversed() {
+        if let worker = entry.worker { return worker }
+      }
+      return nil
     }
   }
 }
