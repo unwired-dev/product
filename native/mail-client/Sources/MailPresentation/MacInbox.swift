@@ -76,16 +76,18 @@
     private let catalog: InterfaceCatalog
     private let compact: Bool
     private let width: CGFloat
+    private let height: CGFloat
     @Environment(\.colorScheme) private var scheme
     private let action: () -> Void
 
     public init(
-      catalog: InterfaceCatalog, compact: Bool = false, width: CGFloat = 301,
+      catalog: InterfaceCatalog, compact: Bool = false, width: CGFloat = 301, height: CGFloat = 36,
       action: @escaping () -> Void
     ) {
       self.catalog = catalog
       self.compact = compact
       self.width = width
+      self.height = height
       self.action = action
     }
 
@@ -103,7 +105,7 @@
         }
         .font(.system(size: 13)).foregroundStyle(MailColors(scheme: scheme).secondary)
         .padding(.leading, 14).padding(.trailing, 8)
-        .frame(width: compact ? 75 : width, height: compact ? 32 : 36)
+        .frame(width: compact ? 75 : width, height: compact ? 32 : height)
       }
       .buttonStyle(.plain).modifier(MacControlGlass()).help(catalog.text("commands.openPalette"))
       .accessibilityLabel(catalog.text("commands.open"))
@@ -477,13 +479,13 @@
         VStack(alignment: .leading, spacing: 0) {
           Text(catalog.text("profiles.noMailboxes")).font(.subheadline).padding(.leading, 14)
           VStack(spacing: 6) {
-            Image(systemName: "tray.2").font(.system(size: 28)).padding(.bottom, 12)
+            Image(systemName: "tray.2").font(.system(size: 26)).padding(.bottom, 14)
               .accessibilityHidden(true)
             Text(catalog.text("inbox.noMailboxes")).font(.system(size: 15, weight: .semibold))
             Text(
               catalog.text("inbox.noMailboxesDetail", values: ["profile": profiles[profile] ?? ""])
             )
-            .frame(maxWidth: 270).multilineTextAlignment(.center)
+            .frame(maxWidth: 260).multilineTextAlignment(.center)
             Button(action: manageProfiles) {
               Text(catalog.text("profiles.manage")).padding(.horizontal, 12).frame(height: 28)
                 .background(colors.quiet, in: .rect(cornerRadius: 6)).contentShape(Rectangle())
@@ -556,7 +558,7 @@
           .padding(.horizontal, 8).frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
           .contentShape(Rectangle())
         }.buttonStyle(.plain)
-      }.padding(.horizontal, 16).padding(.bottom, 18)
+      }.foregroundStyle(colors.primary).padding(.horizontal, 16).padding(.bottom, 18)
     }
   }
 #endif

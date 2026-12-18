@@ -68,12 +68,14 @@ struct DesktopContent: View {
             .offset(x: leading, y: 12)
         }
         if host.kind == .settings {
-          MacCommandButton(catalog: catalog, compact: bounds.size.width < 760, width: 270) {
+          MacCommandButton(
+            catalog: catalog, compact: bounds.size.width < 760, width: 266, height: 32
+          ) {
             host.palette.toggle()
           }
           .opacity(host.palette ? 0 : 1)
-          .frame(maxWidth: .infinity, alignment: .trailing).padding(.trailing, 15)
-          .offset(y: 10)
+          .frame(maxWidth: .infinity, alignment: .trailing).padding(.trailing, 17)
+          .offset(y: 12)
         }
         if host.palette {
           Button {
@@ -85,8 +87,8 @@ struct DesktopContent: View {
           .accessibilityLabel(catalog.text("commands.close"))
           let width = min(460, bounds.size.width - 16)
           let origin = reader ? leading : source?.minX ?? (bounds.size.width - width - 16)
-          // New Message keeps its From menu visible, so the 184pt field opens to the left.
-          let opened = host.kind == .composer ? (source?.maxX ?? 0) - 184 : origin
+          // New Message keeps its From menu visible, so the 179pt field opens to the left.
+          let opened = host.kind == .composer ? (source?.maxX ?? 0) - 179 : origin
           let x = min(max(8, opened), bounds.size.width - width - 8)
           let y = reader ? 12 : max(4, source?.minY ?? 10)
           CommandPanel(host: host, height: max(80, bounds.size.height - y - 100))
@@ -121,7 +123,9 @@ private struct ReaderCommands: View {
     } label: {
       icon(symbol, active: active)
     }
-    .accessibilityLabel(catalog.text(key)).help(catalog.text(key)).disabled(!host.allows(command))
+    .accessibilityLabel(catalog.text(key)).help(catalog.text(key))
+    // A sheet blocks the toolbar without dimming it, and `run` checks the window again.
+    .disabled(host.inbox?.allows(command) != true)
   }
 
   private func icon(_ symbol: String, active: Bool) -> some View {
@@ -173,7 +177,7 @@ private struct ReaderCommands: View {
           } label: {
             icon("ellipsis", active: moreOpen)
           }
-          .disabled(![.print, .toggleRead, .moveTo].contains { host.allows($0) })
+          .disabled(![.print, .toggleRead, .moveTo].contains { host.inbox?.allows($0) == true })
           .accessibilityLabel(catalog.text("message.more")).help(catalog.text("message.more"))
         }.frame(width: 108).modifier(MacControlGlass())
           .onGeometryChange(for: CGRect.self) {
@@ -192,7 +196,7 @@ private struct ReaderCommandStyle: ButtonStyle {
 
   func makeBody(configuration: Configuration) -> some View {
     configuration.label.foregroundStyle(MailColors(scheme: scheme).primary)
-      .opacity(!enabled ? 0.4 : configuration.isPressed ? 0.6 : 1)
+      .opacity(!enabled ? 0.35 : configuration.isPressed ? 0.6 : 1)
   }
 }
 
@@ -204,8 +208,8 @@ private struct InboxBar: View {
   @FocusState private var focused: Bool
 
   var body: some View {
-    HStack {
-      Image(systemName: "magnifyingglass").frame(width: 16)
+    HStack(spacing: 5) {
+      Image(systemName: "magnifyingglass").font(.system(size: 11)).frame(width: 16)
         .foregroundStyle(MailColors(scheme: scheme).secondary).accessibilityHidden(true)
       let placeholder = catalog.text("search.placeholder")
       TextField(
@@ -344,8 +348,9 @@ private struct DesktopSettings: View {
       selection = name
     } label: {
       HStack(spacing: 8) {
-        Image(systemName: symbol).frame(width: 16)
-          .foregroundStyle(colors.ink).accessibilityHidden(true)
+        // The Language symbol is wider than the 16pt icon slot.
+        Image(systemName: symbol).font(.system(size: name == "language" ? 11 : 13))
+          .frame(width: 16).foregroundStyle(colors.ink).accessibilityHidden(true)
         Text(title(name)).fontWeight(selection == name ? .semibold : .regular)
       }
       .padding(.horizontal, 8).frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
@@ -430,17 +435,21 @@ private struct DesktopSettings: View {
           .onChange(of: startup) { mail.startupProfile = startup }
         }
       } else {
-        ForEach(profiles, id: \.self) { key in
-          let connections = mail.connections.filter { mail.profile($0) == key }
-          if !connections.isEmpty {
-            group(mail.profiles[key] ?? "") {
-              ForEach(connections.indices, id: \.self) { index in
-                HStack(spacing: 10) {
-                  Image(systemName: "at").frame(width: 16).foregroundStyle(colors.ink)
-                    .accessibilityHidden(true)
+        let connections = profiles.flatMap { key in
+          mail.connections.filter { mail.profile($0) == key }
+        }
+        if !connections.isEmpty {
+          group(catalog.text("settings.sections.accounts")) {
+            ForEach(connections.indices, id: \.self) { index in
+              HStack(spacing: 10) {
+                Image(systemName: "at").frame(width: 16).foregroundStyle(colors.ink)
+                  .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
                   Text(connections[index].address)
+                  Text(mail.profiles[mail.profile(connections[index])] ?? "")
+                    .font(.subheadline).foregroundStyle(colors.secondary)
                 }
-              }
+              }.frame(minHeight: 52).accessibilityElement(children: .combine)
             }
           }
         }

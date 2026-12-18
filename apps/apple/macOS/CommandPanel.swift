@@ -287,7 +287,7 @@ struct CommandPanel: View {
         }
       }
       .padding(.leading, 14).padding(.trailing, 8).frame(
-        width: standalone ? 184 : 301, height: standalone ? 32 : 36
+        width: standalone ? 179 : 301, height: standalone ? 32 : 36
       )
       .modifier(MacControlGlass()).overlay(
         Capsule().strokeBorder(colors.focusRing, lineWidth: 3).padding(-3))
@@ -296,7 +296,7 @@ struct CommandPanel: View {
           HStack {
             Button(action: escape) {
               HStack(spacing: 5) {
-                Image(systemName: "chevron.left").font(.system(size: 10))
+                Image(systemName: "chevron.left").font(.system(size: 10)).frame(width: 10)
                   .accessibilityHidden(true)
                 Text(catalog.text("commands.back"))
               }
@@ -341,7 +341,7 @@ struct CommandPanel: View {
           height: 23)
       }
       .padding(6)
-      .background(colors.panel.opacity(0.6), in: .rect(cornerRadius: 12))
+      .background(colors.panel.opacity(scheme == .light ? 0.6 : 0.9), in: .rect(cornerRadius: 12))
       .glassEffect(in: .rect(cornerRadius: 12))
       .shadow(color: .black.opacity(scheme == .light ? 0.06 : 0.30), radius: 8, y: 6)
     }
@@ -392,7 +392,7 @@ struct CommandPanel: View {
     } label: {
       HStack(spacing: 10) {
         Image(systemName: entry.symbol).resizable().scaledToFit().frame(width: 14, height: 14)
-        Text(entry.title).lineLimit(1).opacity(entry.disabled ? 0.4 : 1)
+        Text(entry.title).lineLimit(1).opacity(entry.disabled ? 0.35 : 1)
         if let detail = entry.detail {
           Text(detail).foregroundStyle(active ? Color.white : colors.secondary)
         }

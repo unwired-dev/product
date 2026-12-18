@@ -123,7 +123,7 @@
       } label: {
         HStack {
           Label {
-            Text(self.catalog.text(label))
+            Text(self.catalog.text(label)).fontWeight(folder == target ? .semibold : .regular)
           } icon: {
             Image(systemName: symbol).foregroundStyle(colors.ink).accessibilityHidden(true)
           }
@@ -134,7 +134,7 @@
           }
         }.padding(.horizontal, 8).frame(minHeight: 28).contentShape(Rectangle())
           .background(
-            folder == target ? Color.primary.opacity(0.12) : .clear,
+            folder == target ? colors.selection : .clear,
             in: RoundedRectangle(cornerRadius: 6))
       }.buttonStyle(.plain).accessibilityAddTraits(folder == target ? .isSelected : [])
     }
@@ -270,9 +270,10 @@
           Label(
             catalog.text("outbox.notReturned", values: ["subject": title(refused.draft)]),
             systemImage: "exclamationmark.triangle.fill"
-          ).font(.title3).lineLimit(1)
+          ).labelIconToTitleSpacing(10).font(.title3).lineLimit(1)
           Button(catalog.text("outbox.tryAgain")) { Task { await self.undo(refused) } }
-            .buttonStyle(.plain).font(.title2).foregroundStyle(colors.ink).fixedSize()
+            .buttonStyle(.plain).font(.title2).fixedSize()
+            .foregroundStyle(colors.scheme == .light ? colors.ink : colors.primary)
             .disabled(returning.contains(refused.id))
         }
         .fontWeight(.semibold).foregroundStyle(colors.primary)

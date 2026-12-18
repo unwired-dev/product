@@ -66,6 +66,7 @@ public struct MailColors {
   public var ink: Color { token(0x3A3D44, 0xC8CBD2) }
   public var disabled: Color { token(0x60626A, 0xA2A5AE) }
   public var destructive: Color { token(0xD70015, 0xFF6961) }
+  var selection: Color { ink.opacity(scheme == .light ? 0.12 : 0.16) }
   public var panel: Color { token(0xF8F8F8, 0x1A1A1A) }
   public var focusRing: Color { accent.opacity(scheme == .light ? 0.32 : 0.28) }
   public var quiet: Color { scheme == .light ? .black.opacity(0.05) : .white.opacity(0.06) }
@@ -293,7 +294,7 @@ struct MailWindow<Document: View>: View {
               .padding(.horizontal, 8)
               .frame(maxWidth: .infinity, minHeight: scale == 1 ? 28 : 44, alignment: .leading)
               .background(
-                active ? colors.ink.opacity(scheme == .light ? 0.12 : 0.16) : .clear,
+                active ? colors.selection : .clear,
                 in: RoundedRectangle(cornerRadius: 6 * scale)
               )
               .contentShape(Rectangle())
