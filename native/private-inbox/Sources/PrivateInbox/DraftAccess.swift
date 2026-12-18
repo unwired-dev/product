@@ -174,6 +174,11 @@ import Foundation
       store.mailboxGeneration(connection).uuidString == generation,
       try store.profile(of: mailbox, saved: saved) == profile
     else { throw PrivateInboxError.mailboxInvalidated }
+    // Rules need a sign-in verified in this process and published keys. Going without either is
+    // expected, such as after an Apple relaunch, so it posts no alert and isn't a failure.
+    if delivery, try store.session == nil || store.loadVault(account)?.published != true {
+      return nil
+    }
     return try await remote { sync in
       try await sync.notificationChoice(
         mailbox: mailbox, epoch: epoch, profile: profile,
