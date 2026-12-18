@@ -35,6 +35,7 @@ import Observation
   @ObservationIgnored lazy var editor = BodyEditor(self)
 
   public var draft: Draft { session.value }
+  public func isEditing(_ draft: Draft) -> Bool { !closed && session.isEditing(draft) }
   var copies: Bool {
     draft.copies == true || !draft.cc.isEmpty || !draft.bcc.isEmpty || draft.entries?.cc != nil
       || draft.entries?.bcc != nil

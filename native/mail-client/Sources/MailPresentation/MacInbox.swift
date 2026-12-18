@@ -95,7 +95,8 @@
     public var body: some View {
       Button(action: action) {
         HStack(spacing: 10) {
-          Image(systemName: "command").font(.system(size: 11)).frame(width: 14).accessibilityHidden(true)
+          Image(systemName: "command").font(.system(size: 11)).frame(width: 14)
+            .accessibilityHidden(true)
           if !compact {
             Text(catalog.text("commands.open"))
             Spacer(minLength: 0)

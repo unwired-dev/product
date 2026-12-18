@@ -20,6 +20,10 @@ import Observation
   }
 
   public private(set) var closed = false
+
+  // A restored Draft keeps its ID, so compare the saved version too.
+  public func isEditing(_ draft: Draft) -> Bool { !closed && base.sameContent(as: draft) }
+
   private let repository: DraftRepository
   private let profile: String
   private var base: Draft

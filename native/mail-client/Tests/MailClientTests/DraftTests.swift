@@ -135,6 +135,7 @@ import Testing
   vault.stale = true
   let saved = try await first.save()
   #expect(saved.number == 6)
+  #expect(first.isEditing(saved.draft) && !second.isEditing(saved.draft))
   #expect(vault.document?.contains("queued") == true && vault.retained.contains("outbox01"))
   var stale = second.value
   stale.subject = "other"
@@ -143,6 +144,7 @@ import Testing
   #expect(copy.draft.conflict == true && copy.draft.id != "one")
   try await second.close(discard: true)
   try await first.close()
+  #expect(!first.isEditing(saved.draft))
   let reopened = DraftRepository(vault)
   #expect(try await reopened.list(profile: "personal").map(\.draft) == [edit])
   #expect(vault.recovery.isEmpty)
