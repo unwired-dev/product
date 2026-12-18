@@ -1510,10 +1510,7 @@
         var options = [String: String]()
         var key = "imap.failure."
         switch result {
-        case .success(.account(let after)) where after.mailboxes.count > before.mailboxes.count:
-          addingIMAP = nil
-          return
-        case .success(.account(let after)):
+        case .success(.account(let after)) where after.setupReason != nil:
           reason = after.setupReason ?? reason
           // Product Sign-In could not be confirmed, so no mail server was contacted.
           if reason == "unavailable" || reason == "interrupted" {
@@ -1522,12 +1519,17 @@
           }
         case .success:
           addingIMAP = nil
-          return
+          return true
+        case .failure(SessionFailure.invalidIdentity), .failure(SessionFailure.busy),
+          .failure(SessionFailure.locked):
+          imapFailure = text("registration.setupFailed")
+          return false
         case .failure(let failure): reason = (failure as? SessionFailure)?.rawValue ?? reason
         }
-        if reason == SessionFailure.cancelled.rawValue { return }
+        if reason == SessionFailure.cancelled.rawValue { return false }
         let message = text(key + reason, options)
         imapFailure = message == key + reason ? text("imap.failure.failed") : message
+        return false
       }
     }
 
@@ -1571,7 +1573,7 @@
 
     private func perform(
       _ operation: @escaping (SessionCoordinator) async throws -> SessionState,
-      settled: ((Result<SessionState, any Error>) -> Void)? = nil
+      settled: ((Result<SessionState, any Error>) -> Bool)? = nil
     ) {
       #if REGISTRATION
         guard !busy else { return }
@@ -1597,24 +1599,37 @@
             {
               firstMailbox(store.scope)
             }
-            settled?(.success(result))
+            // `retry` closes Settings, and with it the form that shows a refusal.
             // A second attempt compares against this state before restoration finishes.
-            if settled != nil { session.mobile.update(session) }
-            retry()
+            if settled?(.success(result)) ?? true {
+              retry()
+            } else {
+              session.mobile.update(session)
+            }
           } catch {
-            settled?(.failure(error))
-            if (error as? SessionFailure) == .cancelled
+            if let settled {
+              if case .account(let before) = state,
+                case .account(let now) = try? session.adapter?.state(),
+                now.account == before.account
+              {
+                _ = settled(.failure(error))
+                session.mobile.update(session)
+              } else {
+                addingIMAP = nil
+                retry()
+              }
+            } else if (error as? SessionFailure) == .cancelled
               || (try? session.adapter?.state()) != state
             {
               retry()
-            } else if settled == nil {
+            } else {
               failed = true
             }
           }
         }
       #else
         // The isolated pilot has no registration, provider or delivery capabilities.
-        if let settled { settled(.failure(SessionFailure.unavailable)) } else { failed = true }
+        if let settled { _ = settled(.failure(SessionFailure.unavailable)) } else { failed = true }
       #endif
     }
   }
@@ -1688,7 +1703,7 @@
               group("imap.outgoing") {
                 server(\.smtpHost, \.smtpPort, label: "imap.smtpHost", port: "imap.smtpPort")
                 divider
-                row("imap.securityLabel") {
+                row("imap.securityLabel", boxed: false) {
                   menu(
                     text("imap.smtpSecurity"),
                     value: text(form.startTLS ? "imap.security.starttls" : "imap.security.tls"),
@@ -1703,7 +1718,7 @@
                   }
                 }
                 divider
-                row("imap.usernameLabel") {
+                row("imap.usernameLabel", boxed: false) {
                   menu(
                     text("imap.outgoing") + ", " + text("imap.usernameLabel"),
                     value: text(ownSender ? "imap.otherUsername" : "imap.sameAsIncoming"),
@@ -1725,7 +1740,14 @@
                   divider
                   row("imap.usernameLabel") {
                     TextField(
-                      "", text: field(\.smtpUsername), prompt: Text(text("imap.sameAsIncoming"))
+                      "",
+                      text: Binding(
+                        get: { form.servers.smtpUsername },
+                        set: {
+                          // Keep this row while its text is cleared to type another name.
+                          separate = true
+                          form.edit(\.smtpUsername, $0)
+                        }), prompt: Text(text("imap.sameAsIncoming"))
                     ).textContentType(.username).accessibilityLabel(text("imap.smtpUsername"))
                   }
                   divider
@@ -1842,7 +1864,7 @@
     private func row<Content: View>(
       _ title: String, boxed: Bool = true, @ViewBuilder content: () -> Content
     ) -> some View {
-      // The server row boxes its two fields itself.
+      // The server row boxes its two fields itself, and a menu’s box is part of its target.
       let content = Group {
         if boxed { Boxed(shown: regular, content: content()) } else { content() }
       }
@@ -1893,7 +1915,15 @@
           Text(value).multilineTextAlignment(.leading)
           Spacer(minLength: 8)
           Image(systemName: "chevron.down").font(.footnote).foregroundStyle(colors.secondary)
-        }.frame(minHeight: 36).contentShape(Rectangle())
+            .accessibilityHidden(true)
+        }
+        .padding(.horizontal, regular ? 10 : 0).frame(minHeight: 36)
+        .background(regular ? colors.content : .clear, in: .rect(cornerRadius: 8))
+        .overlay {
+          RoundedRectangle(cornerRadius: 8)
+            .strokeBorder(regular ? colors.rule : .clear, lineWidth: 0.5)
+        }
+        .frame(minHeight: 44).contentShape(Rectangle())
       }
       .tint(colors.primary).accessibilityLabel(title).accessibilityValue(value)
     }
