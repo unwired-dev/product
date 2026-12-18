@@ -33,13 +33,17 @@
   private struct QuietButton: ButtonStyle {
     let colors: AccountColors
     let regular: Bool
+    @Environment(\.isEnabled) private var enabled
 
     func makeBody(configuration: Configuration) -> some View {
       let height: CGFloat = regular ? 32 : 36
       let reach = (44 - height) / 2
-      return configuration.label.foregroundStyle(colors.primary)
+      return configuration.label
+        .foregroundStyle(enabled ? colors.primary : colors.disabledText)
         .padding(.horizontal, 14).padding(.vertical, 4).frame(minHeight: height)
-        .background(colors.quiet, in: .rect(cornerRadius: regular ? 7 : 6))
+        .background(
+          enabled ? colors.quiet : colors.disabledFill, in: .rect(cornerRadius: regular ? 7 : 6)
+        )
         .opacity(configuration.isPressed ? 0.6 : 1)
         .padding(.vertical, reach).contentShape(.rect).padding(.vertical, -reach)
     }
@@ -741,7 +745,7 @@
       ) { perform { try await $0.deleteAccount() } }
     }
 
-    // The system's bordered fill is darker than the iPhone frames' quiet button.
+    // The system's bordered fill is darker than the frames' quiet button.
     private func quiet(_ title: String, action: @escaping () -> Void) -> some View {
       Button(title, action: action).buttonStyle(QuietButton(colors: colors, regular: regular))
     }
@@ -1958,7 +1962,7 @@
             if regular {
               ViewThatFits(in: .horizontal) {
                 HStack(spacing: 10) { actions }
-                VStack(alignment: .leading, spacing: 10) { actions }
+                VStack(alignment: .leading, spacing: 12) { actions }
               }.buttonBorderShape(.roundedRectangle(radius: 8)).padding(.top, 6)
             }
           }

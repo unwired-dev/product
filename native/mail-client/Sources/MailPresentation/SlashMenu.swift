@@ -83,8 +83,8 @@
     var body: some View {
       let colors = MailColors(scheme: scheme)
       let width = min(320, max(0, size.width - 16))
-      // The card insets its text 6pt further than the sheet, and its menu hangs lower.
-      let regular = sizeClass == .regular
+      // The iPad frames hang the menu lower and nearer the caret than the iPhone frames.
+      let regular = sizeClass == .regular && UIDevice.current.userInterfaceIdiom == .pad
       let gap: CGFloat = regular ? 9 : 0
       let x = min(max(8, origin.x - (regular ? 2 : 8)), size.width - width - 8)
       let caret = menu.caret.offsetBy(dx: origin.x, dy: origin.y)

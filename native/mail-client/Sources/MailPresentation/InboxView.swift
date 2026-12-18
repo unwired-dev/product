@@ -60,6 +60,10 @@ public nonisolated struct MailColors {
   var filterSheet: Color { token(0xF8F8F8, 0x1A1A1A) }
   var filterRow: Color { token(0xEBEBEB, 0x272727) }
   var commandField: Color { token(0xF2F2F2, 0x2B2B2B) }
+  public var disabledText: Color { token(0x60626A, 0xA2A5AE) }
+  public var disabledFill: Color {
+    scheme == .light ? token(0x3A3D44, 0).opacity(0.1) : .white.opacity(0.08)
+  }
   public var accent: Color { token(0x3A3D44, 0x6A6E78) }
   public var ink: Color { token(0x3A3D44, 0xC8CBD2) }
   public var selection: Color { ink.opacity(scheme == .light ? 0.12 : 0.16) }
