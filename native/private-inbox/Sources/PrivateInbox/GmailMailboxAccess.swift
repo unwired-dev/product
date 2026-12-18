@@ -579,7 +579,8 @@ extension GmailMailboxAccess {
       }
       return try await store.imapAppendMoved(
         connection: connection, address: address, generation: generation, session: session,
-        folder: folder, message: message, flags: stored, date: date)
+        folder: folder, message: message, flags: stored, date: date,
+        permitted: { (try? self.validate()) != nil })
     }
   }
 }

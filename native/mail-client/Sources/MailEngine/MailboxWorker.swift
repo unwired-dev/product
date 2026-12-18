@@ -13,7 +13,7 @@ public actor MailboxWorker {
 
     fileprivate func current(in state: InboxState) -> InboxMessage? {
       // A message moving to another connection has left every view of this one.
-      if state.transfers?.contains(where: { $0.message.id == message.id }) == true { return nil }
+      if state.moving(message.id) { return nil }
       if let imap {
         guard let state = state.imap, !state.visible([imap]).isEmpty else { return nil }
         if searchRevision != nil { return message }
@@ -1150,7 +1150,9 @@ public actor MailboxWorker {
     try await checkRevision()
     return rows.compactMap { row, segment in
       let message = state.project(row)
-      guard message.inView(graph == nil ? "ALL_MAIL" : folder) else { return nil }
+      guard message.inView(graph == nil ? "ALL_MAIL" : folder), !state.moving(row.id) else {
+        return nil
+      }
       return Row(
         window: inbox.id, message: message, folder: graph == nil ? nil : folder,
         source: (segment, row))
@@ -1396,9 +1398,10 @@ extension MailboxWorker {
         .folder(connection: scope.connection.id, name: label), in: inbox)
       guard !route.dropped, let view = state.views?.first(where: { $0.label == label })
       else { throw MailboxFailure.unavailable }
-      return view.messages.map(state.project).filter { $0.inView(label) }.map {
-        Row(window: inbox.id, message: $0, folder: label)
-      }
+      return view.messages.map(state.project).filter { $0.inView(label) && !state.moving($0.id) }
+        .map {
+          Row(window: inbox.id, message: $0, folder: label)
+        }
     }
     guard let graph, windows[inbox.id] != nil, GraphReader.valid(label), label != "INBOX",
       ["ARCHIVE", "TRASH", "SPAM", "SENT"].contains(label)
@@ -1455,7 +1458,7 @@ extension MailboxWorker {
     }
     searchLimited = results.limited
     return (
-      results.rows.map {
+      results.rows.filter { !state.moving($0.id) }.map {
         Row(window: inbox.id, message: state.project($0), searchRevision: base.revision.number)
       },
       results.limited

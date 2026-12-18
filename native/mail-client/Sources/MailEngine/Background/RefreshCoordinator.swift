@@ -54,8 +54,6 @@ import MailDomain
     self.refreshReminderPreferences = refreshReminderPreferences
     self.reconcile = reconcile
     outbox.activeMailbox = { [workers = self.workers] scope in workers.first { $0.scope == scope } }
-    // A move queued before a restart finds its destination without a window.
-    Task { [workers = self.workers] in await TransferPeers.shared.add(workers) }
     outbox.repository.committed = { [weak self] revision, document, draftsChanged in
       self?.pending(revision, document)
       if draftsChanged { Task { await self?.updateNotifications() } }
@@ -130,6 +128,8 @@ import MailDomain
 
   public func handleWake(_ wake: Wake) async -> Result {
     guard !retired, !Task.isCancelled else { return .ignored }
+    // A move queued before a restart finds its destination without a window.
+    await TransferPeers.shared.add(workers)
     let tasks: [Task<Result, Never>]
     if case .push(let hint) = wake {
       guard !hint.isEmpty, let id = route(hint),

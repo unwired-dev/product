@@ -672,12 +672,14 @@ extension RegistrationStore {
   // provider write, so it needs a current device proof. The bytes are never stored or logged.
   func imapAppendMoved(
     connection: String, address: String, generation: String, session: String, folder: String,
-    message: Data, flags: [ImapStoredFlag], date: Date?
+    message: Data, flags: [ImapStoredFlag], date: Date?, permitted: @MainActor () -> Bool
   ) async throws -> [String: Any] {
     guard Self.imapFolderName(folder), !message.isEmpty, message.count <= 40 * 1024 * 1024,
       !flags.contains(.deleted)
     else { throw RegistrationError.unavailable }
     try await requireTrustedDevice(try mailboxAccount(connection))
+    // The connection may have moved to another Profile while the device proof was checked.
+    guard permitted() else { throw RegistrationError.unavailable }
     return Self.receiptReply(
       try await imapCommand(
         session, connection: connection, address: address, generation: generation

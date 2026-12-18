@@ -68,12 +68,20 @@ extension MailboxWorker {
   // Selectable folders a moved message can go to, on a server whose Undo can move the copy to a
   // trustworthy Trash. Drafts, All Mail and Trash itself are left out.
   func copyFolders() -> [String] {
-    guard let imap, let state = published?.imap, state.capabilities?.moves == true,
-      state.folders.resolving(imap.transport.imapChoices).unique("trash") != nil
-    else { return [] }
-    return state.folders.filter {
+    guard let imap, let state = published?.imap, state.capabilities?.moves == true else {
+      return []
+    }
+    // A Trash chosen at setup counts as Trash even without its LIST attribute.
+    let folders = state.folders.resolving(imap.transport.imapChoices)
+    guard folders.unique("trash") != nil else { return [] }
+    return folders.filter {
       $0.selectable && Set($0.roles).isDisjoint(with: ["drafts", "all", "trash"])
     }.map(\.name)
+  }
+
+  // Undo can still move a copy out of this folder into Trash.
+  func trashes(_ folder: String) -> Bool {
+    copyFolders().contains { $0.utf8.elementsEqual(folder.utf8) }
   }
 
   func copyMark(_ folder: String) async throws -> Transfer.Mark {
@@ -177,8 +185,10 @@ extension MailboxWorker {
   // source from Trash and queues our copy for the destination's Trash. Nothing is expunged.
   func permitsTransferUndo(_ id: UUID) async -> Bool {
     if let done = moved[id] {
-      return await TransferPeers.shared.worker(done.transfer.destination)?.receives(
-        done.transfer.destination) == true
+      guard let target = await TransferPeers.shared.worker(done.transfer.destination),
+        target.receives(done.transfer.destination)
+      else { return false }
+      return await target.trashes(done.transfer.destination.folder)
     }
     return (try? await read().1.transfers?.contains { $0.id == id && $0.mark == nil }) == true
   }
@@ -193,7 +203,7 @@ extension MailboxWorker {
     }
     let transfer = done.transfer
     guard let target = await TransferPeers.shared.worker(transfer.destination),
-      target.receives(transfer.destination)
+      target.receives(transfer.destination), await target.trashes(transfer.destination.folder)
     else { throw MailboxFailure.unavailable }
     try await update { state in
       try state.validate(transfer.message)

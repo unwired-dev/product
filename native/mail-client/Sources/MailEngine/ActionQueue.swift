@@ -141,6 +141,8 @@ struct InboxState: Codable, Sendable {
   var imap: IMAPState?
   var transfers: [Transfer]?
   var isGraph: Bool { checkpoint.kind.hasPrefix("graph-") }
+  // A message moving to another connection has left every view of this one.
+  func moving(_ id: String) -> Bool { transfers?.contains { $0.message.id == id } == true }
 
   private func validCheckpoint(graph: Bool) -> Bool {
     if graph {
