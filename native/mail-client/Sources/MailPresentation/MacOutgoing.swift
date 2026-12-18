@@ -201,6 +201,7 @@
             Text(entry.map(self.status) ?? self.text(draft).replacing("\n", with: " "))
               .foregroundStyle(secondary)
           }.lineLimit(1).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+            .foregroundStyle(selected ? Color.white : colors.primary)
         }.buttonStyle(.plain)
         if let entry, editable(entry) {
           Button(catalog.text(entry.state == .waiting ? "outbox.undo" : "outbox.edit")) {
@@ -208,7 +209,6 @@
           }.disabled(returning.contains(entry.id))
         }
       }
-      .foregroundStyle(selected ? Color.white : colors.primary)
       .padding(.leading, 22).padding(.trailing, 12).frame(minHeight: 68)
       .background(selected ? colors.accent : .clear, in: .rect(cornerRadius: 7))
       .overlay(alignment: .bottom) {
@@ -261,12 +261,13 @@
           Label(
             catalog.text("outbox.notReturned", values: ["subject": title(refused.draft)]),
             systemImage: "exclamationmark.triangle.fill"
-          ).font(.title3)
+          ).font(.title3).lineLimit(1)
           Button(catalog.text("outbox.tryAgain")) { Task { await self.undo(refused) } }
-            .buttonStyle(.plain).font(.title2)
+            .buttonStyle(.plain).font(.title2).fixedSize()
+            .disabled(returning.contains(refused.id))
         }
         .fontWeight(.semibold).padding(.horizontal, 20).frame(minHeight: 48)
-        .modifier(MacControlGlass())
+        .modifier(MacControlGlass()).padding(.horizontal, 16)
       }
     }
 

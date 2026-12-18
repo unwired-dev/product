@@ -196,7 +196,6 @@ import SwiftUI
           alert.messageText = catalog.text("drafts.recover.title")
           alert.informativeText = catalog.text("drafts.recover.detail")
           let restore = alert.addButton(withTitle: catalog.text("drafts.recover.restore"))
-          alert.window.defaultButtonCell = restore.cell as? NSButtonCell
           restore.keyEquivalent = "\u{1b}"
           // Escape replaces Return as its key, so AppKit no longer draws it as the default.
           restore.tintProminence = .primary
@@ -378,13 +377,18 @@ import SwiftUI
             detail: self.catalog.text(
               "drafts.return.busyDetail", values: ["title": other.draft.subject]),
             actions: ["return.saveOther"])
+          guard !self.closed, self.mail === MacRuntime.shared.mail else { return false }
           if choice != 0 { self.show() }
           guard choice == 0, destination.composer === other,
             destination.profile == profile, destination.mail === self.mail, !destination.blocked
           else { return false }
+          // Clearing the Draft here, not through `editorClosed`, keeps a recovery question
+          // from taking the window before this Draft returns to it.
+          destination.working = true
           await other.perform(.save)
-          guard other.closed else { return false }
-          destination.editorClosed(other)
+          destination.working = false
+          guard other.closed, destination.composer === other else { return false }
+          destination.composer = nil
           return !self.closed && self.mail === MacRuntime.shared.mail
         }) { [weak self] saved in
           guard let self, !self.closed, self.mail === MacRuntime.shared.mail else {

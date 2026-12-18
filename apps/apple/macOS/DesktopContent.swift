@@ -45,7 +45,7 @@ struct DesktopContent: View {
               // Collapsed, not removed, so an open composer keeps the search text.
               InboxBar(inbox: inbox, catalog: catalog).id(ObjectIdentifier(inbox))
                 .disabled(host.composer != nil).accessibilityHidden(host.composer != nil)
-                .opacity(host.composer == nil ? 1 : 0)
+                .opacity(host.composer == nil ? 1 : 0).allowsHitTesting(host.composer == nil)
                 .frame(height: host.composer == nil ? nil : 0, alignment: .bottom)
             }
           }
@@ -156,7 +156,7 @@ private struct ReaderCommands: View {
           } label: {
             Image(systemName: "ellipsis").frame(width: 34, height: 36)
           }
-          .disabled(!host.allows(.print))
+          .disabled(![.print, .toggleRead, .moveTo].contains { host.allows($0) })
           .menuStyle(.button).menuIndicator(.hidden).accessibilityLabel(
             catalog.text("message.more"))
         }.frame(width: 108).modifier(MacControlGlass())
@@ -290,6 +290,7 @@ private struct DesktopSettings: View {
   let mail: MacMail?
   let catalog: InterfaceCatalog
   @Binding var selection: String
+  @Environment(\.colorScheme) private var scheme
   @State private var search = ""
   @AppStorage("interfaceLanguage") private var language = ""
   @State private var startup = ""
@@ -307,7 +308,8 @@ private struct DesktopSettings: View {
           Label(
             title(name),
             systemImage: name == "profiles"
-              ? "person.crop.square.stack" : name == "language" ? "translate" : "at")
+              ? "person.crop.square.stack" : name == "language" ? "translate" : "at"
+          ).listItemTint(MailColors(scheme: scheme).ink)
         }
       }
       .searchable(text: $search, placement: .sidebar)

@@ -329,6 +329,8 @@ struct MailWindow<Document: View>: View {
         Group {
           if let outgoing = desktop?.outgoing, outgoing.folder != nil {
             outgoing.detail(colors: colors)
+              .frame(maxWidth: .infinity, maxHeight: .infinity)
+              .background(colors.content.ignoresSafeArea())
           } else {
             detail()
           }

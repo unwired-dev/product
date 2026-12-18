@@ -953,7 +953,7 @@ Move checks the destination against the receiving mailbox again before
 enqueueing. Draft commands use the window’s active editor.
 
 A docked composer covers the Search bar, which keeps its text. Search from the
-menu or ⌘F closes the Draft first, with the same question as a mailbox change.
+Command Palette or ⌘F closes the Draft first, with the same question as a mailbox change.
 The menus, Command Palette, More menu and Keyboard Shortcuts sheet list only
 supported commands. [#4379](https://github.com/unwired-dev/product/issues/4379),
 [#4380](https://github.com/unwired-dev/product/issues/4380),
