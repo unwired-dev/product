@@ -414,7 +414,7 @@ extension InvitationChoice {
             Image(systemName: summary.cancelled ? "xmark" : "calendar")
               .font(compact ? .callout : .subheadline)
               .foregroundStyle(summary.cancelled ? colors.secondary : colors.ink)
-              .frame(width: 20).accessibilityHidden(true)
+              .frame(minWidth: 20).accessibilityHidden(true)
             Text(summary.heading).foregroundStyle(colors.secondary)
               .frame(maxWidth: .infinity, minHeight: 18, alignment: .leading)
             if let badge {
@@ -528,8 +528,8 @@ extension InvitationChoice {
 
     private func status(_ notice: InvitationNotice) -> some View {
       HStack(alignment: .top, spacing: 8) {
-        Image(systemName: notice.icon).foregroundStyle(tint(notice.tone))
-          .frame(width: compact ? 18 : 17).accessibilityHidden(true)
+        Image(systemName: notice.icon).font(.subheadline).foregroundStyle(tint(notice.tone))
+          .frame(minWidth: compact ? 18 : 17).accessibilityHidden(true)
         VStack(alignment: .leading, spacing: 2) {
           Text(notice.title).fontWeight(.semibold)
           Text(notice.detail).foregroundStyle(colors.secondary)

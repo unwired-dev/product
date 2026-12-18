@@ -320,6 +320,7 @@
       }
       .onChange(of: state) {
         recovery = ""
+        emptyRecovery = false
         signingOut = false
         deleting = false
         trusted = nil
@@ -396,6 +397,7 @@
                 width: 14, height: 14)
               Text(text("onboarding.brand.name")).font(.system(size: signInTitleSize))
               Text(text("onboarding.brand.tagline")).font(.subheadline)
+                .foregroundStyle(.white.opacity(0.7))
             }
             .foregroundStyle(.white)
             .padding(.horizontal, min(64, proxy.size.width * 0.053))
@@ -508,7 +510,8 @@
           .foregroundStyle(colors.secondary).padding(.horizontal, 16).accessibilityAddTraits(
             .isHeader)
         label().frame(maxWidth: .infinity, minHeight: regular ? 44 : 50)
-          .padding(.horizontal, 16).background(colors.quiet, in: .rect(cornerRadius: 16))
+          .padding(.horizontal, 16).background(
+            colors.quiet, in: .rect(cornerRadius: regular ? 10 : 16))
         Text(text(key + ".description")).font(regular ? .footnote : .subheadline)
           .foregroundStyle(colors.secondary).padding(.horizontal, 16)
           .frame(minHeight: regular ? 48 : 90, alignment: .top)
@@ -568,7 +571,10 @@
             let entry = recovery
             recovery = ""
             emptyRecovery = entry.isEmpty
-            guard !entry.isEmpty else { return }
+            guard !entry.isEmpty else {
+              recoveryError = true
+              return
+            }
             perform { try await $0.synchronize(.recover(entry), for: account.account) }
           }
           if emptyRecovery {
@@ -579,7 +585,7 @@
           Label(text("recovery.lost"), systemImage: "info.circle")
             .font(regular ? .subheadline : .footnote).foregroundStyle(colors.secondary)
             .padding(regular ? 14 : 12).background(colors.quiet, in: .rect(cornerRadius: 10))
-          removal
+          removal.font(bodyFont)
         }
         .frame(maxWidth: regular ? 420 : .infinity, alignment: .leading)
         .padding(.horizontal, 24).padding(.top, 64).padding(.bottom, 32)
@@ -1009,9 +1015,12 @@
               Text(text("revocation.notReported")).font(.footnote).foregroundStyle(colors.secondary)
             }
             group {
-              Button(text("settings.remove"), role: .destructive) { confirmRemoval = true }
-                .accessibilityLabel(text("revocation.remove", name)).frame(
-                  minHeight: regular ? 46 : 52)
+              Button(role: .destructive) {
+                confirmRemoval = true
+              } label: {
+                Text(text("settings.remove")).foregroundStyle(colors.destructive)
+              }.accessibilityLabel(text("revocation.remove", name)).frame(
+                minHeight: regular ? 46 : 52)
             }
           }
           if let removalNotice {
@@ -1467,7 +1476,7 @@
         HStack(spacing: 14) {
           Image(systemName: gmail ? "envelope" : "building.2").fontWeight(.semibold)
             .foregroundStyle(chosen ? colors.accent : colors.primary)
-            .frame(width: regular ? 32 : 36, height: regular ? 32 : 36)
+            .frame(minWidth: regular ? 32 : 36, minHeight: regular ? 32 : 36)
             .background(
               chosen ? .white : regular ? colors.quiet : colors.content,
               in: .rect(cornerRadius: regular ? 7 : 9)

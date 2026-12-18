@@ -356,6 +356,17 @@ private struct ComposeForm: View {
         .textFieldStyle(.plain)
         .padding(.horizontal, 20).padding(.vertical, 12)
       }
+      #if os(iOS)
+        .overlayPreferenceValue(BodyAnchor.self) { anchor in
+          if let anchor, let menu = model.slash, !model.busy, !model.question {
+            GeometryReader { proxy in
+              SlashPanel(
+                model: model, catalog: catalog, menu: menu, origin: proxy[anchor].origin,
+                size: proxy.size)
+            }
+          }
+        }
+      #endif
       #if os(macOS)
         if placement != .window {
           Divider()
@@ -369,15 +380,6 @@ private struct ComposeForm: View {
     .background(MailColors(scheme: scheme).content)
     .tint(MailColors(scheme: scheme).primary)
     #if os(iOS)
-      .overlayPreferenceValue(BodyAnchor.self) { anchor in
-        if let anchor, let menu = model.slash, !model.busy, !model.question {
-          GeometryReader { proxy in
-            SlashPanel(
-              model: model, catalog: catalog, menu: menu, origin: proxy[anchor].origin,
-              size: proxy.size)
-          }
-        }
-      }
       .modifier(SheetCommands(scene: mobile, sheet: placement == .sheet))
     #endif
     .onAppear {
@@ -492,7 +494,7 @@ private struct ComposeForm: View {
               Button {
                 model.choose(sender)
               } label: {
-                Text(sender.address)
+                Text(sender.address.replacingOccurrences(of: "@", with: "@\u{200B}"))
                 Text(mobile.senderDescription(sender))
                 if selected { Image(systemName: "checkmark") }
               }

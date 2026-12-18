@@ -85,10 +85,10 @@
       let x = min(max(8, origin.x - 8), size.width - width - 8)
       let caret = menu.caret.offsetBy(dx: origin.x, dy: origin.y)
       let below = size.height - caret.maxY - 8
-      let above = caret.minY - max(8, origin.y)
+      let above = caret.minY - 8
       let limit = min(420, contentHeight > 0 ? contentHeight : 420)
       // Scroll below the caret while four rows fit. Above it the menu would cover the text.
-      let flip = below < min(limit, 176) && above > below
+      let flip = below < min(limit, 212) && above > below
       let height = max(0, min(limit, flip ? above : below))
       ScrollView {
         VStack(spacing: 0) {

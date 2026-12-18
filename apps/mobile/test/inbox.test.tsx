@@ -4222,7 +4222,7 @@ describe('connected Gmail Inbox', () => {
     // The remote image waits for consent, which the notice explains before offering to load it.
     expect(
       screen.getByText(
-        "Images in this message are not loaded. Loading them shows the sender your device's IP address and when you opened this message.",
+        "Images in this message are not loaded. Loading them shows the sender your device’s IP address and when you opened this message.",
       ),
     ).toBeVisible();
     expect(screen.getByRole('button', { name: 'Load Images' })).toBeVisible();

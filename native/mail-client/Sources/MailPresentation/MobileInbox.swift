@@ -339,6 +339,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
   /// Account lives in the application target and presents over the same window's Inbox.
   public struct MobileAccountTitle: View {
     @Environment(MobileScene.self) private var scene: MobileScene?
+    @Environment(\.colorScheme) private var scheme
     let title: String
 
     public init(_ title: String) { self.title = title }
@@ -347,7 +348,8 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
       if let scene, UIDevice.current.userInterfaceIdiom == .pad {
         CommandInput(scene: scene)
       } else {
-        Text(title).font(.headline).accessibilityAddTraits(.isHeader).commandHeader(scene)
+        Text(title).font(.headline).foregroundStyle(MailColors(scheme: scheme).primary)
+          .accessibilityAddTraits(.isHeader).commandHeader(scene)
       }
     }
   }
