@@ -50,11 +50,17 @@ private func queueUp() async throws { try await Task.sleep(for: .milliseconds(50
   defer { slot.open() }
   let reply = GmailReply(status: 200, body: "")
   let busy = (0..<4).map { _ in
-    Task { try await reads.metadata { try await slot.hold(); return reply } }
+    Task {
+      try await reads.metadata {
+        try await slot.hold(); return reply
+      }
+    }
   }
   for _ in busy { await slot.entered() }
   let queued = Task {
-    try await reads.metadata { Issue.record("A cancelled read ran"); return reply }
+    try await reads.metadata {
+      Issue.record("A cancelled read ran"); return reply
+    }
   }
   try await queueUp()
   queued.cancel()
@@ -99,23 +105,35 @@ private func queueUp() async throws { try await Task.sleep(for: .milliseconds(50
 }
 
 @Test(.timeLimit(.minutes(1)), arguments: [false, true])
-func cancelledSynchronizationStopsItsWorkAndCanRunAgain(backfill: Bool) async throws {
+func cancelledSynchronizationEndsBeforeTheNextOneRuns(backfill: Bool) async throws {
   let reads = ReadScheduler()
   let gate = Gate()
   defer { gate.open() }
   @Sendable func synchronize(_ work: @escaping @Sendable () async throws -> Void) async throws {
     if backfill {
-      _ = try await reads.background("cancelled") { try await work(); return true }
+      _ = try await reads.background("cancelled") {
+        try await work(); return true
+      }
     } else {
       try await reads.refresh(work)
     }
   }
-  let caller = Task { try await synchronize { try await gate.hold() } }
+  // Like a commit, this work finishes its step after it is cancelled.
+  let caller = Task {
+    try await synchronize {
+      await withTaskCancellationShield { try? await gate.hold() }
+      try Task.checkCancellation()
+    }
+  }
   await gate.entered()
   caller.cancel()
-  await #expect(throws: CancellationError.self) { try await caller.value }
   let ran = Mutex(false)
-  try await synchronize { ran.withLock { $0 = true } }
+  let next = Task { try await synchronize { ran.withLock { $0 = true } } }
+  try await queueUp()
+  #expect(!ran.withLock { $0 })
+  gate.open()
+  await #expect(throws: CancellationError.self) { try await caller.value }
+  try await next.value
   #expect(ran.withLock { $0 })
 }
 
