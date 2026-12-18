@@ -211,11 +211,16 @@
           Button {
             Task { await self.undo(entry) }
           } label: {
-            // The selected row is dark in both appearances.
+            // The selected row is dark in both appearances, and a native bezel ignores that.
             Text(catalog.text(entry.state == .waiting ? "outbox.undo" : "outbox.edit"))
               .foregroundStyle(selected ? Color.white : colors.primary)
-          }.environment(\.colorScheme, selected ? .dark : colors.scheme)
-            .disabled(returning.contains(entry.id))
+              .padding(.horizontal, 12).frame(height: 24)
+              .background(
+                selected ? MailColors(scheme: .dark).quiet : colors.quiet,
+                in: .rect(cornerRadius: 6)
+              )
+              .contentShape(Rectangle())
+          }.buttonStyle(.plain).disabled(returning.contains(entry.id))
         }
       }
       .padding(.leading, 22).padding(.trailing, 12).frame(minHeight: 68)
