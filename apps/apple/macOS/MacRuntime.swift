@@ -63,6 +63,16 @@ import Observation
               try? await saved.save(name: name, query: query, view: .inboxes)
             }
           }
+          // They also pin Mum's Sunday lunch.
+          if MacInboxFixture.seedsDrafts(for: scopes), let pins = try? await storage.open(.pins),
+            pins.document == nil
+          {
+            let at = Int(Date.now.timeIntervalSince1970 * 1000)
+            _ = try? await storage.save(
+              .pins,
+              document: #"{"pins":[{"connection":"personal","thread":"m4","pinnedAt":\#(at)}]}"#,
+              expected: pins.revision)
+          }
           guard !Task.isCancelled else {
             refresh.retire()
             return
@@ -338,9 +348,9 @@ import Observation
   func designConnections(trace: PilotTrace, identifier: String, design: String) async throws
     -> [InboxConnection]
   {
-    // Earlier synthetic caches have Lisbon read and Revolut unread.
+    // Earlier synthetic caches have Lisbon read, Revolut unread and no attachments.
     let empty = design == "no-mail"
-    let name = identifier + (empty ? ".design-no-mail-v2" : ".design-v5")
+    let name = identifier + (empty ? ".design-no-mail-v2" : ".design-v6")
     let directory = URL.applicationSupportDirectory.appending(path: name)
     try await createDirectory(directory)
     var connections = [InboxConnection]()
