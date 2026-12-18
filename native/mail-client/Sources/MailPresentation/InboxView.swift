@@ -679,9 +679,9 @@ struct MailWindow<Document: View, Settings: View>: View {
             of: word, options: [.caseInsensitive, .diacriticInsensitive],
             range: start..<text.endIndex), !match.isEmpty, let span = Range(match, in: result)
           {
-            if let ink {
-              result[span].swiftUI.foregroundColor = ink
-            } else {
+            if let ink { result[span].swiftUI.foregroundColor = ink }
+            // The iPhone frame marks a preview match by color alone.
+            if ink == nil || !compact {
               result[span].inlinePresentationIntent = .stronglyEmphasized
             }
             start = match.upperBound

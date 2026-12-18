@@ -28,7 +28,8 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
     control.selectedSegmentTintColor = UIColor { @Sendable traits in
       UIColor(MailColors(scheme: traits.userInterfaceStyle == .dark ? .dark : .light).accent)
     }
-    let font = UIFont.preferredFont(forTextStyle: .subheadline)
+    // Like the system's own segment labels, these keep one size at every text size.
+    let font = UIFont.systemFont(ofSize: 15)
     control.setTitleTextAttributes([.foregroundColor: UIColor.white, .font: font], for: .selected)
     control.setTitleTextAttributes(
       [.foregroundColor: UIColor.label.withAlphaComponent(0.85), .font: font], for: .normal)

@@ -1985,7 +1985,8 @@
       _ port: WritableKeyPath<IMAPForm.Servers, String>, label: String, port portLabel: String
     ) -> some View {
       row("imap.server", boxed: false) {
-        HStack(spacing: 12) {
+        // The iPhone port field reaches the divider to keep a 44 pt target.
+        HStack(spacing: regular ? 12 : 0) {
           Boxed(
             shown: regular,
             content: TextField("", text: field(host)).keyboardType(.URL)
@@ -1997,7 +1998,7 @@
               .multilineTextAlignment(regular ? .leading : .trailing)
               .foregroundStyle(regular ? colors.primary : colors.secondary)
               .accessibilityLabel(text(portLabel))
-              .frame(minWidth: regular ? 48 : 32, alignment: regular ? .leading : .trailing)
+              .frame(minWidth: regular ? 48 : 44, alignment: regular ? .leading : .trailing)
           ).fixedSize(horizontal: true, vertical: false)
         }
       }
