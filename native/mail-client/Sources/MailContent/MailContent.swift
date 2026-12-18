@@ -86,7 +86,8 @@ package func readerBody(
     @media screen{@supports(-webkit-touch-callout:none){
     [data-remote]:not(:has(img)){display:inline-flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;box-sizing:border-box;max-width:100%;overflow:clip;vertical-align:top;padding:2px 6px;border-radius:10px;background:rgba(0,0,0,.05);color:#4f4f54;font:-apple-system-footnote;text-align:center}
     [data-remote]:empty:not([data-small])::after{content:var(--image-label)}
-    [data-remote][data-large]:not(:has(img))::before{content:"";flex:0 1 21px;width:27px;background:currentColor;-webkit-mask:var(--image-icon) center/auto 117% no-repeat}
+    [data-remote][data-large]:not(:has(img))::before{content:"";flex:0 1 18px;width:23px;background:currentColor;-webkit-mask:var(--image-icon) center/auto 117% no-repeat}
+    @media(max-device-width:600px){[data-remote]:not(:has(img)){line-height:1.08}}
     @media(min-device-width:601px){[data-remote]:not(:has(img)){border-radius:11.5px}[data-remote][data-large]:not(:has(img))::before{flex-basis:24px;width:31px}}
     @media(prefers-color-scheme:dark){[data-remote]:not(:has(img)){background:rgba(255,255,255,.06);color:#b0b0b5}}
     }}

@@ -30,7 +30,9 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
     }
     // Like the system's own segment labels, these keep one size at every text size.
     let font = UIFont.systemFont(ofSize: 15)
-    control.setTitleTextAttributes([.foregroundColor: UIColor.white, .font: font], for: .selected)
+    control.setTitleTextAttributes(
+      [.foregroundColor: UIColor.white, .font: UIFont.systemFont(ofSize: 15, weight: .semibold)],
+      for: .selected)
     control.setTitleTextAttributes(
       [.foregroundColor: UIColor.label.withAlphaComponent(0.85), .font: font], for: .normal)
   }()
@@ -255,6 +257,12 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
         ) {
           Button("OK") {}
         }
+        // The card's keyboard must not move the window behind it, but Search rises above its own.
+        .ignoresSafeArea(
+          .keyboard,
+          edges: scene.composer?.placement(compact: scene.compact) == .card && !scene.searchFocused
+            ? .bottom : []
+        )
         .composer($scene.composer, readerWidth: scene.readerWidth, catalog: scene.catalog)
         .onChange(of: scene.composer == nil) {
           if scene.composer == nil { scene.finishNavigation() }

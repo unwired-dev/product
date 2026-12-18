@@ -212,6 +212,8 @@ struct MailWindow<Document: View, Settings: View>: View {
               )
             ) { detail() }
             #if os(iOS)
+              // A window can also grow from here straight to three columns.
+              .onAppear { visibility = .all }
               .navigationDestination(
                 isPresented: Binding(
                   get: { UIDevice.current.userInterfaceIdiom == .phone && mobile?.account == true },
@@ -241,7 +243,8 @@ struct MailWindow<Document: View, Settings: View>: View {
               // Not on disappearance: a replaced window disappears after its successor is measured.
               .onAppear {
                 mobile?.sidebarWidth = 0
-                visibility = .automatic
+                // The columns return with a rotation. The system can otherwise leave only the reader.
+                visibility = .all
               }
             } else {
               columns
@@ -578,8 +581,8 @@ struct MailWindow<Document: View, Settings: View>: View {
               Text(scene.catalog.text("search.allMailboxes")).tag(true)
               Text(scene.catalog.text("search.currentMailbox")).tag(false)
             }
-            .pickerStyle(.segmented).controlSize(.large)
-            .frame(minHeight: 44).padding(.horizontal, 16).padding(.bottom, compact ? 28 : 15)
+            .pickerStyle(.segmented)
+            .frame(minHeight: 44).padding(.horizontal, 16).padding(.bottom, compact ? 33 : 20)
           }
         #endif
         ScrollView {

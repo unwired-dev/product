@@ -39,7 +39,7 @@ private struct ComposerHost: ViewModifier {
           #endif
           if card {
             #if os(iOS)
-              Color.black.opacity(scheme == .dark ? 0.4 : 0.22).ignoresSafeArea(.container)
+              Color.black.opacity(scheme == .dark ? 0.4 : 0.22).ignoresSafeArea()
                 .allowsHitTesting(false)
             #else
               Color.black.opacity(0.22).allowsHitTesting(false)
@@ -543,6 +543,9 @@ private struct ComposeForm: View {
 
   private var send: some View {
     sendButton { Label(label("send"), systemImage: "arrow.up") }.buttonStyle(.borderedProminent)
+      #if os(iOS)
+        .tint(MailColors(scheme: scheme).accent)
+      #endif
   }
 
   private func sendButton<Content: View>(@ViewBuilder label: () -> Content) -> some View {

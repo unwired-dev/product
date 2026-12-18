@@ -30,6 +30,62 @@
     }
   }
 
+  private struct QuietButton: ButtonStyle {
+    let colors: AccountColors
+
+    func makeBody(configuration: Configuration) -> some View {
+      configuration.label.foregroundStyle(colors.primary)
+        .padding(.horizontal, 14).padding(.vertical, 4).frame(minHeight: 36)
+        .background(colors.quiet, in: .rect(cornerRadius: 6))
+        .opacity(configuration.isPressed ? 0.6 : 1)
+        .padding(.vertical, 4).contentShape(.rect).padding(.vertical, -4)
+    }
+  }
+
+  // A page behind another page cannot show an alert, so only the visible one does.
+  private struct PageStatus: ViewModifier {
+    let busy: Bool
+    @Binding var failed: Bool
+    let retry: () -> Void
+    @State private var visible = false
+
+    func body(content: Content) -> some View {
+      content
+        .disabled(busy)
+        .overlay {
+          if busy {
+            ProgressView(text("registration.connecting")).padding().background(
+              .regularMaterial, in: .rect(cornerRadius: 16))
+          }
+        }
+        .alert(
+          text("registration.setupFailed"),
+          isPresented: Binding(get: { failed && visible }, set: { if !$0 { failed = false } })
+        ) {
+          Button(text("common.retry"), action: retry)
+          Button(text("common.cancel"), role: .cancel) {}
+        }
+        .onAppear { visible = true }
+        .onDisappear { visible = false }
+    }
+  }
+
+  private struct RemovalDialog: ViewModifier {
+    @Binding var isPresented: Bool
+    let title: String
+    let action: String
+    let message: String
+    let perform: () -> Void
+
+    func body(content: Content) -> some View {
+      content.confirmationDialog(title, isPresented: $isPresented) {
+        Button(action, role: .destructive, action: perform)
+      } message: {
+        Text(message)
+      }
+    }
+  }
+
   struct MobileRetry: View {
     let title: String
     let symbol: String
@@ -169,7 +225,11 @@
           }
           VStack(alignment: .leading, spacing: 2) {
             Text(title)
-            if let detail { Text(detail).font(.footnote).foregroundStyle(colors.secondary) }
+            if let detail {
+              Text(detail).font(.footnote)
+                .lineHeight(regular ? nil : .multiple(factor: 18 / 13))
+                .foregroundStyle(colors.secondary)
+            }
           }
         }
       }
@@ -226,7 +286,7 @@
     var body: some View {
       let device = UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone"
       VStack(alignment: .leading, spacing: regular ? 8 : 10) {
-        HStack(spacing: regular ? 10 : 6) {
+        HStack(spacing: regular ? 10 : 9) {
           Text(text("mailAssistance.title"))
             .font(regular ? .footnote.weight(.semibold) : .subheadline.weight(.semibold))
             .foregroundStyle(colors.secondary).accessibilityAddTraits(.isHeader)
@@ -239,6 +299,7 @@
             VStack(alignment: .leading, spacing: 2) {
               Text(text("mailAssistance.title"))
               Text(text("mailAssistance.detail_" + device)).font(.footnote)
+                .lineHeight(regular ? nil : .multiple(factor: 18 / 13))
                 .foregroundStyle(colors.secondary)
             }
           }
@@ -331,35 +392,11 @@
       Group {
         if inPhoneStack { content } else { NavigationStack { content } }
       }
-      .disabled(busy)
-      .overlay {
-        if busy {
-          ProgressView(text("registration.connecting")).padding().background(
-            .regularMaterial, in: .rect(cornerRadius: 16))
-        }
-      }
+      .modifier(status)
       .sheet(item: $addingIMAP) { provider in
         IMAPSetupSheet(
           icloud: provider == .icloud, regular: regular, busy: busy, failure: imapFailure
         ) { connectIMAP($0) }
-      }
-      .alert(text("registration.setupFailed"), isPresented: $failed) {
-        Button(text("common.retry"), action: retry)
-        Button(text("common.cancel"), role: .cancel) {}
-      }
-      .confirmationDialog(text("accountRemoval.signOut"), isPresented: $signingOut) {
-        Button(text("accountRemoval.signOut"), role: .destructive) {
-          perform { try await $0.signOut() }
-        }
-      } message: {
-        Text(text("accountRemoval.signOutConfirm"))
-      }
-      .confirmationDialog(text("accountRemoval.delete"), isPresented: $deleting) {
-        Button(text("accountRemoval.deletePermanently"), role: .destructive) {
-          perform { try await $0.deleteAccount() }
-        }
-      } message: {
-        Text(text("accountRemoval.deleteConfirm"))
       }
       .interactiveDismissDisabled(busy)
       .onChange(of: phase) {
@@ -373,6 +410,7 @@
       .onChange(of: state) {
         recovery = ""
         emptyRecovery = false
+        failed = false
         signingOut = false
         deleting = false
         trusted = nil
@@ -383,6 +421,15 @@
         proposal = nil
         page = nil
       }
+    }
+
+    private var status: PageStatus {
+      PageStatus(busy: busy, failed: $failed, retry: retry)
+    }
+
+    // Elsewhere the root wraps the stack, so it covers the pushed pages too.
+    @ViewBuilder private func pushed<Content: View>(_ content: Content) -> some View {
+      if inPhoneStack { content.modifier(status) } else { content }
     }
 
     private var inPhoneStack: Bool {
@@ -652,11 +699,35 @@
         signingOut = true
       } label: {
         Text(text("accountRemoval.signOut")).foregroundStyle(colors.destructive)
-      }
+          .frame(minHeight: 44).contentShape(.rect)
+      }.modifier(signOutDialog)
     }
 
-    private var buttonShape: ButtonBorderShape {
-      regular ? .roundedRectangle(radius: 7) : .automatic
+    // The dialogs stay on their buttons: on iPhone the Settings root is off screen behind a page,
+    // and a dialog attached there does not open.
+    private var signOutDialog: RemovalDialog {
+      RemovalDialog(
+        isPresented: $signingOut, title: text("accountRemoval.signOut"),
+        action: text("accountRemoval.signOut"), message: text("accountRemoval.signOutConfirm")
+      ) { perform { try await $0.signOut() } }
+    }
+
+    private var deletionDialog: RemovalDialog {
+      RemovalDialog(
+        isPresented: $deleting, title: text("accountRemoval.delete"),
+        action: text("accountRemoval.deletePermanently"),
+        message: text("accountRemoval.deleteConfirm")
+      ) { perform { try await $0.deleteAccount() } }
+    }
+
+    // The system's bordered fill is darker than the iPhone frames' quiet button.
+    @ViewBuilder private func quiet(_ title: String, action: @escaping () -> Void) -> some View {
+      if regular {
+        Button(title, action: action).buttonStyle(.bordered)
+          .buttonBorderShape(.roundedRectangle(radius: 7)).tint(colors.ink)
+      } else {
+        Button(title, action: action).buttonStyle(QuietButton(colors: colors))
+      }
     }
 
     private func removal(plain: Bool) -> some View {
@@ -667,13 +738,12 @@
           } label: {
             Text(text("settings.signOut")).foregroundStyle(colors.primary)
               .frame(maxWidth: .infinity, minHeight: 55, alignment: .leading).contentShape(.rect)
-          }.buttonStyle(.plain)
+          }.buttonStyle(.plain).modifier(signOutDialog)
         } else {
           HStack {
             Text(text("settings.signOut"))
             Spacer()
-            Button(text("settings.signOutButton")) { signingOut = true }.buttonStyle(.bordered)
-              .buttonBorderShape(buttonShape).tint(colors.ink)
+            quiet(text("settings.signOutButton")) { signingOut = true }.modifier(signOutDialog)
           }.frame(minHeight: regular ? 55 : 62)
         }
         Divider()
@@ -681,7 +751,8 @@
           deleting = true
         } label: {
           Text(text("settings.delete")).foregroundStyle(colors.destructive)
-        }.frame(minHeight: regular ? 46 : 52)
+            .frame(minHeight: 44).contentShape(.rect)
+        }.modifier(deletionDialog).frame(minHeight: regular ? 46 : 52)
       }
     }
 
@@ -758,8 +829,7 @@
               ? (detail ? .headline : .subheadline.weight(.semibold)) : .title3.weight(.semibold)
           ).foregroundStyle(colors.primary)
           Text(subtitle).font(detail ? .subheadline : .footnote).foregroundStyle(colors.secondary)
-        }
-        Spacer(minLength: 0)
+        }.frame(maxWidth: .infinity, alignment: .leading)
         if !regular && !detail {
           Image(systemName: "chevron.right").accessibilityHidden(true).font(.caption)
             .foregroundStyle(colors.secondary)
@@ -824,7 +894,7 @@
             ToolbarItem(placement: .principal) { MobileAccountTitle(text("settings.title")) }
           }
           .navigationDestination(item: $page) { destination in
-            detail(destination, account)
+            pushed(detail(destination, account))
               .tint(colors.ink)
               .navigationTitle(destination.title).navigationBarTitleDisplayMode(.inline)
               .toolbar {
@@ -832,7 +902,7 @@
               }
               .navigationDestination(item: $selectedDevice) { id in
                 if let device = trusted?.first(where: { $0.id == id }) {
-                  deviceDetail(device, account)
+                  pushed(deviceDetail(device, account))
                     .navigationTitle(device.name).navigationBarTitleDisplayMode(.inline)
                 }
               }
@@ -883,10 +953,8 @@
                     page = row
                   } label: {
                     HStack(spacing: regular ? 10 : 12) {
-                      Image(systemName: row.icon).accessibilityHidden(true).frame(
-                        width: regular ? 18 : 24
-                      ).foregroundStyle(
-                        colors.ink)
+                      Image(systemName: row.icon).font(.subheadline).accessibilityHidden(true)
+                        .frame(width: regular ? 18 : 24).foregroundStyle(colors.ink)
                       Text(row.title).fontWeight(selected ? .semibold : .regular)
                         .foregroundStyle(colors.primary)
                       Spacer()
@@ -971,7 +1039,7 @@
     }
 
     private func privacy(_ account: AccountSession) -> some View {
-      VStack(alignment: .leading, spacing: 20) {
+      VStack(alignment: .leading, spacing: regular ? 20 : 23) {
         RemoteContentGroup(regular: regular)
         #if REGISTRATION
           if let assistance = session.assistance, assistance.accountID == account.account.id {
@@ -994,8 +1062,9 @@
 
     private func caption(_ title: String, _ detail: String, warning: Bool = false) -> some View {
       VStack(alignment: .leading, spacing: 2) {
-        Text(title)
-        Text(detail).font(.footnote).foregroundStyle(warning ? colors.warning : colors.secondary)
+        Text(title).lineHeight(regular ? nil : .multiple(factor: 22 / 17))
+        Text(detail).font(.footnote).lineHeight(regular ? nil : .multiple(factor: 18 / 13))
+          .foregroundStyle(warning ? colors.warning : colors.secondary)
       }.padding(.vertical, regular ? 10 : 13)
         .frame(minHeight: regular ? 61 : 68, alignment: .leading)
     }
@@ -1268,6 +1337,7 @@
               } label: {
                 HStack(spacing: 12) {
                   Image(systemName: deviceSymbol(device)).font(regular ? .caption : .subheadline)
+                    .symbolRenderingMode(.monochrome)
                     .frame(minWidth: regular ? 20 : 24).foregroundStyle(colors.ink)
                   caption(device.name, activity(device))
                   Spacer()
@@ -1275,7 +1345,9 @@
                     Text(text("revocation.currentDevice")).fontWeight(regular ? .medium : .regular)
                       .foregroundStyle(colors.secondary)
                   }
-                  Image(systemName: "chevron.right").font(.footnote.weight(.semibold))
+                  Image(systemName: "chevron.right")
+                    .font(regular ? .footnote.weight(.semibold) : .body)
+                    .padding(.leading, regular ? 0 : -3)
                     .foregroundStyle(
                       regular ? AnyShapeStyle(colors.secondary) : AnyShapeStyle(.tertiary)
                     ).accessibilityHidden(true)
@@ -1301,11 +1373,12 @@
       }
       group(text("recovery.label")) {
         HStack(spacing: 12) {
-          Image(systemName: "key").accessibilityHidden(true).frame(minWidth: regular ? 20 : 24)
+          Image(systemName: "key").font(regular ? bodyFont : .footnote).accessibilityHidden(true)
+            .frame(minWidth: regular ? 20 : 24)
             .foregroundStyle(colors.ink)
           caption(text("recovery.label"), text("privateSync.recovery-key.description"))
         }
-      }
+      }.padding(.top, regular ? 0 : 1)
       let other: ProductProvider = account.provider == .apple ? .google : .apple
       if !account.providers.contains(other) {
         Button(text("signInMethods.link", ["provider": text("providers." + other.rawValue)])) {
@@ -1405,11 +1478,9 @@
                 .filter { !$0.isEmpty }.joined(separator: " · "), warning: repair)
             Spacer(minLength: 0)
             if repair, let provider = mailbox.consent, provider != .microsoft || microsoft {
-              Button(text("mailboxes.signIn")) {
+              quiet(text("mailboxes.signIn")) {
                 perform { try await $0.authorize(provider, connection: mailbox.id) }
-              }
-              .buttonStyle(.bordered).buttonBorderShape(buttonShape).tint(colors.ink)
-              .accessibilityHint(data.address)
+              }.accessibilityHint(data.address)
             } else if regular && !repair {
               Text(data.status).fontWeight(.medium).foregroundStyle(colors.secondary)
             }
@@ -1417,7 +1488,7 @@
           Divider()
         }
         NavigationLink {
-          connect(account)
+          pushed(connect(account))
         } label: {
           HStack(spacing: 12) {
             if regular { Image(systemName: "plus").frame(minWidth: 20).accessibilityHidden(true) }
@@ -1542,14 +1613,19 @@
             }
           }
           if account.mailboxes.isEmpty {
-            Button(
-              text(
-                "registration.signInAgain",
-                ["provider": text("providers." + account.provider.rawValue)])
-            ) {
-              perform { try await $0.signIn(account.provider) }
+            VStack(alignment: .leading, spacing: 0) {
+              Button {
+                perform { try await $0.signIn(account.provider) }
+              } label: {
+                Text(
+                  text(
+                    "registration.signInAgain",
+                    ["provider": text("providers." + account.provider.rawValue)])
+                )
+                .frame(minHeight: 44).contentShape(.rect)
+              }
+              signOut
             }
-            signOut
           }
         }.tint(colors.ink)
           .frame(maxWidth: 510, alignment: .leading).padding(24)
@@ -1634,13 +1710,13 @@
               RoundedRectangle(cornerRadius: 9).strokeBorder(regular ? .clear : colors.rule)
             }
             .accessibilityHidden(true)
-          VStack(alignment: .leading, spacing: regular ? 2 : 1) {
+          VStack(alignment: .leading, spacing: regular ? 2 : 4) {
             Text(text(key + ".name")).fontWeight(regular ? .semibold : .regular)
             Text(detail).font(.footnote)
               .foregroundStyle(chosen ? .white : colors.secondary)
           }.frame(maxWidth: .infinity, alignment: .leading)
           if !regular {
-            Image(systemName: "chevron.right").font(.subheadline).foregroundStyle(colors.secondary)
+            Image(systemName: "chevron.right").font(.caption).foregroundStyle(colors.secondary)
               .accessibilityHidden(true)
           }
         }.font(bodyFont).foregroundStyle(chosen ? .white : colors.primary)
@@ -2014,7 +2090,8 @@
         HStack {
           Text(value).multilineTextAlignment(.leading)
           Spacer(minLength: 8)
-          Image(systemName: "chevron.down").font(.footnote).foregroundStyle(colors.secondary)
+          Image(systemName: "chevron.down").font(regular ? .footnote : .caption2)
+            .foregroundStyle(colors.secondary)
             .accessibilityHidden(true)
         }
         .padding(.horizontal, regular ? 10 : 0).frame(minHeight: 36)

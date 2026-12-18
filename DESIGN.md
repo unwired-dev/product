@@ -875,6 +875,10 @@ These frame sizes differ from the device on purpose. Here the system wins:
   between full-width strokes
   ([#3603](https://github.com/unwired-dev/product/issues/3603)).
 
+- **Search scope control:** the iPhone search frames draw it 36pt high. The
+  Swift client uses the system's segmented control, which is 32pt high, in a
+  44pt row. Its right edge follows the result rows at x386, where the frames
+  draw it to x390.
 - **iPhone Settings Row symbols:** the frames resize each row's symbol instance
   into the same 22.5 × 16.3pt box, stretching it wider and shorter than its
   artwork (`at` 19 × 19.5pt, `bell` 18 × 19pt). The app keeps the symbols'
@@ -1021,7 +1025,8 @@ app follows under the issue named:
 - **iPhone composer body:** the body fills the sheet and the fields are below
   the fold, which waits for #2119.
 - **iPhone reader navigation bar:** Back and the Previous and Next capsule are
-  system bar items, so UIKit places them 4pt higher than the Thread frames,
+  system bar items, so UIKit places them 4pt higher than the Thread frames
+  (Settings pages' titles and Back sit higher in the same way),
   draws their chevrons at the bar's symbol size, weight and tint (`#0F0F0F`
   Light, `#FFFFFF` Dark, where the frames draw label at 85%) and draws its own
   Liquid Glass, with a capsule about 100pt wide where the frames draw 88pt
