@@ -66,10 +66,18 @@ if [[ "$platform" != macos ]]; then
   [[ "$UNWIRED_SMTP_TLS_TEST_PORTS" == <1-65535>,<1-65535>,<1-65535> ]]
 fi
 "${RUBY:-ruby}" "$root/native/private-inbox/integration/create-project.rb" "$platform"
+xcodebuild=(xcodebuild -project "$UNWIRED_STORAGE_PROBE/StorageProbe.xcodeproj" -scheme StorageProbe
+  -onlyUsePackageVersionsFromResolvedFile -derivedDataPath "$UNWIRED_STORAGE_PROBE/DerivedData")
+destination='platform=macOS'
+[[ "$platform" == macos ]] || destination='generic/platform=iOS Simulator'
+# Build before booting the simulator, which would compete for a small hosted runner. A failed
+# build is final; only the test run below is retried.
+log="$UNWIRED_STORAGE_PROBE/build.log"
+$xcodebuild build-for-testing -destination "$destination" ARCHS="$(uname -m)" > "$log" 2>&1 ||
+  { tail -60 "$log" >&2; exit 1; }
+print 'Built the storage suite'
 for attempt in 1 2; do
-  if [[ "$platform" == macos ]]; then
-    destination='platform=macOS'
-  else
+  if [[ "$platform" != macos ]]; then
     owned_device=$(xcrun simctl create "Private Inbox ${UNWIRED_STORAGE_PROBE:t}" "com.apple.CoreSimulator.SimDeviceType.$device_type" com.apple.CoreSimulator.SimRuntime.iOS-27-0)
     xcrun simctl boot "$owned_device"
     xcrun simctl bootstatus "$owned_device" -b
@@ -84,9 +92,7 @@ for attempt in 1 2; do
   log="$UNWIRED_STORAGE_PROBE/test-$attempt.log"
   (
     for name in $forwarded; do export $name; done
-    xcodebuild test -project "$UNWIRED_STORAGE_PROBE/StorageProbe.xcodeproj" -scheme StorageProbe \
-      -onlyUsePackageVersionsFromResolvedFile \
-      -destination "$destination" -derivedDataPath "$UNWIRED_STORAGE_PROBE/DerivedData" \
+    $xcodebuild test-without-building -destination "$destination" \
       -resultBundlePath "$UNWIRED_STORAGE_PROBE/result-$attempt.xcresult" -parallel-testing-enabled NO \
       -test-timeouts-enabled YES -maximum-test-execution-time-allowance 120
   ) > "$log" 2>&1 || result=$?
