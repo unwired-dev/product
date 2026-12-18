@@ -50,7 +50,8 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
   func refuseDeletion(_ value: Bool) { rejectDeletion = value }
   private(set) var changes = [String]()
   // Messages moved in from another connection, and the UIDs each Message-ID has here.
-  private(set) var appended = [(folder: String, bytes: Data, flags: [IMAPRequest.Flag], date: Date?)]()
+  typealias Appended = (folder: String, bytes: Data, flags: [IMAPRequest.Flag], date: Date?)
+  private(set) var appended = [Appended]()
   private var copies = [String: [UInt32]]()
   private var loseAppendReply = false
   func holdCopy(of messageID: String, uid: UInt32) { copies[messageID, default: []].append(uid) }
