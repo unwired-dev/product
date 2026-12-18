@@ -10,9 +10,9 @@ import Foundation
     let connections: [String: String?]
 
     @MainActor init(_ store: RegistrationStore, account: String) throws {
-      let saved = try store.saved()
-      guard let product = saved.product, product.productAccountId == account,
-        product.pending != true, saved.accountRemoval == nil
+      // Signing out or a revoked device leaves no registration. An unreadable one throws instead.
+      guard let saved = try store.load(), let product = saved.product,
+        product.productAccountId == account, product.pending != true, saved.accountRemoval == nil
       else { throw PrivateInboxError.mailboxInvalidated }
       device = product.trustedDeviceId
       profiles = try saved.accessProfiles()
