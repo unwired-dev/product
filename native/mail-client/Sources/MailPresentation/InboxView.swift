@@ -148,6 +148,7 @@ struct MailWindow<Document: View, Settings: View>: View {
     @AppStorage("dev.unwired.preference.command-palette-hint") private var hint = ""
   #endif
   @State private var attempt = 0
+  @State private var visibility = NavigationSplitViewVisibility.automatic
   @Environment(\.colorScheme) private var scheme
   @Environment(\.dynamicTypeSize) private var type
   #if os(iOS)
@@ -238,7 +239,10 @@ struct MailWindow<Document: View, Settings: View>: View {
                   }
               }
               // Not on disappearance: a replaced window disappears after its successor is measured.
-              .onAppear { mobile?.sidebarWidth = 0 }
+              .onAppear {
+                mobile?.sidebarWidth = 0
+                visibility = .automatic
+              }
             } else {
               columns
             }
@@ -265,7 +269,7 @@ struct MailWindow<Document: View, Settings: View>: View {
   }
 
   private var columns: some View {
-    NavigationSplitView {
+    NavigationSplitView(columnVisibility: $visibility) {
       VStack(alignment: .leading, spacing: 0) {
         ScrollView {
           VStack(alignment: .leading, spacing: 0) {
@@ -453,6 +457,14 @@ struct MailWindow<Document: View, Settings: View>: View {
         // Keep the command anchor mounted while a search replaces the list subscription.
         VStack(alignment: .leading, spacing: 1) {
           HStack(spacing: 10) {
+            // The hidden navigation bar would otherwise carry the system's button.
+            if !narrow && (visibility == .doubleColumn || visibility == .detailOnly) {
+              Button(mobile.catalog.text("native.showSidebar"), systemImage: "sidebar.leading") {
+                withAnimation { visibility = .all }
+              }
+              .labelStyle(.iconOnly).buttonStyle(.plain).font(.title3)
+              .frame(width: 44, height: 44).contentShape(Rectangle())
+            }
             CommandInput(scene: mobile)
             if !narrow {
               Spacer(minLength: 0)
