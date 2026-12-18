@@ -732,6 +732,10 @@ struct MailWindow<Document: View, Settings: View>: View {
                   .fontWeight(.semibold).foregroundStyle(colors.secondary)
                   .frame(minHeight: compact ? 38 : 32 * scale)
                   .padding(.horizontal, compact ? 4 : 10 * scale)
+                  #if os(macOS)
+                    // The frames leave 4pt more above each later day than above the first.
+                    .padding(.top, index == 0 ? 0 : 4)
+                  #endif
                 }
                 let next = rows.indices.contains(index + 1) ? rows[index + 1].message : nil
                 messageRow(row, separator: next.map { !showDays || $0.day == day } ?? searching)
@@ -883,22 +887,24 @@ struct MailWindow<Document: View, Settings: View>: View {
               .font(compact || scale == 1 ? .body : .subheadline)
               .fontWeight(strongSender ? .semibold : .regular)
             Spacer()
-            #if os(macOS)
-              // The frames draw the Pin in the warning colour and the paperclip beside the time.
-              if pinned {
-                Image(systemName: "pin.fill").font(.system(size: 10))
-                  .foregroundStyle(selected ? .white : colors.warning).accessibilityHidden(true)
-              }
-              if message.attachment == true {
-                Image(systemName: "paperclip").font(.system(size: 10))
-                  .foregroundStyle(selected ? .white : colors.secondary).accessibilityHidden(true)
-              }
-            #endif
-            Text(time).font(compact || scale == 1 ? .subheadline : .footnote)
-              #if os(iOS)
-                .layoutPriority(1)
+            HStack(spacing: 5) {
+              #if os(macOS)
+                // The frames draw the Pin in the warning colour and the paperclip beside the time.
+                if pinned {
+                  Image(systemName: "pin.fill").font(.system(size: 8))
+                    .foregroundStyle(selected ? .white : colors.warning).accessibilityHidden(true)
+                }
+                if message.attachment == true {
+                  Image(systemName: "paperclip").font(.system(size: 9))
+                    .foregroundStyle(selected ? .white : colors.secondary).accessibilityHidden(true)
+                }
               #endif
-              .foregroundStyle(selected ? .white : colors.secondary)
+              Text(time).font(compact || scale == 1 ? .subheadline : .footnote)
+                .foregroundStyle(selected ? .white : colors.secondary)
+            }
+            #if os(iOS)
+              .layoutPriority(1)
+            #endif
           }
           .frame(minHeight: compact ? 22 : nil)
           resultText(message.subject).frame(minHeight: compact ? 20 : nil)
