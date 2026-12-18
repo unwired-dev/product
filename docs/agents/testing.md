@@ -122,7 +122,9 @@ The [workflow files](../../.github/workflows/) define the automated checks;
 [Expo validation](../expo-client.md#validate) documents local commands and their
 limits. Pull requests that change only `docs/`, `.agents/` and Markdown files skip
 the Native, Mobile and Mac jobs, and GitHub accepts the skipped required `Expo mobile`
-check. TypeScript and Fallow still run, and pushes to `main` run every job. Track
+check. [`ci-skip-builds.sh`](../../scripts/ci-skip-builds.sh) also skips macOS jobs
+that read none of the changed paths. TypeScript and Fallow still run, and pushes to
+`main` run every job. Track
 unavailable native and protected checks in
 [platform qualification](../qualification/expo-react-native-client.md); they
 remain required before release.

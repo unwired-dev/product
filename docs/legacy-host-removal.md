@@ -30,7 +30,8 @@ blocks every pull request. Add `Native` to the triggers in
 
 - `apps/mobile`, `apps/macos`, `native/design` and `native/localization`. No Swift target compiles
   the last two.
-- `.github/workflows/mobile.yml` and `.github/workflows/macos.yml`.
+- `.github/workflows/mobile.yml` and `.github/workflows/macos.yml`, with `skip-expo` in
+  `scripts/ci-skip-builds.sh` and its test.
 - Every file in `patches/`, with `patchedDependencies`, both app entries, the `mobile` and `macos`
   catalogs and the Expo release-age exceptions in `pnpm-workspace.yaml`.
 - The `test:legacy-hosts`, `ios`, `macos`, `dev:ios`, `dev:macos`, `native:*`, `test:native:*`,
