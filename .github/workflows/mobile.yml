@@ -94,6 +94,10 @@ jobs:
         run: pnpm install --frozen-lockfile --strict-peer-dependencies
       - name: Check legacy runners, builds and release artifacts
         run: pnpm test:legacy-hosts
+      - name: Verify native language matching and preferences
+        run: node --test native/localization/test/native.test.mjs
+      - name: Verify text storage edits off the main thread never wait for it
+        run: node --test native/design/test/native.test.mjs
       - name: Verify ordinary native project generation with cleared scenario
         run: |
           UNWIRED_MOCK_SCENARIO='' pnpm --filter @private-email/mobile native:generate --no-install

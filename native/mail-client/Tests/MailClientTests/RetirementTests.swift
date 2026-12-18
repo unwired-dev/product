@@ -144,7 +144,6 @@
       ]),
     Workflow(
       inputs: [
-        Reference(registration, "PrivateInboxStore.applicationStore()"),
         Reference("\(core)/src/drafts.ts", "function createDrafts("),
         Reference(
           "native/private-inbox/Sources/PrivateInbox/RegistrationProviders.swift",
@@ -246,8 +245,7 @@
       ]),
     Workflow(
       inputs: [
-        Reference("\(core)/src/freshness.ts", "function createFreshness("),
-        Reference("\(bridge)/UnwiredPushWakes.swift", "PushWakes.shared"),
+        Reference("\(core)/src/freshness.ts", "function createFreshness(")
       ],
       owner: Reference(
         "\(client)/Sources/MailEngine/Background/RefreshCoordinator.swift",
@@ -264,7 +262,6 @@
       inputs: [
         Reference("\(core)/src/notifications.ts", "function createNotifications("),
         Reference("\(core)/src/send-reminders.ts", "function followReminderNotifications("),
-        Reference("\(bridge)/UnwiredNotifications.swift", "func scheduleReminderNotifications("),
       ],
       owner: Reference(
         "\(client)/Sources/MailEngine/Background/NotificationPolicy.swift",
@@ -287,7 +284,6 @@
       inputs: [
         Reference("\(core)/src/assistance.ts", "function createAssistanceRequest"),
         Reference("\(core)/src/translation.ts", "const createTranslation"),
-        Reference("\(bridge)/UnwiredAssistance.swift", "LocalMailModels.generate"),
       ],
       owner: Reference(
         "\(client)/Sources/MailEngine/Assistance/AssistanceSession.swift", "class AssistanceSession"
@@ -399,8 +395,7 @@
       ]),
     Workflow(
       inputs: [
-        Reference("packages/localization/catalogs.bundle/en.json", "updatedMinutes_other"),
-        Reference("native/localization/UnwiredLanguagePreferences.m", "interfaceLanguage"),
+        Reference("packages/localization/catalogs.bundle/en.json", "updatedMinutes_other")
       ],
       owner: Reference(
         "\(client)/Sources/MailPresentation/InterfaceCatalog.swift", "class InterfaceCatalog"),
@@ -463,7 +458,6 @@
       inputs: [
         Reference("\(core)/src/registration-flow.ts", "function createRegistrationFlow("),
         Reference("\(core)/src/registration-native.ts", "function nativeSteps("),
-        Reference(registration, "func signInIdentity("), Reference(registration, "func call("),
         maintained(
           "registration-flow",
           "composes the vault flow with the shared store through registration, offline restore and sign-out"
@@ -492,10 +486,6 @@
     Workflow(
       inputs: [
         Reference("\(core)/src/persistent-inbox.ts", "function createPersistentInbox("),
-        Reference("\(bridge)/UnwiredPrivateInbox.swift", "PrivateInboxStore.applicationStore()"),
-        Reference(registration, "func openMailbox("),
-        Reference(registration, "func commitMailbox("),
-        Reference(registration, "func gmailRequest("), Reference(registration, "func gmailModify("),
         maintained(
           "persistent-inbox",
           "hides stale mail on failed writes and retries the preserved store after unlock"),
@@ -645,9 +635,6 @@
         Reference("\(core)/src/message-body.ts", "function inlineImageParts("),
         Reference("\(core)/src/inline-images.ts", "const inlineImageLimits"),
         Reference("\(core)/src/attachment-downloads.ts", "function createAttachmentDownloads"),
-        Reference(registration, "func imapMessage("),
-        Reference(registration, "func saveAttachment("),
-        Reference(registration, "func fetchRemoteContent("),
         maintained("mime", "keeps every leaf byte through the one-byte-per-character view"),
       ],
       owner: Reference(
@@ -773,6 +760,19 @@
       Reference("apps/macos/src/inbox.tsx", "export type Selection"),
       Reference("apps/mobile/src/message-body.tsx", "<WebView"),
       Reference("apps/macos/src/message-body.tsx", "<WebView"),
+      Reference(registration, "PrivateInboxStore.applicationStore()"),
+      Reference("\(bridge)/UnwiredPushWakes.swift", "PushWakes.shared"),
+      Reference("\(bridge)/UnwiredNotifications.swift", "func scheduleReminderNotifications("),
+      Reference("\(bridge)/UnwiredAssistance.swift", "LocalMailModels.generate"),
+      Reference("native/localization/UnwiredLanguagePreferences.m", "interfaceLanguage"),
+      Reference(registration, "func signInIdentity("), Reference(registration, "func call("),
+      Reference("\(bridge)/UnwiredPrivateInbox.swift", "PrivateInboxStore.applicationStore()"),
+      Reference(registration, "func openMailbox("),
+      Reference(registration, "func commitMailbox("),
+      Reference(registration, "func gmailRequest("), Reference(registration, "func gmailModify("),
+      Reference(registration, "func imapMessage("),
+      Reference(registration, "func saveAttachment("),
+      Reference(registration, "func fetchRemoteContent("),
     ]
     + ["mobile", "macos"].flatMap { host in
       [
@@ -793,13 +793,6 @@
     .appending(path: "../../../..").standardizedFileURL
 
   @Test func pilotRetirement() throws {
-    let fixtures = try JSONDecoder().decode(
-      [String: [String]].self,
-      from: Data(contentsOf: root.appending(path: "scripts/mock-mail-scenarios.json")))
-    for list in ["build", "nativeJourney"] {
-      #expect(fixtures[list]?.contains("open-read-relaunch") == true)
-    }
-
     var covered = Set<Outcome>()
     for workflow in pilot {
       for reference in workflow.inputs + [workflow.owner] {
@@ -818,6 +811,13 @@
   }
 
   @Test func legacyHostInputs() throws {
+    let fixtures = try JSONDecoder().decode(
+      [String: [String]].self,
+      from: Data(contentsOf: root.appending(path: "scripts/mock-mail-scenarios.json")))
+    for list in ["build", "nativeJourney"] {
+      #expect(fixtures[list]?.contains("open-read-relaunch") == true)
+    }
+
     for reference in legacyInputs {
       #expect(try reference.exists(in: root), "Missing \(reference.path) · \(reference.marker)")
     }

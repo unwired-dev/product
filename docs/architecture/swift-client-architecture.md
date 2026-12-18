@@ -1336,14 +1336,11 @@ push override. After the first mailbox connects, accepting the alert enables
 its encrypted switch and requests system authorization. Keep the
 maintained client for first-time IMAP setup and Recovery Key backup.
 
-For [#4300](https://github.com/unwired-dev/product/issues/4300), keep the Expo
-[design, localization, private-inbox and third-party-notices plugins](../../apps/mobile/plugins),
-[build-native, test-native, test-visual, verify-native and verify-bundle scripts](../../apps/mobile/scripts),
-[Inbox, registration, composer and draft-sync tests](../../apps/mobile/test)
-and [native Inbox journeys](../../apps/mobile/native-tests/InboxTests.swift).
-The Expo release and rollback build consumes them through rollout acceptance
-in [#4294](https://github.com/unwired-dev/product/issues/4294). [#4295](https://github.com/unwired-dev/product/issues/4295)
-owns removal after the final fallback and comparison runs retire.
+The [legacy host inventory](../legacy-host-removal.md) lists what the Expo release and
+rollback build still consumes, what outlives it and the checks that replace it. Keep
+every listed item through rollout acceptance in [#4294](https://github.com/unwired-dev/product/issues/4294).
+[#4295](https://github.com/unwired-dev/product/issues/4295) owns removal after the final
+fallback and comparison runs retire.
 
 ### Encrypted upgrades and rollback
 
