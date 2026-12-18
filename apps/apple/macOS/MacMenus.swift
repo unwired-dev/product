@@ -100,15 +100,18 @@ extension UnwiredMac: NSMenuItemValidation {
   /// The reader's More menu, level with the trailing edge of its toolbar group.
   func showMore(in host: DesktopWindow, below frame: CGRect) {
     let menu = NSMenu()
+    // A toolbar menu works while the reader, a field or the composer has focus.
+    menu.autoenablesItems = false
     func item(
       _ command: MacInbox.Command, _ title: String, _ symbol: String, _ key: String = "",
       _ flags: NSEvent.ModifierFlags = []
     ) {
       let item = menu.addItem(
-        withTitle: catalog.text(title), action: #selector(self.command(_:)), keyEquivalent: key)
+        withTitle: catalog.text(title), action: #selector(moreCommand(_:)), keyEquivalent: key)
       item.keyEquivalentModifierMask = flags
       item.target = self
-      item.representedObject = command.rawValue
+      item.isEnabled = host.allows(command)
+      item.representedObject = (host, command)
       item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
       item.preferredImageVisibility = .visible
     }
@@ -122,6 +125,12 @@ extension UnwiredMac: NSMenuItemValidation {
     menu.popUp(
       positioning: nil, at: NSPoint(x: frame.maxX - menu.size.width, y: frame.maxY + 9),
       in: host.window.contentView)
+  }
+
+  @objc private func moreCommand(_ item: NSMenuItem) {
+    guard let (host, command) = item.representedObject as? (DesktopWindow, MacInbox.Command)
+    else { return }
+    host.run(command)
   }
 
   func validateMenuItem(_ item: NSMenuItem) -> Bool {

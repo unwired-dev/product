@@ -175,7 +175,7 @@
         return date.formatted(date: .omitted, time: .shortened)
       }
       let week = Calendar.current.date(byAdding: .day, value: -6, to: .now) ?? .now
-      return date >= Calendar.current.startOfDay(for: week)
+      return date >= Calendar.current.startOfDay(for: week) && date < .now
         ? date.formatted(.dateTime.weekday(.abbreviated))
         : date.formatted(.dateTime.month(.abbreviated).day())
     }
@@ -286,7 +286,7 @@
             Text(title(draft)).font(.system(size: 20, weight: .bold)).padding(.bottom, 16)
               .accessibilityAddTraits(.isHeader)
             let to = ["recipients": recipients(draft)]
-            if entry == nil {
+            if folder == .drafts {
               Text(catalog.text("message.summaryTo", values: to)).fontWeight(.semibold)
             } else {
               Text(draft.from).fontWeight(.semibold)

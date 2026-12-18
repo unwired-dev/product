@@ -136,7 +136,8 @@ private struct ReaderCommands: View {
   }
 
   var body: some View {
-    let response = host.composer?.draft.response?.kind
+    let draft = host.composer?.draft.response
+    let response = draft?.message == host.inbox?.selectedMessage?.id ? draft?.kind : nil
     HStack(spacing: 10) {
       MacCommandButton(catalog: catalog, compact: width < 655) { host.palette.toggle() }
         .opacity(host.palette ? 0 : 1)
@@ -269,7 +270,8 @@ private struct ShortcutSheet: View {
           ForEach(Array(keys), id: \.self) { key in
             Group {
               if key == "↩" {
-                Image(systemName: "return").accessibilityHidden(true)
+                Image(systemName: "return")
+                  .accessibilityLabel(catalog.text("shortcuts.key.return"))
               } else {
                 Text(String(key))
               }
@@ -448,13 +450,14 @@ private struct DesktopSettings: View {
         VStack(spacing: 0) {
           HStack(spacing: 5) {
             Image(systemName: "magnifyingglass").font(.system(size: 11)).accessibilityHidden(true)
+              .foregroundStyle(colors.secondary)
             TextField(
               catalog.text("search.placeholder"), text: $search,
               prompt: Text(catalog.text("search.placeholder")).foregroundStyle(colors.secondary)
             )
             .textFieldStyle(.plain).onExitCommand { search = "" }
           }
-          .foregroundStyle(colors.secondary).padding(.horizontal, 8).frame(height: 28)
+          .padding(.horizontal, 8).frame(height: 28)
           .background(colors.quiet, in: .rect(cornerRadius: 6)).padding(.bottom, 20)
           ForEach(
             sections.filter {
