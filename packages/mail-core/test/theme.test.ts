@@ -83,6 +83,7 @@ const codeOnly = new Set([
   'macMenuGlassShadow',
   'menuShadow',
   'cardShadow',
+  'dockShadow',
   'toastShadow',
   // Graphite is `brand/monogram`.
   'profileGraphite',
