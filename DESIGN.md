@@ -879,9 +879,9 @@ These frame sizes differ from the device on purpose. Here the system wins:
   Swift client uses the system's segmented control, which is 32pt high, in a
   44pt row. Its right edge follows the result rows at x386, where the frames
   draw it to x390.
-- **System glass on iPhone and iPad:** toasts, toolbar buttons, menus and popovers,
-  such as Message Zoom, keep the system's own glass, which Dark draws lighter than the
-  frames' `surface/panel`. Glass the app draws itself takes `material/glass-tint`.
+- **System glass on iPhone and iPad:** toasts, toolbar buttons, the composer's Close,
+  the list's Refresh, menus and popovers, such as Message Zoom, keep the system's own
+  glass, which Dark draws lighter than the frames' `surface/panel`. Glass the app draws itself takes `material/glass-tint`.
 - **Swift account pages:** on iPad, Add a Mailbox fills the window, where the frames draw
   a sheet over the Inbox. The IMAP form adds an incoming Username row, and its iPad
   fields are 36pt high in 44pt rows, so that each is a 44pt target. The footers of the

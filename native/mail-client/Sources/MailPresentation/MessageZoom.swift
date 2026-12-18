@@ -81,9 +81,11 @@ public struct MessageZoom: Equatable {
       let values = ["value": String(zoom.percent)]
       return VStack(alignment: .leading, spacing: 10) {
         Text(catalog.text("reading.zoomTitle", values: values))
-          .font(.headline).accessibilityAddTraits(.isHeader)
+          .font(.headline).lineHeight(.multiple(factor: 22 / 17))
+          .accessibilityAddTraits(.isHeader)
         Text(catalog.text("reading.zoomResets"))
-          .font(.subheadline).foregroundStyle(colors.secondary)
+          .font(.subheadline).lineHeight(.multiple(factor: 20 / 15))
+          .foregroundStyle(colors.secondary)
         VStack(spacing: 0) {
           row("reading.zoomIn", zoom.larger)
           Divider().padding(.horizontal, inset)

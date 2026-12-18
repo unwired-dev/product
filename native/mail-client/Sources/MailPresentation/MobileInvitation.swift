@@ -426,7 +426,7 @@ extension InvitationChoice {
           }
           .font(.footnote.weight(.semibold)).accessibilityElement(children: .combine)
           Text(event.summary ?? title("untitled")).font(
-            compact ? .headline : .subheadline.weight(.semibold)
+            compact ? .headline : .subheadline.weight(.bold)
           )
           .lineHeight(.multiple(factor: compact ? 22 / 17 : 18 / 15))
           .strikethrough(summary.cancelled).accessibilityAddTraits(.isHeader)
