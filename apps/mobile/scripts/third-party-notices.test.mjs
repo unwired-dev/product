@@ -22,6 +22,7 @@ const write = (file, text) => {
 };
 
 test('mobile bundle failure cannot be replaced by a successful notice command', async () => {
+  mkdirSync(path.join(root, 'scratchpad'), { recursive: true });
   const directory = mkdtempSync(path.join(root, 'scratchpad/notice-phase-'));
   try {
     const phase = {

@@ -21,8 +21,10 @@ Nothing here authorizes an earlier removal.
 
 `main` requires **TypeScript**, **Fallow** and **Expo mobile**. `TypeScript` runs the first three
 rows and the two legacy rows that follow the Swift one. Before `mobile.yml` goes, the owner must replace `Expo mobile` in the
-ruleset, for example with `Native storage checks`. A required check that no workflow reports
-blocks every pull request. Update [pre-handoff](../scripts/pre-handoff.sh) with the `TypeScript` job.
+ruleset, for example with `Swift client`. A required check that no workflow reports
+blocks every pull request. Add `Native` to the triggers in
+[auto-merge](../.github/workflows/auto-merge.yml) and its
+[guide](agents/pull-request-babysitting.md#automatic-merge) in the same change. Update [pre-handoff](../scripts/pre-handoff.sh) with the `TypeScript` job.
 
 ## Delete with the hosts
 
@@ -36,9 +38,12 @@ blocks every pull request. Update [pre-handoff](../scripts/pre-handoff.sh) with 
 - The test files `test:legacy-hosts` names, and in `scripts/`: `mock-mail-build.cjs`,
   `prepare-mock-app.py`, `cleanup-mock-macos.swift`, `record-host-load.sh`,
   `verify-assistance-evidence.py`, `native-build-fingerprint.mjs`, `run-zsh.mjs`,
-  `bundle-third-party-notices.sh`, `oxlint-app-config.ts` and `visual-report.mjs` with its test.
+  `oxlint-app-config.ts` and `visual-report.mjs` with its test.
 - The host entries in `.fallowrc.jsonc`, `.dependency-cruiser.cjs`, `.swiftlint.yml` and
   `.gitignore`, and the host configurations in the two `oxlint-effect-*` tests.
+- The Expo and React Native macOS groups in `renovate.json`, the `expo-*` skills with their
+  `skills-lock.json` entries and ignore patterns, the host steps in the `audit-app` skill and
+  `react-i18next` in the default catalog.
 - `legacyInputs`, `legacyHostInputs` and `legacyHostBuild` in
   [RetirementTests](../native/mail-client/Tests/MailClientTests/RetirementTests.swift). The
   protected outcomes stay.
@@ -47,14 +52,14 @@ blocks every pull request. Update [pre-handoff](../scripts/pre-handoff.sh) with 
 
 Each of these still reads a legacy host and has no Swift replacement yet.
 
-| Consumer                                                    | What it needs                                                                                                                          |
-| ----------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| `testflight.zsh` and its workflow                           | Build, sign and upload the Swift archives. It generates both legacy projects and checks their JavaScript bundles.                      |
-| `reporting-artifacts.mjs` and `upload-release-symbols.mjs`  | Accept a dSYM without a Hermes bundle and map. Move the dSYM identity test out of `test:legacy-hosts` before deleting it.              |
-| `third-party-notices.mjs` and the licence inventories       | Read Swift packages without a source map or Pods.                                                                                      |
-| `release-version.sh`, `release-tag.sh`, `release-github.sh` | A version and changelog owner for the Swift hosts. They read both host manifests, while `create-project.rb` fixes `1.0`.               |
-| `.changeset/`                                               | Release or retarget pending entries that name either host, and remove the `fixed` pair. `check-changesets.mjs` rejects them otherwise. |
-| `native/app-icon`                                           | Add the icon to the Swift targets. Only the legacy projects use it today.                                                              |
+| Consumer                                                                               | What it needs                                                                                                                          |
+| -------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `testflight.zsh` and its workflow                                                      | Build, sign and upload the Swift archives. It generates both legacy projects and checks their JavaScript bundles.                      |
+| `reporting-artifacts.mjs` and `upload-release-symbols.mjs`                             | Accept a dSYM without a Hermes bundle and map. Move the dSYM identity test out of `test:legacy-hosts` before deleting it.              |
+| `third-party-notices.mjs`, `bundle-third-party-notices.sh` and the licence inventories | Read Swift packages without a source map or Pods.                                                                                      |
+| `release-version.sh`, `release-tag.sh`, `release-github.sh`                            | A version and changelog owner for the Swift hosts. They read both host manifests, while `create-project.rb` fixes `1.0`.               |
+| `.changeset/`                                                                          | Release or retarget pending entries that name either host, and remove the `fixed` pair. `check-changesets.mjs` rejects them otherwise. |
+| `native/app-icon`                                                                      | Add the icon to the Swift targets. Only the legacy projects use it today.                                                              |
 
 ## Keep
 
@@ -71,18 +76,22 @@ Each of these still reads a legacy host and has no Swift replacement yet.
   `pnpm fallow` to find modules with no remaining consumer.
 - **`apps/apple`, `native/mail-client` and `native/private-inbox/Sources`**, with the fixture and
   direct-import checks in `check-archives.rb` and `check-graph.rb`.
+- **The vault suites in `native/private-inbox/integration`**: `test.zsh`, `create-project.rb`, the
+  `*Tests.swift` files it compiles and the protocol servers. RetirementTests cites them as evidence.
+- **`native-build-lock.zsh` and `with-native-build-lock.zsh`**, which serialize Swift builds too.
 
 ## Protected rollback artifacts
 
 Remove these only after #4294 accepts rollout and equivalent recovery coverage exists.
 
-- The `native/private-inbox/integration` probes, including `upgrade.zsh`, `history.zsh`,
-  `picker.zsh`, the protocol servers and `packages/mail-core/test/upgrade.mjs`.
+- `upgrade.zsh`, `UpgradeProbe.swift`, `history.zsh`, `GmailHistoryStore.swift` and `picker.zsh` with
+  `DraftFilePickerTests.swift` in `native/private-inbox/integration`, and
+  `packages/mail-core/test/upgrade.mjs`.
 - `native/private-inbox/bridge`, which both legacy hosts compile and `picker.zsh` tests, with
   `synthetic` and `qualification`.
 - The storage probe signing settings, compatibility readers and
   [recovery steps](architecture/swift-client-architecture.md#encrypted-upgrades-and-rollback).
-- `native-build-lock.zsh`, `with-native-build-lock.zsh` and `mock-mail-scenarios.json`.
+- `mock-mail-scenarios.json`, which `packages/mail-core` also reads.
 
 ## Boundary exceptions
 

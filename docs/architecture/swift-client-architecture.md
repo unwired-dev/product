@@ -88,7 +88,7 @@ iOS devices and the iOS Simulator, defining `SWIFT_PACKAGE` for library sources.
 The [archive check](../../apps/apple/check-archives.rb) builds unsigned Release
 archives for iOS devices and Mac and scans each app's paths and bytes for the
 scenario module, test bundles and Archive fixture. These checks run in the
-Mobile workflow. Signed storage, distribution signing and device measurements
+Native workflow. Signed storage, distribution signing and device measurements
 remain separate qualification steps.
 
 ```text

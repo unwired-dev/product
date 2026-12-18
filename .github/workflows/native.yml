@@ -33,7 +33,49 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: bash scripts/ci-skip-builds.sh >> "$GITHUB_OUTPUT"
 
-  checks:
+  client:
+    name: Swift client
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.skip != 'true' }}
+    runs-on: xcode-27
+    timeout-minutes: 50
+    defaults:
+      run:
+        shell: zsh -e -o pipefail {0}
+    env:
+      CI: '1'
+      DEVELOPER_DIR: /Applications/Xcode_27.0.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - name: Check native toolchain
+        run: |
+          xcodebuild -version
+          (( $(df -k . | awk 'NR == 2 {print $4}') >= 6 * 1024 * 1024 ))
+          gem install xcodeproj --version 1.28.1 --no-document --install-dir "$RUNNER_TEMP/native-gems"
+          echo "GEM_PATH=$RUNNER_TEMP/native-gems:$(ruby -e 'puts Gem.path.join(":")')" >> "$GITHUB_ENV"
+          echo "RUBY=$(command -v ruby)" >> "$GITHUB_ENV"
+      # The fallback hosts stay out, so these checks cannot start to need them.
+      - name: Install dependencies without the legacy hosts
+        run: >-
+          pnpm install --frozen-lockfile --strict-peer-dependencies
+          --filter '!@private-email/mobile' --filter '!@private-email/macos'
+      - name: Check Swift pilot dependencies, direct imports and Archive replay
+        run: |
+          ruby apps/apple/create-project.rb
+          ruby apps/apple/check-graph.rb
+          swift test --package-path native/mail-client --force-resolved-versions
+      - name: Check both pilot Release archives for test fixtures
+        run: ruby apps/apple/check-archives.rb
+
+  storage:
     name: Native storage checks
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.skip != 'true' }}
@@ -70,13 +112,8 @@ jobs:
           --filter '!@private-email/mobile' --filter '!@private-email/macos'
       - name: Check distribution, inventories and notices
         run: pnpm test:distribution
-      - name: Check Swift pilot dependencies, direct imports and Archive replay
-        run: |
-          ruby apps/apple/create-project.rb
-          ruby apps/apple/check-graph.rb
-          swift test --package-path native/mail-client --force-resolved-versions
-      - name: Check both pilot Release archives for test fixtures
-        run: ruby apps/apple/check-archives.rb
+      - name: Check storage runner failure handling
+        run: node --test scripts/private-inbox-runner.test.mjs scripts/native-build-lock.test.mjs
       - name: Verify native encryption and credential removal
         # Simulator boot and the probe build, which compiles SwiftMail and its NIO packages, took
         # from 14 to over 26 minutes on hosted runners in November 2026.
