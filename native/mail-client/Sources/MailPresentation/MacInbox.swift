@@ -443,10 +443,11 @@
         profile: profile, view: view, pins: pins ?? [], query: text,
         initialPages: pending?.pages ?? 0
       ) { [weak self] value in
-        guard let self else { return nil }
+        // A replaced model's last projection belongs to the view it showed.
+        guard let self, model === current else { return nil }
         learn(value)
         guard let restored = pending else { return nil }
-        guard model.selection == nil else { pending = nil; return nil }
+        guard current.selection == nil else { pending = nil; return nil }
         let row = value.rows.first {
           let connection = $0.id.thread.scope.connection
           return connection.id == restored.mailbox && $0.id.message == restored.id
