@@ -4,20 +4,19 @@ import Testing
 
 @Test func inboxDaysStartEachNewDayAndSeparateRowsWithinOne() {
   let days = ["Today", "Today", "Yesterday"]
-  #expect(
-    InboxDayMarks.marks(days, showDays: true, searching: false) == [
-      .init(day: true, separator: true), .init(day: false, separator: false),
-      .init(day: true, separator: false),
-    ])
+  func marks(showDays: Bool, searching: Bool) -> [String] {
+    days.indices.map { index in
+      let mark = InboxDayMarks(
+        day: days[index], previous: index == 0 ? nil : days[index - 1],
+        next: index + 1 < days.count ? days[index + 1] : nil, showDays: showDays,
+        searching: searching)
+      return (mark.day ? "day" : "") + (mark.separator ? "|" : "")
+    }
+  }
+  #expect(marks(showDays: true, searching: false) == ["day|", "", "day"])
   // Results open without a day and end with a separator.
-  #expect(
-    InboxDayMarks.marks(days, showDays: true, searching: true) == [
-      .init(day: false, separator: true), .init(day: false, separator: false),
-      .init(day: true, separator: true),
-    ])
-  #expect(
-    InboxDayMarks.marks(days, showDays: false, searching: true)
-      == Array(repeating: .init(day: false, separator: true), count: 3))
+  #expect(marks(showDays: true, searching: true) == ["|", "", "day|"])
+  #expect(marks(showDays: false, searching: true) == ["|", "|", "|"])
 }
 
 @Test @MainActor func readerInitialsComeFromTheFirstTwoNames() {

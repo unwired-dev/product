@@ -315,7 +315,7 @@ import UniformTypeIdentifiers
   func imported(_ result: Result<URL, any Error>) async {
     switch result {
     case .success(let url): await attach([url])
-    case .failure: if !closed, !detached { problem = .attachment }
+    case .failure: if !busy, !closed, !detached, !question { problem = .attachment }
     }
   }
 

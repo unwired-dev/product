@@ -56,21 +56,17 @@ extension InboxMessage {
   }
 }
 
-/// Where the Inbox list starts a day and where it draws a separator, from each row's day.
-nonisolated struct InboxDayMarks: Equatable {
+/// Whether an Inbox row starts a day and draws a separator, from its own and its neighbours' days.
+nonisolated struct InboxDayMarks {
   /// A header above the row.
-  var day: Bool
+  let day: Bool
   /// A separator below the row.
-  var separator: Bool
+  let separator: Bool
 
-  static func marks(_ days: [String], showDays: Bool, searching: Bool) -> [Self] {
-    days.indices.map { index in
-      let day = days[index]
-      let next = days.indices.contains(index + 1) ? days[index + 1] : nil
-      return Self(
-        day: showDays && (index == 0 ? !searching : day != days[index - 1]),
-        separator: next.map { !showDays || $0 == day } ?? searching)
-    }
+  /// `previous` and `next` are nil at either end of the list.
+  init(day: String, previous: String?, next: String?, showDays: Bool, searching: Bool) {
+    self.day = showDays && (previous.map { $0 != day } ?? !searching)
+    separator = next.map { !showDays || $0 == day } ?? searching
   }
 }
 
@@ -750,13 +746,16 @@ struct MailWindow<Document: View, Settings: View>: View {
                   }
                 }
               #endif
-              let days = rows.map(\.message.day)
-              let marks = InboxDayMarks.marks(days, showDays: showDays, searching: searching)
               ForEach(rows.enumerated(), id: \.element.id) { index, row in
-                if marks[index].day {
+                let day = row.message.day
+                let marks = InboxDayMarks(
+                  day: day, previous: index == 0 ? nil : rows[index - 1].message.day,
+                  next: rows.indices.contains(index + 1) ? rows[index + 1].message.day : nil,
+                  showDays: showDays, searching: searching)
+                if marks.day {
                   HStack(spacing: 10) {
                     colors.rule.frame(height: 1)
-                    Text(days[index]).fixedSize().accessibilityAddTraits(.isHeader)
+                    Text(day).fixedSize().accessibilityAddTraits(.isHeader)
                     colors.rule.frame(height: 1)
                   }
                   .font(compact || scale > 1 ? .footnote : .subheadline)
@@ -768,7 +767,7 @@ struct MailWindow<Document: View, Settings: View>: View {
                     .padding(.top, index == 0 ? 0 : 4)
                   #endif
                 }
-                messageRow(row, separator: marks[index].separator).id(row.id)
+                messageRow(row, separator: marks.separator).id(row.id)
               }
               if !searching, let page = snapshot.nextPage {
                 Color.clear.frame(height: 0).accessibilityHidden(true)

@@ -64,7 +64,13 @@ private struct ComposerHost<Guard: View>: ViewModifier {
   #endif
 
   func body(content: Content) -> some View {
-    content.overlay {
+    // Measured before a composer opens, so that a dock never lays out at zero size.
+    content.onGeometryChange(for: ComposerArea.self) {
+      ComposerArea(size: $0.size, top: $0.safeAreaInsets.top)
+    } action: {
+      area = $0
+    }
+    .overlay {
       if let model, !model.sheet {
         let colors = MailColors(scheme: scheme)
         let placement = model.placement(compact: compact)
@@ -108,11 +114,6 @@ private struct ComposerHost<Guard: View>: ViewModifier {
               maxWidth: .infinity, maxHeight: .infinity, alignment: dock ? .bottomTrailing : .center
             )
         }
-        .onGeometryChange(for: ComposerArea.self) {
-          ComposerArea(size: $0.size, top: $0.safeAreaInsets.top)
-        } action: {
-          area = $0
-        }
         #if os(iOS)
           .ignoresSafeArea(.container, edges: card ? .bottom : [])
         #endif
@@ -122,7 +123,7 @@ private struct ComposerHost<Guard: View>: ViewModifier {
       ComposeForm(model: item, catalog: catalog, placement: .sheet, focus: focus)
         .interactiveDismissDisabled()
         // Downward swipes must pass the same final-edit check as the Close button.
-        .background(sheetGuard { Task { await item.perform(.close) } })
+        .background(sheetGuard { [weak item] in Task { await item?.perform(.close) } })
     }
     .onChange(of: model?.closed) { if model?.closed == true { model = nil } }
   }
