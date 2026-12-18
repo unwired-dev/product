@@ -41,6 +41,7 @@ struct Recovery: Codable {
   }
 
   private var previous: [String: Recovery]?
+  private var adopting: Task<Void, Never>?
   private var editors = [WeakEditor]()
   private var readers = [String: PendingReads]()
   var scheduled: Task<Void, Never>?
@@ -122,7 +123,34 @@ struct Recovery: Codable {
     }
   }
 
+  // A registration change retires the repository that opened an editor. Journal its unsaved
+  // edit here, before any window lists recoveries, so the same question offers it back.
+  func adopt(_ edit: Draft, base: Draft) {
+    let prior = adopting
+    adopting = Task {
+      await prior?.value
+      do {
+        try await readRecovery()
+        let token = try await record(edit, base: base)
+        previous?[edit.id] = Recovery(version: edit, base: base, token: token)
+      } catch {
+        // The last checkpoint on disk stays recoverable.
+      }
+    }
+  }
+
+  private func record(_ edit: Draft, base: Draft) async throws -> String {
+    let bytes = try JSONEncoder().encode(Recovery(version: edit, base: base))
+    return try await vault.journal(
+      id: edit.id, document: String(decoding: bytes, as: UTF8.self), assets: edit.assets.map(\.id))
+  }
+
   private func loadRecovery() async throws {
+    await adopting?.value
+    try await readRecovery()
+  }
+
+  private func readRecovery() async throws {
     guard previous == nil else { return }
     let entries = try await vault.recoveries()
     guard previous == nil else { return }
@@ -283,9 +311,7 @@ struct Recovery: Codable {
       try vault.profile(base.connection) == profile,
       previous?[edit.id] == nil
     else { throw DraftFailure.stale }
-    let bytes = try JSONEncoder().encode(Recovery(version: edit, base: base))
-    return try await vault.journal(
-      id: edit.id, document: String(decoding: bytes, as: UTF8.self), assets: edit.assets.map(\.id))
+    return try await record(edit, base: base)
   }
 
   func otherEditor(of id: String, besides editor: DraftSession, holding correction: Draft? = nil)

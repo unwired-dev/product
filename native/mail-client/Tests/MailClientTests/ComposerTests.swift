@@ -399,6 +399,29 @@ private let sender = Draft.Sender(
     #expect(try await repository.list(profile: "personal").isEmpty)
   }
 
+  // Adding a mailbox replaces the repository and invalidates the old one's access.
+  @Test @MainActor func unsavedTextSurvivesRepositoryReplacement() async throws {
+    let retired = DraftFixture()
+    let model = try await openComposer(retired)
+    model.edit { $0.subject = "Checkpointed" }
+    try await model.session.checkpoint()
+    let vault = DraftFixture()
+    vault.document = retired.document
+    vault.recovery = retired.recovery
+    let repository = DraftRepository(vault)
+    model.edit { $0.subject = "Newer subject" }
+    model.editor.view.string = "Last input"
+    model.handOff(to: repository)
+    model.tearDown()
+    let offered = try await repository.recovered(profile: "personal")
+    #expect(offered.map(\.subject) == ["Newer subject"])
+    #expect(offered.map(\.body.text) == ["Last input"])
+    let restored = try await repository.open(
+      id: model.draft.id, profile: "personal", restoring: true)
+    #expect(try await restored.save().draft.body.text == "Last input")
+    #expect(vault.recovery.isEmpty)
+  }
+
   @Test @MainActor func undoRetiresCheckpointWhileUnchangedPeerStaysOpen() async throws {
     let vault = DraftFixture()
     let repository = DraftRepository(vault)

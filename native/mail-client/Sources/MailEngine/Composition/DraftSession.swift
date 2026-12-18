@@ -85,6 +85,14 @@ import Observation
     try await task.value
   }
 
+  /// Keep `edit` recoverable for the same account after this session's repository is replaced.
+  package func handOff(_ edit: Draft, to next: DraftRepository) {
+    guard !closed, next.vault.accountID == repository.vault.accountID,
+      !base.sameContent(as: edit)
+    else { return }
+    next.adopt(edit, base: base)
+  }
+
   private func writeCheckpoint(_ edit: Draft, base: Draft) async throws {
     let changed = !edit.sameContent(as: base)
     if changed {

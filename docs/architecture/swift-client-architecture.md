@@ -1143,7 +1143,10 @@ All Inboxes uses the Profile’s [Default Sending Identity](../drafts.md#composi
 independently of the selected message. The sidebar opens saved Drafts and
 the Profile’s pending Outbox entries. Undo returns the message to Drafts
 before opening the editor. On launch the key Inbox offers Restore or Discard
-for unsaved changes in its Profile. Other windows observe the same committed
+for unsaved changes in its Profile. Adding, removing or moving a mailbox replaces
+the Mac runtime and closes every open composer. The editors’ last text first moves
+to the new account repository, and the key Inbox offers it in the same way.
+Other windows observe the same committed
 changes without starting another delivery processor. Removing the Profile’s
 last mailbox leaves local Drafts and recovery available. The editor keeps
 the original From address and requires a usable sender before Send.

@@ -127,6 +127,8 @@ import Observation
             session.activate()
           }
         }
+        // Replacing the runtime closes every composer, so move unsaved text to the new repository.
+        for window in UnwiredMac.shared.windows { window.composer?.handOff(to: refresh.drafts) }
         // Drafts from removed mailboxes still belong to the Default Profile.
         mail = MacMail(
           refresh: refresh, connections: connections, identities: windows.identities,

@@ -322,6 +322,16 @@ import Observation
     question = false
     onKeepEditing?()
   }
+  #if os(macOS)
+    /// Call while the editor is still mounted, before its window drops this composer.
+    public func handOff(to drafts: DraftRepository) {
+      guard !closed, !detached else { return }
+      var value = draft
+      if let text = editor.finalText, let body = try? value.body.editing(text) { value.body = body }
+      session.handOff(value, to: drafts)
+    }
+  #endif
+
   public func tearDown() {
     retryHandoff = nil
     assistance?.cancel()
