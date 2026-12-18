@@ -15,11 +15,11 @@ deferred.
 The snapshot lets people read their mail outside the app without contacting
 a server. It can be incomplete, and anyone with access to the files can read
 them. Before writing, explain that the export is unencrypted and require
-confirmation. Exclude keys, passwords and other secrets. Make no server
-requests.
+confirmation. Save only on the device. Exclude keys, passwords and other
+secrets. Make no server requests.
 
 The [owner's decision of 2026-12-18](https://github.com/unwired-dev/product/issues/4290#issuecomment-7833208034)
-fixes the destination: each export goes to a new folder under Unwired Mail in
+fixes the iPhone and iPad destination: each export goes to a new folder under Unwired Mail in
 On My iPhone or On My iPad, without a save picker, because a picker can write
 to iCloud Drive and other file providers.
 

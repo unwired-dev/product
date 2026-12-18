@@ -286,7 +286,7 @@ not change those implementation claims.
 - Desktop attachment drag-and-drop.
 - Printing messages and exporting an individual message as `.eml`.
 - Saving a readable [snapshot of cached mail](../adr/0069-expand-the-apple-launch-to-power-user-mail.md#export-cached-mail-on-the-device-2026-12-17)
-  to a chosen location on the device.
+  to a new folder on the device.
 
 Spotlight indexing, bulk import and export of uncached mail can follow launch.
 Android and Windows remain later platform work.
