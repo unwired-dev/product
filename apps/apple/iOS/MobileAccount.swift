@@ -262,7 +262,10 @@
     @State private var busy = false
     @State private var failed = false
     @State private var signingOut = false
-    @State private var selected = ConsentProvider.gmail
+    // Nil chooses Other IMAP Account.
+    @State private var selected: ConsentProvider? = .gmail
+    @State private var addingIMAP = false
+    @State private var imapFailure: String?
     @State private var recovery = ""
     @State private var emptyRecovery = false
     @AccessibilityFocusState private var recoveryError: Bool
@@ -290,6 +293,9 @@
           ProgressView(text("registration.connecting")).padding().background(
             .regularMaterial, in: .rect(cornerRadius: 16))
         }
+      }
+      .sheet(isPresented: $addingIMAP) {
+        IMAPSetupSheet(regular: regular, busy: busy, failure: imapFailure) { connectIMAP($0) }
       }
       .alert(text("registration.setupFailed"), isPresented: $failed) {
         Button(text("common.retry"), action: retry)
@@ -1438,13 +1444,15 @@
           VStack(spacing: 0) {
             provider(.gmail)
             if microsoft { Divider(); provider(.microsoft) }
+            Divider()
+            provider(nil)
           }
           .background(regular ? .clear : colors.quiet)
           .clipShape(.rect(cornerRadius: regular ? 12 : 20))
           .overlay { if regular { RoundedRectangle(cornerRadius: 12).stroke(.quaternary) } }
           .padding(.top, 16)
           if regular {
-            Button(text("mailboxes.continue")) { perform { try await $0.authorize(selected) } }
+            Button(text("mailboxes.continue")) { choose(selected) }
               .fontWeight(.semibold).buttonStyle(.borderedProminent).tint(colors.accent)
               .frame(maxWidth: .infinity, alignment: .trailing)
           }
@@ -1471,15 +1479,56 @@
         .toolbarVisibility(account.mailboxes.isEmpty ? .hidden : .automatic, for: .navigationBar)
     }
 
-    private func provider(_ provider: ConsentProvider) -> some View {
-      let gmail = provider == .gmail
-      let key = "onboarding.providers." + (gmail ? "gmail" : "microsoft")
+    private func choose(_ provider: ConsentProvider?) {
+      guard let provider else {
+        imapFailure = nil
+        addingIMAP = true
+        return
+      }
+      perform { try await $0.authorize(provider) }
+    }
+
+    private func connectIMAP(_ form: IMAPForm) {
+      guard case .account(let before) = state, let setup = form.setup else { return }
+      imapFailure = nil
+      let login = AppleSession.imapLogin(
+        setup, password: form.password,
+        smtpPassword: form.smtpPassword.isEmpty ? nil : form.smtpPassword)
+      perform {
+        try await $0.connectIMAP(login, for: before.account)
+      } settled: { result in
+        // The first connection reports a refusal as its setup reason instead of throwing.
+        var reason = "failed"
+        switch result {
+        case .success(.account(let after)) where after.mailboxes.count > before.mailboxes.count:
+          addingIMAP = false
+          return
+        case .success(.account(let after)): reason = after.setupReason ?? reason
+        case .success:
+          addingIMAP = false
+          return
+        case .failure(let failure): reason = (failure as? SessionFailure)?.rawValue ?? reason
+        }
+        if reason == SessionFailure.cancelled.rawValue { return }
+        let key = "imap.failure." + reason
+        imapFailure = text(text(key) == key ? "imap.failure.failed" : key)
+      }
+    }
+
+    private func provider(_ provider: ConsentProvider?) -> some View {
+      let (name, symbol) =
+        switch provider {
+        case .gmail: ("gmail", "envelope")
+        case .microsoft: ("microsoft", "building.2")
+        case nil: ("other", "at")
+        }
+      let key = "onboarding.providers." + name
       let chosen = regular && selected == provider
       return Button {
-        if regular { selected = provider } else { perform { try await $0.authorize(provider) } }
+        if regular { selected = provider } else { choose(provider) }
       } label: {
         HStack(spacing: 14) {
-          Image(systemName: gmail ? "envelope" : "building.2").fontWeight(.semibold)
+          Image(systemName: symbol).fontWeight(.semibold)
             .foregroundStyle(chosen ? colors.accent : colors.primary)
             .frame(minWidth: regular ? 32 : 36, minHeight: regular ? 32 : 36)
             .background(
@@ -1502,7 +1551,10 @@
       }.buttonStyle(.plain).accessibilityAddTraits(chosen ? .isSelected : [])
     }
 
-    private func perform(_ operation: @escaping (SessionCoordinator) async throws -> SessionState) {
+    private func perform(
+      _ operation: @escaping (SessionCoordinator) async throws -> SessionState,
+      settled: ((Result<SessionState, any Error>) -> Void)? = nil
+    ) {
       #if REGISTRATION
         guard !busy else { return }
         guard let window = anchor.window else { failed = true; return }
@@ -1527,17 +1579,221 @@
             {
               firstMailbox(store.scope)
             }
-            retry()
-          } catch SessionFailure.cancelled {
+            settled?(.success(result))
             retry()
           } catch {
-            if (try? session.adapter?.state()) != state { retry() } else { failed = true }
+            settled?(.failure(error))
+            if (error as? SessionFailure) == .cancelled
+              || (try? session.adapter?.state()) != state
+            {
+              retry()
+            } else if settled == nil {
+              failed = true
+            }
           }
         }
       #else
         // The isolated pilot has no registration, provider or delivery capabilities.
-        failed = true
+        if let settled { settled(.failure(SessionFailure.unavailable)) } else { failed = true }
       #endif
+    }
+  }
+
+  private struct IMAPSetupSheet: View {
+    let regular: Bool
+    let busy: Bool
+    let failure: String?
+    let connect: (IMAPForm) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var form = IMAPForm()
+    @State private var separate = false
+    private let colors = AccountColors()
+    private var ownSender: Bool { separate || !form.servers.smtpUsername.isEmpty }
+
+    var body: some View {
+      NavigationStack {
+        ScrollView {
+          VStack(alignment: .leading, spacing: 14) {
+            Text(text("imap.enterSettings")).foregroundStyle(colors.secondary)
+              .padding(.horizontal, regular ? 0 : 8)
+            group(nil) {
+              row("imap.emailAddress") {
+                TextField(
+                  "", text: Binding(get: { form.address }, set: { form.enter(address: $0) })
+                ).keyboardType(.emailAddress).textContentType(.emailAddress)
+                  .accessibilityLabel(text("imap.emailAddress"))
+              }
+              divider
+              row("imap.password") {
+                SecureField("", text: $form.password).textContentType(.password)
+                  .accessibilityLabel(text("imap.password"))
+              }
+            }
+            group("imap.incoming") {
+              server(\.host, \.port, label: "imap.host", port: "imap.port")
+              divider
+              row("imap.usernameLabel") {
+                TextField("", text: field(\.username), prompt: Text(form.address))
+                  .textContentType(.username).accessibilityLabel(text("imap.usernameLabel"))
+              }
+              divider
+              row("imap.securityLabel") { Text(text("imap.security.tls")) }
+                .accessibilityElement(children: .combine)
+            }
+            group("imap.outgoing") {
+              server(\.smtpHost, \.smtpPort, label: "imap.smtpHost", port: "imap.smtpPort")
+              divider
+              row("imap.securityLabel") {
+                menu(
+                  "imap.smtpSecurity",
+                  Binding(
+                    get: { form.startTLS },
+                    set: {
+                      form.edit(\.startTLS, $0)
+                    })
+                ) {
+                  Text(text("imap.security.tls")).tag(false)
+                  Text(text("imap.security.starttls")).tag(true)
+                }
+              }
+              divider
+              row("imap.usernameLabel") {
+                menu(
+                  "imap.usernameLabel",
+                  Binding(
+                    get: { ownSender },
+                    set: {
+                      separate = $0
+                      if !$0 {
+                        form.edit(\.smtpUsername, "")
+                        form.smtpPassword = ""
+                      }
+                    })
+                ) {
+                  Text(text("imap.sameAsIncoming")).tag(false)
+                  Text(text("imap.otherUsername")).tag(true)
+                }
+              }
+              if ownSender {
+                divider
+                row("imap.usernameLabel") {
+                  TextField(
+                    "", text: field(\.smtpUsername), prompt: Text(text("imap.sameAsIncoming"))
+                  ).textContentType(.username).accessibilityLabel(text("imap.smtpUsername"))
+                }
+                divider
+                row("imap.password") {
+                  SecureField(
+                    "", text: $form.smtpPassword, prompt: Text(text("imap.sameAsIncoming"))
+                  ).textContentType(.password).accessibilityLabel(text("imap.smtpPassword"))
+                }
+              }
+            }
+            if let domain = form.foundDomain {
+              Label(
+                text("imap.found", ["domain": domain]),
+                systemImage: regular ? "checkmark" : "checkmark.circle.fill"
+              ).font(.footnote).foregroundStyle(colors.secondary).padding(.horizontal, 16)
+            }
+            if let failure {
+              Text(failure).font(.footnote).foregroundStyle(colors.destructive)
+                .padding(.horizontal, 16)
+                .onAppear { AccessibilityNotification.Announcement(failure).post() }
+            }
+          }
+          .font(regular ? .subheadline : .body).foregroundStyle(colors.primary)
+          .autocorrectionDisabled().textInputAutocapitalization(.never)
+          .padding(.horizontal, regular ? 28 : 16).padding(.vertical, 14)
+        }
+        .disabled(busy).background(colors.content)
+        .navigationTitle(text("imap.providers.other")).navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+          ToolbarItem(placement: .topBarLeading) {
+            Button(text("onboarding.back"), systemImage: "chevron.left") { dismiss() }
+              .disabled(busy)
+          }
+          ToolbarItem(placement: .topBarTrailing) {
+            if busy {
+              ProgressView().accessibilityLabel(text("imap.connecting"))
+            } else {
+              Button(text("imap.signIn")) {
+                connect(form)
+                form.password = ""
+                form.smtpPassword = ""
+              }.fontWeight(.semibold).buttonStyle(.glassProminent).tint(colors.accent)
+                .disabled(form.setup == nil)
+            }
+          }
+        }
+      }
+      .tint(colors.ink).interactiveDismissDisabled(busy).privacySensitive()
+      .task(id: form.lookup == nil ? nil : form.address) {
+        guard form.lookup != nil else { return }
+        do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
+        let found = await AppleSession.discover(form)
+        // The address or a server may have changed while the lookup ran.
+        guard !Task.isCancelled, form.lookup != nil, found.address == form.address else { return }
+        let passwords = (form.password, form.smtpPassword)
+        form = found
+        (form.password, form.smtpPassword) = passwords
+      }
+    }
+
+    private var divider: some View { Divider().padding(.leading, regular ? 0 : 16) }
+
+    private func field(_ path: WritableKeyPath<IMAPForm.Servers, String>) -> Binding<String> {
+      Binding(get: { form.servers[keyPath: path] }, set: { form.edit(path, $0) })
+    }
+
+    private func group<Content: View>(
+      _ title: String?, @ViewBuilder content: () -> Content
+    ) -> some View {
+      VStack(alignment: .leading, spacing: 6) {
+        if let title {
+          Text(text(title)).font(.footnote).foregroundStyle(colors.secondary)
+            .padding(.leading, 16).accessibilityAddTraits(.isHeader)
+        }
+        VStack(spacing: 0, content: content)
+          .background(colors.quiet, in: .rect(cornerRadius: regular ? 12 : 16))
+      }
+    }
+
+    private func row<Content: View>(
+      _ title: String, @ViewBuilder content: () -> Content
+    ) -> some View {
+      ViewThatFits(in: .horizontal) {
+        HStack(spacing: 12) {
+          Text(text(title)).fixedSize().frame(minWidth: 124, alignment: .leading)
+            .accessibilityHidden(true)
+          content().frame(minWidth: 150, maxWidth: .infinity, alignment: .leading)
+        }
+        VStack(alignment: .leading, spacing: 4) {
+          Text(text(title)).accessibilityHidden(true)
+          content().frame(maxWidth: .infinity, alignment: .leading)
+        }.padding(.vertical, 8)
+      }.padding(.horizontal, 16).frame(minHeight: 48)
+    }
+
+    private func server(
+      _ host: WritableKeyPath<IMAPForm.Servers, String>,
+      _ port: WritableKeyPath<IMAPForm.Servers, String>, label: String, port portLabel: String
+    ) -> some View {
+      row("imap.server") {
+        HStack(spacing: 12) {
+          TextField("", text: field(host)).keyboardType(.URL).accessibilityLabel(text(label))
+          Divider().frame(height: 22)
+          TextField("", text: field(port)).keyboardType(.numberPad)
+            .foregroundStyle(colors.secondary).accessibilityLabel(text(portLabel))
+            .fixedSize().frame(minWidth: 32, alignment: .trailing)
+        }
+      }
+    }
+
+    private func menu<Content: View>(
+      _ title: String, _ selection: Binding<Bool>, @ViewBuilder content: () -> Content
+    ) -> some View {
+      Picker(text(title), selection: selection, content: content)
+        .pickerStyle(.menu).labelsHidden().tint(colors.primary).padding(.leading, -12)
     }
   }
 

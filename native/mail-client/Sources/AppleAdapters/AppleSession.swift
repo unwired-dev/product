@@ -165,6 +165,18 @@ import PrivateInbox
 }
 
 extension AppleSession {
+  /// Fills in a manual form from the servers its address's domain publishes.
+  public static func discover(_ form: IMAPForm) async -> IMAPForm {
+    guard let domain = form.lookup,
+      let found = await SessionVault.discoverIMAP(domain: domain)
+    else { return form }
+    var result = form
+    result.discovered(
+      domain, host: found.host, port: found.port, smtpHost: found.smtpHost,
+      smtpPort: found.smtpPort, implicitTLS: found.implicitTLS)
+    return result
+  }
+
   public static func imapLogin(_ setup: IMAPSetup, password: String, smtpPassword: String? = nil)
     -> IMAPLogin
   {

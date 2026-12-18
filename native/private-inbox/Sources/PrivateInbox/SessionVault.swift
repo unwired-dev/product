@@ -33,6 +33,14 @@ import Foundation
 
   init(_ store: RegistrationStore) { self.store = store }
 
+  /// The mail servers a domain's SRV records name.
+  public static func discoverIMAP(domain: String) async -> (
+    host: String, port: Int, smtpHost: String, smtpPort: Int, implicitTLS: Bool
+  )? {
+    guard let found = await MailServiceDiscovery.servers(domain: domain) else { return nil }
+    return (found.imap.host, found.imap.port, found.smtp.host, found.smtp.port, found.implicitTLS)
+  }
+
   public static func failureCode(_ error: any Error) -> String {
     if error is CancellationError || (error as? URLError)?.code == .cancelled { return "cancelled" }
     return RegistrationStore.rejectionCode(error)
