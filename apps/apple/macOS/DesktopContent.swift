@@ -65,10 +65,12 @@ struct DesktopContent: View {
             .offset(x: leading, y: 12)
         }
         if host.kind == .settings {
-          MacCommandButton(catalog: catalog, width: 270) { host.palette.toggle() }
-            .opacity(host.palette ? 0 : 1)
-            .frame(maxWidth: .infinity, alignment: .trailing).padding(.trailing, 15)
-            .offset(y: 10)
+          MacCommandButton(catalog: catalog, compact: bounds.size.width < 760, width: 270) {
+            host.palette.toggle()
+          }
+          .opacity(host.palette ? 0 : 1)
+          .frame(maxWidth: .infinity, alignment: .trailing).padding(.trailing, 15)
+          .offset(y: 10)
         }
         if host.palette {
           Button {
@@ -318,13 +320,18 @@ private struct DesktopSettings: View {
     .buttonStyle(.plain).accessibilityAddTraits(selection == name ? .isSelected : [])
   }
 
+  private func heading(_ text: String) -> some View {
+    Text(text).font(.subheadline.weight(.semibold)).foregroundStyle(
+      MailColors(scheme: scheme).secondary)
+  }
+
   var body: some View {
     NavigationSplitView {
       ScrollView {
         VStack(spacing: 0) {
           ForEach(
             sections.filter {
-              search.isEmpty || title($0).localizedCaseInsensitiveContains(search)
+              search.isEmpty || title($0).localizedStandardContains(search)
             },
             id: \.self
           ) { name in
@@ -351,16 +358,20 @@ private struct DesktopSettings: View {
               catalog.override = language.isEmpty ? nil : language
               UnwiredMac.shared.installMenus()
             }
+          } header: {
+            heading(catalog.text("language.title"))
           } footer: {
             Text(catalog.text("language.detail"))
           }
         } else if let mail {
           let profiles = mail.profiles.keys.sorted()
           if selection == "profiles" {
-            Section(title(selection)) {
+            Section {
               ForEach(profiles, id: \.self) { key in
                 Label(mail.profiles[key] ?? "", systemImage: "person")
               }
+            } header: {
+              heading(title(selection))
             }
             Section {
               Picker(catalog.text("profiles.startup"), selection: $startup) {
@@ -369,19 +380,21 @@ private struct DesktopSettings: View {
               .onChange(of: ObjectIdentifier(mail), initial: true) { startup = mail.startupProfile }
               .onChange(of: startup) { mail.startupProfile = startup }
             } header: {
-              Text(catalog.text("profiles.settings.device"))
+              heading(catalog.text("profiles.settings.device"))
             } footer: {
               Text(catalog.text("profiles.settings.deviceFooter"))
             }
           } else {
             ForEach(profiles, id: \.self) { key in
-              Section(mail.profiles[key] ?? "") {
+              Section {
                 ForEach(mail.connections.indices, id: \.self) { index in
                   let connection = mail.connections[index]
                   if mail.profile(connection) == key {
                     Label(connection.address, systemImage: "envelope")
                   }
                 }
+              } header: {
+                heading(mail.profiles[key] ?? "")
               }
             }
           }
@@ -390,7 +403,8 @@ private struct DesktopSettings: View {
       .formStyle(.grouped).navigationTitle(title(selection))
       .toolbar {
         ToolbarItem(placement: .navigation) {
-          Text(title(selection)).font(.title3.weight(.semibold)).padding(.leading, 9)
+          Text(title(selection)).font(.title3.weight(.semibold))
+            .padding(.leading, 16).padding(.top, 12)
         }.sharedBackgroundVisibility(.hidden)
       }
     }
