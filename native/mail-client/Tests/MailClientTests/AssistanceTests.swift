@@ -376,3 +376,50 @@ import Testing
     model.tearDown()
   }
 #endif
+
+// All Inboxes has no single mailbox. Its summary belongs to the selected message's own.
+@Test(.timeLimit(.minutes(1))) @MainActor func allInboxesSummaryBelongsToTheSelectedMessage()
+  async throws
+{
+  let fixture = AssistanceFixture()
+  fixture.allowed = ["personal"]
+  let stores = [Gmail(count: 1, profile: "personal"), Gmail(count: 1, profile: "personal")]
+  var workers = [MailboxWorker]()
+  for store in stores {
+    let worker = await store.worker()
+    try await worker.refresh()
+    workers.append(worker)
+  }
+  let inbox = InboxModel(workers: workers, assistance: fixture.settings)
+  let observing = Task { await inbox.observe(profile: "personal") }
+  defer { observing.cancel() }
+  func open(_ store: Gmail) async throws -> MailboxProjection.Row {
+    while inbox.snapshot?.rows.count != 2 { try await Task.sleep(for: .milliseconds(5)) }
+    let row = try #require(
+      inbox.snapshot?.rows.first { $0.id.thread.scope == store.scope })
+    inbox.select(row.id)
+    while inbox.body == nil { try await Task.sleep(for: .milliseconds(5)) }
+    return row
+  }
+  let first = try await open(stores[0])
+  #expect(inbox.assistance?.enabled == true && inbox.assistance?.state == .idle)
+  fixture.holdResponse = true
+  inbox.assist(message: first.message.id)
+  let pending = inbox.assistance?.task
+  while fixture.pending == nil { try await Task.sleep(for: .milliseconds(5)) }
+  // Opening a message in another mailbox forgets the request; its late answer is dropped.
+  let second = try await open(stores[1])
+  fixture.resume()
+  await pending?.value
+  #expect(inbox.assistance?.state == .idle)
+  fixture.holdResponse = false
+  inbox.assist(message: second.message.id)
+  await inbox.assistance?.task?.value
+  guard case .preview(let preview) = inbox.assistance?.state else {
+    Issue.record("No summary for the second mailbox's message")
+    return
+  }
+  #expect(preview.text == "Preview" && fixture.inputs.count == 2)
+  inbox.dismissAssistance()
+  #expect(inbox.assistance?.state == .idle)
+}

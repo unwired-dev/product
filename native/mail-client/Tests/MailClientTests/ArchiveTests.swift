@@ -912,6 +912,69 @@
     #expect(!restored.showingArchive)
   }
 
+  @Test(.timeLimit(.minutes(1))) @MainActor
+  func macSidebarCountsInboxesAndRestoresAFavoritesView() async throws {
+    let file = URL(filePath: #filePath).deletingLastPathComponent().appending(
+      path: "../Fixtures/archive-v1.json")
+    let trace = try JSONDecoder().decode(PilotTrace.self, from: Data(contentsOf: file))
+    let seed = try MacInboxFixture.personal.seed(trace: trace)
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    var accounts = [InboxConnection]()
+    for name in ["one", "two"] {
+      let url = directory.appending(path: name)
+      try JSONEncoder().encode(Mailbox.File(revision: 0, document: seed.document)).write(to: url)
+      let owner = scope(name)
+      let provider = ArchiveTranscript(scope: owner, target: "132", replies: [.ok])
+      let mailbox = Mailbox(scope: owner, provider: provider, url: url)
+      let worker = MailboxWorker(mailbox: mailbox, profile: "personal")
+      if name == "two" {
+        let subscription = try await worker.open(profile: "personal")
+        let row = try #require(
+          try await snapshot(subscription).rows.first { $0.message.id == "132" })
+        _ = try await worker.archive(row, in: subscription)
+        await worker.close(subscription)
+      }
+      try await worker.reconnect()
+      accounts.append(InboxConnection(address: name, worker: worker) {})
+    }
+
+    let inbox = try #require(MacInbox(profile: "personal", connections: accounts))
+    let watch = Task { await inbox.observe() }
+    while inbox.model.snapshot == nil { try await Task.sleep(for: .milliseconds(5)) }
+    watch.cancel()
+    let rows = try #require(inbox.model.snapshot?.rows)
+    for name in ["one", "two"] {
+      let unread = rows.count { $0.id.thread.scope.connection.id == name && $0.message.unread }
+      #expect(inbox.unread[name] == unread)
+    }
+
+    // Archive is a Favorites view over every mailbox: only the second archived 132.
+    inbox.go(.unified(.archive))
+    #expect(inbox.title == "Archive" && inbox.selectedID == nil)
+    let archive = Task { await inbox.observe() }
+    defer { archive.cancel() }
+    while inbox.place == nil { try await Task.sleep(for: .milliseconds(5)) }
+    let archived = try #require(inbox.model.snapshot?.rows.first { $0.message.id == "132" }?.id)
+    #expect(archived.thread.scope.connection.id == "two")
+    inbox.model.select(archived)
+    // Counts stay from the Inbox views.
+    #expect(inbox.unread["two"] == rows.count { $0.id.thread.scope.connection.id == "two" && $0.message.unread })
+    let place = try #require(inbox.place)
+    #expect(place.view.mailbox == nil && place.view.unified == "ARCHIVE")
+
+    let restored = try #require(
+      MacInbox(profile: "personal", connections: accounts, restoring: place))
+    #expect(restored.destination == .unified(.archive))
+    let reopened = Task { await restored.observe() }
+    defer { reopened.cancel() }
+    while restored.selectedID == nil { try await Task.sleep(for: .milliseconds(5)) }
+    #expect(restored.selectedID == archived)
+    restored.run(.allInboxes)
+    #expect(restored.destination == .allInboxes && restored.selectedID == nil)
+  }
+
   @Test func macPilotMoveAndUndoStayOnTheSelectedConnectionAcrossRelaunch() async throws {
     let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)

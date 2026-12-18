@@ -91,7 +91,7 @@ public struct MailboxProjection: Sendable {
     var revision: Int?
     package internal(set) var revealed = 0
     public internal(set) var pending = 0
-    var destinations = [GmailLabel]()
+    package internal(set) var destinations = [GmailLabel]()
     var canArchive = false
     var canTrash = false
     var canSpam = false

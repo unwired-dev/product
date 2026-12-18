@@ -18,7 +18,7 @@ struct DesktopContent: View {
               inbox.view { IsolatedDocument(rich: $0, fallback: $1, overrideZoom: inbox.zoom) }
                 .task(id: current.version) {
                   await inbox.outgoing?.reload()
-                  await inbox.refreshPins()
+                  await inbox.refreshCollections()
                 }
                 .id(ObjectIdentifier(inbox))
             } else {

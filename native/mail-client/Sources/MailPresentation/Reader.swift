@@ -143,6 +143,7 @@ struct Reader<Document: View>: View {
             messageBody(body)
           }
         #else
+          MessageSummary(model: model, id: message.id, colors: colors)
           messageBody(body)
         #endif
       } else if model.readerFailed {

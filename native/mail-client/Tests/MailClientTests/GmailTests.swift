@@ -46,9 +46,10 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore {
     savedBodies[id] = document
   }
 
-  init(count: Int, account: String = "account") {
+  init(count: Int, account: String = "account", profile: String? = nil) {
     scope = MailboxScope(
-      account: account, connection: UUID().uuidString, epoch: "1", generation: "1")
+      account: account, connection: UUID().uuidString, epoch: "1", generation: "1",
+      profile: profile)
     for index in 1...count { labels[String(index)] = ["INBOX", "UNREAD", "Label_2"] }
   }
 

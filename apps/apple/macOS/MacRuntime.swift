@@ -55,6 +55,14 @@ import Observation
             profiles: ["personal": "Personal", "work": "Work"].filter { profiles.contains($0.key) },
             profileStyles: ["personal": ("person", nil), "work": ("laptop", nil)],
             startupProfile: "personal", places: storage.places, collections: storage)
+          // The populated frames show two Saved Searches in Personal.
+          if MacInboxFixture.seedsDrafts(for: scopes), let saved = mail?.collections["personal"],
+            (try? await saved.searches())?.isEmpty == true
+          {
+            for (name, query) in [("Flights", "flights"), ("From Mum", "from:mum")] {
+              try? await saved.save(name: name, query: query, view: .inboxes)
+            }
+          }
         } catch {
           if !Task.isCancelled { bootstrap = nil }
         }
@@ -331,6 +339,9 @@ import Observation
     let directory = URL.applicationSupportDirectory.appending(path: name)
     try await createDirectory(directory)
     var connections = [InboxConnection]()
+    // One synthetic account shares its Mail Assistance settings, as a signed-in one does.
+    let models = DesignAssistance(accountID: MacInboxFixture.personal.scope.account.id)
+    let assistance = AssistanceSettings(models, model: models, translation: models)
     for (index, fixture) in MacInboxFixture.allCases.enumerated() {
       if fixture == .work && design == "empty" { continue }
       let provider = try fixture.provider(trace: trace, directory: directory, empty: empty)
@@ -341,7 +352,9 @@ import Observation
       await store.reconnect()
       let worker = MailboxWorker(mailbox: store, profile: fixture.rawValue)
       connections.append(
-        InboxConnection(address: fixture.address, worker: worker) { await store.reconnect() })
+        InboxConnection(address: fixture.address, worker: worker, assistance: assistance) {
+          await store.reconnect()
+        })
     }
     return connections
   }
