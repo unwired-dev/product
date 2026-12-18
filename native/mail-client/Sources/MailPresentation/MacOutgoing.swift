@@ -208,8 +208,12 @@
             .foregroundStyle(selected ? Color.white : colors.primary)
         }.buttonStyle(.plain)
         if let entry, editable(entry) {
-          Button(catalog.text(entry.state == .waiting ? "outbox.undo" : "outbox.edit")) {
+          Button {
             Task { await self.undo(entry) }
+          } label: {
+            // The selected row is dark in both appearances.
+            Text(catalog.text(entry.state == .waiting ? "outbox.undo" : "outbox.edit"))
+              .foregroundStyle(selected ? Color.white : colors.primary)
           }.disabled(returning.contains(entry.id))
         }
       }

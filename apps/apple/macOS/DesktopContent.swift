@@ -136,8 +136,11 @@ private struct ReaderCommands: View {
   }
 
   var body: some View {
-    let draft = host.composer?.draft.response
-    let response = draft?.message == host.inbox?.selectedMessage?.id ? draft?.kind : nil
+    let draft = host.composer?.draft
+    let response =
+      draft?.response?.message == host.inbox?.selectedMessage?.id
+        && draft?.connection == host.inbox?.selectedID?.thread.scope.connection.id
+      ? draft?.response?.kind : nil
     HStack(spacing: 10) {
       MacCommandButton(catalog: catalog, compact: width < 655) { host.palette.toggle() }
         .opacity(host.palette ? 0 : 1)
@@ -272,6 +275,7 @@ private struct ShortcutSheet: View {
               if key == "↩" {
                 Image(systemName: "return")
                   .accessibilityLabel(catalog.text("shortcuts.key.return"))
+                  .accessibilityRemoveTraits(.isImage)
               } else {
                 Text(String(key))
               }
