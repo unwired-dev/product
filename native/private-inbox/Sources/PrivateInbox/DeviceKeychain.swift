@@ -127,6 +127,8 @@ extension DeviceKeychain {
       // fills nothing.
       var epoch = 0
       var available: Bool
+      // Whether `available` came from UIKit; only a launch read may set it before a notification.
+      var confirmed: Bool
       var warmed: [String: DeviceKeychain] = [:]
       #if os(iOS)
         var observations: [NotificationCenter.ObservationToken] = []
@@ -159,7 +161,7 @@ extension DeviceKeychain {
 
     init(_ store: any Store, available: Bool = true) {
       self.store = store
-      state = Mutex(State(available: available))
+      state = Mutex(State(available: available, confirmed: available))
     }
 
     // Returns once every read the queue already holds, such as the one after unlock, finished.
@@ -221,9 +223,12 @@ extension DeviceKeychain {
       Self.queue.async { keychain.load() }
     }
 
+    // A lock notification may arrive before UIKit reports the lock, so the launch read cannot
+    // override it.
     func confirm(available: Bool) {
       state.withLock { state in
-        guard state.available != available else { return }
+        guard !state.confirmed else { return }
+        state.confirmed = true
         state.available = available
         state.items = [:]
         state.complete = []
@@ -233,6 +238,7 @@ extension DeviceKeychain {
 
     func protectedData(available: Bool) {
       let warmed = state.withLock { state in
+        state.confirmed = true
         state.available = available
         state.items = [:]
         state.complete = []

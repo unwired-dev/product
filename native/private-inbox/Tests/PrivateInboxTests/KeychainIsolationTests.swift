@@ -130,4 +130,21 @@ extension PrivateInboxTests {
     #expect(keychain.mainThreadReads == unlocked.main)
     #expect(keychain.reads == unlocked.reads)
   }
+
+  // iOS reports a lock some seconds before the Keychain locks, so a later launch read that still
+  // finds protected data available must not start the copy.
+  @Test func aLockNoticeOutlastsTheLaunchRead() throws {
+    let keychain = RecordingKeychain()
+    let keys = DeviceKeychain(service: "synthetic", items: .init(keychain, available: false))
+    keys.items.protectedData(available: false)
+    keys.items.confirm(available: true)
+    try keys.save(Data("secret".utf8), account: "registration")
+    keychain.lock(true)
+    #expect(throws: PrivateInboxError.locked) { try keys.read("registration") }
+    keychain.lock(false)
+    keys.items.protectedData(available: true)
+    try keys.save(Data("secret".utf8), account: "registration")
+    keychain.lock(true)
+    #expect(try keys.read("registration") == Data("secret".utf8))
+  }
 }
