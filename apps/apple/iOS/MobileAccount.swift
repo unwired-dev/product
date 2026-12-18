@@ -32,13 +32,16 @@
 
   private struct QuietButton: ButtonStyle {
     let colors: AccountColors
+    let regular: Bool
 
     func makeBody(configuration: Configuration) -> some View {
-      configuration.label.foregroundStyle(colors.primary)
-        .padding(.horizontal, 14).padding(.vertical, 4).frame(minHeight: 36)
-        .background(colors.quiet, in: .rect(cornerRadius: 6))
+      let height: CGFloat = regular ? 32 : 36
+      let reach = (44 - height) / 2
+      return configuration.label.foregroundStyle(colors.primary)
+        .padding(.horizontal, 14).padding(.vertical, 4).frame(minHeight: height)
+        .background(colors.quiet, in: .rect(cornerRadius: regular ? 7 : 6))
         .opacity(configuration.isPressed ? 0.6 : 1)
-        .padding(.vertical, 4).contentShape(.rect).padding(.vertical, -4)
+        .padding(.vertical, reach).contentShape(.rect).padding(.vertical, -reach)
     }
   }
 
@@ -224,7 +227,9 @@
       } label: {
         HStack(spacing: regular ? 12 : 14) {
           if let icon {
-            Image(systemName: icon).foregroundStyle(colors.ink).frame(width: regular ? 20 : 22)
+            Image(systemName: icon)
+              .font(regular ? (icon == "paperclip" ? .caption2 : .subheadline) : .body)
+              .foregroundStyle(colors.ink).frame(width: regular ? 20 : 22)
               .accessibilityHidden(true)
           }
           VStack(alignment: .leading, spacing: 2) {
@@ -737,13 +742,8 @@
     }
 
     // The system's bordered fill is darker than the iPhone frames' quiet button.
-    @ViewBuilder private func quiet(_ title: String, action: @escaping () -> Void) -> some View {
-      if regular {
-        Button(title, action: action).buttonStyle(.bordered)
-          .buttonBorderShape(.roundedRectangle(radius: 7)).tint(colors.ink)
-      } else {
-        Button(title, action: action).buttonStyle(QuietButton(colors: colors))
-      }
+    private func quiet(_ title: String, action: @escaping () -> Void) -> some View {
+      Button(title, action: action).buttonStyle(QuietButton(colors: colors, regular: regular))
     }
 
     private func removal(plain: Bool) -> some View {
@@ -864,7 +864,7 @@
         HStack(alignment: .top, spacing: 27) {
           VStack(alignment: .leading, spacing: 5) {
             back
-            HStack {
+            HStack(spacing: 4) {
               Image(systemName: "magnifyingglass").font(.footnote).accessibilityHidden(true)
               TextField(
                 "Search", text: $query,
@@ -876,7 +876,7 @@
               colors.quiet, in: .rect(cornerRadius: 10))
             destinations(account).padding(.top, 6)
           }.padding(.horizontal, 9).padding(.vertical, 7).frame(width: 249).glassEffect(
-            in: .rect(cornerRadius: 22))
+            .regular.tint(colors.glassTint), in: .rect(cornerRadius: 22))
           VStack(alignment: .leading, spacing: 12) {
             let selected = page ?? .privacy
             let device = selected == .account ? selectedSummary : nil
@@ -900,7 +900,8 @@
               detail(selected, account).id(selected).padding(.top, selected == .account ? 0 : 12)
             }
           }.frame(maxWidth: .infinity, maxHeight: .infinity).tint(colors.ink)
-        }.padding(.leading, 8).padding(.trailing, 32).padding(.vertical, 8)
+        }.padding(.leading, 8).padding(.trailing, 32).padding(.top, 8).padding(.bottom, 18)
+          .ignoresSafeArea(.container, edges: .bottom)
           .background(colors.content.ignoresSafeArea())
       } else {
         destinations(account)
@@ -932,7 +933,7 @@
       } label: {
         Image(systemName: "chevron.left").frame(width: 44, height: 44)
       }.accessibilityLabel(text("settings.backToMail")).buttonStyle(.plain).glassEffect(
-        in: Circle())
+        .regular.tint(colors.glassTint), in: Circle())
     }
 
     private func destinations(_ account: AccountSession) -> some View {
@@ -969,7 +970,9 @@
                     page = row
                   } label: {
                     HStack(spacing: regular ? 10 : 12) {
-                      Image(systemName: row.icon).font(.subheadline).accessibilityHidden(true)
+                      Image(systemName: row.icon)
+                        .font(regular && row == .language ? .footnote : .subheadline)
+                        .accessibilityHidden(true)
                         .frame(width: regular ? 18 : 24).foregroundStyle(colors.ink)
                       Text(row.title).fontWeight(selected ? .semibold : .regular)
                         .foregroundStyle(colors.primary)
@@ -1391,7 +1394,7 @@
       }
       group(text("recovery.label")) {
         HStack(spacing: 12) {
-          Image(systemName: "key").font(regular ? bodyFont : .footnote).accessibilityHidden(true)
+          Image(systemName: "key").font(regular ? .caption2 : .footnote).accessibilityHidden(true)
             .frame(minWidth: regular ? 20 : 24)
             .foregroundStyle(colors.ink)
           caption(text("recovery.label"), text("privateSync.recovery-key.description"))
@@ -1487,7 +1490,8 @@
           let data = mailboxDetails(mailbox, account)
           let repair = mailbox.access == .authorizationRequired
           HStack(spacing: 12) {
-            Image(systemName: "at").accessibilityHidden(true).frame(minWidth: regular ? 20 : 24)
+            Image(systemName: "at").font(regular ? .caption : bodyFont).accessibilityHidden(true)
+              .frame(minWidth: regular ? 20 : 24)
               .foregroundStyle(colors.ink)
             caption(
               // Break a long address after the @ instead of hyphenating its domain.
@@ -1509,7 +1513,9 @@
           pushed(connect(account))
         } label: {
           HStack(spacing: 12) {
-            if regular { Image(systemName: "plus").frame(minWidth: 20).accessibilityHidden(true) }
+            if regular {
+              Image(systemName: "plus").font(.title3).frame(minWidth: 20).accessibilityHidden(true)
+            }
             Text(text("mailboxes.addConnection"))
           }.foregroundStyle(colors.ink).frame(minHeight: regular ? 46 : 52)
         }
@@ -1595,7 +1601,8 @@
         VStack(alignment: .leading, spacing: 12) {
           let profile = profiles(account).first?.name ?? text("profiles.primary")
           Text(regular ? text("mailboxes.addTo", ["profile": profile]) : text("mailboxes.addTitle"))
-            .font(regular ? .title2 : .largeTitle.bold()).foregroundStyle(colors.primary)
+            .font(regular ? .title3 : .largeTitle.bold()).foregroundStyle(colors.primary)
+            .padding(.bottom, regular ? 6 : 0)
             .accessibilityAddTraits(.isHeader)
           Text(
             regular
@@ -1618,11 +1625,12 @@
           .background(regular ? .clear : colors.quiet)
           .clipShape(.rect(cornerRadius: regular ? 12 : 20))
           .overlay { if regular { RoundedRectangle(cornerRadius: 12).stroke(.quaternary) } }
-          .padding(.top, 16)
+          .padding(.top, regular ? 8 : 16)
           if regular {
             Button(text("mailboxes.continue")) { choose(selected) }
-              .fontWeight(.semibold).buttonStyle(.borderedProminent).tint(colors.accent)
-              .buttonBorderShape(.roundedRectangle(radius: 7))
+              .font(.subheadline.weight(.semibold)).buttonStyle(.borderedProminent)
+              .tint(colors.accent).buttonBorderShape(.roundedRectangle(radius: 7))
+              .padding(.top, 7)
               .frame(maxWidth: .infinity, alignment: .trailing)
           }
           if account.provider == .google && account.mailboxes.isEmpty {
@@ -1813,6 +1821,7 @@
     let failure: String?
     let connect: (IMAPForm) -> Void
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var scheme
     @State private var height: CGFloat = 590
     @State private var form: IMAPForm
     @State private var separate = false
@@ -1987,7 +1996,15 @@
       .tint(colors.ink).interactiveDismissDisabled(busy).privacySensitive()
       .presentationDragIndicator(regular ? .hidden : .visible)
       .presentationSizing(.form.fitted(horizontal: false, vertical: true))
-      .presentationBackground(regular ? AnyShapeStyle(.regularMaterial) : .init(colors.content))
+      .presentationBackground {
+        if regular {
+          // The frame's glass shows the dimmed page through it. The sheet's own glass does not.
+          Color.clear.glassEffect(.regular.tint(colors.glassTint), in: .rect)
+            .overlay(.black.opacity(scheme == .light ? 0.055 : 0))
+        } else {
+          colors.content
+        }
+      }
       .task(id: form.lookup == nil ? nil : form.address) {
         guard form.lookup != nil else { return }
         do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
@@ -2025,9 +2042,11 @@
     }
 
     @ViewBuilder private var actions: some View {
-      Button(text("onboarding.back")) { dismiss() }.buttonStyle(.bordered)
+      Button(text("onboarding.back")) { dismiss() }
+        .buttonStyle(QuietButton(colors: colors, regular: true))
       Spacer(minLength: 0)
-      Button(text("common.cancel")) { dismiss() }.buttonStyle(.bordered)
+      Button(text("common.cancel")) { dismiss() }
+        .buttonStyle(QuietButton(colors: colors, regular: true))
       signIn.buttonStyle(.borderedProminent)
     }
 
@@ -2139,7 +2158,7 @@
             .background(colors.content, in: .rect(cornerRadius: 8))
             .overlay {
               RoundedRectangle(cornerRadius: 8)
-                .strokeBorder(focused ? colors.ink : colors.rule, lineWidth: focused ? 2 : 0.5)
+                .strokeBorder(focused ? colors.accent : colors.rule, lineWidth: focused ? 2 : 0.5)
             }
             .frame(minHeight: 44).contentShape(Rectangle()).onTapGesture { focused = true }
         } else {
@@ -2227,6 +2246,7 @@
               } label: {
                 HStack(spacing: 12) {
                   Image(systemName: "person.crop.rectangle.stack")
+                    .font(regular ? .caption2 : .body)
                     .foregroundStyle(AccountColors().ink).frame(minWidth: regular ? 20 : 24)
                     .accessibilityHidden(true)
                   Text(item.name)

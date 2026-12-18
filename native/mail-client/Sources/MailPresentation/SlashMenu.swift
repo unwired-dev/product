@@ -26,7 +26,7 @@
         (.paragraph, "textformat", ""), (.heading1, "H1", "#"), (.heading2, "H2", "##"),
         (.heading3, "H3", "###"), (.bulleted, "list.bullet", "-"),
         (.numbered, "list.number", "1."), (.quote, "text.quote", ">"),
-        (.code, "chevron.left.forwardslash.chevron.right", "```"),
+        (.code, "curlybraces", "```"),
       ]
       var options = blocks.map { kind, icon, marker in
         let key = kind == .paragraph ? "drafts.slashMenu.text" : "drafts.blocks." + kind.rawValue
@@ -76,18 +76,22 @@
     let origin: CGPoint
     let size: CGSize
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var contentHeight: CGFloat = 0
     @State private var position = ScrollPosition(edge: .top)
 
     var body: some View {
       let colors = MailColors(scheme: scheme)
       let width = min(320, max(0, size.width - 16))
-      let x = min(max(8, origin.x - 8), size.width - width - 8)
+      // The card insets its text 6pt further than the sheet, and its menu hangs lower.
+      let regular = sizeClass == .regular
+      let gap: CGFloat = regular ? 9 : 0
+      let x = min(max(8, origin.x - (regular ? 2 : 8)), size.width - width - 8)
       let caret = menu.caret.offsetBy(dx: origin.x, dy: origin.y)
       // The body can scroll the caret out of view.
       let top = min(max(0, caret.minY), size.height)
       let bottom = min(max(0, caret.maxY), size.height)
-      let below = size.height - bottom - 8
+      let below = size.height - bottom - 8 - gap
       let above = top - 8
       let limit = min(420, contentHeight > 0 ? contentHeight : 420)
       // Scroll below the caret while four rows fit. Above it the menu would cover the text.
@@ -151,8 +155,8 @@
         }
       }
       .frame(width: width, height: height)
-      .glassEffect(in: .rect(cornerRadius: 24))
-      .offset(x: x, y: flip ? top - height : bottom)
+      .glassEffect(.regular.tint(colors.glassTint), in: .rect(cornerRadius: 24))
+      .offset(x: x, y: flip ? top - height : bottom + gap)
     }
   }
 #endif

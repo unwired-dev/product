@@ -100,7 +100,8 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
           } label: {
             Label("Search", systemImage: "magnifyingglass").labelStyle(.iconOnly)
               .foregroundStyle(colors.primary)
-              .frame(width: diameter, height: diameter).glassEffect(in: Circle())
+              .frame(width: diameter, height: diameter).glassEffect(
+                .regular.tint(colors.glassTint), in: Circle())
           }
         } else {
           HStack(spacing: 8) {
@@ -121,7 +122,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
           .padding(.horizontal, 16).frame(
             maxWidth: compact ? .infinity : fieldWidth, minHeight: diameter
           )
-          .glassEffect()
+          .glassEffect(.regular.tint(colors.glassTint))
         }
         if !compact { Spacer(minLength: 0) }
         if scene.searching {
@@ -133,7 +134,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
               .font(compact ? .body : .title3)
               .foregroundStyle(compact ? colors.primary : colors.ink)
               .frame(width: diameter, height: diameter)
-              .contentShape(Circle()).glassEffect(in: Circle())
+              .contentShape(Circle()).glassEffect(.regular.tint(colors.glassTint), in: Circle())
           }
           .accessibilityLabel(scene.catalog.text("search.close"))
         } else {
@@ -328,6 +329,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
     let scene: MobileScene
 
     var diameter: CGFloat?
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
       Button {
@@ -335,7 +337,8 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
       } label: {
         let label = Label("New Message", systemImage: "square.and.pencil").labelStyle(.iconOnly)
         if let diameter {
-          label.frame(width: diameter, height: diameter).glassEffect(in: Circle())
+          label.frame(width: diameter, height: diameter)
+            .glassEffect(.regular.tint(MailColors(scheme: scheme).glassTint), in: Circle())
         } else {
           label
         }
@@ -417,7 +420,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
           maxWidth: scene.compact ? nil : (scene.account ? 300 : 278),
           minHeight: composer ? 32.2 : 36
         )
-        .glassEffect()
+        .glassEffect(.regular.tint(colors.glassTint))
         .opacity(scene.palette && scene.commandSource == id ? 0 : 1)
         .anchorPreference(key: CommandAnchor.self, value: .bounds) {
           [.init(id: id, bounds: $0, composer: composer)]
@@ -737,13 +740,14 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
           let y = min(max(anchor?.minY ?? 8, 0), max(0, size.height - 230))
           let height = anchor?.height ?? 36
           let inset = max(0, (44 - height) / 2)
-          let available = max(0, size.height - y - height - 16)
+          let available = max(0, size.height - y - height - 9)
           let limit = composer && contentHeight > 0 ? contentHeight + 47 : 658
           VStack(alignment: .leading, spacing: 8 - inset) {
             field(rows)
               .frame(width: min(anchor?.width ?? 278, width))
               .background {
-                colors.content.frame(height: height).clipShape(Capsule()).glassEffect()
+                colors.content.frame(height: height).clipShape(Capsule())
+                  .glassEffect(.regular.tint(colors.glassTint))
                   .overlay {
                     Capsule().stroke(
                       colors.accent.opacity(scheme == .dark ? 0.28 : 0.32), lineWidth: 3
@@ -754,7 +758,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
               }
             panel(rows)
               .frame(width: width, height: min(limit, available))
-              .glassEffect(in: .rect(cornerRadius: 14))
+              .glassEffect(.regular.tint(colors.glassTint), in: .rect(cornerRadius: 14))
               .shadow(color: .black.opacity(0.12), radius: 12, y: 6)
           }.offset(x: x, y: y - inset)
         }

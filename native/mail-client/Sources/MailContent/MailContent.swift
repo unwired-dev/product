@@ -88,7 +88,7 @@ package func readerBody(
     [data-remote]:empty:not([data-small])::after{content:var(--image-label)}
     [data-remote][data-large]:not(:has(img))::before{content:"";flex:0 1 18px;width:23px;background:currentColor;-webkit-mask:var(--image-icon) center/auto 117% no-repeat}
     @media(max-device-width:600px){[data-remote]:not(:has(img)){line-height:1.08}}
-    @media(min-device-width:601px){[data-remote]:not(:has(img)){border-radius:11.5px}[data-remote][data-large]:not(:has(img))::before{flex-basis:24px;width:31px}}
+    @media(min-device-width:601px){[data-remote]:not(:has(img)){border-radius:11.5px}[data-remote][data-large]:not(:has(img))::before{flex-basis:21px;width:27px}}
     @media(prefers-color-scheme:dark){[data-remote]:not(:has(img)){background:rgba(255,255,255,.06);color:#b0b0b5}}
     }}
     """

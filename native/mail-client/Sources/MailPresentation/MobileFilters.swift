@@ -67,7 +67,8 @@
       }
       .frame(minWidth: wideSummary ? 126 : nil, alignment: .leading)
       .background {
-        Color.clear.frame(height: wideSummary ? 40 : diameter).glassEffect()
+        Color.clear.frame(height: wideSummary ? 40 : diameter)
+          .glassEffect(.regular.tint(colors.glassTint))
       }
       .background(alignment: .leading) {
         // The system centers its popover on the source. Align their leading edges beside the sidebar.

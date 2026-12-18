@@ -89,9 +89,10 @@ public struct MessageZoom: Equatable {
             .font(.body.weight(.semibold)).foregroundStyle(colors.ink)
             .lineLimit(!compact && typeSize <= .large ? 1 : nil)
             .minimumScaleFactor(0.85)
-            .frame(maxWidth: .infinity, minHeight: 36)
+            .padding(.horizontal, 12).frame(maxWidth: .infinity, minHeight: 48)
+            .background(colors.quiet, in: .capsule).contentShape(.capsule)
         }
-        .buttonStyle(.bordered).buttonBorderShape(.capsule).tint(colors.ink)
+        .buttonStyle(.plain)
       }
       .foregroundStyle(colors.primary)
       .padding(.vertical, 20).padding(.horizontal, compact ? 20 : 16)
