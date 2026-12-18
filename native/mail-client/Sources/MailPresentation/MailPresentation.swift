@@ -90,7 +90,7 @@ import Observation
   /// Dismiss and Cancel forget the request and its preview.
   func dismissAssistance() { assistance?.cancel() }
   /// Shows Try Again when the window cannot read what its view needs.
-  func markUnavailable() { unavailable = true }
+  func markUnavailable(_ value: Bool = true) { unavailable = value }
 
   var selected: MailboxProjection.Row? { snapshot?.rows.first { $0.id == selection } }
   var unread: Int { snapshot?.unread ?? 0 }

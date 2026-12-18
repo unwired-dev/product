@@ -411,12 +411,17 @@
 
     func observe() async {
       guard !noMailboxes else { return }
+      // A view change or reload during the read belongs to another model.
+      let current = model
       // A restored selection in Pins needs the pinned Threads before the first list.
       if usesPins, pins == nil, let collections {
+        current.markUnavailable(false)
         do {
-          pins = try await collections.pinned()
+          let loaded = try await collections.pinned()
+          guard model === current, !Task.isCancelled else { return }
+          pins = loaded
         } catch {
-          if !Task.isCancelled { model.markUnavailable() }
+          if model === current, !Task.isCancelled { current.markUnavailable() }
           return
         }
       }
@@ -434,7 +439,7 @@
         view = saved.view
         text = [saved.query, query].filter { !$0.isEmpty }.joined(separator: " ")
       }
-      await model.observe(
+      await current.observe(
         profile: profile, view: view, pins: pins ?? [], query: text,
         initialPages: pending?.pages ?? 0
       ) { [weak self] value in
