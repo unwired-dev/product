@@ -45,7 +45,6 @@ final class BodyEditor: NSObject {
       view.isAutomaticLinkDetectionEnabled = false
       view.drawsBackground = false
       view.font = .systemFont(ofSize: 15)
-      view.setAccessibilityLabel("Message body")
       view.string = model.draft.body.text
     #else
       view.allowsEditingTextAttributes = false
@@ -55,7 +54,6 @@ final class BodyEditor: NSObject {
       view.backgroundColor = .clear
       view.font = .preferredFont(forTextStyle: .body)
       view.adjustsFontForContentSizeCategory = true
-      view.accessibilityLabel = "Message body"
       view.text = model.draft.body.text
     #endif
     view.isEditable = model.draft.body.supportsNativeEditing
@@ -139,12 +137,13 @@ final class BodyEditor: NSObject {
 
   struct NativeBody: NSViewRepresentable {
     let editor: BodyEditor
+    let label: String
     func makeCoordinator() -> BodyEditor { editor }
     func makeNSView(context: Context) -> NSTextView {
       editor.mount()
       return editor.view
     }
-    func updateNSView(_ view: NSTextView, context: Context) {}
+    func updateNSView(_ view: NSTextView, context: Context) { view.setAccessibilityLabel(label) }
     static func dismantleNSView(_ view: NSTextView, coordinator: BodyEditor) {
       coordinator.unmount()
     }
@@ -258,12 +257,13 @@ final class BodyEditor: NSObject {
 
   struct NativeBody: UIViewRepresentable {
     let editor: BodyEditor
+    let label: String
     func makeCoordinator() -> BodyEditor { editor }
     func makeUIView(context: Context) -> UITextView {
       editor.mount()
       return editor.view
     }
-    func updateUIView(_ view: UITextView, context: Context) {}
+    func updateUIView(_ view: UITextView, context: Context) { view.accessibilityLabel = label }
     static func dismantleUIView(_ view: UITextView, coordinator: BodyEditor) {
       coordinator.unmount()
     }

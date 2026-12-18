@@ -25,9 +25,11 @@
   /// Centered on the whole window, behind its toolbar and the Search bar.
   struct MacNoThread: View {
     let colors: MailColors
+    let catalog: InterfaceCatalog
 
     var body: some View {
-      Text("No Thread Selected").font(.title3.weight(.semibold)).foregroundStyle(colors.secondary)
+      Text(catalog.text("message.empty")).font(.title3.weight(.semibold))
+        .foregroundStyle(colors.secondary)
         .frame(maxWidth: .infinity, maxHeight: .infinity).background(colors.content)
         .ignoresSafeArea()
     }
@@ -171,6 +173,7 @@
     public let profile: String
     let connections: [InboxConnection]
     public let outgoing: MacOutgoing?
+    let catalog: InterfaceCatalog
     private let sendable: [String]
     public var defaultSender: String?
     private let profileAddresses: [String]
@@ -321,6 +324,7 @@
       else { return nil }
       self.profile = profile
       self.outgoing = outgoing
+      catalog = outgoing?.catalog ?? InterfaceCatalog()
       self.sendable = sendable ?? connections.compactMap { $0.workers.first?.scope.connection.id }
       self.defaultSender = defaultSender
       self.profileAddresses = profileAddresses ?? connections.map(\.address)
@@ -665,7 +669,8 @@
       }
       return Menu {
         Picker(
-          "Mail Profile", selection: Binding(get: { self.profile }, set: { self.switchProfile($0) })
+          catalog.text("profiles.mailProfile"),
+          selection: Binding(get: { self.profile }, set: { self.switchProfile($0) })
         ) {
           ForEach(profiles.keys.sorted(), id: \.self) { key in
             Text(self.profiles[key] ?? key).tag(key)
@@ -690,7 +695,8 @@
           .contentShape(Rectangle())
       }
       .menuStyle(.button).buttonStyle(SwitcherStyle()).menuIndicator(.hidden)
-      .accessibilityLabel("Mail Profile").accessibilityValue(appearance ?? name)
+      .accessibilityLabel(catalog.text("profiles.mailProfile"))
+      .accessibilityValue(appearance ?? name)
       .padding(.top, 6).padding(.bottom, 2)
     }
 
@@ -700,7 +706,7 @@
         outgoing?.sidebar(colors: colors)
         Button(action: settings) {
           Label {
-            Text(outgoing?.catalog.text("native.settingsTitle") ?? "Settings")
+            Text(self.catalog.text("native.settingsTitle"))
           } icon: {
             Image(systemName: "gearshape").foregroundStyle(colors.ink).accessibilityHidden(true)
           }

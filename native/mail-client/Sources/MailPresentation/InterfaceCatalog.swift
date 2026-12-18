@@ -81,7 +81,7 @@ public final class InterfaceCatalog {
     values: [String: String] = [:]
   ) -> String {
     var arguments = values
-    if let count { arguments["count"] = String(count) }
+    if let count { arguments["count"] = count.formatted(.number.locale(locale)) }
     func lookup(_ code: String) -> String? {
       var keys = [key]
       if let count {

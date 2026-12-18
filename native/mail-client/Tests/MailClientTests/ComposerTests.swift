@@ -612,13 +612,15 @@ private let sender = Draft.Sender(
       styleMask: [.titled], backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
     defer { window.close() }
+    let catalog = shippedCatalog()
     let body = model.editor.view
     window.contentView = NSHostingView(
       rootView: Color.clear.composer(
         .constant(model),
-        readerWidth: 600, catalog: InterfaceCatalog()))
+        readerWidth: 600, catalog: catalog))
     window.contentView?.layoutSubtreeIfNeeded()
-    #expect(body.window === window && body.accessibilityLabel() == "Message body")
+    #expect(body.window === window)
+    #expect(body.accessibilityLabel() == catalog.text("drafts.body"))
     #expect(window.makeFirstResponder(body))
     let pasteboard = NSPasteboard.withUniqueName()
     defer { pasteboard.releaseGlobally() }
@@ -671,10 +673,11 @@ private let sender = Draft.Sender(
     let model = ComposerModel(session: session, senders: [sender]) { _ in
       Issue.record("Unexpected Send")
     }
+    let catalog = shippedCatalog()
     let host = UIHostingController(
       rootView: Color.clear.composer(
         .constant(model),
-        readerWidth: 480, catalog: InterfaceCatalog()))
+        readerWidth: 480, catalog: catalog))
     let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 1100, height: 900))
     window.rootViewController = host
     host.traitOverrides.horizontalSizeClass = .regular
@@ -693,7 +696,7 @@ private let sender = Draft.Sender(
     host.view.layoutIfNeeded()
     #expect(view.isDescendant(of: host.view) && model.placement(compact: true) == .full)
     #expect(view.selectedRange == NSRange(location: 2, length: 3) && view.undoManager === undo)
-    #expect(view.accessibilityLabel == "Message body")
+    #expect(view.accessibilityLabel == catalog.text("drafts.body"))
     undo.undo()
     #expect(view.text.isEmpty && model.draft.body.text.isEmpty)
     undo.redo()
@@ -705,3 +708,9 @@ private let sender = Draft.Sender(
     #expect(sheet.placement(compact: false) == .sheet)
   }
 #endif
+
+@MainActor private func shippedCatalog() -> InterfaceCatalog {
+  InterfaceCatalog(
+    directory: URL(filePath: #filePath).deletingLastPathComponent()
+      .appending(path: "../../../../packages/localization/catalogs.bundle").standardizedFileURL)
+}

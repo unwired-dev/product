@@ -32,7 +32,7 @@ public struct MessageZoom: Equatable {
     var body: some View {
       let inbox = scene.inbox
       let selected = inbox.selection
-      Menu("More", systemImage: "ellipsis") {
+      Menu(scene.catalog.text("message.more"), systemImage: "ellipsis") {
         actions()
         Section {
           Button {

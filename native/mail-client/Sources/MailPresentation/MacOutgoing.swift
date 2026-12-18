@@ -316,7 +316,7 @@
         }
         .foregroundStyle(colors.primary)
       } else {
-        MacNoThread(colors: colors)
+        MacNoThread(colors: colors, catalog: catalog)
       }
     }
   }

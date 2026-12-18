@@ -970,7 +970,8 @@
 
     // Archive is a Favorites view over every mailbox: only the second archived 132.
     inbox.go(.unified(.archive))
-    #expect(inbox.title == "Archive" && inbox.selectedID == nil)
+    // This window has no catalog directory, so its title is the catalog key.
+    #expect(inbox.title == "mailboxes.archive" && inbox.selectedID == nil)
     let archive = Task { await inbox.observe() }
     defer { archive.cancel() }
     while inbox.place == nil { try await Task.sleep(for: .milliseconds(5)) }

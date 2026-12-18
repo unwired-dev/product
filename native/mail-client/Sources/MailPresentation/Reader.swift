@@ -7,6 +7,7 @@ struct Reader<Document: View>: View {
   let message: InboxMessage
   let compact, narrow: Bool
   let timestamp: String
+  let catalog: InterfaceCatalog
   @State private var fallback = false
   @Environment(\.colorScheme) private var scheme
   private var colors: MailColors { MailColors(scheme: scheme) }
@@ -81,8 +82,10 @@ struct Reader<Document: View>: View {
         }
       #endif
       if compact && !hasInvitation && !pinsImagePrompt {
-        Text("1 Message").font(.subheadline).foregroundStyle(colors.secondary)
-          .padding(.top, 28).padding(.bottom, 30)
+        Text(catalog.text("message.count", count: 1)).font(.subheadline).foregroundStyle(
+          colors.secondary
+        )
+        .padding(.top, 28).padding(.bottom, 30)
       }
       HStack(alignment: compact ? .center : .top, spacing: 10) {
         if compact {
@@ -143,11 +146,11 @@ struct Reader<Document: View>: View {
             messageBody(body)
           }
         #else
-          MessageSummary(model: model, id: message.id, colors: colors)
+          MessageSummary(model: model, id: message.id, colors: colors, catalog: catalog)
           messageBody(body)
         #endif
       } else if model.readerFailed {
-        Button("Try Again") { model.select(model.selection) }
+        Button(catalog.text("common.retry")) { model.select(model.selection) }
       } else {
         ProgressView()
       }
@@ -165,20 +168,19 @@ struct Reader<Document: View>: View {
           mobile.composer == nil, !mobile.opening, let row = model.selected
         {
           if model.canArchive {
-            Button("Archive") { model.archive() }.keyboardShortcut("e", modifiers: [])
-            .hiddenShortcut()
+            Button(catalog.text("native.archive")) { model.archive() }
+            .keyboardShortcut("e", modifiers: []).hiddenShortcut()
           }
           if mobile.canRespond {
-            Button("Reply") { mobile.respond(.reply) }.keyboardShortcut("r", modifiers: [])
-            .hiddenShortcut()
-            Button("Reply All") { mobile.respond(.replyAll) }.keyboardShortcut(
-              "r", modifiers: .shift
-            ).hiddenShortcut()
-            Button("Forward") { mobile.respond(.forward) }.keyboardShortcut("f", modifiers: [])
-            .hiddenShortcut()
+            Button(catalog.text("message.reply")) { mobile.respond(.reply) }
+            .keyboardShortcut("r", modifiers: []).hiddenShortcut()
+            Button(catalog.text("message.replyAll")) { mobile.respond(.replyAll) }
+            .keyboardShortcut("r", modifiers: .shift).hiddenShortcut()
+            Button(catalog.text("message.forward")) { mobile.respond(.forward) }
+            .keyboardShortcut("f", modifiers: []).hiddenShortcut()
           }
           if model.canMarkRead(row) {
-            Button(row.message.unread ? "Mark as Read" : "Mark as Unread") {
+            Button(catalog.text(row.message.unread ? "message.markRead" : "message.markUnread")) {
               model.change(.toggleRead, row.id)
             }
             .keyboardShortcut("u", modifiers: [.command, .shift]).hiddenShortcut()
@@ -190,7 +192,9 @@ struct Reader<Document: View>: View {
             .keyboardShortcut("l", modifiers: .shift).hiddenShortcut()
           }
           if !model.saving, !model.readOnly, model.snapshot?.canTrash(row) == true {
-            Button("Delete", role: .destructive) { model.change(.trash, row.id) }
+            Button(catalog.text("native.delete"), role: .destructive) {
+              model.change(.trash, row.id)
+            }
             .keyboardShortcut(.delete, modifiers: []).hiddenShortcut()
           }
         }
@@ -198,10 +202,12 @@ struct Reader<Document: View>: View {
       .toolbar {
         if compact {
           ToolbarItem(placement: .topBarLeading) {
-            Text(model.unread.formatted()).font(.subheadline.weight(.semibold))
+            Text(model.unread.formatted(.number.locale(catalog.locale))).font(
+              .subheadline.weight(.semibold)
+            )
             .foregroundStyle(colors.content).frame(minWidth: 22, minHeight: 22)
             .background(colors.primary, in: Capsule())
-            .accessibilityLabel("\(model.unread) unread")
+            .accessibilityLabel(catalog.text("inbox.unread", count: model.unread))
           }
         }
         ToolbarItem(placement: compact ? .bottomBar : narrow ? .topBarLeading : .topBarTrailing) {
@@ -222,7 +228,7 @@ struct Reader<Document: View>: View {
               } else {
                 let pin =
                   UIDevice.current.userInterfaceIdiom == .phone ? ReaderPin(scene: mobile) : nil
-                Menu("Reply", systemImage: "arrowshape.turn.up.left") {
+                Menu(catalog.text("message.reply"), systemImage: "arrowshape.turn.up.left") {
                   ReaderResponses(scene: mobile)
                   pin
                 }
@@ -232,7 +238,7 @@ struct Reader<Document: View>: View {
           } else {
             if let row = model.selected, !model.readOnly, model.snapshot?.canTrash(row) == true {
               ToolbarItem(placement: .topBarTrailing) {
-                Button("Delete", systemImage: "trash", role: .destructive) {
+                Button(catalog.text("native.delete"), systemImage: "trash", role: .destructive) {
                   model.change(.trash, row.id)
                 }.disabled(mobile.composer != nil || model.saving)
               }
@@ -334,12 +340,17 @@ struct Reader<Document: View>: View {
 
   private var addressLine: String? {
     let recipients = message.recipients.map {
-      (compact ? "to " : "To: ") + $0.joined(separator: ", ")
+      catalog.text(
+        compact ? "message.summaryTo" : "message.to",
+        values: ["recipients": $0.joined(separator: ", ")])
     }
     #if os(iOS)
       if let id = model.selection, let label = mobile?.mailboxLabel(for: id) {
         guard let recipients else { return label }
-        return compact ? label + "\n" + recipients : recipients + " · " + label
+        return compact
+          ? label + "\n" + recipients
+          : catalog.text(
+            "message.recipientsMailbox", values: ["recipients": recipients, "mailbox": label])
       }
     #endif
     return recipients
@@ -347,7 +358,7 @@ struct Reader<Document: View>: View {
 
   #if os(iOS)
     private var archive: some View {
-      Button("Archive", systemImage: "archivebox") { model.archive() }
+      Button(catalog.text("native.archive"), systemImage: "archivebox") { model.archive() }
         .disabled(mobile?.composer != nil || !model.canArchive)
     }
   #endif
