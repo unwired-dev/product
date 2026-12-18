@@ -1854,7 +1854,7 @@
             .accessibilityAddTraits(.isHeader)
         }
         VStack(spacing: 0, content: content)
-          .background(regular ? .clear : colors.quiet, in: .rect(cornerRadius: 16))
+          .background(regular ? .clear : colors.quiet, in: .rect(cornerRadius: 22))
       }
     }
 
