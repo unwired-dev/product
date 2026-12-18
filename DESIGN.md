@@ -610,7 +610,11 @@ form accessories, keyboards, status bar).
   and [Dark](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=694-72695)).
   Rows are 28pt with an SF Symbol, the name, a disabled reason in secondary text
   or a chevron for a picker, highlighted in the accent fill; section headers read
-  Selected Message · subject, App and Go To, and a footer names the keys.
+  Selected Message · subject, App and Go To, and a footer names the keys. In the
+  Swift Mac client the name of a command that cannot run, and the icons of a reader
+  toolbar without a message, are primary text at 40% opacity, as in the No Selection
+  [Light](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=111-28407)
+  frame, not `text/disabled`; the reason beside the name keeps its full contrast.
   An unread selection keeps its dot and offers Mark as Read, as in the
   [Light](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=111-27859)
   and [Dark](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=112-29563)
@@ -865,6 +869,10 @@ These frame sizes differ from the device on purpose. Here the system wins:
   letter narrower and 11pt captions about 0.06pt wider, such as 2pt across Fit
   wide messages to the screen
   ([#2803](https://github.com/unwired-dev/product/issues/2803)).
+- **Mac menus, alerts and sheets:** AppKit draws a menu's highlight, dims the window
+  behind a sheet and colors an alert's destructive button. The frames show a blue
+  highlight, an even dim and `status/destructive`
+  ([#4291](https://github.com/unwired-dev/product/issues/4291)).
 - **iPhone neutral device symbol:** the app draws SF Symbol
   `laptopcomputer.and.iphone` as the system does, with the laptop cut away
   behind the phone. The iPhone device detail's T2 frames show the same drawing,

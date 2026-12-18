@@ -59,12 +59,13 @@ public struct MailColors {
       blue: Double(rgb & 255) / 255)
   }
 
-  var content: Color { token(0xFFFFFF, 0x1E1E1E) }
+  public var content: Color { token(0xFFFFFF, 0x1E1E1E) }
   public var primary: Color { (scheme == .light ? Color.black : .white).opacity(0.85) }
   public var secondary: Color { token(0x4F4F54, 0xB0B0B5) }
   public var accent: Color { token(0x3A3D44, 0x6A6E78) }
   public var ink: Color { token(0x3A3D44, 0xC8CBD2) }
   public var disabled: Color { token(0x60626A, 0xA2A5AE) }
+  public var destructive: Color { token(0xD70015, 0xFF6961) }
   public var panel: Color { token(0xF8F8F8, 0x1A1A1A) }
   public var focusRing: Color { accent.opacity(scheme == .light ? 0.32 : 0.28) }
   public var quiet: Color { scheme == .light ? .black.opacity(0.05) : .white.opacity(0.06) }
@@ -317,7 +318,7 @@ struct MailWindow<Document: View>: View {
         if let outgoing = desktop?.outgoing, outgoing.folder != nil {
           outgoing.list(colors: colors)
         } else if let desktop, desktop.noMailboxes {
-          desktop.emptyInbox
+          desktop.emptyInbox(colors: colors)
         } else {
           list().navigationSplitViewColumnWidth(340)
         }
@@ -385,11 +386,15 @@ struct MailWindow<Document: View>: View {
         }
       #endif
     } else {
-      Text("No Thread Selected").font(scale == 1 ? .title3 : .body).foregroundStyle(
-        colors.secondary
-      )
-      .frame(maxWidth: .infinity, maxHeight: .infinity)
-      .background(colors.content.ignoresSafeArea())
+      #if os(macOS)
+        MacNoThread(colors: colors)
+      #else
+        Text("No Thread Selected").font(scale == 1 ? .title3 : .body).foregroundStyle(
+          colors.secondary
+        )
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(colors.content.ignoresSafeArea())
+      #endif
     }
   }
 
@@ -470,8 +475,8 @@ struct MailWindow<Document: View>: View {
               if let desktop, let catalog = desktop.outgoing?.catalog, desktop.query.isEmpty,
                 snapshot.rows.isEmpty, !model.actionFailed, !desktop.showingArchive, !model.readOnly
               {
-                VStack(spacing: 8) {
-                  Image(systemName: "tray.2").font(.system(size: 28)).padding(.bottom, 12)
+                VStack(spacing: 7) {
+                  Image(systemName: "tray.2").font(.system(size: 26)).padding(.bottom, 11)
                   .accessibilityHidden(true)
                   Text(catalog.text("inbox.empty")).font(.system(size: 15, weight: .semibold))
                   let scope =
@@ -479,7 +484,7 @@ struct MailWindow<Document: View>: View {
                     ? catalog.text("inbox.allInboxes") : connections[connection].address
                   Text(catalog.text("inbox.emptyDetail", values: ["scope": scope]))
                   .multilineTextAlignment(.center).padding(.horizontal, 16)
-                }.foregroundStyle(colors.secondary).padding(.top, 44)
+                }.foregroundStyle(colors.secondary).padding(.top, 35)
               }
             }
           #endif

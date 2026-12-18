@@ -339,6 +339,22 @@ import SwiftUI
     let alert = NSAlert()
     alert.messageText = title
     alert.informativeText = detail
+    alert.icon = NSImage(size: NSSize(width: 56, height: 56), flipped: false) { tile in
+      NSColor.labelColor.withAlphaComponent(0.06).setFill()
+      NSBezierPath(roundedRect: tile, xRadius: 12, yRadius: 12).fill()
+      let style = NSImage.SymbolConfiguration(pointSize: 22, weight: .regular)
+        .applying(.init(paletteColors: [.labelColor]))
+      let symbol = NSImage(systemSymbolName: "square.and.pencil", accessibilityDescription: nil)?
+        .withSymbolConfiguration(style)
+      if let symbol {
+        let size = symbol.size
+        symbol.draw(
+          in: NSRect(
+            x: tile.midX - size.width / 2, y: tile.midY - size.height / 2, width: size.width,
+            height: size.height))
+      }
+      return true
+    }
     for action in actions { alert.addButton(withTitle: catalog.text("drafts." + action)) }
     alert.addButton(withTitle: catalog.text("common.cancel")).keyEquivalent = "\u{1b}"
     show()

@@ -84,7 +84,11 @@ results never appear in the palette. The vocabulary lives in the
   each in a fixed order. Typing narrows them: every typed word must start a word
   of the command's name or one of its common synonyms, fuzzily (`arch` finds
   Archive, `mv` finds Move to…, `folder` finds Move to…). Accents are ignored.
-  Nothing is personalized by usage.
+  Nothing is personalized by usage. In the Swift Mac client, an Inbox window with an
+  open Draft lists only Archive, Mark as Read or Unread and All Inboxes below the Draft
+  commands until something is typed, as the
+  [frame](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=111-28586) shows;
+  typing searches every command. Attach File… shows ⇧⌘A there.
 - The targets are fixed when the palette opens. Before a command runs, the
   palette checks that the same message still offers it; one whose message left
   the reader meanwhile shows No longer available instead of acting on another.

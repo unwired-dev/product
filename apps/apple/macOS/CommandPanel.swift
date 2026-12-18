@@ -115,7 +115,7 @@ struct CommandPanel: View {
         }
       }
       draft(.send, "drafts.send", "send", "⌘ Return")
-      draft(.attach, "commands.attach", "attach")
+      draft(.attach, "commands.attach", "attach", "⇧⌘A")
       draft(.copies, "commands.copies", "copies")
       draft(.discard, "drafts.discardDraft", "discard")
     }
@@ -135,6 +135,12 @@ struct CommandPanel: View {
       ) {
         let enabled = host.allows(action)
         guard enabled || always else { return }
+        // Beside an open Draft the list stays short; typing searches every command.
+        if host.composer != nil, search.isEmpty,
+          ![.archive, .toggleRead, .allInboxes].contains(action)
+        {
+          return
+        }
         add(
           group ?? section, key, enabled ? hint : reason, words: word, disabled: !enabled,
           picker: action == .moveTo
@@ -178,7 +184,11 @@ struct CommandPanel: View {
           })
       }
       command(.drafts, "drafts.heading", "", nil, in: go)
-      add(go, "native.settingsTitle", "⌘,", words: "account") { UnwiredMac.shared.showSettings() }
+      if host.composer == nil || !search.isEmpty {
+        add(go, "native.settingsTitle", "⌘,", words: "account") {
+          UnwiredMac.shared.showSettings()
+        }
+      }
     } else {
       add(go, "commands.inbox", "⇧⌘0", words: "inbox") { UnwiredMac.shared.showInbox() }
     }
@@ -235,11 +245,14 @@ struct CommandPanel: View {
     let moving = host.moveSelection != nil
     let standalone = host.kind == .composer
     let app = catalog.text("commands.app")
-    let divider = groups.first { $0 > 0 && rows[$0].section == app }
+    let placeholder = catalog.text(moving ? "commands.chooseFolder" : "commands.placeholder")
+    let divider = groups.first {
+      $0 > 0 && (rows[$0].section == app || host.composer != nil && !moving)
+    }
     let contentHeight = rows.count * 28 + groups.count * 26 + (divider == nil ? 0 : 9)
     VStack(alignment: .leading, spacing: 6) {
       HStack(spacing: 10) {
-        Image(systemName: "command").frame(width: 14).foregroundStyle(colors.secondary)
+        Image(systemName: "command").frame(width: 14).foregroundStyle(colors.primary)
           .accessibilityHidden(true)
         if moving {
           Text(catalog.text("commands.moveChip")).fontWeight(.semibold).foregroundStyle(.white)
@@ -247,9 +260,15 @@ struct CommandPanel: View {
               colors.accent, in: .rect(cornerRadius: 5))
         }
         TextField(
-          catalog.text(moving ? "commands.chooseFolder" : "commands.placeholder"), text: $search
+          placeholder, text: $search, prompt: Text(verbatim: "")
         )
-        .textFieldStyle(.plain).tint(colors.primary).padding(.leading, 9)
+        .textFieldStyle(.plain).tint(colors.primary)
+        .background(alignment: .leading) {
+          if search.isEmpty {
+            Text(placeholder).foregroundStyle(colors.secondary).lineLimit(1)
+              .padding(.leading, standalone ? 2 : 11).accessibilityHidden(true)
+          }
+        }
         .focused($focused)
         .onExitCommand(perform: escape)
         .onSubmit { if let entry = rows.first(where: { $0.id == selected }) { invoke(entry) } }
@@ -276,10 +295,14 @@ struct CommandPanel: View {
         if moving {
           HStack {
             Button(action: escape) {
-              Label(catalog.text("commands.back"), systemImage: "chevron.left")
+              HStack(spacing: 5) {
+                Image(systemName: "chevron.left").font(.system(size: 10))
+                  .accessibilityHidden(true)
+                Text(catalog.text("commands.back"))
+              }
             }
             .padding(.horizontal, 8).frame(height: 24).background(
-              .quaternary, in: .rect(cornerRadius: 6))
+              colors.quiet, in: .rect(cornerRadius: 6))
             Text(catalog.text("commands.moveOne")).fontWeight(.semibold)
             Spacer()
             Text(host.inbox?.selectedMessage?.subject ?? "").font(.system(size: 11))
@@ -318,11 +341,12 @@ struct CommandPanel: View {
           height: 23)
       }
       .padding(6)
-      .background(colors.panel, in: .rect(cornerRadius: 12))
+      .background(colors.panel.opacity(0.6), in: .rect(cornerRadius: 12))
       .glassEffect(in: .rect(cornerRadius: 12))
-      .shadow(color: .black.opacity(scheme == .light ? 0.16 : 0.40), radius: 12, y: 8)
+      .shadow(color: .black.opacity(scheme == .light ? 0.06 : 0.30), radius: 8, y: 6)
     }
     .font(.system(size: 13, weight: .regular)).buttonStyle(.plain)
+    .foregroundStyle(colors.primary)
     .task {
       // Let the overlay join the window before taking focus from the reader.
       await Task.yield()
@@ -368,7 +392,7 @@ struct CommandPanel: View {
     } label: {
       HStack(spacing: 10) {
         Image(systemName: entry.symbol).resizable().scaledToFit().frame(width: 14, height: 14)
-        Text(entry.title).lineLimit(1)
+        Text(entry.title).lineLimit(1).opacity(entry.disabled ? 0.4 : 1)
         if let detail = entry.detail {
           Text(detail).foregroundStyle(active ? Color.white : colors.secondary)
         }
@@ -383,7 +407,7 @@ struct CommandPanel: View {
       .foregroundStyle(
         active
           ? Color.white
-          : entry.disabled ? colors.disabled : entry.destructive ? .red : colors.primary
+          : entry.destructive ? colors.destructive : colors.primary
       )
       .background(
         active ? colors.accent : hovered == entry.id ? colors.quiet : .clear,

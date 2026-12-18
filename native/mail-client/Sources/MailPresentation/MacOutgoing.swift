@@ -171,8 +171,12 @@
 
     private func edited(_ draft: Draft) -> String {
       let date = Date(timeIntervalSince1970: draft.updatedAt / 1000)
-      return Calendar.current.isDateInToday(date)
-        ? date.formatted(date: .omitted, time: .shortened)
+      if Calendar.current.isDateInToday(date) {
+        return date.formatted(date: .omitted, time: .shortened)
+      }
+      let week = Calendar.current.date(byAdding: .day, value: -6, to: .now) ?? .now
+      return date >= Calendar.current.startOfDay(for: week)
+        ? date.formatted(.dateTime.weekday(.abbreviated))
         : date.formatted(.dateTime.month(.abbreviated).day())
     }
 
@@ -236,12 +240,13 @@
                 }
               } else {
                 ForEach(entries, id: \.id) {
-                  self.row(
-                    $0.draft, entry: $0, separator: $0.id != self.entries.last?.id, colors: colors)
+                  self.row($0.draft, entry: $0, separator: true, colors: colors)
                 }
               }
             }.padding(.horizontal, 6)
           }
+          // A sent Draft keeps its ID, so the lists must not share rows.
+          .id(folder)
         }
         Spacer(minLength: 0)
       }
@@ -255,7 +260,7 @@
       }
     }
 
-    @ViewBuilder public var refusal: some View {
+    @ViewBuilder public func refusal(colors: MailColors) -> some View {
       if let refused, folder == .outbox {
         HStack(spacing: 28) {
           Label(
@@ -263,10 +268,11 @@
             systemImage: "exclamationmark.triangle.fill"
           ).font(.title3).lineLimit(1)
           Button(catalog.text("outbox.tryAgain")) { Task { await self.undo(refused) } }
-            .buttonStyle(.plain).font(.title2).fixedSize()
+            .buttonStyle(.plain).font(.title2).foregroundStyle(colors.ink).fixedSize()
             .disabled(returning.contains(refused.id))
         }
-        .fontWeight(.semibold).padding(.horizontal, 20).frame(minHeight: 48)
+        .fontWeight(.semibold).foregroundStyle(colors.primary)
+        .padding(.leading, 17).padding(.trailing, 20).frame(minHeight: 48)
         .modifier(MacControlGlass()).padding(.horizontal, 16)
       }
     }
@@ -279,19 +285,26 @@
           VStack(alignment: .leading, spacing: 0) {
             Text(title(draft)).font(.system(size: 20, weight: .bold)).padding(.bottom, 16)
               .accessibilityAddTraits(.isHeader)
-            Text(catalog.text("message.to", values: ["recipients": recipients(draft)]))
-              .fontWeight(.semibold)
-            Text(catalog.text("drafts.from", values: ["from": draft.from])).font(.subheadline)
-              .foregroundStyle(colors.secondary).padding(.top, 2)
-            if let entry { Text(status(entry)).fontWeight(.semibold).padding(.top, 12) }
+            let to = ["recipients": recipients(draft)]
+            if entry == nil {
+              Text(catalog.text("message.summaryTo", values: to)).fontWeight(.semibold)
+            } else {
+              Text(draft.from).fontWeight(.semibold)
+              Text(catalog.text("message.to", values: to)).font(.subheadline)
+                .foregroundStyle(colors.secondary).padding(.top, 2)
+            }
             colors.rule.frame(height: 1).padding(.top, 13).padding(.bottom, 16)
-            Text(text(draft)).font(.title3).textSelection(.enabled)
+            VStack(alignment: .leading, spacing: 14) {
+              ForEach(draft.body.indices, id: \.self) { index in
+                Text(draft.body[index].spans?.map(\.text).joined() ?? "")
+              }
+            }.font(.title3).lineSpacing(4).textSelection(.enabled)
           }.frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 40).padding(.top, 21).padding(.bottom, 40)
         }
         .foregroundStyle(colors.primary)
       } else {
-        Text("No Thread Selected").font(.title3).foregroundStyle(.secondary)
+        MacNoThread(colors: colors)
       }
     }
   }

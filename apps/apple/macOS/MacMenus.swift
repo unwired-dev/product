@@ -97,6 +97,33 @@ extension UnwiredMac: NSMenuItemValidation {
     return false
   }
 
+  /// The reader's More menu, level with the trailing edge of its toolbar group.
+  func showMore(in host: DesktopWindow, below frame: CGRect) {
+    let menu = NSMenu()
+    func item(
+      _ command: MacInbox.Command, _ title: String, _ symbol: String, _ key: String = "",
+      _ flags: NSEvent.ModifierFlags = []
+    ) {
+      let item = menu.addItem(
+        withTitle: catalog.text(title), action: #selector(self.command(_:)), keyEquivalent: key)
+      item.keyEquivalentModifierMask = flags
+      item.target = self
+      item.representedObject = command.rawValue
+      item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+      item.preferredImageVisibility = .visible
+    }
+    item(.print, "native.print", "printer")
+    menu.addItem(.separator())
+    let unread = host.inbox?.selectedMessage?.unread == true
+    item(
+      .toggleRead, unread ? "message.markRead" : "message.markUnread",
+      unread ? "envelope.open" : "envelope.badge", "u", [.command, .shift])
+    item(.moveTo, "commands.move", "folder", "v")
+    menu.popUp(
+      positioning: nil, at: NSPoint(x: frame.maxX - menu.size.width, y: frame.maxY + 9),
+      in: host.window.contentView)
+  }
+
   func validateMenuItem(_ item: NSMenuItem) -> Bool {
     guard let name = item.representedObject as? String else { return true }
     guard NSApp.modalWindow == nil, NSApp.keyWindow?.sheetParent == nil, key?.blocked != true else {

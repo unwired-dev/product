@@ -20,6 +20,7 @@ private struct ComposerHost: ViewModifier {
     @Environment(\.horizontalSizeClass) private var size
     var compact: Bool { size == .compact }
   #else
+    @Environment(\.colorScheme) private var scheme
     var compact: Bool { false }
   #endif
 
@@ -48,6 +49,12 @@ private struct ComposerHost: ViewModifier {
             .frame(maxWidth: card ? 874 : nil)
             .clipShape(.rect(cornerRadius: card ? 18.4 : 0))
             .shadow(color: .black.opacity(card ? 0.22 : 0), radius: 80.5, y: 25.3)
+            #if os(macOS)
+              .overlay(alignment: .top) {
+                MailColors(scheme: scheme).rule.frame(height: dock ? 1 : 0)
+              }
+              .shadow(color: .black.opacity(dock ? 0.08 : 0), radius: 5, y: -2)
+            #endif
             .padding(.top, card ? 30 : 0).padding(.bottom, card ? 36 : 0)
             .frame(
               maxWidth: .infinity, maxHeight: .infinity, alignment: dock ? .bottomTrailing : .center
@@ -132,6 +139,7 @@ private struct ComposeForm: View {
         #endif
         if placement == .window { sender }
         Button(label("assets.attachFile"), systemImage: "paperclip") { model.picking = true }
+          .keyboardShortcut("a", modifiers: [.command, .shift])
         Menu(label("actions"), systemImage: "ellipsis") {
           if !model.templates.isEmpty {
             Menu(label("templates.menu")) {

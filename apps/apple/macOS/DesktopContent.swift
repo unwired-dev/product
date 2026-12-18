@@ -2,6 +2,7 @@ import MailPresentation
 import SwiftUI
 
 struct DesktopContent: View {
+  @Environment(\.colorScheme) private var scheme
   @Bindable var host: DesktopWindow
   private var current: MacMail? { MacRuntime.shared.mail }
   private var catalog: InterfaceCatalog { UnwiredMac.shared.catalog }
@@ -36,7 +37,9 @@ struct DesktopContent: View {
           if let inbox = host.inbox {
             // The bar's own 16pt padding leaves 12pt between the notice and Search.
             VStack(spacing: -4) {
-              if host.composer == nil { inbox.outgoing?.refusal }
+              if host.composer == nil {
+                inbox.outgoing?.refusal(colors: MailColors(scheme: scheme))
+              }
               // Collapsed, not removed, so an open composer keeps the search text.
               InboxBar(inbox: inbox, catalog: catalog).id(ObjectIdentifier(inbox))
                 .disabled(host.composer != nil).accessibilityHidden(host.composer != nil)
@@ -82,7 +85,9 @@ struct DesktopContent: View {
           .accessibilityLabel(catalog.text("commands.close"))
           let width = min(460, bounds.size.width - 16)
           let origin = reader ? leading : source?.minX ?? (bounds.size.width - width - 16)
-          let x = min(max(8, origin), bounds.size.width - width - 8)
+          // New Message keeps its From menu visible, so the 184pt field opens to the left.
+          let opened = host.kind == .composer ? (source?.maxX ?? 0) - 184 : origin
+          let x = min(max(8, opened), bounds.size.width - width - 8)
           let y = reader ? 12 : max(4, source?.minY ?? 10)
           CommandPanel(host: host, height: max(80, bounds.size.height - y - 100))
             .frame(width: width).offset(x: x, y: y)
@@ -104,24 +109,34 @@ private struct ReaderCommands: View {
   let host: DesktopWindow
   let catalog: InterfaceCatalog
   let width: CGFloat
+  @Environment(\.colorScheme) private var scheme
+  @State private var moreFrame = CGRect.zero
+  @State private var moreOpen = false
 
-  private func action(_ command: MacInbox.Command, _ key: String, _ symbol: String) -> some View {
+  private func action(
+    _ command: MacInbox.Command, _ key: String, _ symbol: String, active: Bool = false
+  ) -> some View {
     Button {
       host.run(command)
     } label: {
-      Image(systemName: symbol).frame(width: 34, height: 36).contentShape(Rectangle())
+      icon(symbol, active: active)
     }
     .accessibilityLabel(catalog.text(key)).help(catalog.text(key)).disabled(!host.allows(command))
   }
 
-  private func menuAction(
-    _ command: MacInbox.Command, _ key: String, _ symbol: String
-  ) -> some View {
-    Button(catalog.text(key), systemImage: symbol) { host.run(command) }
-      .disabled(!host.allows(command))
+  private func icon(_ symbol: String, active: Bool) -> some View {
+    Image(systemName: symbol).accessibilityHidden(true)
+      .frame(width: 34, height: 36).contentShape(Rectangle())
+      .background {
+        if active {
+          MailColors(scheme: scheme).quiet.frame(width: 32, height: 28)
+            .clipShape(.rect(cornerRadius: 6))
+        }
+      }
   }
 
   var body: some View {
+    let response = host.composer?.draft.response?.kind
     HStack(spacing: 10) {
       MacCommandButton(catalog: catalog, compact: width < 655) { host.palette.toggle() }
         .opacity(host.palette ? 0 : 1)
@@ -134,37 +149,46 @@ private struct ReaderCommands: View {
       }
       if width >= 419 {
         HStack(spacing: 0) {
-          action(.reply, "native.reply", "arrowshape.turn.up.left")
-          action(.replyAll, "native.replyAll", "arrowshape.turn.up.left.2")
-          action(.forward, "native.forward", "arrowshape.turn.up.right")
+          action(.reply, "native.reply", "arrowshape.turn.up.left", active: response == .reply)
+          action(
+            .replyAll, "native.replyAll", "arrowshape.turn.up.left.2",
+            active: response == .replyAll)
+          action(
+            .forward, "native.forward", "arrowshape.turn.up.right", active: response == .forward)
         }.frame(width: 108).modifier(MacControlGlass())
         HStack(spacing: 0) {
           action(
             .pin, host.inbox?.pinned == true ? "contextMenu.unpin" : "contextMenu.pin",
             host.inbox?.pinned == true ? "pin.slash" : "pin")
           Spacer().frame(width: 34)
-          Menu {
-            Group {
-              menuAction(.print, "native.print", "printer")
-              Divider()
-              if host.inbox?.selectedMessage?.unread == true {
-                menuAction(.toggleRead, "message.markRead", "envelope.open")
-                  .keyboardShortcut("u", modifiers: [.command, .shift])
-              } else {
-                menuAction(.toggleRead, "message.markUnread", "envelope.badge")
-                  .keyboardShortcut("u", modifiers: [.command, .shift])
-              }
-              menuAction(.moveTo, "commands.move", "folder")
-            }.labelStyle(.titleAndIcon)
+          // SwiftUI's Menu opens from the button's leading edge, past the window.
+          Button {
+            moreOpen = true
+            UnwiredMac.shared.showMore(in: host, below: moreFrame)
+            moreOpen = false
           } label: {
-            Image(systemName: "ellipsis").frame(width: 34, height: 36)
+            icon("ellipsis", active: moreOpen)
           }
           .disabled(![.print, .toggleRead, .moveTo].contains { host.allows($0) })
-          .menuStyle(.button).menuIndicator(.hidden).accessibilityLabel(
-            catalog.text("message.more"))
+          .accessibilityLabel(catalog.text("message.more")).help(catalog.text("message.more"))
         }.frame(width: 108).modifier(MacControlGlass())
+          .onGeometryChange(for: CGRect.self) {
+            $0.frame(in: .global)
+          } action: {
+            moreFrame = $0
+          }
       }
-    }.buttonStyle(.plain).font(.system(size: 14))
+    }.buttonStyle(ReaderCommandStyle()).font(.system(size: 14))
+  }
+}
+
+private struct ReaderCommandStyle: ButtonStyle {
+  @Environment(\.colorScheme) private var scheme
+  @Environment(\.isEnabled) private var enabled
+
+  func makeBody(configuration: Configuration) -> some View {
+    configuration.label.foregroundStyle(MailColors(scheme: scheme).primary)
+      .opacity(!enabled ? 0.4 : configuration.isPressed ? 0.6 : 1)
   }
 }
 
@@ -243,7 +267,13 @@ private struct ShortcutSheet: View {
           Text(catalog.text("shortcuts.row." + item))
           Spacer()
           ForEach(Array(keys), id: \.self) { key in
-            Text(String(key)).font(.system(size: 11, weight: .semibold)).padding(.horizontal, 6)
+            Group {
+              if key == "↩" {
+                Image(systemName: "return").accessibilityHidden(true)
+              } else {
+                Text(String(key))
+              }
+            }.font(.system(size: 11, weight: .semibold)).padding(.horizontal, 6)
               .frame(minWidth: 22, minHeight: 22)
               .background(colors.quiet, in: .rect(cornerRadius: 5))
           }
@@ -298,6 +328,7 @@ private struct DesktopSettings: View {
   @AppStorage("interfaceLanguage") private var language = ""
   @State private var startup = ""
   private let sections = ["mailboxes", "profiles", "language"]
+  private var colors: MailColors { MailColors(scheme: scheme) }
 
   private func title(_ key: String) -> String { catalog.text("settings.destinations." + key) }
 
@@ -308,7 +339,7 @@ private struct DesktopSettings: View {
     } label: {
       HStack(spacing: 8) {
         Image(systemName: symbol).frame(width: 16)
-          .foregroundStyle(MailColors(scheme: scheme).ink).accessibilityHidden(true)
+          .foregroundStyle(colors.ink).accessibilityHidden(true)
         Text(title(name)).fontWeight(selection == name ? .semibold : .regular)
       }
       .padding(.horizontal, 8).frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
@@ -320,15 +351,111 @@ private struct DesktopSettings: View {
     .buttonStyle(.plain).accessibilityAddTraits(selection == name ? .isSelected : [])
   }
 
-  private func heading(_ text: String) -> some View {
-    Text(text).font(.subheadline.weight(.semibold)).foregroundStyle(
-      MailColors(scheme: scheme).secondary)
+  /// The frames' Settings group: a heading, one card of 40pt rows and an optional footer.
+  private func group<Rows: View>(
+    _ heading: String, footer: String? = nil, @ViewBuilder rows: () -> Rows
+  ) -> some View {
+    VStack(alignment: .leading, spacing: 8) {
+      Text(heading).font(.subheadline.weight(.semibold)).foregroundStyle(colors.secondary)
+        .frame(height: 24, alignment: .bottom).padding(.leading, 12)
+        .accessibilityAddTraits(.isHeader)
+      VStack(spacing: 0) {
+        Group(subviews: rows()) { rows in
+          ForEach(rows) { row in
+            row.frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
+              .overlay(alignment: .bottom) {
+                if row.id != rows.last?.id { Color.primary.opacity(0.1).frame(height: 1) }
+              }
+          }
+        }
+      }.padding(.horizontal, 12).background(colors.quiet, in: .rect(cornerRadius: 10))
+      if let footer {
+        Text(footer).font(.subheadline).foregroundStyle(colors.secondary).padding(.leading, 12)
+      }
+    }
+  }
+
+  private func choice<Options: View>(
+    _ title: String, selection: Binding<String>, @ViewBuilder options: () -> Options
+  ) -> some View {
+    HStack {
+      Text(title).accessibilityHidden(true)
+      Spacer()
+      Picker(title, selection: selection, content: options).labelsHidden().fixedSize()
+        .buttonStyle(.borderless)
+        .background(alignment: .trailing) {
+          Circle().fill(Color.primary.opacity(0.08)).frame(width: 18, height: 18)
+        }
+    }
+  }
+
+  @ViewBuilder private var groups: some View {
+    if selection == "language" {
+      group(catalog.text("language.title"), footer: catalog.text("language.detail")) {
+        choice(catalog.text("language.title"), selection: $language) {
+          Text(catalog.text("language.systemDefault")).tag("")
+          ForEach(catalog.languages, id: \.code) { Text($0.name).tag($0.code) }
+        }
+        .onChange(of: language) {
+          catalog.override = language.isEmpty ? nil : language
+          UnwiredMac.shared.installMenus()
+        }
+      }
+    } else if let mail {
+      let profiles = mail.profiles.keys.sorted()
+      if selection == "profiles" {
+        group(title(selection)) {
+          ForEach(profiles, id: \.self) { key in
+            let name = mail.profiles[key] ?? ""
+            HStack(spacing: 10) {
+              MacProfileAvatar(name: name, style: mail.profileStyles[key], size: 24)
+              Text(name)
+            }
+          }
+        }
+        group(
+          catalog.text("profiles.settings.device"),
+          footer: catalog.text("profiles.settings.deviceFooter")
+        ) {
+          choice(catalog.text("profiles.startup"), selection: $startup) {
+            ForEach(profiles, id: \.self) { key in Text(mail.profiles[key] ?? "").tag(key) }
+          }
+          .onChange(of: ObjectIdentifier(mail), initial: true) { startup = mail.startupProfile }
+          .onChange(of: startup) { mail.startupProfile = startup }
+        }
+      } else {
+        ForEach(profiles, id: \.self) { key in
+          let connections = mail.connections.filter { mail.profile($0) == key }
+          if !connections.isEmpty {
+            group(mail.profiles[key] ?? "") {
+              ForEach(connections.indices, id: \.self) { index in
+                HStack(spacing: 10) {
+                  Image(systemName: "at").frame(width: 16).foregroundStyle(colors.ink)
+                    .accessibilityHidden(true)
+                  Text(connections[index].address)
+                }
+              }
+            }
+          }
+        }
+      }
+    }
   }
 
   var body: some View {
     NavigationSplitView {
       ScrollView {
         VStack(spacing: 0) {
+          HStack(spacing: 5) {
+            Image(systemName: "magnifyingglass").font(.system(size: 11)).accessibilityHidden(true)
+            TextField(
+              catalog.text("search.placeholder"), text: $search,
+              prompt: Text(catalog.text("search.placeholder")).foregroundStyle(colors.secondary)
+            )
+            .textFieldStyle(.plain).onExitCommand { search = "" }
+          }
+          .foregroundStyle(colors.secondary).padding(.horizontal, 8).frame(height: 28)
+          .background(colors.quiet, in: .rect(cornerRadius: 6)).padding(.bottom, 20)
           ForEach(
             sections.filter {
               search.isEmpty || title($0).localizedStandardContains(search)
@@ -340,67 +467,18 @@ private struct DesktopSettings: View {
               name == "profiles"
                 ? "rectangle.stack.person.crop" : name == "language" ? "translate" : "at")
           }
-        }.padding(.leading, 16).padding(.trailing, 8)
+        }.padding(.leading, 16).padding(.trailing, 8).padding(.top, -2)
       }
-      .searchable(text: $search, placement: .sidebar)
       .toolbar(removing: .sidebarToggle)
       .onChange(of: selection) { search = "" }
       .navigationSplitViewColumnWidth(224)
     } detail: {
-      Form {
-        if selection == "language" {
-          Section {
-            Picker(catalog.text("language.title"), selection: $language) {
-              Text(catalog.text("language.systemDefault")).tag("")
-              ForEach(catalog.languages, id: \.code) { Text($0.name).tag($0.code) }
-            }
-            .onChange(of: language) {
-              catalog.override = language.isEmpty ? nil : language
-              UnwiredMac.shared.installMenus()
-            }
-          } header: {
-            heading(catalog.text("language.title"))
-          } footer: {
-            Text(catalog.text("language.detail"))
-          }
-        } else if let mail {
-          let profiles = mail.profiles.keys.sorted()
-          if selection == "profiles" {
-            Section {
-              ForEach(profiles, id: \.self) { key in
-                Label(mail.profiles[key] ?? "", systemImage: "person")
-              }
-            } header: {
-              heading(title(selection))
-            }
-            Section {
-              Picker(catalog.text("profiles.startup"), selection: $startup) {
-                ForEach(profiles, id: \.self) { key in Text(mail.profiles[key] ?? "").tag(key) }
-              }
-              .onChange(of: ObjectIdentifier(mail), initial: true) { startup = mail.startupProfile }
-              .onChange(of: startup) { mail.startupProfile = startup }
-            } header: {
-              heading(catalog.text("profiles.settings.device"))
-            } footer: {
-              Text(catalog.text("profiles.settings.deviceFooter"))
-            }
-          } else {
-            ForEach(profiles, id: \.self) { key in
-              Section {
-                ForEach(mail.connections.indices, id: \.self) { index in
-                  let connection = mail.connections[index]
-                  if mail.profile(connection) == key {
-                    Label(connection.address, systemImage: "envelope")
-                  }
-                }
-              } header: {
-                heading(mail.profiles[key] ?? "")
-              }
-            }
-          }
-        }
+      ScrollView {
+        VStack(spacing: 8) { groups }
+          .padding(.leading, 20).padding(.trailing, 24).padding(.top, 12).padding(.bottom, 24)
       }
-      .formStyle(.grouped).navigationTitle(title(selection))
+      .background(colors.content.ignoresSafeArea())
+      .navigationTitle(title(selection))
       .toolbar {
         ToolbarItem(placement: .navigation) {
           Text(title(selection)).font(.title3.weight(.semibold))
@@ -408,5 +486,6 @@ private struct DesktopSettings: View {
         }.sharedBackgroundVisibility(.hidden)
       }
     }
+    .foregroundStyle(colors.primary)
   }
 }

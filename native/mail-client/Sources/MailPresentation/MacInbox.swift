@@ -22,6 +22,56 @@
     }
   }
 
+  /// Centered on the whole window, behind its toolbar and the Search bar.
+  struct MacNoThread: View {
+    let colors: MailColors
+
+    var body: some View {
+      Text("No Thread Selected").font(.title3.weight(.semibold)).foregroundStyle(colors.secondary)
+        .frame(maxWidth: .infinity, maxHeight: .infinity).background(colors.content)
+        .ignoresSafeArea()
+    }
+  }
+
+  public struct MacProfileAvatar: View {
+    // Same curated identifiers as mail-core's profile-windows.ts.
+    private static let symbols = [
+      "person": "person.fill", "people": "person.2", "laptop": "laptopcomputer",
+      "book": "text.book.closed", "airplane": "airplane", "cart": "cart",
+      "paintbrush": "paintbrush", "star": "star",
+    ]
+    @Environment(\.colorScheme) private var scheme
+    private let name: String
+    private let style: (icon: String?, color: String?)?
+    private let size: CGFloat
+
+    public init(name: String, style: (icon: String?, color: String?)?, size: CGFloat) {
+      self.name = name
+      self.style = style
+      self.size = size
+    }
+
+    public var body: some View {
+      Group {
+        if let symbol = Self.symbols[style?.icon ?? ""] {
+          Image(systemName: symbol).font(.system(size: 10)).accessibilityHidden(true)
+        } else {
+          Text(String(name.prefix(1)).uppercased()).font(.system(size: 11, weight: .semibold))
+            .accessibilityHidden(true)
+        }
+      }.foregroundStyle(.white).frame(width: size, height: size)
+        .background(MailColors(scheme: scheme).profile(style?.color ?? "graphite"), in: Circle())
+    }
+  }
+
+  /// Keeps the label's color while its menu is open and deepens the fill instead.
+  private struct SwitcherStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+      configuration.label.background(
+        Color.primary.opacity(configuration.isPressed ? 0.06 : 0), in: .rect(cornerRadius: 6))
+    }
+  }
+
   public struct MacCommandButton: View {
     private let catalog: InterfaceCatalog
     private let compact: Bool
@@ -119,12 +169,6 @@
     public var updatedAt: Date?
     public var profiles: [String: String] = [:]
     public var profileStyle: (icon: String?, color: String?)?
-    // Same curated identifiers as mail-core's profile-windows.ts.
-    private static let profileSymbols = [
-      "person": "person.fill", "people": "person.2", "laptop": "laptopcomputer",
-      "book": "text.book.closed", "airplane": "airplane", "cart": "cart",
-      "paintbrush": "paintbrush", "star": "star",
-    ]
     public var switchProfile: (String) -> Void = { _ in }
     public var settings: () -> Void = {}
     public var manageProfiles: () -> Void = {}
@@ -428,23 +472,32 @@
       .onChange(of: place) { if self.place != nil { self.invalidatePlace() } }
     }
 
-    @ViewBuilder var emptyInbox: some View {
+    @ViewBuilder func emptyInbox(colors: MailColors) -> some View {
       if let catalog = outgoing?.catalog {
-        VStack(alignment: .leading, spacing: 8) {
-          Text(catalog.text("inbox.allInboxes")).font(.system(size: 15, weight: .semibold))
-          Text(catalog.text("profiles.noMailboxes")).font(.system(size: 11)).foregroundStyle(
-            .secondary)
-          VStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: 0) {
+          Text(catalog.text("profiles.noMailboxes")).font(.subheadline).padding(.leading, 14)
+          VStack(spacing: 6) {
             Image(systemName: "tray.2").font(.system(size: 28)).padding(.bottom, 12)
               .accessibilityHidden(true)
             Text(catalog.text("inbox.noMailboxes")).font(.system(size: 15, weight: .semibold))
             Text(
               catalog.text("inbox.noMailboxesDetail", values: ["profile": profiles[profile] ?? ""])
             )
-            .frame(maxWidth: 260).multilineTextAlignment(.center)
-            Button(catalog.text("profiles.manage"), action: manageProfiles).padding(.top, 16)
-          }.foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
-        }.padding(14).navigationSplitViewColumnWidth(340)
+            .frame(maxWidth: 270).multilineTextAlignment(.center)
+            Button(action: manageProfiles) {
+              Text(catalog.text("profiles.manage")).padding(.horizontal, 12).frame(height: 28)
+                .background(colors.quiet, in: .rect(cornerRadius: 6)).contentShape(Rectangle())
+            }.buttonStyle(.plain).foregroundStyle(colors.primary).padding(.top, 20)
+          }.padding(.top, 44).frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .foregroundStyle(colors.secondary).background(colors.content.ignoresSafeArea())
+        .navigationSplitViewColumnWidth(340)
+        .toolbar {
+          ToolbarItem(placement: .navigation) {
+            Text(catalog.text("inbox.allInboxes")).font(.title3.weight(.semibold))
+              .padding(.leading, 9).padding(.top, 10)
+          }.sharedBackgroundVisibility(.hidden)
+        }
       }
     }
 
@@ -476,15 +529,7 @@
         }
       } label: {
         HStack(spacing: 8) {
-          Group {
-            if let symbol = Self.profileSymbols[icon] {
-              Image(systemName: symbol).font(.system(size: 10)).accessibilityHidden(true)
-            } else {
-              Text(String(name.prefix(1)).uppercased())
-                .font(.system(size: 11, weight: .semibold))
-            }
-          }.foregroundStyle(.white).frame(width: 22, height: 22)
-            .background(colors.profile(color), in: Circle())
+          MacProfileAvatar(name: name, style: profileStyle, size: 22)
           Text(name).fontWeight(.semibold).lineLimit(1)
           Spacer(minLength: 0)
           Image(systemName: "chevron.down").font(.system(size: 10)).foregroundStyle(
@@ -493,7 +538,7 @@
           .background(colors.quiet, in: .rect(cornerRadius: 6))
           .contentShape(Rectangle())
       }
-      .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
+      .menuStyle(.button).buttonStyle(SwitcherStyle()).menuIndicator(.hidden)
       .accessibilityLabel("Mail Profile").accessibilityValue(appearance ?? name)
       .padding(.top, 6).padding(.bottom, 2)
     }
