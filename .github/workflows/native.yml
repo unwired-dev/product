@@ -19,7 +19,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
-      skip: ${{ steps.changes.outputs.skip }}
+      skip-client: ${{ steps.changes.outputs.skip-client }}
+      skip-storage: ${{ steps.changes.outputs.skip-storage }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -36,9 +37,9 @@ jobs:
   client:
     name: Swift client
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.skip != 'true' }}
+    if: ${{ !cancelled() && needs.changes.outputs.skip-client != 'true' }}
     runs-on: xcode-27
-    timeout-minutes: 50
+    timeout-minutes: 60
     defaults:
       run:
         shell: zsh -e -o pipefail {0}
@@ -74,11 +75,28 @@ jobs:
           swift test --package-path native/mail-client --force-resolved-versions
       - name: Check both pilot Release archives for test fixtures
         run: ruby apps/apple/check-archives.rb
+      # These steps share this job because each separate job waits for its own macOS runner.
+      - name: Verify native reporting persistence and transport contracts
+        if: ${{ !cancelled() }}
+        timeout-minutes: 25
+        run: |
+          mkdir -p artifacts/error-reporting
+          swift test --package-path native/private-inbox --filter ErrorReportingTests \
+            2>&1 | tee artifacts/error-reporting/swift-tests.log
+          grep -Eq 'Test run with [1-9][0-9]* tests .* passed' artifacts/error-reporting/swift-tests.log
+      - name: Upload native reporting test evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: error-reporting-native-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/error-reporting/*.log
+          if-no-files-found: warn
+          retention-days: 7
 
   storage:
     name: Native storage checks
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.skip != 'true' }}
+    if: ${{ !cancelled() && needs.changes.outputs.skip-storage != 'true' }}
     runs-on: xcode-27
     timeout-minutes: 50
     defaults:
@@ -129,36 +147,5 @@ jobs:
             artifacts/private-inbox/*/*.log
             artifacts/private-inbox/*/imap/*.log
             artifacts/private-inbox/*/*.xcresult/**
-          if-no-files-found: warn
-          retention-days: 7
-
-  reporting:
-    name: Error reporting native contracts
-    needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.skip != 'true' }}
-    runs-on: xcode-27
-    timeout-minutes: 25
-    defaults:
-      run:
-        shell: zsh -e -o pipefail {0}
-    env:
-      CI: '1'
-      DEVELOPER_DIR: /Applications/Xcode_27.0.app/Contents/Developer
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Verify native reporting persistence and transport contracts
-        run: |
-          mkdir -p artifacts/error-reporting
-          swift test --package-path native/private-inbox --filter ErrorReportingTests \
-            2>&1 | tee artifacts/error-reporting/swift-tests.log
-          grep -Eq 'Test run with [1-9][0-9]* tests .* passed' artifacts/error-reporting/swift-tests.log
-      - name: Upload native reporting test evidence
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: error-reporting-native-${{ github.run_id }}-${{ github.run_attempt }}
-          path: artifacts/error-reporting/*.log
           if-no-files-found: warn
           retention-days: 7

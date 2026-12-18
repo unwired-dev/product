@@ -452,7 +452,7 @@ which dominates the duration, is not paid serially:
 
 The [Native workflow](../.github/workflows/native.yml) holds the checks that outlive
 this host and installs the workspace without either legacy app. `Swift client` runs the
-package tests and Release archive checks. `Native storage checks` runs
+package tests, Release archive checks and native error reporting tests. `Native storage checks` runs
 `pnpm test:distribution` and the [private storage checks](private-inbox-storage.md#verification).
 
 No signing credentials, provider accounts or running Metro server are required.

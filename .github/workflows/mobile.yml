@@ -20,6 +20,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       skip: ${{ steps.changes.outputs.skip }}
+      skip-expo: ${{ steps.changes.outputs.skip-expo }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -63,7 +64,7 @@ jobs:
   native-contracts:
     name: Expo native contracts
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.skip != 'true' }}
+    if: ${{ !cancelled() && needs.changes.outputs.skip-expo != 'true' }}
     runs-on: xcode-27
     timeout-minutes: 25
     defaults:
@@ -108,7 +109,7 @@ jobs:
   native-build:
     name: Expo native build
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.skip != 'true' }}
+    if: ${{ !cancelled() && needs.changes.outputs.skip-expo != 'true' }}
     runs-on: xcode-27
     timeout-minutes: 35
     defaults:
