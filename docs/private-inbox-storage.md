@@ -112,9 +112,11 @@ A Keychain query can block the thread that makes it, so the process keeps a copy
 of each item it reads or writes, and every write and removal updates that copy.
 The Swift client reads all of its registration items on a background queue at
 launch, so the main actor reads the registration, key items and Mail Assistance
-Enablement without a query. On iOS the copy is dropped when protected data becomes
-unavailable: a locked device still queries the Keychain and reports locked, and
-the items are read again in the background after unlock.
+Enablement without a query. On iOS the copy starts only after that launch read
+confirms protected data is available, so the Expo app keeps querying the Keychain.
+It is dropped when protected data becomes unavailable: a locked device still
+queries the Keychain and reports locked. After unlock the items are read again in
+the background, and restoration waits for those reads.
 
 A saved sign-in survives interruption before backend registration and resumes
 without replacing a committed Product Account or its encrypted Inbox. At launch,
