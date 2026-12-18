@@ -95,7 +95,8 @@ mise exec -- pnpm format
 mise exec -- pnpm turbo run check-types
 mise exec -- pnpm test
 mise exec -- pnpm test:tooling
-mise exec -- pnpm test:native-runner
+mise exec -- pnpm test:distribution
+mise exec -- pnpm test:legacy-hosts
 mise exec -- pnpm format:swift
 mise exec -- pnpm lint:swift
 mise exec -- node scripts/check-changesets.mjs

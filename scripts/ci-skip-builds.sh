@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Prints the `skip` output for the Mobile and Mac workflows: true for draft pull requests and
+# Prints the `skip` output for the Native, Mobile and Mac workflows: true for draft pull requests and
 # pull requests that change only documentation, skills and Markdown, which no build reads.
 # Pushes run everything. A failure prints nothing, so the dependent jobs run.
 set -euo pipefail

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
 
 import * as Schema from 'effect/Schema';
 
@@ -14,7 +15,7 @@ const ResolvedPins = Schema.fromJsonString(
   Schema.Struct({ pins: Schema.Array(Pin) }),
 );
 
-export function verifyPrivateInboxPins() {
+test('Private Inbox packages keep their reviewed pins', () => {
   const root = new URL('../native/private-inbox/', import.meta.url);
   const manifest = readFileSync(new URL('Package.swift', root), 'utf8');
   // Match the revision syntax used by both hosts during project generation.
@@ -56,4 +57,4 @@ export function verifyPrivateInboxPins() {
       `Package.resolved does not record ${url} at its pinned ${kind === 'exact' ? 'version' : 'revision'}.`,
     );
   }
-}
+});

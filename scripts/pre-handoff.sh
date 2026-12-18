@@ -89,15 +89,17 @@ wait_parallel() {
 run_parallel bash scripts/check-workflow-permissions.sh
 run_parallel node scripts/check-changesets.mjs
 run_parallel node --test scripts/check-changesets.test.mjs scripts/release.test.mjs scripts/auto-merge.test.mjs
-run_parallel pnpm test:native-runner
+run_parallel pnpm test:distribution
 run_parallel pnpm test:tooling
+run_parallel pnpm test:legacy-hosts
 wait_parallel
 
 step pnpm exec turbo run lint lint:boundaries format check-types test --continue=dependencies-successful \
   --filter=// \
-  --filter=@private-email/mobile... \
-  --filter=@private-email/macos... \
-  --filter=@private-email/convex...
+  --filter='./packages/*'
+step pnpm exec turbo run check-types test --continue=dependencies-successful \
+  --filter=@private-email/mobile \
+  --filter=@private-email/macos
 step pnpm exec fallow audit --gate new-only --changed-since "$base" --format json --quiet
 
 head=$(git rev-parse --short HEAD)

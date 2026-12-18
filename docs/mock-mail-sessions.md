@@ -363,7 +363,7 @@ or missing journey results.
 ## Verification and limits
 
 ```sh
-mise exec -- pnpm test:native-runner
+mise exec -- pnpm test:legacy-hosts
 mise exec -- pnpm exec turbo run lint format check-types test --filter=// \
   --filter=@private-email/mobile... --filter=@private-email/macos...
 ```
