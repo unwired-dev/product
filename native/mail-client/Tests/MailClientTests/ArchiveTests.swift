@@ -960,7 +960,8 @@
     #expect(archived.thread.scope.connection.id == "two")
     inbox.model.select(archived)
     // Counts stay from the Inbox views.
-    #expect(inbox.unread["two"] == rows.count { $0.id.thread.scope.connection.id == "two" && $0.message.unread })
+    let unread = rows.count { $0.id.thread.scope.connection.id == "two" && $0.message.unread }
+    #expect(inbox.unread["two"] == unread)
     let place = try #require(inbox.place)
     #expect(place.view.mailbox == nil && place.view.unified == "ARCHIVE")
 
