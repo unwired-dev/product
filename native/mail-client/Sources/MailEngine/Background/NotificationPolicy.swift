@@ -132,7 +132,10 @@ import MailDomain
         alerts, account: account.id, previews: settings.previews,
         draftRevision: listed.revision, reminderRevision: stored.revision,
         permitted: PreferenceStore.permittedReminders)
-    } catch { failed(error) }
+    } catch {
+      // Drafts opened before a mailbox was replaced fail to read, which is expected.
+      if (drafts.vault as? any DeliveryOperations)?.isCurrent != false { failed(error) }
+    }
   }
 
   private func badge(_ unread: [(MailboxScope, Int?)], _ settings: NotificationSettings) -> Int? {

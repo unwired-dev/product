@@ -147,6 +147,19 @@ import Testing
   #expect(sink.failures.count == 3)
 }
 
+@Test @MainActor func unreadableDraftsAreRecordedUnlessTheirMailboxWasReplaced() async {
+  let sink = NotificationFixture()
+  let drafts = DeliveryFixture()
+  let policy = sink.policy(drafts)
+  for current in [false, true] {
+    #expect(sink.failures.isEmpty)
+    drafts.isCurrent = current
+    drafts.beforeRead = { throw SessionFailure.unavailable }
+    await policy.reconcile(unread: [])
+  }
+  #expect(sink.failures as? [SessionFailure] == [.unavailable])
+}
+
 @Test func quietScheduleUsesWallClockAcrossBothClockChanges() throws {
   var local = Calendar(identifier: .gregorian)
   local.timeZone = try #require(TimeZone(identifier: "America/New_York"))
