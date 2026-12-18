@@ -15,13 +15,16 @@ import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 
-for (const [count, code, expectedExit, expectedAttempts] of [
-  [55, 0, 0, 1],
-  [56, 0, 0, 1],
-  [0, 0, 1, 2],
-  [56, 65, 1, 1],
+const attempt = ['boot', 'test-without-building'];
+
+for (const [count, code, buildCode, expectedExit, expectedAttempts] of [
+  [55, 0, 0, 0, attempt],
+  [56, 0, 0, 0, attempt],
+  [0, 0, 0, 1, [...attempt, ...attempt]],
+  [56, 65, 0, 1, attempt],
+  [56, 0, 65, 1, []],
 ]) {
-  test(`private Inbox runner: ${count} completed tests, xcodebuild exit ${code}`, (t) => {
+  test(`private Inbox runner: ${count} completed tests, build exit ${buildCode}, test exit ${code}`, (t) => {
     mkdirSync(path.join(root, 'scratchpad'), { recursive: true });
     const directory = mkdtempSync(
       path.join(root, 'scratchpad/private-inbox-runner-'),
@@ -60,8 +63,10 @@ const command = path.basename(process.argv[1]);
 const args = process.argv.slice(2);
 if (command === 'df') console.log('Filesystem Blocks Used Available Capacity Mounted\\ndisk 99999999 0 99999999 0% /');
 if (command === 'xcrun' && args[1] === 'create') console.log('owned-' + Date.now());
+const action = args.find((arg) => ['boot', 'build-for-testing', 'test-without-building'].includes(arg));
+if (action) fs.appendFileSync(path.join(base, 'actions'), action + '\\n');
+if (action === 'build-for-testing') process.exit(${buildCode});
 if (command === 'xcodebuild') {
-  fs.appendFileSync(path.join(base, 'attempts'), 'test\\n');
   console.log('Test run with ${count} tests in 4 suites passed after 1 second.');
   process.exit(${code});
 }
@@ -99,10 +104,9 @@ if (command === 'node') {
     );
     assert.ifError(result.error);
     assert.equal(result.status, expectedExit, result.stdout + result.stderr);
-    assert.equal(
-      readFileSync(path.join(directory, 'attempts'), 'utf8').trim().split('\n')
-        .length,
-      expectedAttempts,
+    assert.deepEqual(
+      readFileSync(path.join(directory, 'actions'), 'utf8').trim().split('\n'),
+      ['build-for-testing', ...expectedAttempts],
     );
   });
 }

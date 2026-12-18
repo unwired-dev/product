@@ -133,8 +133,8 @@ jobs:
       - name: Check storage runner failure handling
         run: node --test scripts/private-inbox-runner.test.mjs scripts/native-build-lock.test.mjs
       - name: Verify native encryption and credential removal
-        # Simulator boot and the probe build, which compiles SwiftMail and its NIO packages, took
-        # from 14 to over 26 minutes on hosted runners in November 2026.
+        # The probe build compiles SwiftMail and its NIO packages. With the simulator booted beside
+        # it, this step took from 18 to over 40 minutes on hosted runners in December 2026.
         timeout-minutes: 40
         run: zsh native/private-inbox/integration/test.zsh ios
       - name: Upload native test evidence

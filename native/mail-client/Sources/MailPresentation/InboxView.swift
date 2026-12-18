@@ -135,6 +135,7 @@ public nonisolated struct MailColors {
     scheme == .light ? token(0x3A3D44, 0).opacity(0.1) : .white.opacity(0.08)
   }
   public var onDevice: Color { token(0xA3321F, 0xFF9E88) }
+  var onDeviceSurface: Color { token(0xFBEEEA, 0x3A2420) }
   /// Tints iPhone and iPad Liquid Glass, so that it reads as the panel surface over content.
   public var glassTint: Color { token(0xC6C6C6, 0x3B3B3B) }
   var avatar: Color { token(0xF1F1F4, 0x2C2C2E) }
@@ -174,7 +175,9 @@ public struct InboxConnection {
     canSend = false
     readOnly = true
     workers = readOnlyInboxes.flatMap(\.workers)
-    assistance = nil
+    // The windows of one account share its settings; each message uses its own mailbox's Profile.
+    let shared = readOnlyInboxes.first?.assistance
+    assistance = readOnlyInboxes.allSatisfy { $0.assistance === shared } ? shared : nil
     reconnect = {}
   }
 
@@ -335,17 +338,21 @@ struct MailWindow<Document: View, Settings: View>: View {
       .id(attempt)
     #else
       .task(id: attempt) { await desktop?.observe() }
+      // Drafts and the Outbox replace the reader, so its summary goes.
+      .onChange(of: desktop?.outgoing?.folder != nil) {
+        if desktop?.outgoing?.folder != nil { model.dismissAssistance() }
+      }
     #endif
   }
 
   private var columns: some View {
     NavigationSplitView(columnVisibility: $visibility) {
       VStack(alignment: .leading, spacing: 0) {
-        ScrollView {
-          VStack(alignment: .leading, spacing: 0) {
-            #if os(macOS)
-              desktop?.profileMenu(colors: colors)
-            #else
+        #if os(macOS)
+          desktop?.sidebar(colors: colors)
+        #else
+          ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
               HStack(spacing: 8 * scale) {
                 let diameter: CGFloat = scale == 1 ? 22 : 28
                 Image(systemName: "person.fill")
@@ -361,16 +368,10 @@ struct MailWindow<Document: View, Settings: View>: View {
               .padding(.leading, 8)
               .frame(minHeight: 32 * scale)
               .padding(.top, scale == 1 ? 4 : 10)
-            #endif
-            #if os(macOS)
-              let section = catalog.text("mailboxes.favorites")
-            #else
               let section = catalog.text("mailboxes.title")
-            #endif
-            Text(section).font(scale == 1 ? .subheadline : .footnote)
-              .fontWeight(.semibold).foregroundStyle(colors.secondary)
-              .padding(.leading, 8).padding(.top, 14).padding(.bottom, 4)
-            #if os(iOS)
+              Text(section).font(scale == 1 ? .subheadline : .footnote)
+                .fontWeight(.semibold).foregroundStyle(colors.secondary)
+                .padding(.leading, 8).padding(.top, 14).padding(.bottom, 4)
               if let mobile {
                 Button(mobile.catalog.text("inbox.allInboxes"), systemImage: "tray.2") {
                   mobile.navigate(.allInboxes)
@@ -383,39 +384,31 @@ struct MailWindow<Document: View, Settings: View>: View {
                 )
                 .accessibilityAddTraits(mobile.allInboxes ? .isSelected : [])
               }
-            #endif
-            ForEach(connections.indices, id: \.self) { index in
-              #if os(iOS)
+              ForEach(connections.indices, id: \.self) { index in
                 let active = index == connection && mobile?.allInboxes != true
-              #else
-                let active =
-                  desktop?.outgoing?.folder == nil && desktop?.showingArchive != true
-                  && index == connection
-              #endif
-              Button {
-                connection = index
-              } label: {
-                HStack {
-                  Image(systemName: "tray").foregroundStyle(colors.ink).accessibilityHidden(true)
-                  Text(connections[index].name(catalog)).fontWeight(active ? .semibold : .regular)
+                Button {
+                  connection = index
+                } label: {
+                  HStack {
+                    Image(systemName: "tray").foregroundStyle(colors.ink).accessibilityHidden(true)
+                    Text(connections[index].name(catalog)).fontWeight(active ? .semibold : .regular)
+                  }
+                  .padding(.horizontal, 8)
+                  .frame(maxWidth: .infinity, minHeight: scale == 1 ? 28 : 44, alignment: .leading)
+                  .background(
+                    active ? colors.selection : .clear,
+                    in: RoundedRectangle(cornerRadius: 6 * scale)
+                  )
+                  .contentShape(Rectangle())
                 }
-                .padding(.horizontal, 8)
-                .frame(maxWidth: .infinity, minHeight: scale == 1 ? 28 : 44, alignment: .leading)
-                .background(
-                  active ? colors.selection : .clear,
-                  in: RoundedRectangle(cornerRadius: 6 * scale)
-                )
-                .contentShape(Rectangle())
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(active ? .isSelected : [])
               }
-              .buttonStyle(.plain)
-              .accessibilityAddTraits(active ? .isSelected : [])
             }
+            .font(scale == 1 ? .body : .subheadline)
+            .foregroundStyle(colors.primary)
+            .padding(.horizontal, 16 * scale)
           }
-          .font(scale == 1 ? .body : .subheadline)
-          .foregroundStyle(colors.primary)
-          .padding(.horizontal, 16 * scale)
-        }
-        #if os(iOS)
           if let mobile {
             VStack(alignment: .leading, spacing: 0) {
               Divider()
@@ -760,6 +753,10 @@ struct MailWindow<Document: View, Settings: View>: View {
                   .fontWeight(.semibold).foregroundStyle(colors.secondary)
                   .frame(minHeight: compact ? 38 : 32 * scale)
                   .padding(.horizontal, compact ? 4 : 10 * scale)
+                  #if os(macOS)
+                    // The frames leave 4pt more above each later day than above the first.
+                    .padding(.top, index == 0 ? 0 : 4)
+                  #endif
                 }
                 let next = rows.indices.contains(index + 1) ? rows[index + 1].message : nil
                 messageRow(
@@ -777,7 +774,8 @@ struct MailWindow<Document: View, Settings: View>: View {
             .onChange(of: model.selection) { if let id = model.selection { proxy.scrollTo(id) } }
             .overlay {
               if let desktop, let catalog = desktop.outgoing?.catalog, desktop.query.isEmpty,
-                snapshot.rows.isEmpty, !model.actionFailed, !desktop.showingArchive, !model.readOnly
+                snapshot.rows.isEmpty, !model.actionFailed, desktop.destination.isInbox,
+                !model.readOnly
               {
                 VStack(spacing: 7) {
                   Image(systemName: "tray.2").font(.system(size: 26)).padding(.bottom, 11)
@@ -820,21 +818,19 @@ struct MailWindow<Document: View, Settings: View>: View {
       .toolbar {
         #if os(macOS)
           ToolbarItem(placement: .navigation) {
-            let title = connections[connection].readOnly ? "inbox.allInboxes" : "inbox.title"
-            Text(catalog.text(desktop?.showingArchive == true ? "native.archive" : title))
-              .font(.title3.weight(.semibold))
+            Text(desktop?.title ?? catalog.text("inbox.title"))
+              .font(.title3.weight(.semibold)).lineLimit(1)
               .padding(.leading, 9).padding(.top, 10)
           }
           .sharedBackgroundVisibility(.hidden)
-        #endif
-        ToolbarItem {
-          Button(catalog.text("native.refresh"), systemImage: "arrow.clockwise") {
-            Task { await refresh() }
+        #else
+          // The Mac frames have no Refresh button: View ▸ Refresh (⌘R) refreshes.
+          ToolbarItem {
+            Button(catalog.text("native.refresh"), systemImage: "arrow.clockwise") {
+              Task { await refresh() }
+            }
           }
-          #if os(macOS)
-            .keyboardShortcut("r")
-          #endif
-        }
+        #endif
       }
     } else if model.unavailable {
       ContentUnavailableView {
@@ -898,6 +894,13 @@ struct MailWindow<Document: View, Settings: View>: View {
     #else
       strongSender = message.unread
       let time = message.listTime(catalog)
+      let pinned = desktop?.isPinned(row) == true
+      if message.attachment == true {
+        label = catalog.rowLabel(label, adding: catalog.text("inbox.attachment"))
+      }
+      if pinned {
+        label = catalog.text("inbox.rowLabel_pinned", values: ["row": label])
+      }
     #endif
     return Button {
       model.select(row.id)
@@ -912,11 +915,24 @@ struct MailWindow<Document: View, Settings: View>: View {
               .font(compact || scale == 1 ? .body : .subheadline)
               .fontWeight(strongSender ? .semibold : .regular)
             Spacer()
-            Text(time).font(compact || scale == 1 ? .subheadline : .footnote)
-              #if os(iOS)
-                .layoutPriority(1)
+            HStack(spacing: 5) {
+              #if os(macOS)
+                // The frames draw the Pin in the warning colour and the paperclip beside the time.
+                if pinned {
+                  Image(systemName: "pin.fill").font(.system(size: 8))
+                    .foregroundStyle(selected ? .white : colors.warning).accessibilityHidden(true)
+                }
+                if message.attachment == true {
+                  Image(systemName: "paperclip").font(.system(size: 9))
+                    .foregroundStyle(selected ? .white : colors.secondary).accessibilityHidden(true)
+                }
               #endif
-              .foregroundStyle(selected ? .white : colors.secondary)
+              Text(time).font(compact || scale == 1 ? .subheadline : .footnote)
+                .foregroundStyle(selected ? .white : colors.secondary)
+            }
+            #if os(iOS)
+              .layoutPriority(1)
+            #endif
           }
           .frame(minHeight: compact ? 22 : nil)
           resultText(message.subject).frame(minHeight: compact ? 20 : nil)

@@ -88,6 +88,8 @@ public actor MailboxWorker {
 
   public nonisolated let scope: MailboxScope
   package nonisolated let hasGmailArchive: Bool
+  /// The mail-core `mailProviders` catalog key.
+  package nonisolated let provider: String
   let mailbox: any MailboxStore
   let graph: GraphReader?
   let imap: IMAPReader?
@@ -255,6 +257,7 @@ public actor MailboxWorker {
     hasGmailArchive =
       graph == nil && imap == nil
       && (mailbox is any GmailTransport || mailbox is any GmailHistoryStore)
+    provider = graph != nil ? "microsoft-graph" : imap != nil ? "imap" : "gmail"
     scope = mailbox.scope
     owner = MailboxOwner(scope, profile: profile)
     self.now = now

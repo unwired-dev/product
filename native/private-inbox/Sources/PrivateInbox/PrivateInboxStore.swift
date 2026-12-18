@@ -1756,6 +1756,17 @@ final class ImportedAssets: @unchecked Sendable {
       }
     }
 
+    public func searches() async throws -> (revision: Int, document: String?) {
+      try await store.perform { try $0.openSavedSearchDocument(owner: owner) }
+    }
+
+    public func saveSearches(_ document: String, expected: Int) async throws -> Int {
+      try await store.perform {
+        try $0.commitSavedSearchDocument(
+          owner: owner, expectedRevision: expected, document: document)
+      }
+    }
+
     public func windowPlaces() throws -> (revision: Int, document: String?) {
       try store.openWindowPlaceDocument(owner: owner)
     }

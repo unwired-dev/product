@@ -50,11 +50,34 @@ import Observation
               profile: worker.scope.profile ?? "personal", id: worker.scope.connection.id,
               address: connection.address, available: true, chosen: false)
           }
-          mail = MacMail(
+          let created = MacMail(
             refresh: refresh, connections: connections, identities: identities,
             profiles: ["personal": "Personal", "work": "Work"].filter { profiles.contains($0.key) },
             profileStyles: ["personal": ("person", nil), "work": ("laptop", nil)],
             startupProfile: "personal", places: storage.places, collections: storage)
+          // The populated frames show two Saved Searches in Personal.
+          if MacInboxFixture.seedsDrafts(for: scopes), let saved = created.collections["personal"],
+            (try? await saved.searches())?.isEmpty == true
+          {
+            for (name, query) in [("Flights", "flights"), ("From Mum", "from:mum")] {
+              try? await saved.save(name: name, query: query, view: .inboxes)
+            }
+          }
+          // They also pin Mum's Sunday lunch.
+          if MacInboxFixture.seedsDrafts(for: scopes), let pins = try? await storage.open(.pins),
+            pins.document == nil
+          {
+            let at = Int(Date.now.timeIntervalSince1970 * 1000)
+            _ = try? await storage.save(
+              .pins,
+              document: #"{"pins":[{"connection":"personal","thread":"m4","pinnedAt":\#(at)}]}"#,
+              expected: pins.revision)
+          }
+          guard !Task.isCancelled else {
+            refresh.retire()
+            return
+          }
+          mail = created
         } catch {
           if !Task.isCancelled { bootstrap = nil }
         }
@@ -325,12 +348,15 @@ import Observation
   func designConnections(trace: PilotTrace, identifier: String, design: String) async throws
     -> [InboxConnection]
   {
-    // Earlier synthetic caches have Lisbon read and Revolut unread.
+    // Earlier synthetic caches have Lisbon read, Revolut unread and no attachments.
     let empty = design == "no-mail"
-    let name = identifier + (empty ? ".design-no-mail-v2" : ".design-v5")
+    let name = identifier + (empty ? ".design-no-mail-v2" : ".design-v6")
     let directory = URL.applicationSupportDirectory.appending(path: name)
     try await createDirectory(directory)
     var connections = [InboxConnection]()
+    // One synthetic account shares its Mail Assistance settings, as a signed-in one does.
+    let models = DesignAssistance(accountID: MacInboxFixture.personal.scope.account.id)
+    let assistance = AssistanceSettings(models, model: models, translation: models)
     for (index, fixture) in MacInboxFixture.allCases.enumerated() {
       if fixture == .work && design == "empty" { continue }
       let provider = try fixture.provider(trace: trace, directory: directory, empty: empty)
@@ -341,7 +367,9 @@ import Observation
       await store.reconnect()
       let worker = MailboxWorker(mailbox: store, profile: fixture.rawValue)
       connections.append(
-        InboxConnection(address: fixture.address, worker: worker) { await store.reconnect() })
+        InboxConnection(address: fixture.address, worker: worker, assistance: assistance) {
+          await store.reconnect()
+        })
     }
     return connections
   }

@@ -8,6 +8,24 @@
   import Synchronization
   import Testing
 
+  /// Collections whose Pins read fails until `fails` is cleared.
+  @MainActor private final class PinsVault: CollectionOperations {
+    var fails = true
+    let account: MailboxScope.Account
+    init(account: MailboxScope.Account) { self.account = account }
+    func open(_ file: MailCollection) async throws -> StoredPreferences {
+      if fails { throw MailboxFailure.unavailable }
+      return (0, nil)
+    }
+    func save(_ file: MailCollection, document: String, expected: Int) async throws -> Int { 1 }
+    func pull(_ file: MailCollection, known: [String]) async throws -> (
+      records: [CollectionRecord], unreadable: [String]
+    ) { ([], []) }
+    func push(_ file: MailCollection, id: String, version: Int, content: String, expected: Double?)
+      async throws -> Double?
+    { nil }
+  }
+
   private struct Saved: Decodable {
     struct Entry: Decodable {
       struct Action: Decodable { let kind: String }
@@ -910,6 +928,125 @@
     #expect(restored.showingArchive && restored.selectedID == archived)
     restored.choose(2)
     #expect(!restored.showingArchive)
+  }
+
+  @Test(.timeLimit(.minutes(1))) @MainActor
+  func macSidebarCountsInboxesAndRestoresAFavoritesView() async throws {
+    let file = URL(filePath: #filePath).deletingLastPathComponent().appending(
+      path: "../Fixtures/archive-v1.json")
+    let trace = try JSONDecoder().decode(PilotTrace.self, from: Data(contentsOf: file))
+    let seed = try MacInboxFixture.personal.seed(trace: trace)
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    var accounts = [InboxConnection]()
+    for name in ["one", "two"] {
+      let url = directory.appending(path: name)
+      try JSONEncoder().encode(Mailbox.File(revision: 0, document: seed.document)).write(to: url)
+      let owner = scope(name)
+      let provider = ArchiveTranscript(scope: owner, target: "132", replies: [.ok])
+      let mailbox = Mailbox(scope: owner, provider: provider, url: url)
+      let worker = MailboxWorker(mailbox: mailbox, profile: "personal")
+      if name == "two" {
+        let subscription = try await worker.open(profile: "personal")
+        let row = try #require(
+          try await snapshot(subscription).rows.first { $0.message.id == "132" })
+        _ = try await worker.archive(row, in: subscription)
+        await worker.close(subscription)
+      }
+      try await worker.reconnect()
+      accounts.append(InboxConnection(address: name, worker: worker) {})
+    }
+
+    let inbox = try #require(MacInbox(profile: "personal", connections: accounts))
+    let watch = Task { await inbox.observe() }
+    while inbox.model.snapshot == nil { try await Task.sleep(for: .milliseconds(5)) }
+    watch.cancel()
+    let rows = try #require(inbox.model.snapshot?.rows)
+    for name in ["one", "two"] {
+      let unread = rows.count { $0.id.thread.scope.connection.id == name && $0.message.unread }
+      #expect(inbox.unread[name] == unread)
+    }
+
+    // Archive is a Favorites view over every mailbox: only the second archived 132.
+    inbox.go(.unified(.archive))
+    // This window has no catalog directory, so its title is the catalog key.
+    #expect(inbox.title == "mailboxes.archive" && inbox.selectedID == nil)
+    let archive = Task { await inbox.observe() }
+    defer { archive.cancel() }
+    while inbox.place == nil { try await Task.sleep(for: .milliseconds(5)) }
+    let archived = try #require(inbox.model.snapshot?.rows.first { $0.message.id == "132" }?.id)
+    #expect(archived.thread.scope.connection.id == "two")
+    inbox.model.select(archived)
+    // Counts stay from the Inbox views.
+    let unread = rows.count { $0.id.thread.scope.connection.id == "two" && $0.message.unread }
+    #expect(inbox.unread["two"] == unread)
+    let place = try #require(inbox.place)
+    #expect(place.view.mailbox == nil && place.view.unified == "ARCHIVE")
+    // The React Native client restores the message from the folder it was listed in.
+    #expect(place.selected?.folder == "ARCHIVED")
+
+    let restored = try #require(
+      MacInbox(profile: "personal", connections: accounts, restoring: place))
+    #expect(restored.destination == .unified(.archive))
+    let reopened = Task { await restored.observe() }
+    defer { reopened.cancel() }
+    while restored.selectedID == nil { try await Task.sleep(for: .milliseconds(5)) }
+    #expect(restored.selectedID == archived)
+    restored.run(.allInboxes)
+    #expect(restored.destination == .allInboxes && restored.selectedID == nil)
+
+    // The React Native client names the selection's own folder in a Unified Mailbox.
+    func written(_ view: String) throws -> MacPlace {
+      let json = """
+        {"profile":"personal","view":\(view),
+         "selected":{"mailbox":"two","id":"132","folder":"ARCHIVED"}}
+        """
+      return try JSONDecoder().decode(MacPlace.self, from: Data(json.utf8))
+    }
+    let shared = try #require(
+      MacInbox(
+        profile: "personal", connections: accounts,
+        restoring: try written(#"{"unified":"ARCHIVE"}"#)
+      ))
+    let sharedWatch = Task { await shared.observe() }
+    defer { sharedWatch.cancel() }
+    while shared.selectedID == nil { try await Task.sleep(for: .milliseconds(5)) }
+    #expect(shared.selectedID == archived)
+    // A view this window cannot show opens All Inboxes without the selection.
+    let unknown = try #require(
+      MacInbox(
+        profile: "personal", connections: accounts, restoring: try written(#"{"unified":"OTHER"}"#)
+      ))
+    let unknownWatch = Task { await unknown.observe() }
+    defer { unknownWatch.cancel() }
+    while unknown.place == nil { try await Task.sleep(for: .milliseconds(5)) }
+    #expect(unknown.destination == .allInboxes && unknown.place?.selected == nil)
+    // A label the provider removed shows, and is saved as, its mailbox's Inbox.
+    let removed = try #require(
+      MacInbox(
+        profile: "personal", connections: accounts,
+        restoring: try written(#"{"mailbox":"one","folder":"Label_Removed"}"#)))
+    #expect(removed.destination == .mailbox(1, folder: "Label_Removed"))
+    let removedWatch = Task { await removed.observe() }
+    defer { removedWatch.cancel() }
+    while removed.place == nil { try await Task.sleep(for: .milliseconds(5)) }
+    #expect(removed.destination == .mailbox(1, folder: nil) && removed.place?.view.folder == nil)
+
+    // A restored Pins window whose Pins cannot be read offers Try Again.
+    let vault = PinsVault(account: try #require(accounts.first?.workers.first).scope.account)
+    let pinsWindow = try #require(
+      MacInbox(
+        profile: "personal", connections: accounts, restoring: try written(#"{"pins":true}"#)))
+    pinsWindow.collections = MailCollections(
+      vault, profile: "personal", workers: accounts.flatMap(\.workers))
+    await pinsWindow.observe()
+    #expect(pinsWindow.destination == .pins && pinsWindow.model.unavailable)
+    vault.fails = false
+    let retry = Task { await pinsWindow.observe() }
+    defer { retry.cancel() }
+    while pinsWindow.model.snapshot == nil { try await Task.sleep(for: .milliseconds(5)) }
+    #expect(pinsWindow.model.snapshot?.rows.isEmpty == true)
   }
 
   @Test func macPilotMoveAndUndoStayOnTheSelectedConnectionAcrossRelaunch() async throws {

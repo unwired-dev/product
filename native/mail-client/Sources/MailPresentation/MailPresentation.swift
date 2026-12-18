@@ -34,7 +34,10 @@ import Observation
   private let comparison: Bool
   var readOnly: Bool { comparison || snapshot?.cacheOnly != false }
 
+  private let assistanceSettings: AssistanceSettings?
+  // Scoped to the selected message's own mailbox, so All Inboxes uses that mailbox's Profile.
   private(set) var assistance: AssistanceSession?
+  private var assistanceScope: MailboxScope?
 
   init(
     workers: [MailboxWorker], readOnly: Bool = false,
@@ -45,12 +48,18 @@ import Observation
     self.remoteContent = remoteContent
     self.preferences = preferences
     comparison = readOnly
-    if let settings, workers.count == 1, let worker = workers.first,
-      let profile = worker.scope.profile
-    {
-      assistance = settings.session(profile: profile, mailbox: worker.scope) { [weak self] in
-        self?.body != nil && self?.selected != nil
-      }
+    assistanceSettings = settings
+    if workers.count == 1 { assist(in: workers.first?.scope) }
+  }
+
+  private func assist(in scope: MailboxScope?) {
+    guard scope != assistanceScope else { return }
+    assistance?.cancel()
+    assistance = nil
+    assistanceScope = scope
+    guard let settings = assistanceSettings, let scope, let profile = scope.profile else { return }
+    assistance = settings.session(profile: profile, mailbox: scope) { [weak self] in
+      self?.body != nil && self?.selected?.id.thread.scope == scope
     }
   }
 
@@ -77,6 +86,11 @@ import Observation
     guard let row = selected, row.message.id == id, let body else { return }
     assistance?.message(subject: row.message.subject, body: body, translateTo: target)
   }
+
+  /// Dismiss and Cancel forget the request and its preview.
+  func dismissAssistance() { assistance?.cancel() }
+  /// Shows Try Again when the window cannot read what its view needs.
+  func markUnavailable(_ value: Bool = true) { unavailable = value }
 
   var selected: MailboxProjection.Row? { snapshot?.rows.first { $0.id == selection } }
   var unread: Int { snapshot?.unread ?? 0 }
@@ -167,6 +181,7 @@ import Observation
     body = nil
     imageConsent = nil
     selection = id
+    if let id { assist(in: id.thread.scope) }
     guard let window, let id, selected != nil else {
       selection = nil
       return

@@ -44,6 +44,8 @@ public struct MailboxProjection: Sendable {
     }
     public let savedBody: Bool?
     let source: MailboxWorker.Row
+    /// The folder or label this row was listed from, when its view names one.
+    package var folder: String? { source.folder ?? source.imap?.folder }
 
     init(_ row: MailboxWorker.Row, scope: MailboxScope, profile: String, savedBody: Bool? = nil) {
       source = row
@@ -91,7 +93,7 @@ public struct MailboxProjection: Sendable {
     var revision: Int?
     package internal(set) var revealed = 0
     public internal(set) var pending = 0
-    var destinations = [GmailLabel]()
+    package internal(set) var destinations = [GmailLabel]()
     var canArchive = false
     var canTrash = false
     var canSpam = false
