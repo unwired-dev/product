@@ -1170,6 +1170,34 @@ func graphEditDiscardsOnlyKnownUnsentPreparation(uncertain: Bool) async throws {
   #expect(failures == 0 && vault.submissions == [entry.message])
 }
 
+@Test(.timeLimit(.minutes(1))) @MainActor func failedSnapshotReadKeepsTheProvidersBackoff()
+  async throws
+{
+  let vault = DeliveryFixture()
+  let entry = try await vault.admit()
+  let runtime = RefreshCoordinator(
+    outbox: vault.reopen(), workers: [], hold: { _ in true }, release: {},
+    route: { _ in nil }, reconcile: { _ in }, retryDelay: .zero)
+  defer { runtime.retire() }
+  vault.time = entry.sendAt
+  vault.answer = .response(GmailReply(status: 429, body: "{}"))
+  // The pass commits its answer, then only the read after it fails.
+  var fail = false
+  vault.onRequest = { fail = true }
+  func snapshot() {
+    vault.beforeRead = {
+      if fail, vault.document?.contains(#""state":"sending""#) == false {
+        fail = false
+        throw MailboxFailure.locked
+      }
+      snapshot()
+    }
+  }
+  snapshot()
+  #expect(await runtime.resumeDelivery(foreground: false))
+  #expect(!fail && vault.submissions.count == 1)
+}
+
 @Test(.timeLimit(.minutes(1))) @MainActor func interruptedOutboxRetryReleasesItsBackgroundTime()
   async throws
 {

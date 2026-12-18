@@ -233,6 +233,8 @@ public struct UnsavedDraft {
     try await freeze()
     defer { unfreeze() }
     if action == .discard || action == .empty {
+      // Discarding the original would leave the copy that replaced it.
+      guard !pendingMoves.contains(where: { $0.0 == base }) else { throw DraftFailure.busy }
       try await repository.discard(
         base, profile: profile, ifLastEditor: action == .empty ? self : nil)
     }

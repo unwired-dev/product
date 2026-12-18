@@ -286,6 +286,9 @@ import Testing
   editor.follow(draft, to: first)
   editor.follow(first, to: copy)
   #expect(editor.value == draft && editor.base == draft)
+  // Discard cannot report success while the copy that replaced this Draft stays.
+  await #expect(throws: DraftFailure.busy) { try await editor.close(discard: true) }
+  #expect(!editor.closed)
   vault.profileFailure = nil
   var edited = draft
   edited.subject = "typed before the move"
@@ -295,6 +298,8 @@ import Testing
   edited.conflict = true
   // The Save follows both moves instead of changing the original.
   #expect(try await repository.list(profile: "personal").map(\.draft) == [draft, edited])
+  try await editor.close(discard: true)
+  #expect(try await repository.list(profile: "personal").map(\.draft) == [draft])
 }
 
 @Test(arguments: [("v1-", [1.0]), ("", [2.0]), ("v2-", [2.0]), ("v1-", [2.0, 2.0])]) @MainActor

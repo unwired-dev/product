@@ -130,7 +130,8 @@ import MailDomain
     while saved == nil || outbox.readFailed, held, !active, !retired {
       do { try await Task.sleep(for: retryDelay) } catch { break }
       guard held, !active, !retired else { break }
-      await outbox.resume(coalescing: true)
+      // Not `resume`, which would drop the wait after a provider's retryable answer.
+      if outbox.readFailed { await outbox.processDue() }
       saved = try? await outbox.repository.read()
     }
     resuming -= 1
