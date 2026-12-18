@@ -57,7 +57,7 @@
   }
 
   private struct Workflow {
-    let inputs: [Reference]
+    var inputs: [Reference] = []
     let owner: Reference
     let scenarios: [Scenario]
   }
@@ -92,11 +92,6 @@
   private let actions = "\(client)/Tests/MailClientTests/MessageActionTests.swift"
   private let pilot = [
     Workflow(
-      inputs: [
-        Reference("apps/mobile/src/mail-link.tsx", "function OpenedMailLinks("),
-        Reference("apps/mobile/src/scene-place.ts", "function useScenePlace("),
-        Reference("apps/mobile/src/command-palette.tsx", "function PaletteHint("),
-      ],
       owner: Reference(
         "\(client)/Sources/MailPresentation/MobileScene.swift", "final class MobileScene"),
       scenarios: [
@@ -110,9 +105,7 @@
       ]),
     Workflow(
       inputs: [
-        Reference("\(core)/src/invitations.ts", "function invitationReply("),
-        Reference("apps/mobile/src/invitation.tsx", "function InvitationCard("),
-        Reference("apps/macos/src/invitation.tsx", "function InvitationCard("),
+        Reference("\(core)/src/invitations.ts", "function invitationReply(")
       ],
       owner: Reference(
         "\(client)/Sources/MailEngine/Reader/InvitationResponses.swift", "func respond("),
@@ -140,10 +133,6 @@
           covers: [.requestUndo]),
       ]),
     Workflow(
-      inputs: [
-        Reference("apps/mobile/src/message-print.tsx", "function useOffersPrint("),
-        Reference("apps/macos/src/message-print.tsx", "function useOffersPrint("),
-      ],
       owner: Reference(
         "\(client)/Sources/MailEngine/Reader/MessageReader.swift", "func exportAttachment("),
       scenarios: [
@@ -180,8 +169,6 @@
       ]),
     Workflow(
       inputs: [
-        Reference("apps/mobile/src/sync-status.tsx", "const syncStatusOf ="),
-        Reference("apps/macos/src/sync-status.tsx", "const syncStatusOf ="),
         Reference("apps/apple/iOS/UnwiredMobile.swift", "MobileWindow()"),
         Reference("apps/apple/iOS/MobileWindow.swift", "MobileInbox(scene: scene)"),
         Reference(
@@ -192,8 +179,6 @@
         Reference("apps/apple/macOS/DesktopContent.swift", "inbox.view {"),
         Reference("\(client)/Sources/MailPresentation/MacInbox.swift", "MailWindow("),
         Reference("\(client)/Sources/MailPresentation/InboxView.swift", "model.showOlder(page)"),
-        Reference("apps/mobile/src/mailbox-folders.tsx", "function useSearchedHistory("),
-        Reference("apps/macos/src/mailbox-folders.tsx", "function useSearchedHistory("),
         Reference("\(core)/src/mailbox-views.ts", "const unifiedFolders ="),
         Reference("\(core)/src/saved-body-search.ts", "function savedBodyTexts"),
         Reference(
@@ -262,8 +247,6 @@
     Workflow(
       inputs: [
         Reference("\(core)/src/freshness.ts", "function createFreshness("),
-        Reference("apps/mobile/src/delivery.ts", "hold(true)"),
-        Reference("apps/macos/src/freshness.ts", "freshness.keepAlive("),
         Reference("\(bridge)/UnwiredPushWakes.swift", "PushWakes.shared"),
       ],
       owner: Reference(
@@ -305,11 +288,7 @@
         Reference("\(core)/src/assistance.ts", "function createAssistanceRequest"),
         Reference("\(core)/src/translation.ts", "const createTranslation"),
         Reference("\(bridge)/UnwiredAssistance.swift", "LocalMailModels.generate"),
-      ]
-        + ["mobile", "macos"].map { host in
-          Reference(
-            "apps/\(host)/src/mail-assistance-lifetime.ts", "function useMailAssistanceLifetime")
-        },
+      ],
       owner: Reference(
         "\(client)/Sources/MailEngine/Assistance/AssistanceSession.swift", "class AssistanceSession"
       ),
@@ -410,13 +389,7 @@
         maintained(
           "blocked-senders",
           "carries a block and its unblock to another device in the same Profile only"),
-      ]
-        + ["mobile", "macos"].flatMap { host in
-          [
-            Reference("apps/\(host)/src/account-settings.tsx", "function AccountSettings("),
-            Reference("apps/\(host)/src/profile-settings.tsx", "function MailProfilesSettings("),
-          ]
-        },
+      ],
       owner: Reference(
         "\(client)/Sources/MailEngine/Preferences/PreferenceStore.swift", "struct PreferenceStore"),
       scenarios: [
@@ -576,16 +549,6 @@
           covers: [.pageExpiry]),
       ]),
     Workflow(
-      inputs: ["mobile", "macos"].flatMap { host in
-        [
-          Reference("apps/\(host)/src/composer.tsx", "function Composer("),
-          Reference("apps/\(host)/src/evaluation-composer.tsx", "function DraftComposer("),
-          Reference(
-            "apps/\(host)/test/send.test.tsx",
-            "it('sends from the composer after the Undo Send Window, and Undo returns the Draft to edit'"
-          ),
-        ]
-      },
       owner: Reference(
         "\(client)/Sources/MailPresentation/ComposerModel.swift", "final class ComposerModel"),
       scenarios: [
@@ -667,12 +630,6 @@
           covers: [.labelRecovery]),
       ]),
     Workflow(
-      inputs: [
-        Reference("apps/mobile/src/scene-place.ts", "function useKeptPlace("),
-        Reference("apps/macos/src/inbox.tsx", "export type Selection"),
-        Reference("apps/mobile/src/message-body.tsx", "<WebView"),
-        Reference("apps/macos/src/message-body.tsx", "<WebView"),
-      ],
       owner: Reference(
         "\(client)/Sources/MailPresentation/MailPresentation.swift", "final class InboxModel"),
       scenarios: [
@@ -795,6 +752,43 @@
       ]),
   ]
 
+  // The fallback hosts' side of the ledger. #4295 removes this list and both legacyHost tests
+  // with the hosts. The pilot's owners and protected outcomes stay.
+  private let legacyInputs =
+    [
+      Reference("apps/mobile/src/mail-link.tsx", "function OpenedMailLinks("),
+      Reference("apps/mobile/src/scene-place.ts", "function useScenePlace("),
+      Reference("apps/mobile/src/command-palette.tsx", "function PaletteHint("),
+      Reference("apps/mobile/src/invitation.tsx", "function InvitationCard("),
+      Reference("apps/macos/src/invitation.tsx", "function InvitationCard("),
+      Reference("apps/mobile/src/message-print.tsx", "function useOffersPrint("),
+      Reference("apps/macos/src/message-print.tsx", "function useOffersPrint("),
+      Reference("apps/mobile/src/sync-status.tsx", "const syncStatusOf ="),
+      Reference("apps/macos/src/sync-status.tsx", "const syncStatusOf ="),
+      Reference("apps/mobile/src/mailbox-folders.tsx", "function useSearchedHistory("),
+      Reference("apps/macos/src/mailbox-folders.tsx", "function useSearchedHistory("),
+      Reference("apps/mobile/src/delivery.ts", "hold(true)"),
+      Reference("apps/macos/src/freshness.ts", "freshness.keepAlive("),
+      Reference("apps/mobile/src/scene-place.ts", "function useKeptPlace("),
+      Reference("apps/macos/src/inbox.tsx", "export type Selection"),
+      Reference("apps/mobile/src/message-body.tsx", "<WebView"),
+      Reference("apps/macos/src/message-body.tsx", "<WebView"),
+    ]
+    + ["mobile", "macos"].flatMap { host in
+      [
+        Reference("apps/\(host)/src/account-settings.tsx", "function AccountSettings("),
+        Reference("apps/\(host)/src/composer.tsx", "function Composer("),
+        Reference("apps/\(host)/src/evaluation-composer.tsx", "function DraftComposer("),
+        Reference(
+          "apps/\(host)/src/mail-assistance-lifetime.ts", "function useMailAssistanceLifetime"),
+        Reference("apps/\(host)/src/profile-settings.tsx", "function MailProfilesSettings("),
+        Reference(
+          "apps/\(host)/test/send.test.tsx",
+          "it('sends from the composer after the Undo Send Window, and Undo returns the Draft to edit'"
+        ),
+      ]
+    }
+
   private let root = URL(filePath: #filePath).deletingLastPathComponent()
     .appending(path: "../../../..").standardizedFileURL
 
@@ -823,8 +817,14 @@
     #expect(missing.isEmpty, "Uncovered pilot outcomes: \(missing.map(\.rawValue).sorted())")
   }
 
+  @Test func legacyHostInputs() throws {
+    for reference in legacyInputs {
+      #expect(try reference.exists(in: root), "Missing \(reference.path) · \(reference.marker)")
+    }
+  }
+
   @Test(arguments: ["mobile", "macos"])
-  func retainedComparisonHost(host: String) throws {
+  func legacyHostBuild(host: String) throws {
     struct Manifest: Decodable {
       let scripts, dependencies: [String: String]
     }

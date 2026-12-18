@@ -60,78 +60,8 @@ jobs:
       - name: Verify mobile renderer and shared source
         run: pnpm --filter @private-email/mobile verify:bundle
 
-  native-checks:
-    name: Expo native storage checks
-    needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.skip != 'true' }}
-    runs-on: xcode-27
-    timeout-minutes: 50
-    defaults:
-      run:
-        shell: zsh -e -o pipefail {0}
-    env:
-      CI: '1'
-      EXPO_NO_TELEMETRY: '1'
-      DEVELOPER_DIR: /Applications/Xcode_27.0.app/Contents/Developer
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
-        with:
-          node-version: 24
-          cache: pnpm
-          cache-dependency-path: pnpm-lock.yaml
-      - name: Check native toolchain
-        run: |
-          xcodebuild -version
-          xcrun simctl list runtimes -j | jq -e '.runtimes[] | select(.identifier == "com.apple.CoreSimulator.SimRuntime.iOS-27-0" and .isAvailable) | .identifier'
-          (( $(df -k . | awk 'NR == 2 {print $4}') >= 6 * 1024 * 1024 ))
-          gem install xcodeproj --version 1.28.1 --no-document --install-dir "$RUNNER_TEMP/native-gems"
-          echo "GEM_PATH=$RUNNER_TEMP/native-gems:$(ruby -e 'puts Gem.path.join(":")')" >> "$GITHUB_ENV"
-          echo "RUBY=$(command -v ruby)" >> "$GITHUB_ENV"
-      - name: Install workspace dependencies
-        run: pnpm install --frozen-lockfile --strict-peer-dependencies
-      - name: Check native runner failure handling
-        run: pnpm test:native-runner
-      - name: Check Swift pilot dependencies, direct imports and Archive replay
-        run: |
-          ruby apps/apple/create-project.rb
-          ruby apps/apple/check-graph.rb
-          swift test --package-path native/mail-client --force-resolved-versions
-      - name: Check both pilot Release archives for test fixtures
-        run: ruby apps/apple/check-archives.rb
-      - name: Verify native language matching and preferences
-        run: node --test native/localization/test/native.test.mjs
-      - name: Verify text storage edits off the main thread never wait for it
-        run: node --test native/design/test/native.test.mjs
-      - name: Verify native encryption and credential removal
-        # Simulator boot and the probe build, which compiles SwiftMail and its NIO packages, took
-        # from 14 to over 26 minutes on hosted runners in November 2026.
-        timeout-minutes: 40
-        run: zsh native/private-inbox/integration/test.zsh ios
-      - name: Verify ordinary native project generation with cleared scenario
-        run: |
-          UNWIRED_MOCK_SCENARIO='' pnpm --filter @private-email/mobile native:generate --no-install
-          plutil -lint apps/mobile/ios/UnwiredMail.xcodeproj/project.pbxproj
-          UNWIRED_MOCK_SCENARIO='' UNWIRED_BUILD_CONFIGURATION=Release ruby apps/macos/scripts/create-project.rb
-          plutil -lint apps/macos/macos/UnwiredMail.xcodeproj/project.pbxproj
-      - name: Upload native test evidence
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: expo-native-checks-${{ github.run_id }}-${{ github.run_attempt }}
-          # Named paths skip DerivedData, which a timed-out run can leave mid-deletion.
-          path: |
-            artifacts/private-inbox/*/*.log
-            artifacts/private-inbox/*/imap/*.log
-            artifacts/private-inbox/*/*.xcresult/**
-          if-no-files-found: warn
-          retention-days: 7
-
-  native-reporting:
-    name: Error reporting native contracts
+  native-contracts:
+    name: Expo native contracts
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.skip != 'true' }}
     runs-on: xcode-27
@@ -153,24 +83,23 @@ jobs:
           node-version: 24
           cache: pnpm
           cache-dependency-path: pnpm-lock.yaml
+      - name: Check native toolchain
+        run: |
+          xcodebuild -version
+          (( $(df -k . | awk 'NR == 2 {print $4}') >= 6 * 1024 * 1024 ))
+          gem install xcodeproj --version 1.28.1 --no-document --install-dir "$RUNNER_TEMP/native-gems"
+          echo "GEM_PATH=$RUNNER_TEMP/native-gems:$(ruby -e 'puts Gem.path.join(":")')" >> "$GITHUB_ENV"
+          echo "RUBY=$(command -v ruby)" >> "$GITHUB_ENV"
       - name: Install workspace dependencies
         run: pnpm install --frozen-lockfile --strict-peer-dependencies
-      - name: Verify real release artifact preparation without upload
-        run: node --test scripts/reporting-artifacts.test.mjs
-      - name: Verify native reporting persistence and transport contracts
+      - name: Check legacy runners, builds and release artifacts
+        run: pnpm test:legacy-hosts
+      - name: Verify ordinary native project generation with cleared scenario
         run: |
-          mkdir -p artifacts/error-reporting
-          swift test --package-path native/private-inbox --filter ErrorReportingTests \
-            2>&1 | tee artifacts/error-reporting/swift-tests.log
-          grep -Eq 'Test run with [1-9][0-9]* tests .* passed' artifacts/error-reporting/swift-tests.log
-      - name: Upload native reporting test evidence
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: error-reporting-native-${{ github.run_id }}-${{ github.run_attempt }}
-          path: artifacts/error-reporting/*.log
-          if-no-files-found: warn
-          retention-days: 7
+          UNWIRED_MOCK_SCENARIO='' pnpm --filter @private-email/mobile native:generate --no-install
+          plutil -lint apps/mobile/ios/UnwiredMail.xcodeproj/project.pbxproj
+          UNWIRED_MOCK_SCENARIO='' UNWIRED_BUILD_CONFIGURATION=Release ruby apps/macos/scripts/create-project.rb
+          plutil -lint apps/macos/macos/UnwiredMail.xcodeproj/project.pbxproj
 
   native-build:
     name: Expo native build

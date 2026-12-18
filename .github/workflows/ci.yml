@@ -76,19 +76,27 @@ jobs:
           /home/linuxbrew/.linuxbrew/bin/brew install zsh
           sudo ln -sf /home/linuxbrew/.linuxbrew/bin/zsh /usr/bin/zsh
 
-      - name: Check isolated Mock Mail Session runners
-        run: pnpm test:native-runner
+      - name: Check distribution, inventories and notices
+        run: pnpm test:distribution
 
-      - name: Check Effect import policy
+      - name: Check repository tooling
         run: pnpm test:tooling
 
-      - name: Check replacement app and retained backend
+      - name: Check retained packages and backend
         run: >-
           pnpm exec turbo run lint lint:boundaries format check-types test
           --filter=//
-          --filter=@private-email/mobile...
-          --filter=@private-email/macos...
-          --filter=@private-email/convex...
+          --filter='./packages/*'
+
+      # The fallback hosts keep these checks until #4295 removes both steps with them.
+      - name: Check legacy host runners and builds
+        run: pnpm test:legacy-hosts
+
+      - name: Check legacy hosts
+        run: >-
+          pnpm exec turbo run check-types test
+          --filter=@private-email/mobile
+          --filter=@private-email/macos
 
   fallow:
     name: Fallow

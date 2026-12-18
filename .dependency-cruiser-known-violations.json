@@ -1,17 +1,6 @@
 [
   {
     "type": "dependency",
-    "from": "packages/contracts/test/health.test.ts",
-    "to": "packages/contracts/fixtures/health.response.json",
-    "unresolvedTo": "../fixtures/health.response.json",
-    "dependencyTypes": ["local", "import"],
-    "rule": {
-      "severity": "error",
-      "name": "tests-through-entrypoints"
-    }
-  },
-  {
-    "type": "dependency",
     "from": "packages/convex/test/devices.ts",
     "to": "packages/convex/convex/_generated/api.js",
     "unresolvedTo": "../convex/_generated/api.js",
