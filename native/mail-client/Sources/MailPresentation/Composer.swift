@@ -167,7 +167,9 @@ private struct ComposeForm: View {
 
   @ViewBuilder private var tools: some View {
     Button(label("assets.attachFile"), systemImage: "paperclip") { model.picking = true }
-      .keyboardShortcut("a", modifiers: [.command, .shift])
+      #if os(macOS)
+        .keyboardShortcut("a", modifiers: [.command, .shift])
+      #endif
     Menu(label("actions"), systemImage: "ellipsis") {
       if !model.templates.isEmpty {
         Menu(label("templates.menu")) {

@@ -155,7 +155,7 @@
     let connections: [InboxConnection]
     public let outgoing: MacOutgoing?
     private let sendable: [String]
-    private let defaultSender: String?
+    public var defaultSender: String?
     private let profileAddresses: [String]
     private var index: Int
     private(set) var showingArchive = false
@@ -242,7 +242,7 @@
       guard let coordinator = model.window, let address = receivingAddress, selectedID == selection,
         let message = selectedMessage, sendable.contains(selection.thread.scope.connection.id)
       else { throw DraftFailure.stale }
-      let reader = try await coordinator.responseReader(selection, transfer: transfer)
+      let reader = try await coordinator.presentation(selection, transfer: transfer)
       guard coordinator === model.window, selectedID == selection,
         let headers = reader.correspondence,
         kind != .forward

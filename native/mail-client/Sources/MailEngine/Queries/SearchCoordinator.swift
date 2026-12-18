@@ -253,24 +253,6 @@ public actor SearchCoordinator {
     }
   }
 
-  package func responseReader(
-    _ id: MailboxProjection.ID,
-    transfer: @escaping @Sendable () -> any RemoteImages
-  ) async throws -> MessageReader {
-    let token = request
-    guard let source = sources[id.thread.scope],
-      let row = current.rows.first(where: { $0.id == id })
-    else { throw MailboxFailure.invalidated }
-    do {
-      let reader = try await source.worker.presentation(
-        row.source, in: source.inbox, transfer: transfer)
-      try check(token)
-      return reader
-    } catch MailboxFailure.deviceRevoked {
-      throw await revoke()
-    }
-  }
-
   public func select(_ ids: Set<MailboxProjection.ID>) throws {
     guard !changing, ids.isSubset(of: current.rows.map(\.id)) else {
       throw MailboxFailure.invalidated

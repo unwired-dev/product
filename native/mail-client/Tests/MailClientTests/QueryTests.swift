@@ -1649,6 +1649,9 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
     outgoing.folder = .outbox
     await outgoing.reload()
     #expect(outgoing.folder == nil && inbox.sender == "other")
+    // Another device can change the default while the window stays open.
+    inbox.defaultSender = "home"
+    #expect(inbox.sender == "home")
   }
 
   private struct NoTransfer: RemoteImages {

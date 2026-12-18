@@ -91,12 +91,17 @@ import Observation
         // A failed Draft publication stays local until a later activation or reconnect.
         Task { try? await refresh.drafts.synchronize() }
         // Activation and reconnect both publish the refreshed session, including when workers are reused.
-        if mail?.refresh === refresh, mail?.assistance === session.assistance {
-          mail?.synchronizeCollections()
-          return
-        }
         let account = current.account
         let windows = try adapter.macWindows(account: account)
+        if let mail, mail.refresh === refresh, mail.assistance === session.assistance {
+          // A new Default Sending Identity keeps the workers, windows and Drafts.
+          mail.identities = windows.identities
+          for inbox in UnwiredMac.shared.inboxes.compactMap(\.inbox) {
+            inbox.defaultSender = mail.defaultSender(inbox.profile)
+          }
+          mail.synchronizeCollections()
+          return
+        }
         var profiles = ["default": session.catalog.text("profiles.primary")]
         var styles = [String: (icon: String?, color: String?)]()
         for profile in try adapter.profiles(account: account.id) {
@@ -137,7 +142,7 @@ import Observation
   let refresh: RefreshCoordinator
   fileprivate let assistance: AssistanceSettings?
   let connections: [InboxConnection]
-  let identities: [MacIdentity]
+  fileprivate(set) var identities: [MacIdentity]
   let profiles: [String: String]
   let profileStyles: [String: (icon: String?, color: String?)]
   private let fallback: String
@@ -177,6 +182,10 @@ import Observation
     self.places = places
     self.assistance = assistance
     refresh.outgoingChanged = { [weak self] in self?.version += 1 }
+  }
+
+  func defaultSender(_ profile: String) -> String? {
+    identities.first { $0.profile == profile && $0.chosen }?.id
   }
 
   func profile(_ connection: InboxConnection) -> String {

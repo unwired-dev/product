@@ -145,7 +145,7 @@ import SwiftUI
       let next = MacInbox(
         profile: id, connections: connections,
         sendable: identities.filter(\.available).map(\.id),
-        defaultSender: identities.first(where: \.chosen)?.id,
+        defaultSender: mail.defaultSender(id),
         profileAddresses: identities.map(\.address), outgoing: outgoing, restoring: place)
     else { return }
     next.profiles = mail.profiles
