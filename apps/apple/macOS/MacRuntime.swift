@@ -50,19 +50,20 @@ import Observation
               profile: worker.scope.profile ?? "personal", id: worker.scope.connection.id,
               address: connection.address, available: true, chosen: false)
           }
-          mail = MacMail(
+          let created = MacMail(
             refresh: refresh, connections: connections, identities: identities,
             profiles: ["personal": "Personal", "work": "Work"].filter { profiles.contains($0.key) },
             profileStyles: ["personal": ("person", nil), "work": ("laptop", nil)],
             startupProfile: "personal", places: storage.places, collections: storage)
           // The populated frames show two Saved Searches in Personal.
-          if MacInboxFixture.seedsDrafts(for: scopes), let saved = mail?.collections["personal"],
+          if MacInboxFixture.seedsDrafts(for: scopes), let saved = created.collections["personal"],
             (try? await saved.searches())?.isEmpty == true
           {
             for (name, query) in [("Flights", "flights"), ("From Mum", "from:mum")] {
               try? await saved.save(name: name, query: query, view: .inboxes)
             }
           }
+          mail = created
         } catch {
           if !Task.isCancelled { bootstrap = nil }
         }

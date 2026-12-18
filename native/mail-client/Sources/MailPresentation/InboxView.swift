@@ -319,6 +319,10 @@ struct MailWindow<Document: View, Settings: View>: View {
       .id(attempt)
     #else
       .task(id: attempt) { await desktop?.observe() }
+      // Drafts and the Outbox replace the reader, so its summary goes.
+      .onChange(of: desktop?.outgoing?.folder != nil) {
+        if desktop?.outgoing?.folder != nil { model.dismissAssistance() }
+      }
     #endif
   }
 

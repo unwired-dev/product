@@ -1167,8 +1167,9 @@ the original From address and requires a usable sender before Send.
 AppKit restores Inbox windows by opaque UUID. The Product Account’s encrypted
 [window places](../../packages/mail-core/src/profile-windows.ts) keep at most
 32 entries. A missing Profile leaves its saved place intact. The Swift Inbox
-restores All Inboxes, an individual Inbox or its Gmail Archive. It checks the connection and
-message identity against local rows before restoring a selection.
+restores All Inboxes, Pins, a Unified Mailbox, or a mailbox's Inbox, folder, label or Gmail
+Archive. A view it cannot show opens All Inboxes without the selection. It checks the
+connection and message identity against local rows before restoring a selection.
 
 For a populated comparison, run the signed Mac pilot with
 `UNWIRED_MAC_DESIGN=1`. Set `UNWIRED_MAC_APPEARANCE=light` or

@@ -974,6 +974,33 @@
     #expect(restored.selectedID == archived)
     restored.run(.allInboxes)
     #expect(restored.destination == .allInboxes && restored.selectedID == nil)
+
+    // The React Native client names the selection's own folder in a Unified Mailbox.
+    func written(_ view: String) throws -> MacPlace {
+      let json = """
+        {"profile":"personal","view":\(view),
+         "selected":{"mailbox":"two","id":"132","folder":"ARCHIVED"}}
+        """
+      return try JSONDecoder().decode(MacPlace.self, from: Data(json.utf8))
+    }
+    let shared = try #require(
+      MacInbox(
+        profile: "personal", connections: accounts,
+        restoring: try written(#"{"unified":"ARCHIVE"}"#)
+      ))
+    let sharedWatch = Task { await shared.observe() }
+    defer { sharedWatch.cancel() }
+    while shared.selectedID == nil { try await Task.sleep(for: .milliseconds(5)) }
+    #expect(shared.selectedID == archived)
+    // A view this window cannot show opens All Inboxes without the selection.
+    let unknown = try #require(
+      MacInbox(
+        profile: "personal", connections: accounts, restoring: try written(#"{"unified":"OTHER"}"#)
+      ))
+    let unknownWatch = Task { await unknown.observe() }
+    defer { unknownWatch.cancel() }
+    while unknown.place == nil { try await Task.sleep(for: .milliseconds(5)) }
+    #expect(unknown.destination == .allInboxes && unknown.place?.selected == nil)
   }
 
   @Test func macPilotMoveAndUndoStayOnTheSelectedConnectionAcrossRelaunch() async throws {
