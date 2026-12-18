@@ -237,6 +237,8 @@ struct MailWindow<Document: View, Settings: View>: View {
                     mobile?.readerWidth = $0
                   }
               }
+              // Not on disappearance: a replaced window disappears after its successor is measured.
+              .onAppear { mobile?.sidebarWidth = 0 }
             } else {
               columns
             }
@@ -352,7 +354,6 @@ struct MailWindow<Document: View, Settings: View>: View {
           } action: {
             mobile?.sidebarWidth = max(0, $0)
           }
-          .onDisappear { mobile?.sidebarWidth = 0 }
         #endif
     } detail: {
       detail()
