@@ -19,20 +19,37 @@ public final class InterfaceCatalog {
   ) {
     self.defaults = defaults
     self.preferred = preferred
+    let tables = directory.map(Self.tables) ?? Tables(catalogs: [:], languages: [])
+    catalogs = tables.catalogs
+    languages = tables.languages
+  }
+
+  private struct Tables {
+    let catalogs: [String: [String: Any]]
+    let languages: [Language]
+  }
+
+  // Every window and scene shares one read of a catalog directory, so constructing a catalog on
+  // the main actor reads no file after the first.
+  private static var loaded: [URL: Tables] = [:]
+
+  private static func tables(_ directory: URL) -> Tables {
+    if let tables = loaded[directory] { return tables }
     func data(_ name: String) -> Data? {
-      guard let url = directory?.appending(path: name + ".json") else { return nil }
-      return try? Data(contentsOf: url)
+      try? Data(contentsOf: directory.appending(path: name + ".json"))
     }
     let manifest =
       data("languages").flatMap { try? JSONDecoder().decode([Language].self, from: $0) } ?? []
-    var loaded = [String: [String: Any]]()
+    var catalogs = [String: [String: Any]]()
     for code in Set(manifest.map(\.code) + ["en"]) {
       if let json = data(code) {
-        loaded[code] = try? JSONSerialization.jsonObject(with: json) as? [String: Any]
+        catalogs[code] = try? JSONSerialization.jsonObject(with: json) as? [String: Any]
       }
     }
-    catalogs = loaded
-    languages = manifest.filter { loaded[$0.code] != nil }
+    let tables = Tables(
+      catalogs: catalogs, languages: manifest.filter { catalogs[$0.code] != nil })
+    loaded[directory] = tables
+    return tables
   }
 
   public var override: String? {
