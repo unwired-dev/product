@@ -11,7 +11,7 @@ public actor MailboxWorker {
     var searchRevision: Int?
     var source: (segment: String?, original: InboxMessage)?
 
-    fileprivate func current(in state: InboxState) -> InboxMessage? {
+    func current(in state: InboxState) -> InboxMessage? {
       // A message moving to another connection has left every view of this one.
       if state.moving(message.id) { return nil }
       if let imap {

@@ -104,8 +104,12 @@ extension MailboxWorker {
   // Our copy is a Message-ID match at or above the mark. A renumbered folder proves nothing.
   func findCopy(_ folder: String, messageID: String, mark: Transfer.Mark) async throws -> UInt32? {
     guard let imap else { throw MailboxFailure.invalidated }
-    let matches: IMAPReader.Matches = try await imap.session {
-      try await $0.read(.sent(folder, messageID: messageID))
+    // A refused search proves nothing about an earlier APPEND: leave the move unresolved.
+    let matches: IMAPReader.Matches
+    do {
+      matches = try await imap.session { try await $0.read(.sent(folder, messageID: messageID)) }
+    } catch IMAPFailure.rejected, IMAPFailure.missingFolder {
+      throw MailboxFailure.unavailable
     }
     try matches.validate(limit: 2)
     guard matches.uidValidity == mark.uidValidity else { throw TransferFailure.renumbered }
@@ -170,7 +174,8 @@ extension MailboxWorker {
       profile: owner.profile, folder: folder, epoch: target.scope.connection.epoch)
     let id = UUID()
     try await update(expectedRevision: row.searchRevision) { state in
-      guard let message = state.projected.first(where: row.message.identifies),
+      // Search and history rows of a message still in the Inbox resolve as well as cached ones.
+      guard let message = row.current(in: state),
         message.inView("INBOX"), !message.isDraft,
         state.pending?.contains(where: { $0.message.id == message.id }) != true
       else { throw MailboxFailure.invalidated }
@@ -240,7 +245,14 @@ extension MailboxWorker {
   func dispatchTransfers() async throws {
     guard readsSource else { return }
     for item in try await read().1.transfers ?? [] where !item.isBlocked {
-      guard let target = await TransferPeers.shared.worker(item.destination) else { continue }
+      guard let target = await TransferPeers.shared.worker(item.destination) else {
+        // An unreachable destination counts as a failed attempt, so the move can block for the
+        // person to retry or discard instead of hiding the message indefinitely.
+        var waited = item
+        waited.attempts += 1
+        try? await replace(item, with: waited)
+        continue
+      }
       do {
         try await run(item, into: target)
       } catch let failure as MailboxFailure where [.deviceRevoked, .cancelled].contains(failure) {
