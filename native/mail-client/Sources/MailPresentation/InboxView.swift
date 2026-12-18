@@ -70,6 +70,8 @@ public struct MailColors {
   public var panel: Color { token(0xF8F8F8, 0x1A1A1A) }
   public var focusRing: Color { accent.opacity(scheme == .light ? 0.32 : 0.28) }
   public var quiet: Color { scheme == .light ? .black.opacity(0.05) : .white.opacity(0.06) }
+  /// A control on a selected row, darker so its white label keeps its contrast.
+  var selectedQuiet: Color { .black.opacity(0.2) }
   var unread: Color { token(0x3A3D44, 0x7A7E88) }
   var rule: Color { token(0xE5E5E5, 0x353535) }
   var monogram: Color { token(0x15171B, 0x6A6E78) }

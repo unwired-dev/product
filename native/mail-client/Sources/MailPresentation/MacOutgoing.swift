@@ -208,19 +208,11 @@
             .foregroundStyle(selected ? Color.white : colors.primary)
         }.buttonStyle(.plain)
         if let entry, editable(entry) {
-          Button {
+          Button(catalog.text(entry.state == .waiting ? "outbox.undo" : "outbox.edit")) {
             Task { await self.undo(entry) }
-          } label: {
-            // The selected row is dark in both appearances, and a native bezel ignores that.
-            Text(catalog.text(entry.state == .waiting ? "outbox.undo" : "outbox.edit"))
-              .foregroundStyle(selected ? Color.white : colors.primary)
-              .padding(.horizontal, 12).frame(height: 24)
-              .background(
-                selected ? MailColors(scheme: .dark).quiet : colors.quiet,
-                in: .rect(cornerRadius: 6)
-              )
-              .contentShape(Rectangle())
-          }.buttonStyle(.plain).disabled(returning.contains(entry.id))
+          }
+          .buttonStyle(OutboxButtonStyle(colors: colors, selected: selected))
+          .disabled(returning.contains(entry.id))
         }
       }
       .padding(.leading, 22).padding(.trailing, 12).frame(minHeight: 68)
@@ -317,6 +309,22 @@
       } else {
         MacNoThread(colors: colors)
       }
+    }
+  }
+
+  /// A native bezel follows the window, so it has no visible edge on a selected row in Light.
+  private struct OutboxButtonStyle: ButtonStyle {
+    let colors: MailColors
+    let selected: Bool
+    @Environment(\.isEnabled) private var enabled
+
+    func makeBody(configuration: Configuration) -> some View {
+      configuration.label.lineLimit(1).fixedSize()
+        .foregroundStyle(selected ? .white : colors.primary)
+        .padding(.horizontal, 12).padding(.vertical, 4).frame(minHeight: 24)
+        .background(selected ? colors.selectedQuiet : colors.quiet, in: .rect(cornerRadius: 6))
+        .contentShape(.rect(cornerRadius: 6))
+        .opacity(!enabled ? 0.35 : configuration.isPressed ? 0.6 : 1)
     }
   }
 #endif
