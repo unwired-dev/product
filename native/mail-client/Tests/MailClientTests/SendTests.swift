@@ -97,6 +97,8 @@ import Testing
   var submissions = [FrozenMessage]()
   var answer = Submission.response(GmailReply(status: 200, body: #"{"id":"sent"}"#))
   var evidence = [String]()
+  // Replaces Gmail's Sent list, or one message's metadata.
+  var gmailSent: (list: Bool, body: String)?
   var checks = 0
   var interrupt: ((String) -> Bool)?
   var lostWrite = false
@@ -185,6 +187,7 @@ import Testing
 
   func sent(_ mailbox: DeliveryMailbox, message: String?) async throws -> GmailReply {
     if let message {
+      if let gmailSent, !gmailSent.list { return GmailReply(status: 200, body: gmailSent.body) }
       let type = "multipart/mixed; boundary=\"\(evidence[Int(message) ?? 0])\""
       let fields: [String: Any] = [
         "id": message, "payload": ["headers": [["name": "Content-Type", "value": type]]],
@@ -195,6 +198,7 @@ import Testing
     }
     checks += 1
     onRequest?()
+    if let gmailSent, gmailSent.list { return GmailReply(status: 200, body: gmailSent.body) }
     let ids = evidence.indices.map { ["id": String($0)] }
     return GmailReply(
       status: 200,
@@ -843,6 +847,38 @@ func knownAnswerRetriesOnlyStorage(status: Int) async throws {
     await processor.resume()
     #expect(vault.submissions == [entry.message, entry.message] && vault.claims.count == 1)
   }
+}
+
+enum MalformedSent: CaseIterable { case graph, gmailList, gmailMessage }
+
+// The provider may hold the message, so an unreadable lookup neither confirms nor sends it.
+@Test(arguments: MalformedSent.allCases, ["<html>", "{\"value\":1,\"messages\":1}"])
+@MainActor func malformedSentLookupIsInconclusiveForEveryProvider(
+  lookup: MalformedSent, body: String
+) async throws {
+  let vault = DeliveryFixture()
+  vault.provider = lookup == .graph ? .microsoft : .gmail
+  let entry = try await vault.admit()
+  vault.time = entry.sendAt
+  vault.answer = .unknown
+  vault.graphPage = GmailReply(status: 200, body: body)
+  vault.evidence = [entry.boundary ?? ""]
+  vault.gmailSent = (lookup == .gmailList, body)
+  let processor = vault.reopen()
+  defer { processor.pause() }
+  await processor.resume()
+  #expect(try await processor.list(profile: "personal").first?.state == .unknown)
+  func lookups() -> Int { vault.checks + vault.graphQueries.count }
+  #expect(lookups() == 1)
+  // Like any inconclusive lookup, it waits for the next activation instead of a timer.
+  vault.time += 60_000
+  await processor.processDue()
+  #expect(lookups() == 1)
+  vault.gmailSent = nil
+  vault.graphPage = GmailReply(status: 200, body: #"{"value":[{"id":"copy"}]}"#)
+  await processor.resume()
+  #expect(try await processor.list(profile: "personal").isEmpty)
+  #expect(lookups() == 2 && vault.submissions == [entry.message])
 }
 
 @Test @MainActor func graphLostReplyRequiresOneCompleteSentItemsMatch() async throws {

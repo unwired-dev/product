@@ -26,16 +26,47 @@ import PrivateInbox
 
   // Never forward an SDK error, response body or transport URL to the engine.
   public static func sessionFailure(_ error: any Error) -> SessionFailure {
-    if let failure = error as? SessionFailure { return failure }
-    if let refusal = error as? SessionVault.Refusal {
-      switch refusal {
-      case .stale: return .staleAuthentication
-      case .refused: return .removalRefused
-      case .appleRequired: return .appleRequired
-      case .aborted: return .deletionAborted
+    switch error {
+    case let failure as SessionFailure: failure
+    case SessionVault.Refusal.stale: .staleAuthentication
+    case SessionVault.Refusal.refused: .removalRefused
+    case SessionVault.Refusal.appleRequired: .appleRequired
+    case SessionVault.Refusal.aborted: .deletionAborted
+    case let failure as RegistrationError:
+      switch failure {
+      case .cancelled: .cancelled
+      case .declined: .declined
+      case .gmailUnavailable: .mailboxUnavailable
+      case .invalidIdentity: .invalidIdentity
+      case .identityOwned: .identityOwned
+      case .staleAuthentication: .staleAuthentication
+      case .alreadyConnected: .alreadyConnected
+      case .revoked: .revoked
+      case .deleted: .deleted
+      case .removalRefused: .removalRefused
+      case .appleAuthorizationRequired: .appleRequired
+      case .unavailable, .recoveryKeyMismatch, .enrollmentCodeInvalid, .enrollmentUnavailable,
+        .pendingDeviceUnavailable:
+        .unavailable
       }
+    case let failure as ImapFailure:
+      switch failure {
+      case .authentication: .imapRefused
+      case .insecure: .imapInsecure
+      case .offline: .offline
+      case .changed, .missing, .tooLarge, .unsupported, .rejected, .interrupted: .unavailable
+      }
+    case let failure as SmtpFailure:
+      switch failure {
+      case .authentication: .smtpRefused
+      case .insecure: .smtpInsecure
+      case .offline: .offline
+      case .rejected: .unavailable
+      }
+    case PrivateInboxError.locked: .locked
+    case is CancellationError, URLError.cancelled: .cancelled
+    default: SessionVault.isOffline(error) ? .offline : .unavailable
     }
-    return SessionFailure(rawValue: SessionVault.failureCode(error)) ?? .unavailable
   }
 
   func read<T>(_ work: () throws -> T) throws -> T {

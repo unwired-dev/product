@@ -32,7 +32,7 @@ final class UnwiredAssistance: NSObject {
   func availability(
     _ resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock
   ) {
-    resolve(LocalMailModels.unavailable() ?? "available")
+    resolve(LocalMailModels.unavailable()?.rawValue ?? "available")
   }
 
   // Whether Apple Private Cloud Compute could serve this device now. Only reads its state: no
@@ -60,7 +60,7 @@ final class UnwiredAssistance: NSObject {
     // Preserve the serial bridge's call order when registering and cancelling requests.
     DispatchQueue.main.async {
       if let reason = LocalMailModels.unavailable() {
-        reject(reason, "On-device assistance is unavailable.", nil)
+        reject(reason.rawValue, "On-device assistance is unavailable.", nil)
         return
       }
       start(request) {
@@ -71,7 +71,8 @@ final class UnwiredAssistance: NSObject {
           resolve(text)
         } catch {
           reject(
-            LocalMailModels.code(error), "On-device assistance could not create a result.", nil)
+            LocalMailModels.failure(error).rawValue,
+            "On-device assistance could not create a result.", nil)
         }
       }
     }
@@ -139,7 +140,7 @@ final class UnwiredAssistance: NSObject {
           resolve(["source": result.source, "text": result.text])
         } catch {
           reject(
-            LocalMailModels.translationCode(error), "The translation could not be created.", nil)
+            LocalMailModels.failure(error).rawValue, "The translation could not be created.", nil)
         }
       }
     }

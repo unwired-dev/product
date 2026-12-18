@@ -82,15 +82,13 @@ private struct AppleDrafts: DeliveryOperations {
       throw DraftFailure.missingAsset
     } catch PrivateInboxError.conflict { throw DraftFailure.stale } catch PrivateInboxError
       .invalidStore
-    { throw DraftFailure.invalid } catch {
-      throw SessionFailure(rawValue: SessionVault.failureCode(error)) ?? .unavailable
-    }
+    { throw DraftFailure.invalid } catch { throw AppleSession.sessionFailure(error) }
   }
 
   func profile(_ connection: String) throws -> String {
     do { return try access.profile(connection) } catch PrivateInboxError.mailboxInvalidated {
       throw DraftFailure.stale
-    } catch { throw SessionFailure(rawValue: SessionVault.failureCode(error)) ?? .unavailable }
+    } catch { throw AppleSession.sessionFailure(error) }
   }
 
   func read() async throws -> (revision: Int, document: String?) { try await run(access.read) }
@@ -242,9 +240,9 @@ extension AppleDrafts: UnsubscribeOperations {
       return .response(GmailReply(status: reply.status, body: reply.body))
     } catch PrivateInboxError.deliveryUnknown { return .unknown } catch PrivateInboxError
       .attachmentMissing
-    { return .assets } catch PrivateInboxError.tooLarge { return .tooLarge } catch {
-      return SessionVault.failureCode(error) == "gmail-unavailable" ? .authorization : .unavailable
-    }
+    { return .assets } catch PrivateInboxError.tooLarge { return .tooLarge } catch RegistrationError
+      .gmailUnavailable
+    { return .authorization } catch { return .unavailable }
   }
 
   func prepare(
