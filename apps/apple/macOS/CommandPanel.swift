@@ -252,7 +252,7 @@ struct CommandPanel: View {
     let contentHeight = rows.count * 28 + groups.count * 26 + (divider == nil ? 0 : 9)
     VStack(alignment: .leading, spacing: 6) {
       HStack(spacing: 10) {
-        Image(systemName: "command").frame(width: 14).foregroundStyle(colors.primary)
+        Image(systemName: "command").font(.system(size: 11)).frame(width: 14).foregroundStyle(colors.primary)
           .accessibilityHidden(true)
         if moving {
           Text(catalog.text("commands.moveChip")).fontWeight(.semibold).foregroundStyle(.white)
@@ -387,11 +387,14 @@ struct CommandPanel: View {
     )
     .replacingOccurrences(of: "⇧", with: catalog.text("shortcuts.key.shift") + " ")
     .replacingOccurrences(of: "⌫", with: catalog.text("shortcuts.key.delete"))
+    // The frames draw the magnifiers larger than the other symbols.
+    let symbol: CGFloat = entry.symbol.hasSuffix(".magnifyingglass") ? 14 : 12
     return Button {
       invoke(entry)
     } label: {
       HStack(spacing: 10) {
-        Image(systemName: entry.symbol).resizable().scaledToFit().frame(width: 14, height: 14)
+        Image(systemName: entry.symbol).resizable().scaledToFit().frame(width: symbol, height: symbol)
+          .frame(width: 14)
         Text(entry.title).lineLimit(1).opacity(entry.disabled ? 0.35 : 1)
         if let detail = entry.detail {
           Text(detail).foregroundStyle(active ? Color.white : colors.secondary)

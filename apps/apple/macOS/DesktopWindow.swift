@@ -132,7 +132,9 @@ import SwiftUI
     let identities = mail.identities.filter { $0.profile == id }
     let outgoing = MacOutgoing(profile: id, runtime: mail.refresh, catalog: catalog) {
       [weak self, weak mail] draft in
-      guard let self, self.mail === mail, profile == id else { return }
+      // Its own row must not ask about the Draft that is already open.
+      guard let self, self.mail === mail, profile == id, composer?.draft.id != draft.id
+      else { return }
       Task {
         guard await self.finishDraft(), self.profile == id, self.mail === mail else { return }
         do { try await self.openDraft(.existing(draft)) } catch { self.showFailure() }
