@@ -103,8 +103,10 @@ public actor MailboxWorker {
   private var bodyObservers = [UUID: @Sendable () -> Void]()
   private var searches = [UUID: UUID]()
   private var undoable = [UUID: Undo]()
+  // Cross-provider moves this process completed, until their Undo is used or replaced.
+  var moved = [UUID: (transfer: Transfer, uid: UInt32)]()
   private var undoInFlight = Set<UUID>()
-  private var published: InboxState?
+  private(set) var published: InboxState?
   private var latest = (revision: -1, cacheOnly: false, publication: 0)
   let reads = ReadScheduler()
   private var gmail: GmailReader {
@@ -208,7 +210,7 @@ public actor MailboxWorker {
 
   func takeSpamFailure(in inbox: Inbox) -> Bool { spamFailures.remove(inbox.id) != nil }
 
-  private var rejected: UUID? {
+  var rejected: UUID? {
     didSet {
       if let rejected {
         if let origin = spamOrigins.removeValue(forKey: rejected) {
@@ -421,7 +423,8 @@ public actor MailboxWorker {
           },
           pending: progress.pending,
           blocked: blockedMove?.token
-            ?? state.pending?.first.flatMap { $0.count >= 5 ? $0.id : nil },
+            ?? state.pending?.first.flatMap { $0.count >= 5 ? $0.id : nil }
+            ?? state.transfers?.first { $0.blocked == true }?.id,
           rejected: rejected, labels: state.labels ?? [],
           labelsLimited: state.labelsLimited == true, graphRoles: Set(roles.values),
           imapRoles: imapRoles, imap: folderState,
@@ -430,7 +433,7 @@ public actor MailboxWorker {
     }
   }
 
-  private func read(displayOnly: Bool = false) async throws -> (MailboxDocument, InboxState) {
+  func read(displayOnly: Bool = false) async throws -> (MailboxDocument, InboxState) {
     guard scope.profile == nil || scope.profile == owner.profile else {
       throw MailboxFailure.invalidated
     }
@@ -463,11 +466,14 @@ public actor MailboxWorker {
         return (document, state.snapshot())
       }
       var state = try InboxState.decode(document.document, owner: owner, graph: graph != nil)
-      if state.pending?.contains(where: { $0.owner != owner }) == true {
+      if state.pending?.contains(where: { $0.owner != owner }) == true
+        || state.transfers?.contains(where: { $0.owner != owner }) == true
+      {
         // Another device moved this connection. The new Profile can read the Inbox,
         // but never project, overwrite or send the previous Profile's pending actions.
         guard displayOnly, scope.profile == owner.profile else { throw MailboxFailure.invalidated }
         state.pending = nil
+        state.transfers = nil
         return (MailboxDocument(revision: document.revision, document: nil, cacheOnly: true), state)
       }
       return (document, state)
@@ -500,7 +506,7 @@ public actor MailboxWorker {
   }
 
   // Reapply just this transition to the winning document. Never replay a provider call.
-  private func update<Value>(
+  func update<Value>(
     expectedRevision: Int? = nil, settling: IMAPState.Settlement? = nil,
     rejection: UUID? = nil,
     _ change: (inout InboxState) throws -> Value
@@ -774,6 +780,9 @@ public actor MailboxWorker {
 
   func dispatch(_ recovery: (UUID, Recovery)?) async throws {
     if let imap { return try await dispatchIMAP(imap, recovery) }
+    var recovery = recovery
+    if let (id, action) = recovery, try await recoverTransfer(id, action) { recovery = nil }
+    try await dispatchTransfers()
     if let (id, action) = recovery {
       try await update { state in
         guard let head = state.pending?.first, head.id == id, head.count >= 5 else {
@@ -1539,7 +1548,7 @@ extension MailboxWorker {
     }
   }
 
-  private func changeIMAP(
+  func changeIMAP(
     expectedRevision: Int? = nil, settling: IMAPState.Settlement? = nil,
     rejection: UUID? = nil,
     _ operation: (inout IMAPState) throws -> Void

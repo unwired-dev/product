@@ -12,7 +12,7 @@ struct IMAPReader: Sendable {
       try Task.checkCancellation()
       let data = try await transport.imap(request, session: id)
       switch request {
-      case .move, .copy, .mark, .expunge: break
+      case .move, .copy, .mark, .expunge, .append: break
       default: try Task.checkCancellation()
       }
       guard let result = try? JSONDecoder().decode(T.self, from: data) else {

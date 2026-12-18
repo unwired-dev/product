@@ -49,6 +49,12 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
   func interruptSegment() { failSegment = true }
   func refuseDeletion(_ value: Bool) { rejectDeletion = value }
   private(set) var changes = [String]()
+  // Messages moved in from another connection, and the UIDs each Message-ID has here.
+  private(set) var appended = [(folder: String, bytes: Data, flags: [IMAPRequest.Flag], date: Date?)]()
+  private var copies = [String: [UInt32]]()
+  private var loseAppendReply = false
+  func holdCopy(of messageID: String, uid: UInt32) { copies[messageID, default: []].append(uid) }
+  func loseAppend() { loseAppendReply = true }
 
   func cancelOnReply() { cancelReply = true }
   func setFlags(_ values: [String]) { flags = values }
@@ -176,6 +182,25 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
       #expect(["INBOX", "Filed", "Saved"].contains(folder))
       return try json([
         "uidValidity": folder == "Saved" ? archiveValidity : validity, "uids": [3], "total": 1,
+      ])
+    case .sent(let folder, let id) where folder != "Filed":
+      let uids = (copies[id] ?? []).sorted(by: >)
+      return try json([
+        "uidValidity": folder == "Saved" ? archiveValidity : validity,
+        "uids": Array(uids.prefix(2)), "total": uids.count,
+      ])
+    case .append(let folder, let message, let flags, let date):
+      appended.append((folder, message, flags, date))
+      let assigned = UInt32(next)
+      next += 1
+      let header = String(decoding: message, as: UTF8.self).firstMatch(of: #/Message-ID: <(.+?)>/#)
+      copies[String(try #require(header).1), default: []].append(assigned)
+      if loseAppendReply {
+        loseAppendReply = false
+        throw MailboxFailure.unavailable
+      }
+      return try json([
+        "uidValidity": folder == "Saved" ? archiveValidity : validity, "uid": assigned,
       ])
     case .sent(let folder, let id):
       #expect(folder == "Filed")

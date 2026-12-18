@@ -94,8 +94,11 @@ protocol ImapSession: Sendable {
   // without UIDVALIDITY, and a text in a charset the server cannot search.
   func search(_ folder: String, for criterion: ImapSearchCriterion, newest: Int) async throws
     -> ImapMatches
-  // Appends the message to the folder, marked read.
-  func append(_ folder: String, message: Data) async throws
+  // Appends the message to the folder byte for byte, with the flags and received date given, and
+  // returns where APPENDUID says it went when the server reports it. Once sent, a failure other than
+  // the server's refusal leaves it uncertain whether the message arrived.
+  func append(_ folder: String, message: Data, flags: [ImapStoredFlag], date: Date?) async throws
+    -> ImapCopy?
   func close() async
 }
 
@@ -348,12 +351,24 @@ enum ImapStoredFlag: String, Sendable {
       }
     }
 
-    func append(_ folder: String, message: Data) async throws {
-      try await run { server in
-        _ = try await server.append(
-          rawMessage: String(decoding: message, as: UTF8.self), to: folder, flags: [.seen],
-          internalDate: nil)
+    func append(_ folder: String, message: Data, flags: [ImapStoredFlag], date: Date?)
+      async throws -> ImapCopy?
+    {
+      let stored = flags.map { flag -> Flag in
+        switch flag {
+        case .seen: .seen
+        case .flagged: .flagged
+        case .deleted: .deleted
+        }
       }
+      let result = try await run { server in
+        try await server.append(
+          rawMessage: message, to: folder, flags: stored, internalDate: date)
+      }
+      guard let validity = result.uidValidity?.value, validity > 0, result.uids.count == 1,
+        let uid = result.firstUID?.value, uid > 0
+      else { return nil }
+      return ImapCopy(uidValidity: validity, uid: uid)
     }
 
     func idle(folder: String, seconds: Int) async throws -> [String] {
@@ -642,10 +657,26 @@ extension RegistrationStore {
     let message = try await outgoingMessage(segments: segments, owner: product.productAccountId)
     try await requireTrustedDevice(product)
     guard permitted() else { throw RegistrationError.unavailable }
-    try await imapCommand(
+    _ = try await imapCommand(
       session, connection: connection, address: address, generation: generation
-    ) { try await $0.append(folder, message: message) }
+    ) { try await $0.append(folder, message: message, flags: [.seen], date: nil) }
     return [:]
+  }
+
+  // Appends a message moved from another Mailbox Connection, byte for byte. Filing it is a
+  // provider write, so it needs a current device proof. The bytes are never stored or logged.
+  func imapAppendMoved(
+    connection: String, address: String, generation: String, session: String, folder: String,
+    message: Data, flags: [ImapStoredFlag], date: Date?
+  ) async throws -> [String: Any] {
+    guard Self.imapFolderName(folder), !message.isEmpty, message.count <= 40 * 1024 * 1024,
+      !flags.contains(.deleted)
+    else { throw RegistrationError.unavailable }
+    try await requireTrustedDevice(try mailboxAccount(connection))
+    return Self.receiptReply(
+      try await imapCommand(
+        session, connection: connection, address: address, generation: generation
+      ) { try await $0.append(folder, message: message, flags: flags, date: date) })
   }
 
   private nonisolated static func imapUids(_ uids: [UInt32]) -> Bool {
