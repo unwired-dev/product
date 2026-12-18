@@ -406,6 +406,7 @@ struct CommandPanel: View {
             active ? .white.opacity(scheme == .light ? 0.85 : 0.91) : colors.secondary)
         if entry.picker && !entry.disabled {
           Image(systemName: "chevron.right").font(.system(size: 10)).frame(width: 14)
+            .foregroundStyle(active ? Color.white : colors.secondary)
         }
       }
       .padding(.horizontal, 10).frame(height: 28).contentShape(Rectangle())
