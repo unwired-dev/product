@@ -455,7 +455,7 @@ private let sender = Draft.Sender(
     let other = try await repository.open(id: model.draft.id, profile: "personal")
     var older = other.value
     older.subject = "Older"
-    older.updatedAt += 1
+    older.updatedAt -= 1
     try other.edit(older)
     model.edit { $0.subject = "Newest" }
     let edits = [try #require(model.retire()), try #require(other.retire(older))]
