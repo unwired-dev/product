@@ -24,7 +24,7 @@ struct SmtpAccount: Codable, Equatable, Sendable {
 }
 
 // Why an SMTP login or submission ended before the server could have accepted the message.
-enum SmtpFailure: Error, Equatable {
+public enum SmtpFailure: Error, Equatable {
   // The server refused the user name and password.
   case authentication
   // TLS could not be established with a verified certificate, or STARTTLS was not offered.

@@ -648,12 +648,16 @@ func interruptedInvitationOnlyChecksSent(provider: DeliveryProvider) async throw
   vault.access = .verified
   #expect(try await vault.reopen().respond(.accepted, to: reopened) == .unknown(answer))
   vault.evidence = [try #require(answer.boundary)]
+  vault.graphPage = .init(status: 200, body: "<html>")
+  vault.gmailSent = (true, "<html>")
+  #expect(try await vault.reopen().checkResponse(reopened) == .unknown(answer))
   vault.graphPage = .init(status: 200, body: #"{"value":[{"id":"copy"}]}"#)
+  vault.gmailSent = nil
   let result = try await vault.reopen().checkResponse(reopened)
   guard case .sent = result else { Issue.record("Sent copy was ignored"); return }
   #expect(try await vault.reopen().respond(.tentative, to: reopened) == result)
   #expect(vault.submissions.count == 1 && vault.claims.isEmpty)
-  #expect(vault.graphQueries.count == (provider == .microsoft ? 1 : 0))
+  #expect(vault.graphQueries.count == (provider == .microsoft ? 2 : 0))
 }
 
 @Test @MainActor func oneClickRequiresCurrentConfirmation() async throws {

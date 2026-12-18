@@ -615,9 +615,12 @@ import MailDomain
     guard permitted() else { return }
     let mailbox = try await verified(entry)
     guard permitted() else { return }
-    if let id = try await DeliveryReconciler(vault: vault).find(
-      unknown, from: mailbox, permitted: permitted)
-    {
+    let found: String?
+    do {
+      found = try await DeliveryReconciler(vault: vault).find(
+        unknown, from: mailbox, permitted: permitted)
+    } catch is DeliveryReconciler.MalformedReply { found = nil }
+    if let id = found {
       try await record(.sent(id), for: unknown, permitted: permitted)
     } else if permitted() {
       // An inconclusive lookup consumes checks that joined it. Only a

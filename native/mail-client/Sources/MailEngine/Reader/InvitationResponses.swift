@@ -279,9 +279,12 @@ extension OutboxProcessor {
       let domain = mailbox.address.split(separator: "@").last
     else { return status }
     let id = String(match.1) + "@" + String(domain)
-    let found = try await DeliveryReconciler(vault: vault).find(
-      boundary: boundary, messageId: id,
-      from: mailbox, permitted: { [self] in (try? sender(for: context)) == mailbox })
+    let found: String?
+    do {
+      found = try await DeliveryReconciler(vault: vault).find(
+        boundary: boundary, messageId: id,
+        from: mailbox, permitted: { [self] in (try? sender(for: context)) == mailbox })
+    } catch is DeliveryReconciler.MalformedReply { found = nil }
     guard found != nil else { return status }
     let receipt = answer.confirmed(now().rounded(.down))
     try await reader.saveResponse(receipt, replacing: answer, revision: answer)

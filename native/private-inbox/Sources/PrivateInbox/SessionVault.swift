@@ -46,6 +46,11 @@ import Foundation
     return RegistrationStore.rejectionCode(error)
   }
 
+  /// Whether a known transport failure kept the request from its provider.
+  public static func isOffline(_ error: any Error) -> Bool {
+    RegistrationStore.transientMailboxFailure(error)
+  }
+
   // Waits first for Keychain reads queued at unlock, so restoration reads none on the main actor.
   public func beginRestoration() async {
     await DeviceKeychain.Items.settle()

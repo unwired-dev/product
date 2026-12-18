@@ -155,28 +155,39 @@ public enum LocalMailModels {
     #endif
   }
 
+  // Why the model or Translation gave no result. The React Native bridge sends the raw values.
+  public enum Failure: String, Error {
+    case ineligible = "device-ineligible"
+    case disabled = "assistance-disabled"
+    case notReady = "model-not-ready"
+    case locale = "unsupported-locale"
+    // A request in a language the model cannot write, or a result in another language. Either is
+    // reported rather than silently answering in a language the person did not use.
+    case language = "unsupported-language"
+    // The text cannot be edited without guessing; no model-written reason leaves the binding.
+    case clarification = "needs-clarification"
+    case notInstalled = "not-installed"
+    case unsupportedPair = "unsupported-pair"
+    case unidentified = "unidentified-language"
+    case sameLanguage = "same-language"
+    case refused, cancelled, unavailable
+  }
+
   // The reason the system model cannot run now, or nil when it can.
-  public static func unavailable() -> String? {
+  public static func unavailable() -> Failure? {
     #if UNWIRED_ASSISTANCE_MOCK
       return nil
     #else
       let model = SystemLanguageModel.default
       switch model.availability {
-      case .available: return model.supportsLocale() ? nil : "unsupported-locale"
-      case .unavailable(.deviceNotEligible): return "device-ineligible"
-      case .unavailable(.appleIntelligenceNotEnabled): return "assistance-disabled"
-      case .unavailable(.modelNotReady): return "model-not-ready"
-      case .unavailable: return "model-not-ready"
+      case .available: return model.supportsLocale() ? nil : .locale
+      case .unavailable(.deviceNotEligible): return .ineligible
+      case .unavailable(.appleIntelligenceNotEnabled): return .disabled
+      case .unavailable(.modelNotReady): return .notReady
+      case .unavailable: return .notReady
       }
     #endif
   }
-
-  // A request in a language the model cannot write, or a result in another language. Either is
-  // reported rather than silently answering in a language the person did not use.
-  private struct UnsupportedLanguage: Error {}
-
-  // The text cannot be edited without guessing; no model-written reason leaves the binding.
-  private struct NeedsClarification: Error {}
 
   private static let clarificationInstructions = """
     You check whether a person's email text can be edited without guessing. The JSON request has \
@@ -225,14 +236,14 @@ public enum LocalMailModels {
       var instructions = operation.instructions
       if let source {
         guard SystemLanguageModel.default.supportsLocale(Locale(identifier: source.rawValue)) else {
-          throw UnsupportedLanguage()
+          throw Failure.language
         }
         // Without the language named, the model answers in English.
         let name = Locale(identifier: "en").localizedString(forLanguageCode: source.rawValue)
         instructions += " Respond in \(name ?? source.rawValue)."
       }
       if operation.asksForClarification, try await needsClarification(input) {
-        throw NeedsClarification()
+        throw Failure.clarification
       }
       try Task.checkCancellation()
       let session = LanguageModelSession(instructions: instructions)
@@ -242,27 +253,28 @@ public enum LocalMailModels {
           temperature: 0, maximumResponseTokens: operation.maximumResponseTokens)
       ).content
       if let source, let written = language(of: text), written != source {
-        throw UnsupportedLanguage()
+        throw Failure.language
       }
       return text
     #endif
   }
 
-  public static func code(_ error: any Error) -> String {
-    if error is CancellationError { return "cancelled" }
-    if error is UnsupportedLanguage { return "unsupported-language" }
-    if error is NeedsClarification { return "needs-clarification" }
+  public static func failure(_ error: any Error) -> Failure {
     switch error {
-    case LanguageModelError.guardrailViolation, LanguageModelError.refusal: return "refused"
-    // availability() has already checked the device's language, so this is the request's.
-    case LanguageModelError.unsupportedLanguageOrLocale: return "unsupported-language"
-    case is SystemLanguageModel.Error: return "model-not-ready"
-    default: return "unavailable"
+    case let failure as Failure: failure
+    case is CancellationError: .cancelled
+    case LanguageModelError.guardrailViolation, LanguageModelError.refusal: .refused
+    // unavailable() has already checked the device's language, so this is the request's.
+    case LanguageModelError.unsupportedLanguageOrLocale: .language
+    case is SystemLanguageModel.Error: .notReady
+    case TranslationError.notInstalled: .notInstalled
+    case TranslationError.unableToIdentifyLanguage: .unidentified
+    case TranslationError.unsupportedSourceLanguage, TranslationError.unsupportedTargetLanguage,
+      TranslationError.unsupportedLanguagePairing:
+      .unsupportedPair
+    default: .unavailable
     }
   }
-
-  // A translation that cannot run, with the code the app maps to its explanation.
-  private struct TranslationUnavailable: Error { let code: String }
 
   // Translates with installed languages only: a supported pair that is not downloaded is
   // reported, never downloaded here, so nothing leaves the device.
@@ -276,16 +288,16 @@ public enum LocalMailModels {
       let recognizer = NLLanguageRecognizer()
       recognizer.processString(input)
       guard let detected = recognizer.dominantLanguage, detected != .undetermined else {
-        throw TranslationUnavailable(code: "unidentified-language")
+        throw Failure.unidentified
       }
       let source = Locale.Language(identifier: detected.rawValue)
       if source.isEquivalent(to: target) {
-        throw TranslationUnavailable(code: "same-language")
+        throw Failure.sameLanguage
       }
       switch await LanguageAvailability().status(from: source, to: target) {
       case .installed: break
-      case .supported: throw TranslationUnavailable(code: "not-installed")
-      default: throw TranslationUnavailable(code: "unsupported-pair")
+      case .supported: throw Failure.notInstalled
+      default: throw Failure.unsupportedPair
       }
       try Task.checkCancellation()
       let session = TranslationSession(installedSource: source, target: target)
@@ -298,19 +310,6 @@ public enum LocalMailModels {
       }
       return (source.minimalIdentifier, response.targetText)
     #endif
-  }
-
-  public static func translationCode(_ error: any Error) -> String {
-    if error is CancellationError { return "cancelled" }
-    if let unavailable = error as? TranslationUnavailable { return unavailable.code }
-    switch error {
-    case TranslationError.notInstalled: return "not-installed"
-    case TranslationError.unableToIdentifyLanguage: return "unidentified-language"
-    case TranslationError.unsupportedSourceLanguage, TranslationError.unsupportedTargetLanguage,
-      TranslationError.unsupportedLanguagePairing:
-      return "unsupported-pair"
-    default: return "unavailable"
-    }
   }
 
   public static func languages() async -> [(code: String, name: String)] {

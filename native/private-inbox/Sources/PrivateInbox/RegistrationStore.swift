@@ -4,7 +4,7 @@ import Foundation
   import UIKit
 #endif
 
-enum RegistrationError: Error {
+public enum RegistrationError: Error {
   case cancelled, declined, gmailUnavailable, invalidIdentity, unavailable
   // Linking: the identity belongs to another Product Account, or a sign-in is no longer recent.
   case identityOwned, staleAuthentication

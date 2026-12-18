@@ -33,7 +33,7 @@ struct ImapAccount: Codable, Equatable, Sendable {
 }
 
 // Why an IMAP operation ended; every other failure is unavailable.
-enum ImapFailure: Error, Equatable {
+public enum ImapFailure: Error, Equatable {
   // The server refused the user name and password.
   case authentication
   // The server could not be reached; a later attempt may succeed.

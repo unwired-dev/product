@@ -178,6 +178,14 @@ extension PrivateInboxTests {
           subject: "subject", nonce: "fresh-nonce", now: now)
       }
     }
+    for claims in ["not JSON", #"{"iss":"https://accounts.google.com"}"#] {
+      #expect(throws: RegistrationError.invalidIdentity) {
+        try IdentityTokenClaims.validate(
+          "header." + Data(claims.utf8).base64EncodedString() + ".signature",
+          issuers: IdentityTokenClaims.google, audience: "native-client", subject: "subject",
+          nonce: "fresh-nonce", now: now)
+      }
+    }
   }
 
   // The registration flow moved to TypeScript (packages/mail-core/test/registration-flow.test.ts).

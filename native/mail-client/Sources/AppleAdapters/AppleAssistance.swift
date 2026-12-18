@@ -25,13 +25,32 @@ private struct AppleConsent: AssistanceStore {
   }
 }
 
+extension AssistanceFailure {
+  fileprivate init(_ failure: LocalMailModels.Failure) {
+    self =
+      switch failure {
+      case .ineligible: .ineligible
+      case .disabled: .disabled
+      case .notReady: .notReady
+      case .locale: .locale
+      case .language: .language
+      case .clarification: .clarification
+      case .notInstalled: .notInstalled
+      case .unsupportedPair: .unsupportedPair
+      case .unidentified: .unidentified
+      case .sameLanguage: .sameLanguage
+      case .refused: .refused
+      case .cancelled: .cancelled
+      case .unavailable: .unavailable
+      }
+  }
+}
+
 public struct AppleAssistance: MailAssistanceEngine, MailTranslation {
   public init() {}
 
   public func checkAvailability() async throws {
-    if let reason = LocalMailModels.unavailable() {
-      throw AssistanceFailure(rawValue: reason) ?? .unavailable
-    }
+    if let reason = LocalMailModels.unavailable() { throw AssistanceFailure(reason) }
   }
 
   public func generate(_ input: String) async throws -> String {
@@ -40,7 +59,7 @@ public struct AppleAssistance: MailAssistanceEngine, MailTranslation {
     else { throw AssistanceFailure.unavailable }
     try Task.checkCancellation()
     do { return try await LocalMailModels.generate(operation, input) } catch {
-      throw AssistanceFailure(rawValue: LocalMailModels.code(error)) ?? .unavailable
+      throw AssistanceFailure(LocalMailModels.failure(error))
     }
   }
 
@@ -55,7 +74,7 @@ public struct AppleAssistance: MailAssistanceEngine, MailTranslation {
     do {
       return try await LocalMailModels.translation(text, to: Locale.Language(identifier: target))
     } catch {
-      throw AssistanceFailure(rawValue: LocalMailModels.translationCode(error)) ?? .unavailable
+      throw AssistanceFailure(LocalMailModels.failure(error))
     }
   }
 }

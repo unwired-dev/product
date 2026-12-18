@@ -22,8 +22,9 @@ struct IdentityTokenClaims: Decodable {
     var payload = String(parts[1]).replacingOccurrences(of: "-", with: "+").replacingOccurrences(
       of: "_", with: "/")
     payload += String(repeating: "=", count: (4 - payload.count % 4) % 4)
-    guard let bytes = Data(base64Encoded: payload) else { throw RegistrationError.invalidIdentity }
-    let claims = try JSONDecoder().decode(Self.self, from: bytes)
+    guard let bytes = Data(base64Encoded: payload),
+      let claims = try? JSONDecoder().decode(Self.self, from: bytes)
+    else { throw RegistrationError.invalidIdentity }
     guard issuers.contains(claims.iss), claims.aud == audience, claims.sub == subject,
       !subject.isEmpty, claims.exp.isFinite, claims.exp > now.timeIntervalSince1970,
       nonce == nil || claims.nonce == nonce

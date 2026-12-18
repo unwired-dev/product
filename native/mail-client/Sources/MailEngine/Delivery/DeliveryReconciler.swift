@@ -7,6 +7,15 @@ import MailDomain
 @MainActor struct DeliveryReconciler {
   let vault: any DeliveryOperations
 
+  /// A Sent reply that cannot be read, so it says nothing about whether the message was sent.
+  struct MalformedReply: Error {}
+
+  private func decode<T: Decodable>(_ reply: GmailReply) throws(MalformedReply) -> T {
+    do { return try JSONDecoder().decode(T.self, from: Data(reply.body.utf8)) } catch {
+      throw MalformedReply()
+    }
+  }
+
   private struct GraphPage: Decodable {
     let value: [GraphReader.ID]
     enum CodingKeys: String, CodingKey {
@@ -16,7 +25,7 @@ import MailDomain
 
     init(from decoder: Decoder) throws {
       let fields = try decoder.container(keyedBy: CodingKeys.self)
-      guard !fields.contains(.next) else { throw DraftFailure.invalid }
+      guard !fields.contains(.next) else { throw MalformedReply() }
       value = try fields.decode([GraphReader.ID].self, forKey: .value)
     }
   }
@@ -84,16 +93,17 @@ import MailDomain
       let path = GraphReader.root + GraphReader.path("SENT") + "/messages"
       let url = path + "?$filter=internetMessageId%20eq%20'%3C\(id)%3E'&$select=id&$top=2"
       let reply = try await vault.graphSent(mailbox, url: url)
-      guard permitted(), try vault.sender(mailbox.connection) == mailbox, reply.status == 200,
-        let copies = try? JSONDecoder().decode(GraphPage.self, from: Data(reply.body.utf8)).value,
-        copies.count == 1, GraphReader.valid(copies[0].id)
+      guard permitted(), try vault.sender(mailbox.connection) == mailbox, reply.status == 200
       else { return nil }
-      return copies[0].id
+      let page: GraphPage = try decode(reply)
+      guard page.value.count == 1, GraphReader.valid(page.value[0].id) else { return nil }
+      return page.value[0].id
     }
     guard let boundary else { return nil }
     let reply = try await vault.sent(mailbox, message: nil)
     guard reply.status == 200 else { return nil }
-    let ids = try JSONDecoder().decode(Page.self, from: Data(reply.body.utf8)).messages ?? []
+    let page: Page = try decode(reply)
+    let ids = page.messages ?? []
     guard ids.count <= 20, Set(ids.map(\.id)).count == ids.count else { return nil }
     var match: String?
     for item in ids {
@@ -103,7 +113,7 @@ import MailDomain
       let evidence = try await vault.sent(mailbox, message: item.id)
       if evidence.status == 404 { continue }
       guard evidence.status == 200 else { return nil }
-      let message = try JSONDecoder().decode(Metadata.self, from: Data(evidence.body.utf8))
+      let message: Metadata = try decode(evidence)
       guard message.id == item.id else { return nil }
       let types = (message.payload.headers ?? []).filter { $0.name.lowercased() == "content-type" }
       guard types.count <= 1 else { return nil }
