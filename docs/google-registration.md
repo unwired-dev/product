@@ -432,7 +432,7 @@ as well as its Inbox key.
 mise exec -- pnpm exec turbo run lint format check-types test --filter=// \
   --filter=@private-email/mobile... --filter=@private-email/macos... \
   --filter=@private-email/convex...
-mise exec -- pnpm test:native-runner
+mise exec -- pnpm test:legacy-hosts
 mise exec -- zsh native/private-inbox/integration/test.zsh ios
 ```
 

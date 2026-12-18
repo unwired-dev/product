@@ -6,8 +6,6 @@ import { fileURLToPath } from 'node:url';
 
 import * as Schema from 'effect/Schema';
 
-import { verifyPrivateInboxPins } from '../../../scripts/verify-private-inbox-pins.ts';
-
 const require = createRequire(import.meta.url);
 const root = path.resolve(
   process.argv[2] ?? fileURLToPath(new URL('../', import.meta.url)),
@@ -52,5 +50,4 @@ assert.deepEqual(
   ['GoogleSignIn'],
   'Review pods before expanding the Mac Podfile scope.',
 );
-verifyPrivateInboxPins();
 process.stdout.write('Verified host-only Mac autolinking and Podfile pods.\n');

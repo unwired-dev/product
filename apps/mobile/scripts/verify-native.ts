@@ -4,8 +4,6 @@ import { fileURLToPath } from 'node:url';
 
 import * as Schema from 'effect/Schema';
 
-import { verifyPrivateInboxPins } from '../../../scripts/verify-private-inbox-pins.ts';
-
 const root = process.argv[2] ?? fileURLToPath(new URL('../', import.meta.url));
 const autolinking = (command: string) =>
   execFileSync(
@@ -81,7 +79,6 @@ assert.deepEqual(
   ],
   'Unexpected React Native native modules.',
 );
-verifyPrivateInboxPins();
 process.stdout.write(
   `Verified ${modules.length} Expo and ${Object.keys(dependencies).length} React Native autolinked modules.\n`,
 );

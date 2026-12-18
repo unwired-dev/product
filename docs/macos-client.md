@@ -38,8 +38,8 @@ Clipboard in the mobile host; the Mac bundle excludes Expo packages.
 The Mac Podfile declares only the `GoogleSignIn` pod. The generated project links
 Sentry, SwiftMail and swift-log at the revisions [Private Inbox pins](imap-mailboxes.md#engine-and-dependencies).
 Update the [Mac verifier](../apps/macos/scripts/verify-native.ts) for new native
-modules or pods. The [shared Swift package check](../scripts/verify-private-inbox-pins.ts)
-checks those three revisions and the SwiftPM-only GoogleSignIn exact version
+modules or pods. The [shared Swift package check](../scripts/private-inbox-pins.test.mjs)
+in `pnpm test:tooling` checks those three revisions and the SwiftPM-only GoogleSignIn exact version
 against the Private Inbox lockfile. Update its list for new Swift packages.
 The generated project currently also compiles `native/design`, the first-party
 SF Symbol and Liquid Glass views shared with the iPhone/iPad host, the Mac-only

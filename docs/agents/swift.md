@@ -108,7 +108,7 @@ API you reach for is the current one.
   response, is a failure the caller handles. Reserve `!` and `try!` for a
   programmer error, such as a URL literal. Tests use `#require`.
 - **Dependencies:** a new Swift package needs the owner's approval. The vault's
-  dependencies are pinned and checked by `scripts/verify-private-inbox-pins.ts`.
+  dependencies are pinned and checked by `scripts/private-inbox-pins.test.mjs`.
 
 Write SwiftUI views by the [SwiftUI conventions](swiftui.md).
 

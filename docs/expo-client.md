@@ -378,8 +378,8 @@ split view, and rejects the Mac renderer graph, React DOM and backend sources.
 It then requires Expo's native autolinking result to match the allowed Expo and
 React Native modules exactly. Adding a native module requires an explicit update to
 the [mobile verifier](../apps/mobile/scripts/verify-native.ts). Update the
-[shared Swift package check](../scripts/verify-private-inbox-pins.ts) for new
-Private Inbox packages. It checks revision pins and the exact SwiftPM version of
+[shared Swift package check](../scripts/private-inbox-pins.test.mjs) for new
+Private Inbox packages. It runs in `pnpm test:tooling` and checks revision pins and the exact SwiftPM version of
 GoogleSignIn against the lockfile. The Expo host gets GoogleSignIn from CocoaPods.
 Run native builds and interaction tests separately.
 The primary CI job lints and formats the whole repository from the root, and
@@ -413,7 +413,7 @@ device renders its wallpaper gallery for minutes, and on CI's three-core runners
 that stalled XCUITest's launch and terminate (#2336). It prints how long the wait took and whether the device went quiet. Simulator device type identifiers after the
 app path limit the run to those devices; without them both devices run in turn. A testmanagerd socket/CoreSimulator disconnect
 or zero-test success triggers one retry on a fresh owned device; assertion
-failures fail immediately. The root `pnpm test:native-runner` command exercises
+failures fail immediately. The root `pnpm test:legacy-hosts` command exercises
 these retry and cleanup paths with stub tools (requires zsh). The native runner uses Dark appearance by default;
 `UNWIRED_APPEARANCE=light` repeats the journey in Light. In Dark, the bottom-edge pixel comparison verifies that the iPhone Inbox
 surface reaches the screen edge after scrolling to the list's end and after leaving the reader. In Light, the window matches the surface,
@@ -446,9 +446,14 @@ which dominates the duration, is not paid serially:
   finishes. Each downloads that app and passes it with one simulator device type
   to the same `test-native.zsh` runner used locally by `pnpm test:native`. These
   jobs need no JavaScript installation.
-- `Expo native storage checks` runs the runner's failure-handling contract, the
-  [private storage checks](private-inbox-storage.md#verification) and ordinary
-  project generation with a cleared scenario, independently of the build.
+- `Expo native contracts` runs `pnpm test:legacy-hosts`, the `native/design` and
+  `native/localization` probes and ordinary project generation with a cleared
+  scenario, independently of the build.
+
+The [Native workflow](../.github/workflows/native.yml) holds the checks that outlive
+this host and installs the workspace without either legacy app. `Swift client` runs the
+package tests and Release archive checks. `Native storage checks` runs
+`pnpm test:distribution` and the [private storage checks](private-inbox-storage.md#verification).
 
 No signing credentials, provider accounts or running Metro server are required.
 
@@ -459,18 +464,18 @@ timeout; the interaction step has a separate 28-minute limit for harness
 compilation, one simulator startup, its settle wait and its journey, including
 the bounded infrastructure retry. The storage job has a 50-minute timeout; its native
 integration step has a 40-minute limit, including the bounded infrastructure
-retry and cleanup. Superseded pull-request runs are cancelled.
+retry and cleanup. The contracts job has a 25-minute timeout. Superseded pull-request runs are cancelled.
 Logs and XCTest result bundles, including screenshots, run ownership, simulator
 IDs, exit results and, for the journeys, host load, are uploaded with seven-day retention, including on failure,
 as `expo-native-e2e-<device>-<run id>-<attempt>`,
-`expo-native-build-<run id>-<attempt>` and `expo-native-checks-<run id>-<attempt>`.
+`expo-native-build-<run id>-<attempt>` and `native-checks-<run id>-<attempt>`.
 Re-running a failed journey job reuses the app from the original build while that
 artifact is retained.
 
 The `Expo native E2E (iPhone)` and `Expo native E2E (iPad)` checks cover the mock
 Inbox. They do not qualify the separate native Mac host or real provider
 integration. Repository branch protection must select both journey checks,
-`Expo native build` and `Expo native storage checks` separately if they should
+`Expo native build` and `Native storage checks` separately if they should
 block merging. A failed build skips the journey jobs, and GitHub accepts skipped
 required checks, so requiring only the journeys would not enforce a successful
 build.

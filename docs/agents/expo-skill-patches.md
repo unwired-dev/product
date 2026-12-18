@@ -34,7 +34,7 @@ new version and retain any that upstream has not incorporated.
   prevent recursion through cyclic declarations. The discovery helper is a
   compact inventory, not a TypeScript parser; confirm APIs in installed declarations.
   Its CLI regression covers both declaration formats and a script path with
-  spaces, and runs in `pnpm test:tooling`.
+  spaces, and runs in `pnpm test:legacy-hosts`.
 - Keep the local CommonJS `package.json` so the upstream helper runs in this
   repository's ESM workspace.
 

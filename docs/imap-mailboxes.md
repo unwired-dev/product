@@ -817,9 +817,9 @@ Expo generation must update the pin and restore missing product links.
 
 To update the engine, change the revision in `Package.swift`, run `swift package
 resolve` in `native/private-inbox`, and commit both files. Update the
-[shared package list](../scripts/verify-private-inbox-pins.ts) only when a
-reviewed package location or requirement type changes. Both hosts check the
-resolved revisions against the manifest. The synthetic metadata check compiles
+[shared package list](../scripts/private-inbox-pins.test.mjs) only when a
+reviewed package location or requirement type changes. `pnpm test:tooling`
+checks the resolved revisions against the manifest. The synthetic metadata check compiles
 the sources without Swift packages and gets an engine stub instead.
 
 SwiftMail parses the IMAP wire protocol inside native sessions; TypeScript decides
