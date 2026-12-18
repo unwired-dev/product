@@ -2,7 +2,7 @@ name: Mac
 
 on:
   pull_request:
-    types: [opened, reopened, synchronize, ready_for_review]
+    types: [opened, reopened, synchronize, ready_for_review, closed]
   push:
     branches: [main]
 
@@ -11,11 +11,12 @@ permissions:
 
 concurrency:
   group: macos-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: true
 
 jobs:
   changes:
     name: Detect build changes
+    if: github.event_name != 'pull_request' || github.event.action != 'closed'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -29,6 +30,8 @@ jobs:
       - id: changes
         env:
           DRAFT: ${{ github.event.pull_request.draft }}
+          HEAD_REF: ${{ github.head_ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: bash scripts/ci-skip-builds.sh >> "$GITHUB_OUTPUT"
@@ -36,7 +39,7 @@ jobs:
   bundle:
     name: Mac bundle and native dependency boundary
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.skip != 'true' }}
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.action != 'closed') && needs.changes.outputs.skip != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:

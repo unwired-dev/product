@@ -849,3 +849,86 @@ test('Signing wrapper imports the reusable identity and cleans up on every exit'
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.match(result.stdout, /Passed TestFlight keychain contracts/u);
 });
+
+test(
+  'TestFlight runner forwards external SwiftPM checkouts while keeping archive DerivedData ephemeral',
+  { skip: process.platform !== 'darwin' },
+  () => {
+    const { directory, checkout, env } = fixture('success');
+    try {
+      const sourcePackages = path.join(directory, 'external-packages');
+      mkdirSync(path.join(sourcePackages, 'checkouts/swift-log'), {
+        recursive: true,
+      });
+      writeFileSync(
+        path.join(sourcePackages, 'checkouts/swift-log/LICENSE.txt'),
+        'Apache permission text',
+      );
+      writeFileSync(
+        path.join(sourcePackages, 'workspace-state.json'),
+        JSON.stringify({
+          object: {
+            dependencies: [
+              {
+                packageRef: {
+                  identity: 'swift-log',
+                  location: 'https://github.com/apple/swift-log.git',
+                },
+                state: {
+                  checkoutState: { revision: 'c'.repeat(40), version: '1.6.4' },
+                },
+                subpath: 'swift-log',
+              },
+            ],
+          },
+        }),
+      );
+      const xcodebuildPath = path.join(directory, 'bin/xcodebuild');
+      writeFileSync(
+        xcodebuildPath,
+        readFileSync(xcodebuildPath, 'utf8').replace(
+          "record('commands', args[0]);",
+          "record('commands', args[0]);\n  record('xcodebuild-args', args.join(' '));",
+        ),
+        { mode: 0o755 },
+      );
+      const result = spawnSync(
+        '/bin/zsh',
+        [path.join(checkout, 'scripts/testflight.zsh'), 'ios'],
+        {
+          cwd: directory,
+          env: {
+            ...env,
+            UNWIRED_SWIFT_SOURCE_PACKAGES: sourcePackages,
+          },
+          encoding: 'utf8',
+        },
+      );
+      assert.equal(result.status, 0, result.stdout + result.stderr);
+      const xcodeArgs = readFileSync(
+        path.join(directory, 'xcodebuild-args'),
+        'utf8',
+      );
+      assert.ok(
+        xcodeArgs.includes(`-clonedSourcePackagesDirPath ${sourcePackages}`),
+        xcodeArgs,
+      );
+      assert.ok(
+        xcodeArgs.includes(`UNWIRED_SOURCE_PACKAGES=${sourcePackages}`),
+        xcodeArgs,
+      );
+      const evidence = path.join(checkout, 'artifacts/testflight');
+      const [run] = readdirSync(evidence);
+      assert.equal(
+        existsSync(path.join(evidence, run, 'ios-DerivedData')),
+        false,
+      );
+      assert.equal(
+        existsSync(path.join(sourcePackages, 'workspace-state.json')),
+        true,
+      );
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  },
+);

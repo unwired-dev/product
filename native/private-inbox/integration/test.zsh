@@ -24,6 +24,8 @@ fi
 owned_device=''
 imap_server=''
 smtp_server=''
+project_dir=${UNWIRED_STORAGE_PROJECT_DIR:-$UNWIRED_STORAGE_PROBE}
+derived_data=${UNWIRED_STORAGE_DERIVED_DATA:-$UNWIRED_STORAGE_PROBE/DerivedData}
 cleanup() {
   for server in "$imap_server" "$smtp_server"; do
     if [[ -n "$server" ]]; then
@@ -35,7 +37,9 @@ cleanup() {
     xcrun simctl shutdown "$owned_device" >/dev/null 2>&1 || true
     xcrun simctl delete "$owned_device" >/dev/null 2>&1 || true
   fi
-  rm -rf "$UNWIRED_STORAGE_PROBE/DerivedData"
+  if [[ -z "${UNWIRED_STORAGE_DERIVED_DATA:-}" ]]; then
+    rm -rf "$UNWIRED_STORAGE_PROBE/DerivedData"
+  fi
   rm -f "$UNWIRED_STORAGE_PROBE/imap/ca.key" "$UNWIRED_STORAGE_PROBE/imap/server.key"
 }
 trap cleanup EXIT
@@ -66,8 +70,11 @@ if [[ "$platform" != macos ]]; then
   [[ "$UNWIRED_SMTP_TLS_TEST_PORTS" == <1-65535>,<1-65535>,<1-65535> ]]
 fi
 "${RUBY:-ruby}" "$root/native/private-inbox/integration/create-project.rb" "$platform"
-xcodebuild=(xcodebuild -project "$UNWIRED_STORAGE_PROBE/StorageProbe.xcodeproj" -scheme StorageProbe
-  -onlyUsePackageVersionsFromResolvedFile -derivedDataPath "$UNWIRED_STORAGE_PROBE/DerivedData")
+xcodebuild=(xcodebuild -project "$project_dir/StorageProbe.xcodeproj" -scheme StorageProbe
+  -onlyUsePackageVersionsFromResolvedFile -derivedDataPath "$derived_data")
+if [[ -n "${UNWIRED_SWIFT_SOURCE_PACKAGES:-}" ]]; then
+  xcodebuild+=(-clonedSourcePackagesDirPath "$UNWIRED_SWIFT_SOURCE_PACKAGES")
+fi
 destination='platform=macOS'
 [[ "$platform" == macos ]] || destination='generic/platform=iOS Simulator'
 # Build before booting the simulator, which would compete for a small hosted runner. A failed

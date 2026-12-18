@@ -256,6 +256,26 @@ if (command === 'xcrun' && args[1] === 'uninstall') {
     process.exit(1);
   }
 }
+if (command === 'codesign' && process.env.HANG_VISUAL_CODESIGN === '1') {
+  const countFile = ${JSON.stringify(path.join(directory, 'codesign-count'))};
+  const n = fs.existsSync(countFile) ? Number(fs.readFileSync(countFile, 'utf8')) + 1 : 1;
+  fs.writeFileSync(countFile, String(n));
+  if (n > 1) {
+    const { spawn } = await import('node:child_process');
+    spawn('sh', ['-c', 'trap "" TERM; exec sleep 30'], {
+      stdio: ['ignore', 'inherit', 'inherit'],
+    });
+    setInterval(() => {}, 1000);
+    await new Promise(() => {});
+  }
+}
+if (command === 'xcrun' && args[1] === 'status_bar') {
+  log('status-bar');
+  if (process.env.FAIL_STATUS_BAR === '1') {
+    console.error('status_bar override failed');
+    process.exit(1);
+  }
+}
 if (command === 'xcrun' && args[1] === 'privacy') { log('privacy:' + args[5]); }
 if (command === 'xcrun' && args[1] === 'ui' && args[3] === 'appearance') { log('appearance:' + args[4]); }
 if (command === 'xcodebuild' && args[0] === '-version') { console.log('Xcode 27.0'); }
@@ -284,9 +304,9 @@ if (command === 'xcodebuild' && args[0] === 'test-without-building') {
       RUBY: path.join(bin, 'ruby'),
       UNWIRED_APPEARANCE: appearance,
       UNWIRED_PROBE_CACHE_DIR: probeCache,
-      ...extraEnv,
     };
     delete env.CI;
+    Object.assign(env, extraEnv);
     return spawnSync(
       'zsh',
       [
@@ -369,6 +389,99 @@ if (command === 'xcodebuild' && args[0] === 'test-without-building') {
   assert.equal(
     events3.filter((entry) => entry === 'build-for-testing').length,
     1,
+  );
+
+  // CI can opt in to InboxProbe caching and run E2E + visual journeys on one simulator
+  // with fresh disposable bundle IDs and exported visual attachments.
+  const visualDir = path.join(directory, 'visual-captures');
+  writeFileSync(eventsLog, '');
+  const combined = runOnce('dark', {
+    CI: '1',
+    UNWIRED_PROBE_CACHE: '1',
+    UNWIRED_JOURNEY: 'testSelectAndReplaceMessage,testInboxVisual',
+    UNWIRED_VISUAL_CAPTURE_DIR: visualDir,
+  });
+  assert.equal(combined.status, 0, combined.stdout + combined.stderr);
+  assert.match(combined.stdout, /Reusing cached InboxProbe build/u);
+  const events4 = readFileSync(eventsLog, 'utf8').trim().split('\n');
+  assert.equal(
+    events4.filter((entry) => entry === 'build-for-testing').length,
+    0,
+  );
+  assert.equal(events4.filter((entry) => entry === 'sim-create').length, 1);
+  assert.equal(events4.filter((entry) => entry === 'sim-install').length, 2);
+  assert.equal(
+    events4.filter((entry) => entry.startsWith('sim-uninstall:')).length,
+    1,
+  );
+  const combinedTests = events4.filter((entry) => entry.startsWith('test:'));
+  assert.equal(combinedTests.length, 2);
+  const [, j1Result, j1Bundle] = combinedTests[0].split(':');
+  const [, j2Result, j2Bundle] = combinedTests[1].split(':');
+  assert.equal(j1Result, 'owned-6-testSelectAndReplaceMessage.xcresult');
+  assert.equal(j2Result, 'owned-6-testInboxVisual.xcresult');
+  assert.notEqual(j1Bundle, j2Bundle);
+  assert.equal(existsSync(visualDir), true);
+
+  // Under UNWIRED_ALLOW_VISUAL_FAILURE=1, a visual setup failure does not fail the E2E journey.
+  writeFileSync(eventsLog, '');
+  const isolatedVisualFail = runOnce('dark', {
+    CI: '1',
+    UNWIRED_PROBE_CACHE: '1',
+    UNWIRED_JOURNEY: 'testSelectAndReplaceMessage,testInboxVisual',
+    UNWIRED_ALLOW_VISUAL_FAILURE: '1',
+    FAIL_STATUS_BAR: '1',
+  });
+  assert.equal(
+    isolatedVisualFail.status,
+    0,
+    isolatedVisualFail.stdout + isolatedVisualFail.stderr,
+  );
+  assert.match(isolatedVisualFail.stderr, /Visual status bar override failed/u);
+
+  // When remaining step budget is exhausted, optional visual capture is skipped cleanly so cleanup stays protected.
+  writeFileSync(eventsLog, '');
+  const exhaustedBudget = runOnce('dark', {
+    CI: '1',
+    UNWIRED_PROBE_CACHE: '1',
+    UNWIRED_JOURNEY: 'testSelectAndReplaceMessage,testInboxVisual',
+    UNWIRED_ALLOW_VISUAL_FAILURE: '1',
+    UNWIRED_STEP_BUDGET_SECONDS: '0',
+  });
+  assert.equal(
+    exhaustedBudget.status,
+    0,
+    exhaustedBudget.stdout + exhaustedBudget.stderr,
+  );
+  assert.match(
+    exhaustedBudget.stderr,
+    /Visual phase skipped.*budget exhausted/u,
+  );
+  assert.equal(
+    readFileSync(eventsLog, 'utf8')
+      .trim()
+      .split('\n')
+      .filter((entry) => entry.startsWith('test:')).length,
+    1,
+  );
+
+  // A hung visual descendant holding stdout open is terminated with its whole process group on timeout.
+  writeFileSync(eventsLog, '');
+  const hangStart = Date.now();
+  const hungVisual = runOnce('dark', {
+    CI: '1',
+    UNWIRED_PROBE_CACHE: '1',
+    UNWIRED_JOURNEY: 'testSelectAndReplaceMessage,testInboxVisual',
+    UNWIRED_ALLOW_VISUAL_FAILURE: '1',
+    UNWIRED_VISUAL_TIMEOUT_SECONDS: '1',
+    HANG_VISUAL_CODESIGN: '1',
+  });
+  const hangElapsedMs = Date.now() - hangStart;
+  assert.equal(hungVisual.status, 0, hungVisual.stdout + hungVisual.stderr);
+  assert.match(hungVisual.stderr, /Visual app installation failed/u);
+  assert.ok(
+    hangElapsedMs < 10_000,
+    `Expected process-group kill well under 10s, took ${hangElapsedMs}ms`,
   );
 });
 

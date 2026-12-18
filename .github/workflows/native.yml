@@ -2,7 +2,7 @@ name: Native
 
 on:
   pull_request:
-    types: [opened, reopened, synchronize, ready_for_review]
+    types: [opened, reopened, synchronize, ready_for_review, closed]
   push:
     branches: [main]
 
@@ -11,11 +11,12 @@ permissions:
 
 concurrency:
   group: native-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: true
 
 jobs:
   changes:
     name: Detect build changes
+    if: github.event_name != 'pull_request' || github.event.action != 'closed'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -30,6 +31,8 @@ jobs:
       - id: changes
         env:
           DRAFT: ${{ github.event.pull_request.draft }}
+          HEAD_REF: ${{ github.head_ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: bash scripts/ci-skip-builds.sh >> "$GITHUB_OUTPUT"
@@ -37,7 +40,7 @@ jobs:
   client:
     name: Swift client
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.skip-client != 'true' }}
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.action != 'closed') && needs.changes.outputs.skip-client != 'true' }}
     runs-on: xcode-27
     timeout-minutes: 60
     defaults:
@@ -56,6 +59,31 @@ jobs:
           node-version: 24
           cache: pnpm
           cache-dependency-path: pnpm-lock.yaml
+      - name: Cache SwiftPM checkouts
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/Library/Caches/org.swift.swiftpm
+            ~/Library/Caches/unwired-swift-packages
+          key: swift-packages-v1-${{ runner.os }}-xcode27-${{ hashFiles('native/private-inbox/Package.resolved') }}
+          restore-keys: |
+            swift-packages-v1-${{ runner.os }}-xcode27-
+      - name: Cache Swift test builds
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            native/mail-client/.build
+            native/private-inbox/.build
+          key: swift-test-build-v1-${{ runner.os }}-xcode27-${{ hashFiles('native/private-inbox/Package.resolved') }}
+          restore-keys: |
+            swift-test-build-v1-${{ runner.os }}-xcode27-
+      - name: Cache pilot archive DerivedData
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/Library/Caches/unwired-pilot-archives/DerivedData
+          key: swift-pilot-archives-v1-${{ runner.os }}-xcode27-${{ hashFiles('native/private-inbox/Package.resolved') }}
+          restore-keys: |
+            swift-pilot-archives-v1-${{ runner.os }}-xcode27-
       - name: Check native toolchain
         run: |
           xcodebuild -version
@@ -68,13 +96,26 @@ jobs:
         run: >-
           pnpm install --frozen-lockfile --strict-peer-dependencies
           --filter '!@private-email/mobile' --filter '!@private-email/macos'
+      # Ubuntu skips Darwin-only distribution contracts (TestFlight, archive inventories, native
+      # licences and bundled notices); run those four suites here while workspace deps are installed.
+      - name: Check macOS distribution contracts
+        run: >-
+          node --test
+          scripts/testflight.test.mjs
+          scripts/archive-inventory.test.mjs
+          scripts/native-licence-inventory.test.mjs
+          scripts/third-party-notices.test.mjs
       - name: Check Swift pilot dependencies, direct imports and Archive replay
         run: |
           ruby apps/apple/create-project.rb
           ruby apps/apple/check-graph.rb
-          swift test --package-path native/mail-client --force-resolved-versions
+          swift test --package-path native/mail-client --force-resolved-versions \
+            --cache-path "$HOME/Library/Caches/org.swift.swiftpm"
       - name: Check both pilot Release archives for test fixtures
-        run: ruby apps/apple/check-archives.rb
+        run: |
+          UNWIRED_PILOT_ARCHIVE_DERIVED_DATA="$HOME/Library/Caches/unwired-pilot-archives/DerivedData" \
+          UNWIRED_SWIFT_SOURCE_PACKAGES="$HOME/Library/Caches/unwired-swift-packages" \
+          ruby apps/apple/check-archives.rb
       # These steps share this job because each separate job waits for its own macOS runner.
       - name: Verify native reporting persistence and transport contracts
         if: ${{ !cancelled() }}
@@ -82,6 +123,7 @@ jobs:
         run: |
           mkdir -p artifacts/error-reporting
           swift test --package-path native/private-inbox --filter ErrorReportingTests \
+            --cache-path "$HOME/Library/Caches/org.swift.swiftpm" \
             2>&1 | tee artifacts/error-reporting/swift-tests.log
           grep -Eq 'Test run with [1-9][0-9]* tests .* passed' artifacts/error-reporting/swift-tests.log
       - name: Upload native reporting test evidence
@@ -96,7 +138,7 @@ jobs:
   storage:
     name: Native storage checks
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.skip-storage != 'true' }}
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.action != 'closed') && needs.changes.outputs.skip-storage != 'true' }}
     runs-on: xcode-27
     timeout-minutes: 50
     defaults:
@@ -109,12 +151,25 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: 24
-          cache: pnpm
-          cache-dependency-path: pnpm-lock.yaml
+      - name: Cache SwiftPM checkouts
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/Library/Caches/org.swift.swiftpm
+            ~/Library/Caches/unwired-swift-packages
+          key: swift-packages-v1-${{ runner.os }}-xcode27-${{ hashFiles('native/private-inbox/Package.resolved') }}
+          restore-keys: |
+            swift-packages-v1-${{ runner.os }}-xcode27-
+      - name: Cache storage probe DerivedData
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/Library/Caches/unwired-storage-probe/DerivedData
+          key: swift-storage-probe-v1-${{ runner.os }}-xcode27-${{ hashFiles('native/private-inbox/Package.resolved') }}
+          restore-keys: |
+            swift-storage-probe-v1-${{ runner.os }}-xcode27-
       - name: Check native toolchain
         run: |
           xcodebuild -version
@@ -123,20 +178,16 @@ jobs:
           gem install xcodeproj --version 1.28.1 --no-document --install-dir "$RUNNER_TEMP/native-gems"
           echo "GEM_PATH=$RUNNER_TEMP/native-gems:$(ruby -e 'puts Gem.path.join(":")')" >> "$GITHUB_ENV"
           echo "RUBY=$(command -v ruby)" >> "$GITHUB_ENV"
-      # The fallback hosts stay out, so these checks cannot start to need them.
-      - name: Install dependencies without the legacy hosts
-        run: >-
-          pnpm install --frozen-lockfile --strict-peer-dependencies
-          --filter '!@private-email/mobile' --filter '!@private-email/macos'
-      - name: Check distribution, inventories and notices
-        run: pnpm test:distribution
       - name: Check storage runner failure handling
         run: node --test scripts/private-inbox-runner.test.mjs scripts/native-build-lock.test.mjs
       - name: Verify native encryption and credential removal
-        # The probe build compiles SwiftMail and its NIO packages. With the simulator booted beside
-        # it, this step took from 18 to over 40 minutes on hosted runners in December 2026.
+        # Cold builds compile SwiftMail and its NIO packages; cached DerivedData skips unchanged packages.
         timeout-minutes: 40
-        run: zsh native/private-inbox/integration/test.zsh ios
+        run: |
+          UNWIRED_STORAGE_PROJECT_DIR="$PWD/artifacts/private-inbox/project" \
+          UNWIRED_STORAGE_DERIVED_DATA="$HOME/Library/Caches/unwired-storage-probe/DerivedData" \
+          UNWIRED_SWIFT_SOURCE_PACKAGES="$HOME/Library/Caches/unwired-swift-packages" \
+          zsh native/private-inbox/integration/test.zsh ios
       - name: Upload native test evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

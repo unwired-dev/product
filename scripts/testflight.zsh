@@ -112,13 +112,27 @@ upload() {
   local host=$1 workspace=$2 destination=$3 info=$4
   local archive="$artifacts/$host.xcarchive"
   local map="$artifacts/$host-sources/main.jsbundle.map"
+  local derived_data="$artifacts/$host-DerivedData"
+  local source_packages="${UNWIRED_SWIFT_SOURCE_PACKAGES:-$derived_data/SourcePackages}"
+  local -a archive_args=(
+    archive -workspace "$workspace" -scheme UnwiredMail -configuration Release
+    -destination "$destination" -archivePath "$archive"
+    -derivedDataPath "$derived_data"
+  )
+  if [[ -n "${UNWIRED_SWIFT_SOURCE_PACKAGES:-}" ]]; then
+    archive_args+=(
+      -clonedSourcePackagesDirPath "$UNWIRED_SWIFT_SOURCE_PACKAGES"
+      "UNWIRED_SOURCE_PACKAGES=$UNWIRED_SWIFT_SOURCE_PACKAGES"
+    )
+  fi
+  archive_args+=(
+    "${authentication[@]}"
+    CODE_SIGN_STYLE=Automatic DEVELOPMENT_TEAM="$team" SOURCEMAP_FILE="$map"
+    DEBUG_INFORMATION_FORMAT=dwarf-with-dsym "${@:5}"
+  )
   mkdir -p "${map:h}"
   print -r -- "Archiving: $host" >> "$artifacts/status.txt"
-  xcodebuild archive -workspace "$workspace" -scheme UnwiredMail -configuration Release \
-    -destination "$destination" -archivePath "$archive" \
-    -derivedDataPath "$artifacts/$host-DerivedData" "${authentication[@]}" \
-    CODE_SIGN_STYLE=Automatic DEVELOPMENT_TEAM="$team" SOURCEMAP_FILE="$map" \
-    DEBUG_INFORMATION_FORMAT=dwarf-with-dsym "${@:5}" > "$artifacts/$host-archive.log" 2>&1 ||
+  xcodebuild "${archive_args[@]}" > "$artifacts/$host-archive.log" 2>&1 ||
     report "$artifacts/$host-archive.log"
   # Inspect the trusted archive before distribution, including its packaged code.
   local app=("$archive"/Products/Applications/*.app(N))
@@ -186,7 +200,7 @@ upload() {
   (builtin cd -q "$root" && node "$tools/licence-inventory.mjs" "$map") > "$artifacts/$host-licences.json" 2> "$artifacts/$host-licences.log" ||
     report "$artifacts/$host-licences.log"
   # Record the licences of its CocoaPods and resolved Swift packages (#1962).
-  node "$tools/native-licence-inventory.mjs" "${workspace:h}/Pods" "$artifacts/$host-DerivedData/SourcePackages" > "$artifacts/$host-native-licences.json" 2> "$artifacts/$host-native-licences.log" ||
+  node "$tools/native-licence-inventory.mjs" "${workspace:h}/Pods" "$source_packages" > "$artifacts/$host-native-licences.json" 2> "$artifacts/$host-native-licences.log" ||
     report "$artifacts/$host-native-licences.log"
   print -r -- "Inventoried: $host" >> "$artifacts/status.txt"
   # Record what the inventories leave unresolved and the owner submissions the
