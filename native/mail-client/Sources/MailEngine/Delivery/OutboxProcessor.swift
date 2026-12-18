@@ -238,13 +238,18 @@ import MailDomain
     schedule(at: date)
   }
 
+  /// The latest pass delivered nothing because the store could not be read.
+  private(set) var readFailed = false
+
   private func pass(_ start: Int) async {
     wake?.cancel()
     wake = nil
     nextWake = nil
     let permitted: @MainActor () -> Bool = { [self] in active && generation == start }
     do {
+      readFailed = true
       let document = try await repository.read().document
+      readFailed = false
       let entries = try document.entries
       guard permitted() else { return }
       let abandoned = try document.abandoned

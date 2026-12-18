@@ -62,6 +62,7 @@ extension SessionVault {
     if let shared { return shared }
     let store = try RegistrationStore.application(mailCache: cache, presentation: window)
     store.stopErrorReporting = { try ErrorReportingRuntime.shared.disableForAccountRemoval() }
+    store.reportFailure = { ErrorReportingRuntime.shared.record(.operation) }
     store.withdrawNotifications = withdrawNotifications
     let vault = SessionVault(store)
     shared = vault

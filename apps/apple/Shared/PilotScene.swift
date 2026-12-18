@@ -109,25 +109,34 @@ import SwiftUI
 
     private func openInstallation() async {
       guard adapter == nil else { return }
-      let opened = try? await AppleSession(
-        window: { [weak self] in self?.window },
-        withdrawNotifications: { [weak self] connection in
-          self?.refresh?.retire()
-          self?.refresh = nil
-          AppleSession.withdrawNotifications(connection)
-        })
-      guard adapter == nil, let opened else { return }
-      adapter = opened
-      coordinator = SessionCoordinator(opened)
+      do {
+        let opened = try await AppleSession(
+          window: { [weak self] in self?.window },
+          withdrawNotifications: { [weak self] connection in
+            self?.refresh?.retire()
+            self?.refresh = nil
+            AppleSession.withdrawNotifications(connection)
+          })
+        guard adapter == nil else { return }
+        adapter = opened
+        coordinator = SessionCoordinator(opened)
+      } catch {
+        // The next activation or wake opens it again.
+        reporting.record(error)
+      }
     }
 
     private(set) var assistance: AssistanceSettings?
 
     private func refreshAssistance() {
       defer { refreshChanged?() }
-      guard let adapter, let state = try? adapter.state() else {
-        // A locked Keychain doesn't prove the account changed. Keep any unsaved withdrawals.
-        assistance?.retire()
+      guard let adapter else { return }
+      let state: SessionState
+      do { state = try adapter.state() } catch {
+        // A locked Keychain doesn't prove the account changed. Keep the settings for the next
+        // refresh. Every read checks the account again, so assistance stays off until then.
+        assistance?.cancel()
+        reporting.record(error)
         return
       }
       guard case .account(let session) = state, !session.pendingDevice else {
@@ -135,13 +144,20 @@ import SwiftUI
         assistance = nil
         return
       }
-      if let assistance, assistance.accountID == session.account.id, assistance.refresh() { return }
-      assistance?.retire()
-      let models = AppleAssistance()
-      if let store = try? adapter.assistance(account: session.account) {
-        assistance = AssistanceSettings(
-          store, model: models, translation: models, replacing: assistance)
+      if let assistance, assistance.accountID == session.account.id {
+        do { return try assistance.refresh() } catch MailboxFailure.invalidated {} catch {
+          reporting.record(error)
+          return
+        }
       }
+      assistance?.retire()
+      if assistance?.accountID != session.account.id { assistance = nil }
+      let models = AppleAssistance()
+      do {
+        assistance = AssistanceSettings(
+          try adapter.assistance(account: session.account), model: models, translation: models,
+          replacing: assistance)
+      } catch { reporting.record(error) }
     }
 
     private var restoration: Task<Void, Never>?
@@ -210,7 +226,9 @@ import SwiftUI
           let stores = try stores(session, adapter)
           if refresh?.matches(account: account, scopes: stores.map(\.scope)) == true { return }
           let drafts = DraftRepository(try adapter.drafts(account: account))
-          let policy = NotificationPolicy(adapter, account: account, drafts: drafts) { [catalog] in
+          let policy = NotificationPolicy(
+            adapter, account: account, drafts: drafts, failed: reporting.record
+          ) { [catalog] in
             catalog.text($0, values: $1)
           }
           let workers = stores.map { store in
@@ -233,6 +251,7 @@ import SwiftUI
             }, reconcile: policy.reconcile,
             reminders: policy.reminderDeadlines)
         } catch {
+          reporting.record(error)
           refresh?.retire()
           refresh = nil
         }
@@ -299,8 +318,10 @@ import SwiftUI
       epoch: String, message: String
     ) async {
       guard let refresh = await prepare(routed: connection), !Task.isCancelled else { return }
-      try? await refresh.perform(
-        action, account: account, connection: connection, epoch: epoch, message: message)
+      do {
+        try await refresh.perform(
+          action, account: account, connection: connection, epoch: epoch, message: message)
+      } catch { reporting.record(error) }
     }
 
     func perform(

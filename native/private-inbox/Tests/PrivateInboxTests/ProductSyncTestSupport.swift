@@ -27,6 +27,8 @@ import Foundation
   var claims: [String: [String: String]] = [:]
   // Runs before each record write, as another device's write that lands first.
   var beforePut: (@MainActor (String, String) async throws -> Void)?
+  // Fails the read that follows a refused write.
+  var beforeGet: (() throws -> Void)?
   // Controls read-back independently of the CAS response.
   var beforeList: ((String, String) throws -> Void)?
   // Pending Devices by id; each ends with its request unless it is renewed or approved.
@@ -215,6 +217,7 @@ import Foundation
       },
       get: { [self] _, product, identifier in
         try trusted(product)
+        try beforeGet?()
         return records[product.productAccountId]?[identifier]
       },
       claimDelivery: { [self] product, identifier in

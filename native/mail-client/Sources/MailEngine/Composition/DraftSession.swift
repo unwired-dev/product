@@ -59,8 +59,12 @@ public struct UnsavedDraft {
   }
 
   public func edit(_ draft: Draft) throws {
-    guard !closed, !busy, draft.id == value.id,
-      try repository.vault.profile(draft.connection) == profile
+    guard draft.id == value.id else { throw DraftFailure.stale }
+    try apply(draft)
+  }
+
+  private func apply(_ draft: Draft) throws {
+    guard !closed, !busy, try repository.vault.profile(draft.connection) == profile
     else { throw DraftFailure.stale }
     try draft.validate()
     retainedAssets.formUnion(draft.assets.map(\.id))
@@ -81,6 +85,7 @@ public struct UnsavedDraft {
   // forgetting an edit undone while its checkpoint was still writing.
   public func checkpoint() async throws {
     guard !closed, !busy else { throw DraftFailure.stale }
+    followPending()
     timer?.cancel()
     timer = nil
     let prior = writing
@@ -144,19 +149,28 @@ public struct UnsavedDraft {
 
   func follow(_ original: Draft, to copy: Draft) {
     guard !closed else { return }
-    if busy {
-      pendingMoves.append((original, copy))
-      return
+    pendingMoves.append((original, copy))
+    if !busy { followPending() }
+  }
+
+  // One move can start where the previous one ended, so a failed move keeps the later ones queued.
+  private func followPending() {
+    while let (original, copy) = pendingMoves.first {
+      if base == original {
+        var moved = value
+        moved.id = copy.id
+        moved.conflict = true
+        // Still on the original. The next checkpoint, Save or close follows the move first.
+        do { try apply(moved) } catch { return }
+        base = copy
+      }
+      pendingMoves.removeFirst()
     }
-    guard base == original else { return }
-    base = copy
-    value.id = copy.id
-    value.conflict = true
-    try? edit(value)
   }
 
   private func freeze() async throws {
     guard !closed, !busy, imports.isEmpty else { throw DraftFailure.busy }
+    followPending()
     assistance?.cancel()
     busy = true
     timer?.cancel()
@@ -166,8 +180,7 @@ public struct UnsavedDraft {
 
   private func unfreeze() {
     busy = false
-    for (original, copy) in pendingMoves { follow(original, to: copy) }
-    pendingMoves.removeAll()
+    followPending()
     for waiter in waiting { waiter.resume() }
     waiting.removeAll()
   }
@@ -220,6 +233,8 @@ public struct UnsavedDraft {
     try await freeze()
     defer { unfreeze() }
     if action == .discard || action == .empty {
+      // Discarding the original would leave the copy that replaced it.
+      guard !pendingMoves.contains(where: { $0.0 == base }) else { throw DraftFailure.busy }
       try await repository.discard(
         base, profile: profile, ifLastEditor: action == .empty ? self : nil)
     }

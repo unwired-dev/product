@@ -24,14 +24,18 @@ import Observation
 
   public var accountID: String { store.accountID }
 
+  /// A store that cannot be read counts as off. `unavailability` and `refresh` tell the two apart.
   public func enabled(profile: String, mailbox: MailboxScope? = nil) -> Bool {
     guard !retired, !withdrawn.contains(profile) else { return false }
     if let mailbox, mailbox.account.id != accountID || mailbox.profile != profile { return false }
     return (try? store.enabled(profile: profile, mailbox: mailbox)) == true
   }
 
-  /// Nil means the on-device models can run now. Nothing is sent to them.
+  /// Nil means the choice can be read and the on-device models can run now. Nothing is sent to them.
   public func unavailability() async -> AssistanceFailure? {
+    guard !retired, (try? store.enabled(profile: "default", mailbox: nil)) != nil else {
+      return .unavailable
+    }
     do { try await model.checkAvailability() } catch {
       return error as? AssistanceFailure ?? .unavailable
     }
@@ -39,29 +43,35 @@ import Observation
   }
 
   public func setEnabled(_ enabled: Bool, profile: String) throws {
-    guard !retired else { throw AssistanceFailure.unavailable }
+    // A withdrawal holds even when it cannot be saved, so a replacement can still save it.
     if !enabled {
       withdrawn.insert(profile)
       for session in sessions.allObjects where session.profile == profile { session.cancel() }
     }
+    guard !retired else { throw AssistanceFailure.unavailable }
     do { try store.saveAssistance(enabling: enabled ? profile : nil, withdrawing: withdrawn) } catch
     { throw AssistanceFailure.unavailable }
     withdrawn.removeAll()
   }
 
-  /// A changed registration or Profile projection requires a fresh vault handle.
-  public func refresh() -> Bool {
-    guard !retired, (try? store.enabled(profile: "default", mailbox: nil)) != nil else {
-      retire()
-      return false
+  /// Throws `invalidated` when a changed registration or Profile projection requires a fresh vault
+  /// handle. Any other failure ends the running requests and keeps this handle for the next refresh.
+  public func refresh() throws {
+    guard !retired else { throw MailboxFailure.invalidated }
+    do { _ = try store.enabled(profile: "default", mailbox: nil) } catch {
+      if error as? MailboxFailure == .invalidated { retire() } else { cancel() }
+      throw error
     }
     for session in sessions.allObjects where !session.canRetainResult { session.cancel() }
-    return true
+  }
+
+  public func cancel() {
+    for session in sessions.allObjects { session.cancel() }
   }
 
   public func retire() {
     retired = true
-    for session in sessions.allObjects { session.cancel() }
+    cancel()
   }
 
   public func session(

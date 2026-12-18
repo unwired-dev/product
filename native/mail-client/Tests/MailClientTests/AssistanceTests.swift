@@ -9,6 +9,7 @@ import Testing
   let accountID = "account"
   var allowed = Set<String>()
   var failSave = false
+  var storeFailure: MailboxFailure?
   var unavailable: AssistanceFailure?
   var translationFailure: AssistanceFailure?
   var inputs = [String]()
@@ -20,7 +21,10 @@ import Testing
   var cancelled = false
   var settings: AssistanceSettings { AssistanceSettings(self, model: self, translation: self) }
 
-  func enabled(profile: String, mailbox: MailboxScope?) -> Bool { allowed.contains(profile) }
+  func enabled(profile: String, mailbox: MailboxScope?) throws -> Bool {
+    if let storeFailure { throw storeFailure }
+    return allowed.contains(profile)
+  }
   func saveAssistance(enabling profile: String?, withdrawing: Set<String>) throws {
     if failSave { throw AssistanceFailure.unavailable }
     allowed.subtract(withdrawing)
@@ -127,6 +131,44 @@ import Testing
   #expect(fixture.allowed == ["work"])
   try fresh.setEnabled(true, profile: "personal")
   #expect(fresh.enabled(profile: "personal") && !reader.enabled)
+}
+
+@Test(.timeLimit(.minutes(1))) @MainActor func lockedStoreStopsAssistanceWithoutRetiringIt()
+  async throws
+{
+  let fixture = AssistanceFixture()
+  fixture.allowed = ["personal", "work"]
+  let settings = fixture.settings
+  let scope = MailboxScope(
+    account: "account", connection: "home", epoch: "1", generation: "g", profile: "personal")
+  let session = settings.session(profile: "personal", mailbox: scope)
+  #expect(await settings.unavailability() == nil)
+  fixture.holdResponse = true
+  session.message(subject: "", body: ReaderBody(plainText: "Hello", rich: nil))
+  let request = session.task
+  while fixture.pending == nil { try await Task.sleep(for: .milliseconds(5)) }
+  fixture.storeFailure = .locked
+  #expect(throws: MailboxFailure.locked) { try settings.refresh() }
+  fixture.resume()
+  await request?.value
+  #expect(fixture.cancelled && session.state == .idle && !session.enabled)
+  #expect(await settings.unavailability() == .unavailable)
+  fixture.storeFailure = nil
+  try settings.refresh()
+  #expect(session.enabled && settings.enabled(profile: "work"))
+
+  fixture.storeFailure = .invalidated
+  #expect(throws: MailboxFailure.invalidated) { try settings.refresh() }
+  fixture.storeFailure = nil
+  #expect(!settings.enabled(profile: "personal"))
+  // An open settings page can still withdraw. The replacement honors and saves it.
+  #expect(throws: AssistanceFailure.unavailable) {
+    try settings.setEnabled(false, profile: "personal")
+  }
+  let fresh = AssistanceSettings(fixture, model: fixture, translation: fixture, replacing: settings)
+  #expect(!fresh.enabled(profile: "personal") && fresh.enabled(profile: "work"))
+  try fresh.setEnabled(true, profile: "work")
+  #expect(fixture.allowed == ["work"])
 }
 
 @Test @MainActor func assistanceBoundsAndReplyPrivacy() async throws {
@@ -292,7 +334,7 @@ import Testing
     model.editor.changed()
     let rejected = try #require(model.rewrite)
     #expect(rejected.phase == .dropped && !session.enabled)
-    #expect(settings.refresh())
+    try settings.refresh()
     model.respond(to: rejected, with: .retry)
     #expect(session.task == nil && model.rewrite == rejected)
     body.string = original.body.text

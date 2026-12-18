@@ -37,7 +37,9 @@ import MailDomain
   private var revision = -1
   private let hold: (@escaping @MainActor () -> Void) -> Bool
   private let release: () -> Void
+  private let retryDelay: Duration
   private var resuming = 0
+  private var queued = false
   private var reconciling: Task<Void, Never>?
   private var dirty = false
   public private(set) var progress = [String: MailboxProjection.Coverage]()
@@ -48,12 +50,14 @@ import MailDomain
     release: @escaping () -> Void, route: @escaping (String) -> String?,
     refreshReminderPreferences: @escaping () async -> Void = {},
     reconcile: @escaping ([(MailboxScope, Int?)]) async -> Void,
-    reminders: @escaping (String) async -> [String: Int] = { _ in [:] }
+    reminders: @escaping (String) async -> [String: Int] = { _ in [:] },
+    retryDelay: Duration = .seconds(2)
   ) {
     self.outbox = outbox
     self.workers = workers.filter { $0.scope.account.id == outbox.repository.vault.accountID }
     self.hold = hold
     self.release = release
+    self.retryDelay = retryDelay
     self.route = route
     self.refreshReminderPreferences = refreshReminderPreferences
     self.reconcile = reconcile
@@ -78,7 +82,12 @@ import MailDomain
   private func pending(_ number: Int, _ document: DraftDocument) {
     guard !retired, number >= revision, let entries = try? document.entries else { return }
     revision = number
-    if entries.contains(where: { $0.state != .failed && $0.state != .unknown }) {
+    queued = entries.contains { $0.state != .failed && $0.state != .unknown }
+    settleHold()
+  }
+
+  private func settleHold() {
+    if queued {
       if active && !held && !spent { acquire() }
     } else if held && resuming == 0 {
       finishHold()
@@ -116,13 +125,25 @@ import MailDomain
     }
     resuming += 1
     await outbox.resume(coalescing: true)
-    let saved = try? await outbox.repository.read()
-    resuming -= 1
-    if let saved {
-      pending(saved.revision, saved.document)
-    } else if !active && resuming == 0 {
-      expire()
+    var saved = try? await outbox.repository.read()
+    // A failed read is not an empty Outbox. Retry until the OS or the caller ends this time.
+    while saved == nil || outbox.readFailed, held, !active, !retired {
+      do { try await Task.sleep(for: retryDelay) } catch { break }
+      guard held, !active, !retired else { break }
+      // Not `resume`, which would drop the wait after a provider's retryable answer.
+      if outbox.readFailed { await outbox.processDue() }
+      saved = try? await outbox.repository.read()
     }
+    resuming -= 1
+    if let saved { pending(saved.revision, saved.document) }
+    if !active && resuming == 0 && (saved == nil || outbox.readFailed) {
+      expire()
+    } else {
+      // A foreground call that overlapped this one could not release the time itself.
+      settleHold()
+    }
+    // The app opened during this call and took over delivery, so its time must not expire.
+    if !foreground && active { return !retired }
     return saved != nil && !retired && (active || !spent)
   }
 

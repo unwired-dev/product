@@ -170,6 +170,14 @@ private final class Receiver: URLProtocol, @unchecked Sendable {
   let enabled = try policy.state()
   #expect(collector.active)
   collector.deliver?()
+  // Only these two are failures of this installation.
+  for error in [
+    SessionFailure.unavailable, SyncFailure.rejected, SessionFailure.offline, SessionFailure.locked,
+    MailboxFailure.cancelled, DraftFailure.stale, SyncFailure.changed,
+  ] as [any Error] { policy.record(error) }
+  let recorded = String(decoding: try #require(data), as: UTF8.self)
+  #expect(recorded.components(separatedBy: "operation-failed").count == 2)
+  #expect(recorded.components(separatedBy: "sync-failed").count == 2)
   let sending = Task { try await policy.flush() }
   var events = Receiver.captured.stream.makeAsyncIterator()
   _ = await events.next()
@@ -183,7 +191,9 @@ private final class Receiver: URLProtocol, @unchecked Sendable {
   #expect(throws: (any Error).self) { try policy.setEnabled(true, observed: initial) }
   let restarted = open()
   #expect(try !restarted.state().enabled)
-  #expect(!String(decoding: try #require(data), as: UTF8.self).contains("NativeCrash"))
+  restarted.record(SessionFailure.unavailable)
+  let withdrawn = String(decoding: try #require(data), as: UTF8.self)
+  #expect(!withdrawn.contains("NativeCrash") && !withdrawn.contains("-failed"))
   try await restarted.deleteReports()
   let deleted = try restarted.state()
   #expect(deleted.deletion == .complete && !deleted.enabled)

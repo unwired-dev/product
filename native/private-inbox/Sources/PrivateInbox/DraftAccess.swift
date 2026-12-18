@@ -10,9 +10,9 @@ import Foundation
     let connections: [String: String?]
 
     @MainActor init(_ store: RegistrationStore, account: String) throws {
-      let saved = try store.saved()
-      guard let product = saved.product, product.productAccountId == account,
-        product.pending != true, saved.accountRemoval == nil
+      // Signing out or a revoked device leaves no registration. An unreadable one throws instead.
+      guard let saved = try store.load(), let product = saved.product,
+        product.productAccountId == account, product.pending != true, saved.accountRemoval == nil
       else { throw PrivateInboxError.mailboxInvalidated }
       device = product.trustedDeviceId
       profiles = try saved.accessProfiles()
@@ -764,7 +764,10 @@ extension DraftAccess {
       if status == 401 || status == 403,
         (try? verified(connection, generation: generation, provider: .microsoftGraph)) == address
       {
-        try? store.markMailbox(connection, access: "authorization")
+        do { try store.markMailbox(connection, access: "authorization") } catch {
+          // The handoff answer still counts. A locked store is expected and marks on the next refusal.
+          if error as? PrivateInboxError != .locked { store.reportFailure() }
+        }
       }
       return (status, body)
     }

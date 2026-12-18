@@ -51,6 +51,12 @@ struct ReportingBreadcrumb: Codable, Sendable {
   }
 }
 
+// The classified failures a Swift client may record. Offline, cancelled and locked are not failures.
+public enum ReportedFailure: String, Sendable {
+  case operation = "operation-failed"
+  case sync = "sync-failed"
+}
+
 struct ReportingReport: Codable, Sendable {
   let id: String
   let createdAt: Double

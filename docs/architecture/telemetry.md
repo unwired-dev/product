@@ -135,9 +135,13 @@ outgoing inventory or withdrawal purge.
 shares consent and deletion decisions across the Swift registration host's windows.
 On activation it retries outstanding deletion or drains eligible reports. The
 [typed adapter](../../native/mail-client/Sources/AppleAdapters/AppleReporting.swift)
-can request delivery of a validated batch but cannot supply arbitrary errors or
-read installation credentials. The vault moves native reports into the saved
-queue in one write and fences every acknowledgement by the consent generation.
+can request delivery of a validated batch and record a fixed `operation-failed`
+or `sync-failed` code while reporting is on. It cannot supply arbitrary errors or
+read installation credentials. The pilot scene records failures of local vault
+and sync work this way. Offline, cancelled, locked, conflicting, replaced and
+signed-out stores are expected, and no report is kept for them. The vault moves
+native reports into the saved queue in one write and fences every acknowledgement
+by the consent generation.
 Withdrawal cancels requests and purges the queue and cache synchronously.
 The disconnected collector, qualification flag, receiver and wire inventory are
 unchanged. The maintained clients continue to use the Effect store and startup

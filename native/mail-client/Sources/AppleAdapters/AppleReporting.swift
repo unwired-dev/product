@@ -14,6 +14,13 @@ import PrivateInbox
     return (state.enabled, state.generation, phase)
   }
 
+  public func record(_ failure: MailDomain.ReportedFailure) {
+    switch failure {
+    case .operation: vault.record(.operation)
+    case .sync: vault.record(.sync)
+    }
+  }
+
   public func consent(_ enabled: Bool, generation: Int, renew: Bool) throws {
     try vault.consent(enabled, generation: generation, renew: renew)
   }

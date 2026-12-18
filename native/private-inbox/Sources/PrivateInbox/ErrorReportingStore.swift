@@ -327,6 +327,22 @@ private final class ReportingHTTPDelegate: NSObject, URLSessionTaskDelegate, @un
     }
   }
 
+  // Only a fixed code leaves here. A report that cannot be kept never changes the failed operation.
+  func record(_ failure: ReportedFailure) {
+    guard var value = try? load(), value.enabled, !blocked, !unreadable,
+      var document = try? ReportingDocument.decode(value.document, now: now()),
+      document.deletion == "idle"
+    else { return }
+    let report = ReportingReport(
+      id: UUID().uuidString.lowercased(),
+      createdAt: (now().timeIntervalSince1970 * 1000).rounded(.down), code: failure.rawValue,
+      name: "OperationError", frames: [], causes: [], breadcrumbs: [])
+    document.queue = Array((document.queue + [report]).suffix(32))
+    guard let encoded = try? document.encoded() else { return }
+    value.document = encoded
+    try? persist(value)
+  }
+
   fileprivate func enabled(_ generation: Int) throws -> ReportingDocument {
     let state = try load()
     guard state.enabled, state.generation == generation else { throw ReportingError.disabled }
@@ -498,7 +514,8 @@ private final class ReportingHTTPDelegate: NSObject, URLSessionTaskDelegate, @un
   }
 }
 
-// Swift clients can operate on the approved queue, never supply a payload or inspect credentials.
+// Swift clients can operate on the approved queue and record a fixed failure code. They never
+// supply a payload or inspect credentials.
 @MainActor public struct ReportingVault {
   private let store: ErrorReportingStore
 
@@ -513,6 +530,8 @@ private final class ReportingHTTPDelegate: NSObject, URLSessionTaskDelegate, @un
     let document = try ReportingDocument.decode(snapshot["document"] as? String, now: store.now())
     return (enabled, generation, document.deletion)
   }
+
+  public func record(_ failure: ReportedFailure) { store.record(failure) }
 
   public func consent(_ enabled: Bool, generation: Int, renew: Bool) throws {
     _ = try store.consent(enabled: enabled, renewIdentity: renew, expectedGeneration: generation)

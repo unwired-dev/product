@@ -13,9 +13,11 @@ private struct AppleConsent: AssistanceStore {
   let access: DraftAccess
 
   func enabled(profile: String, mailbox: MailboxScope?) throws -> Bool {
-    try access.assistanceEnabled(
-      profile: profile, connection: mailbox?.connection.id,
-      generation: mailbox?.generation)
+    do {
+      return try access.assistanceEnabled(
+        profile: profile, connection: mailbox?.connection.id,
+        generation: mailbox?.generation)
+    } catch { throw failure(error) }
   }
 
   func saveAssistance(enabling profile: String?, withdrawing: Set<String>) throws {
