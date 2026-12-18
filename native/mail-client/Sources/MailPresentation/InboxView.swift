@@ -52,7 +52,7 @@ public nonisolated struct MailColors {
   public var content: Color { token(0xFFFFFF, 0x1E1E1E) }
   public var primary: Color { (scheme == .light ? Color.black : .white).opacity(0.85) }
   public var warning: Color { token(0x9A5B00, 0xFFB340) }
-  var destructive: Color { token(0xD70015, 0xFF6961) }
+  public var destructive: Color { token(0xD70015, 0xFF6961) }
   public var secondary: Color { token(0x4F4F54, 0xB0B0B5) }
   public var quiet: Color { scheme == .light ? .black.opacity(0.05) : .white.opacity(0.06) }
   var track: Color { scheme == .light ? .black.opacity(0.09) : .white.opacity(0.16) }
@@ -61,6 +61,7 @@ public nonisolated struct MailColors {
   var commandField: Color { token(0xF2F2F2, 0x2B2B2B) }
   public var accent: Color { token(0x3A3D44, 0x6A6E78) }
   public var ink: Color { token(0x3A3D44, 0xC8CBD2) }
+  public var selection: Color { ink.opacity(scheme == .light ? 0.12 : 0.16) }
   public var onDevice: Color { token(0xA3321F, 0xFF9E88) }
   var unread: Color { token(0x3A3D44, 0x7A7E88) }
   var rule: Color { token(0xE5E5E5, 0x353535) }
@@ -562,7 +563,7 @@ struct MailWindow<Document: View, Settings: View>: View {
               Text(scene.catalog.text("search.allMailboxes")).tag(true)
               Text(scene.catalog.text("search.currentMailbox")).tag(false)
             }
-            .pickerStyle(.segmented).controlSize(.extraLarge)
+            .pickerStyle(.segmented).controlSize(.large)
             .frame(minHeight: 44).padding(.horizontal, 16).padding(.bottom, compact ? 28 : 15)
           }
         #endif
@@ -666,7 +667,7 @@ struct MailWindow<Document: View, Settings: View>: View {
     }
   }
 
-  private func resultText(_ text: String) -> Text {
+  private func resultText(_ text: String, match ink: Color? = nil) -> Text {
     #if os(iOS)
       if let mobile, mobile.searching {
         var result = AttributedString(text)
@@ -677,6 +678,7 @@ struct MailWindow<Document: View, Settings: View>: View {
             range: start..<text.endIndex), !match.isEmpty, let span = Range(match, in: result)
           {
             result[span].inlinePresentationIntent = .stronglyEmphasized
+            if let ink { result[span].swiftUI.foregroundColor = ink }
             start = match.upperBound
           }
         }
@@ -733,7 +735,8 @@ struct MailWindow<Document: View, Settings: View>: View {
           }
           .frame(minHeight: compact ? 22 : nil)
           resultText(message.subject).frame(minHeight: compact ? 20 : nil)
-          let preview = Text(message.preview).foregroundStyle(selected ? .white : colors.secondary)
+          let preview = resultText(message.preview, match: selected ? .white : colors.primary)
+            .foregroundStyle(selected ? .white : colors.secondary)
             .frame(minHeight: compact ? 20 : nil)
           #if os(iOS)
             if mailbox != nil || pinned {

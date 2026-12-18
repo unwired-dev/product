@@ -257,8 +257,8 @@ private struct ComposeForm: View {
               CommandInput(scene: mobile)
             }
           }.padding(.horizontal)
-            .padding(
-              .top, mobile?.compact == true && UIDevice.current.userInterfaceIdiom == .pad ? 6 : 0)
+            .offset(
+              y: mobile?.compact == true && UIDevice.current.userInterfaceIdiom == .pad ? 3 : 0)
         }
       #else
         standardHeader

@@ -86,12 +86,12 @@ public struct MessageZoom: Equatable {
         .background(colors.quiet, in: .rect(cornerRadius: compact ? 17 : 11.5))
         Button(action: save) {
           Text(catalog.text("reading.zoomAll", values: values))
-            .font(.body.weight(.semibold))
+            .font(.body.weight(.semibold)).foregroundStyle(colors.ink)
             .lineLimit(!compact && typeSize <= .large ? 1 : nil)
             .minimumScaleFactor(0.85)
-            .frame(maxWidth: .infinity)
+            .frame(maxWidth: .infinity, minHeight: 36)
         }
-        .buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.large).tint(colors.ink)
+        .buttonStyle(.bordered).buttonBorderShape(.capsule).tint(colors.ink)
       }
       .foregroundStyle(colors.primary)
       .padding(.vertical, 20).padding(.horizontal, compact ? 20 : 16)

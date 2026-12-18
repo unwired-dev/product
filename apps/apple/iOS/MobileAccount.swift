@@ -62,11 +62,12 @@
     return VStack(alignment: .leading, spacing: regular ? 8 : 10) {
       if let key {
         Text(key).font(regular ? .footnote.weight(.semibold) : .subheadline.weight(.semibold))
-          .foregroundStyle(colors.secondary).padding(.leading, regular ? 14 : 16)
-          .accessibilityAddTraits(.isHeader)
+          .foregroundStyle(colors.secondary).frame(minHeight: regular ? 16 : 20)
+          .padding(.leading, regular ? 14 : 16).accessibilityAddTraits(.isHeader)
       }
       VStack(alignment: .leading, spacing: 0, content: content)
         .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, regular ? 14 : 16)
+        .foregroundStyle(colors.primary)
         .background(colors.quiet, in: .rect(cornerRadius: regular ? 12 : 16))
     }
   }
@@ -263,6 +264,8 @@
     @State private var signingOut = false
     @State private var selected = ConsentProvider.gmail
     @State private var recovery = ""
+    @State private var emptyRecovery = false
+    @AccessibilityFocusState private var recoveryError: Bool
     @State private var deleting = false
     @State private var page: Page?
     @State private var query = ""
@@ -435,7 +438,7 @@
                   )
                   .overlay(RoundedRectangle(cornerRadius: regular ? 7 : 26).stroke(.quaternary))
               }.buttonStyle(.plain)
-              Text(text("onboarding.signIn.finePrint")).font(regular ? .caption : .footnote)
+              Text(text("onboarding.signIn.finePrint")).font(.footnote)
                 .foregroundStyle(colors.secondary)
                 .multilineTextAlignment(regular ? .leading : .center)
                 .frame(maxWidth: regular ? 368 : .infinity, alignment: regular ? .leading : .center)
@@ -491,7 +494,7 @@
 
     private func displayedCode(_ code: String) -> String {
       let groups = code.split { $0 == "-" || $0.isWhitespace }
-      let count = regular ? 5 : 2
+      let count = regular ? 6 : 2
       return stride(from: 0, to: groups.count, by: count).map {
         groups.dropFirst($0).prefix(count).joined(separator: " ")
       }.joined(separator: "\n")
@@ -525,6 +528,7 @@
       return ScrollView {
         VStack(alignment: .leading, spacing: regular ? 20 : 10) {
           Text(text("registration.devicePending.title")).font(.largeTitle.bold())
+            .foregroundStyle(colors.primary)
             .accessibilityAddTraits(.isHeader)
             .frame(minHeight: regular ? 45 : 41)
           Text(
@@ -557,13 +561,21 @@
               prompt: Text(text("recovery.label")).foregroundStyle(colors.secondary)
             )
             .accessibilityLabel(text("recovery.label")).font(bodyFont)
+            .onChange(of: recovery) { if !recovery.isEmpty { emptyRecovery = false } }
             .autocorrectionDisabled().textInputAutocapitalization(.never)
           }
           approvalButton("recovery.unlock") {
             let entry = recovery
             recovery = ""
+            emptyRecovery = entry.isEmpty
+            guard !entry.isEmpty else { return }
             perform { try await $0.synchronize(.recover(entry), for: account.account) }
-          }.disabled(recovery.isEmpty)
+          }
+          if emptyRecovery {
+            Text(text("recovery.rejected")).font(.footnote).foregroundStyle(colors.destructive)
+              .accessibilityFocused($recoveryError)
+              .onAppear { recoveryError = true }
+          }
           Label(text("recovery.lost"), systemImage: "info.circle")
             .font(regular ? .subheadline : .footnote).foregroundStyle(colors.secondary)
             .padding(regular ? 14 : 12).background(colors.quiet, in: .rect(cornerRadius: 10))
@@ -588,8 +600,11 @@
             colors.ink)
         }.frame(minHeight: regular ? 55 : 62)
         Divider()
-        Button(text("settings.delete"), role: .destructive) { deleting = true }
-          .frame(minHeight: regular ? 46 : 52)
+        Button(role: .destructive) {
+          deleting = true
+        } label: {
+          Text(text("settings.delete")).foregroundStyle(colors.destructive)
+        }.frame(minHeight: regular ? 46 : 52)
       }
     }
 
@@ -627,6 +642,7 @@
     }
 
     private func card(_ account: AccountSession, detail: Bool) -> some View {
+      let plain = regular && !detail
       let contact: String?
       let name: String
       #if REGISTRATION
@@ -655,7 +671,8 @@
         VStack(alignment: .leading, spacing: 3) {
           Text(name).font(
             regular
-              ? (detail ? .headline : .subheadline.weight(.semibold)) : .title3.weight(.semibold))
+              ? (detail ? .headline : .subheadline.weight(.semibold)) : .title3.weight(.semibold)
+          ).foregroundStyle(colors.primary)
           Text(subtitle).font(detail ? .subheadline : .footnote).foregroundStyle(colors.secondary)
         }
         Spacer(minLength: 0)
@@ -664,7 +681,10 @@
         }
       }.padding(.horizontal, detail ? (regular ? 18 : 21) : (regular ? 9 : 16))
         .frame(minHeight: detail ? (regular ? 88 : 104) : (regular ? 51 : 76))
-        .background(colors.quiet, in: .rect(cornerRadius: regular ? 11 : (detail ? 16 : 22)))
+        .background(
+          plain ? (page == .account ? colors.selection : .clear) : colors.quiet,
+          in: .rect(cornerRadius: regular ? 11 : (detail ? 16 : 22))
+        )
         .contentShape(Rectangle()).privacySensitive()
     }
 
@@ -675,8 +695,13 @@
             back
             HStack {
               Image(systemName: "magnifyingglass").accessibilityHidden(true)
-              TextField("Search", text: $query).autocorrectionDisabled()
-            }.font(.subheadline).padding(.horizontal, 10).frame(minHeight: 32).background(
+              TextField(
+                "Search", text: $query,
+                prompt: Text("Search").foregroundStyle(colors.secondary)
+              ).foregroundStyle(colors.primary).autocorrectionDisabled()
+            }.font(.subheadline).foregroundStyle(colors.secondary).padding(.horizontal, 10).frame(
+              minHeight: 32
+            ).background(
               colors.quiet, in: .rect(cornerRadius: 10))
             destinations(account)
           }.padding(.horizontal, 9).padding(.vertical, 7).frame(width: 249).glassEffect(
@@ -693,16 +718,17 @@
                   Image(systemName: "chevron.left").frame(width: 44, height: 44)
                 }.accessibilityLabel(text("settings.back"))
               }
-              Text(title).font(.headline).accessibilityAddTraits(.isHeader)
+              Text(title).font(.headline).foregroundStyle(colors.primary)
+                .accessibilityAddTraits(.isHeader)
               Spacer()
               MobileAccountTitle(title).frame(maxWidth: 300)
             }.frame(minHeight: 44)
             if let device {
               deviceDetail(device, account)
             } else {
-              detail(selected, account).id(selected).padding(.top, selected == .account ? 0 : 7)
+              detail(selected, account).id(selected).padding(.top, selected == .account ? 0 : 12)
             }
-          }.frame(maxWidth: .infinity, maxHeight: .infinity)
+          }.frame(maxWidth: .infinity, maxHeight: .infinity).tint(colors.ink)
         }.padding(.leading, 8).padding(.trailing, 32).padding(.vertical, 8)
           .background(colors.content.ignoresSafeArea())
       } else {
@@ -775,14 +801,15 @@
                         width: regular ? 18 : 24
                       ).foregroundStyle(
                         colors.ink)
-                      Text(row.title)
+                      Text(row.title).fontWeight(selected ? .semibold : .regular)
+                        .foregroundStyle(colors.primary)
                       Spacer()
                       if !regular {
                         Image(systemName: "chevron.right").accessibilityHidden(true)
                           .foregroundStyle(.tertiary)
                       }
                     }.frame(minHeight: regular ? 32 : 52).padding(.horizontal, regular ? 9 : 16)
-                      .background(selected ? colors.quiet : .clear, in: .rect(cornerRadius: 10))
+                      .background(selected ? colors.selection : .clear, in: .rect(cornerRadius: 10))
                       .contentShape(Rectangle())
                   }.accessibilityAddTraits(selected ? .isSelected : [])
                 }
@@ -826,7 +853,7 @@
             case .notifications: EmptyView()
             }
           }.font(bodyFont).padding(.horizontal, regular ? 0 : 16)
-            .padding(.top, regular ? 0 : (page == .account ? 8 : 20)).padding(.bottom, 24)
+            .padding(.top, regular ? 0 : (page == .account ? 8 : 21)).padding(.bottom, 24)
         }.background(colors.content.ignoresSafeArea()).privacySensitive()
           .task(id: page == .mailboxes && phase == .active) {
             if page == .mailboxes && phase == .active { await scene?.refreshSenders() }
@@ -1148,15 +1175,17 @@
                 selectedDevice = device.id
               } label: {
                 HStack(spacing: 12) {
-                  Image(systemName: deviceSymbol(device))
+                  Image(systemName: deviceSymbol(device)).font(regular ? .caption : .subheadline)
                     .frame(width: regular ? 20 : 24).foregroundStyle(colors.ink)
                   caption(device.name, activity(device))
                   Spacer()
                   if device.current {
                     Text(text("revocation.currentDevice")).foregroundStyle(colors.secondary)
                   }
-                  Image(systemName: "chevron.right").foregroundStyle(colors.secondary)
-                    .accessibilityHidden(true)
+                  Image(systemName: "chevron.right").font(.footnote.weight(.semibold))
+                    .foregroundStyle(
+                      regular ? AnyShapeStyle(colors.secondary) : AnyShapeStyle(.tertiary)
+                    ).accessibilityHidden(true)
                 }.contentShape(Rectangle())
               }.buttonStyle(.plain).accessibilityHint(text("revocation.showsDetails"))
             }
@@ -1173,8 +1202,8 @@
             ProgressView().frame(minHeight: 52)
           }
         }.task(id: selectedDevice) { if selectedDevice == nil { await loadDevices(account) } }
-        Text(text("revocation.footer"))
-          .font(.footnote).foregroundStyle(colors.secondary).padding(.horizontal, 16)
+        Text(text("revocation.footer")).font(regular ? .footnote : .subheadline)
+          .foregroundStyle(colors.secondary).padding(.horizontal, regular ? 14 : 16)
       }
       group(text("recovery.label")) {
         HStack(spacing: 12) {
@@ -1192,7 +1221,8 @@
       VStack(alignment: .leading, spacing: 10) {
         removal
         Text("Accounts are managed separately in Email Accounts.")
-          .font(.footnote).foregroundStyle(colors.secondary).padding(.horizontal, 16)
+          .font(regular ? .footnote : .subheadline).foregroundStyle(colors.secondary)
+          .padding(.horizontal, regular ? 14 : 16)
       }
     }
 
@@ -1275,7 +1305,8 @@
             Image(systemName: "at").accessibilityHidden(true).frame(width: regular ? 20 : 24)
               .foregroundStyle(colors.ink)
             caption(
-              data.address,
+              // Break a long address after the @ instead of hyphenating its domain.
+              data.address.replacingOccurrences(of: "@", with: "@\u{200B}"),
               [data.provider, data.profile, regular && !repair ? "" : data.status]
                 .filter { !$0.isEmpty }.joined(separator: " · "), warning: repair)
             Spacer(minLength: 0)
@@ -1283,7 +1314,7 @@
               Button(text("mailboxes.signIn")) {
                 perform { try await $0.authorize(provider, connection: mailbox.id) }
               }
-              .buttonStyle(.bordered).accessibilityHint(data.address)
+              .buttonStyle(.bordered).tint(colors.ink).accessibilityHint(data.address)
             } else if regular && !repair {
               Text(data.status).foregroundStyle(colors.secondary)
             }
@@ -1293,8 +1324,10 @@
         NavigationLink {
           connect(account)
         } label: {
-          Label(text("mailboxes.addConnection"), systemImage: "plus").frame(
-            minHeight: regular ? 46 : 52)
+          HStack(spacing: 12) {
+            if regular { Image(systemName: "plus").frame(width: 20).accessibilityHidden(true) }
+            Text(text("mailboxes.addConnection"))
+          }.foregroundStyle(colors.ink).frame(minHeight: regular ? 46 : 52)
         }
         #if REGISTRATION
           if scopes.isEmpty { Button(text("common.retry"), action: retry) }
@@ -1346,7 +1379,7 @@
             } currentValueLabel: {
               Text(regular ? current.address : selected?.provider ?? current.address)
             }
-            .pickerStyle(.menu).labelsHidden().disabled(choices.isEmpty)
+            .pickerStyle(.menu).labelsHidden().tint(colors.primary).disabled(choices.isEmpty)
           }
         }
       }
@@ -1367,8 +1400,8 @@
           }
         }
       }
-      Text(text("mailboxes.allowSending")).font(.footnote).foregroundStyle(colors.secondary)
-        .padding(.horizontal, regular ? 14 : 16)
+      Text(text("mailboxes.allowSending")).font(regular ? .footnote : .subheadline)
+        .foregroundStyle(colors.secondary).padding(.horizontal, regular ? 14 : 16)
     }
 
     private func connect(_ account: AccountSession) -> some View {
@@ -1376,7 +1409,8 @@
         VStack(alignment: .leading, spacing: 12) {
           let profile = profiles(account).first?.name ?? text("profiles.primary")
           Text(regular ? text("mailboxes.addTo", ["profile": profile]) : text("mailboxes.addTitle"))
-            .font(regular ? .title2 : .largeTitle.bold()).accessibilityAddTraits(.isHeader)
+            .font(regular ? .title2 : .largeTitle.bold()).foregroundStyle(colors.primary)
+            .accessibilityAddTraits(.isHeader)
           Text(
             regular
               ? text("mailboxes.addChoose") : text("mailboxes.addDescription", ["profile": profile])
@@ -1391,11 +1425,14 @@
             provider(.gmail)
             if microsoft { Divider(); provider(.microsoft) }
           }
-          .background(Color(uiColor: .secondarySystemBackground), in: .rect(cornerRadius: 20))
+          .background(regular ? .clear : colors.quiet)
+          .clipShape(.rect(cornerRadius: regular ? 12 : 20))
+          .overlay { if regular { RoundedRectangle(cornerRadius: 12).stroke(.quaternary) } }
           .padding(.top, 16)
           if regular {
             Button(text("mailboxes.continue")) { perform { try await $0.authorize(selected) } }
-              .buttonStyle(.borderedProminent).frame(maxWidth: .infinity, alignment: .trailing)
+              .fontWeight(.semibold).buttonStyle(.borderedProminent).tint(colors.accent)
+              .frame(maxWidth: .infinity, alignment: .trailing)
           }
           if account.provider == .google && account.mailboxes.isEmpty {
             Button(text("registration.chooseMailbox")) {
@@ -1412,9 +1449,9 @@
             }
             signOut
           }
-        }
-        .frame(maxWidth: 510, alignment: .leading).padding(24)
-        .padding(.top, !regular && account.mailboxes.isEmpty ? 64 : 0)
+        }.tint(colors.ink)
+          .frame(maxWidth: 510, alignment: .leading).padding(24)
+          .padding(.top, !regular && account.mailboxes.isEmpty ? 64 : 0)
       }.defaultScrollAnchor(regular ? .center : .top, for: .alignment)
         .background(colors.content.ignoresSafeArea())
         .toolbarVisibility(account.mailboxes.isEmpty ? .hidden : .automatic, for: .navigationBar)
@@ -1423,23 +1460,32 @@
     private func provider(_ provider: ConsentProvider) -> some View {
       let gmail = provider == .gmail
       let key = "onboarding.providers." + (gmail ? "gmail" : "microsoft")
+      let chosen = regular && selected == provider
       return Button {
         if regular { selected = provider } else { perform { try await $0.authorize(provider) } }
       } label: {
         HStack(spacing: 14) {
-          Image(systemName: gmail ? "envelope" : "building.2").accessibilityHidden(true).frame(
-            width: 32)
-          VStack(alignment: .leading, spacing: 4) {
-            Text(text(key + ".name"))
-            Text(text(key + ".detail")).font(.footnote).foregroundStyle(.secondary)
+          Image(systemName: gmail ? "envelope" : "building.2").fontWeight(.semibold)
+            .foregroundStyle(chosen ? colors.accent : colors.primary)
+            .frame(width: regular ? 32 : 36, height: regular ? 32 : 36)
+            .background(
+              chosen ? .white : regular ? colors.quiet : colors.content,
+              in: .rect(cornerRadius: regular ? 7 : 9)
+            ).accessibilityHidden(true)
+          VStack(alignment: .leading, spacing: regular ? 2 : 1) {
+            Text(text(key + ".name")).fontWeight(regular ? .semibold : .regular)
+            Text(text(key + ".detail")).font(.footnote)
+              .foregroundStyle(chosen ? .white : colors.secondary)
           }
-          Spacer()
-          if !regular || selected == provider {
-            Image(systemName: regular ? "checkmark" : "chevron.right").accessibilityHidden(true)
+          Spacer(minLength: 0)
+          if !regular {
+            Image(systemName: "chevron.right").font(.subheadline).foregroundStyle(colors.secondary)
+              .accessibilityHidden(true)
           }
-        }.padding(.horizontal, 16).frame(minHeight: regular ? 61 : 66).contentShape(Rectangle())
-      }.buttonStyle(.plain).accessibilityAddTraits(
-        regular && selected == provider ? .isSelected : [])
+        }.font(bodyFont).foregroundStyle(chosen ? .white : colors.primary)
+          .padding(.horizontal, 16).frame(minHeight: regular ? 61 : 66)
+          .background(chosen ? colors.accent : .clear).contentShape(Rectangle())
+      }.buttonStyle(.plain).accessibilityAddTraits(chosen ? .isSelected : [])
     }
 
     private func perform(_ operation: @escaping (SessionCoordinator) async throws -> SessionState) {
@@ -1507,6 +1553,7 @@
     @Environment(\.scenePhase) private var phase
     @Environment(\.colorScheme) private var scheme
     @Environment(\.openURL) private var openURL
+    @Environment(\.dynamicTypeSize) private var typeSize
     #if PILOT_TESTING
       @State private var badge = "inbox"
     #else
@@ -1531,7 +1578,8 @@
             Toggle(isOn: setting(\.enabled)) {
               HStack(spacing: 12) {
                 if !regular {
-                  Image(systemName: "clock").frame(width: 24).accessibilityHidden(true)
+                  Image(systemName: "clock").foregroundStyle(AccountColors().ink)
+                    .frame(width: 24).accessibilityHidden(true)
                 }
                 VStack(alignment: .leading, spacing: 4) {
                   Text(text("notifications.quietSchedule"))
@@ -1550,9 +1598,14 @@
             ForEach(profiles, id: \.id) { item in
               if item.id != profiles.first?.id { Divider() }
               LabeledContent {
-                interruption(item.id)
+                interruption(item.id).foregroundStyle(AccountColors().secondary)
               } label: {
-                Label(item.name, systemImage: "person.crop.rectangle.stack")
+                HStack(spacing: 12) {
+                  Image(systemName: "person.crop.rectangle.stack")
+                    .foregroundStyle(AccountColors().ink).frame(width: regular ? 20 : 24)
+                    .accessibilityHidden(true)
+                  Text(item.name)
+                }
               }.frame(minHeight: regular ? 46 : 52).privacySensitive()
             }
           }
@@ -1570,7 +1623,7 @@
             Text(text("notifications.perMailboxDetail")).font(.footnote).foregroundStyle(
               AccountColors().secondary)
           #endif
-        }.padding(.horizontal, regular ? 0 : 16).padding(.top, regular ? 4 : 20).padding(
+        }.padding(.horizontal, regular ? 0 : 16).padding(.top, regular ? 4 : 21).padding(
           .bottom, 24)
       }.background(MailColors(scheme: scheme).content)
         .font(regular ? .subheadline : .body).tint(AccountColors().accent)
@@ -1605,7 +1658,7 @@
     private var authorization: some View {
       LabeledContent(text("notifications.authorization")) {
         if allowed {
-          Text(text("notifications.allowed"))
+          Text(text("notifications.allowed")).foregroundStyle(AccountColors().secondary)
         } else if permission == .notDetermined {
           Button(text("notifications.allow")) { Task { await request() } }
         } else if permission != nil {
@@ -1640,7 +1693,8 @@
           Picker(text("notifications.lockScreen"), selection: $previews) {
             Text(text("notifications.senderAndSubject")).tag(true)
             Text(text("notifications.newMail")).tag(false)
-          }.labelsHidden().pickerStyle(.menu)
+          }.labelsHidden().pickerStyle(.menu).tint(AccountColors().primary)
+            .fixedSize(horizontal: !typeSize.isAccessibilitySize, vertical: false)
         }.frame(minHeight: regular ? 46 : 52)
       }.disabled(!allowed)
     }

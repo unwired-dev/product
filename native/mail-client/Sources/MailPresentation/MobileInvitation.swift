@@ -412,21 +412,23 @@ extension InvitationChoice {
         VStack(alignment: .leading, spacing: 12) {
           HStack(spacing: 8) {
             Image(systemName: summary.cancelled ? "xmark" : "calendar")
+              .font(compact ? .callout : .subheadline)
               .foregroundStyle(summary.cancelled ? colors.secondary : colors.ink)
-              .accessibilityHidden(true)
+              .frame(width: 20).accessibilityHidden(true)
             Text(summary.heading).foregroundStyle(colors.secondary)
-              .frame(maxWidth: .infinity, alignment: .leading)
+              .frame(maxWidth: .infinity, minHeight: 18, alignment: .leading)
             if let badge {
               Text(badge).foregroundStyle(colors.ink)
                 .padding(.horizontal, 8).padding(.vertical, 2)
                 .background(
-                  colors.ink.opacity(scheme == .light ? 0.12 : 0.16), in: .rect(cornerRadius: 8))
+                  colors.selection, in: .rect(cornerRadius: 8))
             }
           }
           .font(.footnote.weight(.semibold)).accessibilityElement(children: .combine)
           Text(event.summary ?? title("untitled")).font(
             compact ? .headline : .subheadline.weight(.semibold)
           )
+          .lineHeight(.multiple(factor: compact ? 22 / 17 : 18 / 15))
           .strikethrough(summary.cancelled).accessibilityAddTraits(.isHeader)
           details(event, summary)
           colors.rule.frame(height: 1)
@@ -434,6 +436,7 @@ extension InvitationChoice {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .font(compact ? .subheadline : .footnote)
+        .lineHeight(.multiple(factor: compact ? 20 / 15 : 16 / 13))
         .padding(14).background(colors.commandField, in: .rect(cornerRadius: compact ? 16 : 10))
         .task { await response.update(reader: reader, in: scene) }
         .task(id: response.underWay) { await response.follow(reader: reader, in: scene) }

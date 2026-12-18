@@ -555,7 +555,7 @@
   },
   "remoteContent": {
     "title": "Remote Content",
-    "description": "Loading remote images shows the sender your device's IP address and when you opened a message. Known tracking pixels are never loaded. These choices apply to this device only.",
+    "description": "Loading remote images shows the sender your device’s IP address and when you opened a message. Known tracking pixels are never loaded. These choices apply to this device only.",
     "device": "On this device",
     "mailbox": "Remote images for {{address}}",
     "policies": {
@@ -789,7 +789,7 @@
     "empty": "This message has no text.",
     "images": "Images in this message are not loaded.",
     "imageNotLoaded": "Image not loaded",
-    "remoteImages": "Images in this message are not loaded. Loading them shows the sender your device's IP address and when you opened this message.",
+    "remoteImages": "Images in this message are not loaded. Loading them shows the sender your device’s IP address and when you opened this message.",
     "loadImages": "Load Images",
     "confirmLink": "Open this link in your browser?",
     "cautionLink": "Check this link before opening it:",

@@ -210,7 +210,7 @@ struct Reader<Document: View>: View {
         if let mobile {
           if compact || narrow || UIDevice.current.userInterfaceIdiom == .phone {
             if compact && UIDevice.current.userInterfaceIdiom == .pad {
-              ToolbarItem(placement: .topBarLeading) {
+              ToolbarItem(placement: .principal) {
                 CommandInput(scene: mobile, compactReader: true)
               }
             }
@@ -327,7 +327,11 @@ struct Reader<Document: View>: View {
   #endif
 
   private func plain(_ body: ReaderBody) -> some View {
-    Text(body.plainText).frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
+    Text(body.plainText)
+      #if os(iOS)
+        .lineHeight(.multiple(factor: compact ? 22 / 17 : 25 / 17))
+      #endif
+      .frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
   }
 
   private var addressLine: String? {
