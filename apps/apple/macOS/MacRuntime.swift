@@ -63,6 +63,10 @@ import Observation
               try? await saved.save(name: name, query: query, view: .inboxes)
             }
           }
+          guard !Task.isCancelled else {
+            refresh.retire()
+            return
+          }
           mail = created
         } catch {
           if !Task.isCancelled { bootstrap = nil }

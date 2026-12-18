@@ -8,6 +8,24 @@
   import Synchronization
   import Testing
 
+  /// Collections whose Pins read fails until `fails` is cleared.
+  @MainActor private final class PinsVault: CollectionOperations {
+    var fails = true
+    let account: MailboxScope.Account
+    init(account: MailboxScope.Account) { self.account = account }
+    func open(_ file: MailCollection) async throws -> StoredPreferences {
+      if fails { throw MailboxFailure.unavailable }
+      return (0, nil)
+    }
+    func save(_ file: MailCollection, document: String, expected: Int) async throws -> Int { 1 }
+    func pull(_ file: MailCollection, known: [String]) async throws -> (
+      records: [CollectionRecord], unreadable: [String]
+    ) { ([], []) }
+    func push(_ file: MailCollection, id: String, version: Int, content: String, expected: Double?)
+      async throws -> Double?
+    { nil }
+  }
+
   private struct Saved: Decodable {
     struct Entry: Decodable {
       struct Action: Decodable { let kind: String }
@@ -1001,6 +1019,21 @@
     defer { unknownWatch.cancel() }
     while unknown.place == nil { try await Task.sleep(for: .milliseconds(5)) }
     #expect(unknown.destination == .allInboxes && unknown.place?.selected == nil)
+
+    // A restored Pins window whose Pins cannot be read offers Try Again.
+    let vault = PinsVault(account: try #require(accounts.first?.workers.first).scope.account)
+    let pinsWindow = try #require(
+      MacInbox(
+        profile: "personal", connections: accounts, restoring: try written(#"{"pins":true}"#)))
+    pinsWindow.collections = MailCollections(
+      vault, profile: "personal", workers: accounts.flatMap(\.workers))
+    await pinsWindow.observe()
+    #expect(pinsWindow.destination == .pins && pinsWindow.model.unavailable)
+    vault.fails = false
+    let retry = Task { await pinsWindow.observe() }
+    defer { retry.cancel() }
+    while pinsWindow.model.snapshot == nil { try await Task.sleep(for: .milliseconds(5)) }
+    #expect(pinsWindow.model.snapshot?.rows.isEmpty == true)
   }
 
   @Test func macPilotMoveAndUndoStayOnTheSelectedConnectionAcrossRelaunch() async throws {

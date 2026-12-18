@@ -246,7 +246,8 @@
         // A rename keeps the list and its selection.
         if current?.view != shown.view || current?.query != shown.query { reload() }
       }
-      guard updated != pins else { return }
+      // A failed read keeps the Pins this window has.
+      guard let updated, updated != pins else { return }
       let first = pins == nil
       pins = updated
       // A restored selection waits for the first Pins.
@@ -409,7 +410,16 @@
     var noMailboxes: Bool { connections[0].workers.isEmpty }
 
     func observe() async {
-      guard !noMailboxes, !usesPins || pins != nil || collections == nil else { return }
+      guard !noMailboxes else { return }
+      // A restored selection in Pins needs the pinned Threads before the first list.
+      if usesPins, pins == nil, let collections {
+        do {
+          pins = try await collections.pinned()
+        } catch {
+          if !Task.isCancelled { model.markUnavailable() }
+          return
+        }
+      }
       var text = query
       let view: MailView
       switch destination {
