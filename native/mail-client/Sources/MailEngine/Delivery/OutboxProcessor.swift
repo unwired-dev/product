@@ -35,6 +35,23 @@ import MailDomain
     self.now = now
   }
 
+  // Resolve each sender once for the Profile's saved Drafts, without attempting delivery.
+  package func draftWarnings(_ drafts: [Draft]) -> Set<String> {
+    let connections = Set(drafts.map(\.connection))
+    var verified = [String: String]()
+    for connection in connections {
+      if let mailbox = try? vault.sender(connection), mailbox.access == .verified {
+        verified[connection] = mailbox.address
+      }
+    }
+    return Set(
+      drafts.compactMap { draft in
+        let failed = draft.assets.contains { $0.state == .failed }
+        return draft.conflict == true || failed || repository.syncWarnings.contains(draft.id)
+          || verified[draft.connection] != draft.from ? draft.id : nil
+      })
+  }
+
   public func list(profile: String) async throws -> [OutboxEntry] {
     try await repository.read().document.entries.filter {
       try vault.profile($0.draft.connection) == profile

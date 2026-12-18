@@ -25,6 +25,11 @@ struct Recovery: Codable {
   let vault: any DraftOperations
   private weak var processor: OutboxProcessor?
   var committed: ((Int, DraftDocument, Bool) -> Void)?
+  var syncWarningsChanged: (() -> Void)?
+  var syncWarnings = Set<String>() {
+    didSet { if syncWarnings != oldValue { syncWarningsChanged?() } }
+  }
+  private let automaticSync: Bool
 
   // The account retains this processor across window and foreground changes.
   public func outbox() throws -> OutboxProcessor {
@@ -36,6 +41,7 @@ struct Recovery: Codable {
   }
 
   private var previous: [String: Recovery]?
+  private var adopting: Task<Void, Never>?
   private var editors = [WeakEditor]()
   private var readers = [String: PendingReads]()
   var scheduled: Task<Void, Never>?
@@ -56,7 +62,10 @@ struct Recovery: Codable {
     if readers[id]?.count == 0 { readers[id] = nil }
   }
 
-  public init(_ vault: any DraftOperations) { self.vault = vault }
+  public init(_ vault: any DraftOperations, automaticSync: Bool = true) {
+    self.vault = vault
+    self.automaticSync = automaticSync
+  }
 
   func read() async throws -> (revision: Int, document: DraftDocument) {
     let opened = try await vault.read()
@@ -114,10 +123,61 @@ struct Recovery: Codable {
     }
   }
 
+  // A registration change retires the repository that opened an editor. Journal the unsaved
+  // edits here, before any window lists recoveries, so the same question offers them back.
+  public func adopt(_ unsaved: [UnsavedDraft]) {
+    let prior = adopting
+    adopting = Task {
+      await prior?.value
+      // A Draft has one recovery record, so the newest of two windows' edits goes last.
+      for draft in unsaved.sorted(by: { $0.edit.updatedAt < $1.edit.updatedAt }) {
+        await adopt(draft)
+      }
+    }
+  }
+
+  private func adopt(_ unsaved: UnsavedDraft) async {
+    let edit = unsaved.edit
+    await unsaved.session.settle()
+    let base = unsaved.session.base
+    guard unsaved.session.repository.vault.accountID == vault.accountID,
+      // A completed Save moved the base to this edit or to its conflict copy.
+      base.id == edit.id, !base.sameContent(as: edit), (try? edit.validate()) != nil
+    else { return }
+    do {
+      try await readRecovery()
+      let token = try await record(edit, base: base)
+      previous?[edit.id] = Recovery(version: edit, base: base, token: token)
+    } catch {
+      // The editor's last checkpoint is still on disk. Offer that.
+      if let record = try? await records()[edit.id] { previous?[edit.id] = record }
+    }
+  }
+
+  private func record(_ edit: Draft, base: Draft) async throws -> String {
+    let bytes = try JSONEncoder().encode(Recovery(version: edit, base: base))
+    return try await vault.journal(
+      id: edit.id, document: String(decoding: bytes, as: UTF8.self), assets: edit.assets.map(\.id))
+  }
+
   private func loadRecovery() async throws {
+    repeat {
+      while let task = adopting {
+        await task.value
+        if adopting == task { adopting = nil }
+      }
+      try await readRecovery()
+    } while adopting != nil
+  }
+
+  private func readRecovery() async throws {
     guard previous == nil else { return }
+    let records = try await records()
+    if previous == nil { previous = records }
+  }
+
+  private func records() async throws -> [String: Recovery] {
     let entries = try await vault.recoveries()
-    guard previous == nil else { return }
     var records = [String: Recovery]()
     for entry in entries {
       let data = Data(entry.document.utf8)
@@ -134,7 +194,7 @@ struct Recovery: Codable {
       recovery.token = entry.token
       records[entry.id] = recovery
     }
-    previous = records
+    return records
   }
 
   // A peer tombstone can commit before an editor checkpoints under its new
@@ -275,9 +335,7 @@ struct Recovery: Codable {
       try vault.profile(base.connection) == profile,
       previous?[edit.id] == nil
     else { throw DraftFailure.stale }
-    let bytes = try JSONEncoder().encode(Recovery(version: edit, base: base))
-    return try await vault.journal(
-      id: edit.id, document: String(decoding: bytes, as: UTF8.self), assets: edit.assets.map(\.id))
+    return try await record(edit, base: base)
   }
 
   func otherEditor(of id: String, besides editor: DraftSession, holding correction: Draft? = nil)
@@ -307,6 +365,7 @@ struct Recovery: Codable {
   }
 
   func scheduleSync() {
+    guard automaticSync else { return }
     scheduled?.cancel()
     scheduled = Task { [weak self] in
       do {

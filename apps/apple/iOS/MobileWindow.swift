@@ -312,7 +312,7 @@
       #else
         Task {
           do {
-            let mailboxes = try await connections()
+            let mailboxes = try await pilotConnections()
             guard !mailboxes.isEmpty else { throw MailboxFailure.unavailable }
             let offline: @Sendable () -> any RemoteImages = { OfflineImages() }
             scene = MobileScene(

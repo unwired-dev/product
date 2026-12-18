@@ -187,8 +187,10 @@
         Reference(
           "\(client)/Sources/MailPresentation/MobileInbox.swift",
           "model: scene.inbox, connections: scene.connections"),
-        Reference("apps/apple/macOS/UnwiredMac.swift", "PilotScene()"),
-        Reference("apps/apple/Shared/PilotScene.swift", "InboxView(connections: mailboxes)"),
+        Reference("apps/apple/macOS/UnwiredMac.swift", "MacRuntime.shared.start()"),
+        Reference("apps/apple/macOS/MacRuntime.swift", "try await pilotConnections()"),
+        Reference("apps/apple/macOS/DesktopContent.swift", "inbox.view {"),
+        Reference("\(client)/Sources/MailPresentation/MacInbox.swift", "MailWindow("),
         Reference("\(client)/Sources/MailPresentation/InboxView.swift", "model.showOlder(page)"),
         Reference("apps/mobile/src/mailbox-folders.tsx", "function useSearchedHistory("),
         Reference("apps/macos/src/mailbox-folders.tsx", "function useSearchedHistory("),

@@ -16,9 +16,9 @@ private struct ComposerHost: ViewModifier {
   @Binding var model: ComposerModel?
   let readerWidth: CGFloat
   let catalog: InterfaceCatalog
+  @Environment(\.colorScheme) private var scheme
   #if os(iOS)
     @Environment(\.horizontalSizeClass) private var size
-    @Environment(\.colorScheme) private var scheme
     var compact: Bool { size == .compact }
   #else
     var compact: Bool { false }
@@ -33,7 +33,9 @@ private struct ComposerHost: ViewModifier {
           let card = placement == .card
           let height = bounds.size.height
           #if os(macOS)
-            let dockHeight = min(height, min(720, max(420, height * 0.7)))
+            // 70% of the whole window, which continues under the toolbar.
+            let window = height + bounds.safeAreaInsets.top
+            let dockHeight = min(height, min(720, max(420, window * 0.7)))
           #else
             let dockHeight = min(720, height * 2 / 3)
           #endif
@@ -63,8 +65,13 @@ private struct ComposerHost: ViewModifier {
               }
             #endif
             .shadow(color: .black.opacity(card ? 0.22 : 0), radius: 80.5, y: 25.3)
-            .padding(.top, card ? 30 : 0)
-            .padding(.bottom, card ? 36 : 0)
+            #if os(macOS)
+              .overlay(alignment: .top) {
+                MailColors(scheme: scheme).rule.frame(height: dock ? 1 : 0)
+              }
+              .shadow(color: .black.opacity(dock ? 0.08 : 0), radius: 5, y: -2)
+            #endif
+            .padding(.top, card ? 30 : 0).padding(.bottom, card ? 36 : 0)
             .frame(
               maxWidth: .infinity, maxHeight: .infinity, alignment: dock ? .bottomTrailing : .center
             )
@@ -132,7 +139,6 @@ private struct ComposeForm: View {
   @Environment(\.colorScheme) private var scheme
   @FocusState private var field: Draft.Field?
   @State private var quoted = false
-  @State private var discard = false
   private var draft: Draft { model.draft }
   private var missing: Bool {
     draft.to.isEmpty && draft.cc.isEmpty && draft.bcc.isEmpty && draft.entries == nil
@@ -161,6 +167,9 @@ private struct ComposeForm: View {
 
   @ViewBuilder private var tools: some View {
     Button(label("assets.attachFile"), systemImage: "paperclip") { model.picking = true }
+      #if os(macOS)
+        .keyboardShortcut("a", modifiers: [.command, .shift])
+      #endif
     Menu(label("actions"), systemImage: "ellipsis") {
       if !model.templates.isEmpty {
         Menu(label("templates.menu")) {
@@ -169,7 +178,7 @@ private struct ComposeForm: View {
           }
         }
       }
-      Button(label("discard"), role: .destructive) { discard = true }
+      Button(label("discard"), role: .destructive) { model.confirmingDiscard = true }
     }
     #if os(iOS)
       if placement != .sheet {
@@ -191,8 +200,13 @@ private struct ComposeForm: View {
   private var standardHeader: some View {
     HStack {
       if placement != .window { close }
-      Text(title).font(.headline).lineLimit(1)
+      Text(placement == .window ? label("newMessage") : title).font(.headline).lineLimit(1)
       Spacer()
+      #if os(macOS)
+        if placement == .window, let commands = model.commands {
+          MacCommandButton(catalog: catalog, compact: true, action: commands)
+        }
+      #endif
       if placement == .window { sender }
       tools
       #if os(iOS)
@@ -334,7 +348,7 @@ private struct ComposeForm: View {
               Button(
                 label("templates.tryAgain") + " — " + label("discardDraft"), role: .destructive
               ) { perform(.discard) }
-            case .save(.save): Button(label("saveDraft")) { perform(.save) }
+            case .save(.save): Button(label("saveDraft")) { Task { await model.retrySave() } }
             case .save(.close), .moved: Button(label("close")) { perform(.close) }
             default: EmptyView()
             }
@@ -349,7 +363,7 @@ private struct ComposeForm: View {
               })
           ).frame(minHeight: rowHeight)
           ForEach(Draft.Field.allCases, id: \.self) { role in
-            if role == .to || copies { recipients(role) }
+            if role == .to || model.copies { recipients(role) }
           }
           if missing { Text(label("recipient.required")).foregroundStyle(.secondary) }
         }
@@ -405,15 +419,30 @@ private struct ComposeForm: View {
         Text(label("saveQuestionDetail"))
       }
     #endif
-    .confirmationDialog(label("discardConfirm"), isPresented: $discard) {
+    .confirmationDialog(label("discardConfirm"), isPresented: $model.confirmingDiscard) {
       Button(label("discardDraft"), role: .destructive) { perform(.discard) }
     }
+    #if os(macOS)
+      .dropDestination(for: URL.self) { urls, _ in
+        guard !urls.isEmpty, urls.count <= 20, urls.allSatisfy(\.isFileURL),
+          !model.busy, !model.question
+        else { return false }
+        attach(urls)
+        return true
+      }
+    #endif
     .fileImporter(isPresented: $model.picking, allowedContentTypes: [.data]) { result in
       guard case .success(let url) = result else { return }
-      let type =
-        UTType(filenameExtension: url.pathExtension)?.preferredMIMEType
-        ?? "application/octet-stream"
-      Task {
+      attach([url])
+    }
+  }
+
+  private func attach(_ urls: [URL]) {
+    Task {
+      for url in urls {
+        let type =
+          UTType(filenameExtension: url.pathExtension)?.preferredMIMEType
+          ?? "application/octet-stream"
         await model.attach(DraftAsset(name: url.lastPathComponent, type: type)) {
           try await model.session.pickedBytes(url)
         }
@@ -425,10 +454,6 @@ private struct ComposeForm: View {
     Binding(get: { model.question }, set: { if !$0 { model.dismissQuestion() } })
   }
 
-  private var copies: Bool {
-    draft.copies == true || !draft.cc.isEmpty || !draft.bcc.isEmpty || draft.entries?.cc != nil
-      || draft.entries?.bcc != nil
-  }
   private var rowHeight: CGFloat {
     #if os(iOS)
       44
@@ -467,9 +492,8 @@ private struct ComposeForm: View {
           .textInputAutocapitalization(.never).keyboardType(.emailAddress)
         #endif
         .onSubmit { model.enter(draft[entry: role], in: role, finish: true) }
-        if role == .to && !copies {
-          Button(label("ccBcc")) { model.edit { $0.copies = true } }.accessibilityLabel(
-            label("showCcBcc"))
+        if role == .to && !model.copies {
+          Button(label("ccBcc")) { model.showCopies() }.accessibilityLabel(label("showCcBcc"))
         }
       }.frame(minHeight: rowHeight)
       if let notice = model.notices[role] {

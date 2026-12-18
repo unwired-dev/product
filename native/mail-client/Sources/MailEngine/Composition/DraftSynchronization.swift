@@ -41,6 +41,18 @@ private func same(_ lhs: Draft?, _ rhs: Draft?) -> Bool {
 }
 
 extension DraftDocument {
+  // Only edits that differ from a confirmed publication can be stranded by a failed pass.
+  fileprivate var unconfirmed: Set<String> {
+    let bases = Dictionary(uniqueKeysWithValues: synced.map { ($0.id, $0) })
+    return Set(
+      drafts.compactMap { draft in
+        guard let base = bases[draft.id], base.updatedAt != nil, base.pending == nil,
+          draft.sameContent(as: base.draft)
+        else { return draft.id }
+        return nil
+      })
+  }
+
   // A sealed record version names one immutable value. An absent, unreadable,
   // replayed or unsupported record cannot authorize an overwrite or deletion.
   fileprivate mutating func merge(_ pull: (records: [DraftRecordValue], unreadable: [String]))
@@ -161,30 +173,44 @@ extension DraftRepository {
     if let synchronizing { return try await synchronizing.value }
     let task = Task {
       defer { synchronizing = nil }
-      repeat {
-        requested = false
-        for attempt in 0..<3 {
-          if try await pass() { break }
-          if attempt == 2 { throw DraftFailure.stale }
-        }
-      } while requested
+      var pending = syncWarnings
+      do {
+        repeat {
+          requested = false
+          for attempt in 0..<3 {
+            if try await pass(&pending) { break }
+            if attempt == 2 { throw DraftFailure.stale }
+          }
+        } while requested
+      } catch {
+        // A save can join a suspended transfer after it took its snapshot.
+        // If that read fails too, the last established set still stands.
+        syncWarnings = (try? await read())?.document.unconfirmed ?? pending
+        throw error
+      }
     }
     synchronizing = task
     try await task.value
   }
 
-  private func pass() async throws -> Bool {
+  private func pass(_ pending: inout Set<String>) async throws -> Bool {
     let current = try await read().document
+    pending = current.unconfirmed
     let known = Set(current.drafts.map(\.id) + current.synced.map(\.id))
     let pull = try await vault.pull(known: Array(known))
-    let (_, merged) = try await update { try $0.merge(pull) }
+    let (_, (merged, remaining)) = try await update { document in
+      (try document.merge(pull), document.unconfirmed)
+    }
+    pending = remaining
     for (original, copy) in merged.moved { follow(original, to: copy) }
     var published = merged.published
     // Publish preserved copies before retiring their originals.
     for write in merged.writes.sorted(by: { $0.draft != nil && $1.draft == nil }) {
       try Task.checkCancellation()
       if try await !publish(write, published: &published) { return false }
+      pending.remove(write.id)
     }
+    syncWarnings = pending
     return true
   }
 

@@ -8,10 +8,45 @@ extension InboxMessage {
       ?? (try? Date(receivedAt, strategy: .iso8601.time(includingFractionalSeconds: true)))
   }
   var time: String { received?.formatted(date: .omitted, time: .shortened) ?? "" }
+  #if os(macOS)
+    func readerTime(_ catalog: InterfaceCatalog?) -> String {
+      guard let catalog, let received else { return time }
+      let locale = catalog.locale
+      let calendar = catalog.override == nil ? Calendar.current : locale.calendar
+      let style = Date.FormatStyle(locale: locale, calendar: calendar)
+      var clock = received.formatted(style.hour().minute())
+      let zero = 0.formatted(.number.locale(locale))
+      if clock.hasPrefix(zero) { clock.removeFirst(zero.count) }
+      if calendar.isDateInToday(received) {
+        return catalog.text("message.today", values: ["time": clock])
+      }
+      if calendar.isDateInYesterday(received) {
+        return catalog.text("message.yesterday", values: ["time": clock])
+      }
+      var date = style.weekday(.abbreviated).month(.abbreviated).day()
+      if !calendar.isDate(received, equalTo: .now, toGranularity: .year) { date = date.year() }
+      return catalog.text(
+        "message.dated", values: ["date": received.formatted(date), "time": clock])
+    }
+
+    var listTime: String {
+      guard let received, !Calendar.current.isDateInToday(received) else { return time }
+      if Calendar.current.isDateInYesterday(received) { return day }
+      return received.formatted(.dateTime.weekday(.wide))
+    }
+  #endif
+
   var day: String {
     guard let received else { return "" }
     if Calendar.current.isDateInToday(received) { return "Today" }
     if Calendar.current.isDateInYesterday(received) { return "Yesterday" }
+    #if os(macOS)
+      if let previous = Calendar.current.date(byAdding: .weekOfYear, value: -1, to: .now),
+        Calendar.current.isDate(received, equalTo: previous, toGranularity: .weekOfYear)
+      {
+        return "Last Week"
+      }
+    #endif
     return received.formatted(date: .abbreviated, time: .omitted)
   }
 }
@@ -51,11 +86,35 @@ public nonisolated struct MailColors {
 
   public var content: Color { token(0xFFFFFF, 0x1E1E1E) }
   public var primary: Color { (scheme == .light ? Color.black : .white).opacity(0.85) }
-  public var warning: Color { token(0x9A5B00, 0xFFB340) }
-  public var destructive: Color { token(0xD70015, 0xFF6961) }
   public var secondary: Color { token(0x4F4F54, 0xB0B0B5) }
-  public var control: Color { scheme == .light ? .black.opacity(0.08) : .white.opacity(0.07) }
+  public var accent: Color { token(0x3A3D44, 0x6A6E78) }
+  public var ink: Color { token(0x3A3D44, 0xC8CBD2) }
+  public var destructive: Color { token(0xD70015, 0xFF6961) }
+  public var selection: Color { ink.opacity(scheme == .light ? 0.12 : 0.16) }
+  public var panel: Color { token(0xF8F8F8, 0x1A1A1A) }
+  public var focusRing: Color { accent.opacity(scheme == .light ? 0.32 : 0.28) }
   public var quiet: Color { scheme == .light ? .black.opacity(0.05) : .white.opacity(0.06) }
+  /// A control on a selected row, darker so its white label keeps its contrast.
+  var selectedQuiet: Color { .black.opacity(0.2) }
+  var unread: Color { token(0x3A3D44, 0x7A7E88) }
+  /// For a line on a sidebar, panel or filled card, where `rule` is too faint.
+  public var separator: Color { (scheme == .light ? Color.black : .white).opacity(0.1) }
+  public var rule: Color { token(0xE5E5E5, 0x353535) }
+  public var monogram: Color { token(0x15171B, 0x6A6E78) }
+  public var warning: Color { token(0x9A5B00, 0xFFB340) }
+  func profile(_ name: String) -> Color {
+    switch name {
+    case "blue": token(0x0A58CA, 0x3B6FD6)
+    case "brown": token(0x7A5C3E, 0x8C6A4A)
+    case "green": token(0x237A3A, 0x2A8443)
+    case "indigo": token(0x3634A3, 0x5E5CE6)
+    case "pink": token(0xC2185B, 0xD6336C)
+    case "purple": token(0x8944AB, 0x9558BB)
+    case "teal": token(0x0E7490, 0x117C97)
+    default: monogram
+    }
+  }
+  public var control: Color { scheme == .light ? .black.opacity(0.08) : .white.opacity(0.07) }
   var track: Color { scheme == .light ? .black.opacity(0.09) : .white.opacity(0.16) }
   var filterSheet: Color { token(0xF8F8F8, 0x1A1A1A) }
   var filterRow: Color { token(0xEBEBEB, 0x272727) }
@@ -64,26 +123,18 @@ public nonisolated struct MailColors {
   public var disabledFill: Color {
     scheme == .light ? token(0x3A3D44, 0).opacity(0.1) : .white.opacity(0.08)
   }
-  public var accent: Color { token(0x3A3D44, 0x6A6E78) }
-  public var ink: Color { token(0x3A3D44, 0xC8CBD2) }
-  public var selection: Color { ink.opacity(scheme == .light ? 0.12 : 0.16) }
   public var onDevice: Color { token(0xA3321F, 0xFF9E88) }
-  var unread: Color { token(0x3A3D44, 0x7A7E88) }
   /// Tints iPhone and iPad Liquid Glass, so that it reads as the panel surface over content.
   public var glassTint: Color { token(0xC6C6C6, 0x3B3B3B) }
-  public var rule: Color { token(0xE5E5E5, 0x353535) }
-  /// Keeps its contrast on a filled card, where `rule` is too faint.
-  var separator: Color { (scheme == .light ? Color.black : .white).opacity(0.1) }
-  public var monogram: Color { token(0x15171B, 0x6A6E78) }
   var avatar: Color { token(0xF1F1F4, 0x2C2C2E) }
   var avatarEdge: Color { token(0xD8D8DB, 0x424243) }
 }
 
 public struct InboxConnection {
-  let address: String
+  public let address: String
   let providerLabel: String?
   let previousAliases: [String]
-  let workers: [MailboxWorker]
+  public let workers: [MailboxWorker]
   let readOnly: Bool
   let canSend: Bool
   let assistance: AssistanceSettings?
@@ -117,33 +168,6 @@ public struct InboxConnection {
   }
 }
 
-public struct InboxView<Document: View>: View {
-  let connections: [InboxConnection]
-  let render: (ReaderBody.Rich, Binding<Bool>) -> Document
-  @State private var connection = 0
-
-  public init(
-    connections: [InboxConnection], render: @escaping (ReaderBody.Rich, Binding<Bool>) -> Document
-  ) {
-    self.connections = connections
-    self.render = render
-  }
-
-  public var body: some View {
-    if connections.indices.contains(connection) {
-      MailWindow(
-        model: InboxModel(
-          workers: connections[connection].workers, readOnly: connections[connection].readOnly,
-          assistance: connections[connection].assistance),
-        connections: connections,
-        connection: $connection, render: render, settings: { EmptyView() }
-      )
-      .id(connections[connection].workers.map(ObjectIdentifier.init))
-      .id(connections[connection].readOnly)
-    }
-  }
-}
-
 struct MailWindow<Document: View, Settings: View>: View {
   @State private var model: InboxModel
   let connections: [InboxConnection]
@@ -154,6 +178,8 @@ struct MailWindow<Document: View, Settings: View>: View {
     @Environment(MobileScene.self) private var mobile: MobileScene?
     @State private var today = Date.now
     @AppStorage("dev.unwired.preference.command-palette-hint") private var hint = ""
+  #else
+    private var desktop: MacInbox?
   #endif
   @State private var attempt = 0
   @State private var visibility = NavigationSplitViewVisibility.automatic
@@ -181,6 +207,18 @@ struct MailWindow<Document: View, Settings: View>: View {
     _connection = connection
     self.render = render
   }
+
+  #if os(macOS)
+    init(
+      desktop: MacInbox, connection: Binding<Int>,
+      render: @escaping (ReaderBody.Rich, Binding<Bool>) -> Document
+    ) where Settings == EmptyView {
+      self.init(
+        model: desktop.model, connections: desktop.connections, connection: connection,
+        render: render, settings: { EmptyView() })
+      self.desktop = desktop
+    }
+  #endif
 
   var body: some View {
     Group {
@@ -277,7 +315,7 @@ struct MailWindow<Document: View, Settings: View>: View {
       }
       .id(attempt)
     #else
-      .task(id: attempt) { await model.observe(profile: connections[connection].profile) }
+      .task(id: attempt) { await desktop?.observe() }
     #endif
   }
 
@@ -286,24 +324,29 @@ struct MailWindow<Document: View, Settings: View>: View {
       VStack(alignment: .leading, spacing: 0) {
         ScrollView {
           VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8 * scale) {
-              let diameter: CGFloat = scale == 1 ? 22 : 28
-              Image(systemName: "person.fill")
-                .font(.system(size: diameter / 2))
-                .foregroundStyle(.white)
-                .frame(width: diameter, height: diameter)
-                .background(colors.monogram, in: Circle())
-                .accessibilityHidden(true)
-              #if os(iOS)
+            #if os(macOS)
+              desktop?.profileMenu(colors: colors)
+            #else
+              HStack(spacing: 8 * scale) {
+                let diameter: CGFloat = scale == 1 ? 22 : 28
+                Image(systemName: "person.fill")
+                  .font(.system(size: diameter / 2))
+                  .foregroundStyle(.white)
+                  .frame(width: diameter, height: diameter)
+                  .background(colors.monogram, in: Circle())
+                  .accessibilityHidden(true)
                 Text(mobile?.hasAccount == true ? "Profile" : "Personal").fontWeight(.semibold)
-              #else
-                Text("Personal").fontWeight(.semibold)
-              #endif
-            }
-            .padding(.leading, 8)
-            .frame(minHeight: 32 * scale)
-            .padding(.top, scale == 1 ? 4 : 10)
-            Text(scale == 1 ? "Gmail" : "Mailboxes").font(scale == 1 ? .subheadline : .footnote)
+              }
+              .padding(.leading, 8)
+              .frame(minHeight: 32 * scale)
+              .padding(.top, scale == 1 ? 4 : 10)
+            #endif
+            #if os(macOS)
+              let section = desktop?.outgoing?.catalog.text("mailboxes.favorites") ?? "Gmail"
+            #else
+              let section = scale == 1 ? "Gmail" : "Mailboxes"
+            #endif
+            Text(section).font(scale == 1 ? .subheadline : .footnote)
               .fontWeight(.semibold).foregroundStyle(colors.secondary)
               .padding(.leading, 8).padding(.top, 14).padding(.bottom, 4)
             #if os(iOS)
@@ -324,7 +367,9 @@ struct MailWindow<Document: View, Settings: View>: View {
               #if os(iOS)
                 let active = index == connection && mobile?.allInboxes != true
               #else
-                let active = index == connection
+                let active =
+                  desktop?.outgoing?.folder == nil && desktop?.showingArchive != true
+                  && index == connection
               #endif
               Button {
                 connection = index
@@ -336,7 +381,7 @@ struct MailWindow<Document: View, Settings: View>: View {
                 .padding(.horizontal, 8)
                 .frame(maxWidth: .infinity, minHeight: scale == 1 ? 28 : 44, alignment: .leading)
                 .background(
-                  active ? colors.ink.opacity(scheme == .light ? 0.12 : 0.16) : .clear,
+                  active ? colors.selection : .clear,
                   in: RoundedRectangle(cornerRadius: 6 * scale)
                 )
                 .contentShape(Rectangle())
@@ -362,31 +407,58 @@ struct MailWindow<Document: View, Settings: View>: View {
       }
       .navigationSplitViewColumnWidth(236 * scale + 16)
       .navigationTitle("")
+      #if os(macOS)
+        .safeAreaInset(edge: .bottom) {
+          desktop?.sidebarActions(colors: colors)
+        }
+      #endif
     } content: {
-      list().navigationSplitViewColumnWidth(340 * scale)
-        #if os(iOS)
+      #if os(macOS)
+        if let outgoing = desktop?.outgoing, outgoing.folder != nil {
+          outgoing.list(colors: colors)
+        } else if let desktop, desktop.noMailboxes {
+          desktop.emptyInbox(colors: colors)
+        } else {
+          list().navigationSplitViewColumnWidth(340)
+        }
+      #else
+        list().navigationSplitViewColumnWidth(340 * scale)
           .toolbarVisibility(mobile == nil ? .automatic : .hidden, for: .navigationBar)
           .onGeometryChange(for: CGFloat.self) {
             $0.frame(in: .named("mail-window")).minX
           } action: {
             mobile?.sidebarWidth = max(0, $0)
           }
-        #endif
+      #endif
     } detail: {
-      detail()
-        #if os(iOS)
+      #if os(macOS)
+        Group {
+          if let outgoing = desktop?.outgoing, outgoing.folder != nil {
+            outgoing.detail(colors: colors)
+              .frame(maxWidth: .infinity, maxHeight: .infinity)
+              .background(colors.content.ignoresSafeArea())
+          } else {
+            detail()
+          }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .anchorPreference(key: MacCommandAnchor.self, value: .bounds) { $0 }
+      #else
+        detail()
           .onGeometryChange(for: CGFloat.self) {
             $0.size.width
           } action: {
             mobile?.readerWidth = $0
           }
-        #endif
+      #endif
     }
     .navigationSplitViewStyle(.balanced)
   }
 
   private func refresh() async {
-    #if os(iOS)
+    #if os(macOS)
+      if let desktop { await desktop.refresh(); return }
+    #else
       if let mobile { Task { await mobile.pins.reconnect() } }
       if let mobile, mobile.combined {
         if await model.refreshSearch(
@@ -442,19 +514,45 @@ struct MailWindow<Document: View, Settings: View>: View {
 
   @ViewBuilder private func detail(narrow: Bool = false) -> some View {
     if let message = model.selected?.message {
-      Reader(render: render, model: model, message: message, compact: compact, narrow: narrow)
-        .id(model.selection)
-    } else {
-      Text("No Thread Selected").font(scale == 1 ? .title3 : .body).foregroundStyle(
-        colors.secondary
+      #if os(macOS)
+        let timestamp = message.readerTime(desktop?.outgoing?.catalog)
+      #else
+        let timestamp = message.time
+      #endif
+      Reader(
+        render: render, model: model, message: message, compact: compact, narrow: narrow,
+        timestamp: timestamp
       )
-      .frame(maxWidth: .infinity, maxHeight: .infinity)
-      .background(colors.content.ignoresSafeArea())
+      .id(model.selection)
+    } else {
+      #if os(macOS)
+        MacNoThread(colors: colors)
+      #else
+        Text("No Thread Selected").font(scale == 1 ? .title3 : .body).foregroundStyle(
+          colors.secondary
+        )
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(colors.content.ignoresSafeArea())
+      #endif
     }
   }
 
   private var subtitle: String {
-    #if os(iOS)
+    #if os(macOS)
+      if let desktop, let catalog = desktop.outgoing?.catalog {
+        let unread =
+          model.unread == 0
+          ? catalog.text("inbox.noUnread") : catalog.text("inbox.unread", count: model.unread)
+        if let updated = desktop.updatedAt,
+          Date.now.timeIntervalSince(updated) < 60 && !model.readOnly
+        {
+          return catalog.text(
+            "inbox.statusUpdated",
+            values: ["status": unread, "updated": catalog.text("inbox.updatedJustNow")])
+        }
+        return unread
+      }
+    #else
       if let mobile, mobile.allInboxes {
         return compact
           ? "\(mobile.catalog.text("inbox.allInboxes")) · \(model.unread) unread"
@@ -595,55 +693,79 @@ struct MailWindow<Document: View, Settings: View>: View {
             .frame(minHeight: 44).padding(.horizontal, 16).padding(.bottom, compact ? 33 : 20)
           }
         #endif
-        ScrollView {
-          LazyVStack(spacing: 0) {
-            #if os(iOS)
-              if showHint, let mobile { commandHint(mobile.catalog) }
-            #endif
-            #if os(iOS)
-              if searching, !rows.isEmpty, let mobile {
-                let scope =
-                  mobile.combined
-                  ? mobile.catalog.text("search.allMailboxes") : mobile.connection.address
-                Text(mobile.catalog.text("search.topResults"))
-                  .font(.footnote.weight(.semibold)).foregroundStyle(colors.secondary)
-                  .frame(maxWidth: .infinity, minHeight: compact ? 21 : 24, alignment: .leading)
-                  .padding(.bottom, compact ? 0 : 7)
-                  .padding(.leading, compact ? 18 : 10)
-                  .accessibilityAddTraits(.isHeader)
-                  .accessibilityLabel(
-                    mobile.catalog.text(
-                      "search.topResultsLabel", count: rows.count, values: ["scope": scope]))
-              } else if rows.isEmpty, let mobile, mobile.showsCurrentResults {
-                if !searching && !snapshot.rows.isEmpty {
-                  Text(mobile.catalog.text("filters.emptyDetail")).foregroundStyle(colors.secondary)
+        ScrollViewReader { proxy in
+          ScrollView {
+            LazyVStack(spacing: 0) {
+              #if os(iOS)
+                if showHint, let mobile { commandHint(mobile.catalog) }
+              #endif
+              #if os(iOS)
+                if searching, !rows.isEmpty, let mobile {
+                  let scope =
+                    mobile.combined
+                    ? mobile.catalog.text("search.allMailboxes") : mobile.connection.address
+                  Text(mobile.catalog.text("search.topResults"))
+                    .font(.footnote.weight(.semibold)).foregroundStyle(colors.secondary)
+                    .frame(maxWidth: .infinity, minHeight: compact ? 21 : 24, alignment: .leading)
+                    .padding(.bottom, compact ? 0 : 7)
+                    .padding(.leading, compact ? 18 : 10)
+                    .accessibilityAddTraits(.isHeader)
+                    .accessibilityLabel(
+                      mobile.catalog.text(
+                        "search.topResultsLabel", count: rows.count, values: ["scope": scope]))
+                } else if rows.isEmpty, let mobile, mobile.showsCurrentResults {
+                  if !searching && !snapshot.rows.isEmpty {
+                    Text(mobile.catalog.text("filters.emptyDetail")).foregroundStyle(
+                      colors.secondary
+                    )
                     .padding()
-                } else if !mobile.query.isEmpty && !model.actionFailed {
-                  ContentUnavailableView.search(text: mobile.query)
+                  } else if !mobile.query.isEmpty && !model.actionFailed {
+                    ContentUnavailableView.search(text: mobile.query)
+                  }
                 }
-              }
-            #endif
-            ForEach(rows.enumerated(), id: \.element.id) { index, row in
-              let day = row.message.day
-              if showDays && (index == 0 ? !searching : day != rows[index - 1].message.day) {
-                HStack(spacing: 10) {
-                  colors.rule.frame(height: 1)
-                  Text(day).fixedSize().accessibilityAddTraits(.isHeader)
-                  colors.rule.frame(height: 1)
+              #endif
+              ForEach(rows.enumerated(), id: \.element.id) { index, row in
+                let day = row.message.day
+                if showDays && (index == 0 ? !searching : day != rows[index - 1].message.day) {
+                  HStack(spacing: 10) {
+                    colors.rule.frame(height: 1)
+                    Text(day).fixedSize().accessibilityAddTraits(.isHeader)
+                    colors.rule.frame(height: 1)
+                  }
+                  .font(compact || scale > 1 ? .footnote : .subheadline)
+                  .fontWeight(.semibold).foregroundStyle(colors.secondary)
+                  .frame(minHeight: compact ? 38 : 32 * scale)
+                  .padding(.horizontal, compact ? 4 : 10 * scale)
                 }
-                .font(compact || scale > 1 ? .footnote : .subheadline)
-                .fontWeight(.semibold).foregroundStyle(colors.secondary)
-                .frame(minHeight: compact ? 38 : 32 * scale)
-                .padding(.horizontal, compact ? 4 : 10 * scale)
+                let next = rows.indices.contains(index + 1) ? rows[index + 1].message : nil
+                messageRow(row, separator: next.map { !showDays || $0.day == day } ?? searching)
+                  .id(row.id)
               }
-              let next = rows.indices.contains(index + 1) ? rows[index + 1].message : nil
-              messageRow(row, separator: next.map { !showDays || $0.day == day } ?? searching)
+              if !searching, let page = snapshot.nextPage {
+                Color.clear.frame(height: 0).accessibilityHidden(true)
+                  .task(id: page) { await model.showOlder(page) }
+              }
+            }.padding(.horizontal, compact ? 16 : 6 * scale)
+          }
+          #if os(macOS)
+            .onChange(of: model.selection) { if let id = model.selection { proxy.scrollTo(id) } }
+            .overlay {
+              if let desktop, let catalog = desktop.outgoing?.catalog, desktop.query.isEmpty,
+                snapshot.rows.isEmpty, !model.actionFailed, !desktop.showingArchive, !model.readOnly
+              {
+                VStack(spacing: 7) {
+                  Image(systemName: "tray.2").font(.system(size: 26)).padding(.bottom, 11)
+                  .accessibilityHidden(true)
+                  Text(catalog.text("inbox.empty")).font(.system(size: 15, weight: .semibold))
+                  let scope =
+                    connection == 0
+                    ? catalog.text("inbox.allInboxes") : connections[connection].address
+                  Text(catalog.text("inbox.emptyDetail", values: ["scope": scope]))
+                  .multilineTextAlignment(.center).padding(.horizontal, 16)
+                }.foregroundStyle(colors.secondary).padding(.top, 35)
+              }
             }
-            if !searching, let page = snapshot.nextPage {
-              Color.clear.frame(height: 0).accessibilityHidden(true)
-                .task(id: page) { await model.showOlder(page) }
-            }
-          }.padding(.horizontal, compact ? 16 : 6 * scale)
+          #endif
         }
         .refreshable { await refresh() }
         .safeAreaInset(edge: .bottom) {
@@ -653,6 +775,7 @@ struct MailWindow<Document: View, Settings: View>: View {
               case .archive: Label("Archived", systemImage: "archivebox")
               case .trash: Label("Moved to Trash", systemImage: "trash")
               case .spam: Label("Moved to Spam", systemImage: "xmark.bin")
+              case .move: Label("Moved", systemImage: "folder")
               case .toggleRead: Label("Read Status Changed", systemImage: "envelope")
               }
               Button("Undo") { model.restore() }.keyboardShortcut("z")
@@ -670,8 +793,13 @@ struct MailWindow<Document: View, Settings: View>: View {
       .toolbar {
         #if os(macOS)
           ToolbarItem(placement: .navigation) {
-            Text("Inbox").font(.title3.weight(.semibold))
-              .padding(.leading, 9).padding(.top, 10)
+            let title = connections[connection].address == "All Inboxes" ? "All Inboxes" : "Inbox"
+            Text(
+              desktop?.showingArchive == true
+                ? desktop?.outgoing?.catalog.text("native.archive") ?? "Archive" : title
+            )
+            .font(.title3.weight(.semibold))
+            .padding(.leading, 9).padding(.top, 10)
           }
           .sharedBackgroundVisibility(.hidden)
         #endif
@@ -743,7 +871,8 @@ struct MailWindow<Document: View, Settings: View>: View {
         label += ", " + mobile.catalog.text(saved ? "search.saved" : "search.download")
       }
     #else
-      let time = message.time
+      strongSender = message.unread
+      let time = message.listTime
     #endif
     return Button {
       model.select(row.id)

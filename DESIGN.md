@@ -240,8 +240,9 @@ styles) so the file stays editable.
   the selected Draft editable beside it on Mac and iPad. On iPhone, where Drafts is
   the last row of Mailboxes, selecting a Draft opens the composer as a sheet, per
   the [composer requirements](docs/product/messages-and-delivery.md). Drafts shows a badge only
-  when a Draft is offline or needs action, styled in `status/warning` to
-  distinguish it from unread counts, and the main screen's status capsule
+  when a Draft is offline or needs action. The amber `status/warning` badge counts
+  only those Drafts. Hide it when all Drafts are available and need no action.
+  The main screen's status capsule
   says when Drafts are not synced, as the approved #1269–#1276 and
   [2026-11-30 design review](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=2764-3596)
   frames show.
@@ -604,11 +605,23 @@ form accessories, keyboards, status bar).
   end of the Inbox reader's row, beside its glass groups, and 32pt at the trailing
   end of the Settings title row and in the New Message toolbar, where it is 75pt
   wide and drops the "Commands" label so the window title has room; open,
-  it becomes the focused query with an esc key cap and a 460pt glass panel with
-  the menu shadow beneath it.
+  it becomes the focused query with a 460pt glass panel and menu shadow beneath it.
+  The focused query shows an esc key cap except in the standalone New Message
+  window, where only the footer shows esc ([Light](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=694-72524)
+  and [Dark](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=694-72695)).
   Rows are 28pt with an SF Symbol, the name, a disabled reason in secondary text
   or a chevron for a picker, highlighted in the accent fill; section headers read
-  Selected Message · subject, App and Go To, and a footer names the keys. iPhone
+  Selected Message · subject, App and Go To, and a footer names the keys. In the
+  Swift Mac client the name of a command that cannot run, and the icons of a reader
+  toolbar without a message, are primary text at 35% opacity, as in the No Selection
+  [Light](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=111-28407)
+  frame, not `text/disabled`; the reason beside the name keeps its full contrast. The
+  highlighted row's shortcut is white at 85%, as in the frames, and at 91% in Dark,
+  where 85% gives 4.21:1.
+  An unread selection keeps its dot and offers Mark as Read, as in the
+  [Light](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=111-27859)
+  and [Dark](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=112-29563)
+  Mac frames. A read selection offers Mark as Unread. iPhone
   and iPad show a panel attached to the top with the input, Cancel and 44pt rows;
   iPad keeps the command input in the Inbox heading and in the reader and
   composer headers too. The [regular-width iPad composer](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3137-794)
@@ -644,7 +657,7 @@ form accessories, keyboards, status bar).
   and [Drafts](docs/drafts.md#composing) own its states, Expand, Close, Discard,
   interactivity beside it and save behavior.
   On the Mac it opens as a bottom-anchored overlay docked across the reading
-  pane's full width, as the inline composer frame shows, at 70% of the available
+  pane's full width, as the inline composer frame shows, at 70% of the window
   height, clamped from 420 to 720pt. On regular-width iPad a reply or forward
   docks across the reading column's lower two thirds, at most 720pt tall as the
   Portrait Compose Inline frame draws it, and a new message opens as
@@ -889,6 +902,10 @@ These frame sizes differ from the device on purpose. Here the system wins:
   letter narrower and 11pt captions about 0.06pt wider, such as 2pt across Fit
   wide messages to the screen
   ([#2803](https://github.com/unwired-dev/product/issues/2803)).
+- **Mac menus, alerts and sheets:** AppKit draws a menu's highlight, dims the window
+  behind a sheet and colors an alert's destructive button. The frames show a blue
+  or graphite highlight, an even dim and `status/destructive`
+  ([#4291](https://github.com/unwired-dev/product/issues/4291)).
 - **iPhone neutral device symbol:** the app draws SF Symbol
   `laptopcomputer.and.iphone` as the system does, with the laptop cut away
   behind the phone. The iPhone device detail's T2 frames show the same drawing,
@@ -934,6 +951,11 @@ These frame sizes differ from the device on purpose. Here the system wins:
   for it, and the
   [native component rule](docs/agents/native-components.md#native-behavior-and-design)
   keeps the system menu; the owner approved this on 2026-12-12 ([#3986](https://github.com/unwired-dev/product/issues/3986)).
+- **Mac system menu items:** macOS adds its own items to the Window, View and Help
+  menus, such as Fill, Move & Resize, Enter Full Screen and the Help search field,
+  which the #4291 menu frames leave out. The
+  [native component rule](docs/agents/native-components.md#native-behavior-and-design)
+  keeps them ([#4291](https://github.com/unwired-dev/product/issues/4291)).
 - **Inline Image display size:** the M1 frames (Mac 1243:3794, iPad 1243:1553,
   iPhone 1243:2) draw the image at **Medium · 640** 320pt wide on Mac and iPad
   and 240pt on iPhone, a scaled drawing; the Mac caption still reads

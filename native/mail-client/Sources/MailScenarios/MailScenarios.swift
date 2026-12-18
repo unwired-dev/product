@@ -105,8 +105,12 @@ public struct PilotTrace: Decodable, Sendable {
   let messages: Int
 
   private func messageID(_ index: Int) -> String { index == 1 ? target : "m\(index)" }
-  private var unreadIDs: Set<String> {
+  var unreadIDs: Set<String> {
     Set((0..<min(messages, 15)).filter { ![2, 4, 5].contains($0) }.map(messageID))
+  }
+
+  var designUnreadIDs: Set<String> {
+    Set((0..<min(messages, 17)).filter { ![2, 4, 5, 7, 8].contains($0) }.map(messageID))
   }
 
   // Each scripted command is one second apart. Archive and Undo run in the same process.
@@ -163,21 +167,49 @@ public struct PilotTrace: Decodable, Sendable {
     "Jonas, bring the good camera.", "Ana",
   ]
 
-  public func seed() throws -> (document: String, bodies: [String: String]) {
-    let examples = Self.examples
+  public func seed() throws -> (document: String, bodies: [String: String]) { try seed(for: nil) }
+
+  func seed(for fixture: MacInboxFixture?) throws -> (document: String, bodies: [String: String]) {
+    var examples = Self.examples
     let paragraphs = Self.paragraphs
+    if fixture != nil {
+      examples.append(
+        (
+          "Revolut", "Your October statement is ready",
+          "Your monthly statement for the account ending in 0421 is ready."
+        ))
+    }
     let letter =
       paragraphs.map { "<p>\($0)</p>" }.joined() + """
         <img onerror="bad()" src="https://example.test/pixel" width="1" height="1">
         """
     var rows = [[String: Any]]()
     var bodies = [String: String]()
-    let unreadMessages = unreadIDs
+    let unreadMessages = fixture == nil ? unreadIDs : designUnreadIDs
+    let calendar = Calendar.current
+    let today = calendar.startOfDay(for: .now)
+    let week = calendar.dateInterval(of: .weekOfYear, for: today)?.start ?? today
+    let lastThursday =
+      calendar.nextDate(
+        after: week, matching: DateComponents(weekday: 5),
+        matchingPolicy: .nextTime, direction: .backward) ?? today
+    func received(_ index: Int) -> Date {
+      guard fixture != nil else {
+        return Date(timeIntervalSince1970: Double(start) / 1000 - Double(index * 5400))
+      }
+      let day =
+        index < 4
+        ? calendar.date(byAdding: .day, value: -(index / 2), to: today)
+        : calendar.date(byAdding: .day, value: -((index - 4) / 2), to: lastThursday)
+      let even = index.isMultiple(of: 2)
+      return calendar.date(
+        bySettingHour: even ? 9 : 8, minute: even ? 41 : 12, second: 0, of: day ?? today) ?? today
+    }
     for index in 0..<messages {
       let id = messageID(index)
       let (sender, subject, text) = examples[index % examples.count]
       let unread = unreadMessages.contains(id)
-      let date = Date(timeIntervalSince1970: Double(start) / 1000 - Double(index * 5400))
+      let date = received(index)
       rows.append([
         "id": id, "threadId": index == 1 ? "original" : id, "sender": sender,
         "address": index == 1 ? "ana.kovac@gmail.com" : "sender\(index)@example.test",
@@ -187,16 +219,25 @@ public struct PilotTrace: Decodable, Sendable {
         "labels": unread ? ["INBOX", "UNREAD"] : ["INBOX"],
       ])
       let html = index == 1 ? letter : "<p>\(text)</p>"
-      bodies[id] = try json([
+      var body: [String: Any] = [
         "version": 2, "id": id, "html": html,
         "text": index == 1 ? paragraphs.joined(separator: "\n\n") : text,
-      ])
+      ]
+      if let fixture {
+        body["headers"] = [
+          "from": index == 1 ? "Ana Kovač <ana.kovac@gmail.com>" : "sender\(index)@example.test",
+          "to": index == 1
+            ? "\(fixture.address), Jonas Weber <jonas@example.test>" : fixture.address,
+        ]
+        body["attachments"] = [String]()
+      }
+      bodies[id] = try json(body)
     }
-    return (
-      try json([
-        "version": 1, "messages": rows, "checkpoint": ["kind": "current", "historyId": "1"],
-      ]), bodies
-    )
+    if let fixture { return (try fixture.document(rows), bodies) }
+    let document: [String: Any] = [
+      "version": 1, "messages": rows, "checkpoint": ["kind": "current", "historyId": "1"],
+    ]
+    return (try json(document), bodies)
   }
 }
 

@@ -1,0 +1,140 @@
+import Foundation
+import MailDomain
+
+/// Two independently mutable inboxes for the Mac window and Profile journeys.
+public enum MacInboxFixture: String, CaseIterable, Sendable {
+  case personal, work
+
+  public var address: String { self == .personal ? "mara.novak@gmail.com" : "mara@example.test" }
+
+  public var scope: MailboxScope { scope(empty: false) }
+
+  private func scope(empty: Bool) -> MailboxScope {
+    MailboxScope(
+      account: empty ? "mac-no-mail" : "mac-design", connection: rawValue,
+      epoch: "1", generation: "1", profile: rawValue)
+  }
+
+  /// The lifecycle workload takes precedence over design flags at launch.
+  public static func seedsDrafts(for active: [MailboxScope]) -> Bool {
+    Set(active) == Set(allCases.map(\.scope))
+  }
+
+  /// The empty Work fixture removes the provider, not the owner of existing local edits.
+  public static func draftScopes(for active: [MailboxScope]) -> [MailboxScope] {
+    guard active.first?.account == personal.scope.account else { return active }
+    return allCases.map(\.scope)
+  }
+
+  var labels: [[String: String]] {
+    (self == .personal ? ["Receipts", "Travel"] : ["Family"]).enumerated().map {
+      ["id": "Label_\($0.offset)", "name": $0.element]
+    }
+  }
+
+  public func provider(trace: PilotTrace, directory: URL, empty: Bool = false) throws
+    -> any GmailTransport
+  {
+    try DesignMailbox(
+      fixture: self, scope: scope(empty: empty), target: trace.target,
+      file: directory.appending(path: rawValue + "-labels.json"),
+      unread: self == .personal ? trace.designUnreadIDs : ["work0"])
+  }
+
+  public func seed(trace: PilotTrace, empty: Bool = false) throws -> (
+    document: String, bodies: [String: String]
+  ) {
+    if empty { return (try document([]), [:]) }
+    if self == .personal { return try trace.seed(for: self) }
+    let examples = [
+      ("Eva Nová", "Design review", "Can we move the review to Thursday morning?"),
+      ("Noah Ellis", "Quarterly planning", "The updated timeline is ready for comments."),
+      ("Mina Chen", "Team lunch", "I booked a table for six at noon."),
+    ]
+    var rows = [[String: Any]]()
+    var bodies = [String: String]()
+    for (index, item) in examples.enumerated() {
+      let id = "work\(index)"
+      let date = Date(timeIntervalSince1970: Double(trace.start) / 1000 - Double(index * 3600))
+      rows.append([
+        "id": id, "threadId": id, "sender": item.0, "address": "\(id)@example.test",
+        "subject": item.1, "preview": item.2, "receivedAt": date.ISO8601Format(),
+        "unread": index == 0, "labels": index == 0 ? ["INBOX", "UNREAD"] : ["INBOX"],
+      ])
+      bodies[id] = try json([
+        "version": 2, "id": id, "html": "<p>\(item.2)</p>", "text": item.2,
+        "headers": ["from": "\(id)@example.test", "to": address], "attachments": [String](),
+      ])
+    }
+    return (try document(rows), bodies)
+  }
+
+  func document(_ rows: [[String: Any]]) throws -> String {
+    // The pilot has no history pass. Keep archived rows in the local Archive view.
+    try json([
+      "version": 1, "messages": rows, "labels": labels,
+      "views": [["label": "ARCHIVED", "messages": []]],
+      "checkpoint": ["kind": "current", "historyId": "1"],
+    ])
+  }
+
+  private func json(_ value: [String: Any]) throws -> String {
+    String(decoding: try JSONSerialization.data(withJSONObject: value), as: UTF8.self)
+  }
+}
+
+// Keep synthetic label changes across launches without changing the scripted archive trace.
+private actor DesignMailbox: GmailTransport {
+  let scope: MailboxScope
+  private let fixture: MacInboxFixture
+  private let target: String
+  private let file: URL
+  private let unread: Set<String>
+  private var changes: [String: Set<String>]
+
+  init(
+    fixture: MacInboxFixture, scope: MailboxScope, target: String, file: URL, unread: Set<String>
+  ) throws {
+    self.scope = scope
+    self.fixture = fixture
+    self.target = target
+    self.file = file
+    self.unread = unread
+    changes =
+      FileManager.default.fileExists(atPath: file.path)
+      ? try JSONDecoder().decode([String: Set<String>].self, from: Data(contentsOf: file)) : [:]
+  }
+
+  func request(_ request: GmailRequest) throws(MailboxFailure) -> GmailReply {
+    do {
+      let message: GmailMessageID
+      switch request {
+      case .labels:
+        // The provider returns a type, but the persisted GmailLabel only stores id and name.
+        let labels = fixture.labels.map { $0.merging(["type": "user"]) { _, type in type } }
+        return GmailReply(
+          status: 200,
+          body: String(decoding: try JSONEncoder().encode(["labels": labels]), as: UTF8.self))
+      case .metadata(let id), .modify(let id, _, _): message = id
+      default: throw MailboxFailure.invalidated
+      }
+      let id = message.id
+      let thread = id == target ? "original" : id
+      guard message.scope == scope else { throw MailboxFailure.invalidated }
+      var labels = changes[id] ?? (unread.contains(id) ? ["INBOX", "UNREAD"] : ["INBOX"])
+      if case .modify(_, let add, let remove) = request {
+        guard message.threadId == thread else { throw MailboxFailure.invalidated }
+        labels.subtract(remove)
+        labels.formUnion(add)
+        var updated = changes
+        updated[id] = labels
+        try JSONEncoder().encode(updated).write(to: file, options: .atomic)
+        changes = updated
+      }
+      let body = try JSONSerialization.data(withJSONObject: [
+        "id": id, "threadId": thread, "labelIds": Array(labels),
+      ])
+      return GmailReply(status: 200, body: String(decoding: body, as: UTF8.self))
+    } catch let failure as MailboxFailure { throw failure } catch { throw .unavailable }
+  }
+}

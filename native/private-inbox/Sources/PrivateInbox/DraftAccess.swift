@@ -33,6 +33,8 @@ import Foundation
     owner = try Owner(store, account: account)
   }
 
+  public var isCurrent: Bool { (try? validate()) != nil }
+
   private func validate() throws {
     guard try Owner(store, account: account) == owner else {
       throw PrivateInboxError.mailboxInvalidated
@@ -60,6 +62,36 @@ import Foundation
   public func read() async throws -> (revision: Int, document: String?) {
     try await local { try $0.openDraftDocument(owner: $1) }
   }
+
+  #if os(macOS)
+    public func sendingIdentities() throws -> [(
+      profile: String, id: String, address: String, available: Bool, chosen: Bool
+    )] {
+      let defaults = try defaultSenders()
+      let saved = try store.saved()
+      return try saved.connections.map { mailbox in
+        let profile = try store.profile(of: mailbox, saved: saved)
+        let available =
+          mailbox.authorizationNeeded != true
+          && (mailbox.receipt.mailProvider != .imap || mailbox.smtp != nil)
+        // An alias default still selects its own mailbox.
+        let chosen = defaults[profile]?.connection == mailbox.id
+        return (profile, mailbox.id, mailbox.receipt.address, available, chosen)
+      }
+    }
+
+    // AppKit may request the last place synchronously during termination.
+    public func windowPlaces() throws -> (revision: Int, document: String?) {
+      try validate()
+      return try store.draftOwner().0.openWindowPlaceDocument(owner: account)
+    }
+
+    public func saveWindowPlaces(_ document: String, expected: Int) throws {
+      try validate()
+      _ = try store.draftOwner().0.commitWindowPlaceDocument(
+        owner: account, expectedRevision: expected, document: document)
+    }
+  #endif
 
   public func unsubscribeRequests() async throws -> (revision: Int, document: String?) {
     try await local { try $0.openUnsubscribeRequestDocument(owner: $1) }

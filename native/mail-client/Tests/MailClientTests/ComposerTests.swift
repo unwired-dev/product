@@ -182,6 +182,88 @@ private let sender = Draft.Sender(
     return model
   }
 
+  @Test @MainActor func draftCommandsUseOnlyTheirOwnEditorAndConfirmDeletion() async throws {
+    let vault = DraftFixture()
+    let editor = try await openComposer(vault)
+    let other = try await openComposer(vault)
+    #expect(!editor.allows(.send))
+    editor.run(.copies)
+    #expect(editor.copies && !editor.allows(.copies))
+    #expect(!other.copies)
+    editor.run(.attach)
+    #expect(editor.picking && !other.picking)
+    editor.run(.discard)
+    #expect(!editor.confirmingDiscard)
+    editor.picking = false
+    editor.run(.discard)
+    #expect(editor.confirmingDiscard && !editor.closed)
+    #expect(!other.confirmingDiscard)
+    #expect(try await DraftRepository(vault).list(profile: "personal").count == 2)
+  }
+
+  @Test @MainActor func reopenedDraftKeepsRemovedSenderUntilExplicitReplacement() async throws {
+    let replacement = Draft.Sender(connection: "other", address: "another@example.org")
+    var draft = sender.message()
+    draft.enter("guest@example.org", in: .to, finish: true)
+    let model = try await openComposer(DraftFixture(), draft: draft, senders: [replacement])
+    #expect(model.draft.from == sender.address && model.sendProblem == .sender)
+    model.choose(replacement)
+    #expect(model.draft.from == replacement.address && model.canSend)
+    model.tearDown()
+  }
+
+  @Test @MainActor func unsuccessfulWindowReturnLeavesTheDraftEditable() async throws {
+    let vault = DraftFixture()
+    let model = try await openComposer(vault)
+    model.editor.view.string = "Last native edit"
+    var received: DraftSession?
+    var attempts = 0
+    var occupied = false
+    await model.returnToInbox(prepare: { !occupied }) { saved in
+      attempts += 1
+      if attempts == 1 { throw DraftFailure.unavailable }
+      let target = try await DraftRepository(vault).open(id: saved.draft.id, profile: "personal")
+      #expect(target.value == saved.draft)
+      received = target
+    }
+    #expect(!model.closed && model.editor.view.isEditable)
+    model.editor.view.string = "Edited after refusal"
+    model.editor.changed()
+    #expect(model.draft.body.text == "Edited after refusal")
+    try #require(model.notice == .save(.save))
+    occupied = true
+    await model.retrySave()
+    let stored = try await DraftRepository(vault).list(profile: "personal")
+    #expect(stored.first?.draft.body.text == "Last native edit" && attempts == 1)
+    try #require(model.notice == .save(.save) && model.editor.view.isEditable)
+    // Quit asks first. Cancel keeps the editor and the return it still owes.
+    await model.perform(.close)
+    #expect(model.question)
+    model.keepEditing()
+    try #require(model.notice == .save(.save))
+    occupied = false
+    await model.retrySave()
+    #expect(model.closed && received?.value.body.text == "Edited after refusal")
+  }
+
+  @Test @MainActor func blockedReturnOffersRetryButCancellationStaysSilent() async throws {
+    let vault = DraftFixture()
+    let model = try await openComposer(vault)
+    model.edit { $0.subject = "Returning" }
+    await model.returnToInbox(prepare: { false }) { _ in Issue.record("Returned after Cancel") }
+    #expect(model.notice == nil && !model.closed)
+    var blocked = true
+    var received: Draft?
+    await model.returnToInbox(prepare: {
+      if blocked { throw DraftFailure.busy }
+      return true
+    }) { received = $0.draft }
+    #expect(model.notice == .save(.save) && model.editor.view.isEditable && received == nil)
+    blocked = false
+    await model.retrySave()
+    #expect(model.closed && received?.subject == "Returning")
+  }
+
   @Test @MainActor func assistanceCannotInsertBeforeReadOnlyTable() async throws {
     let fixture = AssistanceFixture()
     fixture.allowed = ["personal"]
@@ -338,6 +420,77 @@ private let sender = Draft.Sender(
     await first.perform(.close)
     #expect(first.closed && vault.recovery.isEmpty)
     #expect(try await repository.list(profile: "personal").isEmpty)
+  }
+
+  // Adding a mailbox replaces the repository and invalidates the old one's access.
+  @Test @MainActor func unsavedTextSurvivesRepositoryReplacement() async throws {
+    let retired = DraftFixture()
+    let model = try await openComposer(retired)
+    model.edit { $0.subject = "Checkpointed" }
+    try await model.session.checkpoint()
+    let vault = DraftFixture()
+    vault.document = retired.document
+    vault.recovery = retired.recovery
+    let repository = DraftRepository(vault)
+    model.edit { $0.subject = "Newer subject" }
+    model.editor.view.string = "Last input"
+    retired.invalidated = true
+    let unsaved = try #require(model.retire())
+    #expect(model.retire() == nil && !model.editor.view.isEditable)
+    repository.adopt([unsaved])
+    let offered = try await repository.recovered(profile: "personal")
+    #expect(offered.map(\.subject) == ["Newer subject"])
+    #expect(offered.map(\.body.text) == ["Last input"])
+    let restored = try await repository.open(
+      id: model.draft.id, profile: "personal", restoring: true)
+    #expect(try await restored.save().draft.body.text == "Last input")
+    #expect(vault.recovery.isEmpty)
+  }
+
+  // A locked Keychain drops the runtime and then reuses the same repository.
+  @Test(arguments: [ComposerModel.Action.discard, .save]) @MainActor
+  func retiredEditorKeepsNothingAfterItsActionFinishes(_ action: ComposerModel.Action) async throws
+  {
+    let vault = DraftFixture()
+    let model = try await openComposer(vault)
+    model.edit { $0.subject = "Edited" }
+    try await model.session.checkpoint()
+    model.edit { $0.subject = "Edited again" }
+    let repository = model.session.repository
+    vault.beforeCommit = {
+      repository.adopt([model.retire()].compactMap(\.self))
+      // Hold the action open long enough for an adoption that does not wait for it.
+      for _ in 0..<100 { await Task.yield() }
+    }
+    await model.perform(action)
+    #expect(try await repository.recovered(profile: "personal").isEmpty)
+    #expect(vault.recovery.isEmpty)
+    #expect(
+      try await repository.list(profile: "personal").map(\.draft.subject)
+        == (action == .save ? ["Edited again"] : []))
+  }
+
+  @Test @MainActor func retiredEditorsOfferTheNewestEditOrTheLastCheckpoint() async throws {
+    let vault = DraftFixture()
+    let model = try await openComposer(vault)
+    let repository = model.session.repository
+    let other = try await repository.open(id: model.draft.id, profile: "personal")
+    var older = other.value
+    older.subject = "Older"
+    older.updatedAt -= 1
+    try other.edit(older)
+    model.edit { $0.subject = "Newest" }
+    let edits = [try #require(model.retire()), try #require(other.retire(older))]
+    repository.adopt(edits)
+    #expect(try await repository.recovered(profile: "personal").map(\.subject) == ["Newest"])
+
+    let restored = try await repository.open(
+      id: model.draft.id, profile: "personal", restoring: true)
+    var next = restored.value
+    next.subject = "Too late"
+    vault.refuseJournal = true
+    repository.adopt([try #require(restored.retire(next))])
+    #expect(try await repository.recovered(profile: "personal").map(\.subject) == ["Newest"])
   }
 
   @Test @MainActor func undoRetiresCheckpointWhileUnchangedPeerStaysOpen() async throws {

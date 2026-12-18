@@ -1,0 +1,173 @@
+import AppKit
+import MailPresentation
+import WebKit
+
+extension UnwiredMac: NSMenuItemValidation {
+  func installMenus() {
+    let bar = NSMenu()
+    func menu(_ name: String) -> NSMenu {
+      let title = catalog.text("native." + name)
+      let result = NSMenu(title: title)
+      bar.addItem(withTitle: title, action: nil, keyEquivalent: "").submenu = result
+      return result
+    }
+    func item(
+      _ menu: NSMenu, _ name: String, _ key: String, _ action: Selector,
+      _ flags: NSEvent.ModifierFlags = .command, hidden: Bool = false, title: String? = nil
+    ) {
+      let item = menu.addItem(
+        withTitle: catalog.text(title ?? "native." + name), action: action, keyEquivalent: key)
+      item.keyEquivalentModifierMask = flags
+      item.isHidden = hidden
+      item.allowsKeyEquivalentWhenHidden = hidden
+      if action == #selector(command(_:)) {
+        item.target = self
+        item.representedObject = name
+      }
+    }
+    let app = menu("app")
+    item(app, "settings", ",", #selector(showSettings))
+    app.addItem(.separator())
+    item(app, "hide", "h", #selector(NSApplication.hide(_:)))
+    app.addItem(.separator())
+    item(app, "quit", "q", #selector(NSApplication.terminate(_:)))
+
+    let file = menu("file")
+    item(file, "newMessage", "n", #selector(command(_:)))
+    item(file, "newWindow", "n", #selector(command(_:)), [.option, .command])
+    item(file, "closeWindow", "w", #selector(NSWindow.performClose(_:)))
+    file.addItem(.separator())
+    item(file, "print", "p", #selector(command(_:)))
+
+    item(file, "reply", "r", #selector(command(_:)), [], hidden: true)
+    item(file, "replyAll", "r", #selector(command(_:)), [.shift], hidden: true)
+    item(file, "forward", "f", #selector(command(_:)), [], hidden: true)
+    item(file, "moveTo", "v", #selector(command(_:)), [], hidden: true)
+    item(file, "pin", "l", #selector(command(_:)), [.shift], hidden: true)
+
+    let edit = menu("edit")
+    item(edit, "undo", "z", #selector(command(_:)))
+    edit.addItem(.separator())
+    item(edit, "cut", "x", #selector(NSText.cut(_:)))
+    item(edit, "copy", "c", #selector(NSText.copy(_:)))
+    item(edit, "paste", "v", #selector(NSText.paste(_:)))
+    item(edit, "selectAll", "a", #selector(NSText.selectAll(_:)))
+    item(edit, "archive", "e", #selector(command(_:)), [], hidden: true)
+    item(edit, "delete", "\u{7f}", #selector(command(_:)), [], hidden: true)
+    item(edit, "search", "f", #selector(command(_:)), hidden: true)
+    item(
+      edit, "toggleRead", "u", #selector(command(_:)), [.command, .shift], hidden: true,
+      title: "message.markRead")
+    let format = menu("format")
+    item(format, "increaseIndent", "]", Selector(("increaseIndent:")))
+    item(format, "decreaseIndent", "[", Selector(("decreaseIndent:")))
+
+    let view = menu("view")
+    item(view, "commands", "k", #selector(command(_:)))
+    item(view, "refresh", "r", #selector(command(_:)))
+    view.addItem(.separator())
+    item(view, "nextMessage", "j", #selector(command(_:)), [])
+    item(view, "previousMessage", "k", #selector(command(_:)), [])
+    item(view, "allInboxes", "1", #selector(command(_:)), .command, hidden: true)
+
+    view.addItem(.separator())
+    item(view, "zoomIn", "+", #selector(command(_:)))
+    item(view, "zoomIn", "=", #selector(command(_:)), hidden: true)
+    item(view, "zoomOut", "-", #selector(command(_:)))
+    item(view, "actualSize", "0", #selector(command(_:)))
+
+    let window = menu("window")
+    item(window, "showInbox", "0", #selector(command(_:)), [.command, .shift])
+    item(window, "minimize", "m", #selector(NSWindow.performMiniaturize(_:)))
+    item(window, "nextWindow", "`", #selector(command(_:)))
+    window.addItem(.separator())
+    let help = menu("help")
+    item(help, "keyboardShortcuts", "", #selector(command(_:)))
+    NSApp.mainMenu = bar
+    NSApp.helpMenu = help
+    NSApp.windowsMenu = window
+  }
+
+  private var editing: Bool {
+    var responder = NSApp.keyWindow?.firstResponder
+    while let current = responder {
+      if current is NSText || current is WKWebView || current is NSTextField { return true }
+      responder = current.nextResponder
+    }
+    return false
+  }
+
+  /// The reader's More menu, level with the trailing edge of its toolbar group.
+  func showMore(in host: DesktopWindow, below frame: CGRect) {
+    let menu = NSMenu()
+    // A toolbar menu works while the reader, a field or the composer has focus.
+    menu.autoenablesItems = false
+    func item(
+      _ command: MacInbox.Command, _ title: String, _ symbol: String, _ key: String = "",
+      _ flags: NSEvent.ModifierFlags = []
+    ) {
+      let item = menu.addItem(
+        withTitle: catalog.text(title), action: #selector(moreCommand(_:)), keyEquivalent: key)
+      item.keyEquivalentModifierMask = flags
+      item.target = self
+      item.isEnabled = host.allows(command)
+      item.representedObject = (host, command)
+      item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+      item.preferredImageVisibility = .visible
+    }
+    item(.print, "native.print", "printer")
+    menu.addItem(.separator())
+    let unread = host.inbox?.selectedMessage?.unread == true
+    item(
+      .toggleRead, unread ? "message.markRead" : "message.markUnread",
+      unread ? "envelope.open" : "envelope.badge", "u", [.command, .shift])
+    item(.moveTo, "commands.move", "folder", "v")
+    menu.popUp(
+      positioning: nil, at: NSPoint(x: frame.maxX - menu.size.width, y: frame.maxY + 9),
+      in: host.window.contentView)
+  }
+
+  @objc private func moreCommand(_ item: NSMenuItem) {
+    guard let (host, command) = item.representedObject as? (DesktopWindow, MacInbox.Command)
+    else { return }
+    host.run(command)
+  }
+
+  func validateMenuItem(_ item: NSMenuItem) -> Bool {
+    guard let name = item.representedObject as? String else { return true }
+    guard NSApp.modalWindow == nil, NSApp.keyWindow?.sheetParent == nil, key?.blocked != true else {
+      return false
+    }
+    switch name {
+    case "showInbox", "newWindow": return true
+    case "nextWindow": return !inboxes.isEmpty
+    case "commands": return key != nil
+    case "keyboardShortcuts": return key?.inbox != nil
+    case "undo" where editing: return NSApp.target(forAction: Selector(("undo:"))) != nil
+    case "newMessage" where key?.kind != .inbox: return inboxes.first?.blocked != true
+    default:
+      guard let action = MacInbox.Command(rawValue: name), let key,
+        item.keyEquivalentModifierMask.contains(.command) || (!editing && !key.palette)
+      else { return false }
+      return key.allows(action)
+    }
+  }
+
+  @objc private func command(_ item: NSMenuItem) {
+    guard validateMenuItem(item), let name = item.representedObject as? String else { return }
+    switch name {
+    case "newWindow": make(.inbox).show()
+    case "showInbox": showInbox()
+    case "nextWindow":
+      let list = inboxes
+      let current = list.firstIndex { $0 === key } ?? -1
+      list[(current + 1) % list.count].show()
+    case "commands": key?.palette.toggle()
+    case "keyboardShortcuts": key?.shortcuts = true
+    case "undo" where editing: NSApp.sendAction(Selector(("undo:")), to: nil, from: item)
+    case "newMessage" where key?.kind != .inbox: showInbox().newMessage()
+    default:
+      if let action = MacInbox.Command(rawValue: name) { key?.run(action) }
+    }
+  }
+}

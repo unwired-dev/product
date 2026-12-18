@@ -1,12 +1,71 @@
-import AppleAdapters
+@testable import AppleAdapters
 import Foundation
+import MailDomain
 import MailEngine
+import MailScenarios
 import MailPresentation
 import Testing
 
 @testable import PrivateInbox
 
 #if os(macOS)
+  #if DEBUG
+    @Test @MainActor func emptyPilotKeepsWorkDraftAndCheckpointOutOfPersonal() async throws {
+      final class PilotVault: DraftFixture {
+        var active = MacInboxFixture.allCases.map(\.scope)
+        override func profile(_ connection: String) throws -> String {
+          try MacPilotDrafts.profile(connection, in: MacInboxFixture.draftScopes(for: active))
+        }
+      }
+
+      let vault = PilotVault()
+      let work = MacInboxFixture.work
+      let draft = Draft(connection: work.scope.connection.id, from: work.address, updatedAt: 1)
+      let repository = DraftRepository(vault)
+      _ = try await repository.create(draft, profile: "work")
+      let editor = try await repository.open(id: draft.id, profile: "work")
+      var edited = draft
+      edited.subject = "Work in progress"
+      try editor.edit(edited)
+      try await editor.checkpoint()
+
+      vault.active = [MacInboxFixture.personal.scope]
+      let reopened = DraftRepository(vault)
+      #expect(try await reopened.list(profile: "personal").isEmpty)
+      #expect(try await reopened.recovered(profile: "personal").isEmpty)
+      #expect(try await reopened.list(profile: "work").first?.draft == draft)
+      #expect(try await reopened.recovered(profile: "work") == [edited])
+      let restored = try await reopened.open(id: draft.id, profile: "work", restoring: true)
+      #expect(restored.value == edited)
+    }
+  #endif
+
+  @Test @MainActor func windowPlacesKeepRollbackRowsAndBoundHistory() throws {
+    var revision = 1
+    var document =
+      #"{"places":[{"window":"earlier","place":{"profile":"work","view":{"mailbox":"work","folder":"Sent"}}}]}"#
+    let places = MacWindowPlaces(
+      open: { (revision, document) },
+      commit: { updated, expected in
+        #expect(expected == revision)
+        document = updated
+        revision += 1
+      })
+    let original = try #require(try places.place(token: "earlier"))
+    let inbox = Data(#"{"profile":"home","view":{},"selected":{"mailbox":"a","id":"123"}}"#.utf8)
+    for id in 1...31 { try places.savePlace(inbox, token: String(id)) }
+    try places.savePlace(inbox, token: "1")
+    #expect(revision == 32)
+    let preserved = try #require(try places.place(token: "earlier"))
+    #expect(
+      try JSONDecoder().decode(MacPlace.self, from: original)
+        == JSONDecoder().decode(MacPlace.self, from: preserved))
+    try places.savePlace(inbox, token: "32")
+    #expect(try places.place(token: "earlier") == nil)
+    #expect(try places.place(token: "1") != nil)
+    #expect(try places.place(token: "32") != nil)
+  }
+
   @Test @MainActor func shippedCatalogAndRegionalFallback() throws {
     let source = URL(filePath: #filePath).deletingLastPathComponent()
       .appending(path: "../../../../packages/localization").standardizedFileURL

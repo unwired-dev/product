@@ -1106,6 +1106,70 @@ commands, design comparison and assisted input journeys belong to
 composers, evaluation hosts, page assets and their tests for release, comparison
 and rollback through [retirement](https://github.com/unwired-dev/product/issues/4295).
 
+### Mac windows and commands
+
+[Step 25](https://github.com/unwired-dev/product/issues/4291) moves Mac window
+ownership from the SwiftUI pilot scene to AppKit. `UnwiredMac` owns Inbox windows,
+one Settings window and the independent editors. `MacRuntime` uses the process
+session’s workers and Outbox. Closing the last window ends its subscriptions
+while delivery continues. Dock reopen focuses the first Inbox or creates one.
+Quit checks each editor’s final native text before it retires the runtime.
+
+Each `DesktopWindow` binds a `MacInbox` to one Profile. Menu validation and
+dispatch resolve the key window again for each action. The reader and Command
+Palette share that window’s selection. A selection change withdraws the
+open palette’s message commands and keeps its Draft commands. Reply uses the receiving mailbox, even when All Inboxes has a
+different default sender. The Swift Mac composer quotes plain text. Forward
+requires a complete attachment list and is unavailable for messages with
+resolved inline images. The reader checks again after loading response
+metadata so a newly resolved image cannot disappear from the forwarded copy.
+Move checks the destination against the receiving mailbox again before
+enqueueing. Draft commands use the window’s active editor.
+
+A docked composer covers the Search bar, which keeps its text. Search from the
+Command Palette or ⌘F closes the Draft first, with the same question as a mailbox change.
+The menus, Command Palette, More menu and Keyboard Shortcuts sheet list only
+supported commands. [#4379](https://github.com/unwired-dev/product/issues/4379),
+[#4380](https://github.com/unwired-dev/product/issues/4380),
+[#4381](https://github.com/unwired-dev/product/issues/4381) and
+[#4382](https://github.com/unwired-dev/product/issues/4382) track what the approved
+frames show beyond them in the composer, Settings, message commands, Drafts and Outbox.
+
+Expand and Return pass a saved revision
+to a new editor. A refused transfer leaves the source editable and Retry
+repeats the transfer. Zoom belongs to the selected message in that window.
+
+All Inboxes uses the Profile’s [Default Sending Identity](../drafts.md#composing)
+independently of the selected message. The sidebar opens saved Drafts and
+the Profile’s pending Outbox entries. Undo returns the message to Drafts
+before opening the editor. On launch the key Inbox offers Restore or Discard
+for unsaved changes in its Profile. Adding, removing or moving a mailbox replaces
+the Mac runtime and closes every open composer. Their last text stays in memory
+until the same account’s next runtime journals it, and the key Inbox offers it in the
+same way. Signing out drops it, and a Draft being discarded is not offered again.
+Other windows observe the same committed
+changes without starting another delivery processor. Removing the Profile’s
+last mailbox leaves local Drafts and recovery available. The editor keeps
+the original From address and requires a usable sender before Send.
+
+AppKit restores Inbox windows by opaque UUID. The Product Account’s encrypted
+[window places](../../packages/mail-core/src/profile-windows.ts) keep at most
+32 entries. A missing Profile leaves its saved place intact. The Swift Inbox
+restores All Inboxes, an individual Inbox or its Gmail Archive. It checks the connection and
+message identity against local rows before restoring a selection.
+
+For a populated comparison, run the signed Mac pilot with
+`UNWIRED_MAC_DESIGN=1`. Set `UNWIRED_MAC_APPEARANCE=light` or
+`UNWIRED_MAC_APPEARANCE=dark` to change only the pilot’s appearance.
+Select Ana Kovač’s Lisbon message in Personal, open
+a second window and switch it to Work. For the palette’s No Selection state,
+launch with `UNWIRED_MAC_DESIGN=no-mail` and press ⌘K in the empty connected
+Inbox. Use `UNWIRED_MAC_DESIGN=empty` to
+leave Work without a mailbox and check Manage Profiles. The pilot uses synthetic provider
+responses and the encrypted local Draft and Outbox stores. It does not send
+mail to a provider. Test real restoration with macOS set to retain windows
+on Quit and without the journey runner’s `-ApplePersistenceIgnoreState YES`.
+
 ### iPhone and iPad interactions
 
 [UnwiredMobile](../../apps/apple/iOS/UnwiredMobile.swift) creates one
@@ -1382,24 +1446,25 @@ still need these paths for comparison and rollback. [#4295](https://github.com/u
 owns their retirement after the last consumer moves, [#4294](https://github.com/unwired-dev/product/issues/4294)
 accepts rollout and [#4300](https://github.com/unwired-dev/product/issues/4300) separates the remaining builds and checks.
 
-| Ledger entry              | Last consumers to check                                                                                              | Shared owner and evidence to keep                                                                                                                                                                                                                                                                     |
-| ------------------------- | -------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| iPhone and iPad           | Expo Router, mobile account, Inbox and composer hosts, native journeys and release plugins                           | [Swift scene owners and fallback inventory](#iphone-and-ipad-interactions). Keep notification, route, interrupted edit, layout and accessibility coverage.                                                                                                                                            |
-| Reader actions            | Both maintained invitation cards, unsubscribe banners, Outbox rows and native print and export bridges               | [Message actions](#message-actions). Keep malformed input, interrupted response, confirmation, Undo, cancellation and connection replacement tests.                                                                                                                                                   |
-| On-device assistance      | Both maintained readers, composers, Settings and the qualification runner                                            | [Shared session and Apple providers](#on-device-assistance-and-translation). Keep consent, stale result, input privacy, installed-language and Undo checks.                                                                                                                                           |
-| Settings and reporting    | Both maintained Settings hosts, localization bundle, reporting bootstrap and collector                               | [Shared owners and evidence](#settings-language-and-diagnostics). Keep native projection and cancellation checks.                                                                                                                                                                                     |
-| Private Sync and Profiles | Expo and React Native macOS registration, devices and Profile settings                                               | [Shared coordinators](#trusted-devices-private-sync-and-profile-assignment) and hosted Keychain scenarios cover admission, recovery, rotation, stale reads and ownership conflicts. Keep vault and older-ciphertext tests.                                                                            |
-| Installation handoff      | Expo and React Native macOS registration, Drafts and Outbox, plus Swift foreground and background activation         | [Signed transition](#encrypted-upgrades-and-rollback) checks single ownership and latest-state rollback. Keep the lock-aware fallback and probes through #4300 and #4295.                                                                                                                             |
-| Encrypted Inbox           | Both maintained Inbox stores and registration bridges                                                                | [AppleMailbox](#pilot-mailbox-access) shares the vault. The signed mailbox probe compares scope, revisions and locked storage. Keep the underlying vault.                                                                                                                                             |
-| Offline Archive and Undo  | Both Inbox stores and the maintained replay adapter using synthetic Gmail                                            | [MailEngine](#compare-archive-across-restarts) replays the same trace across restart and checks effective changes. Keep the trace for Swift and the separate Gmail backfill regression for lost label replies.                                                                                        |
-| MIME and reader resources | Both maintained Inbox stores still use mail-core MIME selection, attachments, remote settings and the native bridge. | [MessageReader](#bounded-message-reads) and [MIMETests](../../native/mail-client/Tests/MailClientTests/MIMETests.swift) cover bounded bytes, header conflicts, explicit downloads, CID scope, link inspection and withdrawal. Retain the vault, TLS fixtures and host recovery tests through rollout. |
-| Cached reader             | Both message views use the sanitizer and remote consent policy. Both composers also import `react-native-webview`.   | `MailContent.readerBody` and `ReaderTests` cover passive output and plain fallback. Keep consent tests and each host's WebView dependency through its last importer. The [signed pilot](#signed-inbox-pilot) exercises WebKit and the scoped reader.                                                  |
-| Background execution      | Both maintained hosts, freshness.ts, notifications.ts, send-reminders.ts and their native bridges                    | [Shared scheduling and policy](#background-execution-and-notifications) cover coalescing, expiry, action isolation, alert privacy and device-owned reminders. Keep both hosts and rollback fixtures until #4295 after #4292–#4294 and #4300.                                                          |
-| Gmail beta                | Both maintained registration bridges, Inbox stores, composers and Outboxes                                           | [Hosted journey](#gmail-beta-qualification) joins SessionCoordinator, MailboxWorker, ComposerModel and OutboxProcessor. Retain the signed pilot, warm-cache comparison and maintained authorization and recovery tests through qualification and rollback.                                            |
-| IMAP and SMTP             | Expo and React Native macOS IMAP Inbox, history, actions, Outbox and the controlled and certification servers        | [IMAP and SMTP](#imap-and-smtp) keep UID identity, IDLE cancellation, move recovery, envelope privacy and separate Sent filing. Retain the shared SwiftMail engine.                                                                                                                                   |
-| Microsoft mail            | Expo and React Native macOS Inbox, search, attachments and Outbox, plus the synthetic Graph provider                 | [Graph reader and shared worker](#microsoft-mail) cover expiry, moves and stale pages. Keep the provider, vault and delivery recovery tests through rollout and rollback qualification.                                                                                                               |
-| Unified mail and search   | Both hosts’ mailbox-folders, sync-status, mailbox-views, saved-body-search, Saved Searches, Pins and bulk actions    | [Scoped mail and search](#scoped-mail-and-search) owns cross-connection identity, coverage and grouped Undo. Keep maintained readers, vault bridges and tests for rollback through #4294 and the #4300 audit before #4295.                                                                            |
-| Comparison builds         | Expo and React Native macOS release and journey runners                                                              | Retain each host's `native:build` and the `open-read-relaunch` build and journey fixture. Keep synthetic selection outside distribution builds.                                                                                                                                                       |
+| Ledger entry              | Last consumers to check                                                                                                                 | Shared owner and evidence to keep                                                                                                                                                                                                                                                                     |
+| ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| iPhone and iPad           | Expo Router, mobile account, Inbox and composer hosts, native journeys and release plugins                                              | [Swift scene owners and fallback inventory](#iphone-and-ipad-interactions). Keep notification, route, interrupted edit, layout and accessibility coverage.                                                                                                                                            |
+| Mac desktop               | React Native macOS `window.tsx`, desktop composer routing, `AppDelegate.mm`, command, sidebar, text editor, file drop and print bridges | [AppKit windows](#mac-windows-and-commands) and shared presentation cover independent selection and editor handoff. Keep the Pod and Metro builds, `verify-native.ts` and `WindowTests.swift` for fallback through #4300 and #4294. #4295 owns removal.                                               |
+| Reader actions            | Both maintained invitation cards, unsubscribe banners, Outbox rows and native print and export bridges                                  | [Message actions](#message-actions). Keep malformed input, interrupted response, confirmation, Undo, cancellation and connection replacement tests.                                                                                                                                                   |
+| On-device assistance      | Both maintained readers, composers, Settings and the qualification runner                                                               | [Shared session and Apple providers](#on-device-assistance-and-translation). Keep consent, stale result, input privacy, installed-language and Undo checks.                                                                                                                                           |
+| Settings and reporting    | Both maintained Settings hosts, localization bundle, reporting bootstrap and collector                                                  | [Shared owners and evidence](#settings-language-and-diagnostics). Keep native projection and cancellation checks.                                                                                                                                                                                     |
+| Private Sync and Profiles | Expo and React Native macOS registration, devices and Profile settings                                                                  | [Shared coordinators](#trusted-devices-private-sync-and-profile-assignment) and hosted Keychain scenarios cover admission, recovery, rotation, stale reads and ownership conflicts. Keep vault and older-ciphertext tests.                                                                            |
+| Installation handoff      | Expo and React Native macOS registration, Drafts and Outbox, plus Swift foreground and background activation                            | [Signed transition](#encrypted-upgrades-and-rollback) checks single ownership and latest-state rollback. Keep the lock-aware fallback and probes through #4300 and #4295.                                                                                                                             |
+| Encrypted Inbox           | Both maintained Inbox stores and registration bridges                                                                                   | [AppleMailbox](#pilot-mailbox-access) shares the vault. The signed mailbox probe compares scope, revisions and locked storage. Keep the underlying vault.                                                                                                                                             |
+| Offline Archive and Undo  | Both Inbox stores and the maintained replay adapter using synthetic Gmail                                                               | [MailEngine](#compare-archive-across-restarts) replays the same trace across restart and checks effective changes. Keep the trace for Swift and the separate Gmail backfill regression for lost label replies.                                                                                        |
+| MIME and reader resources | Both maintained Inbox stores still use mail-core MIME selection, attachments, remote settings and the native bridge.                    | [MessageReader](#bounded-message-reads) and [MIMETests](../../native/mail-client/Tests/MailClientTests/MIMETests.swift) cover bounded bytes, header conflicts, explicit downloads, CID scope, link inspection and withdrawal. Retain the vault, TLS fixtures and host recovery tests through rollout. |
+| Cached reader             | Both message views use the sanitizer and remote consent policy. Both composers also import `react-native-webview`.                      | `MailContent.readerBody` and `ReaderTests` cover passive output and plain fallback. Keep consent tests and each host's WebView dependency through its last importer. The [signed pilot](#signed-inbox-pilot) exercises WebKit and the scoped reader.                                                  |
+| Background execution      | Both maintained hosts, freshness.ts, notifications.ts, send-reminders.ts and their native bridges                                       | [Shared scheduling and policy](#background-execution-and-notifications) cover coalescing, expiry, action isolation, alert privacy and device-owned reminders. Keep both hosts and rollback fixtures until #4295 after #4292–#4294 and #4300.                                                          |
+| Gmail beta                | Both maintained registration bridges, Inbox stores, composers and Outboxes                                                              | [Hosted journey](#gmail-beta-qualification) joins SessionCoordinator, MailboxWorker, ComposerModel and OutboxProcessor. Retain the signed pilot, warm-cache comparison and maintained authorization and recovery tests through qualification and rollback.                                            |
+| IMAP and SMTP             | Expo and React Native macOS IMAP Inbox, history, actions, Outbox and the controlled and certification servers                           | [IMAP and SMTP](#imap-and-smtp) keep UID identity, IDLE cancellation, move recovery, envelope privacy and separate Sent filing. Retain the shared SwiftMail engine.                                                                                                                                   |
+| Microsoft mail            | Expo and React Native macOS Inbox, search, attachments and Outbox, plus the synthetic Graph provider                                    | [Graph reader and shared worker](#microsoft-mail) cover expiry, moves and stale pages. Keep the provider, vault and delivery recovery tests through rollout and rollback qualification.                                                                                                               |
+| Unified mail and search   | Both hosts’ mailbox-folders, sync-status, mailbox-views, saved-body-search, Saved Searches, Pins and bulk actions                       | [Scoped mail and search](#scoped-mail-and-search) owns cross-connection identity, coverage and grouped Undo. Keep maintained readers, vault bridges and tests for rollback through #4294 and the #4300 audit before #4295.                                                                            |
+| Comparison builds         | Expo and React Native macOS release and journey runners                                                                                 | Retain each host's `native:build` and the `open-read-relaunch` build and journey fixture. Keep synthetic selection outside distribution builds.                                                                                                                                                       |
 
 ### Allowed direct imports
 

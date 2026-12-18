@@ -14,7 +14,7 @@ import SwiftUI
   // Every window awaits the same bootstrap. The vault, workers and provider outlive scenes.
   @MainActor private var workers: Task<[InboxConnection], any Error>?
 
-  @MainActor func connections() async throws -> [InboxConnection] {
+  @MainActor func pilotConnections() async throws -> [InboxConnection] {
     if let workers { return try await workers.value }
     let pending = Task { try await bootstrap() }
     workers = pending
@@ -61,6 +61,13 @@ import SwiftUI
     guard let url = Bundle.main.url(forResource: "archive-v1", withExtension: "json")
     else { throw MailboxFailure.unavailable }
     let trace = try JSONDecoder().decode(PilotTrace.self, from: Data(contentsOf: url))
+    #if os(macOS)
+      if let design = ProcessInfo.processInfo.environment["UNWIRED_MAC_DESIGN"],
+        ["1", "empty", "no-mail"].contains(design)
+      {
+        return try await designConnections(trace: trace, identifier: identifier, design: design)
+      }
+    #endif
     let seed = try trace.seed()
     var result = [InboxConnection]()
     for (index, scenario) in trace.cases.enumerated() {
@@ -108,6 +115,7 @@ import SwiftUI
     private(set) var assistance: AssistanceSettings?
 
     private func refreshAssistance() {
+      defer { refreshChanged?() }
       guard let adapter, let state = try? adapter.state() else {
         // A locked Keychain doesn't prove the account changed. Keep any unsaved withdrawals.
         assistance?.retire()
@@ -134,11 +142,15 @@ import SwiftUI
     #if os(iOS)
       let mobile = MobileInstallation()
     #endif
+    var refreshChanged: (() -> Void)?
     private(set) var refresh: RefreshCoordinator? {
       didSet {
         #if os(iOS)
           if refresh == nil { mobile.update(self) }
         #endif
+        guard refreshChanged != nil else { return }
+        // A push can replace workers outside activation. Publish a matching account context.
+        if refresh == nil { refreshChanged?() } else { refreshAssistance() }
       }
     }
     private var token: Data?
@@ -148,8 +160,7 @@ import SwiftUI
       if refresh != nil { Task { await adapter?.registerPush(token) } }
     }
 
-    private func stores(_ session: AccountSession, _ adapter: AppleSession) throws -> [AppleMailbox]
-    {
+    func stores(_ session: AccountSession, _ adapter: AppleSession) throws -> [AppleMailbox] {
       try session.mailboxes.filter { $0.access != .authorizationRequired }.map {
         try adapter.mailbox(
           account: session.account, connection: $0.id, profile: adapter.assignedProfile($0.id))
@@ -210,7 +221,8 @@ import SwiftUI
                 try await PreferenceStore(adapter, account: account).synchronize(
                   .inbox, profile: profile)
               }
-            }, reconcile: policy.reconcile)
+            }, reconcile: policy.reconcile,
+            reminders: policy.reminderDeadlines)
         } catch {
           refresh?.retire()
           refresh = nil
@@ -300,54 +312,4 @@ import SwiftUI
       return try await operation(coordinator)
     }
   }
-#endif
-
-#if os(macOS)
-  struct PilotScene: Scene {
-    var body: some Scene {
-      WindowGroup {
-        #if PILOT_TESTING
-          PilotWindow()
-        #elseif REGISTRATION
-          Color.clear
-            .onOpenURL { _ = AppleSession.handleRedirect($0) }
-        #else
-          // No production account is admitted during the pilot.
-          EmptyView()
-        #endif
-      }
-      #if os(macOS)
-        .defaultSize(width: 1280, height: 800)
-        .windowToolbarStyle(.unified(showsTitle: false))
-      #endif
-    }
-  }
-
-  #if PILOT_TESTING
-    private struct PilotWindow: View {
-      @State private var mailboxes: [InboxConnection] = []
-      @State private var unavailable = false
-
-      var body: some View {
-        Group {
-          if !mailboxes.isEmpty {
-            InboxView(connections: mailboxes) { rich, fallback in
-              IsolatedDocument(rich: rich, fallback: fallback)
-            }
-          } else if unavailable {
-            ContentUnavailableView {
-              Label("Inbox Unavailable", systemImage: "lock")
-            } actions: {
-              Button("Try Again") { unavailable = false }
-            }
-          } else {
-            ProgressView().task {
-              do { mailboxes = try await connections() } catch { unavailable = true }
-            }
-          }
-        }
-      }
-    }
-  #endif
-
 #endif
