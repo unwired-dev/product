@@ -13,6 +13,7 @@ public enum SessionFailure: String, Error {
   case smtpInsecure = "smtp-insecure"
   case invalidIdentity = "invalid-identity"
   case identityOwned = "identity-owned"
+  case alreadyConnected = "already-connected"
   case staleAuthentication = "stale-authentication"
   case mailboxUnavailable = "gmail-unavailable"
   case revoked, deleted, removalRefused, deletionAborted, appleRequired, backupRequired

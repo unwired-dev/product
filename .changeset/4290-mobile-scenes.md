@@ -16,6 +16,8 @@ Choose a default sending connection in Email Accounts or select an address for o
 
 Changing the default sender preserves open Drafts. If another device changes the default or moves the mailbox first, the original choice cannot overwrite that change.
 
+In the Swift iPhone and iPad client, add an iCloud Mail or other IMAP mailbox by entering its address and password. Known providers fill in their own servers.
+
 On iPad, choose Export as PDF in the reader’s More menu to save the message to Files.
 
 On iPhone and iPad, use Message Zoom in More to resize one formatted message or save the zoom level for this device. Settings → Reading lets you set the default zoom and choose whether wide messages fit the screen.

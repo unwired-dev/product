@@ -420,7 +420,8 @@ Only a refusal of the iCloud address’s local part on the reviewed server
 permits one retry with the full address. When no usable mailbox exists,
 the session remembers the setup failure across restarts. An unclassified
 server failure after sign-in uses `imap-offline`. An existing connection
-requires explicit password repair. The setup screens are still pending.
+requires explicit password repair. On iPhone and iPad, **Add a Mailbox** opens
+the iCloud Mail or Other IMAP Account form. The password repair screen is still pending.
 
 Open the assigned Profile through `AppleSession.mailbox`. The shared worker
 uses [IMAPReader](../../native/mail-client/Sources/MailEngine/IMAP/IMAPReader.swift)

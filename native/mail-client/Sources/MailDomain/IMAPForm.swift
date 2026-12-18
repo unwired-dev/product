@@ -14,21 +14,25 @@ public struct IMAPForm: Sendable, Equatable {
   public private(set) var address = ""
   public var password = "", smtpPassword = ""
   public private(set) var servers = Servers()
+  /// iCloud Mail keeps Apple's servers for every address, including a custom domain.
+  private let icloud: Bool
   private var edited = false
   private var found: Servers?
+  private var foundAt = ""
 
-  public init() {}
+  public init(icloud: Bool = false) { self.icloud = icloud }
 
   public var startTLS: Bool { servers.startTLS ?? (Self.trim(servers.smtpPort) != "465") }
 
   /// The domain whose known servers the form still holds.
-  public var foundDomain: String? { found == servers ? domain : nil }
+  public var foundDomain: String? { found == servers ? foundAt : nil }
 
   public mutating func enter(address: String) {
     guard address != self.address else { return }
     self.address = address
     guard !edited else { return }
-    found = Self.catalog[domain].map { incoming, outgoing in
+    foundAt = domain
+    found = Self.catalog[icloud ? "icloud.com" : domain].map { incoming, outgoing in
       var value = Servers()
       value.host = incoming
       value.smtpHost = outgoing
@@ -53,9 +57,7 @@ public struct IMAPForm: Sendable, Equatable {
 
   /// The domain to look up in DNS, unless the catalog or the person supplies its servers.
   public var lookup: String? {
-    !edited && found == nil && Self.host(domain) != nil
-      && Self.trim(address).wholeMatch(
-        of: /[^\s@]+@[^\s@]+/) != nil
+    !edited && found == nil && Self.host(domain) != nil && Self.sendable(Self.trim(address))
       ? domain : nil
   }
 
@@ -73,13 +75,14 @@ public struct IMAPForm: Sendable, Equatable {
     // Some domains list implicit TLS on 465 as submission, so that port decides.
     if implicitTLS { value.startTLS = false }
     found = value
+    foundAt = domain
     servers = value
   }
 
   /// The endpoints to connect to, or nil while a field is missing or malformed. The vault
   /// validates them again.
   public var setup: IMAPSetup? {
-    guard Self.trim(address).wholeMatch(of: /[^\s@]+@[^\s@]+/) != nil, !password.isEmpty,
+    guard Self.sendable(Self.trim(address)), !password.isEmpty,
       let host = Self.host(servers.host), let port = Self.port(servers.port),
       let smtpHost = Self.host(servers.smtpHost), let smtpPort = Self.port(servers.smtpPort)
     else { return nil }
@@ -96,6 +99,15 @@ public struct IMAPForm: Sendable, Equatable {
 
   private static func trim(_ value: String) -> String {
     value.trimmingCharacters(in: .whitespacesAndNewlines)
+  }
+
+  // The dot-atom address the vault and TypeScript's sendableAddress accept.
+  private static func sendable(_ address: String) -> Bool {
+    address.utf8.count <= 320
+      && address.wholeMatch(
+        of:
+          #/[A-Za-z0-9_!#$%&'*+/=?^`{|}~\-]+(?:\.[A-Za-z0-9_!#$%&'*+/=?^`{|}~\-]+)*@[A-Za-z0-9_!#$%&'*+/=?^`{|}~\-]+(?:\.[A-Za-z0-9_!#$%&'*+/=?^`{|}~\-]+)*/#
+      ) != nil
   }
 
   private static func port(_ value: String) -> Int? {

@@ -249,8 +249,11 @@ extension SessionVault {
     let receipt = GmailRegistrationReceipt(
       subject: incoming.subject, address: address, provider: .imap)
     guard let product = saved.product, product.productAccountId == account, product.pending != true,
-      saved.accountRemoval == nil, saved.connection(MailboxConnection.id(receipt)) == nil
+      saved.accountRemoval == nil
     else { throw RegistrationError.unavailable }
+    guard saved.connection(MailboxConnection.id(receipt)) == nil else {
+      throw RegistrationError.alreadyConnected
+    }
     try await store.requireTrustedDevice(product)
     try Task.checkCancellation()
     _ = try await store.connectImap(

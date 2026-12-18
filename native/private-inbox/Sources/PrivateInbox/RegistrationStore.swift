@@ -8,6 +8,8 @@ enum RegistrationError: Error {
   case cancelled, declined, gmailUnavailable, invalidIdentity, unavailable
   // Linking: the identity belongs to another Product Account, or a sign-in is no longer recent.
   case identityOwned, staleAuthentication
+  // The mailbox is already connected; only a password repair may change it.
+  case alreadyConnected
   // The entry does not match the end of the Recovery Key shown for setup.
   case recoveryKeyMismatch
   // Enrollment: a mistyped approval code, or a request that can no longer be approved.
@@ -35,6 +37,7 @@ extension RegistrationError {
     case .invalidIdentity: "invalid-identity"
     case .unavailable: "unavailable"
     case .identityOwned: "identity-owned"
+    case .alreadyConnected: "already-connected"
     case .staleAuthentication: "stale-authentication"
     case .recoveryKeyMismatch: "recovery-key-mismatch"
     case .enrollmentCodeInvalid: "enrollment-code-invalid"

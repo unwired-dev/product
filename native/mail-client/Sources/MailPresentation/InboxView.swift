@@ -64,7 +64,7 @@ public nonisolated struct MailColors {
   public var selection: Color { ink.opacity(scheme == .light ? 0.12 : 0.16) }
   public var onDevice: Color { token(0xA3321F, 0xFF9E88) }
   var unread: Color { token(0x3A3D44, 0x7A7E88) }
-  var rule: Color { token(0xE5E5E5, 0x353535) }
+  public var rule: Color { token(0xE5E5E5, 0x353535) }
   public var monogram: Color { token(0x15171B, 0x6A6E78) }
   var avatar: Color { token(0xF1F1F4, 0x2C2C2E) }
   var avatarEdge: Color { token(0xD8D8DB, 0x424243) }

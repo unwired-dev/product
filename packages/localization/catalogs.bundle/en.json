@@ -1871,6 +1871,7 @@
       "imap-insecure": "The mail server did not offer a verified secure connection, so your password was not sent. Nothing was changed.",
       "smtp-refused": "The outgoing mail server did not accept that user name and password. Nothing was changed.",
       "smtp-insecure": "The outgoing mail server did not offer a verified secure connection, so your password was not sent. Nothing was changed.",
+      "already-connected": "This mailbox is already connected. Nothing was changed.",
       "failed": "The mail server could not be reached. Nothing was changed. Check the server name and port, or try again when you are online."
     },
     "folders": "Folders",

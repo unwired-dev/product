@@ -779,7 +779,7 @@ extension PrivateInboxTests {
   }
   let connection = try #require(connected.mailboxes.first?.id)
   #expect(connected.mailboxes.first?.access == .verified)
-  await #expect(throws: SessionFailure.unavailable) {
+  await #expect(throws: SessionFailure.alreadyConnected) {
     try await session.connectIMAP(login, for: account)
   }
   #expect(imap.requests().count == 1 && smtp.logins().count == 1)
