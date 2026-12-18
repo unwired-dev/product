@@ -1,4 +1,5 @@
 import MailContent
+import MailDomain
 import Testing
 
 @Test func cachedReaderKeepsDestinationsOutsideTheDocument() throws {
@@ -27,6 +28,18 @@ import Testing
   for forbidden in ["<img", "href=", "src=", "example", "secret", "bad()", "42"] {
     #expect(!rich.document.contains(forbidden))
   }
+}
+
+@Test func markupIsEscapedBeforeACombiningMark() throws {
+  let mark = "\u{301}"
+  let image = ReaderImage(source: "data:image/png;base64,AA==", width: 1, height: 1, bytes: 1)
+  let body = readerBody(
+    html:
+      "<p>&lt;\(mark)b&gt;\(mark)&amp;\(mark)</p><img src='cid:a' alt='&quot;\(mark) onload=x'>",
+    text: nil, inline: { _ in image })
+  let document = try #require(body.rich).document
+  #expect(document.contains("&lt;\(mark)b&gt;\(mark)&amp;\(mark)"))
+  #expect(document.unicodeScalars.contains("&quot;\(mark) onload=x".unicodeScalars))
 }
 
 @Test func spacersResetOnlyForVisibleContent() throws {

@@ -12,7 +12,7 @@ private extension LocalMailExport {
     generate: @Sendable (any MailExportDestination) async throws -> MailExportRevisions
   ) async throws -> URL {
     try await save(
-      in: folder, documents: documents, staging: documents.appendingPathComponent("stage"),
+      in: folder, documents: documents, staging: documents.appending(path: "stage"),
       confirmedUnencrypted: confirmedUnencrypted,
       publish: { revisions, move in
         for (source, revision) in revisions {
@@ -52,7 +52,7 @@ private extension LocalMailExport {
     for worker in workers { try await worker.refresh() }
     let reads = await graph.bodyReads
     let manager = FileManager.default
-    let root = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let root = manager.temporaryDirectory.appending(path: UUID().uuidString)
     try manager.createDirectory(at: root, withIntermediateDirectories: false)
     defer { try? manager.removeItem(at: root) }
     let empty = IMAPFixture()
@@ -64,7 +64,7 @@ private extension LocalMailExport {
         mailboxes: [MailboxWorker(mailbox: empty, profile: "personal")], to: output)
     }
     #expect(
-      try manager.contentsOfDirectory(atPath: initial.appendingPathComponent("mailbox-1").path)
+      try manager.contentsOfDirectory(atPath: initial.appending(path: "mailbox-1").path)
         .isEmpty)
     let export = try await LocalMailExport.save(
       in: root, documents: root, confirmedUnencrypted: true
@@ -73,13 +73,13 @@ private extension LocalMailExport {
     }
     #expect(await graph.bodyReads == reads)
     #expect(
-      try manager.contentsOfDirectory(atPath: export.appendingPathComponent("mailbox-1").path).count
+      try manager.contentsOfDirectory(atPath: export.appending(path: "mailbox-1").path).count
         >= 4)
-    let directory = export.appendingPathComponent("mailbox-2")
+    let directory = export.appending(path: "mailbox-2")
     let copies = try manager.contentsOfDirectory(atPath: directory.path)
     #expect(copies.count >= 2)
     let sent = try copies.map {
-      try String(contentsOf: directory.appendingPathComponent($0), encoding: .utf8)
+      try String(contentsOf: directory.appending(path: $0), encoding: .utf8)
     }
     // IMAP's flattened recipients can include Bcc. Without cached headers
     // the export must not invent a visible recipient for the sent message.
@@ -142,8 +142,8 @@ private actor OfflineMail: MailboxStore, MailExportSource {
 
 @Test func cachedMailSnapshotIsReadableLocalAndAccountBound() async throws {
   let manager = FileManager.default
-  let root = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-  let folder = root.appendingPathComponent("chosen")
+  let root = manager.temporaryDirectory.appending(path: UUID().uuidString)
+  let folder = root.appending(path: "chosen")
   try manager.createDirectory(at: folder, withIntermediateDirectories: true)
   defer { try? manager.removeItem(at: root) }
   let first = try OfflineMail(.gmail)
@@ -163,7 +163,7 @@ private actor OfflineMail: MailboxStore, MailExportSource {
     }
     let mailboxes: [Mailbox]
   }
-  let data = try Data(contentsOf: export.appendingPathComponent("manifest.json"))
+  let data = try Data(contentsOf: export.appending(path: "manifest.json"))
   let manifest = try JSONDecoder().decode(Manifest.self, from: data)
   #expect(
     manifest.mailboxes.map(\.address) == [
@@ -174,11 +174,11 @@ private actor OfflineMail: MailboxStore, MailExportSource {
   var complete = 0
   for mailbox in manifest.mailboxes {
     #expect(mailbox.messages > 0)
-    let location = export.appendingPathComponent(mailbox.directory)
+    let location = export.appending(path: mailbox.directory)
     for index in 1...mailbox.messages {
-      let bytes = try Data(contentsOf: location.appendingPathComponent("\(index).eml"))
+      let bytes = try Data(contentsOf: location.appending(path: "\(index).eml"))
       let permissions = try manager.attributesOfItem(
-        atPath: location.appendingPathComponent("\(index).eml").path)
+        atPath: location.appending(path: "\(index).eml").path)
       #expect(permissions[.posixPermissions] as? Int == 0o600)
       let raw = String(decoding: bytes, as: UTF8.self)
       #expect(!raw.contains("private-generation"))
@@ -221,10 +221,10 @@ private actor OfflineMail: MailboxStore, MailExportSource {
 
 @Test func cachedMailSnapshotRequiresConfirmationAndLocalDestination() async throws {
   let manager = FileManager.default
-  let root = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  let root = manager.temporaryDirectory.appending(path: UUID().uuidString)
   try manager.createDirectory(at: root, withIntermediateDirectories: false)
   defer { try? manager.removeItem(at: root) }
-  let link = root.appendingPathComponent("escape")
+  let link = root.appending(path: "escape")
   try manager.createSymbolicLink(at: link, withDestinationURL: manager.temporaryDirectory)
   for (folder, confirmed) in [
     (root, false), (link, true), (URL(string: "https://example.invalid")!, true),

@@ -154,7 +154,7 @@ private final class ReportingInvalidation: NSObject, URLSessionDelegate, @unchec
   func malformedPersistedDocumentsStayUnavailableAcrossReadAndRelaunch(
     _ corruption: String, _ wasEnabled: Bool
   ) async throws {
-    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
     let memory = ReportingMemory()
     let collector = ReportingTestCollector()
@@ -207,7 +207,7 @@ private final class ReportingInvalidation: NSObject, URLSessionDelegate, @unchec
     memory.data = try JSONSerialization.data(withJSONObject: state)
     let retained = memory.data
     try FileManager.default.createDirectory(at: store.cache, withIntermediateDirectories: true)
-    try Data("synthetic raw report".utf8).write(to: store.cache.appendingPathComponent("raw.json"))
+    try Data("synthetic raw report".utf8).write(to: store.cache.appending(path: "raw.json"))
 
     for _ in 0..<2 {
       let unavailable = store.read()
@@ -223,7 +223,7 @@ private final class ReportingInvalidation: NSObject, URLSessionDelegate, @unchec
     let reopened = self.store(memory, directory: directory, collector: reopenedCollector)
     try FileManager.default.createDirectory(at: reopened.cache, withIntermediateDirectories: true)
     try Data("synthetic startup report".utf8).write(
-      to: reopened.cache.appendingPathComponent("raw.json"))
+      to: reopened.cache.appending(path: "raw.json"))
     #expect(reopened.read()["available"] as? Bool == false)
     #expect(reopened.read()["enabled"] as? Bool == false)
     #expect(reopenedCollector.callbacks.isEmpty)
@@ -250,7 +250,7 @@ private final class ReportingInvalidation: NSObject, URLSessionDelegate, @unchec
 
   @Test(arguments: ["absent", "idle", "queued", "numeric", "expired"])
   func validPersistedDocumentsStillStartCollectionOnRead(_ kind: String) throws {
-    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
     let memory = ReportingMemory()
     let seed = store(memory, directory: directory, collector: ReportingTestCollector())
@@ -321,7 +321,7 @@ private final class ReportingInvalidation: NSObject, URLSessionDelegate, @unchec
   }
 
   @Test func freshOffCASWithdrawalAndDeletionCredentialSurviveRelaunch() throws {
-    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
     let memory = ReportingMemory()
     let collector = ReportingTestCollector()
@@ -356,7 +356,7 @@ private final class ReportingInvalidation: NSObject, URLSessionDelegate, @unchec
   }
 
   @Test func freshOffCleanupDoesNotTransmitAnInstallationIdentity() async throws {
-    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
     let memory = ReportingMemory()
     let store = store(memory, directory: directory, collector: ReportingTestCollector())
@@ -382,7 +382,7 @@ private final class ReportingInvalidation: NSObject, URLSessionDelegate, @unchec
   }
 
   @Test func pendingDeletionClosesNativeCollectionBeforeWithdrawalAndSurvivesRelaunch() throws {
-    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
     let memory = ReportingMemory()
     let collector = ReportingTestCollector()
@@ -391,7 +391,7 @@ private final class ReportingInvalidation: NSObject, URLSessionDelegate, @unchec
     let generation = try #require(enabled["generation"] as? Int)
     collector.deliver(report(), from: 0)
     try FileManager.default.createDirectory(at: store.cache, withIntermediateDirectories: true)
-    try Data("synthetic raw report".utf8).write(to: store.cache.appendingPathComponent("raw.json"))
+    try Data("synthetic raw report".utf8).write(to: store.cache.appending(path: "raw.json"))
     let pending = try ReportingDocument(deletion: "pending").encoded()
     #expect(try store.save(generation: generation, document: pending))
     #expect(!collector.active)
@@ -415,7 +415,7 @@ private final class ReportingInvalidation: NSObject, URLSessionDelegate, @unchec
   }
 
   @Test func pendingDeletionWhileAlreadyOffFencesQueuedEnablesAndSaves() throws {
-    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
     let memory = ReportingMemory()
     let collector = ReportingTestCollector()
@@ -444,7 +444,7 @@ private final class ReportingInvalidation: NSObject, URLSessionDelegate, @unchec
   }
 
   @Test func deletionIntentSurvivesCommittedWithdrawalWhenRawCachePurgeFails() throws {
-    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     let memory = ReportingMemory()
     let collector = ReportingTestCollector()
     let store = store(memory, directory: directory, collector: collector)
@@ -480,7 +480,7 @@ private final class ReportingInvalidation: NSObject, URLSessionDelegate, @unchec
   }
 
   @Test func staleEnableCannotRestoreCollectionAfterWithdrawal() throws {
-    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
     let collector = ReportingTestCollector()
     let store = store(ReportingMemory(), directory: directory, collector: collector)
@@ -494,7 +494,7 @@ private final class ReportingInvalidation: NSObject, URLSessionDelegate, @unchec
   }
 
   @Test func identityRenewsOnlyAfterConfirmedDeletionAndExplicitEnable() throws {
-    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
     let memory = ReportingMemory()
     let store = store(memory, directory: directory, collector: ReportingTestCollector())
@@ -520,7 +520,7 @@ private final class ReportingInvalidation: NSObject, URLSessionDelegate, @unchec
   }
 
   @Test func lateNativeCallbacksCannotSurviveWithdrawalOrReenable() throws {
-    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
     let collector = ReportingTestCollector()
     let store = store(ReportingMemory(), directory: directory, collector: collector)
@@ -539,17 +539,17 @@ private final class ReportingInvalidation: NSObject, URLSessionDelegate, @unchec
   }
 
   @Test func rawCacheExpiresBeforeCollectorStartAndWithdrawalPurgesEverything() throws {
-    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
     let store = store(ReportingMemory(), directory: directory, collector: ReportingTestCollector())
     _ = store.read()
     try FileManager.default.createDirectory(at: store.cache, withIntermediateDirectories: true)
-    let expired = store.cache.appendingPathComponent("raw-expired.json")
+    let expired = store.cache.appending(path: "raw-expired.json")
     try Data("synthetic raw report".utf8).write(to: expired)
     try FileManager.default.setAttributes(
       [.modificationDate: date.addingTimeInterval(-86_401)], ofItemAtPath: expired.path)
     for index in 0..<70 {
-      let file = store.cache.appendingPathComponent("raw-\(index).json")
+      let file = store.cache.appending(path: "raw-\(index).json")
       try Data("synthetic".utf8).write(to: file)
       try FileManager.default.setAttributes(
         [.modificationDate: date.addingTimeInterval(Double(-index))], ofItemAtPath: file.path)
@@ -563,7 +563,7 @@ private final class ReportingInvalidation: NSObject, URLSessionDelegate, @unchec
 
   @Test func keychainFailureKeepsIdentityUnavailableAndDurableWithdrawalOverridesOldConsent() throws
   {
-    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
     let memory = ReportingMemory()
     memory.locked = true
@@ -596,7 +596,7 @@ private final class ReportingInvalidation: NSObject, URLSessionDelegate, @unchec
   }
 
   @Test func accountWithdrawalUsesDisabledCustodyWhenTheMarkerCannotBeWritten() throws {
-    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
     let memory = ReportingMemory()
     let collector = ReportingTestCollector()
@@ -613,7 +613,7 @@ private final class ReportingInvalidation: NSObject, URLSessionDelegate, @unchec
 
   @Test(arguments: ["directory", "marker", "stale-marker"])
   func accountWithdrawalRequiresADurableFenceBeforeCleanup(_ filesystemBlocker: String) throws {
-    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer {
       try? FileManager.default.setAttributes([.immutable: false], ofItemAtPath: directory.path)
       try? FileManager.default.removeItem(at: directory)
@@ -624,7 +624,7 @@ private final class ReportingInvalidation: NSObject, URLSessionDelegate, @unchec
     let enabled = try store.consent(enabled: true, renewIdentity: false)
     let generation = try #require(enabled["generation"] as? Int)
     let stored = memory.data
-    let marker = directory.appendingPathComponent("withdrawn")
+    let marker = directory.appending(path: "withdrawn")
     if filesystemBlocker == "directory" {
       try Data("blocked directory".utf8).write(to: directory)
     } else if filesystemBlocker == "marker" {
@@ -692,7 +692,7 @@ private final class ReportingInvalidation: NSObject, URLSessionDelegate, @unchec
   }
 
   @Test func nativeWithdrawalKeepsMarkerUntilServerAcknowledges() async throws {
-    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
     let memory = ReportingMemory()
     let collector = ReportingTestCollector()
@@ -702,7 +702,7 @@ private final class ReportingInvalidation: NSObject, URLSessionDelegate, @unchec
     ReportingHTTPProtocol.recording.reset(status: 503, started: { continuation.yield() })
     try store.disableForAccountRemoval()
     for await _ in stream { break }
-    let marker = directory.appendingPathComponent("withdrawn")
+    let marker = directory.appending(path: "withdrawn")
     #expect(FileManager.default.fileExists(atPath: marker.path))
     let generation = try #require(store.read()["generation"] as? Int)
     await #expect(throws: ReportingError.retry) {
@@ -720,7 +720,7 @@ private final class ReportingInvalidation: NSObject, URLSessionDelegate, @unchec
   }
 
   @Test func deletionDistinguishesOfflineFromServerFailure() async throws {
-    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
     let store = store(ReportingMemory(), directory: directory, collector: ReportingTestCollector())
     let on = try store.consent(enabled: true, renewIdentity: false)
@@ -736,7 +736,7 @@ private final class ReportingInvalidation: NSObject, URLSessionDelegate, @unchec
   }
 
   @Test func httpAllowlistGenerationCredentialInjectionAndCancelledCapture() async throws {
-    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
     let configuration = URLSessionConfiguration.ephemeral
     configuration.protocolClasses = [ReportingHTTPProtocol.self]
@@ -789,7 +789,7 @@ private final class ReportingInvalidation: NSObject, URLSessionDelegate, @unchec
   }
 
   @Test(.timeLimit(.minutes(1))) func releasedStoreInvalidatesItsSession() async throws {
-    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
     let invalidation = ReportingInvalidation()
     let session = URLSession(configuration: .ephemeral, delegate: invalidation, delegateQueue: nil)

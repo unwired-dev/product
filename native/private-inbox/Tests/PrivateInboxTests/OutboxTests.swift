@@ -7,7 +7,7 @@ import Testing
 struct OutboxTests {
   @Test @MainActor func sendInsertsVerifiedFileBytesAndTellsUnknownOutcomesApart() async throws {
     let service = "dev.unwired.outbox.tests.\(UUID().uuidString)"
-    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     let keys = DeviceKeychain(service: service)
     let backend = SyntheticProductSyncBackend()
     let google = SyntheticGoogleRegistrationProvider()
@@ -161,7 +161,7 @@ struct OutboxTests {
   @Test(arguments: [false, true]) @MainActor
   func revokedDeviceNeverRefreshesSendingCredentials(microsoftMailbox: Bool) async throws {
     let service = "dev.unwired.outbox-revoked.tests.\(UUID().uuidString)"
-    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     let keys = DeviceKeychain(service: service)
     let backend = SyntheticProductSyncBackend()
     let google = SyntheticGoogleRegistrationProvider()

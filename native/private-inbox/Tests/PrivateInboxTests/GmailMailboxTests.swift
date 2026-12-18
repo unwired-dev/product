@@ -92,7 +92,7 @@ extension OutboxTests {
 extension PrivateInboxTests {
   @Test @MainActor func mailboxWorkersFenceRepliesAndSerializeCompetingCommits() async throws {
     let service = "dev.unwired.registration.tests.\(UUID().uuidString)"
-    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     let keys = DeviceKeychain(service: service)
     defer {
       try? keys.remove("registration")
@@ -182,7 +182,7 @@ extension PrivateInboxTests {
         as? String == winner)
     #expect(
       try FileManager.default.contentsOfDirectory(
-        atPath: directory.appendingPathComponent("mailboxes/\(connection)/history").path) == [
+        atPath: directory.appending(path: "mailboxes/\(connection)/history").path) == [
           winner + ".enc"
         ])
   }
@@ -192,7 +192,7 @@ extension PrivateInboxTests {
   // wait for the lock does not fail the transaction.
   @Test @MainActor func mailboxWorkWaitsForTheStoreLockOffTheMainActor() async throws {
     let service = "dev.unwired.registration.tests.\(UUID().uuidString)"
-    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     let keys = DeviceKeychain(service: service)
     defer {
       try? keys.remove("registration")
@@ -215,7 +215,7 @@ extension PrivateInboxTests {
       connection: connection, address: google.address, expectedRevision: 0, document: "initial",
       generation: generation)
 
-    let held = Darwin.open(directory.appendingPathComponent("store.lock").path, O_RDWR)
+    let held = Darwin.open(directory.appending(path: "store.lock").path, O_RDWR)
     #expect(held >= 0)
     defer { close(held) }
     #expect(flock(held, LOCK_EX) == 0)
@@ -318,7 +318,7 @@ extension PrivateInboxTests {
     #expect(redirected == nil)
 
     let service = "dev.unwired.registration.tests.\(UUID().uuidString)"
-    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     let keys = DeviceKeychain(service: service)
     defer {
       try? keys.remove("registration")
@@ -338,8 +338,8 @@ extension PrivateInboxTests {
         return revoked
       })
     func file(_ subject: String) -> URL {
-      directory.appendingPathComponent(
-        "mailboxes/\(MailboxConnection.id(subject: subject))/mailbox.enc")
+      directory.appending(
+        path: "mailboxes/\(MailboxConnection.id(subject: subject))/mailbox.enc")
     }
     let first = MailboxConnection.id(subject: google.subject)
     let firstSubject = google.subject
@@ -621,7 +621,7 @@ extension PrivateInboxTests {
       try await store.openMailboxSegment(
         connection: first, name: name, generation: store.generation(firstSubject))["document"]
     }
-    let history = directory.appendingPathComponent("mailboxes/\(first)/history")
+    let history = directory.appending(path: "mailboxes/\(first)/history")
     _ = try await store.commitMailbox(
       connection: first, address: "same@example.invalid", expectedRevision: 1, document: document,
       generation: store.generation(firstSubject),
@@ -629,11 +629,11 @@ extension PrivateInboxTests {
     #expect(try await segment("older") as? String == #"["Private synthetic older"]"#)
     #expect(try await segment("missing") is NSNull)
     #expect(
-      try Data(contentsOf: history.appendingPathComponent("older.enc"))
+      try Data(contentsOf: history.appending(path: "older.enc"))
         .range(of: Data("Private synthetic".utf8)) == nil)
     try FileManager.default.copyItem(
-      at: history.appendingPathComponent("older.enc"),
-      to: history.appendingPathComponent("swapped.enc"))
+      at: history.appending(path: "older.enc"),
+      to: history.appending(path: "swapped.enc"))
     await #expect(throws: PrivateInboxError.invalidStore) { _ = try await segment("swapped") }
     await #expect(throws: PrivateInboxError.invalidStore) { _ = try await segment("../mailbox") }
     _ = try await store.commitMailbox(
@@ -644,9 +644,9 @@ extension PrivateInboxTests {
     #expect(
       try FileManager.default.contentsOfDirectory(atPath: history.path) == ["newer.enc"])
     // A stored commit stays stored when a segment it no longer keeps cannot be removed yet.
-    let stuck = history.appendingPathComponent("stuck.enc")
+    let stuck = history.appending(path: "stuck.enc")
     try FileManager.default.createDirectory(at: stuck, withIntermediateDirectories: false)
-    try Data().write(to: stuck.appendingPathComponent("held"))
+    try Data().write(to: stuck.appending(path: "held"))
     try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: stuck.path)
     defer {
       try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: stuck.path)
@@ -753,7 +753,7 @@ extension PrivateInboxTests {
     // The account leaves with every connection's cache, and a removed account reaches no Gmail.
     _ = try await store.purge()
     #expect(
-      !FileManager.default.fileExists(atPath: directory.appendingPathComponent("mailboxes").path))
+      !FileManager.default.fileExists(atPath: directory.appending(path: "mailboxes").path))
     await #expect(throws: PrivateInboxError.mailboxInvalidated) {
       _ = try await store.gmail(
         path: "profile", query: [], connection: first, address: google.address,
@@ -951,7 +951,7 @@ extension PrivateInboxTests {
     _ = try await store.authorizeGmail()
     // The two caches share a key; a surviving fixture forbids silently replacing its missing key.
     try DeviceKeychain(service: service + ".database").remove("encryption-key")
-    try Data([1, 2, 3]).write(to: directory.appendingPathComponent("inbox.enc"))
+    try Data([1, 2, 3]).write(to: directory.appending(path: "inbox.enc"))
     await #expect(throws: PrivateInboxError.unavailable) {
       _ = try await store.commitMailbox(
         connection: current, address: google.address, expectedRevision: 0, document: document,
@@ -964,7 +964,7 @@ extension PrivateInboxTests {
   // within the device limit by least recent reading, and leave with their message or mailbox.
   @Test @MainActor func messageBodiesStaySealedToTheirMailboxAndMessage() async throws {
     let service = "dev.unwired.registration.tests.\(UUID().uuidString)"
-    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     let keys = DeviceKeychain(service: service)
     defer {
       try? keys.remove("registration")
@@ -982,7 +982,7 @@ extension PrivateInboxTests {
       deviceRevoked: { _ in false })
     let first = MailboxConnection.id(subject: google.subject)
     let firstSubject = google.subject
-    let bodies = directory.appendingPathComponent("mailboxes/\(first)/bodies")
+    let bodies = directory.appending(path: "mailboxes/\(first)/bodies")
     func files() throws -> [URL] {
       (try? FileManager.default.contentsOfDirectory(at: bodies, includingPropertiesForKeys: nil))
         ?? []
@@ -1191,7 +1191,7 @@ extension PrivateInboxTests {
     let oldTier = try #require(files().first)
     let blockedTier = oldTier.deletingPathExtension().appendingPathExtension("p")
     try FileManager.default.createDirectory(at: blockedTier, withIntermediateDirectories: false)
-    try Data([0]).write(to: blockedTier.appendingPathComponent("obstruction"))
+    try Data([0]).write(to: blockedTier.appending(path: "obstruction"))
     #expect(throws: (any Error).self) {
       try admit("prefetched", .prefetched, protecting: ["prefetched"])
     }
@@ -1301,7 +1301,7 @@ extension PrivateInboxTests {
     // The device-wide limit counts every connection's bodies: with room for only Other's bodies,
     // admitting another evicts the first mailbox's remaining body.
     let otherBodies = try FileManager.default.contentsOfDirectory(
-      at: directory.appendingPathComponent("mailboxes/\(other)/bodies"),
+      at: directory.appending(path: "mailboxes/\(other)/bodies"),
       includingPropertiesForKeys: nil)
     let shared = PrivateInboxStore(
       directory: directory, service: service, protectedDataAvailable: { true },
@@ -1320,7 +1320,7 @@ extension PrivateInboxTests {
         generation: store.generation("synthetic-other-mailbox"), ids: ["a", "b"])[
           "stored"] as? [String] == ["a", "b"])
     // Purging waits for the store's lock off the main actor, so the interface keeps running.
-    let held = Darwin.open(directory.appendingPathComponent("store.lock").path, O_RDWR)
+    let held = Darwin.open(directory.appending(path: "store.lock").path, O_RDWR)
     try #require(held >= 0)
     try #require(flock(held, LOCK_EX) == 0)
     let purged = PurgeProgress()
@@ -1348,7 +1348,7 @@ extension PrivateInboxTests {
     try await purging.value
     #expect(purged.finished)
     #expect(
-      !FileManager.default.fileExists(atPath: directory.appendingPathComponent("mailboxes").path))
+      !FileManager.default.fileExists(atPath: directory.appending(path: "mailboxes").path))
   }
 
   // Of Gmail's settings, reads reach only the vacation responder (#3039).

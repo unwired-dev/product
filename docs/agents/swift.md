@@ -101,6 +101,10 @@ API you reach for is the current one.
 - **Wire formats:** hex, percent-encoding and RFC 5322 dates keep
   `String(format:)` and the POSIX `DateFormatter`. `FormatStyle` is for values
   people read.
+- **Replacing text:** `replacing(_:with:)` compares whole characters, so it skips a
+  quote or bracket that a combining mark follows. Where the result must not
+  contain the text, as when escaping markup, use `replacing(scalar:with:)` from
+  `MailDomain`.
 - **Text filters:** match text a person types with `localizedStandardContains(_:)`,
   unless the engine's search defines the matching.
 - **Failure:** handle a missing value with `guard let`, `if let` or `??`, and

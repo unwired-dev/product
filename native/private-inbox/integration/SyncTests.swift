@@ -814,7 +814,7 @@ extension PrivateInboxTests {
   @Test @MainActor func queuedArchiveBlocksLocalMoveAndStaysPrivateAfterRemoteMove() async throws {
     let fixture = SyncFixture()
     let service = "dev.unwired.sync.tests.\(UUID().uuidString)"
-    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer {
       fixture.cleanup()
       try? DeviceKeychain(service: service + ".database").remove("encryption-key")
@@ -928,7 +928,7 @@ extension PrivateInboxTests {
     async throws
   {
     let fixture = SyncFixture()
-    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     let service = "dev.unwired.sender." + directory.lastPathComponent
     defer {
       fixture.cleanup()
@@ -1265,7 +1265,7 @@ extension PrivateInboxTests {
 extension PrivateInboxTests {
   @Test @MainActor func offlineSettingsKeepBothChoicesAndIsolateProfiles() async throws {
     let fixture = SyncFixture()
-    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     let services = ["a", "b"].map { "dev.unwired.settings.\(directory.lastPathComponent).\($0)" }
     defer {
       fixture.cleanup()
@@ -1275,7 +1275,7 @@ extension PrivateInboxTests {
       try? FileManager.default.removeItem(at: directory)
     }
     let caches = services.map {
-      PrivateInboxStore(directory: directory.appendingPathComponent($0), service: $0)
+      PrivateInboxStore(directory: directory.appending(path: $0), service: $0)
     }
     let (store, adapter, first) = fixture.device(cache: caches[0])
     guard case .account(let session) = try await first.signIn(.google) else {
@@ -1465,8 +1465,8 @@ extension PrivateInboxTests {
     try await a.synchronize(.blocked, profile: work)
     #expect(try await a.blocks(profile: work).isEmpty)
     let encrypted = try Data(
-      contentsOf: directory.appendingPathComponent(services[0]).appendingPathComponent(
-        "blocked-senders.enc"))
+      contentsOf: directory.appending(path: services[0]).appending(
+        path: "blocked-senders.enc"))
     #expect(!String(decoding: encrypted, as: UTF8.self).contains("example.org"))
     #expect(!fixture.backend.records[account.id, default: [:]].keys.contains { $0.contains(work) })
     try await a.selection(.markRead, profile: work, setting: .markRead(.manually))

@@ -160,10 +160,10 @@
         if expectedRevision.number == 0 {
           page = unread(latest)
         } else if latest.contains(#""messages":[]"#) {
-          page = latest.replacingOccurrences(
-            of: #""messages":[]"#, with: #""messages":[\#(unread(message("132")))]"#)
+          page = latest.replacing(
+            #""messages":[]"#, with: #""messages":[\#(unread(message("132")))]"#)
         } else {
-          page = latest.replacingOccurrences(of: #""historyId":"2""#, with: #""historyId":"3""#)
+          page = latest.replacing(#""historyId":"2""#, with: #""historyId":"3""#)
         }
         _ = try commit(document: page, expectedRevision: expectedRevision)
         throw .conflict
@@ -209,14 +209,14 @@
       guard restoreUnread, case .modify(_, ["INBOX"], []) = request else { return reply }
       return GmailReply(
         status: reply.status,
-        body: reply.body.replacingOccurrences(
-          of: #"["INBOX"]"#, with: #"["INBOX","UNREAD","STARRED"]"#))
+        body: reply.body.replacing(
+          #"["INBOX"]"#, with: #"["INBOX","UNREAD","STARRED"]"#))
     }
   }
 
   private func unread(_ document: String) -> String {
-    document.replacingOccurrences(of: #""unread":false"#, with: #""unread":true"#)
-      .replacingOccurrences(of: #"["INBOX"]"#, with: #"["INBOX","UNREAD"]"#)
+    document.replacing(#""unread":false"#, with: #""unread":true"#)
+      .replacing(#"["INBOX"]"#, with: #"["INBOX","UNREAD"]"#)
   }
 
   private func message(_ id: String) -> String {

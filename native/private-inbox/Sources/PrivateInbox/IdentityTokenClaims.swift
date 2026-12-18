@@ -19,10 +19,7 @@ struct IdentityTokenClaims: Decodable {
   ) throws -> Self {
     let parts = token.split(separator: ".", omittingEmptySubsequences: false)
     guard parts.count == 3 else { throw RegistrationError.invalidIdentity }
-    var payload = String(parts[1]).replacingOccurrences(of: "-", with: "+").replacingOccurrences(
-      of: "_", with: "/")
-    payload += String(repeating: "=", count: (4 - payload.count % 4) % 4)
-    guard let bytes = Data(base64Encoded: payload),
+    guard let bytes = Data(base64URLEncoded: String(parts[1])),
       let claims = try? JSONDecoder().decode(Self.self, from: bytes)
     else { throw RegistrationError.invalidIdentity }
     guard issuers.contains(claims.iss), claims.aud == audience, claims.sub == subject,

@@ -89,8 +89,8 @@ package struct ActionHeaders: Codable, Sendable {
     guard listUnsubscribe != nil,
       [listId, from, listUnsubscribePost].allSatisfy({ ($0?.utf8.count ?? 0) <= 65536 })
     else { return nil }
-    let id = MIMEHeaders.unfolded(listId ?? "")
-    let sender = MIMEHeaders.unfolded(from ?? "")
+    let id = MIMEHeaders.unfolded(listId ?? "") ?? ""
+    let sender = MIMEHeaders.unfolded(from ?? "") ?? ""
     func phrase(_ header: String) -> String {
       guard let index = header.lastIndex(of: "<") else { return "" }
       return header[..<index].trimmingCharacters(in: .whitespacesAndNewlines.union(["\""]))

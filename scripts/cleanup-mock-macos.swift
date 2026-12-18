@@ -46,7 +46,7 @@ do {
   let support = try FileManager.default.url(
     for: .applicationSupportDirectory,
     in: .userDomainMask, appropriateFor: nil, create: false)
-  let directory = support.appendingPathComponent(identifier)
+  let directory = support.appending(path: identifier)
   if FileManager.default.fileExists(atPath: directory.path) {
     try FileManager.default.removeItem(at: directory)
   }

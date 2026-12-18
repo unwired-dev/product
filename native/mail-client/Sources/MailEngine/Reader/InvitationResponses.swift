@@ -221,7 +221,7 @@ extension OutboxProcessor {
       .reply, message: source.id, connection: mailbox.connection,
       thread: mailbox.provider == .gmail ? source.threadId : nil, inReplyTo: reader.messageID,
       references: [reader.messageID].compactMap(\.self))
-    let token = UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "")
+    let token = UUID().uuidString.lowercased().replacing("-", with: "")
     let frozen = try await freezeMessage(
       draft, at: date, provider: mailbox.provider, calendar: calendar, token: token)
     var answer = InvitationRecord(

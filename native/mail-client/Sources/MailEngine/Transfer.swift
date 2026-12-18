@@ -348,9 +348,9 @@ extension MailboxWorker {
 
   // Exactly one Message-ID that an IMAP search can carry; otherwise no copy can be proven ours.
   static func transferID(_ bytes: Data) -> String? {
-    guard let raw = (try? MIMEMessage(bytes: bytes))?.headers.messageId else { return nil }
-    let id = MIMEHeaders.unfolded(raw).trimmingCharacters(in: .whitespaces)
-    guard isMessageID(id) else { return nil }
+    guard let raw = (try? MIMEMessage(bytes: bytes))?.headers.messageId,
+      let id = MIMEHeaders.unfolded(raw)?.trimmingCharacters(in: .whitespaces), isMessageID(id)
+    else { return nil }
     let bare = String(id.dropFirst().dropLast())
     guard
       bare.range(of: #"^[^\s\p{Cc}<>"\\@]+@[^\s\p{Cc}<>"\\@]+$"#, options: .regularExpression)
