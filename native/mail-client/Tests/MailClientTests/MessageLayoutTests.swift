@@ -73,7 +73,8 @@
             "return document.body.firstElementChild.getBoundingClientRect().width;",
             contentWorld: .defaultClient) as? Double
         let actual = try #require(width)
-        #expect(abs(actual - (fit ? 340 : 940 * scale)) <= 2)
+        // Without a trackpad, the Mac measures beside a 17 pt scroll bar that fitting can remove.
+        #expect(fit ? (321...342).contains(actual) : abs(actual - 940 * scale) <= 2)
       }
     }
 
