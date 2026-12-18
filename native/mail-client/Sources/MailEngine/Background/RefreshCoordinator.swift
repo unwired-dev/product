@@ -39,6 +39,7 @@ import MailDomain
   private let release: () -> Void
   private let retryDelay: Duration
   private var resuming = 0
+  private var queued = false
   private var reconciling: Task<Void, Never>?
   private var dirty = false
   public private(set) var progress = [String: MailboxProjection.Coverage]()
@@ -81,7 +82,12 @@ import MailDomain
   private func pending(_ number: Int, _ document: DraftDocument) {
     guard !retired, number >= revision, let entries = try? document.entries else { return }
     revision = number
-    if entries.contains(where: { $0.state != .failed && $0.state != .unknown }) {
+    queued = entries.contains { $0.state != .failed && $0.state != .unknown }
+    settleHold()
+  }
+
+  private func settleHold() {
+    if queued {
       if active && !held && !spent { acquire() }
     } else if held && resuming == 0 {
       finishHold()
@@ -128,10 +134,12 @@ import MailDomain
       saved = try? await outbox.repository.read()
     }
     resuming -= 1
-    if let saved {
-      pending(saved.revision, saved.document)
-    } else if !active && resuming == 0 {
+    if let saved { pending(saved.revision, saved.document) }
+    if !active && resuming == 0 && (saved == nil || outbox.readFailed) {
       expire()
+    } else {
+      // A foreground call that overlapped this one could not release the time itself.
+      settleHold()
     }
     return saved != nil && !retired && (active || !spent)
   }

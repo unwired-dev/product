@@ -1169,3 +1169,39 @@ func graphEditDiscardsOnlyKnownUnsentPreparation(uncertain: Bool) async throws {
   await runtime.resumeDelivery(foreground: false)
   #expect(failures == 0 && vault.submissions == [entry.message])
 }
+
+@Test(.timeLimit(.minutes(1))) @MainActor func interruptedOutboxRetryReleasesItsBackgroundTime()
+  async throws
+{
+  let vault = DeliveryFixture()
+  let entry = try await vault.admit()
+  var releases = 0
+  func runtime(retryDelay: Duration) -> RefreshCoordinator {
+    RefreshCoordinator(
+      outbox: vault.reopen(), workers: [], hold: { _ in true }, release: { releases += 1 },
+      route: { _ in nil }, reconcile: { _ in }, retryDelay: retryDelay)
+  }
+  // Only the delivery pass fails, then the system cancels the retry.
+  let cancelled = runtime(retryDelay: .seconds(600))
+  vault.beforeRead = { throw MailboxFailure.locked }
+  let background = Task { await cancelled.resumeDelivery(foreground: false) }
+  while vault.beforeRead != nil { await Task.yield() }
+  background.cancel()
+  #expect(await !background.value)
+  #expect(releases == 1 && vault.submissions.isEmpty)
+  cancelled.retire()
+
+  // The app opens and delivers while the background call waits to retry.
+  vault.time = entry.sendAt
+  let opened = runtime(retryDelay: .milliseconds(300))
+  defer { opened.retire() }
+  vault.beforeRead = {
+    vault.beforeRead = { throw MailboxFailure.locked }; throw MailboxFailure.locked
+  }
+  let waiting = Task { await opened.resumeDelivery(foreground: false) }
+  while vault.beforeRead == nil { await Task.yield() }
+  while vault.beforeRead != nil { await Task.yield() }
+  await opened.resumeDelivery(foreground: true)
+  _ = await waiting.value
+  #expect(vault.submissions == [entry.message] && releases == 2)
+}

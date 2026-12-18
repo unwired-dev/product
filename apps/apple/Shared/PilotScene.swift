@@ -151,6 +151,7 @@ import SwiftUI
         }
       }
       assistance?.retire()
+      if assistance?.accountID != session.account.id { assistance = nil }
       let models = AppleAssistance()
       do {
         assistance = AssistanceSettings(

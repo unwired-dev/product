@@ -278,10 +278,13 @@ import Testing
   let draft = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
   _ = try await repository.create(draft, profile: "personal")
   let editor = try await repository.open(id: draft.id, profile: "personal")
-  let copy = draft.copyForConflict()
+  let first = draft.copyForConflict()
+  var copy = first.copyForConflict()
+  copy.id = "second-copy"
   _ = try await repository.create(copy, profile: "personal")
   vault.profileFailure = .locked
-  editor.follow(draft, to: copy)
+  editor.follow(draft, to: first)
+  editor.follow(first, to: copy)
   #expect(editor.value == draft && editor.base == draft)
   vault.profileFailure = nil
   var edited = draft
@@ -290,7 +293,7 @@ import Testing
   _ = try await editor.save()
   edited.id = copy.id
   edited.conflict = true
-  // The Save follows the move instead of changing the original.
+  // The Save follows both moves instead of changing the original.
   #expect(try await repository.list(profile: "personal").map(\.draft) == [draft, edited])
 }
 

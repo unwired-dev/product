@@ -85,6 +85,7 @@ public struct UnsavedDraft {
   // forgetting an edit undone while its checkpoint was still writing.
   public func checkpoint() async throws {
     guard !closed, !busy else { throw DraftFailure.stale }
+    followPending()
     timer?.cancel()
     timer = nil
     let prior = writing
@@ -148,20 +149,23 @@ public struct UnsavedDraft {
 
   func follow(_ original: Draft, to copy: Draft) {
     guard !closed else { return }
-    if busy {
-      pendingMoves.append((original, copy))
-      return
+    pendingMoves.append((original, copy))
+    if !busy { followPending() }
+  }
+
+  // One move can start where the previous one ended, so a failed move keeps the later ones queued.
+  private func followPending() {
+    while let (original, copy) = pendingMoves.first {
+      if base == original {
+        var moved = value
+        moved.id = copy.id
+        moved.conflict = true
+        // Still on the original. The next checkpoint, Save or close follows the move first.
+        do { try apply(moved) } catch { return }
+        base = copy
+      }
+      pendingMoves.removeFirst()
     }
-    guard base == original else { return }
-    var moved = value
-    moved.id = copy.id
-    moved.conflict = true
-    do { try apply(moved) } catch {
-      // Still on the original. The next Save or close follows the move first.
-      pendingMoves.append((original, copy))
-      return
-    }
-    base = copy
   }
 
   private func freeze() async throws {
@@ -179,12 +183,6 @@ public struct UnsavedDraft {
     followPending()
     for waiter in waiting { waiter.resume() }
     waiting.removeAll()
-  }
-
-  private func followPending() {
-    let moves = pendingMoves
-    pendingMoves.removeAll()
-    for (original, copy) in moves { follow(original, to: copy) }
   }
 
   package var changed: Bool { !base.sameContent(as: value) }
