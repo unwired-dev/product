@@ -72,6 +72,8 @@ public nonisolated struct MailColors {
   /// Tints iPhone and iPad Liquid Glass, so that it reads as the panel surface over content.
   public var glassTint: Color { token(0xC6C6C6, 0x3B3B3B) }
   public var rule: Color { token(0xE5E5E5, 0x353535) }
+  /// Keeps its contrast on a filled card, where `rule` is too faint.
+  var separator: Color { (scheme == .light ? Color.black : .white).opacity(0.1) }
   public var monogram: Color { token(0x15171B, 0x6A6E78) }
   var avatar: Color { token(0xF1F1F4, 0x2C2C2E) }
   var avatarEdge: Color { token(0xD8D8DB, 0x424243) }

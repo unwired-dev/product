@@ -431,7 +431,7 @@ extension InvitationChoice {
           .lineHeight(.multiple(factor: compact ? 22 / 17 : 18 / 15))
           .strikethrough(summary.cancelled).accessibilityAddTraits(.isHeader)
           details(event, summary)
-          colors.rule.frame(height: 1)
+          colors.separator.frame(height: 1)
           response(event, summary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
