@@ -53,6 +53,8 @@ public enum IMAPRequest: Sendable {
     UInt32)
   case receipt(String)
   case history(String, above: UInt32, below: UInt32?, known: [UInt32])
+  // A message moved from another connection, byte for byte. The bytes are never stored or logged.
+  case append(String, message: Data, flags: [Flag], date: Date?)
 
   public enum Flag: String, Sendable { case seen, flagged, deleted }
 }

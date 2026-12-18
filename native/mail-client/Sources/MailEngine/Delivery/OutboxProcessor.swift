@@ -567,7 +567,10 @@ import MailDomain
       if permitted(), let smtp = vault as? any SMTPDelivery, let store = try? smtp.imap(mailbox),
         let profile = try? vault.profile(mailbox.connection)
       {
-        let worker = activeMailbox(store.scope) ?? MailboxWorker(mailbox: store, profile: profile)
+        // A worker only for Sent filing never stands in for the session's as a move destination.
+        let worker =
+          activeMailbox(store.scope)
+          ?? MailboxWorker(mailbox: store, profile: profile, transferPeer: false)
         if worker.scope == store.scope { try? await worker.refreshSavedSent() }
       }
     } catch DeliveryFailure.mailbox {

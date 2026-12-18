@@ -144,7 +144,9 @@ extension MailboxWorker {
       }
     } else {
       func include(_ message: InboxMessage, folder: String?) {
-        guard message.left != true, allFolders || folders.contains(where: message.inView) else {
+        guard message.left != true, !state.moving(message.id),
+          allFolders || folders.contains(where: message.inView)
+        else {
           return
         }
         candidates[message.id] = Row(

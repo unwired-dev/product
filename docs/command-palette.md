@@ -15,7 +15,9 @@ results never appear in the palette. The vocabulary lives in the
   The reader offers the same handlers its buttons use: Reply, Reply All and
   Forward where a response can start; Mark as Read or Unread, Star, Archive,
   Delete and Move to Spam as the provider allows; and **Move to…**, which
-  lists the connection's folders or labels. **Pin** or **Unpin**
+  lists the connection's folders or labels and, where both providers support
+  it, the folders of the Profile's other Mailbox Connections
+  ([#4352](https://github.com/unwired-dev/product/issues/4352)). **Pin** or **Unpin**
   pins the open message's Thread, as the reader's toolbar or menu does
   ([#2280](https://github.com/unwired-dev/product/issues/2280),
   [#2343](https://github.com/unwired-dev/product/issues/2343)); it is product
@@ -100,6 +102,17 @@ results never appear in the palette. The vocabulary lives in the
   hardware keyboard's V does the same, with the reader beside the list or
   shown alone, where the palette opens as Command-K opens it
   ([#3824](https://github.com/unwired-dev/product/issues/3824)).
+- A move into another connection copies the message's original bytes there and
+  then moves the source to its Trash, as the
+  [provider ADR](adr/providers.md#amendment--2026-12-18-move-to-another-providers-mailbox-connection)
+  describes. Its Undo returns the source and moves only that copy to the
+  destination's Trash. The engine offers it for a Gmail message and IMAP
+  destinations such as iCloud. The Swift Mac
+  ([#4390](https://github.com/unwired-dev/product/issues/4390)) and iPhone and
+  iPad ([#4391](https://github.com/unwired-dev/product/issues/4391)) Move
+  pickers list these rows in follow-ups, and
+  [#4392](https://github.com/unwired-dev/product/issues/4392) adds the other
+  provider pairs.
 - Commands use the same confirmations, Undo and error reporting as the buttons
   they stand for: an archive from the palette shows the reader's notice and Undo.
 - Running a command closes the palette. Cancel, a tap or click outside, or

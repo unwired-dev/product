@@ -222,6 +222,8 @@ extension AppleMailbox: IMAPTransport {
       case .expunge(let uid): .expunge(uid)
       case .history(let folder, let above, let below, let known):
         .history(folder, above, below, known)
+      case .append(let folder, let message, let flags, let date):
+        .append(folder, message, flags.map(\.rawValue), date)
       }
     do { return try await access.imap(operation, session: session) } catch GmailMailboxAccess
       .IMAPFailure.missingFolder

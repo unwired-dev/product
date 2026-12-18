@@ -121,8 +121,11 @@ final class ControlledImapSession: ImapSession, @unchecked Sendable {
     let copies = lock.withLock { stored.filter { $0.range(of: Data(messageId.utf8)) != nil } }
     return ImapMatches(uidValidity: 7, uids: [], total: copies.count)
   }
-  func append(_ folder: String, message: Data) async throws {
+  func append(_ folder: String, message: Data, flags: [ImapStoredFlag], date: Date?) async throws
+    -> ImapCopy?
+  {
     lock.withLock { stored.append(message) }
+    return nil
   }
   func folders() async throws -> ImapListing {
     if hold {
