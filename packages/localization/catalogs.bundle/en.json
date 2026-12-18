@@ -54,7 +54,21 @@
     "rowLabel_pinned": "{{row}}. Pinned",
     "rowLabel_pinned_mailbox": "{{row}}. Pinned. In {{mailbox}}",
     "rowLabel_pinned_status": "{{row}}. Pinned. {{status}}",
-    "rowLabel_pinned_mailbox_status": "{{row}}. Pinned. In {{mailbox}}. {{status}}"
+    "rowLabel_pinned_mailbox_status": "{{row}}. Pinned. In {{mailbox}}. {{status}}",
+    "readOnly": "Read only until refreshed",
+    "updateFailed": "Couldn’t update Inbox",
+    "pending_one": "{{count}} waiting to sync",
+    "pending_other": "{{count}} waiting to sync",
+    "changed": {
+      "archive": "Archived",
+      "trash": "Moved to Trash",
+      "spam": "Moved to Spam",
+      "move": "Moved",
+      "toggleRead": "Read Status Changed"
+    },
+    "spokenRow": "{{sender}}, {{subject}}",
+    "spokenRow_unread": "Unread, {{sender}}, {{subject}}",
+    "spokenRow_detail": "{{row}}, {{detail}}"
   },
   "common": {
     "retry": "Try Again",
@@ -106,7 +120,10 @@
     "notNow": "Not Now",
     "thankAndReplyMove": "Moves {{introducer}} to Bcc",
     "closeResponses": "Close",
-    "respondFailed": "The reply or forward didn’t open. Choose Reply or Forward again."
+    "respondFailed": "The reply or forward didn’t open. Choose Reply or Forward again.",
+    "recipientsMailbox": "{{recipients}} · {{mailbox}}",
+    "openFailed": "Couldn’t open mail",
+    "actionFailed": "Couldn’t complete the action"
   },
   "appearance": {
     "title": "Appearance",
@@ -349,7 +366,8 @@
     "signInWith": "Sign in with {{provider}}",
     "signInAgain": "Sign In Again with {{provider}}",
     "signInInstead": "Sign In with {{provider}} Instead",
-    "chooseMailbox": "Choose Another Google Mailbox"
+    "chooseMailbox": "Choose Another Google Mailbox",
+    "linkNeedsMailbox": "Connect a mailbox, then open the link again."
   },
   "settings": {
     "back": "Back",
@@ -422,7 +440,8 @@
     "cancel": "Cancel",
     "sign-out": "Sign-out could not be confirmed. Retry sign-out when you are online to finish removing this device and its local account data. Save and confirm any Recovery Key shown before signing out.",
     "deletion-refused": "Your Unwired account was not deleted, and nothing was removed. Try again and sign in with the Apple or Google account that opens it.",
-    "deletion": "Deletion could not be confirmed. Your Unwired account may already be deleted. Retry deletion when you are online to confirm it and finish removing local account data."
+    "deletion": "Deletion could not be confirmed. Your Unwired account may already be deleted. Retry deletion when you are online to confirm it and finish removing local account data.",
+    "mailboxesSeparate": "Accounts are managed separately in Email Accounts."
   },
   "mailboxes": {
     "sending": "Sending",
@@ -1738,7 +1757,9 @@
       "unreadable": "Your signature couldn’t be read, so it wasn’t added.",
       "retryLabel": "Try Again to add your signature",
       "changed": "Signature changed to the one for {{address}}."
-    }
+    },
+    "loadFailed": "Couldn’t load Drafts",
+    "unsupportedBody": "This message contains a table or inline image. Open it in the full editor to edit or send it."
   },
   "outbox": {
     "heading": "Outbox",
@@ -1965,7 +1986,9 @@
       "spamMailbox": "spam mailbox junk",
       "trashMailbox": "trash mailbox deleted bin",
       "account": "settings preferences profile mailboxes"
-    }
+    },
+    "noneFound": "No Commands Found",
+    "notAvailable": "Not available"
   },
   "onboarding": {
     "restoring": "Opening your mail…",
@@ -1985,7 +2008,9 @@
     "signIn": {
       "title": "Sign in to Unwired Mail",
       "description": "Use the account you already use on your other devices.",
-      "finePrint": "Signing in starts end-to-end encrypted sync setup. A new Unwired account creates its Recovery Key on this device."
+      "finePrint": "Signing in starts end-to-end encrypted sync setup. A new Unwired account creates its Recovery Key on this device.",
+      "heading": "Sign in to Unwired",
+      "continueWith": "Continue with {{provider}}"
     },
     "back": "Back",
     "providers": {
@@ -2160,7 +2185,12 @@
     "replyUnsaved": "Your text couldn’t be saved. Open the Draft to try again.",
     "replyLost": "Your text couldn’t be saved. Open the message to reply again.",
     "undo": "Undo",
-    "openDraft": "Open Draft"
+    "openDraft": "Open Draft",
+    "firstMailbox": {
+      "title": "Notify me about new mail?",
+      "detail": "Turn on notifications for your first mailbox. You can change this in Settings.",
+      "allow": "Allow"
+    }
   },
   "profiles": {
     "primary": "Primary Profile",
@@ -2242,7 +2272,10 @@
       "emptyMailboxesDetail": "Move a mailbox here from its current Profile.",
       "duplicateFooter": "Copies the name, color and icon into a new Profile. Mailboxes, sign-ins, mail and Drafts are not copied.",
       "removeFooter": "Removing a Profile also removes its mailboxes from Unwired Mail on all your devices, after you confirm. Their mail stays with the provider."
-    }
+    },
+    "title": "Profile",
+    "mailProfile": "Mail Profile",
+    "sample": "Personal"
   },
   "blockedSenders": {
     "block": "Block Sender…",
@@ -2325,7 +2358,14 @@
     "receiveOnlyDetail": "{{sender}} unsubscribes by email, but {{address}} has no outgoing server, so Unwired can’t send it. It won’t use another address.",
     "mailboxSettings": "Mailbox Settings…",
     "listCount_one": "{{count}} message in this Inbox in the last 30 days.",
-    "listCount_other": "{{count}} messages in this Inbox in the last 30 days."
+    "listCount_other": "{{count}} messages in this Inbox in the last 30 days.",
+    "question": "Unsubscribe?",
+    "requestLink": "Send a request to {{host}}?",
+    "requestMail": "Email {{to}} from {{address}}?",
+    "requestSent": "Request sent",
+    "requestWaiting": "Request in Outbox",
+    "requestUncertain": "Couldn’t confirm the request",
+    "requestFailed": "Couldn’t unsubscribe"
   },
   "pins": {
     "listFailed": "Pins couldn’t be read on this device. They’re read again when your mail next updates.",

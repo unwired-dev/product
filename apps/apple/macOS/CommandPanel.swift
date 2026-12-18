@@ -115,7 +115,7 @@ struct CommandPanel: View {
           if host.composer === editor { editor.run(command) }
         }
       }
-      draft(.send, "drafts.send", "send", "⌘ Return")
+      draft(.send, "drafts.send", "send", "⌘ " + catalog.text("shortcuts.key.return"))
       draft(.attach, "commands.attach", "attach", "⇧⌘A")
       draft(.copies, "commands.copies", "copies")
       draft(.discard, "drafts.discardDraft", "discard")

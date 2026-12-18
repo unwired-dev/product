@@ -281,11 +281,9 @@ private struct ComposeForm: View {
       ScrollView {
         VStack(alignment: .leading, spacing: 10) {
           if !draft.body.supportsNativeEditing {
-            Text(
-              "This message contains a table or inline image. Open it in the full editor to edit or send it."
-            )
+            Text(label("unsupportedBody"))
           }
-          NativeBody(editor: model.editor)
+          NativeBody(editor: model.editor, label: label("body"))
             #if os(iOS)
               .anchorPreference(key: BodyAnchor.self, value: .bounds) { $0 }
             #endif
@@ -414,7 +412,7 @@ private struct ComposeForm: View {
       .alert(label("saveQuestion"), isPresented: question) {
         Button(label("saveAction")) { perform(.save) }
         Button(label("dontSave"), role: .destructive) { perform(.discard) }
-        Button("Cancel", role: .cancel) { model.keepEditing() }
+        Button(catalog.text("common.cancel"), role: .cancel) { model.keepEditing() }
       } message: {
         Text(label("saveQuestionDetail"))
       }

@@ -295,7 +295,7 @@ struct InboxFilter: Equatable {
     if let profile = try? preferences?.profiles().first(where: { $0.id == activeProfile }) {
       return profile.name
     }
-    return hasAccount ? catalog.text("profiles.primary") : "Personal"
+    return catalog.text(hasAccount ? "profiles.primary" : "profiles.sample")
   }
 
   public func senderDescription(_ sender: Draft.Sender) -> String {

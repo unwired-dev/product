@@ -17,7 +17,9 @@ write it.
   no-value form.
 - **Text:** user-visible text comes from the shared catalogs through
   `InterfaceCatalog` ([localization](../localization.md)). Message content is
-  never a key.
+  never a key. SwiftLint's `interface_catalog_text` rejects literals passed
+  directly to `MailPresentation` text, controls and accessibility modifiers. It
+  misses concatenation, ternaries that contain a call and text returned by helpers.
 
 ## Appearance and layout
 

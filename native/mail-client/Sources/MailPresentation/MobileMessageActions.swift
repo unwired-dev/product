@@ -48,9 +48,15 @@ import Observation
 
     var body: some View {
       Group {
-        Button("Reply", systemImage: "arrowshape.turn.up.left") { scene.respond(.reply) }
-        Button("Reply All", systemImage: "arrowshape.turn.up.left.2") { scene.respond(.replyAll) }
-        Button("Forward", systemImage: "arrowshape.turn.up.right") { scene.respond(.forward) }
+        Button(scene.catalog.text("message.reply"), systemImage: "arrowshape.turn.up.left") {
+          scene.respond(.reply)
+        }
+        Button(scene.catalog.text("message.replyAll"), systemImage: "arrowshape.turn.up.left.2") {
+          scene.respond(.replyAll)
+        }
+        Button(scene.catalog.text("message.forward"), systemImage: "arrowshape.turn.up.right") {
+          scene.respond(.forward)
+        }
       }.disabled(!scene.canRespond)
     }
   }
@@ -125,7 +131,8 @@ import Observation
         Section {
           if canMarkRead {
             Button(
-              row.message.unread ? "Mark as Read" : "Mark as Unread",
+              scene.catalog.text(
+                row.message.unread ? "message.markRead" : "message.markUnread"),
               systemImage: row.message.unread ? "envelope" : "envelope.badge"
             ) {
               scene.inbox.change(.toggleRead, row.id)
@@ -140,14 +147,16 @@ import Observation
             }.disabled(scene.composer != nil)
           }
           if canDelete {
-            Button("Delete", systemImage: "trash", role: .destructive) {
+            Button(
+              scene.catalog.text("native.delete"), systemImage: "trash", role: .destructive
+            ) {
               scene.inbox.change(.trash, row.id)
             }
           }
         }
       }
       if reader.unsubscribe != nil {
-        Button("Unsubscribe…") { confirm = true }
+        Button(scene.catalog.text("unsubscribe.action")) { confirm = true }
       }
       ForEach(reader.attachments.indices, id: \.self) { i in
         Button(reader.attachments[i].name, systemImage: "square.and.arrow.up") {
@@ -161,7 +170,7 @@ import Observation
     var body: some View {
       Group {
         if UIDevice.current.userInterfaceIdiom == .phone {
-          Menu("Reply", systemImage: "arrowshape.turn.up.left") {
+          Menu(scene.catalog.text("message.reply"), systemImage: "arrowshape.turn.up.left") {
             ReaderResponses(scene: scene)
             ReaderPin(scene: scene)
             actions
@@ -181,8 +190,8 @@ import Observation
         }
       }
       .disabled(busy)
-      .confirmationDialog("Unsubscribe?", isPresented: $confirm) {
-        Button("Unsubscribe") {
+      .confirmationDialog(scene.catalog.text("unsubscribe.question"), isPresented: $confirm) {
+        Button(scene.catalog.text("unsubscribe.confirmAction")) {
           guard let address = scene.readerMailbox?.address else { return }
           perform {
             guard let outbox = scene.outbox else { return }
@@ -191,11 +200,14 @@ import Observation
                 && scene.inbox.presentation === reader
             }
             switch result {
-            case .sent: notice = "Request sent"
-            case .waiting(let entry): request = entry; notice = "Request in Outbox"
+            case .sent: notice = scene.catalog.text("unsubscribe.requestSent")
+            case .waiting(let entry):
+              request = entry
+              notice = scene.catalog.text("unsubscribe.requestWaiting")
             case .cancelled: break
-            case .uncertain: notice = "Couldn’t confirm the request"
-            case .failed, .receiveOnly: notice = "Couldn’t unsubscribe"
+            case .uncertain: notice = scene.catalog.text("unsubscribe.requestUncertain")
+            case .failed, .receiveOnly:
+              notice = scene.catalog.text("unsubscribe.requestFailed")
             }
           }
         }
@@ -206,13 +218,13 @@ import Observation
         notice ?? "", isPresented: Binding(get: { notice != nil }, set: { if !$0 { notice = nil } })
       ) {
         if let entry = request, entry.state == .waiting {
-          Button("Undo") {
+          Button(scene.catalog.text("native.undo")) {
             perform {
               try await scene.outbox?.undoRequest(entry, profile: scene.connection.profile)
             }
           }
         }
-        Button("OK") { request = nil }
+        Button(scene.catalog.text("common.ok")) { request = nil }
       }
     }
 
@@ -239,20 +251,26 @@ import Observation
     private var confirmation: String {
       guard let offer = reader.unsubscribe, let mailbox = scene.readerMailbox else { return "" }
       switch offer.method {
-      case .oneClick(let url): return "Send a request to \(url.host() ?? offer.list)?"
-      case .mail(let address, _, _): return "Email \(address) from \(mailbox.address)?"
+      case .oneClick(let url):
+        return scene.catalog.text(
+          "unsubscribe.requestLink", values: ["host": url.host() ?? offer.list])
+      case .mail(let address, _, _):
+        return scene.catalog.text(
+          "unsubscribe.requestMail", values: ["to": address, "address": mailbox.address])
       }
     }
 
     private func perform(
-      failure: String = "Couldn’t complete the action", _ action: @escaping () async throws -> Void
+      failure: String? = nil, _ action: @escaping () async throws -> Void
     ) {
       guard !busy, scene.inbox.presentation === reader else { return }
       busy = true
       Task {
         defer { busy = false }
         do { try await action() } catch {
-          if scene.inbox.presentation === reader { notice = failure }
+          if scene.inbox.presentation === reader {
+            notice = failure ?? scene.catalog.text("message.actionFailed")
+          }
         }
       }
     }

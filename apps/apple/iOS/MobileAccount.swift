@@ -536,7 +536,7 @@
           ScrollView {
             VStack(alignment: .leading, spacing: regular ? 14 : 12) {
               VStack(alignment: .leading, spacing: regular ? 14 : 10) {
-                Text("Sign in to Unwired").font(
+                Text(text("onboarding.signIn.heading")).font(
                   regular ? .system(size: signInTitleSize) : .largeTitle.bold()
                 )
                 .foregroundStyle(colors.primary).accessibilityAddTraits(.isHeader)
@@ -555,7 +555,8 @@
               Button {
                 perform { try await $0.signIn(.google) }
               } label: {
-                Text("Continue with Google").font(regular ? .subheadline : .headline)
+                Text(text("onboarding.signIn.continueWith", ["provider": text("providers.google")]))
+                  .font(regular ? .subheadline : .headline)
                   .foregroundStyle(colors.primary)
                   .frame(maxWidth: regular ? 368 : .infinity, minHeight: regular ? 46 : 52)
                   .background(
@@ -835,7 +836,7 @@
         Circle().fill(colors.monogram).frame(width: diameter, height: diameter)
           .overlay {
             #if PILOT_TESTING
-              Text("MN").font(
+              Text(verbatim: "MN").font(
                 (detail ? (regular ? .body : .title3) : bodyFont).weight(.semibold)
               )
               .foregroundStyle(.white)
@@ -871,8 +872,8 @@
             HStack(spacing: 4) {
               Image(systemName: "magnifyingglass").font(.footnote).accessibilityHidden(true)
               TextField(
-                "Search", text: $query,
-                prompt: Text("Search").foregroundStyle(colors.secondary)
+                text("search.placeholder"), text: $query,
+                prompt: Text(text("search.placeholder")).foregroundStyle(colors.secondary)
               ).foregroundStyle(colors.primary).autocorrectionDisabled()
             }.font(.subheadline).foregroundStyle(colors.secondary).padding(.horizontal, 10).frame(
               minHeight: 32
@@ -1412,7 +1413,7 @@
       }
       VStack(alignment: .leading, spacing: 10) {
         removal(plain: false)
-        Text("Accounts are managed separately in Email Accounts.")
+        Text(text("accountRemoval.mailboxesSeparate"))
           .font(regular ? .footnote : .subheadline).foregroundStyle(colors.secondary)
           .padding(.horizontal, regular ? 14 : 16)
       }
