@@ -171,6 +171,7 @@ private struct ReaderCommands: View {
           Spacer().frame(width: 34)
           // SwiftUI's Menu opens from the button's leading edge, past the window.
           Button {
+            guard !host.blocked else { return }
             moreOpen = true
             UnwiredMac.shared.showMore(in: host, below: moreFrame)
             moreOpen = false

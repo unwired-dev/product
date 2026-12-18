@@ -214,7 +214,8 @@
             // The selected row is dark in both appearances.
             Text(catalog.text(entry.state == .waiting ? "outbox.undo" : "outbox.edit"))
               .foregroundStyle(selected ? Color.white : colors.primary)
-          }.disabled(returning.contains(entry.id))
+          }.environment(\.colorScheme, selected ? .dark : colors.scheme)
+            .disabled(returning.contains(entry.id))
         }
       }
       .padding(.leading, 22).padding(.trailing, 12).frame(minHeight: 68)
