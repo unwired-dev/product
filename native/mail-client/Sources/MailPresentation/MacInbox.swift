@@ -548,7 +548,7 @@
 
     func sidebarActions(colors: MailColors) -> some View {
       VStack(alignment: .leading, spacing: 6) {
-        Divider()
+        colors.separator.frame(height: 1)
         outgoing?.sidebar(colors: colors)
         Button(action: settings) {
           Label {

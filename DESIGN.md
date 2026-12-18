@@ -614,7 +614,9 @@ form accessories, keyboards, status bar).
   Swift Mac client the name of a command that cannot run, and the icons of a reader
   toolbar without a message, are primary text at 35% opacity, as in the No Selection
   [Light](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=111-28407)
-  frame, not `text/disabled`; the reason beside the name keeps its full contrast.
+  frame, not `text/disabled`; the reason beside the name keeps its full contrast. The
+  highlighted row's shortcut is white at 85%, as in the frames, and at 91% in Dark,
+  where 85% gives 4.21:1.
   An unread selection keeps its dot and offers Mark as Read, as in the
   [Light](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=111-27859)
   and [Dark](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=112-29563)

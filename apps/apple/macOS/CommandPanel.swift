@@ -266,7 +266,7 @@ struct CommandPanel: View {
         .background(alignment: .leading) {
           if search.isEmpty {
             Text(placeholder).foregroundStyle(colors.secondary).lineLimit(1)
-              .padding(.leading, standalone ? 2 : 11).accessibilityHidden(true)
+              .padding(.leading, standalone ? 2 : moving ? 9 : 11).accessibilityHidden(true)
           }
         }
         .focused($focused)
@@ -370,7 +370,7 @@ struct CommandPanel: View {
   }
 
   private var separator: some View {
-    colors.rule.frame(height: 1).padding(.horizontal, 8).frame(height: 9)
+    colors.separator.frame(height: 1).padding(.horizontal, 8).frame(height: 9)
   }
 
   // The disabled command is dimmed, but its explanation must retain full contrast.
@@ -397,8 +397,10 @@ struct CommandPanel: View {
           Text(detail).foregroundStyle(active ? Color.white : colors.secondary)
         }
         Spacer()
+        // The frames use 85% in both appearances, which is below 4.5:1 on the Dark fill.
         Text(entry.hint).font(.system(size: entry.disabled ? 11 : 13))
-          .foregroundStyle(active ? Color.white : colors.secondary)
+          .foregroundStyle(
+            active ? .white.opacity(scheme == .light ? 0.85 : 0.91) : colors.secondary)
         if entry.picker && !entry.disabled {
           Image(systemName: "chevron.right").font(.system(size: 10)).frame(width: 14)
         }

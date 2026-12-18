@@ -182,7 +182,7 @@
     }
 
     private func row(
-      _ draft: Draft, entry: OutboxEntry? = nil, separator: Bool, colors: MailColors
+      _ draft: Draft, entry: OutboxEntry? = nil, colors: MailColors
     ) -> some View {
       let selected = selection == draft.id
       let secondary = selected ? Color.white : colors.secondary
@@ -219,14 +219,14 @@
       .padding(.leading, 22).padding(.trailing, 12).frame(minHeight: 68)
       .background(selected ? colors.accent : .clear, in: .rect(cornerRadius: 7))
       .overlay(alignment: .bottom) {
-        if separator && !selected { colors.rule.frame(height: 1) }
+        if !selected { colors.rule.frame(height: 1) }
       }
     }
 
     func list(colors: MailColors) -> some View {
       VStack(alignment: .leading, spacing: 0) {
         Text(summary).font(.subheadline).foregroundStyle(colors.secondary)
-          .padding(.horizontal, 14).padding(.bottom, 10)
+          .padding(.horizontal, 14).padding(.bottom, 9)
         if failed {
           Text(catalog.text("drafts.listFailed")).padding()
           Button(catalog.text("outbox.tryAgain")) { Task { await self.reload() } }.padding()
@@ -239,11 +239,11 @@
             LazyVStack(spacing: 0) {
               if folder == .drafts {
                 ForEach(drafts, id: \.id) {
-                  self.row($0, separator: $0.id != self.drafts.last?.id, colors: colors)
+                  self.row($0, colors: colors)
                 }
               } else {
                 ForEach(entries, id: \.id) {
-                  self.row($0.draft, entry: $0, separator: true, colors: colors)
+                  self.row($0.draft, entry: $0, colors: colors)
                 }
               }
             }.padding(.horizontal, 6)
@@ -299,7 +299,7 @@
             }
             colors.rule.frame(height: 1).padding(.top, 13)
               .padding(.bottom, folder == .drafts ? 12 : 16)
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 17) {
               ForEach(draft.body.indices, id: \.self) { index in
                 Text(draft.body[index].spans?.map(\.text).joined() ?? "")
               }

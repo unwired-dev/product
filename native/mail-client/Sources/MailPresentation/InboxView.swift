@@ -73,7 +73,9 @@ public struct MailColors {
   /// A control on a selected row, darker so its white label keeps its contrast.
   var selectedQuiet: Color { .black.opacity(0.2) }
   var unread: Color { token(0x3A3D44, 0x7A7E88) }
-  public var rule: Color { token(0xE5E5E5, 0x353535) }
+  /// The frames' separator token, for a line on a sidebar or panel.
+  public var separator: Color { (scheme == .light ? Color.black : .white).opacity(0.1) }
+  var rule: Color { token(0xE5E5E5, 0x353535) }
   var monogram: Color { token(0x15171B, 0x6A6E78) }
   var warning: Color { token(0x9A5B00, 0xFFB340) }
   func profile(_ name: String) -> Color {
