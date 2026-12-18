@@ -391,7 +391,7 @@ import SwiftUI
         await editor.returnToInbox(prepare: { [weak self] in
           guard let self, !self.closed, self.mail === MacRuntime.shared.mail else { return false }
           guard let destination = self.returnDestination(profile) else { return true }
-          guard !destination.blocked else { self.showFailure(); return false }
+          guard !destination.blocked else { throw DraftFailure.busy }
           guard let other = destination.composer else { return true }
           // The question is about the Draft open there, so that window asks it.
           let choice = await destination.ask(

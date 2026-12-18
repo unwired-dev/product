@@ -246,6 +246,24 @@ private let sender = Draft.Sender(
     #expect(model.closed && received?.value.body.text == "Edited after refusal")
   }
 
+  @Test @MainActor func blockedReturnOffersRetryButCancellationStaysSilent() async throws {
+    let vault = DraftFixture()
+    let model = try await openComposer(vault)
+    model.edit { $0.subject = "Returning" }
+    await model.returnToInbox(prepare: { false }) { _ in Issue.record("Returned after Cancel") }
+    #expect(model.notice == nil && !model.closed)
+    var blocked = true
+    var received: Draft?
+    await model.returnToInbox(prepare: {
+      if blocked { throw DraftFailure.busy }
+      return true
+    }) { received = $0.draft }
+    #expect(model.notice == .save(.save) && model.editor.view.isEditable && received == nil)
+    blocked = false
+    await model.retrySave()
+    #expect(model.closed && received?.subject == "Returning")
+  }
+
   @Test @MainActor func assistanceCannotInsertBeforeReadOnlyTable() async throws {
     let fixture = AssistanceFixture()
     fixture.allowed = ["personal"]

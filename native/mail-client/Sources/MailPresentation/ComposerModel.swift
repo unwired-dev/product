@@ -16,7 +16,7 @@ import Observation
   let templates: [Draft.Template]
   private let admit: (DraftRevision) async throws -> Void
   private struct Handoff {
-    let prepare: () async -> Bool
+    let prepare: () async throws -> Bool
     let receive: (DraftRevision) async throws -> Void
   }
   private var retryHandoff: Handoff?
@@ -351,8 +351,9 @@ import Observation
   }
 
   /// Keep the source editor attached until the receiving window accepts this exact revision.
+  /// `prepare` returns false when the user cancels, and throws when the return can be retried.
   public func returnToInbox(
-    prepare: @escaping () async -> Bool = { true },
+    prepare: @escaping () async throws -> Bool = { true },
     _ receive: @escaping (DraftRevision) async throws -> Void
   ) async {
     await perform(.save, handoff: Handoff(prepare: prepare, receive: receive))
@@ -381,9 +382,12 @@ import Observation
       if !closed && !detached { editor.lock(false) }
     }
     if let handoff {
-      guard await handoff.prepare(), !detached, !Task.isCancelled else {
-        retryHandoff = retry
-        if retry != nil { problem = .save(.save) }
+      var pending = retry
+      var ready = false
+      do { ready = try await handoff.prepare() } catch { pending = handoff }
+      guard ready, !detached, !Task.isCancelled else {
+        retryHandoff = pending
+        if pending != nil { problem = .save(.save) }
         return
       }
     }
