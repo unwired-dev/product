@@ -84,8 +84,11 @@
       let width = min(320, max(0, size.width - 16))
       let x = min(max(8, origin.x - 8), size.width - width - 8)
       let caret = menu.caret.offsetBy(dx: origin.x, dy: origin.y)
-      let below = size.height - caret.maxY - 8
-      let above = caret.minY - 8
+      // The body can scroll the caret out of view.
+      let top = min(max(0, caret.minY), size.height)
+      let bottom = min(max(0, caret.maxY), size.height)
+      let below = size.height - bottom - 8
+      let above = top - 8
       let limit = min(420, contentHeight > 0 ? contentHeight : 420)
       // Scroll below the caret while four rows fit. Above it the menu would cover the text.
       let flip = below < min(limit, 212) && above > below
@@ -119,7 +122,7 @@
                 .foregroundStyle(
                   selected ? .white : row.kind == .paragraph ? colors.secondary : colors.primary
                 )
-                .frame(width: 25, alignment: .leading).accessibilityHidden(true)
+                .frame(minWidth: 25, alignment: .leading).accessibilityHidden(true)
                 Text(row.title)
                 Spacer()
               }
@@ -149,7 +152,7 @@
       }
       .frame(width: width, height: height)
       .glassEffect(in: .rect(cornerRadius: 24))
-      .offset(x: x, y: flip ? caret.minY - height : caret.maxY)
+      .offset(x: x, y: flip ? top - height : bottom)
     }
   }
 #endif

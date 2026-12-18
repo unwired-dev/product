@@ -1081,7 +1081,9 @@
             } label: {
               Text(text("revocation.remove", name)).frame(
                 maxWidth: regular ? nil : .infinity, minHeight: 44)
-            }.buttonStyle(.borderedProminent).disabled(removalEntry.count != 4)
+            }.buttonStyle(.borderedProminent)
+              // White text needs the Light red in both appearances.
+              .tint(MailColors(scheme: .light).destructive).disabled(removalEntry.count != 4)
             if !submitted {
               Button(text("revocation.cancel"), role: .cancel) {
                 removeDevice(.cancelRevocation(proposal: id), account)
@@ -1185,7 +1187,7 @@
               } label: {
                 HStack(spacing: 12) {
                   Image(systemName: deviceSymbol(device)).font(regular ? .caption : .subheadline)
-                    .frame(width: regular ? 20 : 24).foregroundStyle(colors.ink)
+                    .frame(minWidth: regular ? 20 : 24).foregroundStyle(colors.ink)
                   caption(device.name, activity(device))
                   Spacer()
                   if device.current {
@@ -1207,6 +1209,7 @@
                 ["provider": text("providers." + account.provider.rawValue)])
               : text("common.retry")
             Button(title) { Task { await loadDevices(account, renew: renew) } }.frame(minHeight: 52)
+              .foregroundStyle(colors.ink)
           } else {
             ProgressView().frame(minHeight: 52)
           }
@@ -1216,7 +1219,7 @@
       }
       group(text("recovery.label")) {
         HStack(spacing: 12) {
-          Image(systemName: "key").accessibilityHidden(true).frame(width: regular ? 20 : 24)
+          Image(systemName: "key").accessibilityHidden(true).frame(minWidth: regular ? 20 : 24)
             .foregroundStyle(colors.ink)
           caption(text("recovery.label"), text("privateSync.recovery-key.description"))
         }
@@ -1311,11 +1314,11 @@
           let data = mailboxDetails(mailbox, account)
           let repair = mailbox.access == .authorizationRequired
           HStack(spacing: 12) {
-            Image(systemName: "at").accessibilityHidden(true).frame(width: regular ? 20 : 24)
+            Image(systemName: "at").accessibilityHidden(true).frame(minWidth: regular ? 20 : 24)
               .foregroundStyle(colors.ink)
             caption(
               // Break a long address after the @ instead of hyphenating its domain.
-              data.address.replacingOccurrences(of: "@", with: "@\u{200B}"),
+              data.address.replacing("@", with: "@\u{200B}"),
               [data.provider, data.profile, regular && !repair ? "" : data.status]
                 .filter { !$0.isEmpty }.joined(separator: " · "), warning: repair)
             Spacer(minLength: 0)
@@ -1334,12 +1337,14 @@
           connect(account)
         } label: {
           HStack(spacing: 12) {
-            if regular { Image(systemName: "plus").frame(width: 20).accessibilityHidden(true) }
+            if regular { Image(systemName: "plus").frame(minWidth: 20).accessibilityHidden(true) }
             Text(text("mailboxes.addConnection"))
           }.foregroundStyle(colors.ink).frame(minHeight: regular ? 46 : 52)
         }
         #if REGISTRATION
-          if scopes.isEmpty { Button(text("common.retry"), action: retry) }
+          if scopes.isEmpty {
+            Button(text("common.retry"), action: retry).foregroundStyle(colors.ink)
+          }
         #endif
       }
       if let scene { sendingSettings(scene, account) }
@@ -1588,7 +1593,7 @@
               HStack(spacing: 12) {
                 if !regular {
                   Image(systemName: "clock").foregroundStyle(AccountColors().ink)
-                    .frame(width: 24).accessibilityHidden(true)
+                    .frame(minWidth: 24).accessibilityHidden(true)
                 }
                 VStack(alignment: .leading, spacing: 4) {
                   Text(text("notifications.quietSchedule"))
@@ -1611,7 +1616,7 @@
               } label: {
                 HStack(spacing: 12) {
                   Image(systemName: "person.crop.rectangle.stack")
-                    .foregroundStyle(AccountColors().ink).frame(width: regular ? 20 : 24)
+                    .foregroundStyle(AccountColors().ink).frame(minWidth: regular ? 20 : 24)
                     .accessibilityHidden(true)
                   Text(item.name)
                 }
@@ -1670,12 +1675,13 @@
           Text(text("notifications.allowed")).foregroundStyle(AccountColors().secondary)
         } else if permission == .notDetermined {
           Button(text("notifications.allow")) { Task { await request() } }
+            .foregroundStyle(AccountColors().ink)
         } else if permission != nil {
           Button(text("notifications.openSettings")) {
             if let url = URL(string: UIApplication.openNotificationSettingsURLString) {
               openURL(url)
             }
-          }
+          }.foregroundStyle(AccountColors().ink)
         } else {
           ProgressView()
         }

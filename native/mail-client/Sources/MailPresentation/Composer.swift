@@ -494,7 +494,7 @@ private struct ComposeForm: View {
               Button {
                 model.choose(sender)
               } label: {
-                Text(sender.address.replacingOccurrences(of: "@", with: "@\u{200B}"))
+                Text(sender.address.replacing("@", with: "@\u{200B}"))
                 Text(mobile.senderDescription(sender))
                 if selected { Image(systemName: "checkmark") }
               }
