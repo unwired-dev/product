@@ -85,7 +85,7 @@
           self.catalog.text("inbox.rowLabel_mailbox", values: ["row": row, "mailbox": name])
         }
         return (
-          "mailbox:" + id, provider.isEmpty ? name : provider + " · " + name,
+          "mailbox:" + id, provider + " · " + name,
           rows.map { $0.labeled(label($0.title)) }
         )
       }
