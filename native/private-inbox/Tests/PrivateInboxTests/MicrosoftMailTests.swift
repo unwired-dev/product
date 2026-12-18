@@ -157,7 +157,13 @@ extension PrivateInboxTests {
         if proofUnavailable { throw RegistrationError.unavailable }
         return revoked
       },
-      transport: { try backend.transport($0) },
+      transport: { request in
+        // Only a device registered with the relay renews its Gmail watch.
+        guard request.path == "pushRelay:registerDevice" else {
+          return try backend.transport(request)
+        }
+        return (200, Data(#"{"status":"success","value":{}}"#.utf8))
+      },
       connect: { identity, device, _ in
         try backend.connect("account-" + identity.subject, device: device)
       })

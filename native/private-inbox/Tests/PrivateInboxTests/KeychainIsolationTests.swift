@@ -64,6 +64,39 @@ private final class RecordingKeychain: DeviceKeychain.Store {
 }
 
 extension PrivateInboxTests {
+  // A Sign in with Apple relaunch verifies no sign-in, and its token expires without renewal.
+  // Neither may count as a failure.
+  @Test @MainActor func notificationRulesAreOffWithoutACurrentSignIn() async throws {
+    let google = SyntheticGoogleRegistrationProvider()
+    google.scopes = [RegistrationStore.gmailScope]
+    let store = SyntheticProductSyncBackend().store(
+      keys: DeviceKeychain(
+        service: "dev.unwired.rules.tests.\(UUID().uuidString)", items: .init(RecordingKeychain())),
+      google: google)
+    _ = try await store.signIn()
+    #expect(try await store.authorizeGmail()["kind"] == "connected")
+    let account = try #require(try store.saved().product?.productAccountId)
+    let mailbox = try #require(try store.saved().connections.first)
+    let epoch = try #require(mailbox.epoch)
+    let generation = store.mailboxGeneration(mailbox.id).uuidString
+    let drafts = try SessionVault(store).drafts(account: account)
+    #expect(store.hasCurrentSession)
+    store.session?.tokenExpiresAt = Date().timeIntervalSince1970 - 1
+    #expect(!store.hasCurrentSession)
+    store.session = nil
+    #expect(!store.hasCurrentSession)
+
+    let rules = try await drafts.notificationRules(
+      connection: mailbox.id, epoch: epoch, generation: generation, profile: "default")
+    #expect(!rules.enabled)
+    // Settings still says that it cannot read the choice.
+    await #expect(throws: RegistrationError.unavailable) {
+      _ = try await drafts.notificationChoice(
+        connection: mailbox.id, epoch: epoch, generation: generation, profile: "default",
+        change: nil)
+    }
+  }
+
   // Keychain queries can block the main thread (#4357).
   @Test @MainActor func relaunchedRoutesReadNoKeychainItemOnTheMainThread() async throws {
     let keychain = RecordingKeychain()

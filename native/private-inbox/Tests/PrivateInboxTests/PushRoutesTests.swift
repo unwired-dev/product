@@ -185,10 +185,29 @@ extension PrivateInboxTests {
 
     // An unreachable relay waits for a later verification; only the end of access fails routing.
     let due = expiration * 3 - 3_600_000
-    relay.unreachable = ["pushRelay:registerDevice", "pushRelay:registerGmailConnection"]
+    var failures = 0
+    store.reportFailure = { failures += 1 }
+    relay.unreachable = ["pushRelay:registerDevice"]
     try await store.routeMailboxes(device: device, topic: topic, now: due)
     #expect(try store.mailboxRoutes(now: due)["complete"] as? Bool == false)
+    #expect(failures == 0)
     relay.unreachable = []
+    // A refused registration is a failure. Its watch stays due, so the next call registers again.
+    relay.refusal = "SYNTHETIC_REFUSAL"
+    relay.requests = []
+    for attempt in 1...2 {
+      try await store.routeMailboxes(device: device, topic: topic, now: due)
+      #expect(relay.requests.count == attempt)
+      #expect(failures == attempt)
+    }
+    #expect(relay.requests.allSatisfy { $0.path == "pushRelay:registerDevice" })
+    // Convex refuses an expired sign-in, which is expected.
+    let current = store.session
+    store.session?.tokenExpiresAt = Date().timeIntervalSince1970 - 1
+    try await store.routeMailboxes(device: device, topic: topic, now: due)
+    #expect(relay.requests.count == 3)
+    #expect(failures == 2)
+    store.session = current
     relay.refusal = "TRUSTED_DEVICE_REVOKED"
     await #expect(throws: RegistrationError.revoked) {
       try await store.routeMailboxes(device: device, topic: topic, now: due)

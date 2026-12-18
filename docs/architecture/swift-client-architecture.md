@@ -634,7 +634,9 @@ Subject follows [ADR 0077](../adr/0077-remove-friction-that-privacy-does-not-req
 Archive and Mark as Read resolve the listed message in the current connection
 incarnation and use the worker's durable queue. Only locally owned reminders
 for listed Drafts enter the system schedule, at their saved instants. Locked
-stores leave the schedule and incomplete badge count alone.
+stores leave the schedule and incomplete badge count alone. One refused
+request doesn't stop the others in its batch. Refusals go to
+[error reporting](telemetry.md#swift-client).
 
 The Mac application owns execution through last-window close. Its poll
 survives a locked Keychain and restores the account after unlock. Mobile
@@ -643,7 +645,11 @@ resume the [Outbox](#gmail-outbox).
 Expiry pauses new handoffs before returning time. A push or Inbox task
 cannot start delivery. The host reuses the maintained
 [refresh](../../apps/mobile/src/freshness.ts) and [delivery](../../apps/mobile/src/delivery.ts)
-task identifiers. Set the existing `UNWIRED_GMAIL_PUBSUB_TOPIC` when generating
+task identifiers. A refused background task request or APNs registration is
+made again at the next foreground or launch. A failed relay step stays due,
+so the next activation or poll registers it again.
+
+Set the existing `UNWIRED_GMAIL_PUBSUB_TOPIC` when generating
 a registration project with development push entitlements. Sign both hosts
 for the shared sandbox bundle ID `dev.unwired.pilot.mail`. Use a separate
 development deployment with its relay's `APNS_TOPIC` set to that same ID.

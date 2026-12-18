@@ -1,4 +1,5 @@
 #if REGISTRATION
+  import AppleAdapters
   import MailEngine
   import UserNotifications
   #if os(iOS)
@@ -8,6 +9,20 @@
 
   final class BackgroundEvents: NSObject, UNUserNotificationCenterDelegate {
     let session = ApplicationSession.shared
+    // System requests that failed, by name. A launch makes every request again.
+    private var failed: [String: () -> Void] = [:]
+
+    func failed(_ name: String, _ error: any Error, retry: @escaping () -> Void) {
+      session.reporting.record(AppleSession.sessionFailure(error))
+      failed[name] = retry
+    }
+
+    /// Makes each failed system request again at the next foreground.
+    func retryFailed() {
+      let requests = failed.values
+      failed = [:]
+      for request in requests { request() }
+    }
 
     nonisolated func userNotificationCenter(
       _ center: UNUserNotificationCenter,

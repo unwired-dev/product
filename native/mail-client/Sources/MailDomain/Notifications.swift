@@ -12,7 +12,8 @@ public typealias ReminderAlert = (
   func notificationSettings() async -> NotificationSettings
   func badges(profile: String) -> Bool
   func setBadge(_ count: Int, account: String) async throws
-  // Evaluate the final snapshot within the same registration gate as posting.
+  // Evaluate the final snapshot within the same registration gate as posting. A refused alert
+  // doesn't stop the others. The first failure is thrown after them, as in `schedule`.
   func post(
     in scope: MailboxScope, previews: Bool, archive: String, read: String,
     alerts: (NotificationRules) -> MailBatch?) async throws
