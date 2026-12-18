@@ -165,20 +165,41 @@
         ])
     }
 
-    private func row(_ draft: Draft, entry: OutboxEntry? = nil) -> some View {
-      HStack {
+    private func text(_ draft: Draft) -> String {
+      draft.body.map { $0.spans?.map(\.text).joined() ?? "" }.joined(separator: "\n")
+    }
+
+    private func edited(_ draft: Draft) -> String {
+      let date = Date(timeIntervalSince1970: draft.updatedAt / 1000)
+      return Calendar.current.isDateInToday(date)
+        ? date.formatted(date: .omitted, time: .shortened)
+        : date.formatted(.dateTime.month(.abbreviated).day())
+    }
+
+    private func row(
+      _ draft: Draft, entry: OutboxEntry? = nil, separator: Bool, colors: MailColors
+    ) -> some View {
+      let selected = selection == draft.id
+      let secondary = selected ? Color.white : colors.secondary
+      return HStack(spacing: 8) {
         Button {
           self.selection = draft.id
           if entry == nil { self.open(draft) }
         } label: {
-          VStack(alignment: .leading, spacing: 4) {
-            Text(self.recipients(draft)).fontWeight(.semibold)
+          VStack(alignment: .leading, spacing: 1) {
+            HStack {
+              Text(
+                entry == nil
+                  ? self.recipients(draft)
+                  : self.catalog.text("message.to", values: ["recipients": self.recipients(draft)]))
+              Spacer()
+              if entry == nil {
+                Text(self.edited(draft)).font(.subheadline).foregroundStyle(secondary)
+              }
+            }
             Text(self.title(draft))
-            Text(
-              entry.map(self.status)
-                ?? self.catalog.text("drafts.from", values: ["from": draft.from])
-            )
-            .foregroundStyle(.secondary)
+            Text(entry.map(self.status) ?? self.text(draft).replacing("\n", with: " "))
+              .foregroundStyle(secondary)
           }.lineLimit(1).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
         }.buttonStyle(.plain)
         if let entry, editable(entry) {
@@ -186,17 +207,19 @@
             Task { await self.undo(entry) }
           }.disabled(returning.contains(entry.id))
         }
-      }.padding(12).background(selection == draft.id ? Color.primary.opacity(0.1) : .clear)
+      }
+      .foregroundStyle(selected ? Color.white : colors.primary)
+      .padding(.leading, 22).padding(.trailing, 12).frame(minHeight: 68)
+      .background(selected ? colors.accent : .clear, in: .rect(cornerRadius: 7))
+      .overlay(alignment: .bottom) {
+        if separator && !selected { colors.rule.frame(height: 1) }
+      }
     }
 
-    var list: some View {
+    func list(colors: MailColors) -> some View {
       VStack(alignment: .leading, spacing: 0) {
-        VStack(alignment: .leading, spacing: 6) {
-          Text(catalog.text(folder == .drafts ? "drafts.heading" : "outbox.heading")).font(
-            .title3.bold())
-          Text(summary).font(.caption).foregroundStyle(.secondary)
-        }.padding(14)
-        Divider()
+        Text(summary).font(.subheadline).foregroundStyle(colors.secondary)
+          .padding(.horizontal, 14).padding(.bottom, 10)
         if failed {
           Text(catalog.text("drafts.listFailed")).padding()
           Button(catalog.text("outbox.tryAgain")) { Task { await self.reload() } }.padding()
@@ -209,40 +232,63 @@
             LazyVStack(spacing: 0) {
               if folder == .drafts {
                 ForEach(drafts, id: \.id) {
-                  self.row($0); Divider()
+                  self.row($0, separator: $0.id != self.drafts.last?.id, colors: colors)
                 }
               } else {
                 ForEach(entries, id: \.id) {
-                  self.row($0.draft, entry: $0); Divider()
+                  self.row(
+                    $0.draft, entry: $0, separator: $0.id != self.entries.last?.id, colors: colors)
                 }
               }
-            }
+            }.padding(.horizontal, 6)
           }
         }
         Spacer(minLength: 0)
-        if let refused, folder == .outbox {
-          HStack {
-            Text(catalog.text("outbox.notReturned", values: ["subject": title(refused.draft)]))
-            Button(catalog.text("outbox.tryAgain")) { Task { await self.undo(refused) } }
-          }.padding()
-        }
-      }.navigationSplitViewColumnWidth(340)
+      }
+      .background(colors.content.ignoresSafeArea())
+      .navigationSplitViewColumnWidth(340)
+      .toolbar {
+        ToolbarItem(placement: .navigation) {
+          Text(catalog.text(folder == .drafts ? "drafts.heading" : "outbox.heading"))
+            .font(.title3.weight(.semibold)).padding(.leading, 9).padding(.top, 10)
+        }.sharedBackgroundVisibility(.hidden)
+      }
     }
 
-    @ViewBuilder var detail: some View {
+    @ViewBuilder public var refusal: some View {
+      if let refused, folder == .outbox {
+        HStack(spacing: 28) {
+          Label(
+            catalog.text("outbox.notReturned", values: ["subject": title(refused.draft)]),
+            systemImage: "exclamationmark.triangle.fill"
+          ).font(.title3)
+          Button(catalog.text("outbox.tryAgain")) { Task { await self.undo(refused) } }
+            .buttonStyle(.plain).font(.title2)
+        }
+        .fontWeight(.semibold).padding(.horizontal, 20).frame(minHeight: 48)
+        .modifier(MacControlGlass())
+      }
+    }
+
+    @ViewBuilder func detail(colors: MailColors) -> some View {
       let entry = entries.first { $0.id == selection }
       if let draft = folder == .drafts ? drafts.first(where: { $0.id == selection }) : entry?.draft
       {
         ScrollView {
-          VStack(alignment: .leading, spacing: 12) {
-            Text(title(draft)).font(.title.bold())
-            Text(catalog.text("drafts.from", values: ["from": draft.from]))
-            Text(recipients(draft)).foregroundStyle(.secondary)
-            if let entry { Text(status(entry)).fontWeight(.semibold) }
-            Text(draft.body.map { $0.spans?.map(\.text).joined() ?? "" }.joined(separator: "\n"))
-              .font(.title3).textSelection(.enabled)
-          }.frame(maxWidth: .infinity, alignment: .leading).padding(40)
+          VStack(alignment: .leading, spacing: 0) {
+            Text(title(draft)).font(.system(size: 20, weight: .bold)).padding(.bottom, 16)
+              .accessibilityAddTraits(.isHeader)
+            Text(catalog.text("message.to", values: ["recipients": recipients(draft)]))
+              .fontWeight(.semibold)
+            Text(catalog.text("drafts.from", values: ["from": draft.from])).font(.subheadline)
+              .foregroundStyle(colors.secondary).padding(.top, 2)
+            if let entry { Text(status(entry)).fontWeight(.semibold).padding(.top, 12) }
+            colors.rule.frame(height: 1).padding(.top, 13).padding(.bottom, 16)
+            Text(text(draft)).font(.title3).textSelection(.enabled)
+          }.frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 40).padding(.top, 21).padding(.bottom, 40)
         }
+        .foregroundStyle(colors.primary)
       } else {
         Text("No Thread Selected").font(.title3).foregroundStyle(.secondary)
       }

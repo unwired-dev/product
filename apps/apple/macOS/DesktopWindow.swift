@@ -39,7 +39,8 @@ import SwiftUI
 
   func run(_ action: MacInbox.Command) {
     guard allows(action), let inbox else { return }
-    if composer != nil && (action == .allInboxes || action == .drafts || action == .goToArchive) {
+    // These leave the thread, or need the Search field that the composer covers.
+    if composer != nil, [.allInboxes, .drafts, .goToArchive, .search].contains(action) {
       let selection = inbox.selectedID
       Task {
         guard await finishDraft(), self.inbox === inbox, allows(action),
@@ -197,7 +198,11 @@ import SwiftUI
           let restore = alert.addButton(withTitle: catalog.text("drafts.recover.restore"))
           alert.window.defaultButtonCell = restore.cell as? NSButtonCell
           restore.keyEquivalent = "\u{1b}"
-          alert.addButton(withTitle: catalog.text("drafts.recover.discard")).keyEquivalent = ""
+          // Escape replaces Return as its key, so AppKit no longer draws it as the default.
+          restore.tintProminence = .primary
+          let discard = alert.addButton(withTitle: catalog.text("drafts.recover.discard"))
+          discard.keyEquivalent = ""
+          discard.hasDestructiveAction = true
           let action = await alert.beginSheetModal(for: window)
           guard self.inbox === inbox, mail === MacRuntime.shared.mail, !closed else { return }
           if action == .alertSecondButtonReturn {
@@ -367,12 +372,14 @@ import SwiftUI
           guard let destination = self.returnDestination(profile) else { return true }
           guard !destination.blocked else { return false }
           guard let other = destination.composer else { return true }
-          guard
-            await self.ask(
-              self.catalog.text("drafts.return.busyTitle"),
-              detail: self.catalog.text(
-                "drafts.return.busyDetail", values: ["title": other.draft.subject]),
-              actions: ["return.saveOther"]) == 0, destination.composer === other,
+          // The question is about the Draft open there, so that window asks it.
+          let choice = await destination.ask(
+            self.catalog.text("drafts.return.busyTitle"),
+            detail: self.catalog.text(
+              "drafts.return.busyDetail", values: ["title": other.draft.subject]),
+            actions: ["return.saveOther"])
+          if choice != 0 { self.show() }
+          guard choice == 0, destination.composer === other,
             destination.profile == profile, destination.mail === self.mail, !destination.blocked
           else { return false }
           await other.perform(.save)

@@ -13,10 +13,10 @@ extension UnwiredMac: NSMenuItemValidation {
     }
     func item(
       _ menu: NSMenu, _ name: String, _ key: String, _ action: Selector,
-      _ flags: NSEvent.ModifierFlags = .command, hidden: Bool = false
+      _ flags: NSEvent.ModifierFlags = .command, hidden: Bool = false, title: String? = nil
     ) {
       let item = menu.addItem(
-        withTitle: catalog.text("native." + name), action: action, keyEquivalent: key)
+        withTitle: catalog.text(title ?? "native." + name), action: action, keyEquivalent: key)
       item.keyEquivalentModifierMask = flags
       item.isHidden = hidden
       item.allowsKeyEquivalentWhenHidden = hidden
@@ -55,6 +55,9 @@ extension UnwiredMac: NSMenuItemValidation {
     item(edit, "archive", "e", #selector(command(_:)), [], hidden: true)
     item(edit, "delete", "\u{7f}", #selector(command(_:)), [], hidden: true)
     item(edit, "search", "f", #selector(command(_:)), hidden: true)
+    item(
+      edit, "toggleRead", "u", #selector(command(_:)), [.command, .shift], hidden: true,
+      title: "message.markRead")
     let format = menu("format")
     item(format, "increaseIndent", "]", Selector(("increaseIndent:")))
     item(format, "decreaseIndent", "[", Selector(("decreaseIndent:")))

@@ -153,7 +153,7 @@ struct CommandPanel: View {
       command(.moveTo, "commands.move", "V", "move", always: true)
       let unread = message?.unread == true
       command(
-        .toggleRead, unread ? "message.markRead" : "message.markUnread", "",
+        .toggleRead, unread ? "message.markRead" : "message.markUnread", "⇧⌘U",
         unread ? "read" : "unread")
       command(
         .pin, inbox.pinned ? "contextMenu.unpin" : "contextMenu.pin", "⇧L",

@@ -952,6 +952,15 @@ metadata so a newly resolved image cannot disappear from the forwarded copy.
 Move checks the destination against the receiving mailbox again before
 enqueueing. Draft commands use the window’s active editor.
 
+A docked composer covers the Search bar, which keeps its text. Search from the
+menu or ⌘F closes the Draft first, with the same question as a mailbox change.
+The menus, Command Palette, More menu and Keyboard Shortcuts sheet list only
+supported commands. [#4379](https://github.com/unwired-dev/product/issues/4379),
+[#4380](https://github.com/unwired-dev/product/issues/4380),
+[#4381](https://github.com/unwired-dev/product/issues/4381) and
+[#4382](https://github.com/unwired-dev/product/issues/4382) track what the approved
+frames show beyond them in the composer, Settings, message commands, Drafts and Outbox.
+
 Expand and Return pass a saved revision
 to a new editor. A refused transfer leaves the source editable and Retry
 repeats the transfer. Zoom belongs to the selected message in that window.

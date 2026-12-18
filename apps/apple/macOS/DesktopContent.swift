@@ -11,7 +11,9 @@ struct DesktopContent: View {
       if host.kind == .settings {
         DesktopSettings(mail: current, catalog: catalog, selection: $host.settingsSection)
           .toolbar {
-            MacCommandButton(catalog: catalog, compact: true) { host.palette.toggle() }
+            ToolbarItem(placement: .primaryAction) {
+              MacCommandButton(catalog: catalog) { host.palette.toggle() }
+            }
           }
       } else if let current, current === host.mail {
         GeometryReader { bounds in
@@ -37,7 +39,15 @@ struct DesktopContent: View {
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
           if let inbox = host.inbox {
-            InboxBar(inbox: inbox, catalog: catalog).id(ObjectIdentifier(inbox))
+            // The bar's own 16pt padding leaves 12pt between the notice and Search.
+            VStack(spacing: -4) {
+              if host.composer == nil { inbox.outgoing?.refusal }
+              // Collapsed, not removed, so an open composer keeps the search text.
+              InboxBar(inbox: inbox, catalog: catalog).id(ObjectIdentifier(inbox))
+                .disabled(host.composer != nil).accessibilityHidden(host.composer != nil)
+                .opacity(host.composer == nil ? 1 : 0)
+                .frame(height: host.composer == nil ? nil : 0, alignment: .bottom)
+            }
           }
         }
       } else {
@@ -101,6 +111,13 @@ private struct ReaderCommands: View {
     .accessibilityLabel(catalog.text(key)).help(catalog.text(key)).disabled(!host.allows(command))
   }
 
+  private func menuAction(
+    _ command: MacInbox.Command, _ key: String, _ symbol: String
+  ) -> some View {
+    Button(catalog.text(key), systemImage: symbol) { host.run(command) }
+      .disabled(!host.allows(command))
+  }
+
   var body: some View {
     HStack(spacing: 10) {
       MacCommandButton(catalog: catalog, compact: width < 655) { host.palette.toggle() }
@@ -124,8 +141,18 @@ private struct ReaderCommands: View {
             host.inbox?.pinned == true ? "pin.slash" : "pin")
           Spacer().frame(width: 34)
           Menu {
-            Button(catalog.text("native.print"), systemImage: "printer") { host.run(.print) }
-              .disabled(!host.allows(.print))
+            Group {
+              menuAction(.print, "native.print", "printer")
+              Divider()
+              if host.inbox?.selectedMessage?.unread == true {
+                menuAction(.toggleRead, "message.markRead", "envelope.open")
+                  .keyboardShortcut("u", modifiers: [.command, .shift])
+              } else {
+                menuAction(.toggleRead, "message.markUnread", "envelope.badge")
+                  .keyboardShortcut("u", modifiers: [.command, .shift])
+              }
+              menuAction(.moveTo, "commands.move", "folder")
+            }.labelStyle(.titleAndIcon)
           } label: {
             Image(systemName: "ellipsis").frame(width: 34, height: 36)
           }
@@ -200,27 +227,40 @@ private struct InboxBar: View {
 private struct ShortcutSheet: View {
   let catalog: InterfaceCatalog
   @Environment(\.dismiss) private var dismiss
+  @Environment(\.colorScheme) private var scheme
+  private var colors: MailColors { MailColors(scheme: scheme) }
 
   private func group(_ name: String, _ rows: [(String, String)]) -> some View {
-    VStack(alignment: .leading, spacing: 12) {
-      Text(catalog.text("shortcuts.group." + name)).font(.headline).accessibilityAddTraits(
-        .isHeader)
+    VStack(alignment: .leading, spacing: 8) {
+      Text(catalog.text("shortcuts.group." + name)).font(.system(size: 11, weight: .semibold))
+        .foregroundStyle(colors.secondary).frame(height: 14).padding(.bottom, -2)
+        .accessibilityAddTraits(.isHeader)
       ForEach(rows, id: \.0) { item, keys in
-        HStack {
+        HStack(spacing: 4) {
           Text(catalog.text("shortcuts.row." + item))
           Spacer()
-          Text(keys).monospaced().padding(5).background(.quaternary, in: .rect(cornerRadius: 5))
-        }.accessibilityElement(children: .combine)
+          ForEach(Array(keys), id: \.self) { key in
+            Text(String(key)).font(.system(size: 11, weight: .semibold)).padding(.horizontal, 6)
+              .frame(minWidth: 22, minHeight: 22)
+              .background(colors.quiet, in: .rect(cornerRadius: 5))
+          }
+        }.frame(height: 22).accessibilityElement(children: .combine)
       }
     }.frame(maxWidth: .infinity)
   }
 
   var body: some View {
-    VStack(spacing: 24) {
+    VStack(spacing: 14) {
       HStack {
-        Text(catalog.text("shortcuts.title")).font(.title2.bold())
+        Text(catalog.text("shortcuts.title")).font(.system(size: 17))
+          .accessibilityAddTraits(.isHeader)
         Spacer()
-        Button(catalog.text("common.done")) { dismiss() }.keyboardShortcut(.defaultAction)
+        Button {
+          dismiss()
+        } label: {
+          Text(catalog.text("common.done")).padding(.horizontal, 12).frame(height: 28)
+            .background(colors.quiet, in: .rect(cornerRadius: 6)).contentShape(Rectangle())
+        }.buttonStyle(.plain).keyboardShortcut(.defaultAction)
       }
       HStack(alignment: .top, spacing: 32) {
         group(
@@ -229,13 +269,20 @@ private struct ShortcutSheet: View {
             ("nextMessage", "J"), ("previousMessage", "K"), ("allInboxes", "⌘1"), ("search", "⌘F"),
             ("commandPalette", "⌘K"),
           ])
-        VStack(spacing: 24) {
-          group("act", [("archive", "E"), ("delete", "⌫"), ("undo", "⌘Z")])
+        VStack(spacing: 16) {
+          group(
+            "act",
+            [
+              ("archive", "E"), ("delete", "⌫"), ("reply", "R"), ("replyAll", "⇧R"),
+              ("forward", "F"), ("pin", "⇧L"), ("moveTo", "V"), ("undo", "⌘Z"),
+            ])
           group("compose", [("newMessage", "⌘N"), ("send", "⌘↩")])
         }
       }
       Spacer()
-    }.padding(24).frame(width: 760, height: 500).onExitCommand { dismiss() }
+    }
+    .font(.system(size: 13)).foregroundStyle(colors.primary)
+    .padding(28).frame(width: 760, height: 500).onExitCommand { dismiss() }
   }
 }
 
@@ -259,10 +306,12 @@ private struct DesktopSettings: View {
         ) { name in
           Label(
             title(name),
-            systemImage: name == "profiles" ? "person" : name == "language" ? "globe" : "envelope")
+            systemImage: name == "profiles"
+              ? "person.crop.square.stack" : name == "language" ? "translate" : "at")
         }
       }
-      .searchable(text: $search)
+      .searchable(text: $search, placement: .sidebar)
+      .toolbar(removing: .sidebarToggle)
       .onChange(of: selection) { search = "" }
       .navigationSplitViewColumnWidth(224)
     } detail: {

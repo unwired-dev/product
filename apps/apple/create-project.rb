@@ -31,6 +31,7 @@ bootstrap = Dir['Shared/**/*.swift'].map { |file| shared.new_file(file.delete_pr
   sources = Dir["#{folder}/**/*.swift"].map { |file| group.new_file(file.delete_prefix("#{folder}/")) }
   target.add_file_references(bootstrap + sources)
   target.resources_build_phase.add_file_reference(catalogs)
+  target.resources_build_phase.add_file_reference(group.new_file('Assets.xcassets')) if platform == :osx
 
   products = %w[MailDomain MailEngine AppleAdapters MailPresentation]
   if testing
@@ -109,6 +110,7 @@ bootstrap = Dir['Shared/**/*.swift'].map { |file| shared.new_file(file.delete_pr
       settings['INFOPLIST_KEY_UILaunchScreen_Generation'] = 'YES'
     else
       settings['ENABLE_APP_SANDBOX'] = 'YES'
+      settings['ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME'] = 'AccentColor'
     end
   end
 end

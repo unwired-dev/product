@@ -898,6 +898,11 @@ These frame sizes differ from the device on purpose. Here the system wins:
   for it, and the
   [native component rule](docs/agents/native-components.md#native-behavior-and-design)
   keeps the system menu; the owner approved this on 2026-12-12 ([#3986](https://github.com/unwired-dev/product/issues/3986)).
+- **Mac system menu items:** macOS adds its own items to the Window, View and Help
+  menus, such as Fill, Move & Resize, Enter Full Screen and the Help search field,
+  which the #4291 menu frames leave out. The
+  [native component rule](docs/agents/native-components.md#native-behavior-and-design)
+  keeps them ([#4291](https://github.com/unwired-dev/product/issues/4291)).
 - **Inline Image display size:** the M1 frames (Mac 1243:3794, iPad 1243:1553,
   iPhone 1243:2) draw the image at **Medium · 640** 320pt wide on Mac and iPad
   and 240pt on iPhone, a scaled drawing; the Mac caption still reads

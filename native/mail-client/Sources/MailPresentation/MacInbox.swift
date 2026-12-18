@@ -462,6 +462,13 @@
             Text(self.profiles[key] ?? key).tag(key)
           }
         }
+        .pickerStyle(.inline).labelsHidden()
+        if let catalog = outgoing?.catalog {
+          Divider()
+          Button(
+            catalog.text("profiles.manage"), systemImage: "gearshape", action: manageProfiles
+          ).labelStyle(.titleAndIcon)
+        }
       } label: {
         HStack(spacing: 8) {
           Group {

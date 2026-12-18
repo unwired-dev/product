@@ -315,7 +315,7 @@ struct MailWindow<Document: View>: View {
     } content: {
       #if os(macOS)
         if let outgoing = desktop?.outgoing, outgoing.folder != nil {
-          outgoing.list
+          outgoing.list(colors: colors)
         } else if let desktop, desktop.noMailboxes {
           desktop.emptyInbox
         } else {
@@ -328,7 +328,7 @@ struct MailWindow<Document: View>: View {
       #if os(macOS)
         Group {
           if let outgoing = desktop?.outgoing, outgoing.folder != nil {
-            outgoing.detail
+            outgoing.detail(colors: colors)
           } else {
             detail()
           }
