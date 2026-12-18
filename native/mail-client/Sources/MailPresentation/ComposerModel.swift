@@ -15,7 +15,12 @@ import Observation
   var senders: [Draft.Sender]
   let templates: [Draft.Template]
   private let admit: (DraftRevision) async throws -> Void
-  private let expand: ((DraftRevision) throws -> Void)?
+  private struct Handoff {
+    let prepare: () async throws -> Bool
+    let receive: (DraftRevision) async throws -> Void
+  }
+  private var retryHandoff: Handoff?
+  private let expand: ((DraftRevision) async throws -> Void)?
   private let opening: Placement
   private let openedID: String
   var expanded = false
@@ -36,7 +41,45 @@ import Observation
   @ObservationIgnored lazy var editor = BodyEditor(self)
 
   public var draft: Draft { session.value }
+  public func isEditing(_ draft: Draft) -> Bool { !closed && session.isEditing(draft) }
+  var copies: Bool {
+    draft.copies == true || !draft.cc.isEmpty || !draft.bcc.isEmpty || draft.entries?.cc != nil
+      || draft.entries?.bcc != nil
+  }
+  var confirmingDiscard = false
+  func showCopies() { edit { $0.copies = true } }
+
   public var sheet: Bool { opening == .sheet }
+  #if os(macOS)
+    public func importForwardedFiles(_ assets: [DraftAsset], from reader: MessageReader) async {
+      guard draft.response?.kind == .forward else { return }
+      for (index, asset) in assets.enumerated() {
+        await importForwardedFile(asset) { try await reader.attachmentBytes(at: index) }
+      }
+    }
+
+    public var commands: (() -> Void)?
+    public enum Command: CaseIterable { case send, attach, copies, discard }
+
+    public func allows(_ command: Command) -> Bool {
+      guard !busy, !closed, !detached, !question, !picking, !confirmingDiscard else { return false }
+      switch command {
+      case .send: return canSend
+      case .copies: return !copies
+      case .attach, .discard: return true
+      }
+    }
+
+    public func run(_ command: Command) {
+      guard allows(command) else { return }
+      switch command {
+      case .send: Task { await perform(.send) }
+      case .attach: picking = true
+      case .copies: showCopies()
+      case .discard: confirmingDiscard = true
+      }
+    }
+  #endif
   var canExpand: Bool { expand != nil }
 
   // Sync can move every open editor to a conflict copy. Only a composer opened
@@ -73,7 +116,7 @@ import Observation
   public init(
     session: DraftSession, senders: [Draft.Sender], templates: [Draft.Template] = [],
     assistance: AssistanceSettings? = nil, compact: Bool = false, window: Bool = false,
-    expand: ((DraftRevision) throws -> Void)? = nil,
+    expand: ((DraftRevision) async throws -> Void)? = nil,
     admit: @escaping (DraftRevision) async throws -> Void
   ) {
     self.session = session
@@ -167,7 +210,7 @@ import Observation
       var next = draft
       try change(&next)
       try apply(next)
-      problem = nil
+      problem = retryHandoff == nil ? nil : .save(.save)
     } catch { problem = .editor }
   }
 
@@ -279,18 +322,54 @@ import Observation
     question = false
     onKeepEditing?()
   }
+  #if os(macOS)
+    /// Tear down while the editor is still mounted, and return its last native text.
+    public func retire() -> UnsavedDraft? {
+      guard !closed, !detached else { return nil }
+      var value = draft
+      if let text = editor.finalText, let body = try? value.body.editing(text), body != value.body {
+        value.body = body
+        value.updatedAt = Date.now.timeIntervalSince1970 * 1000
+      }
+      tearDown()
+      return session.retire(value)
+    }
+  #endif
+
   public func tearDown() {
+    retryHandoff = nil
     assistance?.cancel()
     detached = true
     question = false
     editor.lock(true)
   }
 
+  public var canSend: Bool { !busy && !closed && !question && !detached && sendProblem == nil }
+
   public func perform(_ action: Action) async {
+    await perform(action, handoff: nil)
+  }
+
+  /// Keep the source editor attached until the receiving window accepts this exact revision.
+  /// `prepare` returns false when the user cancels, and throws when the return can be retried.
+  public func returnToInbox(
+    prepare: @escaping () async throws -> Bool = { true },
+    _ receive: @escaping (DraftRevision) async throws -> Void
+  ) async {
+    await perform(.save, handoff: Handoff(prepare: prepare, receive: receive))
+  }
+
+  func retrySave() async {
+    await perform(.save, handoff: retryHandoff)
+  }
+
+  private func perform(_ action: Action, handoff: Handoff?) async {
     guard !busy, !closed, !detached, !Task.isCancelled else { return }
     defer { if !closed && !question { onKeepEditing?() } }
     assistance?.cancel()
     question = false
+    let retry = retryHandoff
+    retryHandoff = handoff
     guard reading.isEmpty else { problem = .attachment; return }
     problem = nil
     // Read the native control synchronously, including input newer than its delegate callback.
@@ -301,6 +380,16 @@ import Observation
     defer {
       busy = false
       if !closed && !detached { editor.lock(false) }
+    }
+    if let handoff {
+      var pending = retry
+      var ready = false
+      do { ready = try await handoff.prepare() } catch { pending = handoff }
+      guard ready, !detached, !Task.isCancelled else {
+        retryHandoff = pending
+        if pending != nil { problem = .save(.save) }
+        return
+      }
     }
     var failure = Problem.editor
     do {
@@ -314,7 +403,13 @@ import Observation
           draft.assets.isEmpty && draft.quoted == nil && draft.to.isEmpty && draft.cc.isEmpty
           && draft.bcc.isEmpty && draft.entries == nil
           && (draft.subject + body).allSatisfy(\.isWhitespace)
-        if !empty && session.changed { question = true; return }
+        if !empty && session.changed {
+          question = true
+          // Keeping the editor also keeps the return it still owes.
+          retryHandoff = retry
+          if retry != nil { problem = .save(.save) }
+          return
+        }
         try await session.close(empty ? .empty : .keep)
       case .discard:
         try await session.close(discard: true)
@@ -334,14 +429,18 @@ import Observation
           try await admit(saved)
         } else if action == .expand {
           guard let expand else { throw DraftFailure.unavailable }
-          try expand(saved)
+          try await expand(saved)
         }
+        if let handoff { try await handoff.receive(saved) }
+        retryHandoff = nil
         // The action succeeded. A cleanup error must never make Send available again.
         closed = true
         try? await session.close(.saved)
         return
       }
       closed = true
-    } catch { if !detached { problem = failure } }
+    } catch {
+      if !detached { problem = failure }
+    }
   }
 }

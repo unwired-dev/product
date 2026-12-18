@@ -1,16 +1,156 @@
-import SwiftUI
+import AppKit
+import AppleAdapters
+import MailPresentation
+import Observation
+#if REGISTRATION
+  import UserNotifications
+#endif
 
 @main
-struct UnwiredMac: App {
+final class UnwiredMac: NSObject, NSApplicationDelegate, NSWindowRestoration {
+  static let shared = UnwiredMac()
+  let catalog = InterfaceCatalog()
+  private(set) var windows: [DesktopWindow] = []
+  private var quitting = false
+  private var number = 0
   #if REGISTRATION
-    @NSApplicationDelegateAdaptor(BackgroundEvents.self) private var events
-  #endif
-  #if PILOT_TESTING
-    init() { PerformanceProbe.start() }
+    let events = BackgroundEvents()
   #endif
 
-  var body: some Scene { PilotScene() }
+  static func main() {
+    #if PILOT_TESTING
+      PerformanceProbe.start()
+    #endif
+    let app = NSApplication.shared
+    app.delegate = shared
+    app.setActivationPolicy(.regular)
+    app.run()
+  }
+
+  func applicationWillFinishLaunching(_ notification: Notification) {
+    #if PILOT_TESTING
+      switch ProcessInfo.processInfo.environment["UNWIRED_MAC_APPEARANCE"] {
+      case "light": NSApp.appearance = NSAppearance(named: .aqua)
+      case "dark": NSApp.appearance = NSAppearance(named: .darkAqua)
+      default: break
+      }
+    #endif
+    NSWindow.allowsAutomaticWindowTabbing = false
+    installMenus()
+  }
+
+  func applicationDidFinishLaunching(_ notification: Notification) {
+    #if REGISTRATION
+      UNUserNotificationCenter.current().delegate = events
+      if Bundle.main.object(forInfoDictionaryKey: "UnwiredGmailTopic") != nil {
+        NSApp.registerForRemoteNotifications()
+      }
+    #endif
+    MacRuntime.shared.start()
+    if inboxes.isEmpty { showInbox() }
+    NSApp.activate()
+  }
+
+  func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+  func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool
+  {
+    showInbox()
+    return false
+  }
+
+  static func restoreWindow(
+    withIdentifier identifier: NSUserInterfaceItemIdentifier, state: NSCoder,
+    completionHandler: @escaping (NSWindow?, (any Error)?) -> Void
+  ) {
+    guard let token = UUID(uuidString: identifier.rawValue),
+      !shared.windows.contains(where: { $0.token == token })
+    else { return completionHandler(nil, nil) }
+    completionHandler(shared.make(.inbox, token: token).window, nil)
+  }
+
+  func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true }
+
+  func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+    guard !quitting, !windows.contains(where: { $0.blocked }) else { return .terminateCancel }
+    windows.forEach { $0.savePlace() }
+    guard windows.contains(where: { $0.composer != nil }) else { return .terminateNow }
+    quitting = true
+    Task {
+      var ready = true
+      for host in windows where host.composer != nil {
+        if !(await host.finishDraft()) { ready = false; break }
+        if host.kind == .composer { host.window.close() }
+      }
+      quitting = false
+      sender.reply(
+        toApplicationShouldTerminate: ready
+          && windows.allSatisfy { !$0.blocked && $0.composer == nil })
+    }
+    return .terminateLater
+  }
+
+  func applicationWillTerminate(_ notification: Notification) { MacRuntime.shared.stop() }
+
+  var inboxes: [DesktopWindow] { windows.filter { $0.kind == .inbox } }
+  var key: DesktopWindow? { windows.first { $0.window === NSApp.keyWindow } }
+
+  func make(_ kind: DesktopWindow.Kind, token: UUID = UUID()) -> DesktopWindow {
+    if kind == .inbox { number += 1 }
+    let title: String
+    switch kind {
+    case .inbox: title = catalog.text("native.windowTitle", values: ["number": String(number)])
+    case .composer: title = catalog.text("native.newMessageTitle")
+    case .settings: title = catalog.text("native.settingsTitle")
+    }
+    let host = DesktopWindow(kind, title: title, token: token)
+    if let previous = windows.last?.window {
+      host.window.cascadeTopLeft(
+        from: NSPoint(x: previous.frame.minX + 22, y: previous.frame.maxY - 22))
+    }
+    windows.append(host)
+    return host
+  }
+
+  func remove(_ host: DesktopWindow) { windows.removeAll { $0 === host } }
+
+  @discardableResult func showInbox() -> DesktopWindow {
+    let host = inboxes.first ?? make(.inbox)
+    host.show()
+    return host
+  }
+
+  private var settingsWindow: DesktopWindow {
+    windows.first { $0.kind == .settings } ?? make(.settings)
+  }
+
+  @objc func showSettings() { settingsWindow.show() }
+
+  func showProfiles() {
+    let host = settingsWindow
+    host.settingsSection = "profiles"
+    host.show()
+  }
 }
+
+#if REGISTRATION
+  extension UnwiredMac {
+    func applicationDidBecomeActive(_ notification: Notification) { events.session.activate() }
+    func application(_ application: NSApplication, open urls: [URL]) {
+      for url in urls { _ = AppleSession.handleRedirect(url) }
+    }
+    func application(
+      _ application: NSApplication, didRegisterForRemoteNotificationsWithDeviceToken token: Data
+    ) {
+      events.session.registered(token)
+    }
+    func application(
+      _ application: NSApplication, didReceiveRemoteNotification payload: [String: Any]
+    ) {
+      events.push(payload) { _ in }
+    }
+  }
+#endif
 
 #if PILOT_TESTING
   // Use the maintained WindowProbe clock and event format. Only one ping can be outstanding.
@@ -48,33 +188,6 @@ struct UnwiredMac: App {
 
     nonisolated static func now() -> Double {
       Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) / 1e6
-    }
-  }
-#endif
-
-#if REGISTRATION
-  import UserNotifications
-
-  extension BackgroundEvents: NSApplicationDelegate {
-    func applicationDidFinishLaunching(_ notification: Notification) {
-      UNUserNotificationCenter.current().delegate = self
-      if Bundle.main.object(forInfoDictionaryKey: "UnwiredGmailTopic") != nil {
-        NSApp.registerForRemoteNotifications()
-      }
-      session.activate()
-    }
-
-    func applicationDidBecomeActive(_ notification: Notification) { session.activate() }
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
-    func application(
-      _ application: NSApplication, didRegisterForRemoteNotificationsWithDeviceToken token: Data
-    ) {
-      session.registered(token)
-    }
-    func application(
-      _ application: NSApplication, didReceiveRemoteNotification payload: [String: Any]
-    ) {
-      push(payload) { _ in }
     }
   }
 #endif

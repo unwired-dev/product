@@ -6,6 +6,7 @@ struct Reader<Document: View>: View {
   let model: InboxModel
   let message: InboxMessage
   let compact, narrow: Bool
+  let timestamp: String
   @State private var fallback = false
   @Environment(\.colorScheme) private var scheme
   private var colors: MailColors { MailColors(scheme: scheme) }
@@ -108,7 +109,7 @@ struct Reader<Document: View>: View {
           }
         }
         Spacer()
-        Text(message.time).font(caption).foregroundStyle(colors.secondary)
+        Text(timestamp).font(caption).foregroundStyle(colors.secondary)
       }
       .font(sender)
       #if os(iOS)
@@ -193,15 +194,13 @@ struct Reader<Document: View>: View {
           }
         }
       }
-    #endif
-    .toolbar {
-      #if os(iOS)
+      .toolbar {
         if compact {
           ToolbarItem(placement: .topBarLeading) {
             Text(model.unread.formatted()).font(.subheadline.weight(.semibold))
-              .foregroundStyle(colors.content).frame(minWidth: 22, minHeight: 22)
-              .background(colors.primary, in: Capsule())
-              .accessibilityLabel("\(model.unread) unread")
+            .foregroundStyle(colors.content).frame(minWidth: 22, minHeight: 22)
+            .background(colors.primary, in: Capsule())
+            .accessibilityLabel("\(model.unread) unread")
           }
         }
         ToolbarItem(placement: compact ? .bottomBar : narrow ? .topBarLeading : .topBarTrailing) {
@@ -268,10 +267,8 @@ struct Reader<Document: View>: View {
             ToolbarItem(placement: .bottomBar) { NewMessage(scene: mobile) }
           }
         }
-      #else
-        ToolbarItem { archive }
-      #endif
-    }
+      }
+    #endif
   }
 
   @ViewBuilder private func messageBody(_ body: ReaderBody) -> some View {
@@ -347,15 +344,12 @@ struct Reader<Document: View>: View {
     return recipients
   }
 
-  private var archive: some View {
-    Button("Archive", systemImage: "archivebox") { model.archive() }
-      #if os(iOS)
-        .disabled(mobile?.composer != nil)
-      #else
-        .keyboardShortcut("e", modifiers: [])
-      #endif
-      .disabled(!model.canArchive)
-  }
+  #if os(iOS)
+    private var archive: some View {
+      Button("Archive", systemImage: "archivebox") { model.archive() }
+        .disabled(mobile?.composer != nil || !model.canArchive)
+    }
+  #endif
 }
 
 #if os(iOS)

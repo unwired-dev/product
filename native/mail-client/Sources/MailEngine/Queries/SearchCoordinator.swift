@@ -263,7 +263,7 @@ public actor SearchCoordinator {
     selection = ids
   }
 
-  public enum Action: Sendable { case archive, trash, spam, toggleRead }
+  public enum Action: Sendable, Equatable { case archive, trash, spam, toggleRead, move(String) }
   public struct Outcome: Sendable {
     public internal(set) var changed = 0
     public internal(set) var hasUndo = false
@@ -279,6 +279,11 @@ public actor SearchCoordinator {
     case .archive: change = .archive
     case .trash: return selected.allSatisfy(current.canTrash) ? (.trash, selected) : nil
     case .spam: return selected.allSatisfy(current.canSpam) ? (.spam, selected) : nil
+    case .move(let destination):
+      guard selected.count == 1, let row = selected.first,
+        current.destinations(for: row).contains(where: { $0.id == destination })
+      else { return nil }
+      change = .move(to: destination, from: "INBOX")
     case .toggleRead:
       let markRead = selected.contains { $0.message.unread }
       if markRead { selected.removeAll { !$0.message.unread } }
@@ -462,7 +467,7 @@ extension SearchCoordinator {
 
   package func observe(
     _ view: MailView, pins: Set<MailboxProjection.PinID>, query: String = "",
-    show: @MainActor @Sendable (MailboxProjection, Bool) -> Void
+    initialPages: Int = 0, show: @MainActor @Sendable (MailboxProjection, Bool) -> Void
   ) async throws {
     guard observer == nil else { throw MailboxFailure.conflict }
     self.view = view
@@ -477,6 +482,8 @@ extension SearchCoordinator {
       for continuation in refreshes.values { continuation.resume() }
       refreshes.removeAll()
     }
+    let filter =
+      query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : SavedQuery(query)
     let shown = workers.filter { includes($0, in: view) }
     var parts = [MailboxScope: MailboxProjection]()
     for worker in shown {
@@ -494,8 +501,7 @@ extension SearchCoordinator {
     try await withThrowingTaskGroup(of: Void.self) { group in
       defer { group.cancelAll() }
       var subscribed = Set<UUID>()
-      var pages = 0
-      let filter = query.isEmpty ? nil : SavedQuery(query)
+      var pages = max(0, initialPages)
       for await update in updates {
         try check(token)
         let usesSnapshot = filter == nil && view == .inboxes && pages == 0

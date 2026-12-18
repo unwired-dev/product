@@ -10,6 +10,7 @@ import Testing
 private struct Offline: GmailHistoryStore, CachedBodyStore {
   let scope: MailboxScope
   let failure: MailboxFailure?
+  var cachedResponse: String?
 
   init(
     _ connection: String, account: String = "test", profile: String = "personal",
@@ -58,8 +59,8 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
     if id == "old" { throw MailboxFailure.unavailable }
     if id == "older" { return nil }
     if id == "new" { return #"{"version":2,"id":"new","excluded":true,"text":"invoice"}"# }
-    return
-      #"{"version":2,"id":"returned","text":"plain","html":"<p>Invoice</p><p hidden>private</p>"}"#
+    return cachedResponse
+      ?? #"{"version":2,"id":"returned","headers":{"from":"oliver@example.org","to":"home@example.org, needs-auth@example.org, guest@example.org"},"attachments":[],"text":"plain","html":"<p>Invoice</p><p hidden>private</p>"}"#
   }
 
   func commit(document: String, expectedRevision: MailboxRevision) throws(MailboxFailure)
@@ -1406,3 +1407,419 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
   await #expect(throws: SyncFailure.rejected) { try await local.searches() }
   await window.close()
 }
+
+#if os(macOS)
+  @Test(.timeLimit(.minutes(1))) @MainActor func macRestoresASelectionFromOlderLocalHistory()
+    async throws
+  {
+    let source = Gmail(count: 310)
+    let worker = await source.worker()
+    try await worker.refresh()
+    let connections = [InboxConnection(address: "home@example.org", worker: worker) {}]
+    let window = try #require(MacInbox(profile: "personal", connections: connections))
+    let observing = Task { await window.observe() }
+    defer { observing.cancel() }
+    try await waitFor { window.model.snapshot != nil }
+    let initial = try #require(window.model.snapshot)
+    while let page = window.model.snapshot?.nextPage {
+      await window.model.showOlder(page)
+      try await waitFor { window.model.snapshot?.nextPage != page }
+    }
+    let older = try #require(window.model.snapshot?.rows.last)
+    #expect(!initial.rows.contains { $0.id == older.id })
+    window.model.select(older.id)
+    let place = try #require(window.place)
+    observing.cancel()
+    await observing.value
+    let restored = try #require(
+      MacInbox(profile: "personal", connections: connections, restoring: place))
+    let reopening = Task { await restored.observe() }
+    defer { reopening.cancel() }
+    try await waitFor { restored.model.snapshot != nil }
+    #expect(restored.model.selection == older.id)
+  }
+
+  @Test(.timeLimit(.minutes(1))) @MainActor func macSelectionReturnsWithItsRecoveredMailbox()
+    async throws
+  {
+    let a = Gmail(count: 1), b = Gmail(count: 1)
+    var connections = [InboxConnection]()
+    for (name, store) in [("a", a), ("b", b)] {
+      let worker = await store.worker()
+      try await worker.refresh()
+      connections.append(InboxConnection(address: name + "@example.org", worker: worker) {})
+    }
+    let first = try #require(MacInbox(profile: "personal", connections: connections))
+    let observing = Task { await first.observe() }
+    defer { observing.cancel() }
+    try await waitFor { first.model.snapshot?.rows.count == 2 }
+    let id = try #require(
+      first.model.snapshot?.rows.first { $0.id.thread.scope == b.scope }?.id)
+    first.model.select(id)
+    let place = try #require(first.place)
+    observing.cancel()
+    await observing.value
+
+    await b.lock(true)
+    let restored = try #require(
+      MacInbox(profile: "personal", connections: connections, restoring: place))
+    let reopening = Task { await restored.observe() }
+    defer { reopening.cancel() }
+    try await waitFor { restored.model.snapshot != nil }
+    #expect(restored.model.selection == nil)
+    #expect(restored.place?.selected == place.selected)
+    await b.lock(false)
+    await restored.model.reconnect()
+    try await waitFor { restored.model.selection == id }
+  }
+
+  @Test @MainActor func macMailboxRemovalKeepsLocalDraftsAndRecoveryInTheirProfile() async throws {
+    let vault = DeliveryFixture()
+    let draft = try vault.draft()
+    let original = DraftRepository(vault)
+    _ = try await original.create(draft, profile: "personal")
+    let editor = try await original.open(id: draft.id, profile: "personal")
+    var edited = draft
+    edited.subject = "Local edits"
+    try editor.edit(edited)
+    try await editor.checkpoint()
+
+    let runtime = RefreshCoordinator(
+      outbox: vault.reopen(), workers: [], hold: { _ in false },
+      release: {}, route: { _ in nil }, reconcile: { _ in })
+    defer { runtime.retire() }
+    let account = Offline(draft.connection, account: vault.accountID).scope.account
+    #expect(runtime.matches(account: account, scopes: []))
+    let outgoing = MacOutgoing(profile: "personal", runtime: runtime, catalog: InterfaceCatalog()) {
+      _ in
+    }
+    #expect(MacInbox(profile: "work", connections: [], outgoing: outgoing) == nil)
+    let inbox = try #require(MacInbox(profile: "personal", connections: [], outgoing: outgoing))
+    await inbox.observe()
+    await outgoing.reload()
+    #expect(inbox.noMailboxes && !inbox.allows(.newMessage) && !inbox.allows(.refresh))
+    #expect(!inbox.canEditSearch(focused: true))
+    #expect(inbox.place?.profile == "personal" && outgoing.drafts == [draft])
+    #expect(try await runtime.drafts.recovered(profile: "work").isEmpty)
+    #expect(try await runtime.drafts.recovered(profile: "personal") == [edited])
+    let restored = try await runtime.drafts.open(id: draft.id, profile: "personal", restoring: true)
+    #expect(restored.value == edited)
+    vault.isCurrent = false
+    #expect(!runtime.matches(account: account, scopes: []))
+  }
+
+  @Test @MainActor func macDraftBadgeCountsOnlyOfflineOrActionableDrafts() async throws {
+    let vault = DeliveryFixture()
+    var deadlines = [String: Int]()
+    let runtime = RefreshCoordinator(
+      outbox: vault.reopen(), workers: [], hold: { _ in false },
+      release: {}, route: { _ in nil }, reconcile: { _ in },
+      reminders: { profile in profile == "personal" ? deadlines : [:] })
+    defer { runtime.retire() }
+    let outgoing = MacOutgoing(profile: "personal", runtime: runtime, catalog: InterfaceCatalog()) {
+      _ in
+    }
+    let draft = try vault.draft()
+    _ = try await runtime.drafts.create(draft, profile: "personal")
+    deadlines = [draft.id: 4_000_000_000_000, "deleted": 1]
+    await outgoing.reload()
+    #expect(outgoing.drafts.count == 1 && outgoing.draftBadge == 0)
+    deadlines[draft.id] = 1
+    await outgoing.reload()
+    #expect(outgoing.draftBadge == 1)
+    vault.access = .cached
+    await outgoing.reload()
+    #expect(outgoing.draftBadge == 1)
+    deadlines = [:]
+    await outgoing.reload()
+    #expect(outgoing.draftBadge == 1)
+    vault.access = .verified
+    _ = try await runtime.drafts.create(draft.copyForConflict(), profile: "personal")
+    await outgoing.reload()
+    #expect(outgoing.drafts.count == 2 && outgoing.draftBadge == 1)
+    vault.removed = true
+    await outgoing.reload()
+    #expect(outgoing.draftBadge == 2)
+  }
+
+  @Test @MainActor func macDraftBadgeFollowsReconciliationAndFailedFiles() async throws {
+    let vault = DeliveryFixture()
+    let runtime = RefreshCoordinator(
+      outbox: vault.reopen(), workers: [], hold: { _ in false },
+      release: {}, route: { _ in nil }, reconcile: { _ in })
+    defer { runtime.retire() }
+    let outgoing = MacOutgoing(profile: "personal", runtime: runtime, catalog: InterfaceCatalog()) {
+      _ in
+    }
+    let drafts = runtime.drafts
+    _ = try await drafts.create(vault.draft(), profile: "personal")
+    try await drafts.synchronize()
+    var draft = try vault.draft()
+    _ = try await drafts.create(draft, profile: "personal")
+    vault.loseReply = true
+    await #expect(throws: DraftFailure.unavailable) { try await drafts.synchronize() }
+    await outgoing.reload()
+    #expect(outgoing.drafts.count == 2 && outgoing.draftBadge == 1)
+    try await drafts.synchronize()
+    await outgoing.reload()
+    #expect(outgoing.draftBadge == 0)
+
+    let editor = try await drafts.open(id: draft.id, profile: "personal")
+    var file = DraftAsset(name: "report", type: "text/plain")
+    file.state = .failed
+    draft.attachments = [file]
+    try editor.edit(draft)
+    _ = try await editor.save()
+    try await drafts.synchronize()
+    await outgoing.reload()
+    #expect(outgoing.draftBadge == 1)
+    draft.attachments = nil
+    try editor.edit(draft)
+    _ = try await editor.save()
+    vault.refuseWrite = true
+    await #expect(throws: DraftFailure.unavailable) { try await drafts.synchronize() }
+    await outgoing.reload()
+    #expect(outgoing.draftBadge == 1)
+    vault.refuseWrite = false
+    try await drafts.synchronize()
+    await outgoing.reload()
+    #expect(outgoing.draftBadge == 0)
+  }
+
+  @Test(.timeLimit(.minutes(1))) @MainActor
+  func macDraftBadgeIncludesSaveDuringFailedPull() async throws {
+    let vault = DeliveryFixture()
+    let outbox = vault.reopen()
+    let drafts = outbox.repository
+    var draft = try vault.draft()
+    _ = try await drafts.create(draft, profile: "personal")
+    try await drafts.synchronize()
+    let editor = try await drafts.open(id: draft.id, profile: "personal")
+    let (pending, started) = AsyncStream.makeStream(of: Void.self)
+    let (gate, release) = AsyncStream.makeStream(of: Void.self)
+    defer { release.finish() }
+    vault.beforePull = {
+      started.finish()
+      for await _ in gate {}
+      #expect(drafts.requested)
+      throw DraftFailure.unavailable
+    }
+    let first = Task { try await drafts.synchronize() }
+    for await _ in pending {}
+    draft.subject = "Changed while offline"
+    try editor.edit(draft)
+    _ = try await editor.save()
+    await #expect(throws: DraftFailure.unavailable) {
+      release.finish()
+      try await drafts.synchronize()
+    }
+    await #expect(throws: DraftFailure.unavailable) { try await first.value }
+    #expect(outbox.draftWarnings([draft]) == [draft.id])
+    try await drafts.synchronize()
+    #expect(outbox.draftWarnings([draft]).isEmpty)
+  }
+
+  @Test @MainActor func macDraftBadgeKeepsWarningWhenRecoveryReadFails() async throws {
+    let vault = DeliveryFixture()
+    let outbox = vault.reopen()
+    let drafts = outbox.repository
+    let draft = try vault.draft()
+    _ = try await drafts.create(draft, profile: "personal")
+    vault.beforePull = {
+      vault.beforeRead = { throw DraftFailure.invalid }
+      throw DraftFailure.unavailable
+    }
+    await #expect(throws: DraftFailure.unavailable) { try await drafts.synchronize() }
+    #expect(vault.beforeRead == nil)
+    #expect(outbox.draftWarnings([draft]) == [draft.id])
+    try await drafts.synchronize()
+    #expect(outbox.draftWarnings([draft]).isEmpty)
+  }
+
+  @Test @MainActor func macReaderDistinguishesDatesWithinLastWeek() throws {
+    let source = URL(filePath: #filePath).deletingLastPathComponent()
+      .appending(path: "../../../../packages/localization/catalogs.bundle").standardizedFileURL
+    let suite = UUID().uuidString
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let catalog = InterfaceCatalog(directory: source, defaults: defaults)
+    catalog.override = "en"
+    let calendar = catalog.locale.calendar
+    let week = try #require(calendar.dateInterval(of: .weekOfYear, for: .now))
+    func header(_ days: Int) throws -> String {
+      let at = try #require(calendar.date(byAdding: .day, value: days, to: week.start))
+      return InboxMessage(
+        id: "m", threadId: "t", sender: "", address: "", subject: "", preview: "",
+        receivedAt: at.ISO8601Format(), labels: [], recipients: nil, attachment: nil, list: nil
+      ).readerTime(catalog)
+    }
+    let first = try header(-5)
+    let second = try header(-4)
+    #expect(first != second)
+    #expect(!first.contains("Last Week"))
+    let older = try #require(calendar.date(byAdding: .day, value: -400, to: week.start))
+    let year = older.formatted(.dateTime.year().locale(catalog.locale))
+    #expect(try header(-400).contains(year))
+    #expect(!first.contains(Date.now.formatted(.dateTime.year().locale(catalog.locale))))
+  }
+
+  @Test @MainActor func macEmptyOutboxReturnsToAllInboxes() async throws {
+    let vault = DeliveryFixture()
+    let runtime = RefreshCoordinator(
+      outbox: vault.reopen(), workers: [], hold: { _ in false },
+      release: {}, route: { _ in nil }, reconcile: { _ in })
+    defer { runtime.retire() }
+    let outgoing = MacOutgoing(profile: "personal", runtime: runtime, catalog: InterfaceCatalog()) {
+      _ in
+    }
+    let home = InboxConnection(address: "home@example.org", worker: Offline("home").worker()) {}
+    let other = InboxConnection(address: "other@example.org", worker: Offline("other").worker()) {}
+    let inbox = try #require(
+      MacInbox(
+        profile: "personal", connections: [home, other],
+        defaultSender: "other", outgoing: outgoing))
+    inbox.choose(1)
+    #expect(inbox.sender == "home")
+    outgoing.folder = .outbox
+    await outgoing.reload()
+    #expect(outgoing.folder == nil && inbox.sender == "other")
+    // Another device can change the default while the window stays open.
+    inbox.defaultSender = "home"
+    #expect(inbox.sender == "home")
+  }
+
+  private struct NoTransfer: RemoteImages {
+    func image(_ url: URL) async throws(MailboxFailure) -> Data? { nil }
+  }
+
+  @Test(.timeLimit(.minutes(1))) @MainActor func macRefusesIncompleteResponseMetadata() async throws
+  {
+    for kind in [Draft.Response.Kind.reply, .forward] {
+      var mailbox = Offline("home")
+      mailbox.cachedResponse =
+        kind == .reply
+        ? #"{"version":2,"id":"returned","text":"legacy","attachments":[]}"#
+        : #"{"version":2,"id":"returned","text":"partial","headers":{"from":"oliver@example.org"}}"#
+      let home = InboxConnection(address: "home@example.org", worker: mailbox.worker()) {}
+      let inbox = try #require(MacInbox(profile: "personal", connections: [home]))
+      let subscription = Task { await inbox.observe() }
+      defer { subscription.cancel() }
+      try await waitFor { inbox.model.snapshot != nil }
+      let id = try #require(inbox.model.snapshot?.rows.first { $0.id.message == "returned" }?.id)
+      inbox.model.select(id)
+      try await waitFor { inbox.model.body != nil }
+      await #expect(throws: DraftFailure.unavailable) {
+        _ = try await inbox.response(kind, selection: id) { NoTransfer() }
+      }
+      #expect(inbox.selectedID == id)
+    }
+  }
+
+  @Test(.timeLimit(.minutes(1))) @MainActor
+  func macSelectionKeepsProfileSenderAndRefreshesAllMailboxes() async throws {
+    var refreshed = [String]()
+    let home = InboxConnection(address: "home@example.org", worker: Offline("home").worker()) {
+      refreshed.append("home")
+    }
+    let other = InboxConnection(address: "other@example.org", worker: Offline("other").worker()) {
+      refreshed.append("other")
+    }
+    let inbox = try #require(
+      MacInbox(
+        profile: "personal", connections: [home, other],
+        sendable: ["home", "other"], defaultSender: "other",
+        profileAddresses: [home.address, other.address, "NEEDS-AUTH@example.org"]))
+    let subscription = Task { await inbox.observe() }
+    defer { subscription.cancel() }
+    try await waitFor { inbox.model.snapshot?.coverage.count == 2 }
+    let row = try #require(
+      inbox.model.snapshot?.rows.first {
+        $0.id.thread.scope.connection.id == "home" && $0.id.message == "returned"
+      })
+    inbox.model.select(row.id)
+    try await waitFor { inbox.allows(.replyAll) }
+    #expect(inbox.sender == "other")
+    #expect(!inbox.allows(.toggleRead) && !inbox.allows(.moveTo))
+    let (reply, reader) = try await inbox.response(.replyAll, selection: row.id) { NoTransfer() }
+    await reader.close()
+    #expect(reply.connection == "home" && reply.from == "home@example.org")
+    #expect(reply.to.map(\.address) == ["oliver@example.org", "guest@example.org"])
+    // Gmail's multipart hint can be true even when the complete inventory has no files.
+    #expect(row.message.attachment == true)
+    let (forward, source) = try await inbox.response(.forward, selection: row.id) { NoTransfer() }
+    await source.close()
+    #expect(forward.response?.kind == .forward && forward.attachments == nil)
+    inbox.model.messageZoom = MessageZoom(150)
+    inbox.model.select(nil)
+    #expect(inbox.model.messageZoom == nil)
+    await #expect(throws: DraftFailure.stale) {
+      _ = try await inbox.response(.reply, selection: row.id) { NoTransfer() }
+    }
+    await inbox.refresh()
+    #expect(refreshed == ["home", "other"])
+    inbox.choose(1)
+    #expect(inbox.sender == "home")
+    let fallback = try #require(
+      MacInbox(profile: "personal", connections: [home, other], sendable: ["other"]))
+    #expect(fallback.sender == "other")
+    fallback.choose(1)
+    #expect(fallback.sender == nil)
+  }
+
+  @Test(.timeLimit(.minutes(1))) @MainActor func macWindowsRestoreOnlyTheirOwnSelection()
+    async throws
+  {
+    let home = InboxConnection(address: "home@example.org", worker: Offline("home").worker()) {}
+    let work = InboxConnection(
+      address: "work@example.org", worker: Offline("work", profile: "work").worker()
+    ) {}
+    #expect(MacInbox(profile: "personal", connections: [home, work]) == nil)
+    let first = try #require(MacInbox(profile: "personal", connections: [home]))
+    let second = try #require(MacInbox(profile: "personal", connections: [home]))
+    first.choose(1)
+    let watch = Task { await first.observe() }
+    let peer = Task { await second.observe() }
+    defer { watch.cancel(); peer.cancel() }
+    try await waitFor { first.model.snapshot != nil && second.model.snapshot != nil }
+    #expect(!first.allows(.print) && !second.allows(.previousMessage))
+    first.run(.nextMessage)
+    let original = try #require(first.model.selection)
+    #expect(second.model.selection == nil && first.allows(.nextMessage))
+    second.run(.nextMessage)
+    second.run(.nextMessage)
+    #expect(second.model.selection != original && first.model.selection == original)
+    first.model.select(
+      try #require(first.model.snapshot?.rows.first { $0.message.id == "returned" }?.id))
+    try await waitFor { first.allows(.print) }
+    #expect(first.printPage?.0 == first.model.selection)
+    #expect(!first.allows(.archive) && !first.allows(.delete))
+    let encoded = try JSONEncoder().encode(#require(first.place))
+    let saved = try JSONDecoder().decode(MacPlace.self, from: encoded)
+    #expect(saved.view.mailbox == "home")
+    let restored = try #require(
+      MacInbox(profile: "personal", connections: [home], restoring: saved))
+    let other = try #require(MacInbox(profile: "work", connections: [work], restoring: saved))
+    let stale = MacPlace(
+      profile: "personal", view: saved.view,
+      selected: .init(mailbox: "home", id: "returned", epoch: "old", receivedAt: nil))
+    let replaced = try #require(
+      MacInbox(profile: "personal", connections: [home], restoring: stale))
+    let subscriptions = [restored, other, replaced].map { inbox in Task { await inbox.observe() } }
+    defer { subscriptions.forEach { $0.cancel() } }
+    try await waitFor { restored.place != nil && other.place != nil && replaced.place != nil }
+    #expect(restored.place == saved)
+    #expect(other.sender == "work" && other.model.selection == nil)
+    #expect(replaced.model.selection == nil)
+    watch.cancel()
+    await watch.value
+    #expect(first.model.snapshot == nil && second.model.selection != nil)
+    first.search("subject:returned")
+    #expect(first.canEditSearch(focused: true))
+    #expect(!first.canEditSearch(focused: false) && !first.allows(.refresh))
+    let search = Task { await first.observe() }
+    defer { search.cancel() }
+    try await waitFor { first.model.snapshot != nil }
+    #expect(first.model.snapshot?.rows.map(\.message.id) == ["returned"])
+    #expect(second.model.snapshot?.rows.count == 2 && second.model.selection != nil)
+  }
+#endif

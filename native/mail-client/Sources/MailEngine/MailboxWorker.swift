@@ -87,6 +87,7 @@ public actor MailboxWorker {
   }
 
   public nonisolated let scope: MailboxScope
+  package nonisolated let hasGmailArchive: Bool
   let mailbox: any MailboxStore
   let graph: GraphReader?
   let imap: IMAPReader?
@@ -251,6 +252,9 @@ public actor MailboxWorker {
     } else {
       imap = nil
     }
+    hasGmailArchive =
+      graph == nil && imap == nil
+      && (mailbox is any GmailTransport || mailbox is any GmailHistoryStore)
     scope = mailbox.scope
     owner = MailboxOwner(scope, profile: profile)
     self.now = now
@@ -281,6 +285,15 @@ public actor MailboxWorker {
       result.dropped = result.folders.first?.utf8.elementsEqual(requested.utf8) != true
     }
     result.cacheOnly = cacheOnly
+    if let imapState = state.imap {
+      if imapState.capabilities?.moves == true {
+        result.destinations = imapState.folders.resolving(choices).filter(\.selectable).map {
+          GmailLabel(id: $0.name, name: $0.name)
+        }
+      }
+    } else {
+      result.destinations = state.labels ?? []
+    }
     result.graph = state.isGraph
     result.pending =
       (state.imap?.pending?.count ?? state.pending?.count ?? 0) + (state.transfers?.count ?? 0)

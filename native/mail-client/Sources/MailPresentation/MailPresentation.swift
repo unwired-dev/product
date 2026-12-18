@@ -6,7 +6,7 @@ import Observation
 @Observable final class InboxModel {
   private let workers: [MailboxWorker]
   private let preferences: PreferenceStore?
-  private var window: SearchCoordinator?
+  private(set) var window: SearchCoordinator?
   private var reader: Task<Void, Never>?
   private(set) var loadedQuery: String?
   private(set) var snapshot: MailboxProjection?
@@ -29,6 +29,7 @@ import Observation
   var notices = Notices()
   var actionFailed: Bool { notices.spamRejected || failed || snapshot?.needsAttention == true }
   private var archived = false
+  func actionRefused() { failed = true }
   private(set) var lastChange = SearchCoordinator.Action.archive
   private let comparison: Bool
   var readOnly: Bool { comparison || snapshot?.cacheOnly != false }
@@ -98,7 +99,8 @@ import Observation
 
   func observe(
     profile: String, view: MailView = .inboxes, pins: Set<MailboxProjection.PinID> = [],
-    query: String = ""
+    query: String = "", initialPages: Int = 0,
+    restoring: @escaping @MainActor (MailboxProjection) -> MailboxProjection.ID? = { _ in nil }
   ) async {
     guard !Task.isCancelled else { return }
     let previous = window
@@ -122,12 +124,14 @@ import Observation
     }
     window = coordinator
     do {
-      try await coordinator.observe(view, pins: pins, query: query) { [weak self] value, ready in
+      try await coordinator.observe(view, pins: pins, query: query, initialPages: initialPages) {
+        [weak self] value, ready in
         guard let self, window === coordinator else { return }
         let subject = selected?.message.subject
         snapshot = value
         if value.spamRejected { failed = true }
         loadedQuery = query
+        if let id = restoring(value) { select(id) }
         if !saving { archived = ready }
         if subject != selected?.message.subject { assistance?.cancel() }
         if selection != nil && selected == nil { select(nil) }
@@ -243,11 +247,10 @@ import Observation
     guard canChange, let row = snapshot?.rows.first(where: { $0.id == id }),
       action != .toggleRead || canMarkRead(row), action != .spam || canSpam(row)
     else { return }
-    lastChange = action
     let report: @Sendable () -> Void = { [weak notices] in
       Task { @MainActor in notices?.spamRejected = true }
     }
-    apply(in: id.thread.scope) { window in
+    apply(action, in: id.thread.scope) { window in
       try await window.select([id])
       return try await window.apply(action, reportSpamFailure: report)
     }
@@ -259,8 +262,8 @@ import Observation
   }
 
   private func apply(
-    in scope: MailboxScope? = nil,
-    _ change: @escaping (SearchCoordinator) async throws -> SearchCoordinator.Outcome
+    _ action: SearchCoordinator.Action? = nil, in scope: MailboxScope? = nil,
+    change: @escaping (SearchCoordinator) async throws -> SearchCoordinator.Outcome
   ) {
     guard let window else { return }
     saving = true
@@ -270,6 +273,8 @@ import Observation
       do {
         let outcome = try await change(window)
         guard self.window === window else { return }
+        // Undo still belongs to the last change that went through.
+        if let action, outcome.changed > 0 { lastChange = action }
         failed = !outcome.failures.isEmpty
         await refresh(window)
         if self.window === window { await window.settleActions(in: scope) }

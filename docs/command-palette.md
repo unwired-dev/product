@@ -24,7 +24,11 @@ results never appear in the palette. The vocabulary lives in the
   state, offered whatever the provider allows. On the Mac, **Zoom In**, **Zoom
   Out** and **Actual Size** zoom the open message alone while the reader shows
   formatted mail, as View's items do
-  ([#2808](https://github.com/unwired-dev/product/issues/2808)). The preview
+  ([#2808](https://github.com/unwired-dev/product/issues/2808)). In the Mac
+  [Light](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=111-27859)
+  and [Dark](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=112-29563)
+  palettes, those three commands follow Pin or Unpin (⇧L) and show ⌘+, ⌘− and
+  ⌘0 in that order ([#3754](https://github.com/unwired-dev/product/issues/3754)). The preview
   Inbox's reader offers its Mark as Read or Unread. The palette never chooses a
   message on its own.
 - **Draft commands** act on the open Draft, under a Draft section named for its
@@ -82,7 +86,11 @@ results never appear in the palette. The vocabulary lives in the
   each in a fixed order. Typing narrows them: every typed word must start a word
   of the command's name or one of its common synonyms, fuzzily (`arch` finds
   Archive, `mv` finds Move to…, `folder` finds Move to…). Accents are ignored.
-  Nothing is personalized by usage.
+  Nothing is personalized by usage. In the Swift Mac client, an Inbox window with an
+  open Draft lists only Archive, Mark as Read or Unread and All Inboxes below the Draft
+  commands until something is typed, as the
+  [frame](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=111-28586) shows;
+  typing searches every command. Attach File… shows ⇧⌘A there.
 - The targets are fixed when the palette opens. Before a command runs, the
   palette checks that the same message still offers it; one whose message left
   the reader meanwhile shows No longer available instead of acting on another.

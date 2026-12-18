@@ -4,6 +4,10 @@ import MailDomain
 
 /// A single open message. Only immutable presentation values go to the host.
 public actor MessageReader {
+  package static func printPage(_ message: InboxMessage, body: ReaderBody) -> String {
+    printedMessage(message, body: body)
+  }
+
   public nonisolated let body: ReaderBody
   public nonisolated let attachments: [ReceivedAttachment]
   /// A refused attachment grant still leaves the message text available.
@@ -17,6 +21,7 @@ public actor MessageReader {
   }
   nonisolated let context: Context?
   package nonisolated let correspondence: [String: String]?
+  package nonisolated let attachmentInventoryComplete: Bool
   nonisolated let messageID: String?
   public nonisolated let invitation: Invitation?
   // Presentation reads the parsed event without depending on MailContent.
@@ -48,7 +53,7 @@ public actor MessageReader {
   private var budget: ImageBudget
 
   init(
-    body: ReaderBody, sender: String?, attachments: [ReceivedAttachment] = [],
+    body: ReaderBody, sender: String?, attachments: [ReceivedAttachment]? = nil,
     attachmentFailure: MailboxFailure? = nil, downloads: Downloads? = nil,
     context: Context? = nil, calendar: String? = nil, headers: ActionHeaders? = nil,
     transfer: @escaping @Sendable () -> any RemoteImages,
@@ -65,7 +70,8 @@ public actor MessageReader {
     unsubscribe = fields?.offer
     self.body = body
     self.sender = sender
-    self.attachments = attachments
+    self.attachments = attachments ?? []
+    attachmentInventoryComplete = attachments != nil && attachmentFailure == nil
     self.attachmentFailure = attachmentFailure
     self.downloads = downloads
     self.makeTransfer = transfer
@@ -232,7 +238,7 @@ public actor MessageReader {
     }
   }
 
-  private func attachmentBytes(at index: Int) async throws -> Data {
+  package func attachmentBytes(at index: Int) async throws -> Data {
     try check()
     guard let downloads, attachments.indices.contains(index) else {
       throw MailboxFailure.unavailable

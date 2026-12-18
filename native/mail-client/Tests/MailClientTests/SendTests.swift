@@ -12,6 +12,7 @@ import Testing
 // Only storage, time, Convex and providers are synthetic. Each restart discards
 // every engine object. The provider accepts duplicates so the trace exposes them.
 @MainActor final class DeliveryFixture: DraftFixture, SMTPDelivery, UnsubscribeOperations {
+  var isCurrent = true
   var generation = "session"
   var requestsDocument: String?
   var requestsRevision = 0
@@ -238,6 +239,45 @@ import Testing
     return try await processor.list(profile: "personal").first
   }
 }
+
+#if os(macOS)
+  @Test @MainActor func macOutboxUndoRestoresOnlyTheSendingProfilesDraft() async throws {
+    let vault = DeliveryFixture()
+    let entry = try await vault.admit()
+    let runtime = RefreshCoordinator(
+      outbox: vault.reopen(), workers: [], hold: { _ in false },
+      release: {}, route: { _ in nil }, reconcile: { _ in })
+    defer { runtime.retire() }
+    var opened = [Draft]()
+    let personal = MacOutgoing(profile: "personal", runtime: runtime, catalog: InterfaceCatalog()) {
+      opened.append($0)
+    }
+    let work = MacOutgoing(profile: "work", runtime: runtime, catalog: InterfaceCatalog()) {
+      opened.append($0)
+    }
+    await work.reload()
+    await work.undo(entry)
+    #expect(work.entries.isEmpty && opened.isEmpty)
+    await personal.reload()
+    #expect(personal.entries == [entry] && personal.drafts.isEmpty)
+    personal.folder = .outbox
+    await personal.undo(entry)
+    #expect(personal.entries.isEmpty && personal.folder == nil)
+    #expect(opened == [entry.draft] && personal.drafts == opened)
+    await work.reload()
+    #expect(work.drafts.isEmpty && vault.submissions.isEmpty)
+  }
+
+  @Test @MainActor func macOutgoingTextIncludesTableCells() throws {
+    let cell = #"{"blocks":[{"kind":"paragraph","spans":[{"text":"CELL"}]}]}"#
+    func row(_ a: String, _ b: String) -> String {
+      "[" + [a, b].map { cell.replacing("CELL", with: $0) }.joined(separator: ",") + "]"
+    }
+    let table = #"{"kind":"table","rows":["# + row("Day", "Room") + "," + row("Monday", "4") + "]}"
+    let block = try JSONDecoder().decode(Draft.Block.self, from: Data(table.utf8))
+    #expect(MacOutgoing.text(block) == "Day\tRoom\nMonday\t4")
+  }
+#endif
 
 @Test @MainActor func aliasesBelongToOneActiveMailboxIncarnation() async throws {
   let vault = DeliveryFixture()

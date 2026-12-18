@@ -2,8 +2,9 @@ import Foundation
 import MailContent
 import MailDomain
 
+// A missing attachment inventory cannot be forwarded as a confirmed empty list.
 typealias ReaderContent = (
-  ReaderBody, [ReceivedAttachment], MailboxFailure?, String?, ActionHeaders?
+  ReaderBody, [ReceivedAttachment]?, MailboxFailure?, String?, ActionHeaders?
 )
 
 struct CachedBody: Codable {
@@ -217,9 +218,10 @@ extension MailboxWorker {
     // offering a download so a replacement at that path cannot be opened.
     let identified =
       cached?.attachments?.allSatisfy { GraphReader.valid($0.providerID ?? "") } == true
-    let files = identified ? (cached?.attachments ?? []) : []
+    let files = identified ? cached?.attachments : nil
     let fallback = saved?.body
-    let readable = fallback?.rich != nil || fallback?.plainText.isEmpty == false || !files.isEmpty
+    let readable =
+      fallback?.rich != nil || fallback?.plainText.isEmpty == false || files?.isEmpty == false
     let complete = readable && identified && saved?.complete == true
     if let fallback, readable,
       access.cacheOnly || complete && (!actions || cached?.headers?.correspondence != nil)

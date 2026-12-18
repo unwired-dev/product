@@ -1,4 +1,4 @@
-#if PILOT_TESTING || (os(iOS) && REGISTRATION)
+#if PILOT_TESTING || os(macOS) || (os(iOS) && REGISTRATION)
   import MailDomain
   import SwiftUI
   import WebKit
@@ -24,6 +24,8 @@
     // A Mac selection can take one fresh, fully loaded blank view. Never return a
     // used view to the spare slot, even when two windows open messages together.
     #if os(macOS)
+      @AppStorage("UnwiredMessageZoom") private var zoom = 100
+      var overrideZoom: Int?
       private static var spare: (view: WKWebView, delegate: Coordinator)?
     #endif
 
@@ -155,7 +157,9 @@
       }
     #else
       func makeNSView(context: Context) -> WKWebView { makeView(context) }
-      func updateNSView(_ nsView: WKWebView, context: Context) {}
+      func updateNSView(_ nsView: WKWebView, context: Context) {
+        nsView.pageZoom = CGFloat(min(300, max(50, overrideZoom ?? zoom))) / 100
+      }
       static func dismantleNSView(_ view: WKWebView, coordinator: Coordinator) {
         view.navigationDelegate = nil
         view.stopLoading()

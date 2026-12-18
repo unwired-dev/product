@@ -9,12 +9,15 @@ import MailDomain
   public enum Action: Sendable { case archive, read }
   public let outbox: OutboxProcessor
   public let workers: [MailboxWorker]
+  package let reminders: (String) async -> [String: Int]
+  public var outgoingChanged: (() -> Void)?
   public var drafts: DraftRepository { outbox.repository }
 
+  public var accountID: String { drafts.vault.accountID }
+
   public func matches(account: MailboxScope.Account, scopes: [MailboxScope]) -> Bool {
-    guard !retired, drafts.vault.accountID == account.id, workers.map(\.scope) == scopes,
-      let first = scopes.first
-    else { return false }
+    guard !retired, accountID == account.id, workers.map(\.scope) == scopes else { return false }
+    guard let first = scopes.first else { return outbox.vault.isCurrent }
     // Draft access also checks the Trusted Device and Profile ownership.
     return (try? drafts.vault.profile(first.connection.id)) == first.profile
   }
@@ -44,7 +47,8 @@ import MailDomain
     hold: @escaping (@escaping @MainActor () -> Void) -> Bool,
     release: @escaping () -> Void, route: @escaping (String) -> String?,
     refreshReminderPreferences: @escaping () async -> Void = {},
-    reconcile: @escaping ([(MailboxScope, Int?)]) async -> Void
+    reconcile: @escaping ([(MailboxScope, Int?)]) async -> Void,
+    reminders: @escaping (String) async -> [String: Int] = { _ in [:] }
   ) {
     self.outbox = outbox
     self.workers = workers.filter { $0.scope.account.id == outbox.repository.vault.accountID }
@@ -53,9 +57,12 @@ import MailDomain
     self.route = route
     self.refreshReminderPreferences = refreshReminderPreferences
     self.reconcile = reconcile
+    self.reminders = reminders
     outbox.activeMailbox = { [workers = self.workers] scope in workers.first { $0.scope == scope } }
+    outbox.repository.syncWarningsChanged = { [weak self] in self?.outgoingChanged?() }
     outbox.repository.committed = { [weak self] revision, document, draftsChanged in
       self?.pending(revision, document)
+      self?.outgoingChanged?()
       if draftsChanged { Task { await self?.updateNotifications() } }
     }
   }

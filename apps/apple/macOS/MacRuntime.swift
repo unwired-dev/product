@@ -1,0 +1,348 @@
+import AppleAdapters
+import Foundation
+import MailDomain
+import MailEngine
+import MailPresentation
+import Observation
+
+@MainActor @Observable final class MacRuntime {
+  static let shared = MacRuntime()
+  private init() {}
+  private(set) var mail: MacMail?
+
+  #if PILOT_TESTING
+    @ObservationIgnored private var bootstrap: Task<Void, Never>?
+  #endif
+
+  func start() {
+    #if PILOT_TESTING
+      guard bootstrap == nil else { return }
+      bootstrap = Task {
+        do {
+          let connections = try await pilotConnections().filter { $0.workers.count == 1 }
+          let workers = connections.flatMap(\.workers)
+          let scopes = workers.map(\.scope)
+          let draftScopes = MacInboxFixture.draftScopes(for: scopes)
+          let storage = try MacPilotDrafts(
+            mailboxes: zip(workers, connections).map { ($0.scope, $1.address) },
+            draftScopes: draftScopes)
+          // Synthetic mail has no Private Sync service. Its local Drafts are the source of truth.
+          let repository = DraftRepository(storage, automaticSync: false)
+          if MacInboxFixture.seedsDrafts(for: scopes), try await storage.read().document == nil {
+            let sender = Draft.Sender(
+              connection: "personal", address: MacInboxFixture.personal.address)
+            for subject in ["Saturday dinner", "Photos from the wedding"] {
+              var draft = sender.message()
+              draft.subject = subject
+              _ = try await repository.create(draft, profile: "personal")
+            }
+          }
+          let refresh = RefreshCoordinator(
+            outbox: try repository.outbox(), workers: workers,
+            hold: { _ in false }, release: {}, route: { _ in nil }, reconcile: { _ in })
+          guard await refresh.resumeDelivery(foreground: true), !Task.isCancelled else {
+            refresh.retire()
+            throw MailboxFailure.unavailable
+          }
+          let profiles = Set(draftScopes.map { $0.profile ?? "personal" })
+          let identities = zip(workers, connections).map { worker, connection in
+            MacIdentity(
+              profile: worker.scope.profile ?? "personal", id: worker.scope.connection.id,
+              address: connection.address, available: true, chosen: false)
+          }
+          mail = MacMail(
+            refresh: refresh, connections: connections, identities: identities,
+            profiles: ["personal": "Personal", "work": "Work"].filter { profiles.contains($0.key) },
+            profileStyles: ["personal": ("person", nil), "work": ("laptop", nil)],
+            startupProfile: "personal", places: storage.places, collections: storage)
+        } catch {
+          if !Task.isCancelled { bootstrap = nil }
+        }
+      }
+    #elseif REGISTRATION
+      let session = ApplicationSession.shared
+      session.refreshChanged = { [weak self] in self?.update() }
+      session.activate()
+    #endif
+  }
+
+  func stop() {
+    #if PILOT_TESTING
+      bootstrap?.cancel()
+      bootstrap = nil
+      mail?.refresh.retire()
+    #elseif REGISTRATION
+      let session = ApplicationSession.shared
+      session.refreshChanged = nil
+      session.suspend(locked: true)
+    #endif
+    mail = nil
+  }
+
+  #if REGISTRATION
+    private func update() {
+      let session = ApplicationSession.shared
+      do {
+        guard let refresh = session.refresh, let adapter = session.adapter,
+          case .account(let current) = try adapter.state(), !current.pendingDevice,
+          refresh.matches(
+            account: current.account, scopes: try session.stores(current, adapter).map(\.scope))
+        else {
+          replaceMail(nil)
+          // A locked account keeps the text for its next runtime. A signed-out one does not.
+          switch try? session.adapter?.state() {
+          case .account, nil: break
+          default: unsaved = []
+          }
+          return
+        }
+        // A failed Draft publication stays local until a later activation or reconnect.
+        Task { try? await refresh.drafts.synchronize() }
+        // Activation and reconnect both publish the refreshed session, including when workers are reused.
+        let account = current.account
+        if let mail, mail.refresh === refresh, mail.assistance === session.assistance {
+          // A new Default Sending Identity keeps the workers, windows and Drafts. When it
+          // cannot be read, drop only the default, because it may have been withdrawn.
+          mail.identities =
+            (try? adapter.macWindows(account: account).identities)
+            ?? mail.identities.map {
+              MacIdentity(
+                profile: $0.profile, id: $0.id, address: $0.address, available: $0.available,
+                chosen: false)
+            }
+          for window in UnwiredMac.shared.inboxes where window.mail === mail {
+            guard let inbox = window.inbox else { continue }
+            inbox.defaultSender = mail.defaultSender(inbox.profile)
+          }
+          mail.synchronizeCollections()
+          return
+        }
+        let windows = try adapter.macWindows(account: account)
+        var profiles = ["default": session.catalog.text("profiles.primary")]
+        var styles = [String: (icon: String?, color: String?)]()
+        for profile in try adapter.profiles(account: account.id) {
+          profiles[profile.id] = profile.name
+          styles[profile.id] = (profile.icon, profile.color)
+        }
+        let connections = try refresh.workers.map { worker in
+          guard let profile = worker.scope.profile, profiles[profile] != nil else {
+            throw MailboxFailure.invalidated
+          }
+          return InboxConnection(
+            address: try windows.address(worker.scope), worker: worker,
+            assistance: session.assistance
+          ) {
+            session.activate()
+          }
+        }
+        // Drafts from removed mailboxes still belong to the Default Profile.
+        replaceMail(
+          MacMail(
+            refresh: refresh, connections: connections, identities: windows.identities,
+            profiles: profiles, profileStyles: styles, startupProfile: "default",
+            places: windows.places,
+            collections: try adapter.collections(account: account), assistance: session.assistance))
+        refresh.drafts.adopt(unsaved)
+        unsaved = []
+        mail?.synchronizeCollections()
+      } catch { replaceMail(nil) }
+    }
+
+    /// Text from composers that a registration change closed. Removing a mailbox leaves no
+    /// runtime for a while, so it waits here for the account's next repository.
+    @ObservationIgnored private var unsaved = [UnsavedDraft]()
+
+    private func replaceMail(_ next: MacMail?) {
+      unsaved += UnwiredMac.shared.windows.compactMap { $0.composer?.retire() }
+      mail = next
+    }
+  #endif
+}
+
+@MainActor @Observable final class MacMail {
+  private(set) var version = 0
+  enum Recovery { case idle, checking, pending }
+  var recovery = Recovery.idle
+  let collections: [String: MailCollections]
+  #if PILOT_TESTING
+    let loadedAt = Date.now
+  #endif
+  let refresh: RefreshCoordinator
+  fileprivate let assistance: AssistanceSettings?
+  let connections: [InboxConnection]
+  fileprivate(set) var identities: [MacIdentity]
+  let profiles: [String: String]
+  let profileStyles: [String: (icon: String?, color: String?)]
+  private let fallback: String
+  private var startupKey: String {
+    "dev.unwired.preference.startup-profile:" + refresh.accountID
+  }
+  var startupProfile: String {
+    get {
+      guard let id = UserDefaults.standard.string(forKey: startupKey), profiles[id] != nil else {
+        return fallback
+      }
+      return id
+    }
+    set {
+      guard profiles[newValue] != nil else { return }
+      UserDefaults.standard.set(newValue, forKey: startupKey)
+    }
+  }
+  private let places: MacWindowPlaces
+
+  fileprivate init(
+    refresh: RefreshCoordinator, connections: [InboxConnection], identities: [MacIdentity],
+    profiles: [String: String], profileStyles: [String: (icon: String?, color: String?)],
+    startupProfile: String, places: MacWindowPlaces, collections: any CollectionOperations,
+    assistance: AssistanceSettings? = nil
+  ) {
+    self.collections = Dictionary(
+      uniqueKeysWithValues: profiles.keys.map { profile in
+        (profile, MailCollections(collections, profile: profile, workers: refresh.workers))
+      })
+    self.refresh = refresh
+    self.connections = connections
+    self.identities = identities
+    self.profiles = profiles
+    self.profileStyles = profileStyles
+    fallback = startupProfile
+    self.places = places
+    self.assistance = assistance
+    refresh.outgoingChanged = { [weak self] in self?.version += 1 }
+  }
+
+  func defaultSender(_ profile: String) -> String? {
+    identities.first { $0.profile == profile && $0.chosen }?.id
+  }
+
+  func profile(_ connection: InboxConnection) -> String {
+    connection.workers.first?.scope.profile ?? "personal"
+  }
+
+  func pinsChanged() {
+    version += 1
+    #if REGISTRATION
+      synchronizeCollections()
+    #endif
+  }
+
+  #if REGISTRATION
+    @ObservationIgnored private var syncing = false
+    @ObservationIgnored private var syncAgain = false
+
+    // Serialize passes across Profiles because they share one encrypted collection document.
+    func synchronizeCollections() {
+      guard !syncing else { syncAgain = true; return }
+      syncing = true
+      Task {
+        defer { syncing = false }
+        repeat {
+          syncAgain = false
+          for collection in collections.values {
+            guard MacRuntime.shared.mail === self else { return }
+            // Offline edits stay committed for the next activation or reconnect.
+            try? await collection.synchronize()
+          }
+          version += 1
+        } while syncAgain
+      }
+    }
+  #endif
+
+  enum DraftSource {
+    case new(String)
+    case response(Draft)
+    case existing(Draft, restoring: Bool = false)
+  }
+
+  func composer(
+    _ source: DraftSource, profile owner: String, window: Bool,
+    expand: ((DraftRevision) async throws -> Void)?
+  ) async throws -> ComposerModel {
+    guard MacRuntime.shared.mail === self, profiles[owner] != nil else { throw DraftFailure.stale }
+    let senders = identities.filter { $0.profile == owner && $0.available }.map {
+      Draft.Sender(connection: $0.id, address: $0.address)
+    }
+    let draft: Draft
+    let restoring: Bool
+    switch source {
+    case .existing(let saved, let recover):
+      // The repository checks Profile ownership even after the From mailbox is removed.
+      draft = saved
+      restoring = recover
+    case .response(let response):
+      guard
+        senders.contains(where: {
+          $0.connection == response.connection && $0.address == response.from
+        })
+      else { throw DraftFailure.unavailable }
+      draft = try await refresh.drafts.create(response, profile: owner).draft
+      restoring = false
+    case .new(let connection):
+      guard let identity = identities.first(where: { $0.profile == owner && $0.id == connection }),
+        identity.available || identity.chosen
+      else { throw DraftFailure.unavailable }
+      let sender = Draft.Sender(connection: connection, address: identity.address)
+      draft = try await refresh.drafts.create(sender.message(), profile: owner).draft
+      restoring = false
+    }
+    let editor = try await refresh.drafts.open(id: draft.id, profile: owner, restoring: restoring)
+    guard MacRuntime.shared.mail === self, editor.value == draft else { throw DraftFailure.stale }
+    return ComposerModel(
+      session: editor, senders: senders, assistance: assistance, window: window, expand: expand
+    ) {
+      [weak self] revision in
+      guard let self, MacRuntime.shared.mail === self else { throw DraftFailure.stale }
+      let entry = try await self.refresh.outbox.admit(revision, profile: owner)
+      guard MacRuntime.shared.mail === self else { return }
+      let app = UnwiredMac.shared
+      var targets = app.inboxes.filter { $0.mail === self && $0.inbox?.profile == owner }
+      if targets.isEmpty {
+        let target = app.make(.inbox)
+        target.select(owner)
+        target.show()
+        targets = [target]
+      }
+      for target in targets { target.inbox?.outgoing?.admitted(entry) }
+    }
+  }
+
+  func place(token: String) throws -> Data? {
+    guard MacRuntime.shared.mail === self else { throw MailboxFailure.invalidated }
+    return try places.place(token: token)
+  }
+
+  func savePlace(_ data: Data, token: String) throws {
+    guard MacRuntime.shared.mail === self else { throw MailboxFailure.invalidated }
+    try places.savePlace(data, token: token)
+  }
+}
+
+#if PILOT_TESTING
+  import MailScenarios
+
+  func designConnections(trace: PilotTrace, identifier: String, design: String) async throws
+    -> [InboxConnection]
+  {
+    // Earlier synthetic caches have Lisbon read and Revolut unread.
+    let empty = design == "no-mail"
+    let name = identifier + (empty ? ".design-no-mail-v2" : ".design-v5")
+    let directory = URL.applicationSupportDirectory.appending(path: name)
+    try await createDirectory(directory)
+    var connections = [InboxConnection]()
+    for (index, fixture) in MacInboxFixture.allCases.enumerated() {
+      if fixture == .work && design == "empty" { continue }
+      let provider = try fixture.provider(trace: trace, directory: directory, empty: empty)
+      let store = PilotMailbox(
+        provider: provider, directory: directory, identifier: name, slot: index)
+      let seed = try fixture.seed(trace: trace, empty: empty)
+      try await store.prepare(seed: seed.document, bodies: seed.bodies)
+      await store.reconnect()
+      let worker = MailboxWorker(mailbox: store, profile: fixture.rawValue)
+      connections.append(
+        InboxConnection(address: fixture.address, worker: worker) { await store.reconnect() })
+    }
+    return connections
+  }
+#endif

@@ -1727,3 +1727,86 @@ final class ImportedAssets: @unchecked Sendable {
   func remove(_ removed: Set<String>) { lock.withLock { ids.subtract(removed) } }
   func contains(_ id: String) -> Bool { lock.withLock { ids.contains(id) } }
 }
+
+#if DEBUG && os(macOS)
+  // The signed pilot has no registration. Keep its local transactions and checkpoint
+  // tokens identical to DraftAccess, with a separate directory and Keychain service.
+  public struct PilotDraftStore: Sendable {
+    private let store: PrivateInboxStore
+    private let owner: String
+
+    public init(owner: String) throws {
+      guard let identifier = Bundle.main.bundleIdentifier,
+        identifier.hasPrefix("dev.unwired.mock."),
+        !owner.isEmpty, owner.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "-" })
+      else { throw PrivateInboxError.unavailable }
+      self.owner = owner
+      let name = identifier + ".drafts." + owner
+      store = PrivateInboxStore(
+        directory: URL.applicationSupportDirectory.appending(path: name), service: name)
+    }
+
+    public func pins() async throws -> (revision: Int, document: String?) {
+      try await store.perform { try $0.openPinDocument(owner: owner) }
+    }
+
+    public func savePins(_ document: String, expected: Int) async throws -> Int {
+      try await store.perform {
+        try $0.commitPinDocument(owner: owner, expectedRevision: expected, document: document)
+      }
+    }
+
+    public func windowPlaces() throws -> (revision: Int, document: String?) {
+      try store.openWindowPlaceDocument(owner: owner)
+    }
+
+    public func saveWindowPlaces(_ document: String, expected: Int) throws {
+      _ = try store.commitWindowPlaceDocument(
+        owner: owner, expectedRevision: expected, document: document)
+    }
+
+    public func read() async throws -> (revision: Int, document: String?) {
+      try await store.perform { try $0.openDraftDocument(owner: owner) }
+    }
+
+    public func commit(
+      _ document: String, expected: Int, keep: [String], consuming: String?,
+      closingEmpty: (id: String, tokens: Set<String>)?
+    ) async throws -> Int {
+      try await store.perform {
+        try $0.commitDraftDocument(
+          owner: owner, expectedRevision: expected, document: document,
+          keep: keep, consuming: consuming, closingEmpty: closingEmpty)
+      }
+    }
+
+    public func recoveries() async throws -> [(id: String, document: String, token: String)] {
+      try await store.perform { try $0.openCheckpoints(owner: owner) }
+    }
+
+    public func journal(id: String, document: String, assets: [String]) async throws -> String {
+      try await store.perform {
+        try $0.writeCheckpoint(owner: owner, id: id, document: document, assets: assets)
+      }
+    }
+
+    public func forget(id: String, token: String) async throws {
+      try await store.perform { try $0.removeComposerRecovery(id: id, matching: token) }
+    }
+
+    public func pickedBytes(_ url: URL) async throws -> Data {
+      try await store.perform { _ in try RegistrationStore.pickedBytes(url) }
+    }
+
+    public func store(id: String, bytes: Data) async throws -> String {
+      try await store.perform {
+        try $0.importDraftAsset(owner: owner, id: id, bytes: bytes, pending: false, immutable: true)
+          .digest
+      }
+    }
+
+    public func bytes(id: String, digest: String) async throws -> Data {
+      try await store.perform { try $0.readDraftAsset(owner: owner, id: id, digest: digest) }
+    }
+  }
+#endif
