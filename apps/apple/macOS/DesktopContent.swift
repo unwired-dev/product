@@ -356,7 +356,7 @@ private struct DesktopSettings: View {
       }
       .padding(.horizontal, 8).frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
       .background(
-        selection == name ? Color.primary.opacity(0.12) : .clear, in: .rect(cornerRadius: 6)
+        selection == name ? colors.selection : .clear, in: .rect(cornerRadius: 6)
       )
       .contentShape(Rectangle())
     }

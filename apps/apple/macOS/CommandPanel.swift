@@ -295,8 +295,8 @@ struct CommandPanel: View {
         if moving {
           HStack {
             Button(action: escape) {
-              HStack(spacing: 5) {
-                Image(systemName: "chevron.left").font(.system(size: 10)).frame(width: 10)
+              HStack(spacing: 4) {
+                Image(systemName: "chevron.left").font(.system(size: 10)).frame(width: 14)
                   .accessibilityHidden(true)
                 Text(catalog.text("commands.back"))
               }
@@ -370,7 +370,7 @@ struct CommandPanel: View {
   }
 
   private var separator: some View {
-    Divider().padding(.horizontal, 8).frame(height: 9)
+    colors.rule.frame(height: 1).padding(.horizontal, 8).frame(height: 9)
   }
 
   // The disabled command is dimmed, but its explanation must retain full contrast.

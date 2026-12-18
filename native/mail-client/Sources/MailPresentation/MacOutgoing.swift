@@ -125,8 +125,9 @@
           Label {
             Text(self.catalog.text(label)).fontWeight(folder == target ? .semibold : .regular)
           } icon: {
-            Image(systemName: symbol).foregroundStyle(colors.ink).accessibilityHidden(true)
-          }
+            Image(systemName: symbol).frame(width: 16).foregroundStyle(colors.ink)
+              .accessibilityHidden(true)
+          }.labelIconToTitleSpacing(8)
           Spacer()
           if count > 0 {
             Text(count, format: .number).foregroundStyle(
@@ -268,7 +269,7 @@
           Label(
             catalog.text("outbox.notReturned", values: ["subject": title(refused.draft)]),
             systemImage: "exclamationmark.triangle.fill"
-          ).labelIconToTitleSpacing(10).font(.title3).lineLimit(1)
+          ).labelIconToTitleSpacing(13).font(.title3).lineLimit(1)
           Button(catalog.text("outbox.tryAgain")) { Task { await self.undo(refused) } }
             .buttonStyle(.plain).font(.title2).fixedSize()
             .foregroundStyle(colors.scheme == .light ? colors.ink : colors.primary)
@@ -296,7 +297,8 @@
               Text(catalog.text("message.to", values: to)).font(.subheadline)
                 .foregroundStyle(colors.secondary).padding(.top, 2)
             }
-            colors.rule.frame(height: 1).padding(.top, 13).padding(.bottom, 16)
+            colors.rule.frame(height: 1).padding(.top, 13)
+              .padding(.bottom, folder == .drafts ? 12 : 16)
             VStack(alignment: .leading, spacing: 14) {
               ForEach(draft.body.indices, id: \.self) { index in
                 Text(draft.body[index].spans?.map(\.text).joined() ?? "")

@@ -54,7 +54,8 @@
     public var body: some View {
       Group {
         if let symbol = Self.symbols[style?.icon ?? ""] {
-          Image(systemName: symbol).font(.system(size: 10)).accessibilityHidden(true)
+          Image(systemName: symbol).symbolRenderingMode(.monochrome).font(.system(size: 10))
+            .accessibilityHidden(true)
         } else {
           Text(String(name.prefix(1)).uppercased()).font(.system(size: 11, weight: .semibold))
             .accessibilityHidden(true)
