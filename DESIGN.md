@@ -808,8 +808,9 @@ form accessories, keyboards, status bar).
   An edited row says Waiting to sync until Private Sync confirms it. When two
   devices changed the same value, a Status Card directly above its group offers
   Keep This iPhone (or iPad) and Keep with the other device's name, and each
-  version has a row with its device and time. Until the person chooses, the
-  [quieter value applies](docs/adr/profiles.md#amendment--2026-12-18-unresolved-quiet-conflicts)
+  version has a row with its device and time. Until the person chooses, a
+  notification is held back when
+  [either version would hold it back](docs/adr/profiles.md#amendment--2026-12-18-unresolved-quiet-conflicts)
   ([iPhone](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3259-2670),
   [iPad](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3260-6616),
   [#4378](https://github.com/unwired-dev/product/issues/4378)).

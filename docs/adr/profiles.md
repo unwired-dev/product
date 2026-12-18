@@ -171,10 +171,14 @@ Core Spotlight mail indexing is separately off by default and stored as a device
 The product owner decided what applies while two Trusted Devices' changes to the
 same Quiet or Quiet Schedule value wait for an explicit choice
 ([ADR 0022](product-sync.md#adr-0022-save-workflow-preferences-offline-with-explicit-conflicts)):
-the quieter value, the one that holds back more notifications, such as Quiet over
-Notify or an end at 7:30 over 7:00. An unresolved conflict therefore never shows a
-notification that one device was told to hold back. The choice then applies on
-every Trusted Device.
+the quieter result. Compare whole versions, not single fields: a version is the
+Profile's Quiet state and Quiet Schedule with one device's values in every
+conflicting field. A notification is held back when either version would hold it
+back. So Quiet wins over Notify, an end at 7:30 wins over 7:00, 21:00–07:00 and
+22:00–08:00 together hold back 21:00–08:00, and 09:00–10:00 and 17:00–18:00 hold
+back both periods and nothing between them. An unresolved conflict therefore never
+shows a notification that one device was told to hold back. The choice then applies
+on every Trusted Device.
 
 ## ADR 0055: Integrate Profile-scoped Settings behind the release gate
 
