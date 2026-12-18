@@ -92,16 +92,24 @@ import Observation
         Task { try? await refresh.drafts.synchronize() }
         // Activation and reconnect both publish the refreshed session, including when workers are reused.
         let account = current.account
-        let windows = try adapter.macWindows(account: account)
         if let mail, mail.refresh === refresh, mail.assistance === session.assistance {
-          // A new Default Sending Identity keeps the workers, windows and Drafts.
-          mail.identities = windows.identities
-          for inbox in UnwiredMac.shared.inboxes.compactMap(\.inbox) {
+          // A new Default Sending Identity keeps the workers, windows and Drafts. When it
+          // cannot be read, drop only the default, because it may have been withdrawn.
+          mail.identities =
+            (try? adapter.macWindows(account: account).identities)
+            ?? mail.identities.map {
+              MacIdentity(
+                profile: $0.profile, id: $0.id, address: $0.address, available: $0.available,
+                chosen: false)
+            }
+          for window in UnwiredMac.shared.inboxes where window.mail === mail {
+            guard let inbox = window.inbox else { continue }
             inbox.defaultSender = mail.defaultSender(inbox.profile)
           }
           mail.synchronizeCollections()
           return
         }
+        let windows = try adapter.macWindows(account: account)
         var profiles = ["default": session.catalog.text("profiles.primary")]
         var styles = [String: (icon: String?, color: String?)]()
         for profile in try adapter.profiles(account: account.id) {
