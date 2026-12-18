@@ -33,9 +33,11 @@ blocks every pull request. Add `Native` to the triggers in
 - `.github/workflows/mobile.yml` and `.github/workflows/macos.yml`.
 - Every file in `patches/`, with `patchedDependencies`, both app entries, the `mobile` and `macos`
   catalogs and the Expo release-age exceptions in `pnpm-workspace.yaml`.
-- The `test:legacy-hosts`, `ios`, `macos`, `dev:ios`, `dev:macos`, `native:*`, `test:native:*` and
-  `verify:bundle` scripts in `package.json`, and their tasks in `turbo.json`.
+- The `test:legacy-hosts`, `ios`, `macos`, `dev:ios`, `dev:macos`, `native:*`, `test:native:*`,
+  `verify:bundle` and `visual-report` scripts in `package.json`, their tasks in `turbo.json`, and
+  `visual-report.test.mjs` in `test:tooling`.
 - The test files `test:legacy-hosts` names, and in `scripts/`: `mock-mail-build.cjs`,
+  `mock-mail-scenarios.json` with its `turbo.json` inputs,
   `prepare-mock-app.py`, `cleanup-mock-macos.swift`, `record-host-load.sh`,
   `verify-assistance-evidence.py`, `native-build-fingerprint.mjs`, `run-zsh.mjs`,
   `oxlint-app-config.ts` and `visual-report.mjs` with its test.
@@ -69,7 +71,7 @@ Each of these still reads a legacy host and has no Swift replacement yet.
 - **`packages/convex` and `packages/contracts`**, with the [Convex](../.github/workflows/convex.yml)
   deployment, signing, release and workflow-permission paths.
 - **`packages/localization`.** Both Swift targets bundle `catalogs.bundle`.
-- **`packages/draft-editor`.** The [editor contract](draft-editor-evaluation.md#page-and-conversion-boundary)
+- **`packages/draft-editor`.** The [editor contract](architecture/draft-editor-evaluation.md#page-and-conversion-boundary)
   still selects it behind the [Tiptap gates](adr/0080-edit-the-draft-body-in-the-tiptap-page.md).
   Its tests and build keep the page offline.
 - **`packages/mail-core`**, as the comparison and rollback client. After removal, run
@@ -91,7 +93,6 @@ Remove these only after #4294 accepts rollout and equivalent recovery coverage e
   `synthetic` and `qualification`.
 - The storage probe signing settings, compatibility readers and
   [recovery steps](architecture/swift-client-architecture.md#encrypted-upgrades-and-rollback).
-- `mock-mail-scenarios.json`, which `packages/mail-core` also reads.
 
 ## Boundary exceptions
 
