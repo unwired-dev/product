@@ -58,7 +58,7 @@
               .regularMaterial, in: .rect(cornerRadius: 16))
           }
         }
-        // Only a button clears the failure. If the page closes first, the next one shows it.
+        // Closing the page does not clear the failure, so the next page shows it.
         .alert(
           text("registration.setupFailed"),
           isPresented: Binding(get: { failed && visible }, set: { _ in })
@@ -411,7 +411,9 @@
         confirmRemoval = false
         removalEntry = ""
       }
-      .onChange(of: state) {
+      .onChange(of: state) { before, now in
+        guard !sameAccount(before, now) else { return }
+        failed = false
         recovery = ""
         emptyRecovery = false
         signingOut = false
@@ -424,6 +426,17 @@
         proposal = nil
         page = nil
       }
+    }
+
+    // Restoration and renewal update mailbox access and sign-in providers. That must not close
+    // a page, hide its failure or refuse a command.
+    private func sameAccount(_ before: SessionState?, _ now: SessionState?) -> Bool {
+      guard case .account(let before) = before, case .account(let now) = now else {
+        return before == now
+      }
+      return before.account == now.account && before.pendingDevice == now.pendingDevice
+        && before.setupReason == now.setupReason
+        && before.mailboxes.map(\.id) == now.mailboxes.map(\.id)
     }
 
     private var status: PageStatus {
@@ -1261,10 +1274,12 @@
           defer { busy = false }
           do {
             let result = try await session.perform(in: window) { coordinator in
-              guard try adapter.state() == state else { throw SessionFailure.invalidIdentity }
+              guard sameAccount(try adapter.state(), state) else {
+                throw SessionFailure.invalidIdentity
+              }
               return try await coordinator.synchronize(command, for: account.account)
             }
-            guard result == state else { retry(); return }
+            guard sameAccount(result, state) else { retry(); return }
             proposal = try adapter.preparedRemoval(account: account.account)
             if selectedDevice == nil {
               await loadDevices(account)
@@ -1274,7 +1289,7 @@
               selectedDevice = nil
             }
           } catch {
-            guard (try? adapter.state()) == state else { retry(); return }
+            guard sameAccount(try? adapter.state(), state) else { retry(); return }
             proposal = try? adapter.preparedRemoval(account: account.account)
             switch (command, error) {
             case (_, SessionFailure.cancelled): return
@@ -1409,7 +1424,7 @@
             guard let state = try session.adapter?.state() else { throw SessionFailure.unavailable }
             return state
           }
-          guard current == state, !Task.isCancelled else { return }
+          guard sameAccount(current, state), !Task.isCancelled else { return }
           trusted = devices
           proposal = try session.adapter?.preparedRemoval(account: account.account)
         } catch {
@@ -1741,7 +1756,7 @@
           do {
             let result = try await session.perform(in: window) { coordinator in
               // Another window may have changed accounts while restoration was finishing.
-              guard let current = try session.adapter?.state(), current == state else {
+              guard sameAccount(try session.adapter?.state(), state) else {
                 throw SessionFailure.invalidIdentity
               }
               return try await operation(coordinator)
@@ -1776,7 +1791,7 @@
                 retry()
               }
             } else if (error as? SessionFailure) == .cancelled
-              || (try? session.adapter?.state()) != state
+              || !sameAccount(try? session.adapter?.state(), state)
             {
               retry()
             } else {
