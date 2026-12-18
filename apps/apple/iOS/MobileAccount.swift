@@ -1784,7 +1784,7 @@
           .autocorrectionDisabled().textInputAutocapitalization(.never)
           .padding(.horizontal, regular ? 28 : 16).padding(.vertical, regular ? 28 : 14)
         }
-        .scrollBounceBehavior(.basedOnSize)
+        .scrollBounceBehavior(.basedOnSize).scrollDismissesKeyboard(.immediately)
         .disabled(busy).background(regular ? .clear : colors.content)
         .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
         .toolbarVisibility(regular ? .hidden : .automatic, for: .navigationBar)
