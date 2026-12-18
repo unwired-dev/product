@@ -4,8 +4,9 @@ import MailDomain
 private let crlf = "\r\n"
 
 private func clean(_ value: String) -> String {
-  value.replacingOccurrences(
-    of: #"[\p{Cc}\x{2028}\x{2029}]+"#, with: " ", options: .regularExpression
+  // Match scalars: "\r\n" is one character, and no line break may start a header.
+  value.replacing(
+    #/[\p{Cc}\u{2028}\u{2029}]+/#.matchingSemantics(.unicodeScalar), with: " "
   )
   .trimmingCharacters(in: .whitespacesAndNewlines)
 }
@@ -42,8 +43,7 @@ private func quoted(_ value: String) -> String? {
     return nil
   }
   return "\""
-    + value.replacingOccurrences(of: "\\", with: "\\\\")
-    .replacingOccurrences(of: "\"", with: "\\\"") + "\""
+    + value.replacing("\\", with: "\\\\").replacing("\"", with: "\\\"") + "\""
 }
 
 private func addresses(_ name: String, _ recipients: [Draft.Recipient]) -> String {

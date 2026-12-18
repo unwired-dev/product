@@ -43,7 +43,7 @@ extension Draft.Sender {
     }
     draft.subject = values("subject").first?.replacing(#/\R+/#, with: " ") ?? ""
     draft.body = Draft.paragraphs(
-      (values("body").first ?? "").replacingOccurrences(of: "\u{fffc}", with: ""))
+      (values("body").first ?? "").replacing(scalar: "\u{fffc}", with: ""))
     return draft
   }
 }

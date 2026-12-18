@@ -431,7 +431,7 @@ extension PrivateInboxTests {
   // entries go first, displayed resources stay, and clearing or removing the mailbox deletes them.
   @Test @MainActor func authorizedRemoteContentCacheIsScopedAndBounded() async throws {
     let service = "dev.unwired.registration.tests.\(UUID().uuidString)"
-    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     let keys = DeviceKeychain(service: service)
     defer {
       try? keys.remove("registration")
@@ -549,8 +549,8 @@ extension PrivateInboxTests {
         id: "m1", url: "https://a.example/other") == nil)
 
     // Replay the first connection's ciphertext at the other's actual resource file.
-    let firstFolder = directory.appendingPathComponent("mailboxes/\(connection)/remote")
-    let secondFolder = directory.appendingPathComponent("mailboxes/\(otherConnection)/remote")
+    let firstFolder = directory.appending(path: "mailboxes/\(connection)/remote")
+    let secondFolder = directory.appending(path: "mailboxes/\(otherConnection)/remote")
     let original = try #require(
       try FileManager.default.contentsOfDirectory(
         at: firstFolder, includingPropertiesForKeys: nil
@@ -587,7 +587,7 @@ extension PrivateInboxTests {
     try small.removeMailbox(connection: connection)
     #expect(
       !FileManager.default.fileExists(
-        atPath: directory.appendingPathComponent("mailboxes/\(connection)/remote").path))
+        atPath: directory.appending(path: "mailboxes/\(connection)/remote").path))
   }
 
   // A self-signed `images.test` certificate (P-256, valid 2026-01-01 to 2027-12-01), trusted only

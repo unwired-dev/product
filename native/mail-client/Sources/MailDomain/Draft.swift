@@ -11,7 +11,7 @@ public struct DraftAsset: Codable, Equatable, Sendable {
   public var notDownloaded: Bool?
 
   public init(name: String, type: String) {
-    id = UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "")
+    id = UUID().uuidString.lowercased().replacing("-", with: "")
     self.name = name
     self.type = type
     state = .importing

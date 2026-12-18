@@ -86,6 +86,16 @@ custom_rules:
     regex: '\bTask\.sleep\(nanoseconds:'
     excluded_match_kinds: [comment, doccomment, string]
     message: Use Task.sleep(for:).
+  string_replacing:
+    regex: '\breplacingOccurrences\b'
+    excluded: native/private-inbox/bridge/
+    excluded_match_kinds: [comment, doccomment, string]
+    message: Use replacing(_:with:), or replacing(scalar:with:) where the result must not contain the text.
+  url_appending:
+    regex: '\bappendingPathComponent\b'
+    excluded: native/private-inbox/bridge/
+    excluded_match_kinds: [comment, doccomment, string]
+    message: Use appending(path:).
   foreground_style:
     regex: '\.foregroundColor\('
     excluded_match_kinds: [comment, doccomment, string]

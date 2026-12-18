@@ -1235,7 +1235,7 @@
           Text(text("revocation.proposal", name)).font(.footnote.weight(.semibold))
           group {
             Text(key).font(.body.monospaced()).fixedSize(horizontal: false, vertical: true)
-              .accessibilityLabel(key.replacingOccurrences(of: "-", with: ", ")).padding(
+              .accessibilityLabel(key.replacing("-", with: ", ")).padding(
                 .vertical, 12)
           }
           Text(text("revocation.prompt", name)).font(.footnote).foregroundStyle(colors.secondary)

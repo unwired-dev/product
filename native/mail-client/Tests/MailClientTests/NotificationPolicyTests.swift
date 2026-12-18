@@ -195,13 +195,13 @@ import Testing
   await policy.arrived([row], in: sink.scope)
   sink.rules = (true, nil, quiet)
   await policy.arrived([row], in: sink.scope)
-  let indefinite = quiet.replacingOccurrences(of: "8640000000000000", with: "null")
+  let indefinite = quiet.replacing("8640000000000000", with: "null")
   let schedule =
     #"{"profile":"personal","fields":{"quietEnabled":{"value":true,"at":1},"quietStart":{"value":420,"at":1}}}"#
-  let conflicted = schedule.replacingOccurrences(
-    of: #""value":true"#,
+  let conflicted = schedule.replacing(
+    #""value":true"#,
     with: #""value":false,"conflict":{"value":true,"at":2}"#)
-  let invalid = schedule.replacingOccurrences(of: "420", with: "1440")
+  let invalid = schedule.replacing("420", with: "1440")
   for value in [indefinite, schedule, conflicted, invalid] {
     sink.rules = (true, nil, value)
     await policy.arrived([row], in: sink.scope)
@@ -211,10 +211,10 @@ import Testing
   #expect(sink.mail.isEmpty)
   await policy.reconcile(unread: [(sink.scope, 2)])
   #expect(sink.counts == [2])
-  sink.rules = (true, local.replacingOccurrences(of: "personal", with: "work"), nil)
+  sink.rules = (true, local.replacing("personal", with: "work"), nil)
   await policy.arrived([row], in: sink.scope)
   #expect(sink.mail.count == 1)
-  sink.rules = (true, nil, quiet.replacingOccurrences(of: "8640000000000000", with: "1"))
+  sink.rules = (true, nil, quiet.replacing("8640000000000000", with: "1"))
   await policy.arrived([row], in: sink.scope)
   #expect(sink.mail.count == 2)
 }

@@ -11,7 +11,7 @@ import Testing
 // provider and the server behind the signed-in Convex operations are synthetic.
 @Test @MainActor func draftsSurviveInterruptionAndCompetingDevices() async throws {
   let fixture = SyncFixture()
-  let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
   let service = "dev.unwired.drafts.tests.\(UUID().uuidString)"
   defer {
     fixture.cleanup()
@@ -23,7 +23,7 @@ import Testing
   let failing = Mutex<String?>(nil)
   func cache(_ device: String) -> PrivateInboxStore {
     PrivateInboxStore(
-      directory: folder.appendingPathComponent(device), service: service + device,
+      directory: folder.appending(path: device), service: service + device,
       protectedDataAvailable: { true },
       sync: { url in
         let interrupted = failing.withLock { target in
@@ -193,7 +193,7 @@ import Testing
 @Test(arguments: [true, false]) @MainActor
 func encryptedOutboxFencesExpiryAndRevocationDuringRenewal(cacheOnly: Bool) async throws {
   let fixture = SyncFixture()
-  let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
   let service = "dev.unwired.delivery.tests.\(UUID().uuidString)"
   defer {
     fixture.cleanup()

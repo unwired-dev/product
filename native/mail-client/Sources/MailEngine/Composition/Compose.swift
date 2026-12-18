@@ -73,7 +73,7 @@ extension Draft {
           matches.removeFirst()
           guard text[..<match.range.lowerBound].last != "{",
             text[match.range.upperBound...].first != "}",
-            let value = variables[match.1.replacingOccurrences(of: "'", with: "’")]
+            let value = variables[String(match.1).replacing("'", with: "’")]
           else { continue }
           result += text[cursor..<match.range.lowerBound] + value
           cursor = match.range.upperBound
@@ -105,7 +105,8 @@ extension Draft {
 
 extension Draft.Sender {
   private static func recipients(_ text: String) -> [Draft.Recipient] {
-    Draft.Recipient.split(MIMEHeaders.unfolded(text)).compactMap {
+    guard let text = MIMEHeaders.unfolded(text) else { return [] }
+    return Draft.Recipient.split(text).compactMap {
       Draft.Recipient.parse($0.replacing(#/^\s*(?:"(?:\\.|[^"\\])*"\s*|[^"<>@:]*):/#, with: ""))
     }
   }
@@ -140,11 +141,10 @@ extension Draft.Sender {
     draft.subject =
       (forwarding ? prefixed : subject.prefixMatch(of: #/\s*(?i:re:)/#) != nil)
       ? subject : prefix + subject
-    func clean(_ key: String) -> String { MIMEHeaders.unfolded(headers[key] ?? "") }
-    let from = MIMEHeaders.unfolded(headers["from"] ?? "", forDisplay: true)
+    let from = MIMEHeaders.displayed(headers["from"] ?? "")
     let date = headers["date"] ?? received
     func correspondence(_ text: String) -> [Draft.Block] {
-      Draft.paragraphs(text.replacingOccurrences(of: "\u{fffc}", with: ""))
+      Draft.paragraphs(text.replacing(scalar: "\u{fffc}", with: ""))
     }
     if forwarding {
       var lines = [
@@ -186,7 +186,8 @@ extension Draft.Sender {
         }
     }
     func ids(_ key: String) -> [String] {
-      clean(key).matches(of: #/<[^<>\s]+>/#).map { String($0.0) }.filter(isMessageID)
+      guard let text = headers[key].flatMap(MIMEHeaders.unfolded) else { return [] }
+      return text.matches(of: #/<[^<>\s]+>/#).map { String($0.0) }.filter(isMessageID)
     }
     let parent = ids("message-id").first
     var ancestry = ids("references")

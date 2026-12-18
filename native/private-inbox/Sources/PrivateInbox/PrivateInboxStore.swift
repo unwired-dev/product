@@ -55,13 +55,13 @@ struct ComposerRecovery: Codable {
 
 // Mailbox body work runs off the main actor: state is immutable and every transaction holds the
 // store's file lock, which also serializes threads within this process.
-public final class PrivateInboxStore: @unchecked Sendable {
+public final class PrivateInboxStore: Sendable {
   private let directory: URL
   // Downloaded Attachments, in plaintext so the system can preview or share them: one directory
   // per connection outside backups, cleared with the connection's cache and at launch.
   private let attachments: URL
   var mailExportStaging: URL {
-    directory.appendingPathComponent("mail-export-staging", isDirectory: true)
+    directory.appending(path: "mail-export-staging", directoryHint: .isDirectory)
   }
   private let keychain: DeviceKeychain
   private let protectedDataAvailable: @Sendable () -> Bool
@@ -108,12 +108,14 @@ public final class PrivateInboxStore: @unchecked Sendable {
   struct Staging: Sendable {
     let temporary: URL
     var recoveryKeyExports: URL {
-      temporary.appendingPathComponent("RecoveryKeyExports", isDirectory: true)
+      temporary.appending(path: "RecoveryKeyExports", directoryHint: .isDirectory)
     }
     var messagePDFExports: URL {
-      temporary.appendingPathComponent("MessagePDFExports", isDirectory: true)
+      temporary.appending(path: "MessagePDFExports", directoryHint: .isDirectory)
     }
-    var pickedDraftFiles: URL { temporary.appendingPathComponent("draft-picks", isDirectory: true) }
+    var pickedDraftFiles: URL {
+      temporary.appending(path: "draft-picks", directoryHint: .isDirectory)
+    }
     static let application = Staging(temporary: FileManager.default.temporaryDirectory)
   }
 
@@ -159,7 +161,7 @@ public final class PrivateInboxStore: @unchecked Sendable {
         at: directory, withIntermediateDirectories: true,
         attributes: [.posixPermissions: 0o700])
       let descriptor = Darwin.open(
-        directory.appendingPathComponent("writer.lock").path,
+        directory.appending(path: "writer.lock").path,
         O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0o600)
       guard descriptor >= 0 else { throw PrivateInboxError.unavailable }
       let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
@@ -175,7 +177,7 @@ public final class PrivateInboxStore: @unchecked Sendable {
     ]
     #if os(iOS)
       // expo-print's rendered PDFs are staged here before Export as PDF.
-      urls.append(URL.cachesDirectory.appendingPathComponent("Print", isDirectory: true))
+      urls.append(URL.cachesDirectory.appending(path: "Print", directoryHint: .isDirectory))
     #endif
     try unlockedTransaction { try removeURLs(urls) }
   }
@@ -220,7 +222,7 @@ public final class PrivateInboxStore: @unchecked Sendable {
     remoteLimit: Int = 250 * 1024 * 1024, sync: @escaping @Sendable (URL) throws -> Void = fullSync
   ) {
     self.directory = directory
-    self.attachments = attachments ?? directory.appendingPathComponent("attachments")
+    self.attachments = attachments ?? directory.appending(path: "attachments")
     self.bodyLimit = bodyLimit
     self.attachmentLimit = attachmentLimit
     self.remoteLimit = remoteLimit
@@ -263,7 +265,7 @@ public final class PrivateInboxStore: @unchecked Sendable {
   public func open(seed: String) throws -> String {
     try transaction {
       let availableKey = try keychain.read("encryption-key")
-      let file = directory.appendingPathComponent("inbox.enc")
+      let file = directory.appending(path: "inbox.enc")
       let encrypted: Data
       do {
         encrypted = try Data(contentsOf: file)
@@ -285,7 +287,7 @@ public final class PrivateInboxStore: @unchecked Sendable {
   public func setUnread(id: String, unread: Bool) throws -> String {
     try transaction {
       let key = try existingKey()
-      let data = try Data(contentsOf: directory.appendingPathComponent("inbox.enc"))
+      let data = try Data(contentsOf: directory.appending(path: "inbox.enc"))
       var snapshot = try decrypt(data, key: key)
       guard let index = snapshot.messages.firstIndex(where: { $0.id == id }) else {
         throw PrivateInboxError.invalidStore
@@ -310,22 +312,22 @@ public final class PrivateInboxStore: @unchecked Sendable {
   // the account's caches are removed.
   private func adoptLegacyMailbox(connection: String, address: String, subject: String) throws {
     let manager = FileManager.default
-    let legacy = directory.appendingPathComponent("mailbox.enc")
+    let legacy = directory.appending(path: "mailbox.enc")
     guard manager.fileExists(atPath: legacy.path),
       !manager.fileExists(
-        atPath: directory.appendingPathComponent(
-          try connectionPath(connection, "mailbox.enc")
+        atPath: directory.appending(
+          path: try connectionPath(connection, "mailbox.enc")
         ).path),
       // An unreadable legacy cache is left alone rather than blocking this connection.
       let cache = (try? readMailbox(file: "mailbox.enc", authenticating: mailboxAssociatedData))
         ?? nil,
       cache.address == address, cache.subject == subject
     else { return }
-    let target = directory.appendingPathComponent(try connectionPath(connection, ""))
+    let target = directory.appending(path: try connectionPath(connection, ""))
     try manager.createDirectory(
       at: target, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-    let bodies = directory.appendingPathComponent("bodies")
-    let targetBodies = target.appendingPathComponent("bodies")
+    let bodies = directory.appending(path: "bodies")
+    let targetBodies = target.appending(path: "bodies")
     if manager.fileExists(atPath: bodies.path) {
       if manager.fileExists(atPath: targetBodies.path) {
         // A saved body wins across both tiers; adoption must not restore an older opened copy.
@@ -334,7 +336,7 @@ public final class PrivateInboxStore: @unchecked Sendable {
             at: targetBodies, includingPropertiesForKeys: nil
           ).map { $0.deletingPathExtension().lastPathComponent })
         for file in try manager.contentsOfDirectory(at: bodies, includingPropertiesForKeys: nil) {
-          let destination = targetBodies.appendingPathComponent(file.lastPathComponent)
+          let destination = targetBodies.appending(path: file.lastPathComponent)
           let name = file.deletingPathExtension().lastPathComponent
           if savedBodies.contains(name) {
             try manager.removeItem(at: file)
@@ -348,7 +350,7 @@ public final class PrivateInboxStore: @unchecked Sendable {
         try manager.moveItem(at: bodies, to: targetBodies)
       }
     }
-    try manager.moveItem(at: legacy, to: target.appendingPathComponent("mailbox.enc"))
+    try manager.moveItem(at: legacy, to: target.appending(path: "mailbox.enc"))
   }
 
   // Another mailbox's cache, including another Google account at the same address, reads as
@@ -404,8 +406,8 @@ public final class PrivateInboxStore: @unchecked Sendable {
       let next = MailboxCache(
         revision: expectedRevision + 1, address: address, subject: subject, document: document)
       try FileManager.default.createDirectory(
-        at: directory.appendingPathComponent(
-          try connectionPath(connection, history == nil ? "" : "history")),
+        at: directory.appending(
+          path: try connectionPath(connection, history == nil ? "" : "history")),
         withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
       for (name, segment) in history?.segments ?? [:] {
         let stored = MailboxCache(
@@ -417,7 +419,7 @@ public final class PrivateInboxStore: @unchecked Sendable {
       try write(
         JSONEncoder().encode(next), file: file, key: key, authenticating: mailboxAssociatedData)
       if let keep = history?.keep {
-        let folder = directory.appendingPathComponent(try connectionPath(connection, "history"))
+        let folder = directory.appending(path: try connectionPath(connection, "history"))
         // The document is stored, so removal is best effort: a segment that stays is unnamed and
         // removed by a later history commit, rather than turning this stored commit into a refusal.
         try? removeURLs(
@@ -472,7 +474,7 @@ public final class PrivateInboxStore: @unchecked Sendable {
       "unsubscribe-requests.enc", "window-places.enc", "saved-searches.enc", "mailbox.enc",
       "mailboxes", "bodies",
     ] {
-      guard !FileManager.default.fileExists(atPath: directory.appendingPathComponent(name).path)
+      guard !FileManager.default.fileExists(atPath: directory.appending(path: name).path)
       else { throw PrivateInboxError.unavailable }
     }
   }
@@ -752,7 +754,7 @@ public final class PrivateInboxStore: @unchecked Sendable {
       // Before the folder exists, so a first record can create the key.
       let key = try writingKey(replacing: false)
       try FileManager.default.createDirectory(
-        at: directory.appendingPathComponent("composer-recovery"),
+        at: directory.appending(path: "composer-recovery"),
         withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
       let encrypted = try sealAndWrite(
         plaintext, file: "composer-recovery/\(name)", key: key,
@@ -786,7 +788,7 @@ public final class PrivateInboxStore: @unchecked Sendable {
   // removes its record.
   public func removeComposerRecovery(id: String, matching token: String? = nil) throws {
     try unlockedTransaction {
-      let url = directory.appendingPathComponent("composer-recovery/\(Self.recoveryName(id))")
+      let url = directory.appending(path: "composer-recovery/\(Self.recoveryName(id))")
       // A newer window can replace the record and disappear before this editor closes.
       if let token {
         do {
@@ -814,7 +816,7 @@ public final class PrivateInboxStore: @unchecked Sendable {
     let urls: [URL]
     do {
       urls = try FileManager.default.contentsOfDirectory(
-        at: directory.appendingPathComponent("composer-recovery"), includingPropertiesForKeys: nil)
+        at: directory.appending(path: "composer-recovery"), includingPropertiesForKeys: nil)
     } catch CocoaError.fileReadNoSuchFile {
       return []
     }
@@ -841,7 +843,7 @@ public final class PrivateInboxStore: @unchecked Sendable {
     guard id.range(of: "^[0-9a-z]{8,64}$", options: .regularExpression) != nil else {
       throw PrivateInboxError.invalidStore
     }
-    return directory.appendingPathComponent("draft-assets/\(id)")
+    return directory.appending(path: "draft-assets/\(id)")
   }
 
   private func draftAssetIdentity(owner: String, id: String) -> Data {
@@ -855,7 +857,7 @@ public final class PrivateInboxStore: @unchecked Sendable {
       (
         name,
         (try? FileManager.default.attributesOfItem(
-          atPath: directory.appendingPathComponent(name).path)[.size] as? Int) ?? 0
+          atPath: directory.appending(path: name).path)[.size] as? Int) ?? 0
       )
     }
     return try
@@ -866,7 +868,7 @@ public final class PrivateInboxStore: @unchecked Sendable {
   }
 
   private func files(in name: String) throws -> [(id: String, url: URL, size: Int)] {
-    let folder = directory.appendingPathComponent(name)
+    let folder = directory.appending(path: name)
     let urls: [URL]
     do {
       urls = try FileManager.default.contentsOfDirectory(
@@ -963,7 +965,7 @@ public final class PrivateInboxStore: @unchecked Sendable {
   private func readOwned(_ file: String, authenticating: Data) throws -> DraftStore? {
     let data: Data
     do {
-      data = try Data(contentsOf: directory.appendingPathComponent(file))
+      data = try Data(contentsOf: directory.appending(path: file))
     } catch CocoaError.fileReadNoSuchFile {
       return nil
     }
@@ -987,7 +989,7 @@ public final class PrivateInboxStore: @unchecked Sendable {
     try unlockedTransaction {
       try removeURLs(
         ([path] + (includingLegacy ? ["mailbox.enc", "bodies"] : [])).map {
-          directory.appendingPathComponent($0)
+          directory.appending(path: $0)
         } + [try attachmentURL(connection), mailExportStaging])
     }
   }
@@ -1004,7 +1006,7 @@ public final class PrivateInboxStore: @unchecked Sendable {
           "mail-templates.enc", "send-reminders.enc", "blocked-senders.enc",
           "inbox-preferences.enc", "reading-preferences.enc", "compose-preferences.enc",
           "pins.enc", "unsubscribe-requests.enc", "window-places.enc", "saved-searches.enc",
-        ].map { directory.appendingPathComponent($0) } + [attachments, mailExportStaging])
+        ].map { directory.appending(path: $0) } + [attachments, mailExportStaging])
     }
   }
 
@@ -1019,10 +1021,10 @@ public final class PrivateInboxStore: @unchecked Sendable {
 
   private func attachmentURL(_ connection: String, _ file: String? = nil) throws -> URL {
     _ = try connectionPath(connection, "")
-    let folder = attachments.appendingPathComponent(connection)
+    let folder = attachments.appending(path: connection)
     guard let file else { return folder }
     guard UUID(uuidString: file)?.uuidString == file else { throw PrivateInboxError.invalidStore }
-    return folder.appendingPathComponent(file)
+    return folder.appending(path: file)
   }
 
   // Writes an attachment whose base64url data decodes to exactly `size` bytes under a name that
@@ -1033,10 +1035,7 @@ public final class PrivateInboxStore: @unchecked Sendable {
     guard size >= 0, size <= 25 * 1024 * 1024,
       data.utf8.count <= 4 * ((size + 2) / 3)
     else { throw PrivateInboxError.unavailable }
-    var base64 = data.replacingOccurrences(of: "-", with: "+")
-      .replacingOccurrences(of: "_", with: "/")
-    base64 += String(repeating: "=", count: (4 - base64.count % 4) % 4)
-    guard let bytes = Data(base64Encoded: base64), bytes.count == size else {
+    guard let bytes = Data(base64URLEncoded: data), bytes.count == size else {
       throw PrivateInboxError.unavailable
     }
     return try saveAttachment(
@@ -1077,9 +1076,9 @@ public final class PrivateInboxStore: @unchecked Sendable {
       do {
         #if os(iOS)
           try bytes.write(
-            to: folder.appendingPathComponent(safe), options: [.atomic, .completeFileProtection])
+            to: folder.appending(path: safe), options: [.atomic, .completeFileProtection])
         #else
-          try bytes.write(to: folder.appendingPathComponent(safe), options: .atomic)
+          try bytes.write(to: folder.appending(path: safe), options: .atomic)
         #endif
       } catch {
         try? removeAttachmentItem(folder)
@@ -1139,8 +1138,8 @@ public final class PrivateInboxStore: @unchecked Sendable {
 
   // TypeScript sends a cleaned name; this keeps the file inside its directory regardless.
   static func attachmentName(_ name: String) -> String {
-    let component = name.replacingOccurrences(of: "/", with: "_")
-      .replacingOccurrences(of: ":", with: "_")
+    let component = name.components(separatedBy: CharacterSet(charactersIn: "/:"))
+      .joined(separator: "_")
       .trimmingCharacters(in: .whitespacesAndNewlines.union(.controlCharacters))
     guard !component.isEmpty, !component.hasPrefix("."), component.utf8.count <= 255 else {
       return "attachment"
@@ -1149,7 +1148,7 @@ public final class PrivateInboxStore: @unchecked Sendable {
   }
 
   private func removeItems(_ names: [String]) throws {
-    try removeURLs(names.map { directory.appendingPathComponent($0) })
+    try removeURLs(names.map { directory.appending(path: $0) })
   }
 
   private func removeURLs(_ urls: [URL]) throws {
@@ -1180,8 +1179,8 @@ public final class PrivateInboxStore: @unchecked Sendable {
   }
 
   private func bodyURL(_ connection: String, _ name: String, _ tier: BodyTier) throws -> URL {
-    directory.appendingPathComponent(
-      try connectionPath(connection, "bodies/\(name).\(tier.rawValue)"))
+    directory.appending(
+      path: try connectionPath(connection, "bodies/\(name).\(tier.rawValue)"))
   }
 
   // A missing or unreadable body reads as nil. Verified access discards an unreadable one and
@@ -1238,7 +1237,7 @@ public final class PrivateInboxStore: @unchecked Sendable {
       let storedSize = plaintext.count + 28
       let key = try existingKey()
       try FileManager.default.createDirectory(
-        at: directory.appendingPathComponent(try connectionPath(connection, "bodies")),
+        at: directory.appending(path: try connectionPath(connection, "bodies")),
         withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
       // Reserve capacity before publication, so interruption cannot leave an over-budget cache.
       guard
@@ -1383,7 +1382,7 @@ public final class PrivateInboxStore: @unchecked Sendable {
     func contents(_ path: String) throws -> [URL] {
       do {
         return try FileManager.default.contentsOfDirectory(
-          at: directory.appendingPathComponent(path), includingPropertiesForKeys: keys)
+          at: directory.appending(path: path), includingPropertiesForKeys: keys)
       } catch CocoaError.fileReadNoSuchFile {
         return []
       }
@@ -1448,7 +1447,7 @@ public final class PrivateInboxStore: @unchecked Sendable {
       let (name, identity) = try remoteName(
         account: account, connection: connection, address: address, subject: subject, id: id,
         url: url)
-      let file = directory.appendingPathComponent(try connectionPath(connection, "remote/\(name)"))
+      let file = directory.appending(path: try connectionPath(connection, "remote/\(name)"))
       let data: Data
       do {
         data = try Data(contentsOf: file)
@@ -1477,7 +1476,7 @@ public final class PrivateInboxStore: @unchecked Sendable {
       let (name, _) = try remoteName(
         account: account, connection: connection, address: address, subject: subject, id: id,
         url: url)
-      let file = directory.appendingPathComponent(try connectionPath(connection, "remote/\(name)"))
+      let file = directory.appending(path: try connectionPath(connection, "remote/\(name)"))
       do {
         try FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: file.path)
       } catch CocoaError.fileNoSuchFile {}
@@ -1495,21 +1494,21 @@ public final class PrivateInboxStore: @unchecked Sendable {
       let (name, identity) = try remoteName(
         account: account, connection: connection, address: address, subject: subject, id: id,
         url: url)
-      let target = directory.appendingPathComponent(
-        try connectionPath(connection, "remote/\(name)"))
+      let target = directory.appending(
+        path: try connectionPath(connection, "remote/\(name)"))
       let kept = Set(
         try protected.map { resource in
           let name = try remoteName(
             account: account, connection: resource.connection, address: resource.address,
             subject: resource.subject, id: resource.id, url: resource.url
           ).0
-          return directory.appendingPathComponent(
-            try connectionPath(resource.connection, "remote/\(name)"))
+          return directory.appending(
+            path: try connectionPath(resource.connection, "remote/\(name)"))
         }
       ).union([target])
       let key = try existingKey()
       try FileManager.default.createDirectory(
-        at: directory.appendingPathComponent(try connectionPath(connection, "remote")),
+        at: directory.appending(path: try connectionPath(connection, "remote")),
         withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
       let entries = try remoteEntries()
       // AES-GCM combined representation adds a 12-byte nonce and 16-byte tag.
@@ -1541,7 +1540,7 @@ public final class PrivateInboxStore: @unchecked Sendable {
     let connections: [URL]
     do {
       connections = try manager.contentsOfDirectory(
-        at: directory.appendingPathComponent("mailboxes"), includingPropertiesForKeys: nil)
+        at: directory.appending(path: "mailboxes"), includingPropertiesForKeys: nil)
     } catch CocoaError.fileReadNoSuchFile {
       return []
     }
@@ -1549,7 +1548,7 @@ public final class PrivateInboxStore: @unchecked Sendable {
       let files: [URL]
       do {
         files = try manager.contentsOfDirectory(
-          at: folder.appendingPathComponent("remote"), includingPropertiesForKeys: keys)
+          at: folder.appending(path: "remote"), includingPropertiesForKeys: keys)
       } catch CocoaError.fileReadNoSuchFile {
         return []
       }
@@ -1565,7 +1564,7 @@ public final class PrivateInboxStore: @unchecked Sendable {
   private func readMailbox(file: String, authenticating: Data) throws -> MailboxCache? {
     let data: Data
     do {
-      data = try Data(contentsOf: directory.appendingPathComponent(file))
+      data = try Data(contentsOf: directory.appending(path: file))
     } catch CocoaError.fileReadNoSuchFile {
       return nil
     }
@@ -1629,7 +1628,7 @@ public final class PrivateInboxStore: @unchecked Sendable {
     let box = try AES.GCM.seal(
       plaintext, using: SymmetricKey(data: key), authenticating: authenticating)
     guard let encrypted = box.combined else { throw PrivateInboxError.unavailable }
-    let file = directory.appendingPathComponent(name)
+    let file = directory.appending(path: name)
     let folder = file.deletingLastPathComponent()
     let previous: Data?
     do {
@@ -1709,7 +1708,7 @@ public final class PrivateInboxStore: @unchecked Sendable {
     values.isExcludedFromBackup = true
     try location.setResourceValues(values)
     let descriptor = Darwin.open(
-      directory.appendingPathComponent("store.lock").path, O_CREAT | O_RDWR, 0o600)
+      directory.appending(path: "store.lock").path, O_CREAT | O_RDWR, 0o600)
     guard descriptor >= 0 else { throw PrivateInboxError.unavailable }
     defer { close(descriptor) }
     guard Self.lockExclusively(descriptor) else { throw PrivateInboxError.unavailable }

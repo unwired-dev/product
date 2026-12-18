@@ -113,6 +113,19 @@ struct GmailReader: Sendable {
     let payload: Payload?
     let labelIds: [String]?
 
+    // Gmail escapes a snippet once. Match scalars, so an entity before a joiner is decoded too.
+    private static func decoded(_ snippet: String) -> String {
+      snippet.replacing(#/&(lt|gt|\#39|quot|amp);/#.matchingSemantics(.unicodeScalar)) { match in
+        switch match.1 {
+        case "lt": "<"
+        case "gt": ">"
+        case "#39": "'"
+        case "quot": "\""
+        default: "&"
+        }
+      }
+    }
+
     static func receivedAt(_ internalDate: String) throws -> String {
       guard internalDate.wholeMatch(of: #/[0-9]{1,15}/#) != nil,
         let milliseconds = Int64(internalDate)
@@ -149,10 +162,7 @@ struct GmailReader: Sendable {
       return InboxMessage(
         id: id, threadId: threadId, sender: name.isEmpty ? address : name, address: address,
         subject: header("subject"),
-        preview: (snippet ?? "").replacingOccurrences(of: "&lt;", with: "<")
-          .replacingOccurrences(of: "&gt;", with: ">").replacingOccurrences(of: "&#39;", with: "'")
-          .replacingOccurrences(of: "&quot;", with: "\"").replacingOccurrences(
-            of: "&amp;", with: "&"),
+        preview: Self.decoded(snippet ?? ""),
         receivedAt: received,
         labels: labels, recipients: labels.contains("SENT") ? recipients : nil,
         attachment: header("content-type").lowercased().hasPrefix("multipart/mixed") ? true : nil,

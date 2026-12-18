@@ -2004,8 +2004,7 @@ final class InboxTests: XCTestCase {
         for: zone.isDaylightSavingTime(for: morning) ? .daylightSaving : .standard,
         locale: Locale(identifier: "en")
       ) ?? zone.identifier
-    let city = String(zone.identifier.split(separator: "/").last ?? "").replacingOccurrences(
-      of: "_", with: " ")
+    let city = String(zone.identifier.split(separator: "/").last ?? "").replacing("_", with: " ")
     let expected = "Times in \(name) (\(city))"
     XCTAssertTrue(
       labelled(expected).exists,
@@ -6680,7 +6679,7 @@ final class InboxTests: XCTestCase {
     XCTAssertTrue(list.waitForExistence(timeout: 10))
     let rows = list.buttons.matching(NSPredicate(format: "label CONTAINS %@", ". "))
     // Opening a row reads its message, which drops the label's leading "Unread. ".
-    func read(_ label: String) -> String { label.replacingOccurrences(of: "Unread. ", with: "") }
+    func read(_ label: String) -> String { label.replacing("Unread. ", with: "") }
     func opened() -> String? {
       rows.matching(NSPredicate(format: "selected == true")).allElementsBoundByIndex.first
         .map { read($0.label) }
@@ -7177,7 +7176,7 @@ final class InboxTests: XCTestCase {
     func favorites() -> [String] {
       let names = ["All Inboxes", "Sent", "Archive", "All Mail", "Spam", "Trash"]
       return app.buttons.allElementsBoundByIndex
-        .map { ($0.label.replacingOccurrences(of: ". In All Mailboxes", with: ""), $0.frame.minY) }
+        .map { ($0.label.replacing(". In All Mailboxes", with: ""), $0.frame.minY) }
         .filter { names.contains($0.0) }
         .sorted { $0.1 < $1.1 }
         .map(\.0)

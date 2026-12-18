@@ -50,7 +50,7 @@ import Testing
     if stale {
       stale = false
       revision += 1
-      self.document = self.document?.replacingOccurrences(of: "waiting", with: "queued")
+      self.document = self.document?.replacing("waiting", with: "queued")
       throw DraftFailure.stale
     }
     if let close = closingEmpty, let record = recovery[close.id],
@@ -157,7 +157,7 @@ import Testing
   let reopened = DraftRepository(vault)
   #expect(try await reopened.list(profile: "personal").map(\.draft) == [edit])
   #expect(vault.recovery.isEmpty)
-  vault.document = vault.document?.replacingOccurrences(of: "https:", with: "javascript:")
+  vault.document = vault.document?.replacing("https:", with: "javascript:")
   await #expect(throws: DraftFailure.invalid) { try await reopened.list(profile: "personal") }
 }
 

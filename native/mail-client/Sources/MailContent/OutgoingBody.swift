@@ -2,7 +2,7 @@ import Foundation
 import MailDomain
 
 private func attribute(_ value: String) -> String {
-  escaped(value).replacingOccurrences(of: "\"", with: "&quot;", options: .literal)
+  escaped(value).replacing(scalar: "\"", with: "&quot;")
 }
 
 private func html(_ span: Draft.Span) -> String {

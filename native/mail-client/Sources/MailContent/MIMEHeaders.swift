@@ -6,10 +6,19 @@ package enum MIMEFailure: Error {
 
 /// Keep occurrences in wire order. A later inline declaration cannot undo an attachment.
 package struct MIMEHeaders {
-  package static func unfolded(_ value: String, forDisplay: Bool = false) -> String {
-    let joined = value.replacing(#/\r?\n[ \t]+/#, with: " ")
-    // Never turn text inside a malformed comment into a destination or threading ID.
-    return (try? Field.withoutComments(joined)) ?? (forDisplay ? joined : "")
+  /// Returns `nil` for a malformed comment or quoted string, whose text must never become a
+  /// destination or threading ID.
+  package static func unfolded(_ value: String) -> String? {
+    try? Field.withoutComments(joined(value))
+  }
+
+  /// Keeps a malformed value readable, for text a person sees.
+  package static func displayed(_ value: String) -> String {
+    unfolded(value) ?? joined(value)
+  }
+
+  private static func joined(_ value: String) -> String {
+    value.replacing(#/\r?\n[ \t]+/#, with: " ")
   }
 
   // A malformed filename parameter cannot turn a forwarded message into a file.

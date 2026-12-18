@@ -79,8 +79,8 @@ private final class ReportingHTTPDelegate: NSObject, URLSessionTaskDelegate, @un
   // A session keeps its delegate and resources until invalidated; a running upload still finishes.
   deinit { session.finishTasksAndInvalidate() }
 
-  private var marker: URL { directory.appendingPathComponent("withdrawn") }
-  var cache: URL { directory.appendingPathComponent("collector", isDirectory: true) }
+  private var marker: URL { directory.appending(path: "withdrawn") }
+  var cache: URL { directory.appending(path: "collector", directoryHint: .isDirectory) }
 
   private func fresh() throws -> State {
     var bytes = [UInt8](repeating: 0, count: 32)
@@ -106,8 +106,7 @@ private final class ReportingHTTPDelegate: NSObject, URLSessionTaskDelegate, @un
     }
     let hasMarker = FileManager.default.fileExists(atPath: marker.path)
     let markerGeneration = (try? String(contentsOf: marker, encoding: .utf8)).flatMap(Int.init)
-    let pendingWithdrawal =
-      hasMarker && (markerGeneration == nil || markerGeneration! >= value.generation)
+    let pendingWithdrawal = hasMarker && (markerGeneration ?? .max) >= value.generation
     var document: ReportingDocument
     do {
       document = try ReportingDocument.decode(value.document, now: now())

@@ -109,7 +109,7 @@ struct MicrosoftTokens: Codable {
     let verifier = Self.randomToken()
     let state = Self.randomToken()
     var components = URLComponents(
-      url: Self.authority.appendingPathComponent("authorize"), resolvingAgainstBaseURL: false)!
+      url: Self.authority.appending(path: "authorize"), resolvingAgainstBaseURL: false)!
     components.queryItems = [
       URLQueryItem(name: "client_id", value: clientID),
       URLQueryItem(name: "response_type", value: "code"),
@@ -203,7 +203,7 @@ struct MicrosoftTokens: Codable {
     let (status, data): (Int, Data)
     do {
       (status, data) = try await GmailTransport.send(
-        token: nil, url: Self.authority.appendingPathComponent("token"),
+        token: nil, url: Self.authority.appending(path: "token"),
         body: Data(Self.form(form).utf8), session: session, limit: 1024 * 1024,
         contentType: "application/x-www-form-urlencoded")
     } catch {
@@ -292,7 +292,7 @@ struct MicrosoftTokens: Codable {
   }
 
   static func base64URL(_ data: Data) -> String {
-    data.base64EncodedString().replacingOccurrences(of: "+", with: "-")
-      .replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
+    data.base64EncodedString().replacing("+", with: "-").replacing("/", with: "_")
+      .replacing("=", with: "")
   }
 }

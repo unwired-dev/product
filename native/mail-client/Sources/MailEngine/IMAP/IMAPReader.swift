@@ -287,7 +287,7 @@ struct IMAPReader: Sendable {
           if key == "from" { fields.append((key, value)); continue }
           if key == "has", value.lowercased() == "attachment" { attachment = true; continue }
           if key == "after" || key == "before" {
-            let day = value.replacingOccurrences(of: "/", with: "-")
+            let day = value.replacing("/", with: "-")
             let format = Date.ISO8601FormatStyle().year().month().day()
             if let year = Int(day.prefix(4)), (1900...2500).contains(year),
               let date = try? format.parse(day), format.format(date) == day

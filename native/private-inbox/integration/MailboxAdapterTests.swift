@@ -11,7 +11,7 @@ extension PrivateInboxTests {
   @Test @MainActor func clearingDownloadsPreservesListsOutgoingMailAndPresentedFiles() async throws
   {
     let service = "dev.unwired.registration.tests.\(UUID().uuidString)"
-    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     let keys = DeviceKeychain(service: service)
     let available = Mutex(true)
     let cache = PrivateInboxStore(
@@ -122,7 +122,7 @@ extension PrivateInboxTests {
     #expect(google.gmailMethods.last == "GET")
     #expect(google.gmailBodies.count == 1 && google.gmailBodies.allSatisfy { $0 == nil })
     google.gmailResponse = (
-      200, Data(response.replacingOccurrences(of: "same@", with: "foreign@").utf8)
+      200, Data(response.replacing("same@", with: "foreign@").utf8)
     )
     await #expect(throws: MailboxFailure.invalidated) { try await mailbox.acceptedGmailAliases() }
     for status in [401, 403] {
@@ -144,7 +144,7 @@ extension PrivateInboxTests {
 
   @Test @MainActor func swiftAndBridgeShareOneEncryptedMailbox() async throws {
     let service = "dev.unwired.registration.tests.\(UUID().uuidString)"
-    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     let keys = DeviceKeychain(service: service)
     let database = DeviceKeychain(service: service + ".database")
     defer {
@@ -179,7 +179,7 @@ extension PrivateInboxTests {
     _ = try await store.commitMailbox(
       connection: id, address: google.address, expectedRevision: 0, document: document,
       generation: generation)
-    let file = directory.appendingPathComponent("mailboxes/\(id)/mailbox.enc")
+    let file = directory.appending(path: "mailboxes/\(id)/mailbox.enc")
     #expect(try Data(contentsOf: file).range(of: Data("Private pilot fixture".utf8)) == nil)
     let opened = try await adapter.read()
     #expect(opened.document == document)
@@ -211,7 +211,7 @@ extension PrivateInboxTests {
       }
     }
     #expect(queries.withLock { $0 } == beforePublish)
-    let otherFile = directory.appendingPathComponent("mailboxes/\(otherID)/mailbox.enc")
+    let otherFile = directory.appending(path: "mailboxes/\(otherID)/mailbox.enc")
     let before = try Data(contentsOf: file)
     let otherBefore = try Data(contentsOf: otherFile)
     await #expect(throws: MailboxFailure.invalidated) {
@@ -231,7 +231,7 @@ extension PrivateInboxTests {
       connection: id, name: "page1", generation: generation)
     #expect(segment["document"] as? String == document)
     #expect(try await adapter.segment("page1") == document)
-    let encrypted = file.deletingLastPathComponent().appendingPathComponent("history/page1.enc")
+    let encrypted = file.deletingLastPathComponent().appending(path: "history/page1.enc")
     #expect(try Data(contentsOf: encrypted).range(of: Data("Private pilot fixture".utf8)) == nil)
     #expect(committed.number == 2)
     let legacy = try await store.openMailbox(id)
@@ -364,7 +364,7 @@ extension PrivateInboxTests {
     }
     google.refreshFailure = nil
     try FileManager.default.createDirectory(at: staged, withIntermediateDirectories: true)
-    try Data("interrupted".utf8).write(to: staged.appendingPathComponent("1.eml"))
+    try Data("interrupted".utf8).write(to: staged.appending(path: "1.eml"))
     revoked = true
     await #expect(throws: MailboxFailure.deviceRevoked) { try await other.read() }
     await #expect(throws: MailboxFailure.invalidated) { try await other.exportSnapshot() }
@@ -524,7 +524,7 @@ extension PrivateInboxTests {
 
 @Test @MainActor func encryptedGraphMailboxAndInterruptedSend() async throws {
   let fixture = SyncFixture()
-  let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
   let service = "dev.unwired.graph.tests.\(UUID().uuidString)"
   defer {
     fixture.cleanup()
@@ -598,7 +598,7 @@ extension PrivateInboxTests {
   var updates = window.snapshots.makeAsyncIterator()
   let cached = try #require(await updates.next()?.rows.first)
   #expect(try await reopened.reader(cached, in: window).plainText == "Private itinerary")
-  let directory = folder.appendingPathComponent("mailboxes/\(connection)/bodies")
+  let directory = folder.appending(path: "mailboxes/\(connection)/bodies")
   let file = try #require(
     FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil).first)
   func modified() throws -> Date? {
@@ -625,7 +625,7 @@ extension PrivateInboxTests {
   await coordinator.close()
   #expect(bodyReads == 1)
   let encrypted = try Data(
-    contentsOf: folder.appendingPathComponent("mailboxes/\(connection)/mailbox.enc"))
+    contentsOf: folder.appending(path: "mailboxes/\(connection)/mailbox.enc"))
   #expect(
     encrypted.range(of: Data("Private trip".utf8)) == nil
       && encrypted.range(of: Data(link.utf8)) == nil)
@@ -748,7 +748,7 @@ extension PrivateInboxTests {
 
 @Test @MainActor func encryptedIMAPRepairAndSMTPFiling() async throws {
   let fixture = SyncFixture()
-  let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
   let service = "dev.unwired.imap.tests.\(UUID().uuidString)"
   defer {
     fixture.cleanup()
@@ -804,7 +804,7 @@ extension PrivateInboxTests {
   await reader.close()
   #expect(imap.requests().last?.1 == "replacement")
   let encrypted = try Data(
-    contentsOf: folder.appendingPathComponent("mailboxes/\(connection)/mailbox.enc"))
+    contentsOf: folder.appending(path: "mailboxes/\(connection)/mailbox.enc"))
   #expect(encrypted.range(of: Data("Synthetic Sender".utf8)) == nil)
   let access = try adapter.drafts(account: account)
   let repository = DraftRepository(access)
@@ -878,7 +878,7 @@ extension PrivateInboxTests {
 @Test(arguments: [false, true])
 @MainActor func gmailAliasHTTPRefusalStopsQueuedDelivery(afterClaim: Bool) async throws {
   let fixture = SyncFixture()
-  let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
   let service = "dev.unwired.registration.tests.\(UUID().uuidString)"
   defer {
     fixture.cleanup()

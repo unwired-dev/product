@@ -130,7 +130,7 @@ public struct Invitation: Sendable {
     guard calendar.utf8.count <= 256 * 1024, !calendar.contains("\u{fffd}") else {
       throw MIMEFailure.limit
     }
-    let unfolded = calendar.replacingOccurrences(of: "\r\n", with: "\n").replacing(
+    let unfolded = calendar.replacing("\r\n", with: "\n").replacing(
       #/\n[ \t]/#, with: "")
     var stack = [String](), fields = [String: [Line]](), method: String?
     var opened = false, event = false, version = false

@@ -11,7 +11,7 @@ import Testing
 // consistent later, and returns the header from that upload, never from the queue.
 @MainActor private final class GmailBeta {
   let sync = SyncFixture()
-  let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
   private let service = "dev.unwired.gmail.tests.\(UUID().uuidString)"
   var offline = false
   var archives = 0
@@ -162,7 +162,7 @@ import Testing
   try await mailbox.discard(file)
   await reader.close()
   await first.close(inbox)
-  let bodies = gmail.folder.appendingPathComponent("mailboxes/\(connection)/bodies")
+  let bodies = gmail.folder.appending(path: "mailboxes/\(connection)/bodies")
   let files = try FileManager.default.contentsOfDirectory(
     at: bodies, includingPropertiesForKeys: nil)
   let ciphertext = try Data(contentsOf: #require(files.first))
@@ -192,7 +192,7 @@ import Testing
   await restoredReader.close(reopenedInbox)
   await #expect(throws: MailboxFailure.unavailable) { try await restoredReader.reconnect() }
   let encrypted = try Data(
-    contentsOf: gmail.folder.appendingPathComponent("mailboxes/\(connection)/mailbox.enc"))
+    contentsOf: gmail.folder.appending(path: "mailboxes/\(connection)/mailbox.enc"))
   #expect(encrypted.range(of: Data("Encrypted test".utf8)) == nil)
 
   let (reopened, restored, restart, _) = try gmail.device(reopening: saved)

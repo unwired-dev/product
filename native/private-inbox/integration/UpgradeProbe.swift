@@ -44,7 +44,7 @@ import MailEngine
     else { throw PrivateInboxError.unavailable }
     let mode = args[2]
     let name = "dev.unwired.upgrade." + run.uuidString
-    let folder = URL.applicationSupportDirectory.appendingPathComponent(name)
+    let folder = URL.applicationSupportDirectory.appending(path: name)
     let keys = DeviceKeychain(service: name + ".google-registration")
     let database = DeviceKeychain(service: name + ".database")
     let cache = PrivateInboxStore(directory: folder, service: name)
@@ -62,7 +62,7 @@ import MailEngine
     #elseif SWIFT_CLIENT
       let runtime = PrivateInboxStore.Runtime.swift
     #endif
-    let staging = PrivateInboxStore.Staging(temporary: folder.appendingPathComponent("staging"))
+    let staging = PrivateInboxStore.Staging(temporary: folder.appending(path: "staging"))
     let deployment =
       mode == "deployment" ? "https://other.invalid" : "https://synthetic.example.invalid"
     func acquire(_ selected: PrivateInboxStore.Runtime) async throws {
@@ -84,7 +84,7 @@ import MailEngine
       fatalError("Second writer admitted")
     }
     let files = ["drafts.enc", "draft-assets/" + asset, "mailboxes/\(id)/mailbox.enc"]
-      .map { folder.appendingPathComponent($0) }
+      .map { folder.appending(path: $0) }
     func snapshot() throws -> [Data] { try files.map { try Data(contentsOf: $0) } }
     if mode == "deployment" {
       let before = try keys.read("registration")
@@ -99,12 +99,12 @@ import MailEngine
     if mode == "missing" || mode == "future" {
       let abandoned = [
         staging.recoveryKeyExports, staging.messagePDFExports, staging.pickedDraftFiles,
-        folder.appendingPathComponent("attachments"),
-        folder.appendingPathComponent("mail-export-staging"),
+        folder.appending(path: "attachments"),
+        folder.appending(path: "mail-export-staging"),
       ]
       for url in abandoned {
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-        try bytes.write(to: url.appendingPathComponent("abandoned"))
+        try bytes.write(to: url.appending(path: "abandoned"))
       }
       let before = try snapshot()
       let key = try database.read("encryption-key")

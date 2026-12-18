@@ -27,16 +27,14 @@ public struct GraphCategory: Decodable, Sendable {
     else { return nil }
     return "CATEGORY_"
       + Data(name.utf8).base64EncodedString()
-      .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
-      .replacingOccurrences(of: "=", with: "")
+      .replacing("+", with: "-").replacing("/", with: "_")
+      .replacing("=", with: "")
   }
 
   public static func name(_ label: String) -> String? {
     guard label.hasPrefix("CATEGORY_"), label.utf8.count <= 1029 else { return nil }
-    var value = String(label.dropFirst(9)).replacingOccurrences(of: "-", with: "+")
-      .replacingOccurrences(of: "_", with: "/")
-    value += String(repeating: "=", count: (4 - value.utf8.count % 4) % 4)
-    guard let bytes = Data(base64Encoded: value), let name = String(data: bytes, encoding: .utf8),
+    guard let bytes = Data(base64URLEncoded: String(label.dropFirst(9))),
+      let name = String(data: bytes, encoding: .utf8),
       self.label(name) == label
     else { return nil }
     return name
@@ -176,8 +174,8 @@ extension GraphReader {
 
   func search(_ query: String, roles: Roles) async throws -> (rows: [InboxMessage], limited: Bool) {
     guard !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return ([], false) }
-    let escaped = Self.kql(query).replacingOccurrences(of: "\\", with: "\\\\")
-      .replacingOccurrences(of: "\"", with: "\\\"")
+    let escaped = Self.kql(query).replacing(scalar: "\\", with: "\\\\")
+      .replacing(scalar: "\"", with: "\\\"")
     guard let term = "\"\(escaped)\"".addingPercentEncoding(withAllowedCharacters: .alphanumerics)
     else { throw MailboxFailure.unavailable }
     var url =

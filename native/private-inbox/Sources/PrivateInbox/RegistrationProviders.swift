@@ -39,7 +39,7 @@ extension PrivateInboxStore {
         for: .applicationSupportDirectory, in: .userDomainMask,
         appropriateFor: nil, create: true)
       return PrivateInboxStore(
-        directory: base.appendingPathComponent(identifier).appendingPathComponent("PrivateInbox"),
+        directory: base.appending(path: identifier).appending(path: "PrivateInbox"),
         service: identifier + ".private-inbox")
     }
   }
