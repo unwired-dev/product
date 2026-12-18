@@ -40,17 +40,22 @@ struct Transfer: Codable, Equatable, Sendable {
 final class TransferPeers: Sendable {
   static let shared = TransferPeers()
   private struct Entry { weak var worker: MailboxWorker? }
-  private let entries = Mutex([[String]: Entry]())
+  private let entries = Mutex([[String]: [Entry]]())
 
   func add(_ worker: MailboxWorker) {
     entries.withLock { entries in
-      entries = entries.filter { $0.value.worker != nil }
-      entries[[worker.scope.account.id, worker.scope.connection.id]] = Entry(worker: worker)
+      let key = [worker.scope.account.id, worker.scope.connection.id]
+      entries[key] = (entries[key] ?? []).filter { $0.worker != nil } + [Entry(worker: worker)]
     }
   }
 
+  // The oldest live worker of the move's generation and Profile: a short-lived one, such as the Outbox's for Sent filing, never
+  // replaces the session's, and its release never removes it.
   func worker(_ destination: Transfer.Destination) -> MailboxWorker? {
-    entries.withLock { $0[[destination.account, destination.connection]]?.worker }
+    entries.withLock { entries in
+      entries[[destination.account, destination.connection]]?.lazy.compactMap(\.worker)
+        .first { $0.receives(destination) }
+    }
   }
 }
 
