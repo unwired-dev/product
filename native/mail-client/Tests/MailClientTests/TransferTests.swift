@@ -140,3 +140,55 @@ private func firstRow(_ worker: MailboxWorker) async throws -> (
   #expect(try await source.read().1.transfers?.isEmpty == true)
   #expect(try await source.read().1.projected.contains { $0.id == "1" })
 }
+
+// The APPEND landed but its reply was lost, then the server refused the reconciling SEARCH. That
+// proves nothing, so the move keeps its mark and the next attempt finds the copy.
+@Test func refusedReconciliationKeepsTheMoveUnresolved() async throws {
+  let (gmail, source, icloud, target) = try await connections()
+  await icloud.loseAppend()
+  let (inbox, row) = try await firstRow(source)
+  _ = try await source.transfer(row, in: inbox, to: target, folder: "Saved")
+  try await source.reconnect()
+  await icloud.refuseNextSearch()
+  try await source.reconnect()
+  #expect(try await source.read().1.transfers?.first?.mark != nil)
+  #expect(await gmail.state("1").contains("INBOX"))
+  try await source.reconnect()
+  #expect(await icloud.appended.count == 1)
+  #expect(await gmail.state("1").contains("TRASH"))
+}
+
+// A destination with no worker, such as one awaiting reauthorization after a restart, blocks the
+// move after five attempts, so the person can discard it and see the message again.
+@Test func unreachableDestinationBlocksTheMoveForDiscard() async throws {
+  let account = UUID().uuidString
+  let gmail = Gmail(count: 1, account: account)
+  await gmail.supplyRaw("1", original)
+  let source = await gmail.worker()
+  try await source.refresh()
+  let (inbox, row) = try await firstRow(source)
+  let id = try await {
+    let target = MailboxWorker(mailbox: IMAPFixture(account: account), profile: "personal")
+    try await target.refresh()
+    return try await source.transfer(row, in: inbox, to: target, folder: "Saved")
+  }()
+  for _ in 0..<5 { try await source.reconnect() }
+  #expect(try await source.read().1.transfers?.first?.isBlocked == true)
+  try await source.recover(id, .discard)
+  #expect(try await source.read().1.projected.contains { $0.id == "1" })
+}
+
+// A search row of a message in the Inbox that the cached Inbox does not list yet can move.
+@Test func searchRowOutsideTheCachedInboxMoves() async throws {
+  let (gmail, source, icloud, target) = try await connections()
+  await gmail.change(["2"], to: ["INBOX"], event: "messagesAdded")
+  await gmail.supplyRaw("2", original)
+  let inbox = try await source.open(profile: "personal")
+  #expect(try await !source.read().1.projected.contains { $0.id == "2" })
+  let row = try #require(
+    try await source.search("invoice", in: inbox).first { $0.message.id == "2" })
+  _ = try await source.transfer(row, in: inbox, to: target, folder: "Saved")
+  try await source.reconnect()
+  #expect(await icloud.appended.count == 1)
+  #expect(await gmail.state("2").contains("TRASH"))
+}

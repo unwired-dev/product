@@ -56,6 +56,8 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
   private var loseAppendReply = false
   func holdCopy(of messageID: String, uid: UInt32) { copies[messageID, default: []].append(uid) }
   func loseAppend() { loseAppendReply = true }
+  private var refuseSearch = false
+  func refuseNextSearch() { refuseSearch = true }
 
   func cancelOnReply() { cancelReply = true }
   func setFlags(_ values: [String]) { flags = values }
@@ -184,6 +186,9 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
       return try json([
         "uidValidity": folder == "Saved" ? archiveValidity : validity, "uids": [3], "total": 1,
       ])
+    case .sent(let folder, _) where folder != "Filed" && refuseSearch:
+      refuseSearch = false
+      throw IMAPFailure.rejected
     case .sent(let folder, let id) where folder != "Filed":
       let uids = (copies[id] ?? []).sorted(by: >)
       return try json([
