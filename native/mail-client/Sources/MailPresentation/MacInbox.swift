@@ -151,14 +151,37 @@
       case reply, replyAll, forward, toggleRead, drafts, pin, moveTo, zoomIn, zoomOut, actualSize
     }
 
+    /// What the window's list shows. A mailbox index counts All Inboxes as 0.
+    enum Destination: Equatable {
+      case allInboxes, pins, unified(MailView.Role), mailbox(Int, folder: String?)
+      case search(SavedSearch)
+
+      var index: Int {
+        if case .mailbox(let index, _) = self { return index }
+        return 0
+      }
+      /// Nil for an Inbox.
+      var folder: String? {
+        if case .mailbox(_, let folder) = self { return folder }
+        return nil
+      }
+      var isInbox: Bool { self == .allInboxes || (index > 0 && folder == nil) }
+    }
+
     public let profile: String
     let connections: [InboxConnection]
     public let outgoing: MacOutgoing?
     private let sendable: [String]
     public var defaultSender: String?
     private let profileAddresses: [String]
-    private var index: Int
-    private(set) var showingArchive = false
+    private(set) var destination: Destination
+    private var index: Int { destination.index }
+    var showingArchive: Bool { destination.folder == "ARCHIVED" }
+    /// Learned from the Inbox views, so other views keep the last known counts and folders.
+    private(set) var unread: [String: Int] = [:]
+    private(set) var folders: [String: [GmailLabel]] = [:]
+    private(set) var searches: [SavedSearch] = []
+    var collapsed: Set<String> = []
     private var archiveIndex: Int? {
       guard let scope = selectedID?.thread.scope else { return nil }
       return connections.indices.dropFirst().first {
@@ -194,7 +217,8 @@
     public var selectedMessage: InboxMessage? {
       outgoing?.folder == nil ? model.selected?.message : nil
     }
-    public var pinned: Bool { model.selected.map { pins?.contains($0.pin) == true } ?? false }
+    public var pinned: Bool { model.selected.map(isPinned) ?? false }
+    func isPinned(_ row: MailboxProjection.Row) -> Bool { pins?.contains(row.pin) == true }
     // Archive removes INBOX in Gmail. It is not a user label.
     public var canMoveToArchive: Bool {
       !showingArchive && archiveIndex != nil && allows(.archive)
@@ -209,10 +233,31 @@
       return connections.dropFirst().first { $0.workers.first?.scope == scope }?.address
     }
 
-    public func refreshPins() async {
+    public func refreshCollections() async {
       guard let collections else { return }
       let updated = try? await collections.pinned()
-      if !Task.isCancelled { pins = updated }
+      let saved = try? await collections.searches()
+      guard !Task.isCancelled else { return }
+      if let saved { searches = saved }
+      // Drafts or the Outbox stay open while the search behind them changes.
+      if case .search(let shown) = destination, let saved {
+        let current = saved.first { $0.id == shown.id }
+        destination = current.map(Destination.search) ?? .allInboxes
+        // A rename keeps the list and its selection.
+        if current?.view != shown.view || current?.query != shown.query { reload() }
+      }
+      // A failed read keeps the Pins this window has.
+      guard let updated, updated != pins else { return }
+      let first = pins == nil
+      pins = updated
+      // A restored selection waits for the first Pins.
+      if usesPins { reload(keepingPending: first) }
+    }
+
+    /// Pins and a Saved Search over Pins list the window's pinned Threads.
+    private var usesPins: Bool {
+      if case .search(let saved) = destination { return saved.view == .pins }
+      return destination == .pins
     }
 
     private func togglePin() {
@@ -287,17 +332,39 @@
       let restored = saved?.view.mailbox.flatMap { mailbox in
         connections.firstIndex { $0.workers.first?.scope.connection.id == mailbox }.map { $0 + 1 }
       }
-      let start = restored ?? 0
-      index = start
-      model = InboxModel(workers: items[start].workers, assistance: items[start].assistance)
-      showingArchive =
-        restored != nil && saved?.view.folder == "ARCHIVED"
-        && items[start].workers.first?.hasGmailArchive == true
-      if let saved, saved.view.isInbox || showingArchive,
-        saved.view.mailbox == nil || restored != nil,
-        (saved.selected?.folder ?? "INBOX") == (showingArchive ? "ARCHIVED" : "INBOX")
-      {
-        pending = saved.selected
+      // A view this window cannot show opens All Inboxes without the saved selection.
+      var start = Destination.allInboxes
+      var resolved = false
+      if let view = saved?.view, view.outbox != true, view.drafts != true, view.folder != "" {
+        let role = view.unified.flatMap(MailView.Role.init(rawValue:))
+        if let restored, view.unified == nil, view.pins != true {
+          let folder = view.folder == "INBOX" ? nil : view.folder
+          // Only Gmail has the local Archive view.
+          let gmail = items[restored].workers.first?.hasGmailArchive == true
+          resolved = folder != "ARCHIVED" || gmail
+          start = .mailbox(restored, folder: resolved ? folder : nil)
+        } else if view.mailbox == nil, view.folder == nil, view.unified == nil, view.pins == true {
+          start = .pins
+          resolved = true
+        } else if view.mailbox == nil, view.folder == nil, view.pins != true, let role {
+          start = .unified(role)
+          resolved = true
+        } else {
+          resolved = view.mailbox == nil && view.folder == nil && view.unified == nil
+        }
+      }
+      destination = start
+      model = InboxModel(
+        workers: items[start.index].workers, assistance: items[start.index].assistance)
+      // Pins and Unified Mailboxes name each selection's own folder; their rows scope it.
+      let folder = saved?.selected?.folder.flatMap { $0 == "INBOX" ? nil : $0 }
+      let anyFolder =
+        switch start {
+        case .pins, .unified: true
+        default: false
+        }
+      if resolved, anyFolder || folder == start.folder {
+        pending = saved?.selected
       }
       outgoing?.outboxEmptied = { [weak self] in self?.choose(0) }
     }
@@ -311,16 +378,33 @@
       }
       if noMailboxes { return MacPlace(profile: profile, view: .init(mailbox: nil), selected: nil) }
       guard let snapshot = model.snapshot else { return nil }
-      let folder = showingArchive ? "ARCHIVED" : nil
+      let folder = destination.folder
       let selected = model.selection.map { id in
-        MacPlace.Selection(
+        let coverage = snapshot.coverage.first { $0.scope == id.thread.scope }
+        // Pins and Unified Mailboxes name the folder the selected message was listed from.
+        var listed = folder
+        switch destination {
+        case .pins: listed = snapshot.rows.first { $0.id == id }?.folder
+        case .unified:
+          listed = snapshot.rows.first { $0.id == id }?.folder ?? coverage?.folders.first
+        default: break
+        }
+        return MacPlace.Selection(
           mailbox: id.thread.scope.connection.id, id: id.message,
-          epoch: id.thread.scope.connection.epoch, receivedAt: id.receivedAt, folder: folder,
-          pages: snapshot.coverage.first { $0.scope == id.thread.scope }?.revealed)
+          epoch: id.thread.scope.connection.epoch, receivedAt: id.receivedAt,
+          folder: listed == "INBOX" ? nil : listed, pages: coverage?.revealed)
       }
-      return MacPlace(
-        profile: profile, view: .init(mailbox: mailbox, folder: folder),
-        selected: selected ?? pending)
+      // The shared place has no Saved Search. Its window reopens in All Inboxes.
+      let view: MacPlace.View =
+        switch destination {
+        case .pins: .init(mailbox: nil, pins: true)
+        case .unified(let role): .init(mailbox: nil, unified: role.rawValue)
+        default: .init(mailbox: mailbox, folder: folder)
+        }
+      if case .search = destination {
+        return MacPlace(profile: profile, view: view, selected: nil)
+      }
+      return MacPlace(profile: profile, view: view, selected: selected ?? pending)
     }
 
     private var mailbox: String? {
@@ -336,15 +420,49 @@
 
     func observe() async {
       guard !noMailboxes else { return }
-      let view: MailView =
-        if showingArchive, let mailbox {
-          .folder(connection: mailbox, name: "ARCHIVED")
-        } else { .inboxes }
-      await model.observe(
-        profile: profile, view: view, query: query, initialPages: pending?.pages ?? 0
+      // A view change or reload during the read belongs to another model.
+      let current = model
+      // A restored selection in Pins needs the pinned Threads before the first list.
+      if usesPins, pins == nil, let collections {
+        current.markUnavailable(false)
+        do {
+          let loaded = try await collections.pinned()
+          guard model === current, !Task.isCancelled else { return }
+          pins = loaded
+        } catch {
+          if model === current, !Task.isCancelled { current.markUnavailable() }
+          return
+        }
+      }
+      var text = query
+      let view: MailView
+      switch destination {
+      case .allInboxes: view = .inboxes
+      case .pins: view = .pins
+      case .unified(let role): view = .unified(role)
+      case .mailbox(_, let folder):
+        view =
+          folder.flatMap { name in mailbox.map { .folder(connection: $0, name: name) } }
+          ?? .inboxes
+      case .search(let saved):
+        view = saved.view
+        text = [saved.query, query].filter { !$0.isEmpty }.joined(separator: " ")
+      }
+      await current.observe(
+        profile: profile, view: view, pins: pins ?? [], query: text,
+        initialPages: pending?.pages ?? 0
       ) { [weak self] value in
-        guard let self, let restored = pending else { return nil }
-        guard model.selection == nil else { pending = nil; return nil }
+        // A replaced model's last projection belongs to the view it showed.
+        guard let self, model === current else { return nil }
+        // A folder the provider removed lists its mailbox's Inbox, so the window names the Inbox.
+        if case .mailbox(let index, let folder?) = destination, folder != "ARCHIVED",
+          value.coverage.contains(where: { $0.dropped })
+        {
+          destination = .mailbox(index, folder: nil)
+        }
+        learn(value)
+        guard let restored = pending else { return nil }
+        guard current.selection == nil else { pending = nil; return nil }
         let row = value.rows.first {
           let connection = $0.id.thread.scope.connection
           return connection.id == restored.mailbox && $0.id.message == restored.id
@@ -374,19 +492,39 @@
       reload()
     }
 
-    private func reload() {
-      pending = nil
+    /// Counts unread Inbox mail and keeps each mailbox's folders for the sidebar.
+    private func learn(_ value: MailboxProjection) {
+      for status in value.coverage {
+        let id = status.scope.connection.id
+        guard status.failure == nil else {
+          unread[id] = nil
+          continue
+        }
+        let labels = status.destinations.filter { $0.id != "INBOX" }
+        // Saved mail alone may not know an IMAP server's folders yet.
+        if folders[id] != labels, !labels.isEmpty || !status.cacheOnly { folders[id] = labels }
+        guard destination.isInbox, query.isEmpty else { continue }
+        let count = value.rows.count { $0.id.thread.scope == status.scope && $0.message.unread }
+        if unread[id] != count { unread[id] = count }
+      }
+    }
+
+    private func reload(keepingPending: Bool = false) {
+      if !keepingPending { pending = nil }
+      // Leaving the view forgets its summary before the next render.
+      model.dismissAssistance()
       model = InboxModel(
         workers: connections[index].workers, assistance: connections[index].assistance)
     }
 
-    func choose(_ next: Int) {
+    func go(_ next: Destination) {
       outgoing?.folder = nil
-      guard next != index || showingArchive, connections.indices.contains(next) else { return }
-      showingArchive = false
-      index = next
+      guard next != destination, connections.indices.contains(next.index) else { return }
+      destination = next
       reload()
     }
+
+    func choose(_ next: Int) { go(next == 0 ? .allInboxes : .mailbox(next, folder: nil)) }
 
     private func adjacent(_ offset: Int) -> MailboxProjection.ID? {
       guard let rows = model.snapshot?.rows else { return nil }
@@ -458,9 +596,7 @@
       case .allInboxes: choose(0)
       case .goToArchive:
         guard let archiveIndex else { return }
-        index = archiveIndex
-        showingArchive = true
-        reload()
+        go(.mailbox(archiveIndex, folder: "ARCHIVED"))
       case .search: searchRequest += 1
       case .refresh: Task { await refresh() }
       case .nextMessage: model.select(adjacent(1))

@@ -27,13 +27,17 @@
     }
 
     public func open(_ file: MailCollection) async throws -> StoredPreferences {
-      guard file == .pins else { throw DraftFailure.unavailable }
-      return try await store.pins()
+      switch file {
+      case .pins: try await store.pins()
+      case .searches: try await store.searches()
+      }
     }
 
     public func save(_ file: MailCollection, document: String, expected: Int) async throws -> Int {
-      guard file == .pins else { throw DraftFailure.unavailable }
-      return try await store.savePins(document, expected: expected)
+      switch file {
+      case .pins: try await store.savePins(document, expected: expected)
+      case .searches: try await store.saveSearches(document, expected: expected)
+      }
     }
 
     public func pull(_ file: MailCollection, known: [String]) throws -> (

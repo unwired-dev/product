@@ -224,6 +224,8 @@ public struct PilotTrace: Decodable, Sendable {
         "text": index == 1 ? paragraphs.joined(separator: "\n\n") : text,
       ]
       if let fixture {
+        // The populated frames show attachments on Tomáš's and Lukas's messages.
+        if [0, 6].contains(index) { rows[rows.count - 1]["attachment"] = true }
         body["headers"] = [
           "from": index == 1 ? "Ana Kovač <ana.kovac@gmail.com>" : "sender\(index)@example.test",
           "to": index == 1

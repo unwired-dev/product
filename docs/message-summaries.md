@@ -22,7 +22,9 @@ system language model. There is no cloud or product-backend model fallback.
   stops the native request; a result that still arrives is dropped. Cancelling
   during the availability check prevents generation from starting afterward.
 - A summary is an ephemeral preview beside the unchanged message, marked as created
-  on this device, possibly inaccurate and not saved. **Dismiss** forgets it. It is
+  on this device and possibly inaccurate. The approved Summary card reads “Made on
+  this device · may be inaccurate”; the Swift Mac reader uses that text
+  ([#4353](https://github.com/unwired-dev/product/issues/4353)). **Dismiss** forgets it. It is
   never stored, synchronized or written into mail or Drafts.
 - A result belongs to the message, mailbox store and input text it was requested
   for. Opening another message, switching mailbox or account, or a changed body
