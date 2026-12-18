@@ -108,6 +108,16 @@ record identifiers and sequences [Private Sync](private-product-sync.md#keys-and
 A key item that cannot be read reports Private Sync as unavailable without failing
 registration.
 
+A Keychain query can block the thread that makes it, so the process keeps a copy
+of each item it reads or writes, and every write and removal updates that copy.
+The Swift client reads all of its registration items on a background queue at
+launch, so the main actor reads the registration, key items and Mail Assistance
+Enablement without a query. On iOS the copy starts only once UIKit reports
+protected data available, at that launch read or at the next unlock, and a lock
+reported before the launch read still wins. It is dropped when protected data becomes unavailable: a locked device still
+queries the Keychain and reports locked. After unlock the items are read again in
+the background, and restoration waits for those reads.
+
 A saved sign-in survives interruption before backend registration and resumes
 without replacing a committed Product Account or its encrypted Inbox. At launch,
 an unsupported registration version or a different deployment or Google client

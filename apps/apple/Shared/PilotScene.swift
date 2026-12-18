@@ -31,7 +31,7 @@ import SwiftUI
     guard let identifier = Bundle.main.bundleIdentifier, identifier.hasPrefix("dev.unwired.mock.")
     else { throw MailboxFailure.unavailable }
     let directory = URL.applicationSupportDirectory.appending(path: identifier)
-    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    try await createDirectory(directory)
     if ProcessInfo.processInfo.environment["UNWIRED_LIFECYCLE_PATH"] != nil {
       var connections = [InboxConnection]()
       for (index, fixture) in PerformanceInbox.allCases.enumerated() {
@@ -60,7 +60,7 @@ import SwiftUI
     #endif
     guard let url = Bundle.main.url(forResource: "archive-v1", withExtension: "json")
     else { throw MailboxFailure.unavailable }
-    let trace = try JSONDecoder().decode(PilotTrace.self, from: Data(contentsOf: url))
+    let trace = try await readTrace(url)
     #if os(macOS)
       if let design = ProcessInfo.processInfo.environment["UNWIRED_MAC_DESIGN"],
         ["1", "empty", "no-mail"].contains(design)
@@ -82,6 +82,15 @@ import SwiftUI
         })
     }
     return result
+  }
+
+  // The pilot target defaults to the main actor; its file reads and writes run off it.
+  @concurrent nonisolated func createDirectory(_ directory: URL) async throws {
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+  }
+
+  @concurrent nonisolated private func readTrace(_ url: URL) async throws -> PilotTrace {
+    try JSONDecoder().decode(PilotTrace.self, from: Data(contentsOf: url))
   }
 #endif
 

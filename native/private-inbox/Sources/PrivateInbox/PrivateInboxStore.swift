@@ -231,19 +231,11 @@ public final class PrivateInboxStore: @unchecked Sendable {
 
   private static func protectedDataAvailability() -> @Sendable () -> Bool {
     #if os(iOS)
-      let application: UIApplication
-      if Thread.isMainThread {
-        application = MainActor.assumeIsolated { UIApplication.shared }
-      } else {
-        application = DispatchQueue.main.sync {
-          MainActor.assumeIsolated { UIApplication.shared }
-        }
-      }
       // UIKit answers only on the main thread. Callers that move store work off it check
       // availability there before and after the work.
       return {
         Thread.isMainThread
-          ? MainActor.assumeIsolated { application.isProtectedDataAvailable } : true
+          ? MainActor.assumeIsolated { UIApplication.shared.isProtectedDataAvailable } : true
       }
     #else
       return { true }

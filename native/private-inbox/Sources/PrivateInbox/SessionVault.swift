@@ -46,7 +46,11 @@ import Foundation
     return RegistrationStore.rejectionCode(error)
   }
 
-  public func beginRestoration() async { await gate.acquire() }
+  // Waits first for Keychain reads queued at unlock, so restoration reads none on the main actor.
+  public func beginRestoration() async {
+    await DeviceKeychain.Items.settle()
+    await gate.acquire()
+  }
 
   public func beginCommand() throws {
     guard gate.tryAcquire() else { throw RegistrationError.unavailable }

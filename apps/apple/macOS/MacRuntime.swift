@@ -329,7 +329,7 @@ import Observation
     let empty = design == "no-mail"
     let name = identifier + (empty ? ".design-no-mail-v2" : ".design-v5")
     let directory = URL.applicationSupportDirectory.appending(path: name)
-    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    try await createDirectory(directory)
     var connections = [InboxConnection]()
     for (index, fixture) in MacInboxFixture.allCases.enumerated() {
       if fixture == .work && design == "empty" { continue }
