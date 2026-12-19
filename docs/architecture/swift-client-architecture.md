@@ -876,6 +876,26 @@ The next selection takes it only when ready. A view that displayed mail is
 never reused. The [Mac benchmark](../native-journeys.md#swift-mac-warm-cache-comparison)
 measures the cost across both connections.
 
+When you build or restyle a screen, compare it with its frame after the first
+layout pass, before you add behavior and tests. Render its preview, or capture
+the pilot, at the frame's size in Light and Dark. Run `pnpm design-judge:diff`
+on each pair and fix the position, size, type and color differences. This early
+check does not replace the [design judge](../agents/design-judge.md), which
+needs captures of the running app.
+
+The testing project has whole-screen previews for the
+[Mac](../../apps/apple/macOS/Previews.swift) and for
+[iPhone and iPad](../../apps/apple/iOS/Previews.swift), over the pilot's
+synthetic mail. Generate it with `--testing --mobile-fixtures=inbox` to get the
+Inbox frames' mail. Open the project in Xcode, or let an agent render a preview
+through `xcrun mcpbridge`: open the project with `XcodeOpenWorkspace`, select
+the platform's scheme and call `RenderPreview` in `interactive` mode, with its
+`Color Scheme` variant for Light or Dark. Xcode asks a person to approve each
+new agent and folder. Reopen the project after generating it again. Xcode's
+preview builds skip the native build lock, so run the agent's command through
+`scripts/with-native-build-lock.zsh`. Add a preview with sample data for each
+new screen or state.
+
 For populated mobile fixtures, generate the testing project with
 `mise exec -- ruby apps/apple/create-project.rb --testing --mobile-fixtures=inbox`
 or replace `inbox` with `search`, `reading`, `invitation`, `series`, `meeting`,
