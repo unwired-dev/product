@@ -57,11 +57,11 @@ import MailDomain
         throw SessionFailure.backupRequired
       }
       if case .prepareRecoveryKey(let present) = command {
-        let replacement = try vault.replacementKey()
-        present(replacement.key, replacement.submitted)
+        let replacement = try await vault.prepareRecoveryKey()
+        present(replacement.key, replacement.revision)
       }
-      if case .replaceRecoveryKey(let key, _, let resuming) = command {
-        try await vault.replaceRecoveryKey(key, resuming: resuming)
+      if case .replaceRecoveryKey(let key, _, let revision) = command {
+        try await vault.replaceRecoveryKey(key, preparedAt: revision)
       }
     case .revoke(let device):
       let state = try vault.trust()

@@ -185,6 +185,8 @@
 
   private struct RecoveryKeyReplacement: Equatable {
     let key: String
+    /// The stored revision this key may replace, or nil if its request was already sent.
+    let revision: Double?
     /// The request got no definite answer, so either key may be the current one.
     var unconfirmed: Bool
     var mismatch = false
@@ -1545,9 +1547,13 @@
           var prepared: RecoveryKeyReplacement?
           let command: SessionCoordinator.SyncCommand =
             if let shown {
-              .replaceRecoveryKey(shown.key, confirmedBy: entry, resuming: shown.unconfirmed)
+              .replaceRecoveryKey(
+                shown.key, confirmedBy: entry,
+                preparedAt: shown.unconfirmed ? nil : shown.revision)
             } else {
-              .prepareRecoveryKey { prepared = .init(key: $0, unconfirmed: $1) }
+              .prepareRecoveryKey {
+                prepared = .init(key: $0, revision: $1, unconfirmed: $1 == nil)
+              }
             }
           do {
             let result = try await session.perform(in: window) { coordinator in
@@ -1568,9 +1574,8 @@
             case (nil, _), (_, SessionFailure.backupRequired): failed = true
             case (let shown?, SyncFailure.rejected): show(shown, mismatch: true)
             case (let shown?, _):
-              let pending = try? adapter.replacementKey()
               // A failed read may hide a sent key, unless a prepared removal is what blocks it.
-              if pending.map({ $0.submitted && $0.key == shown.key })
+              if (try? adapter.awaitsReplacement(shown.key))
                 ?? ((try? adapter.preparedRemoval(account: account.account)) == nil)
               {
                 show(shown, mismatch: false)
@@ -1589,7 +1594,7 @@
         guard let shown else {
           replacement = .init(
             key: "T8WN-3KQ5-ZR2D-H6VB-9PXE-M4CJ-W7FA-2LTN-Q5RG-8DHK-X3MV-6BZP-4NYQ",
-            unconfirmed: false)
+            revision: 1, unconfirmed: false)
           return
         }
         let mismatch = entry.uppercased() != "4NYQ"
@@ -1605,7 +1610,8 @@
     // Keeps the key on screen after a wrong entry or a request without a definite answer.
     private func show(_ shown: RecoveryKeyReplacement, mismatch: Bool) {
       replacement = .init(
-        key: shown.key, unconfirmed: shown.unconfirmed || !mismatch, mismatch: mismatch)
+        key: shown.key, revision: shown.revision, unconfirmed: shown.unconfirmed || !mismatch,
+        mismatch: mismatch)
       // The notice announces itself only when it first appears.
       guard mismatch || shown.unconfirmed else { return }
       let message = text(mismatch ? "revocation.mismatch" : "recoveryKeyReplacement.unconfirmed")

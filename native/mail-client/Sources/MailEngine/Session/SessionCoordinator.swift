@@ -324,10 +324,11 @@ extension SessionCoordinator {
     case recover(String)
     case confirmBackup(String)
     // Shows a new key that replaces nothing until the person confirms it, or the submitted
-    // key of a replacement that is still unanswered.
-    case prepareRecoveryKey(present: @MainActor (_ key: String, _ submitted: Bool) -> Void)
-    // Resuming only finishes the submitted replacement; it never publishes the key afresh.
-    case replaceRecoveryKey(String, confirmedBy: String, resuming: Bool)
+    // key of a replacement that is still unanswered, which has no revision.
+    case prepareRecoveryKey(present: @MainActor (_ key: String, _ revision: Double?) -> Void)
+    // Publishes a new key only over the revision it was prepared at. Without one it only
+    // finishes the submitted replacement.
+    case replaceRecoveryKey(String, confirmedBy: String, preparedAt: Double?)
     case approve(request: String, code: String)
     case decline(request: String)
     case revoke(device: String)

@@ -48,12 +48,15 @@ and the key is no longer shown.
 
 In the Swift client on iPhone and iPad, **Replace…** under **Account & Devices**
 replaces a confirmed Recovery Key. It asks for a fresh Product Sign-In, then shows a
-new key that is neither saved nor sent. The previous key works until the person
-enters the last four characters of the new one; leaving before that changes nothing.
+new key. A newly generated key is neither saved nor sent: the previous key works until
+the person enters the last four characters of the new one, and leaving before that
+changes nothing. If another window or device replaced the key in the meantime, the new
+one is dropped and that key stays.
 The device then saves the new key and publishes its wrapper. If the request gets no
-definite answer, both keys must be kept: the same new key is shown again, also after a
-relaunch, and **Try Again** sends the same wrapper. If another device replaced the key
-while that request was unanswered, the new one is dropped and the current key stays.
+definite answer, both keys must be kept: that saved key is shown again, also after a
+relaunch, and **Try Again** sends the same wrapper. **Replace…** first checks the stored
+key: if another device replaced it while that request was unanswered, the saved one is
+dropped and a new key is shown instead.
 Replacing needs a first key that was confirmed, and the Swift client has no screen for
 that confirmation yet ([#4420](https://github.com/unwired-dev/product/issues/4420)).
 

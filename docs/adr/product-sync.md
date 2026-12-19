@@ -16,7 +16,8 @@
 > **Amendment — 2026-12-18 ([#4374](https://github.com/unwired-dev/product/issues/4374)):**
 > in the Swift client, the person confirms a replacement Recovery Key before it is saved
 > or published, where the text below publishes first and asks for acknowledgement after.
-> Leaving before confirmation changes nothing. A confirmed key is saved before the
+> Leaving before confirmation changes nothing, and a new key never replaces one stored
+> after it was shown. A confirmed key is saved before the
 > compare-and-set. While its request is unanswered, the same key is shown again and only
 > the same wrapper is retried. A superseded key is never shown or retried.
 

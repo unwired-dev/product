@@ -263,17 +263,45 @@ extension SessionVault {
     return vault
   }
 
-  // A new key is neither saved nor sent until the person confirms it. A confirmed key whose
-  // request had no definite answer comes back instead, so no second key can compete with it.
-  public func replacementKey() throws -> (key: String, submitted: Bool) {
-    let vault = try store.publishedVault()
+  // Marks a submitted key as superseded once another device's key has won, so it is never
+  // shown or sent again.
+  private func supersedeReplacement(by current: StoredPayload) throws -> ProductSyncVault {
+    var vault = try store.publishedVault()
     guard vault.recoveryKeyConfirmed, vault.revocation == nil else {
       throw RegistrationError.unavailable
     }
-    guard case .proposed(let bytes, _, _) = vault.replacement else {
-      return (RecoveryKey.generate().display, false)
+    guard case .proposed(_, let envelope, let expected) = vault.replacement,
+      current.encryptedPayload != envelope,
+      // A proposal without a revision must not overwrite a key its device did not know.
+      expected.map({ current.updatedAt != $0 })
+        ?? (current.encryptedPayload != vault.recoveryEnvelope)
+    else { return vault }
+    vault.replacement = .superseded
+    try store.saveVault(vault)
+    return vault
+  }
+
+  // A new key is neither saved nor sent until the person confirms it, and may then replace only
+  // the revision read here. A confirmed key whose request had no definite answer comes back
+  // without a revision instead, so no second key can compete with it.
+  public func prepareRecoveryKey() async throws -> (key: String, revision: Double?) {
+    let current = try await recovery()
+    let vault = try supersedeReplacement(by: current)
+    if case .proposed(let bytes, _, _) = vault.replacement {
+      return (try RecoveryKey(bytes: bytes).display, nil)
     }
-    return (try RecoveryKey(bytes: bytes).display, true)
+    guard try store.keys.read(store.deviceKeyAccount(vault.productAccountId)) != nil else {
+      throw RegistrationError.unavailable
+    }
+    return (RecoveryKey.generate().display, current.updatedAt)
+  }
+
+  // Whether this key's request was sent and has no definite answer yet.
+  public func awaitsReplacement(_ shown: String) throws -> Bool {
+    let vault = try store.publishedVault()
+    guard vault.revocation == nil else { throw RegistrationError.unavailable }
+    guard case .proposed(let bytes, _, _) = vault.replacement else { return false }
+    return try RecoveryKey(parsing: shown).bytes == bytes
   }
 
   public func confirmsRecoveryKey(_ shown: String, _ entry: String) -> Bool {
@@ -282,36 +310,29 @@ extension SessionVault {
 
   // A read of the old revision cannot rule out a late commit. Only retry
   // the saved envelope, verifier and revision, never a new key at that revision.
-  public func replaceRecoveryKey(_ shown: String, resuming: Bool) async throws {
+  // Without a revision this only finishes a submitted replacement.
+  public func replaceRecoveryKey(_ shown: String, preparedAt revision: Double?) async throws {
     let key = try RecoveryKey(parsing: shown)
     let current = try await recovery()
-    var vault = try store.publishedVault()
+    var vault = try supersedeReplacement(by: current)
     let account = vault.productAccountId
-    guard vault.recoveryKeyConfirmed, vault.revocation == nil else {
-      throw RegistrationError.unavailable
-    }
     let previous = vault.replacement
     let envelope: EncryptedPayload
-    if let previous, case .proposed(let bytes, let saved, let expected) = previous {
+    if let previous, case .proposed(let bytes, let saved, _) = previous {
       guard bytes == key.bytes else { throw WriteFailure.changed }
       envelope = saved
-      if current.encryptedPayload == saved || (expected != nil && current.updatedAt != expected) {
+      if current.encryptedPayload == saved {
         return try resolveReplacement(previous, account: account, winner: current)
-      }
-      if expected == nil, current.encryptedPayload != vault.recoveryEnvelope {
-        // A pre-revision proposal must never overwrite another device's key.
-        vault.replacement = .superseded
-        try store.saveVault(vault)
-        throw WriteFailure.changed
       }
     } else {
       // Another window settled the request, so this key is current already or superseded.
-      guard !resuming else {
+      guard let revision else {
         guard vault.recoveryKey == key.bytes,
           current.encryptedPayload == vault.recoveryEnvelope
         else { throw WriteFailure.changed }
         return
       }
+      guard current.updatedAt == revision else { throw WriteFailure.changed }
       envelope = try KeyRingEnvelope.recovery(vault.ring, key: key, account: account)
     }
     guard current.encryptedPayload.keyVersion == vault.ring.current,

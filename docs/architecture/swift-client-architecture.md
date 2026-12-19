@@ -185,9 +185,11 @@ prompt. The [existing protocol](private-product-sync.md) and Convex routes are u
   A later sign-in requests admission. Only a sealed approval or Recovery Key
   proof can supply missing keys. PrivateInbox saves the ring before admission
   or rotation acknowledgement. A submitted removal survives a lost reply.
-  Recovery Key replacement requires fresh Product Sign-In, then shows a new
-  key that is neither saved nor sent, so leaving changes nothing. The previous
-  key works until the final group of the new one is entered. PrivateInbox then
+  Recovery Key replacement requires fresh Product Sign-In, then shows a key.
+  A newly generated key is neither saved nor sent, so leaving changes nothing,
+  and the previous key works until the final group of the new one is entered.
+  It carries the revision of the stored wrapper it was prepared at; if that
+  has changed by confirmation, the new key is dropped. PrivateInbox then
   saves the proposed key, wrapper and expected revision in the device-only
   Keychain before submitting the wrapped existing ring and verifier. After a
   lost response, seeing the old revision still leaves the proposal pending.
@@ -195,8 +197,8 @@ prompt. The [existing protocol](private-product-sync.md) and Convex routes are u
   write. An older proposal without a revision can resume against its
   original confirmed wrapper only. A device missing its encryption key
   can recover an exact winner after fresh sign-in and device proof, but
-  cannot publish a replacement. Until the request is settled, the same key is
-  shown again and no new one is generated.
+  cannot publish a replacement. Until the request is settled, the same saved
+  and possibly sent key is shown again and no new one is generated.
   The Trusted Devices list takes membership and registration dates from
   the roster. Only [sealed device reports](../adr/devices.md#adr-0079-report-a-trusted-devices-kind-and-last-activity-in-sealed-records)
   supply another device’s kind and last activity. Each device refreshes
