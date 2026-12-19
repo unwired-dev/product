@@ -113,6 +113,31 @@ extension InterfaceCatalog {
   }
 }
 
+#if os(iOS)
+  /// The outcome of the last change, with Undo, 12pt above whatever it sits on.
+  struct ChangeToast: View {
+    let model: InboxModel
+    let catalog: InterfaceCatalog
+    let mobile: MobileScene?
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+      let colors = MailColors(scheme: scheme)
+      if model.canUndo {
+        HStack(spacing: 16) {
+          ChangeLabel(change: model.lastChange, catalog: catalog)
+          // The action is accent/ink in Light and text/primary in Dark (DESIGN.md › Toast).
+          Button(catalog.text("native.undo")) { model.restore() }.keyboardShortcut("z")
+            .disabled(mobile?.palette == true || mobile?.composer != nil)
+            .tint(scheme == .light ? colors.ink : colors.primary)
+        }
+        .foregroundStyle(colors.primary).fontWeight(.semibold).padding(.horizontal, 18)
+        .frame(minHeight: 48).glassEffect().padding(.bottom, 12)
+      }
+    }
+  }
+#endif
+
 /// What the toast says the last change did.
 struct ChangeLabel: View {
   let change: SearchCoordinator.Action
@@ -881,14 +906,9 @@ struct MailWindow<Document: View, Settings: View>: View {
         .refreshable { await refresh() }
         #if os(iOS)
           .safeAreaInset(edge: .bottom) {
-            if model.canUndo {
-              HStack(spacing: 16) {
-                ChangeLabel(change: model.lastChange, catalog: catalog)
-                Button(catalog.text("native.undo")) { model.restore() }.keyboardShortcut("z")
-                .disabled(mobile?.palette == true || mobile?.composer != nil)
-              }
-              .fontWeight(.semibold).padding(.horizontal, 18)
-              .frame(minHeight: 48).glassEffect().padding(.bottom, 12)
+            // On iPhone the window draws the toast above its floating search bar instead.
+            if mobile?.compact != true {
+              ChangeToast(model: model, catalog: catalog, mobile: mobile)
             }
           }
         #endif
