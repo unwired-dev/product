@@ -93,7 +93,14 @@ final class UnwiredMac: NSObject, NSApplicationDelegate, NSWindowRestoration {
   func applicationWillTerminate(_ notification: Notification) { MacRuntime.shared.stop() }
 
   var inboxes: [DesktopWindow] { windows.filter { $0.kind == .inbox } }
-  var key: DesktopWindow? { windows.first { $0.window === NSApp.keyWindow } }
+  /// The focused window. An open Message Zoom panel takes the focus but leaves its window's
+  /// commands on.
+  var key: DesktopWindow? {
+    let focused = NSApp.keyWindow
+    return windows.first {
+      $0.window === focused || ($0.zooming != nil && $0.window === focused?.parent)
+    }
+  }
 
   func make(_ kind: DesktopWindow.Kind, token: UUID = UUID()) -> DesktopWindow {
     if kind == .inbox { number += 1 }
