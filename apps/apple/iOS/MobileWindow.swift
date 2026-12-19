@@ -8,6 +8,7 @@
   import MailEngine
   import MailPresentation
   import SwiftUI
+  import UIKit
 
   #if REGISTRATION
     /// OS callbacks can precede both the SwiftUI scene and account restoration.
@@ -180,6 +181,10 @@
             #endif
           } render: { rich, fallback in
             IsolatedDocument(rich: rich, fallback: fallback)
+          } focus: {
+            _ = $0.becomeFirstResponder()
+          } sheetGuard: {
+            ComposerSheetGuard(close: $0)
           }
           .id(ObjectIdentifier(scene))
         } else if unavailable {
@@ -383,6 +388,31 @@
         self.pending = nil
         scene.receive(.link(pending))
       }
+    }
+  }
+
+  /// Turns a downward swipe on the composer sheet into its Close action, so that it passes the same
+  /// final-edit check.
+  private struct ComposerSheetGuard: UIViewControllerRepresentable {
+    let close: () -> Void
+
+    final class GuardController: UIViewController, UIAdaptivePresentationControllerDelegate {
+      var close: () -> Void = {}
+      override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        parent?.presentationController?.delegate = self
+      }
+      func presentationControllerShouldDismiss(_ controller: UIPresentationController) -> Bool {
+        false
+      }
+      func presentationControllerDidAttemptToDismiss(_ controller: UIPresentationController) {
+        close()
+      }
+    }
+
+    func makeUIViewController(context: Context) -> GuardController { GuardController() }
+    func updateUIViewController(_ controller: GuardController, context: Context) {
+      controller.close = close
     }
   }
 #endif

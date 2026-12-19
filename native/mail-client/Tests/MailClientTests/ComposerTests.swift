@@ -182,6 +182,33 @@ private let sender = Draft.Sender(
     return model
   }
 
+  @Test @MainActor func composerDecidesTitleRecipientsDropsAndImports() async throws {
+    let vault = DraftFixture()
+    vault.picked = Data("plan".utf8)
+    let model = try await openComposer(vault)
+    let catalog = InterfaceCatalog()
+    let newMessage = catalog.text("drafts.newMessage")
+    #expect(model.needsRecipient && model.title(in: .dock, catalog: catalog) == newMessage)
+    model.edit { $0.subject = "Plans" }
+    #expect(model.title(in: .dock, catalog: catalog) == "Plans")
+    #expect(model.title(in: .window, catalog: catalog) == newMessage)
+    model.enter("guest@example.org", in: .to, finish: true)
+    #expect(!model.needsRecipient)
+    let file = URL(filePath: "/tmp/plan.pdf")
+    let remote = try #require(URL(string: "https://example.org/plan.pdf"))
+    #expect(model.accepts(dropped: [file]))
+    #expect(!model.accepts(dropped: []) && !model.accepts(dropped: [remote]))
+    #expect(!model.accepts(dropped: Array(repeating: file, count: 21)))
+    #expect(ComposerModel.asset(URL(filePath: "/tmp/notes.zzz")).type == "application/octet-stream")
+    await model.imported(.failure(CocoaError(.fileReadNoPermission)))
+    #expect(model.notice == .attachment)
+    await model.imported(.success(file))
+    let added = try #require(model.draft.attachments?.first)
+    #expect(model.draft.attachments?.count == 1 && added.type == "application/pdf")
+    #expect(added.state == .complete && model.notice == nil)
+    model.tearDown()
+  }
+
   @Test @MainActor func draftCommandsUseOnlyTheirOwnEditorAndConfirmDeletion() async throws {
     let vault = DraftFixture()
     let editor = try await openComposer(vault)
@@ -616,8 +643,8 @@ private let sender = Draft.Sender(
     let body = model.editor.view
     window.contentView = NSHostingView(
       rootView: Color.clear.composer(
-        .constant(model),
-        readerWidth: 600, catalog: catalog))
+        .constant(model), readerWidth: 600, catalog: catalog
+      ) { _ = $0.window?.makeFirstResponder($0) })
     window.contentView?.layoutSubtreeIfNeeded()
     #expect(body.window === window)
     #expect(body.accessibilityLabel() == catalog.text("drafts.body"))
@@ -676,8 +703,8 @@ private let sender = Draft.Sender(
     let catalog = shippedCatalog()
     let host = UIHostingController(
       rootView: Color.clear.composer(
-        .constant(model),
-        readerWidth: 480, catalog: catalog))
+        .constant(model), readerWidth: 480, catalog: catalog,
+        focus: { _ = $0.becomeFirstResponder() }, sheetGuard: { _ in EmptyView() }))
     let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 1100, height: 900))
     window.rootViewController = host
     host.traitOverrides.horizontalSizeClass = .regular
