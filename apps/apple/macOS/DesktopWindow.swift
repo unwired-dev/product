@@ -208,7 +208,7 @@ import SwiftUI
   ) async -> Bool {
     guard let mail else { return false }
     do { try await run(mail.profiles) } catch {
-      guard !closed, self.mail === mail, window.attachedSheet == nil else { return false }
+      guard !closed, self.mail === mail else { return false }
       let refusal = mail.profiles.refusal(change, error)
       let alert = NSAlert()
       alert.messageText = refusal.title

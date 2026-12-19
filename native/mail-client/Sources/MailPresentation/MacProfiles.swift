@@ -6,7 +6,9 @@
   /// The account's Profiles. Every Inbox window and Settings share it, so an edit shows in all.
   @MainActor @Observable public final class MacProfiles {
     public struct Account {
-      let profile, provider: String
+      let profile: String
+      /// The catalog key of the provider's name.
+      let provider: String
       let needsSignIn: Bool
 
       public init(profile: String, provider: String, needsSignIn: Bool) {
@@ -30,14 +32,18 @@
     public private(set) var list: [ProfileDetails]
     private var accounts: [Account]
     private let catalog: InterfaceCatalog
-    private let save: (_ original: ProfileDetails?, _ edited: ProfileDetails) async throws -> Void
+    private let save:
+      (_ original: ProfileDetails?, _ edited: ProfileDetails, _ settling: Set<String>)
+        async throws -> Void
     @ObservationIgnored private var last: Task<Void, any Error>?
     private var pending = 0
     public var saving: Bool { pending > 0 }
 
     public init(
       _ list: [ProfileDetails], accounts: [Account], catalog: InterfaceCatalog,
-      save: @escaping (_ original: ProfileDetails?, _ edited: ProfileDetails) async throws -> Void
+      save:
+        @escaping (_ original: ProfileDetails?, _ edited: ProfileDetails, _ settling: Set<String>)
+        async throws -> Void
     ) {
       self.list = list
       self.accounts = accounts
@@ -60,7 +66,7 @@
     public func canEdit(_ id: String) -> Bool { id != "default" && self[id] != nil }
 
     private func providers(_ id: String) -> [String] {
-      accounts.filter { $0.profile == id }.map { catalog.text("mailProviders." + $0.provider) }
+      accounts.filter { $0.profile == id }.map { catalog.text($0.provider) }
     }
 
     /// The providers under a Profile in Settings.
@@ -84,22 +90,32 @@
     }
 
     public func create(name: String) async throws {
-      try await edit(nil) { $0.name = name }
+      try await edit(nil, []) { $0.name = name }
     }
 
-    public func rename(_ id: String, to name: String) async throws {
-      try await edit(id) { $0.name = name }
+    /// Saves a name typed over `original`, unless the Profile has another name by now.
+    public func rename(_ id: String, from original: String, to name: String) async throws {
+      try await edit(id, ["name"]) {
+        guard $0.name == original || $0.name == name else { throw SyncFailure.changed }
+        $0.name = name
+      }
     }
 
     public func restyle(_ id: String, color: String? = nil, icon: String? = nil) async throws {
-      try await edit(id) {
+      var fields = Set<String>()
+      if color != nil { fields.insert("color") }
+      if icon != nil { fields.insert("icon") }
+      try await edit(id, fields) {
         if let color { $0.color = color }
         if let icon { $0.icon = icon == "firstLetter" ? nil : icon }
       }
     }
 
     /// Edits run in turn, so each starts from what the one before it saved.
-    private func edit(_ id: String?, _ change: @escaping (inout ProfileDetails) -> Void)
+    private func edit(
+      _ id: String?, _ fields: Set<String>,
+      _ change: @escaping (inout ProfileDetails) throws -> Void
+    )
       async throws
     {
       let previous = last
@@ -110,10 +126,14 @@
         let original = id.flatMap { self[$0] }
         guard id == nil || original != nil else { throw SyncFailure.changed }
         var edited = original ?? (id: "", name: "", color: nil, icon: nil, pending: true, nil)
-        change(&edited)
-        // Saving the same value again settles a conflict with another device.
-        if let original, original == edited, original.competing == nil { return }
-        try await save(original, edited)
+        try change(&edited)
+        // Choosing the same value again settles that field's conflict with another device.
+        let contested = original?.competing.map { !fields.isDisjoint(with: $0.keys) } ?? false
+        if let original, original == edited, !contested { return }
+        try await save(original, edited, fields)
+        // Another device may have chosen a different value for what this edit set.
+        guard let competing = id.flatMap({ self[$0]?.competing }) else { return }
+        if !fields.isDisjoint(with: competing.keys) { throw SyncFailure.changed }
       }
       last = next
       try await next.value
@@ -121,6 +141,12 @@
 
     /// Why a change did not complete.
     public func refusal(_ change: Change, _ error: any Error) -> (title: String, message: String) {
+      if case SyncFailure.upgradeRequired = error {
+        return (
+          catalog.text("profiles.upgradeTitle"),
+          catalog.text(change == .new ? "profiles.upgradeMessage" : "profiles.upgradeRetry")
+        )
+      }
       let reason =
         if case SyncFailure.changed = error { "changed" } else { change.rawValue + "Failed" }
       return (

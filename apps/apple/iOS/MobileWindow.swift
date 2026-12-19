@@ -30,6 +30,8 @@
         }
       }
       private(set) var sending: Sending?
+      /// The account's Profiles besides the Default Profile. Syncing a new name redraws Settings.
+      private(set) var profiles = [ProfileDetails]()
       /// Kept while the device is locked, because an export continues after it.
       private(set) var storage: StorageModel?
       private var storageAccount: MailboxScope.Account?
@@ -52,6 +54,11 @@
         } else {
           recoveryKey = nil
         }
+        let listed =
+          if case .account(let current) = state {
+            (try? session.adapter?.profiles(account: current.account.id)) ?? []
+          } else { [ProfileDetails]() }
+        if !listed.elementsEqual(profiles, by: ==) { profiles = listed }
         if case .account(let current) = state, !current.pendingDevice,
           let refresh = session.refresh, refresh.workers.first?.scope.account == current.account
         {

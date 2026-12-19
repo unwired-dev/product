@@ -246,7 +246,9 @@ a divergent edit keeps both choices locally. Resolving it requires the latest
 pair of choices, including for preview length. Only the chosen value and timestamp travel inside the encrypted
 record. A [Profile](../adr/profiles.md) name, color or icon can likewise conflict.
 Uncontested fields still publish. Resolving a conflict requires saving against the
-latest pair of choices. Hidden suggestions retain their timestamp rule. Sender and domain unblocks
+latest pair of choices. Choosing a Profile name, color or icon, also the same one again,
+settles only that field. Editing a Profile keeps open mail
+and Drafts valid; moving a mailbox or removing its Profile does not. Hidden suggestions retain their timestamp rule. Sender and domain unblocks
 win timestamp ties. Move receipts, counts and the Badge and sound switch stay local.
 
 Both Swift targets copy the [shared catalogs](../localization.md). The installation's

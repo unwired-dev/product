@@ -57,13 +57,16 @@ import Observation
               // The frames' Work account waits for sign-in, which the synthetic Gmail cannot.
               accounts: MacInboxFixture.seedsDrafts(for: scopes)
                 ? [
-                  .init(profile: "personal", provider: "gmail", needsSignIn: false),
-                  .init(profile: "personal", provider: "imap", needsSignIn: false),
-                  .init(profile: "work", provider: "microsoft-graph", needsSignIn: true),
+                  .init(profile: "personal", provider: "mailProviders.gmail", needsSignIn: false),
+                  .init(
+                    profile: "personal", provider: "imap.providers.icloud", needsSignIn: false),
+                  .init(
+                    profile: "work", provider: "mailProviders.microsoft-graph", needsSignIn: true),
                 ]
                 : workers.map {
                   .init(
-                    profile: $0.scope.profile ?? "personal", provider: $0.provider,
+                    profile: $0.scope.profile ?? "personal",
+                    provider: "mailProviders." + $0.provider,
                     needsSignIn: false)
                 }),
             startupProfile: "personal", places: storage.places, collections: storage)
@@ -123,7 +126,7 @@ import Observation
       // The pilot has no Profile document, so its edits last until it quits.
       return MacProfiles(
         all.filter { ids.contains($0.id) }, accounts: accounts, catalog: UnwiredMac.shared.catalog
-      ) { [weak self] original, edited in
+      ) { [weak self] original, edited, _ in
         guard let profiles = self?.mail?.profiles else { throw SyncFailure.changed }
         var list = profiles.list
         if let index = list.firstIndex(where: { $0.id == original?.id }) {
@@ -160,17 +163,20 @@ import Observation
         let account = current.account
         let list: [ProfileDetails] =
           [("default", "", nil, nil, false, nil)] + (try adapter.profiles(account: account.id))
+        let identities = try? adapter.macWindows(account: account).identities
         // Accounts that wait for sign-in have no worker.
-        let accounts = try current.mailboxes.map {
-          MacProfiles.Account(
-            profile: try adapter.assignedProfile($0.id), provider: $0.consent?.rawValue ?? "imap",
-            needsSignIn: $0.access == .authorizationRequired)
+        let accounts = try current.mailboxes.map { mailbox in
+          let address = identities?.first { $0.id == mailbox.id }?.address
+          return MacProfiles.Account(
+            profile: try adapter.assignedProfile(mailbox.id),
+            provider: ApplicationSession.providerKey(mailbox, address: address ?? ""),
+            needsSignIn: mailbox.access == .authorizationRequired)
         }
         if let mail, mail.refresh === refresh, mail.assistance === session.assistance {
           // A new Default Sending Identity keeps the workers, windows and Drafts. When it
           // cannot be read, drop only the default, because it may have been withdrawn.
           mail.identities =
-            (try? adapter.macWindows(account: account).identities)
+            identities
             ?? mail.identities.map {
               MacIdentity(
                 profile: $0.profile, id: $0.id, address: $0.address, available: $0.available,
@@ -187,7 +193,7 @@ import Observation
         let windows = try adapter.macWindows(account: account)
         let profiles = MacProfiles(list, accounts: accounts, catalog: UnwiredMac.shared.catalog) {
           [weak self] in
-          try await self?.save($0, $1, account: account, in: adapter)
+          try await self?.save($0, $1, settling: $2, account: account, in: adapter)
         }
         let connections = try refresh.workers.map { worker in
           guard let profile = worker.scope.profile, profiles[profile] != nil else {
@@ -214,19 +220,19 @@ import Observation
     }
 
     private func save(
-      _ original: ProfileDetails?, _ edited: ProfileDetails, account: MailboxScope.Account,
-      in adapter: AppleSession
+      _ original: ProfileDetails?, _ edited: ProfileDetails, settling: Set<String>,
+      account: MailboxScope.Account, in adapter: AppleSession
     ) async throws {
       let store = PreferenceStore(adapter, account: account)
-      let id = try await store.saveProfile(
-        editing: original, name: edited.name, color: edited.color, icon: edited.icon)
+      try await store.saveProfile(
+        editing: original, name: edited.name, color: edited.color, icon: edited.icon,
+        settling: settling)
       update()
       // An edit that cannot publish stays saved. The next activation publishes it.
       do { try await store.publishProfiles() } catch {
         ApplicationSession.shared.reporting.record(error)
       }
       update()
-      if mail?.profiles[id]?.competing != nil { throw SyncFailure.changed }
     }
 
     /// Text from composers that a registration change closed. Removing a mailbox leaves no

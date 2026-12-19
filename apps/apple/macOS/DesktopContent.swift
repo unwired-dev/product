@@ -475,8 +475,13 @@ private struct DesktopSettings: View {
       if profiles.canEdit(profile.id) {
         HStack {
           Text(catalog.text("profiles.name")).accessibilityHidden(true)
-          ProfileName(title: catalog.text("profiles.name"), name: name) { entry in
-            await host.changeProfiles(.rename) { try await $0.rename(profile.id, to: entry) }
+          ProfileName(
+            title: catalog.text("profiles.name"), name: name,
+            contested: profile.competing?["name"] != nil
+          ) { entry in
+            await host.changeProfiles(.rename) {
+              try await $0.rename(profile.id, from: name, to: entry)
+            }
           }
           // A rename elsewhere, or another chosen Profile, starts from the listed name.
           .id([profile.id, name]).foregroundStyle(colors.secondary)
@@ -640,14 +645,18 @@ private struct SettingsRowStyle: ButtonStyle {
 /// A Profile's name, saved when editing ends.
 private struct ProfileName: View {
   let title, name: String
+  let contested: Bool
   let rename: (String) async -> Bool
   @State private var entry: String
   @State private var submitted: String?
   @FocusState private var focused: Bool
 
-  init(title: String, name: String, rename: @escaping (String) async -> Bool) {
+  init(
+    title: String, name: String, contested: Bool, rename: @escaping (String) async -> Bool
+  ) {
     self.title = title
     self.name = name
+    self.contested = contested
     self.rename = rename
     _entry = State(initialValue: name)
   }
@@ -656,20 +665,21 @@ private struct ProfileName: View {
     TextField(title, text: $entry).labelsHidden().textFieldStyle(.plain)
       .multilineTextAlignment(.trailing).autocorrectionDisabled()
       .focused($focused).disabled(submitted != nil)
-      .onSubmit(submit)
+      // Return on a name that another device also changed keeps the one shown.
+      .onSubmit { submit(confirming: contested) }
       .onExitCommand {
         entry = name
         focused = false
       }
       .onChange(of: focused) { if !focused { submit() } }
       // Choosing another Profile does not take the focus first.
-      .onDisappear(perform: submit)
+      .onDisappear { submit() }
   }
 
-  private func submit() {
+  private func submit(confirming: Bool = false) {
     let chosen = entry.trimmingCharacters(in: .whitespacesAndNewlines)
     guard submitted == nil else { return }
-    guard !chosen.isEmpty, chosen != name else {
+    guard !chosen.isEmpty, confirming || chosen != name else {
       entry = name
       return
     }

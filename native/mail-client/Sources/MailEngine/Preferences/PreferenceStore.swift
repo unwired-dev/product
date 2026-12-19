@@ -201,8 +201,10 @@ import MailDomain
 
   public func profiles() throws -> [ProfileDetails] { try vault.profiles(account: account) }
 
+  /// A field that another device also changed keeps its conflict unless `settling` names it.
   @discardableResult public func saveProfile(
-    editing original: ProfileDetails? = nil, name: String, color: String?, icon: String?
+    editing original: ProfileDetails? = nil, name: String, color: String?, icon: String?,
+    settling: Set<String> = []
   ) async throws -> String {
     let id = original?.id
     let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -212,10 +214,16 @@ import MailDomain
     if let original {
       guard let current = try profiles().first(where: { $0.id == original.id }), current == original
       else { throw SyncFailure.changed }
+    } else {
+      // Any other failure leaves the new Profile saved here, to publish later.
+      do { try await vault.requireProfileSupport() } catch SyncFailure.upgradeRequired {
+        throw SyncFailure.upgradeRequired
+      } catch {}
     }
     let profile = id ?? UUID().uuidString.lowercased()
     try vault.editProfile(
-      account: account, profile: (profile, name, color, icon, true, nil), creating: id == nil)
+      account: account, profile: (profile, name, color, icon, true, nil), creating: id == nil,
+      settling: settling)
     return profile
   }
 
