@@ -1708,7 +1708,7 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
       MacInbox(
         profile: "personal", connections: [home, other],
         defaultSender: "other", outgoing: outgoing))
-    inbox.choose(1)
+    inbox.choose(home.id)
     #expect(inbox.sender == "home")
     outgoing.folder = .outbox
     await outgoing.reload()
@@ -1787,12 +1787,12 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
     }
     await inbox.refresh()
     #expect(refreshed == ["home", "other"])
-    inbox.choose(1)
+    inbox.choose(home.id)
     #expect(inbox.sender == "home")
     let fallback = try #require(
       MacInbox(profile: "personal", connections: [home, other], sendable: ["other"]))
     #expect(fallback.sender == "other")
-    fallback.choose(1)
+    fallback.choose(home.id)
     #expect(fallback.sender == nil)
   }
 
@@ -1806,7 +1806,7 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
     #expect(MacInbox(profile: "personal", connections: [home, work]) == nil)
     let first = try #require(MacInbox(profile: "personal", connections: [home]))
     let second = try #require(MacInbox(profile: "personal", connections: [home]))
-    first.choose(1)
+    first.choose(home.id)
     let watch = Task { await first.observe() }
     let peer = Task { await second.observe() }
     defer { watch.cancel(); peer.cancel() }
@@ -1851,5 +1851,31 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
     try await waitFor { first.model.snapshot != nil }
     #expect(first.model.snapshot?.rows.map(\.message.id) == ["returned"])
     #expect(second.model.snapshot?.rows.count == 2 && second.model.selection != nil)
+  }
+
+  // SwiftUI rows and the selection use these identifiers, so a row keeps its state when the
+  // list around it changes.
+  @Test @MainActor func rowsFollowTheirMailboxAndTemplateWhenTheListChanges() throws {
+    let home = InboxConnection(address: "home@example.org", worker: Offline("home").worker()) {}
+    let work = InboxConnection(address: "work@example.org", worker: Offline("work").worker()) {}
+    let other = InboxConnection(address: "other@example.org", worker: Offline("other").worker()) {}
+    let lists = [[home, work, other], [other, work]]
+    let windows = try lists.map { try #require(MacInbox(profile: "personal", connections: $0)) }
+    for window in windows { window.choose(work.id) }
+    #expect(windows.allSatisfy { $0.destination == windows[0].destination && $0.sender == "work" })
+    let scenes = lists.map {
+      MobileScene(
+        connections: $0, drafts: DraftRepository(DraftFixture()), outbox: nil,
+        catalog: InterfaceCatalog())
+    }
+    for scene in scenes { scene.choose(try #require(work.id)) }
+    #expect(scenes.allSatisfy { $0.connection.worker === work.worker })
+
+    // Two templates may share a name, but never a row.
+    let templates = try ["first", "second"].map {
+      try Draft.Template(
+        id: .init(stringLiteral: $0), name: "Follow-up", subject: $0, body: Draft.paragraphs($0))
+    }
+    #expect(templates[0].id != templates[1].id)
   }
 #endif

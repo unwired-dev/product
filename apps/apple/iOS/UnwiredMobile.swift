@@ -55,12 +55,12 @@ struct UnwiredMobile: App {
     }
 
     private func schedule(_ id: String) {
-      Task.detached(priority: .utility) {
+      Task {
         let request = BGProcessingTaskRequest(identifier: id)
         request.requiresNetworkConnectivity = true
         request.earliestBeginDate = Date(timeIntervalSinceNow: 900)
         do { try await BGTaskScheduler.shared.submitTaskRequest(request) } catch {
-          await self.unscheduled(id, error)
+          unscheduled(id, error)
         }
       }
     }

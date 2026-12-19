@@ -192,9 +192,13 @@ struct InboxFilter: Equatable {
   private var knownAliases: [MailboxScope: [Draft.Sender]] = [:]
   private var aliasRevision = 0
   let outbox: OutboxProcessor?
-  private(set) var index = 0
+  /// The mailbox on screen, by identity rather than position.
+  private(set) var selection: MailboxScope
   private(set) var inbox: InboxModel
-  var connection: InboxConnection { connections[index] }
+  /// The selection always names one of `connections`, which a scene never changes.
+  var connection: InboxConnection {
+    connections.first { $0.worker.scope == selection } ?? connections[0]
+  }
   public var activeProfile: String { connection.profile }
   var composer: ComposerModel?
   var compact = false
@@ -392,13 +396,13 @@ struct InboxFilter: Equatable {
     self.transfer = transfer
     let initial =
       outbox == nil
-      ? 0
-      : connections.firstIndex {
+      ? connections[0]
+      : connections.first {
         $0.profile == Self.startupProfile(account: $0.worker.scope.account.id)
-      } ?? 0
-    index = initial
-    inbox = connections[initial].model()
-    notices[connections[initial].profileBookmark] = inbox.notices
+      } ?? connections[0]
+    selection = initial.worker.scope
+    inbox = initial.model()
+    notices[initial.profileBookmark] = inbox.notices
     inbox.transfer = transfer
     for item in connections {
       let scope = item.worker.scope
@@ -445,15 +449,15 @@ struct InboxFilter: Equatable {
 
   func restore(mailbox: String?, message: String?, unifiedProfile: String? = nil) {
     guard !routed, composer == nil, !opening else { return }
-    if let target = connections.firstIndex(where: {
+    if let target = connections.first(where: {
       $0.bookmark() == mailbox && (unifiedProfile == nil || $0.profileBookmark == unifiedProfile)
     }) {
-      switchTo(target, unified: unifiedProfile != nil)
+      switchTo(target.worker.scope, unified: unifiedProfile != nil)
       restored = message
     } else if let unifiedProfile,
-      let target = connections.firstIndex(where: { $0.profileBookmark == unifiedProfile })
+      let target = connections.first(where: { $0.profileBookmark == unifiedProfile })
     {
-      switchTo(target, unified: true)
+      switchTo(target.worker.scope, unified: true)
     }
   }
 
@@ -505,26 +509,28 @@ struct InboxFilter: Equatable {
     }
   }
 
-  private func switchTo(_ target: Int, unified: Bool = false) {
+  private func switchTo(_ target: MailboxScope, unified: Bool = false) {
+    guard let next = connections.first(where: { $0.worker.scope == target }) else { return }
     applyFilter(InboxFilter(unread: false))
     requested = nil
     restored = nil
     searching = false
-    if target != index || unified != allInboxes {
-      if connections[target].profileBookmark != connection.profileBookmark { undo = nil }
-      index = target
+    if target != selection || unified != allInboxes {
+      if next.profileBookmark != connection.profileBookmark { undo = nil }
+      selection = target
       allInboxes = unified
       replaceInbox()
     }
   }
 
   enum Route {
-    case mailbox(Int), inbox, allInboxes, search, drafts, account, sendingIdentities, incoming(
-      MailDestination)
+    case mailbox(MailboxScope), inbox, allInboxes, search, drafts, account, sendingIdentities,
+      incoming(
+        MailDestination)
   }
 
-  func choose(_ target: Int) {
-    if allInboxes || index != target { navigate(.mailbox(target)) }
+  func choose(_ target: MailboxScope) {
+    if allInboxes || selection != target { navigate(.mailbox(target)) }
   }
 
   func navigate(_ route: Route) {
@@ -556,16 +562,16 @@ struct InboxFilter: Equatable {
     showSendingIdentities = false
     draftList = false
     switch route {
-    case .mailbox(let index): switchTo(index)
+    case .mailbox(let target): switchTo(target)
     case .allInboxes:
       inbox.select(nil)
-      if !allInboxes { switchTo(index, unified: true) } else { searching = false }
+      if !allInboxes { switchTo(selection, unified: true) } else { searching = false }
     case .inbox, .search:
       inbox.select(nil)
       if case .search = route {
         searching = true
       } else if allInboxes {
-        switchTo(index)
+        switchTo(selection)
       } else {
         searching = false
       }
@@ -582,13 +588,13 @@ struct InboxFilter: Equatable {
     switch destination {
     case .message(let account, let connection, let epoch, let message):
       guard
-        let target = connections.firstIndex(where: {
+        let target = connections.first(where: {
           let scope = $0.worker.scope
           return scope.account.id == account && scope.connection.id == connection
             && scope.connection.epoch == epoch
         })
       else { failure = true; return }
-      reveal(target, message)
+      reveal(target.worker.scope, message)
     case .reminder(let account, let id):
       guard account == connection.worker.scope.account.id else { failure = true; return }
       open(id: id, reminder: true)
@@ -598,25 +604,22 @@ struct InboxFilter: Equatable {
       do {
         let owner = connection.worker.scope.account.id
         let profile = hasAccount ? Self.startupProfile(account: owner) : connection.profile
-        let candidates = connections.indices.filter {
-          connections[$0].worker.scope.account.id == owner && connections[$0].profile == profile
+        let candidates = connections.filter {
+          $0.worker.scope.account.id == owner && $0.profile == profile
         }
-        let sender =
-          defaultSenders[profile]
-          ?? candidates.map { connections[$0] }.first(where: \.canSend)?.sender
+        let sender = defaultSenders[profile] ?? candidates.first(where: \.canSend)?.sender
         guard let sender,
-          let target = candidates.first(where: {
-            connections[$0].sender.connection == sender.connection
-          }) ?? candidates.first
+          let target = candidates.first(where: { $0.sender.connection == sender.connection })
+            ?? candidates.first
         else { throw DraftFailure.unavailable }
         let draft = try sender.message(link: url)
-        switchTo(target)
+        switchTo(target.worker.scope)
         open(new: draft)
       } catch { failure = true }
     }
   }
 
-  private func reveal(_ target: Int, _ id: String, thread: Bool = false) {
+  private func reveal(_ target: MailboxScope, _ id: String, thread: Bool = false) {
     switchTo(target)
     requested = (id, thread)
     loaded()
@@ -643,11 +646,11 @@ struct InboxFilter: Equatable {
         $0.name == "mailbox" || ($0.name == "profileId" && $0.value == profile)
           || ($0.name == "folder" && $0.value == "INBOX")
       }),
-      let target = connections.firstIndex(where: {
+      let target = connections.first(where: {
         $0.profile == profile && $0.worker.scope.connection.id == mailbox
       })
     else { failure = true; return }
-    reveal(target, id, thread: kind == "thread")
+    reveal(target.worker.scope, id, thread: kind == "thread")
   }
 
   func undoSend(_ entry: OutboxEntry) {
@@ -746,11 +749,10 @@ struct InboxFilter: Equatable {
         if reminder, let id {
           // A reminder may arrive in a different Profile from the one on screen.
           var visited = Set<String>()
-          for (target, item) in connections.enumerated() where visited.insert(item.profile).inserted
-          {
+          for item in connections where visited.insert(item.profile).inserted {
             if try await drafts.list(profile: item.profile).contains(where: { $0.draft.id == id }) {
               guard !retired else { return }
-              switchTo(target)
+              switchTo(item.worker.scope)
               break
             }
           }

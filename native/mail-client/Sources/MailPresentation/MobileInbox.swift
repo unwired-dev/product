@@ -169,7 +169,8 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
     private var mailboxWindow: some View {
       MailWindow(
         model: scene.inbox, connections: scene.connections,
-        connection: Binding(get: { scene.index }, set: scene.choose), catalog: scene.catalog,
+        connection: Binding(get: { scene.selection }, set: { if let id = $0 { scene.choose(id) } }),
+        catalog: scene.catalog,
         render: render, settings: account
       )
       .id(ObjectIdentifier(scene.inbox))
@@ -232,7 +233,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
         mailbox = scene.connection.bookmark()
         reader = nil
       }
-      .onChange(of: scene.index) {
+      .onChange(of: scene.selection) {
         mailbox = scene.connection.bookmark()
         reader = nil
       }

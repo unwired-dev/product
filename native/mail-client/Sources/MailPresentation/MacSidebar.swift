@@ -1,4 +1,5 @@
 #if os(macOS)
+  import MailDomain
   import MailEngine
   import SwiftUI
 
@@ -25,12 +26,9 @@
   }
 
   extension MacInbox {
-    private func address(_ index: Int) -> String { connections[index].address }
-
-    private func folderName(_ index: Int, _ folder: String) -> String {
+    private func folderName(_ mailbox: MailboxScope, _ folder: String) -> String {
       if folder == "ARCHIVED" { return catalog.text("mailboxes.archive") }
-      let id = connections[index].workers.first?.scope.connection.id
-      return id.flatMap { folders[$0] }?.first { $0.id == folder }?.name ?? folder
+      return folders[mailbox.connection.id]?.first { $0.id == folder }?.name ?? folder
     }
 
     /// The list's title for the window's destination.
@@ -39,8 +37,8 @@
       case .allInboxes: catalog.text("inbox.allInboxes")
       case .pins: catalog.text("mailboxes.pins")
       case .unified(let role): catalog.text(role.titleKey)
-      case .mailbox(let index, let folder):
-        folder.map { folderName(index, $0) } ?? catalog.text("inbox.title")
+      case .mailbox(let mailbox, let folder):
+        folder.map { folderName(mailbox, $0) } ?? catalog.text("inbox.title")
       case .search(let saved): saved.name
       }
     }
@@ -62,23 +60,25 @@
     }
 
     fileprivate func mailboxSections() -> [(key: String, title: String, rows: [SidebarRow])] {
-      connections.indices.dropFirst().compactMap { index in
-        guard let worker = connections[index].workers.first else { return nil }
-        let id = worker.scope.connection.id
+      connections.dropFirst().compactMap { connection in
+        guard let worker = connection.workers.first else { return nil }
+        let mailbox = worker.scope
+        let id = mailbox.connection.id
         let provider = catalog.text("mailProviders." + worker.provider)
-        let name = address(index)
+        let name = connection.address
         var rows = [
           SidebarRow(
-            destination: .mailbox(index, folder: nil), symbol: "tray",
+            destination: .mailbox(mailbox, folder: nil), symbol: "tray",
             title: catalog.text("inbox.title"), count: unread[id] ?? 0)
         ]
         rows += (folders[id] ?? []).map {
-          SidebarRow(destination: .mailbox(index, folder: $0.id), symbol: "folder", title: $0.name)
+          SidebarRow(
+            destination: .mailbox(mailbox, folder: $0.id), symbol: "folder", title: $0.name)
         }
         if worker.hasGmailArchive {
           rows.append(
             SidebarRow(
-              destination: .mailbox(index, folder: "ARCHIVED"), symbol: "archivebox",
+              destination: .mailbox(mailbox, folder: "ARCHIVED"), symbol: "archivebox",
               title: catalog.text("mailboxes.archive")))
         }
         let label = { (row: String) in
@@ -97,7 +97,10 @@
     let symbol, title: String
     var count = 0
     var label: String?
-    var id: String { symbol + "/" + title + "/\(destination.index)/" + (destination.folder ?? "") }
+    var id: String {
+      let mailbox = destination.mailbox?.connection.id.rawValue ?? ""
+      return symbol + "/" + title + "/" + mailbox + "/" + (destination.folder ?? "")
+    }
 
     func labeled(_ text: String) -> Self {
       var copy = self

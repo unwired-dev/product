@@ -544,7 +544,9 @@
     restored.restore(
       mailbox: connections[1].bookmark(), message: connections[1].bookmark("132"),
       unifiedProfile: savedProfile)
-    #expect(restored.allInboxes && restored.index == 2 && restored.inbox.selection == nil)
+    #expect(
+      restored.allInboxes && restored.selection == connections[0].worker.scope
+        && restored.inbox.selection == nil)
     scene.restore(
       mailbox: connections[1].bookmark(), message: connections[1].bookmark("132"),
       unifiedProfile: savedProfile)
@@ -574,11 +576,14 @@
     scene.undo = entry
     scene.navigate(.inbox)
     #expect(scene.undo == entry)
-    #expect(!scene.combined && !scene.filtering && scene.index == 1 && scene.inbox !== combined)
+    #expect(
+      !scene.combined && !scene.filtering && scene.selection == connections[1].worker.scope
+        && scene.inbox !== combined)
     scene.navigate(.allInboxes)
-    scene.choose(1)
-    #expect(!scene.allInboxes && scene.index == 1 && scene.undo == entry)
-    scene.choose(2)
+    scene.choose(connections[1].worker.scope)
+    #expect(
+      !scene.allInboxes && scene.selection == connections[1].worker.scope && scene.undo == entry)
+    scene.choose(connections[2].worker.scope)
     #expect(scene.undo == nil)
   }
 
@@ -657,7 +662,8 @@
     #expect(scene.composer?.draft.connection == "a")
     scene.searching = false
     #expect(
-      !scene.searchAll && scene.readerMailbox == nil && scene.index == 0 && scene.inbox !== results)
+      !scene.searchAll && scene.readerMailbox == nil
+        && scene.selection == connections[0].worker.scope && scene.inbox !== results)
     scene.retire()
   }
 
@@ -686,7 +692,9 @@
     let payload = ["account": "account", "connection": "second", "epoch": "1", "message": "132"]
     scene.receive(try #require(MailDestination(notification: payload)))
     scene.restore(mailbox: connections[0].bookmark(), message: connections[0].bookmark("m1"))
-    #expect(scene.connection.worker === connections[1].worker && other.index == 0)
+    #expect(
+      scene.connection.worker === connections[1].worker
+        && other.selection == connections[0].worker.scope)
     let live = scene.inbox
     let task = Task { await live.observe(profile: "personal") }
     defer { task.cancel() }
@@ -694,7 +702,7 @@
     scene.loaded()
     #expect(live.selection?.message == "132" && other.inbox.selection == nil)
     other.restore(mailbox: scene.connection.bookmark(), message: scene.connection.bookmark("132"))
-    #expect(other.index == 1 && other.inbox !== live)
+    #expect(other.selection == connections[1].worker.scope && other.inbox !== live)
     scene.receive(.message(account: "account", connection: "first", epoch: "old", message: "132"))
     #expect(scene.failure && scene.inbox === live)
     scene.failure = false
@@ -716,7 +724,7 @@
     #expect(editor.editor.finalText == nil)
     editor.editor.mount()
     editor.editor.view.string = "Last input after unlock"
-    scene.choose(0)
+    scene.choose(connections[0].worker.scope)
     try await waitUntil { editor.question }
     editor.keepEditing()
     #expect(editor.draft.body.text == "Last input after unlock" && scene.composer === editor)
@@ -763,13 +771,13 @@
       scene.receive(.link(try #require(URL(string: "unwired-mail://message/132?" + parameters))))
     }
     try link("mailbox=work&profileId=work")
-    #expect(scene.index == 1 && !scene.failure)
+    #expect(scene.selection == connections[1].worker.scope && !scene.failure)
     try link("mailbox=work")
     #expect(scene.failure)
     try link("mailbox=default&profileId=default&profileId=default")
-    #expect(scene.index == 1 && scene.failure)
+    #expect(scene.selection == connections[1].worker.scope && scene.failure)
     try link("mailbox=default")
-    #expect(scene.index == 0 && !scene.failure)
+    #expect(scene.selection == connections[0].worker.scope && !scene.failure)
   }
 
   @Test @MainActor func incomingLinkCannotChooseSenderOrSend() async throws {
@@ -921,7 +929,7 @@
     defer { reopened.cancel() }
     try await waitUntil { restored.model.snapshot != nil }
     #expect(restored.showingArchive && restored.selectedID == archived)
-    restored.choose(2)
+    restored.choose(accounts[1].id)
     #expect(!restored.showingArchive)
   }
 
@@ -1022,11 +1030,12 @@
       MacInbox(
         profile: "personal", connections: accounts,
         restoring: try written(#"{"mailbox":"one","folder":"Label_Removed"}"#)))
-    #expect(removed.destination == .mailbox(1, folder: "Label_Removed"))
+    let one = try #require(accounts[0].id)
+    #expect(removed.destination == .mailbox(one, folder: "Label_Removed"))
     let removedWatch = Task { await removed.observe() }
     defer { removedWatch.cancel() }
     try await waitUntil { removed.place != nil }
-    #expect(removed.destination == .mailbox(1, folder: nil) && removed.place?.view.folder == nil)
+    #expect(removed.destination == .mailbox(one, folder: nil) && removed.place?.view.folder == nil)
 
     // A restored Pins window whose Pins cannot be read offers Try Again.
     let vault = PinsVault(account: try #require(accounts.first?.workers.first).scope.account)

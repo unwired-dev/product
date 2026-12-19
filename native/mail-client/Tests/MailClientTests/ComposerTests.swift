@@ -133,7 +133,7 @@ private let sender = Draft.Sender(
   body[0].spans?.append(
     contentsOf: Draft.paragraphs("Name}\n! {{Full Name}}").flatMap { $0.spans ?? [] })
   body += Draft.paragraphs("\nRegards")
-  let template = try Draft.Template(name: "Intro", subject: "Hello", body: body)
+  let template = try Draft.Template(id: "intro", name: "Intro", subject: "Hello", body: body)
   try forward.insert(template, at: 0)
   #expect(forward.subject == "Fwd: lunch")
   #expect(forward.body[0].spans?.map(\.text) == ["Hi Mara", "! {{Full Name}}"])
@@ -141,7 +141,7 @@ private let sender = Draft.Sender(
   #expect(forward.body.text == "Hi Mara! {{Full Name}}\n\nRegards")
   body[1].spans = nil
   #expect(throws: DraftFailure.invalid) {
-    try Draft.Template(name: "Malformed", subject: "", body: body)
+    try Draft.Template(id: "malformed", name: "Malformed", subject: "", body: body)
   }
   let edit = try forward.body.editing("Hi Mara!\n👋")
   #expect(edit.first?.spans?.first?.marks == [.bold] && edit.text == "Hi Mara!\n👋")
@@ -619,7 +619,8 @@ private let sender = Draft.Sender(
     body.string = "Hi 👋B"
     body.setSelectedRange(NSRange(location: 5, length: 0))
     let text = multiline ? "X\nY" : "..."
-    model.insert(try Draft.Template(name: "End", subject: "", body: Draft.paragraphs(text)))
+    model.insert(
+      try Draft.Template(id: "end", name: "End", subject: "", body: Draft.paragraphs(text)))
     #expect(body.string == (multiline ? "Hi 👋\nX\nY\nB" : "Hi 👋...B"))
     #expect(body.selectedRange().location == (multiline ? 9 : 8))
     body.undoManager?.undo()
@@ -665,7 +666,8 @@ private let sender = Draft.Sender(
     #expect(model.problem == .save(.save) && body.isEditable)
     #expect(try await DraftRepository(vault).recovered(profile: "personal").isEmpty)
     model.insert(
-      try Draft.Template(name: "Intro", subject: "Welcome", body: Draft.paragraphs("Hello")))
+      try Draft.Template(
+        id: "intro", name: "Intro", subject: "Welcome", body: Draft.paragraphs("Hello")))
     #expect(body.string == "Hello" && model.draft.subject == "Welcome")
     body.undoManager?.undo()
     #expect(body.string.isEmpty && model.draft.subject.isEmpty)
@@ -677,7 +679,7 @@ private let sender = Draft.Sender(
     var linked = Draft.paragraphs("Details")
     linked[0].spans?[0].link = "https://example.org"
     linked[0].spans?[0].marks = [.bold]
-    model.insert(try Draft.Template(name: "Details", subject: "Plan", body: linked))
+    model.insert(try Draft.Template(id: "details", name: "Details", subject: "Plan", body: linked))
     body.undoManager?.removeAllActions()
     body.setSelectedRange(NSRange(location: 0, length: 7))
     body.deleteBackward(nil)

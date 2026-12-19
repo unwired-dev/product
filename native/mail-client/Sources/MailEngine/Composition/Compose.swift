@@ -32,14 +32,18 @@ extension Draft {
     if signatureEdit == .unedited { signature = sender.signature }
   }
 
-  public struct Template: Sendable {
+  /// A Mail Template, identified by its stored ID because names can repeat.
+  public struct Template: Identifiable, Sendable {
+    public typealias ID = Identifier<Template>
+    public let id: ID
     public let name, subject: String
     public let body: [Block]
 
-    public init(name: String, subject: String, body: [Block]) throws {
+    public init(id: ID, name: String, subject: String, body: [Block]) throws {
       guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
         !body.isEmpty, body.allSatisfy({ $0.valid(tables: false, images: false) })
       else { throw DraftFailure.invalid }
+      self.id = id
       self.name = name
       self.subject = subject
       self.body = body
