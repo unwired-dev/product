@@ -153,6 +153,66 @@ test(
           /KSCrash, fishhook and Apple vendor terms/u,
         );
       }
+      // When SwiftPM checkouts are relocated outside DerivedData (with no SourcePackages in any
+      // ancestor of BUILD_DIR), default lookup fails and UNWIRED_SOURCE_PACKAGES locates them.
+      const detachedRoot = mkdtempSync(
+        path.join(root, 'scratchpad/notices-detached-'),
+      );
+      try {
+        const detachedBuildDir = path.join(detachedRoot, 'Build/Products');
+        mkdirSync(detachedBuildDir, { recursive: true });
+        const missingOverride = spawnSync(
+          '/bin/sh',
+          [path.join(root, 'scripts/bundle-third-party-notices.sh')],
+          {
+            encoding: 'utf8',
+            env: {
+              ...process.env,
+              CONFIGURATION: 'Release',
+              BUILD_DIR: detachedBuildDir,
+              UNWIRED_SOURCE_PACKAGES: '',
+              SOURCEMAP_FILE: map,
+              PODS_ROOT: pods,
+              TARGET_BUILD_DIR: output,
+              UNLOCALIZED_RESOURCES_FOLDER_PATH: 'DetachedMissing.app',
+              NODE_BINARY: process.execPath,
+            },
+          },
+        );
+        assert.notEqual(missingOverride.status, 0);
+        assert.match(
+          missingOverride.stderr,
+          /resolved Swift packages not found/u,
+        );
+        const detachedBundled = spawnSync(
+          '/bin/sh',
+          [path.join(root, 'scripts/bundle-third-party-notices.sh')],
+          {
+            encoding: 'utf8',
+            env: {
+              ...process.env,
+              CONFIGURATION: 'Release',
+              BUILD_DIR: detachedBuildDir,
+              UNWIRED_SOURCE_PACKAGES: swift,
+              SOURCEMAP_FILE: map,
+              PODS_ROOT: pods,
+              TARGET_BUILD_DIR: output,
+              UNLOCALIZED_RESOURCES_FOLDER_PATH: 'DetachedFixture.app',
+              NODE_BINARY: process.execPath,
+            },
+          },
+        );
+        assert.equal(detachedBundled.status, 0, detachedBundled.stderr);
+        assert.match(
+          readFileSync(
+            path.join(output, 'DetachedFixture.app/ThirdPartyNotices.txt'),
+            'utf8',
+          ),
+          /KSCrash, fishhook and Apple vendor terms/u,
+        );
+      } finally {
+        rmSync(detachedRoot, { recursive: true, force: true });
+      }
       const stateFile = path.join(swift, 'workspace-state.json');
       const originalState = readFileSync(stateFile, 'utf8');
       const unknown = decode(originalState);
