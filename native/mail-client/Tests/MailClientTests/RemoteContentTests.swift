@@ -88,12 +88,10 @@ import WebKit
           .map((slot) => slot.querySelector('img')?.complete ? 'image' : slot.textContent);
         """, contentWorld: .defaultClient) as? [String] ?? []
     }
-    func wait(for expected: [String]) async throws {
-      while try await shown() != expected { try await Task.sleep(for: .milliseconds(10)) }
-    }
 
     host.update(RemoteImageAccess(reader: reader, policy: .ask, consent: false, withdrawals: 0))
     await host.observe(label: "Image not loaded")
+    // Nothing may load without consent. No event marks that, here and in the two waits below.
     try await Task.sleep(for: .milliseconds(200))
     #expect(try await shown() == ["", "Map", "Tram"])
     #expect(await images.paths.isEmpty)
@@ -107,12 +105,12 @@ import WebKit
 
     // Choosing the same policy again after Never is new access, though nothing else differs.
     host.update(RemoteImageAccess(reader: reader, policy: .ask, consent: true, withdrawals: 1))
-    try await wait(for: ["image", "image", "Tram"])
+    try await waitUntil { try await shown() == ["image", "image", "Tram"] }
     #expect(await images.paths == ["/near"])
 
     _ = try await view.callAsyncJavaScript(
       "window.scrollTo(0, document.documentElement.scrollHeight)", contentWorld: .defaultClient)
-    try await wait(for: ["image", "image", "image"])
+    try await waitUntil { try await shown() == ["image", "image", "image"] }
     #expect(await images.paths == ["/near", "/far"])
 
     // The declared size holds the space before, during and after loading.
@@ -125,7 +123,7 @@ import WebKit
 
     // Never restores every description. Asking again needs consent again.
     host.update(RemoteImageAccess(reader: reader, policy: .never, consent: false, withdrawals: 0))
-    try await wait(for: ["", "Map", "Tram"])
+    try await waitUntil { try await shown() == ["", "Map", "Tram"] }
     let held = try await view.callAsyncJavaScript(
       "return document.querySelector('[data-remote=\"1\"]').style.minHeight",
       contentWorld: .defaultClient)
@@ -146,16 +144,15 @@ import WebKit
     func flag(_ script: String) async throws -> Bool {
       try await view.callAsyncJavaScript(script, contentWorld: .defaultClient) as? Bool == true
     }
-    while try await !flag("return globalThis.started === true") {
-      try await Task.sleep(for: .milliseconds(10))
-    }
+    try await waitUntil { try await flag("return globalThis.started === true") }
     let before =
       try await view.callAsyncJavaScript(
         "return remoteWithdrawals", contentWorld: .defaultClient) as? Int
     host.update(RemoteImageAccess(reader: reader, policy: .never, consent: false, withdrawals: 0))
-    while try await view.callAsyncJavaScript(
-      "return remoteWithdrawals", contentWorld: .defaultClient) as? Int == before
-    { try await Task.sleep(for: .milliseconds(10)) }
+    try await waitUntil {
+      try await view.callAsyncJavaScript(
+        "return remoteWithdrawals", contentWorld: .defaultClient) as? Int != before
+    }
     _ = try await flag("finishDecoding(); await decoding; await 0; return true")
     #expect(try await shown() == ["", "Map", "Tram"])
   }

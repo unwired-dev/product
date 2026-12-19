@@ -8,6 +8,7 @@ import ImageIO
   static func main() throws {
     let root = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    // The image is this file's own literal, so a failed unwrap is a mistake in it.
     let png = Data(
       base64Encoded:
         "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j7yoAAAAASUVORK5CYII="

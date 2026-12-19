@@ -101,7 +101,7 @@ import Testing
   fixture.holdCheck = true
   panel.checkAvailability()
   let checking = panel.task
-  while fixture.pending == nil { try await Task.sleep(for: .milliseconds(5)) }
+  try await waitUntil { fixture.pending != nil }
   fixture.failSave = true
   #expect(throws: AssistanceFailure.unavailable) {
     try settings.setEnabled(false, profile: "personal")
@@ -114,7 +114,7 @@ import Testing
   #expect(fixture.cancelled && panel.state == .idle && reader.state == .idle)
   reader.message(subject: "", body: local)
   let request = reader.task
-  while fixture.pending == nil { try await Task.sleep(for: .milliseconds(5)) }
+  try await waitUntil { fixture.pending != nil }
   reader.cancel()
   fixture.resume()
   await request?.value
@@ -146,7 +146,7 @@ import Testing
   fixture.holdResponse = true
   session.message(subject: "", body: ReaderBody(plainText: "Hello", rich: nil))
   let request = session.task
-  while fixture.pending == nil { try await Task.sleep(for: .milliseconds(5)) }
+  try await waitUntil { fixture.pending != nil }
   fixture.storeFailure = .locked
   #expect(throws: MailboxFailure.locked) { try settings.refresh() }
   fixture.resume()
@@ -273,7 +273,7 @@ import Testing
     fixture.holdResponse = true
     model.assist(.edit(.shorten))
     let pending = session.task
-    while fixture.pending == nil { try await Task.sleep(for: .milliseconds(5)) }
+    try await waitUntil { fixture.pending != nil }
     let working = try #require(model.rewrite)
     model.respond(to: clarification, with: .close)
     #expect(model.rewrite == working)
@@ -399,7 +399,7 @@ import Testing
     fixture.holdResponse = true
     model.assist(.edit(.rewrite))
     let pending = session.task
-    while fixture.pending == nil { try await Task.sleep(for: .milliseconds(5)) }
+    try await waitUntil { fixture.pending != nil }
     model.edit { $0.subject = "Changed" }
     model.edit { $0.subject = "Keep this" }
     fixture.resume()
@@ -436,11 +436,11 @@ import Testing
   let observing = Task { await inbox.observe(profile: "personal") }
   defer { observing.cancel() }
   func open(_ store: Gmail) async throws -> MailboxProjection.Row {
-    while inbox.snapshot?.rows.count != 2 { try await Task.sleep(for: .milliseconds(5)) }
+    try await waitUntil { inbox.snapshot?.rows.count == 2 }
     let row = try #require(
       inbox.snapshot?.rows.first { $0.id.thread.scope == store.scope })
     inbox.select(row.id)
-    while inbox.body == nil { try await Task.sleep(for: .milliseconds(5)) }
+    try await waitUntil { inbox.body != nil }
     return row
   }
   let first = try await open(stores[0])
@@ -448,7 +448,7 @@ import Testing
   fixture.holdResponse = true
   inbox.assist(message: first.message.id)
   let pending = inbox.assistance?.task
-  while fixture.pending == nil { try await Task.sleep(for: .milliseconds(5)) }
+  try await waitUntil { fixture.pending != nil }
   // Opening a message in another mailbox forgets the request; its late answer is dropped.
   let second = try await open(stores[1])
   fixture.resume()

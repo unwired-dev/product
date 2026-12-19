@@ -324,12 +324,10 @@
     let inbox = scene.inbox
     let observing = Task { await inbox.observe(profile: "personal") }
     defer { observing.cancel() }
-    while inbox.snapshot == nil { try await Task.sleep(for: .milliseconds(5)) }
+    try await waitUntil { inbox.snapshot != nil }
     let row = try #require(inbox.snapshot?.rows.first { $0.message.id == "roadmap" })
     inbox.select(row.id)
-    while inbox.presentation == nil && !inbox.readerFailed {
-      try await Task.sleep(for: .milliseconds(5))
-    }
+    try await waitUntil { inbox.presentation != nil || inbox.readerFailed }
     let reader = try #require(inbox.presentation)
     let event = try #require(reader.invitation)
     #expect(
@@ -374,12 +372,10 @@
     let a = Task { await first.observe(profile: "personal") }
     let b = Task { await second.observe(profile: "personal") }
     defer { a.cancel(); b.cancel() }
-    while first.snapshot == nil || second.snapshot == nil {
-      try await Task.sleep(for: .milliseconds(5))
-    }
+    try await waitUntil { first.snapshot != nil && second.snapshot != nil }
     first.select(first.snapshot?.rows.first { $0.message.id == "132" }?.id)
     second.select(second.snapshot?.rows.first { $0.message.id == "m1" }?.id)
-    while first.body == nil || second.body == nil { try await Task.sleep(for: .milliseconds(5)) }
+    try await waitUntil { first.body != nil && second.body != nil }
     #expect(first.body?.plainText == "Letter 132")
     #expect(second.body?.rich?.document.contains("Letter m1") == true)
     #expect(second.body?.rich?.document.contains("hidden") == false)
@@ -392,8 +388,8 @@
     let observing = try await worker.open(profile: "personal")
     let stale = try #require(try await snapshot(observing).rows.first { $0.message.id == "132" })
     first.archive()
-    while first.saving || first.snapshot?.pending != 1 || second.snapshot?.pending != 1 {
-      try await Task.sleep(for: .milliseconds(5))
+    try await waitUntil {
+      !first.saving && first.snapshot?.pending == 1 && second.snapshot?.pending == 1
     }
     #expect(first.selection == nil && first.body == nil)
     #expect(second.selection?.message == "m1" && !second.canUndo)
@@ -496,7 +492,7 @@
     let inbox = scene.inbox
     let observing = Task { await inbox.observe(profile: "personal") }
     defer { observing.cancel() }
-    while inbox.snapshot == nil { try await Task.sleep(for: .milliseconds(5)) }
+    try await waitUntil { inbox.snapshot != nil }
     let rows = try #require(inbox.snapshot).rows
     #expect(rows.count == 1)
     scene.applyFilter(InboxFilter())
@@ -506,14 +502,14 @@
     #expect(scene.visibleRows(rows, now: .now).isEmpty)
     let search = Task { await inbox.observe(profile: "personal", query: scene.query) }
     defer { search.cancel() }
-    while inbox.loadedQuery != scene.query { try await Task.sleep(for: .milliseconds(5)) }
+    try await waitUntil { inbox.loadedQuery == scene.query }
     let results = try #require(inbox.snapshot).rows
     #expect(scene.visibleRows(results, now: .now).count == 1)
     scene.query = ""
     #expect(scene.visibleRows(results, now: .now).isEmpty)
     let restored = Task { await inbox.observe(profile: "personal") }
     defer { restored.cancel() }
-    while inbox.loadedQuery != "" { try await Task.sleep(for: .milliseconds(5)) }
+    try await waitUntil { inbox.loadedQuery == "" }
     #expect(!scene.showsCurrentResults)
     scene.searching = false
     #expect(
@@ -555,7 +551,7 @@
     let combined = scene.inbox
     let observing = Task { await combined.observe(profile: "personal") }
     defer { observing.cancel() }
-    while combined.snapshot == nil { try await Task.sleep(for: .milliseconds(5)) }
+    try await waitUntil { combined.snapshot != nil }
     scene.loaded()
     #expect(scene.readerMailbox?.address == "second@example.org")
     #expect(scene.newMessageSender == connections[0].sender)
@@ -615,7 +611,7 @@
     scene.navigate(.allInboxes)
     let combined = scene.inbox
     let reading = Task { await combined.observe(profile: "personal") }
-    while combined.snapshot == nil { try await Task.sleep(for: .milliseconds(5)) }
+    try await waitUntil { combined.snapshot != nil }
     #expect(combined.snapshot?.rows.map { $0.id.thread.scope.connection.id } == ["z", "a"])
     reading.cancel()
     await reading.value
@@ -626,7 +622,7 @@
     let results = scene.inbox
     let observing = Task { await results.observe(profile: "personal", query: scene.query) }
     defer { observing.cancel() }
-    while results.snapshot == nil { try await Task.sleep(for: .milliseconds(5)) }
+    try await waitUntil { results.snapshot != nil }
     let rows = try #require(results.snapshot).rows
     #expect(rows.map { $0.id.thread.scope.connection.id } == ["z", "a"])
     if receiveOnly {
@@ -635,7 +631,7 @@
       scene.compact = true
       #expect(scene.newMessageSender == blocked)
       scene.open()
-      while scene.opening { try await Task.sleep(for: .milliseconds(5)) }
+      try await waitUntil { !scene.opening }
       let editor = try #require(scene.composer)
       #expect(editor.draft.from == blocked.address && editor.draft.connection == blocked.connection)
       editor.enter("recipient@example.org", in: .to, finish: true)
@@ -653,12 +649,10 @@
     results.select(rows.last?.id)
     #expect(scene.newMessageSender?.connection == "a")
     #expect(scene.mailboxLabel(for: try #require(results.selection)) == "In a@example.org")
-    while results.body == nil && !results.readerFailed {
-      try await Task.sleep(for: .milliseconds(5))
-    }
+    try await waitUntil { results.body != nil || results.readerFailed }
     try #require(scene.canRespond)
     scene.respond(.reply)
-    while scene.opening { try await Task.sleep(for: .milliseconds(5)) }
+    try await waitUntil { !scene.opening }
     #expect(scene.composer?.draft.from == "a@example.org")
     #expect(scene.composer?.draft.connection == "a")
     scene.searching = false
@@ -696,7 +690,7 @@
     let live = scene.inbox
     let task = Task { await live.observe(profile: "personal") }
     defer { task.cancel() }
-    while live.snapshot == nil { try await Task.sleep(for: .milliseconds(5)) }
+    try await waitUntil { live.snapshot != nil }
     scene.loaded()
     #expect(live.selection?.message == "132" && other.inbox.selection == nil)
     other.restore(mailbox: scene.connection.bookmark(), message: scene.connection.bookmark("132"))
@@ -711,7 +705,7 @@
     #expect(live.selection?.message == "m1")
     scene.failure = false
     scene.open()
-    while scene.opening { try await Task.sleep(for: .milliseconds(5)) }
+    try await waitUntil { !scene.opening }
     let editor = try #require(scene.composer)
     editor.editor.mount()
     editor.editor.view.string = "Last input"
@@ -723,7 +717,7 @@
     editor.editor.mount()
     editor.editor.view.string = "Last input after unlock"
     scene.choose(0)
-    while !editor.question { try await Task.sleep(for: .milliseconds(5)) }
+    try await waitUntil { editor.question }
     editor.keepEditing()
     #expect(editor.draft.body.text == "Last input after unlock" && scene.composer === editor)
     await editor.perform(.save)
@@ -744,7 +738,7 @@
     relaunched.answerRecovery(id: id, profile: "work", restore: false)
     #expect(await relaunched.recovery(in: "personal")?.id == id)
     relaunched.answerRecovery(id: id, profile: "personal", restore: false)
-    while relaunched.opening { try await Task.sleep(for: .milliseconds(5)) }
+    try await waitUntil { !relaunched.opening }
     #expect(await relaunched.recovery(in: "personal") == nil)
     #expect(try await relaunched.drafts.list(profile: "personal").first?.draft == editor.draft)
   }
@@ -810,16 +804,16 @@
     let session = try #require(model.assistance)
     let observing = Task { await model.observe(profile: "personal") }
     defer { observing.cancel() }
-    while model.snapshot == nil { try await Task.sleep(for: .milliseconds(5)) }
+    try await waitUntil { model.snapshot != nil }
     model.select(model.snapshot?.rows.first { $0.message.id == "132" }?.id)
-    while model.body == nil { try await Task.sleep(for: .milliseconds(5)) }
+    try await waitUntil { model.body != nil }
     #expect(fixture.inputs.isEmpty)
     model.assist(message: "132")
     let old = session.task
-    while fixture.pending == nil { try await Task.sleep(for: .milliseconds(5)) }
+    try await waitUntil { fixture.pending != nil }
     model.select(model.snapshot?.rows.first { $0.message.id == "m1" }?.id)
     #expect(session.state == .idle)
-    while model.body == nil { try await Task.sleep(for: .milliseconds(5)) }
+    try await waitUntil { model.body != nil }
     model.assist(message: "m1", translateTo: "de")
     await session.task?.value
     fixture.resume()
@@ -902,7 +896,7 @@
     #expect(!inbox.allows(.goToArchive))
     let watch = Task { await inbox.observe() }
     defer { watch.cancel() }
-    while inbox.model.snapshot == nil { try await Task.sleep(for: .milliseconds(5)) }
+    try await waitUntil { inbox.model.snapshot != nil }
     let id = try #require(
       inbox.model.snapshot?.rows.first { $0.id.thread.scope.connection.id == "two" }?.id)
     inbox.model.select(id)
@@ -912,7 +906,7 @@
     #expect(inbox.showingArchive && inbox.selectedID == nil)
     let archive = Task { await inbox.observe() }
     defer { archive.cancel() }
-    while inbox.place == nil { try await Task.sleep(for: .milliseconds(5)) }
+    try await waitUntil { inbox.place != nil }
     let rows = try #require(inbox.model.snapshot?.rows)
     #expect(rows.map(\.message.id) == ["132"])
     let archived = try #require(rows.first?.id)
@@ -925,7 +919,7 @@
       MacInbox(profile: "personal", connections: accounts, restoring: place))
     let reopened = Task { await restored.observe() }
     defer { reopened.cancel() }
-    while restored.model.snapshot == nil { try await Task.sleep(for: .milliseconds(5)) }
+    try await waitUntil { restored.model.snapshot != nil }
     #expect(restored.showingArchive && restored.selectedID == archived)
     restored.choose(2)
     #expect(!restored.showingArchive)
@@ -961,7 +955,7 @@
 
     let inbox = try #require(MacInbox(profile: "personal", connections: accounts))
     let watch = Task { await inbox.observe() }
-    while inbox.model.snapshot == nil { try await Task.sleep(for: .milliseconds(5)) }
+    try await waitUntil { inbox.model.snapshot != nil }
     watch.cancel()
     let rows = try #require(inbox.model.snapshot?.rows)
     for name: MailboxScope.Connection.ID in ["one", "two"] {
@@ -975,7 +969,7 @@
     #expect(inbox.title == "mailboxes.archive" && inbox.selectedID == nil)
     let archive = Task { await inbox.observe() }
     defer { archive.cancel() }
-    while inbox.place == nil { try await Task.sleep(for: .milliseconds(5)) }
+    try await waitUntil { inbox.place != nil }
     let archived = try #require(inbox.model.snapshot?.rows.first { $0.message.id == "132" }?.id)
     #expect(archived.thread.scope.connection.id == "two")
     inbox.model.select(archived)
@@ -992,7 +986,7 @@
     #expect(restored.destination == .unified(.archive))
     let reopened = Task { await restored.observe() }
     defer { reopened.cancel() }
-    while restored.selectedID == nil { try await Task.sleep(for: .milliseconds(5)) }
+    try await waitUntil { restored.selectedID != nil }
     #expect(restored.selectedID == archived)
     restored.run(.allInboxes)
     #expect(restored.destination == .allInboxes && restored.selectedID == nil)
@@ -1012,7 +1006,7 @@
       ))
     let sharedWatch = Task { await shared.observe() }
     defer { sharedWatch.cancel() }
-    while shared.selectedID == nil { try await Task.sleep(for: .milliseconds(5)) }
+    try await waitUntil { shared.selectedID != nil }
     #expect(shared.selectedID == archived)
     // A view this window cannot show opens All Inboxes without the selection.
     let unknown = try #require(
@@ -1021,7 +1015,7 @@
       ))
     let unknownWatch = Task { await unknown.observe() }
     defer { unknownWatch.cancel() }
-    while unknown.place == nil { try await Task.sleep(for: .milliseconds(5)) }
+    try await waitUntil { unknown.place != nil }
     #expect(unknown.destination == .allInboxes && unknown.place?.selected == nil)
     // A label the provider removed shows, and is saved as, its mailbox's Inbox.
     let removed = try #require(
@@ -1031,7 +1025,7 @@
     #expect(removed.destination == .mailbox(1, folder: "Label_Removed"))
     let removedWatch = Task { await removed.observe() }
     defer { removedWatch.cancel() }
-    while removed.place == nil { try await Task.sleep(for: .milliseconds(5)) }
+    try await waitUntil { removed.place != nil }
     #expect(removed.destination == .mailbox(1, folder: nil) && removed.place?.view.folder == nil)
 
     // A restored Pins window whose Pins cannot be read offers Try Again.
@@ -1046,7 +1040,7 @@
     vault.fails = false
     let retry = Task { await pinsWindow.observe() }
     defer { retry.cancel() }
-    while pinsWindow.model.snapshot == nil { try await Task.sleep(for: .milliseconds(5)) }
+    try await waitUntil { pinsWindow.model.snapshot != nil }
     #expect(pinsWindow.model.snapshot?.rows.isEmpty == true)
   }
 

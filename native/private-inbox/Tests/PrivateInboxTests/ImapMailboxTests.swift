@@ -525,20 +525,13 @@ extension PrivateInboxTests {
         session: session)
     }
     func settled(_ sessions: [ControlledImapSession]) async throws {
-      for _ in 0..<100 where !sessions.allSatisfy(\.closed) {
-        try await Task.sleep(for: .milliseconds(10))
-      }
-      let closed = sessions.allSatisfy(\.closed)
-      #expect(closed)
+      try await waitUntil { sessions.allSatisfy(\.closed) }
     }
 
     // An unused session closes by itself.
     store.imapSessionLimits.idle = .milliseconds(30)
     _ = try await open()
-    for _ in 0..<100 where !store.imapHandles.isEmpty {
-      try await Task.sleep(for: .milliseconds(10))
-    }
-    #expect(store.imapHandles.isEmpty)
+    try await waitUntil { store.imapHandles.isEmpty }
     try await settled(imap.sessions())
     store.imapSessionLimits.idle = .seconds(60)
 
@@ -636,8 +629,7 @@ extension PrivateInboxTests {
       let held = try await open()
       let listing = Task { try await list(held) }
       let waiting = try #require(imap.sessions().last)
-      for _ in 0..<100 where !waiting.waiting { try await Task.sleep(for: .milliseconds(10)) }
-      #expect(waiting.waiting)
+      try await waitUntil { waiting.waiting }
       return (held, listing, waiting)
     }
     var (held, listing, waiting) = try await holding()
@@ -660,8 +652,7 @@ extension PrivateInboxTests {
         folder: "Archive", seconds: 600)
     }
     let idling = try #require(imap.sessions().last)
-    for _ in 0..<100 where !idling.waiting { try await Task.sleep(for: .milliseconds(10)) }
-    #expect(idling.waiting)
+    try await waitUntil { idling.waiting }
     store.imapClose(connection: id, session: watching)
     await #expect(throws: PrivateInboxError.mailboxInvalidated) { try await wait.value }
     try await settled([idling])
@@ -669,8 +660,7 @@ extension PrivateInboxTests {
 
     // A session open too long closes too, even with a command waiting; so does `session`.
     (held, listing, waiting) = try await holding()
-    store.imapSessionLimits.lifetime = .milliseconds(50)
-    try await Task.sleep(for: .milliseconds(100))
+    store.imapSessionLimits.lifetime = .zero
     store.closeStaleImapSessions()
     await #expect(throws: PrivateInboxError.mailboxInvalidated) { try await listing.value }
     waiting.release()
