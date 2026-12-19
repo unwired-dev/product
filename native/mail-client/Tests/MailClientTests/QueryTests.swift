@@ -1854,15 +1854,22 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
   }
 
   // Rows and the selection name a mailbox, so they follow it when the list around it changes.
-  @Test @MainActor func mailboxSelectionFollowsItsMailboxWhenTheListChanges() throws {
+  @Test(.timeLimit(.minutes(1))) @MainActor
+  func mailboxSelectionFollowsItsMailboxWhenTheListChanges() async throws {
     let home = InboxConnection(address: "home@example.org", worker: Offline("home").worker()) {}
     let work = InboxConnection(address: "work@example.org", worker: Offline("work").worker()) {}
     let other = InboxConnection(address: "other@example.org", worker: Offline("other").worker()) {}
     // Other moves from last to first, and Home goes.
     let lists = [[home, work, other], [other, work]]
     let windows = try lists.map { try #require(MacInbox(profile: "personal", connections: $0)) }
-    for window in windows { window.choose(other.id) }
-    #expect(windows.allSatisfy { $0.destination == windows[0].destination && $0.sender == "other" })
+    for window in windows {
+      window.choose(other.id)
+      let watch = Task { await window.observe() }
+      defer { watch.cancel() }
+      try await waitFor { window.model.snapshot != nil }
+      #expect(window.model.snapshot?.coverage.map(\.scope) == [other.worker.scope])
+      #expect(window.sender == "other")
+    }
     let scenes = lists.map {
       MobileScene(
         connections: $0, drafts: DraftRepository(DraftFixture()), outbox: nil,

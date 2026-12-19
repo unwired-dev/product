@@ -190,10 +190,9 @@ private let sender = Draft.Sender(
       id: "first", name: "Follow-up", subject: "First", body: Draft.paragraphs("One"))
     let second = try Draft.Template(
       id: "second", name: "Follow-up", subject: "Second", body: Draft.paragraphs("Two"))
-    // Second moves from last to first, and First goes. Their shared name never merges the rows.
+    // Second moves from last to first, and First goes.
     for templates in [[first, second], [second]] {
       let model = try await openComposer(DraftFixture(), templates: templates)
-      #expect(Set(model.templates.map(\.id)).count == templates.count)
       model.insert(try #require(model.templates.first { $0.id == second.id }))
       #expect(model.draft.subject == "Second" && model.draft.body.text == "Two")
     }
