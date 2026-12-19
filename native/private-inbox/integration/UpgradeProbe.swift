@@ -1,5 +1,6 @@
 import AppleAdapters
 import Foundation
+import MailDomain
 import MailEngine
 @testable import PrivateInbox
 
@@ -219,21 +220,25 @@ import MailEngine
       guard case .account(let session) = try adapter.state() else {
         throw PrivateInboxError.unavailable
       }
+      guard let draft = Draft.ID(rawValue: "draft"),
+        let connection = MailboxScope.Connection.ID(rawValue: id)
+      else { throw PrivateInboxError.invalidStore }
       let account = session.account
       let repository = DraftRepository(try adapter.drafts(account: account))
-      let editor = try await repository.open(id: "draft", profile: "default")
+      let editor = try await repository.open(id: draft, profile: "default")
       var value = editor.value
       guard let file = value.attachments?.first, try await editor.bytes(for: file) == bytes,
         value.subject == (mode == "upgrade" ? "Original" : "Rollback")
       else { throw PrivateInboxError.invalidStore }
-      let mailbox = try adapter.mailbox(account: account, connection: id, profile: "default")
+      let mailbox = try adapter.mailbox(
+        account: account, connection: connection, profile: "default")
       let worker = MailboxWorker(mailbox: mailbox, profile: "default")
       let inbox = try await worker.open(profile: "default")
       var snapshots = inbox.snapshots.makeAsyncIterator()
       let snapshot = await snapshots.next()
       let outbox = try repository.outbox()
       let entries = try await outbox.list(profile: "default")
-      guard entries.map(\.id) == ["handoff", "uncertain", "queued"] else {
+      guard entries.map(\.id.rawValue) == ["handoff", "uncertain", "queued"] else {
         throw PrivateInboxError.invalidStore
       }
       if mode == "upgrade" {
