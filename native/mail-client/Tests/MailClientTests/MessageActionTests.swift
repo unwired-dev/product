@@ -505,6 +505,21 @@ func followedInvitationReportsARefusedMailbox() async throws {
 }
 
 @Test(.timeLimit(.minutes(1))) @MainActor
+func failedFirstAliasReadStillAllowsReplies() async throws {
+  let letters = Letters()
+  await letters.oldBody()
+  let vault = DeliveryFixture()
+  vault.aliasError = .unavailable
+  let worker = MailboxWorker(mailbox: letters, profile: "personal")
+  let (scene, observing) = try await openFirst(worker, vault: vault, catalog: InterfaceCatalog())
+  defer { observing.cancel() }
+  #expect(scene.inbox.presentation?.correspondence != nil)
+  #expect(!scene.canRespond)
+  await scene.refreshSenders()
+  #expect(scene.canRespond)
+}
+
+@Test(.timeLimit(.minutes(1))) @MainActor
 func imageConsentBelongsToTheMessageThatAsked() async throws {
   let name = UUID().uuidString
   let defaults = try #require(UserDefaults(suiteName: name))
