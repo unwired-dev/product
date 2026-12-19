@@ -214,7 +214,7 @@
             .accessibilityAddTraits(.isHeader)
           accountGroup(nil, regular: regular) {
             Text(replacement.key).font((regular ? Font.headline : .body).weight(.medium))
-              .lineHeight(regular ? nil : .multiple(factor: 24 / 17))
+              .lineHeight(.multiple(factor: (regular ? 23.0 : 24) / 17))
               .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
               .accessibilityLabel(replacement.key.replacing("-", with: ", "))
               // The app switcher keeps a picture of an inactive scene.
@@ -254,6 +254,7 @@
 
     private func note(_ value: String, _ color: Color? = nil) -> some View {
       Text(value).font(regular ? .footnote : .subheadline)
+        .lineHeight(.multiple(factor: regular ? 15.0 / 13 : 18.0 / 15))
         .foregroundStyle(color ?? colors.secondary)
         .fixedSize(horizontal: false, vertical: true).padding(.horizontal, regular ? 14 : 16)
     }
