@@ -140,6 +140,20 @@ package func savedMessage(
   return Data((output.literal + crlf).utf8)
 }
 
+/// The saved message between its mbox separator and blank line (RFC 4155). Its
+/// body is Base64 and its header lines start with a field name or a space, so
+/// no line of it can read as a separator.
+package func mboxEntry(_ bytes: Data, of message: InboxMessage) throws -> Data {
+  let formatter = DateFormatter()
+  formatter.locale = Locale(identifier: "en_US_POSIX")
+  formatter.timeZone = .gmt
+  formatter.dateFormat = "EEE MMM dd HH:mm:ss yyyy"
+  let received = formatter.string(from: try Date.ISO8601FormatStyle().parse(message.receivedAt))
+  let sender = sendable(message.address) ? message.address : "MAILER-DAEMON"
+  let text = String(decoding: bytes, as: UTF8.self).replacing("\r\n", with: "\n")
+  return Data("From \(sender) \(received)\n\(text)\n".utf8)
+}
+
 private func contentType(_ asset: DraftAsset) -> String {
   let valid = asset.type.wholeMatch(of: #/[A-Za-z0-9_.+\-]+\/[A-Za-z0-9_.+\-]+/#) != nil
   return valid ? asset.type.lowercased() : "application/octet-stream"

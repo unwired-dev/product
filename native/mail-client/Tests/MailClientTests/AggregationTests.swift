@@ -76,7 +76,8 @@
       throw .unavailable
     }
     func graph(_ request: GraphRequest) throws(MailboxFailure) -> GmailReply { throw .unavailable }
-    func save(name: String, bytes: Data, protecting files: Set<String>) throws(MailboxFailure)
+    func save(name: String, bytes: Data, message: String, protecting files: Set<String>)
+      throws(MailboxFailure)
       -> String
     { throw .unavailable }
     func discard(_ file: String) throws(MailboxFailure) { throw .unavailable }

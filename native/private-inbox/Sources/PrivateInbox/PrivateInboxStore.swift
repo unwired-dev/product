@@ -1172,7 +1172,7 @@ public final class PrivateInboxStore: Sendable {
     case excluded = "x"
   }
 
-  private func bodyName(address: String, subject: String, id: String) -> (String, Data) {
+  private static func bodyName(address: String, subject: String, id: String) -> (String, Data) {
     let identity = Data([subject, address, id].joined(separator: "\n").utf8)
     let name = SHA256.hash(data: identity).map { String(format: "%02x", $0) }.joined()
     return (name, Data("dev.unwired.private-inbox.body.v1\n".utf8) + identity)
@@ -1189,7 +1189,7 @@ public final class PrivateInboxStore: Sendable {
     connection: String, address: String, subject: String, id: String, readOnly: Bool = false
   ) throws -> String? {
     try transaction {
-      let (name, identity) = bodyName(address: address, subject: subject, id: id)
+      let (name, identity) = Self.bodyName(address: address, subject: subject, id: id)
       for tier in BodyTier.allCases {
         let file = try bodyURL(connection, name, tier)
         let data: Data
@@ -1229,9 +1229,9 @@ public final class PrivateInboxStore: Sendable {
         )
         guard (cache?.revision ?? 0) == expectedRevision else { throw PrivateInboxError.conflict }
       }
-      let (name, identity) = bodyName(address: address, subject: subject, id: id)
+      let (name, identity) = Self.bodyName(address: address, subject: subject, id: id)
       let protected = Set(
-        protectedIds.map { bodyName(address: address, subject: subject, id: $0).0 })
+        protectedIds.map { Self.bodyName(address: address, subject: subject, id: $0).0 })
       let plaintext = Data(document.utf8)
       // AES-GCM combined representation adds a 12-byte nonce and 16-byte tag.
       let storedSize = plaintext.count + 28
@@ -1269,7 +1269,9 @@ public final class PrivateInboxStore: Sendable {
       let entries = try bodies(connection)
       let stored = Set(entries.map(\.name))
       let excluded = Set(entries.filter { $0.tier == .excluded }.map(\.name))
-      func name(_ id: String) -> String { bodyName(address: address, subject: subject, id: id).0 }
+      func name(_ id: String) -> String {
+        Self.bodyName(address: address, subject: subject, id: id).0
+      }
       return (
         ids.filter { stored.contains(name($0)) }, ids.filter { excluded.contains(name($0)) }
       )
@@ -1287,7 +1289,7 @@ public final class PrivateInboxStore: Sendable {
       let cache = try readMailbox(
         file: try connectionPath(connection, "mailbox.enc"), authenticating: mailboxAssociatedData)
       guard (cache?.revision ?? 0) == expectedRevision else { throw PrivateInboxError.conflict }
-      let kept = Set(ids.map { bodyName(address: address, subject: subject, id: $0).0 })
+      let kept = Set(ids.map { Self.bodyName(address: address, subject: subject, id: $0).0 })
       for entry in try bodies(connection) where !kept.contains(entry.name) {
         try FileManager.default.removeItem(at: entry.file)
       }
@@ -1297,7 +1299,7 @@ public final class PrivateInboxStore: Sendable {
       var protected = Set<String>()
       var protectedSize = 0
       for id in protectedIds {
-        let name = bodyName(address: address, subject: subject, id: id).0
+        let name = Self.bodyName(address: address, subject: subject, id: id).0
         let size = sizes[name] ?? 0
         guard !protected.contains(name), protectedSize + size <= bodyLimit else { continue }
         protected.insert(name)
@@ -1315,14 +1317,39 @@ public final class PrivateInboxStore: Sendable {
     let size: Int
   }
 
-  // Only list files the person can clear. The store has no separate search
-  // index. Search reads mailbox metadata and these encrypted body files.
-  public struct Downloads: Sendable, Equatable {
-    public struct Mailbox: Sendable, Equatable {
+  // The store has no separate search index. Search reads the message lists
+  // and history (`lists`) and these encrypted body files.
+  public struct Downloads: Sendable {
+    public struct Mailbox: Sendable {
+      /// What clearing removes.
       public let messages, attachments, bytes: Int
+      /// Adds the attachments a presentation still uses, which clearing leaves.
+      public let stored: Int
+      public let lists: Int
+      fileprivate let address, subject: String
+      fileprivate let bodies: [String: Int]
+      fileprivate let presented: [String: [Int]]
     }
 
     public let mailboxes: [String: Mailbox]
+
+    /// The bodies and attachments stored for some of a mailbox's messages.
+    public func usage(of messages: some Sequence<String>, in connection: String) -> (
+      attachments: Int, bodies: Int, bytes: Int
+    ) {
+      guard let mailbox = mailboxes[connection] else { return (0, 0, 0) }
+      return messages.reduce(into: (0, 0, 0)) { total, id in
+        let name = PrivateInboxStore.bodyName(
+          address: mailbox.address, subject: mailbox.subject, id: id
+        ).0
+        let files = mailbox.presented[id] ?? []
+        total.0 += files.count
+        let body = mailbox.bodies[name] ?? 0
+        total.1 += body
+        total.2 += files.reduce(body, +)
+      }
+    }
+
     fileprivate let owner: String
     fileprivate let generations: [String: UUID]
     fileprivate let files: [URL: Date]
@@ -1330,14 +1357,12 @@ public final class PrivateInboxStore: Sendable {
 
   func downloads(
     owner: String, connections: [String: (address: String, subject: String)],
-    generations: [String: UUID], protected: Set<String>, clearing confirmed: Downloads?
+    generations: [String: UUID], presented: [String: String], clearing confirmed: Downloads?
   ) throws -> Downloads {
     try transaction {
       var totals = [String: Downloads.Mailbox]()
       var files = [URL: Date]()
-      let downloaded = try attachmentFiles().filter {
-        !protected.contains($0.url.deletingLastPathComponent().lastPathComponent)
-      }
+      let downloaded = try attachmentFiles()
       for (id, identity) in connections {
         let mailbox = try readMailbox(
           file: try connectionPath(id, "mailbox.enc"), authenticating: mailboxAssociatedData)
@@ -1350,29 +1375,54 @@ public final class PrivateInboxStore: Sendable {
         let items = downloaded.filter {
           $0.url.deletingLastPathComponent().deletingLastPathComponent().lastPathComponent == id
         }
-        guard mailbox != nil || (messages.isEmpty && items.isEmpty) else {
-          throw PrivateInboxError.mailboxInvalidated
-        }
         var bytes = 0
         for body in messages {
           files[body.file] = body.read
           bytes += body.size
         }
+        var inUse = [String: [Int]]()
         for item in items {
-          files[item.url.deletingLastPathComponent()] = item.date
-          bytes += item.size
+          let folder = item.url.deletingLastPathComponent()
+          if let message = presented[folder.lastPathComponent] {
+            inUse[message, default: []].append(item.size)
+          } else {
+            files[folder] = item.date
+            bytes += item.size
+          }
         }
-        totals[id] = .init(messages: messages.count, attachments: items.count, bytes: bytes)
+        let kept = inUse.values.reduce(0) { $0 + $1.count }
+        guard mailbox != nil || (messages.isEmpty && items.count == kept) else {
+          throw PrivateInboxError.mailboxInvalidated
+        }
+        totals[id] = .init(
+          messages: messages.count, attachments: items.count - kept, bytes: bytes,
+          stored: bytes + inUse.values.joined().reduce(0, +), lists: try listSize(id),
+          address: identity.address, subject: identity.subject,
+          bodies: Dictionary(messages.map { ($0.name, $0.size) }, uniquingKeysWith: +),
+          presented: inUse)
       }
       try Task.checkCancellation()
       let inventory = Downloads(
         mailboxes: totals, owner: owner, generations: generations, files: files)
       if let confirmed {
-        guard confirmed == inventory else { throw PrivateInboxError.conflict }
+        guard confirmed.owner == owner, confirmed.generations == generations,
+          confirmed.files == files
+        else { throw PrivateInboxError.conflict }
         try requireProtectedData()
         try removeURLs(Array(files.keys))
       }
       return inventory
+    }
+  }
+
+  private func listSize(_ connection: String) throws -> Int {
+    let history = directory.appending(path: try connectionPath(connection, "history"))
+    let segments =
+      (try? FileManager.default.contentsOfDirectory(
+        at: history, includingPropertiesForKeys: [.fileSizeKey])) ?? []
+    let list = directory.appending(path: try connectionPath(connection, "mailbox.enc"))
+    return (segments + [list]).reduce(0) {
+      $0 + ((try? $1.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0)
     }
   }
 

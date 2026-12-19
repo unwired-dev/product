@@ -16,14 +16,16 @@
     private let catalog = InterfaceCatalog()
   #endif
 
-  private func text(_ key: String, _ values: [String: String] = [:]) -> String {
-    catalog.text(key, values: values)
+  func text(_ key: String, _ values: [String: String] = [:], count: Int? = nil) -> String {
+    catalog.text(key, count: count, values: values)
   }
+
+  var interfaceLocale: Locale { catalog.locale }
 
   // A pushed Settings page can remain visible while its parent is offscreen.
   // Resolve the shared palette against the visible control's current traits.
   @dynamicMemberLookup
-  private struct AccountColors {
+  struct AccountColors {
     subscript(dynamicMember key: KeyPath<MailColors, Color> & Sendable) -> Color {
       Color(
         uiColor: UIColor { @Sendable traits in
@@ -33,7 +35,7 @@
     }
   }
 
-  private struct QuietButton: ButtonStyle {
+  struct QuietButton: ButtonStyle {
     let colors: AccountColors
     let regular: Bool
     @Environment(\.isEnabled) private var enabled
@@ -141,7 +143,7 @@
     }
   }
 
-  private func accountGroup<Content: View>(
+  func accountGroup<Content: View>(
     _ key: String?, regular: Bool, @ViewBuilder content: () -> Content
   ) -> some View {
     let colors = AccountColors()
@@ -337,7 +339,7 @@
   }
 
   /// The iPad frames draw a pop-up value with their own chevron disc; iPhone keeps the system's.
-  private struct PopUp<Value: Hashable, Options: View>: View {
+  struct PopUp<Value: Hashable, Options: View>: View {
     let title: String
     let value: String
     let selection: Binding<Value>
@@ -558,6 +560,17 @@
     @State private var proposal: (device: String, proposal: String, submitted: Bool)?
     @State private var replacement = RecoveryKeyReplacement()
     @State private var verification: AliasVerificationModel?
+    @State private var storagePage: StoragePage?
+    #if PILOT_TESTING
+      @State private var sampleStorage = ScenarioStorage.model()
+    #endif
+    private var storage: StorageModel? {
+      #if REGISTRATION
+        session.mobile.storage
+      #else
+        sampleStorage
+      #endif
+    }
     private var regular: Bool { size == .regular && UIDevice.current.userInterfaceIdiom == .pad }
 
     var body: some View {
@@ -585,6 +598,7 @@
           selectedDevice = nil
           replacement.leave()
         }
+        if page != .privacy { storagePage = nil }
       }
       .onChange(of: selectedDevice) {
         confirmRemoval = false
@@ -1064,9 +1078,11 @@
             let selected = page ?? .privacy
             let device = selected == .account ? selectedSummary : nil
             let replacing = selected == .account ? replacement.shown : nil
+            let stored = selected == .privacy ? storagePage : nil
             let title =
               replacing == nil
-              ? device?.name ?? selected.title : text("recoveryKeyReplacement.title")
+              ? device?.name ?? stored?.title ?? selected.title
+              : text("recoveryKeyReplacement.title")
             HStack(spacing: 10) {
               if device != nil || replacing != nil {
                 Button {
@@ -1088,6 +1104,10 @@
               replacementForm(replacing, account)
             } else if let device {
               deviceDetail(device, account)
+            } else if let stored, let storage {
+              StoragePageContent(page: stored, model: storage, regular: regular) {
+                storagePage = $0
+              }.id(stored)
             } else {
               detail(selected, account).id(selected).padding(.top, selected == .account ? 0 : 12)
             }
@@ -1113,6 +1133,11 @@
                 if let device = trusted?.first(where: { $0.id == id }) {
                   pushed(deviceDetail(device, account))
                     .navigationTitle(device.name).navigationBarTitleDisplayMode(.inline)
+                }
+              }
+              .navigationDestination(item: $storagePage) { stored in
+                if let storage {
+                  pushed(StoragePages(page: stored, model: storage)).tint(colors.ink)
                 }
               }
               .navigationDestination(
@@ -1172,6 +1197,8 @@
                   let selected = regular && (page ?? .privacy) == row
                   Button {
                     page = row
+                    // The iPad storage pages have no Back; their area's row returns from them.
+                    storagePage = nil
                   } label: {
                     HStack(spacing: regular ? 10 : 12) {
                       Image(systemName: row.icon)
@@ -1280,6 +1307,9 @@
             enabled: { _ in sampleAssistance }, setEnabled: { on, _ in sampleAssistance = on },
             check: { nil })
         #endif
+        if let storage {
+          StorageGroup(model: storage, regular: regular) { storagePage = $0 }
+        }
       }
     }
 
