@@ -201,7 +201,8 @@ import Observation
           }
           return InboxConnection(
             address: try windows.address(worker.scope), worker: worker,
-            assistance: session.assistance
+            assistance: session.assistance,
+            readOnOpen: ReadOnOpen(PreferenceStore(adapter, account: account))
           ) {
             session.activate()
           }

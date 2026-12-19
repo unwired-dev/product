@@ -1017,6 +1017,18 @@ failure falls back to readable text. The stored document, Print, PDF and Draft
 content stay unchanged. On iPhone the Reply menu holds the
 message actions, leaving Message Zoom in More.
 
+Opening an unread message reads it as its Mail Profile's **Mark as Read** choice
+says, as [Gmail Inbox](../gmail-inbox.md) describes for every provider.
+[`InboxModel`](../../native/mail-client/Sources/MailPresentation/MailPresentation.swift)
+reads the choice through [`ReadOnOpen`](../../native/mail-client/Sources/MailPresentation/ReadOnOpen.swift)
+at each opening and makes a quiet `.read` change on the open row's worker. The
+pending change carries the shared document's `quiet` flag, so a refusal is not
+announced and the window keeps its latest Undo. After 2 seconds counts only
+time with the app active. An opening that sees the message read, in any window,
+ends, so Mark as Unread stands. The synthetic pilot has no stored choice and
+marks immediately; its design, fixture and performance mailboxes keep their
+seeded read state.
+
 [Invitation responses](../../native/mail-client/Sources/MailEngine/Reader/InvitationResponses.swift)
 use the [maintained revision key](../invitation-responses.md). Swift preserves
 the original UID and decodes calendar addresses once for matching and delivery.

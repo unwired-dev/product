@@ -75,7 +75,7 @@ extension IMAPState {
 
   mutating func enqueue(
     _ action: GmailAction, id: UUID, message: Message, owner: MailboxOwner,
-    choices: [String: String] = [:], spamUndo: Bool = false
+    choices: [String: String] = [:], spamUndo: Bool = false, quiet: Bool = false
   ) throws {
     let kind = Pending.Change(action).kind
     if kind == .spam && (message.draft == true || folders.isDrafts(message.folder)) {
@@ -92,7 +92,8 @@ extension IMAPState {
     }
     var item = Intent(
       id: id.uuidString, action: .init(kind: kind, destination: destination),
-      message: message, attempts: 0, spamUndo: spamUndo ? true : nil, owner: owner)
+      message: message, attempts: 0, quiet: quiet ? true : nil, spamUndo: spamUndo ? true : nil,
+      owner: owner)
     guard item.valid,
       pending?.contains(where: { $0.message.id == message.id && $0.action.destination != nil })
         != true

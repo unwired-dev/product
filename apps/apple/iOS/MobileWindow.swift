@@ -362,7 +362,8 @@
               address: identity.address, worker: worker, canSend: identity.canSend,
               providerLabel: session.providerName(mailbox, address: identity.address),
               previousAliases: identity.previousAliases,
-              assistance: session.assistance
+              assistance: session.assistance,
+              readOnOpen: ReadOnOpen(PreferenceStore(adapter, account: worker.scope.account))
             ) {}
           }
           guard let first = runtime.workers.first else { return }
