@@ -156,7 +156,7 @@ private struct ComposeForm: View {
   private var draft: Draft { model.draft }
   private var title: String { model.title(in: placement, catalog: catalog) }
   private func label(_ name: String) -> String { catalog.text("drafts." + name) }
-  /// Titles, addresses and file names wrap at the accessibility sizes instead of truncating.
+  /// Addresses and file names wrap at the accessibility sizes instead of truncating.
   private var lines: Int? { typeSize.isAccessibilitySize ? nil : 1 }
   private func perform(_ action: ComposerModel.Action) { Task { await model.perform(action) } }
 
@@ -207,7 +207,8 @@ private struct ComposeForm: View {
   private var standardHeader: some View {
     HStack {
       if placement != .window { close }
-      Text(title).font(.headline).lineLimit(lines)
+      // The header is full of controls at the accessibility sizes, so the title stays one line.
+      Text(title).font(.headline).lineLimit(1)
       Spacer()
       #if os(macOS)
         if placement == .window, let commands = model.commands {
@@ -239,7 +240,7 @@ private struct ComposeForm: View {
         HStack(spacing: 11.5) {
           close.labelStyle(.iconOnly).buttonBorderShape(.circle).controlSize(.large).frame(
             width: 40, height: 44)
-          Text(title).fontWeight(.semibold).foregroundStyle(colors.primary).lineLimit(lines)
+          Text(title).fontWeight(.semibold).foregroundStyle(colors.primary).lineLimit(1)
             .frame(maxWidth: .infinity)
           CommandInput(scene: scene, composer: true).frame(width: 200)
           senderMenu(card: true).buttonStyle(.plain).frame(maxWidth: 247.7).layoutPriority(1)
@@ -541,9 +542,16 @@ private struct ComposeForm: View {
         .padding(.leading, 12).padding(.trailing, 9).frame(minHeight: 32.2)
         .background(colors.commandField, in: .rect(cornerRadius: 6))
         .frame(minHeight: 44).contentShape(Rectangle())
+      } else if typeSize.isAccessibilitySize {
+        // A menu label cuts a long line short, so the address gets its own lines.
+        VStack(alignment: .leading) {
+          Text(label("fromLabel"))
+          Text(draft.from)
+        }
+        .multilineTextAlignment(.leading)
       } else {
         // One string, so a translation can reorder it. Its two spaces draw the frames' gap.
-        Text(catalog.text("drafts.fromMenu", values: ["address": draft.from])).lineLimit(lines)
+        Text(catalog.text("drafts.fromMenu", values: ["address": draft.from])).lineLimit(1)
       }
     }
   }
