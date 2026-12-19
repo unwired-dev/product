@@ -206,6 +206,11 @@ private let sender = Draft.Sender(
     let added = try #require(model.draft.attachments?.first)
     #expect(model.draft.attachments?.count == 1 && added.type == "application/pdf")
     #expect(added.state == .complete && model.notice == nil)
+    #expect(vault.stored[added.id] == Data("plan".utf8))
+    // A chosen file that cannot be read stays listed as failed, with the same notice.
+    vault.picked = nil
+    await model.imported(.success(URL(filePath: "/tmp/gone.txt")))
+    #expect(model.draft.attachments?.last?.state == .failed && model.notice == .attachment)
     model.tearDown()
   }
 
