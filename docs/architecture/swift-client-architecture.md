@@ -1021,7 +1021,11 @@ Opening an unread message reads it as its Mail Profile's **Mark as Read** choice
 says, as [Gmail Inbox](../gmail-inbox.md) describes for every provider.
 [`InboxModel`](../../native/mail-client/Sources/MailPresentation/MailPresentation.swift)
 reads the choice through [`ReadOnOpen`](../../native/mail-client/Sources/MailPresentation/ReadOnOpen.swift)
-at each opening and makes a quiet `.read` change on the open row's worker. The
+at each opening and, once the reader has loaded, makes a quiet `.read` change on
+the open row's worker. A row pinned to a mailbox revision, as in search, Pins, a
+folder or a paged list, then opens its reader again from the current row, so the
+reader's actions keep working. An `is:unread` search still drops the result it
+reads ([#4445](https://github.com/unwired-dev/product/issues/4445)). The
 pending change carries the shared document's `quiet` flag, so a refusal is not
 announced and the window keeps its latest Undo. A change the person makes while
 the read is saved and sent waits for it, so the read's commits cannot make that

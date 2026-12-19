@@ -389,8 +389,10 @@ public actor SearchCoordinator {
   }
 
   /// Marks a listed message the person opened as read, as Mark as Read does, without touching the
-  /// selection or the latest Undo. A refusal settles quietly, as for any quiet change.
-  package func readOpened(_ id: MailboxProjection.ID) async throws {
+  /// selection or the latest Undo. A refusal settles quietly, as for any quiet change. Returns
+  /// whether the row was pinned to a mailbox revision, which the read has now moved on, so a
+  /// reader opened from it must open again.
+  @discardableResult package func readOpened(_ id: MailboxProjection.ID) async throws -> Bool {
     guard !closed, let row = current.rows.first(where: { $0.id == id }), row.message.unread,
       row.message.draft != true,
       let status = current.coverage.first(where: { $0.scope == id.thread.scope }),
@@ -405,6 +407,7 @@ public actor SearchCoordinator {
     } catch MailboxFailure.deviceRevoked {
       throw await revoke()
     }
+    return row.source.searchRevision != nil
   }
 
   public func canUndo() async -> Bool {

@@ -215,9 +215,13 @@ import Observation
           guard !Task.isCancelled else { await result.close(); return }
           self?.presentation = result
           self?.body = result.body
+          self?.readOpened()
         } else {
           let result = try await window.reader(id)
-          if !Task.isCancelled { self?.body = result }
+          if !Task.isCancelled {
+            self?.body = result
+            self?.readOpened()
+          }
         }
       } catch {
         if !Task.isCancelled { self?.readerFailed = true }
@@ -271,11 +275,11 @@ import Observation
     }
   }
 
-  // Each opening marks its message once, as Mark as Read does, once the reader can change it. A
-  // message read meanwhile, here or in another window, ends the opening, so a later Mark as
-  // Unread stands. A read the mailbox could not save waits for the next projection.
+  // Each opening marks its message once, as Mark as Read does, once the reader has loaded it and
+  // can change it. A message read meanwhile, here or in another window, ends the opening, so a
+  // later Mark as Unread stands. A read the mailbox could not save waits for the next projection.
   private func readOpened() {
-    guard let opening, !opening.ended, let window else { return }
+    guard let opening, !opening.ended, body != nil, let window else { return }
     guard let row = selected, row.id == opening.id, row.message.unread else {
       endOpening()
       return
@@ -287,10 +291,28 @@ import Observation
     else { return }
     self.opening?.marking = true
     reading = Task {
-      let marked = (try? await window.readOpened(row.id)) != nil
+      let pinned = try? await window.readOpened(row.id)
       if self.window === window { await window.settleActions(in: row.id.thread.scope) }
+      if pinned == true { reopenReader(row.id) }
       guard self.opening?.id == row.id, self.opening?.ended == false else { return }
-      if marked { endOpening() } else { self.opening?.marking = false }
+      if pinned != nil { endOpening() } else { self.opening?.marking = false }
+    }
+  }
+
+  // A reader opened from a row pinned to a mailbox revision, as in search, Pins or a folder,
+  // stops working once the automatic read moves that revision on. Open it again from the current
+  // row and swap it in without clearing what is shown; the document view keeps its page.
+  private func reopenReader(_ id: MailboxProjection.ID) {
+    guard selection == id, presentation != nil, let window, let transfer else { return }
+    reader = Task { [weak self] in
+      guard let result = try? await window.presentation(id, transfer: transfer) else { return }
+      guard let self, !Task.isCancelled, selection == id, let previous = presentation else {
+        await result.close()
+        return
+      }
+      presentation = result
+      body = result.body
+      await previous.close()
     }
   }
 
