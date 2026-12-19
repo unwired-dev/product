@@ -496,6 +496,32 @@ extension PrivateInboxTests {
     #expect(try store.publishedVault().recoveryKey == RecoveryKey(parsing: fresh.key).bytes)
   }
 
+  @Test @MainActor func firstRecoveryKeyStaysUntilConfirmedWithoutASignIn() async throws {
+    let fixture = SyncFixture()
+    defer { fixture.cleanup() }
+    let (creator, created, session) = fixture.device()
+    guard case .account(let active) = try await session.signIn(.google) else {
+      Issue.record("Missing account")
+      return
+    }
+    let account = active.account
+    let key = try #require(try created.firstRecoveryKey(account: account))
+    for entry in ["", String(key.prefix(4))] {
+      await #expect(throws: SyncFailure.rejected) {
+        try await session.synchronize(.confirmBackup(entry), for: account)
+      }
+    }
+    let (store, adapter, restarted) = fixture.device(reopening: creator)
+    _ = try await restarted.restore()
+    #expect(try adapter.firstRecoveryKey(account: account) == key)
+    store.session?.tokenExpiresAt = 0
+    _ = try await restarted.synchronize(
+      .confirmBackup(key.suffix(4).lowercased()), for: account)
+    #expect(try adapter.firstRecoveryKey(account: account) == nil)
+    let (_, reopened, _) = fixture.device(reopening: store)
+    #expect(try reopened.firstRecoveryKey(account: account) == nil)
+  }
+
   @Test @MainActor func replacementChangesNothingUntilItsLastFourCharactersMatch() async throws {
     let fixture = SyncFixture()
     defer { fixture.cleanup() }
@@ -718,6 +744,7 @@ extension PrivateInboxTests {
     _ = try await engine.synchronize(.cancelRevocation(proposal: cancelled.proposal), for: account)
     #expect(try adapter.preparedRemoval(account: account)?.proposal == first.proposal)
     let firstKey = try #require(adapter.backupPrompt(account: account).recovery)
+    #expect(try adapter.firstRecoveryKey(account: account) == nil)
     fixture.targetLeavesDuringRemoval = true
     await #expect(throws: SyncFailure.changed) {
       try await engine.synchronize(

@@ -876,10 +876,11 @@ series, one meeting in a series, and an update that names no one meeting.
 No variant supplies registration, provider
 delivery or access to personal files.
 
-The same testing flag accepts `settings`, `pending`, `signin` and `connect`.
+The same testing flag accepts `settings`, `pending`, `signin`, `connect` and `recovery`.
 Each has its own mock bundle identifier. Settings starts over the populated
 Inbox and uses sample devices and connections. Pending shows the design
-example’s approval code and the empty Recovery Key field. These builds do
+example’s approval code and the empty Recovery Key field. Recovery shows the
+design example’s first Recovery Key; enter `9GFA` to open the Inbox. These builds do
 not contact an identity provider, request notification permission or submit
 enrollment or removal commands. Use the registration configuration for live
 account operations.
@@ -1287,7 +1288,9 @@ A mail wake, including an IMAP IDLE change, refreshes
 the preferences of Profiles with reminders owned by this device before
 reconciling their alerts. New mail checks quiet hours again at each alert.
 Privacy & Data holds the on-device assistance controls. On iPhone and iPad,
-Account & Devices replaces the Recovery Key.
+[RecoveryKeyStep](../../apps/apple/iOS/RecoveryKeyStep.swift) covers the window from the
+first mailbox until the first Recovery Key is confirmed, and
+Account & Devices replaces a confirmed one.
 [RecoveryKeyReplacement](../../native/mail-client/Sources/MailPresentation/RecoveryKeyReplacement.swift)
 decides whether a failed request keeps or drops the key on screen. The services for
 Storage & Export have no screens yet;
@@ -1370,7 +1373,7 @@ row. The registration screen supports Gmail consent. To offer Microsoft mail, se
 `msauth.<bundle-id>://auth` for the generated iOS bundle ID, including any
 push override. After the first mailbox connects, accepting the alert enables
 its encrypted switch and requests system authorization. Keep the
-maintained client for first-time IMAP setup and Recovery Key backup.
+maintained client for first-time IMAP setup.
 
 The [legacy host inventory](../legacy-host-removal.md) lists what the Expo release and
 rollback build still consumes, what outlives it and the checks that replace it. Keep

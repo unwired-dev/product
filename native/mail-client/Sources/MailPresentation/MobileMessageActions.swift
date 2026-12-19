@@ -295,16 +295,8 @@ import Observation
     }
 
     private func saveCopy(_ file: URL) async throws -> Bool {
-      guard scene.inbox.presentation === reader, UIApplication.shared.isProtectedDataAvailable,
-        let controller = anchor.window?.rootViewController,
-        controller.presentedViewController == nil
-      else { throw CancellationError() }
-      let picker = MessageSavePicker(forExporting: [file], asCopy: true)
-      return await withCheckedContinuation { result in
-        picker.completion = result
-        picker.delegate = picker
-        controller.present(picker, animated: true)
-      }
+      guard scene.inbox.presentation === reader else { throw CancellationError() }
+      return try await saveToFiles(file, from: anchor.window)
     }
 
     private func printPage(_ page: String) async throws -> Bool {
@@ -347,7 +339,20 @@ import Observation
     }
   }
 
-  private final class MessageSavePicker: UIDocumentPickerViewController, UIDocumentPickerDelegate {
+  /// Shows the system's Save to Files picker. Returns whether the person saved a copy.
+  @MainActor public func saveToFiles(_ file: URL, from window: UIWindow?) async throws -> Bool {
+    guard UIApplication.shared.isProtectedDataAvailable,
+      let controller = window?.rootViewController, controller.presentedViewController == nil
+    else { throw CancellationError() }
+    return await withCheckedContinuation { result in
+      let picker = SavePicker(forExporting: [file], asCopy: true)
+      picker.completion = result
+      picker.delegate = picker
+      controller.present(picker, animated: true)
+    }
+  }
+
+  private final class SavePicker: UIDocumentPickerViewController, UIDocumentPickerDelegate {
     var completion: CheckedContinuation<Bool, Never>?
 
     private func finish(_ saved: Bool) {
@@ -362,9 +367,8 @@ import Observation
       finish(!urls.isEmpty)
     }
     func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) { finish(false) }
-    override func viewDidDisappear(_ animated: Bool) {
-      super.viewDidDisappear(animated)
-      if isBeingDismissed || presentingViewController == nil { finish(false) }
-    }
+    // The picker leaves the screen before it reports a saved copy, so only its release means that no
+    // report will follow.
+    isolated deinit { finish(false) }
   }
 #endif
