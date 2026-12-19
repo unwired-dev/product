@@ -986,9 +986,8 @@ export function createSyntheticGraph({
     importMime: (folder: string, raw: string) => {
       nextId += 1;
       const id = `AAMkAGI2-${String(nextId).padStart(4, '0')}_i=`;
-      const messageId = new RegExp('^Message-ID: (?<value>.*)\\r$', 'mu').exec(
-        raw,
-      )?.groups?.value;
+      const messageId = /^Message-ID: (?<value>.*)\r$/mu.exec(raw)?.groups
+        ?.value;
       const receivedAt = Date.UTC(2026, 8, 1) + nextId * 60_000;
       messages.set(id, {
         id,
@@ -997,9 +996,7 @@ export function createSyntheticGraph({
           .toISOString()
           .replace('.000Z', 'Z'),
         receivedAt,
-        subject:
-          new RegExp('^Subject: (?<value>.*)\\r$', 'mu').exec(raw)?.groups
-            ?.value ?? '',
+        subject: /^Subject: (?<value>.*)\r$/mu.exec(raw)?.groups?.value ?? '',
         bodyPreview: '',
         from: { name: '', address },
         recipients: {},
