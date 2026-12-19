@@ -524,6 +524,8 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
     @FocusState private var focused: Bool
     @State private var target: MailboxProjection.ID?
     @State private var moving = false
+    /// The picker row chosen with the arrow keys.
+    @State private var chosen: String?
     @State private var targets = [SearchCoordinator.MoveTarget]()
     private var inbox: InboxModel { scene.inbox }
 
@@ -643,7 +645,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
             shortcut: nil,
             action: movable
               ? {
-                moving = true; query = ""; navigating = false
+                moving = true; query = ""; navigating = false; chosen = nil
               } : nil,
             keywords: scene.catalog.text("commands.keywords.move"), opensPicker: true))
         if current, let row = inbox.selected, let pinned = scene.pins.state(row) {
@@ -700,7 +702,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
       if moving {
         moving = false
         query = ""
-        navigating = false
+        navigating = false; chosen = nil
       } else {
         scene.palette = false
       }
@@ -947,18 +949,30 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
         let loaded = await model.moveTargets(for: target)
         if model === inbox && !Task.isCancelled { targets = loaded }
       }
-      // Folders that arrive late never retarget a choice made with the arrow keys.
-      .onChange(of: enabled, initial: true) {
-        if !(moving && navigating && enabled.contains(highlight)) {
+      // Folders that arrive late never retarget a choice made with the arrow keys: it follows its
+      // row's id while that row can still run.
+      .onChange(of: rows.map(\.id)) {
+        guard moving, navigating, let chosen else { return }
+        if let index = enabled.first(where: { rows[$0].id == chosen }) {
+          highlight = index
+        } else {
           highlight = enabled.first ?? -1
         }
       }
-      .onChange(of: query) { highlight = enabled.first ?? -1 }
+      .onChange(of: enabled, initial: true) {
+        if !(moving && navigating && chosen != nil) { highlight = enabled.first ?? -1 }
+      }
+      .onChange(of: moving) { highlight = enabled.first ?? -1 }
+      .onChange(of: query) {
+        chosen = nil
+        highlight = enabled.first ?? -1
+      }
       .onKeyPress(keys: [.upArrow, .downArrow]) { press in
         guard let position = enabled.firstIndex(of: highlight) else { return .ignored }
         navigating = true
         highlight =
           enabled[(position + (press.key == .upArrow ? -1 : 1) + enabled.count) % enabled.count]
+        chosen = moving ? rows[highlight].id : nil
         return .handled
       }
       .background {
