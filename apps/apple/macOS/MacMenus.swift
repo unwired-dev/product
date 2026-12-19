@@ -240,6 +240,9 @@ extension UnwiredMac: NSMenuItemValidation {
 
   @objc private func command(_ item: NSMenuItem) {
     guard validateMenuItem(item), let name = item.representedObject as? String else { return }
+    let key = key
+    // Any other command takes over from an open Message Zoom panel.
+    if !["zoomIn", "zoomOut", "actualSize"].contains(name) { key?.zooming = nil }
     switch name {
     case "newWindow": make(.inbox).show()
     case "showInbox": showInbox()

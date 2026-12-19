@@ -50,7 +50,8 @@ public struct MessageZoom: Equatable {
         .disabled(!inbox.zoomable || zoom == MessageZoom(stored))
         .frame(maxWidth: .infinity, alignment: .trailing).padding(.top, 6)
       }
-      .buttonStyle(.plain).foregroundStyle(colors.primary).padding(20).frame(width: 300)
+      .font(.body).buttonStyle(.plain).foregroundStyle(colors.primary)
+      .padding(20).frame(width: 300)
     }
 
     private var rule: some View { colors.separator.frame(height: 1).padding(.horizontal, 12) }

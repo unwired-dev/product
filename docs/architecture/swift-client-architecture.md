@@ -1176,10 +1176,12 @@ the system save panel opens as a sheet, then the offscreen WebKit view writes a
 temporary PDF without loading anything, which then replaces the chosen file at once. A
 failed save shows one alert and leaves an existing file as it was. An export keeps the
 message it was asked for when another one opens. Move to Spam offers Undo like Archive,
-in the toast above the Search bar and in Edit ▸ Undo. The Command Palette's full list
+in the toast above the Search bar, or over the list while a Draft is docked, and in
+Edit ▸ Undo. The Command Palette's full list
 follows the frames and leaves it out, so only typing finds it. Message Zoom… shows the
 current level and opens a popover that runs the same zoom commands as the View menu,
-whose shortcuts also work while the popover has the focus. Zoom In, Zoom Out and Actual
+whose shortcuts also work while the popover has the focus. Any other menu command
+closes it first. Zoom In, Zoom Out and Actual
 Size are dimmed at 300%, 50% and 100% in all of them.
 
 The Profile menu is an `NSMenu` under the Profile Switcher, with each Profile's monogram,

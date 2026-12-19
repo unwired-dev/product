@@ -16,6 +16,8 @@ struct DesktopContent: View {
           host: host, mail: current, catalog: catalog, selection: $host.settingsSection)
       } else if let current, current === host.mail {
         GeometryReader { bounds in
+          let readerWidth = max(
+            360, bounds.size.width - (bounds.size.width <= 900 ? 340 : 593))
           Group {
             if let inbox = host.inbox {
               inbox.view { IsolatedDocument(rich: $0, fallback: $1, overrideZoom: inbox.zoom) }
@@ -33,10 +35,18 @@ struct DesktopContent: View {
               get: { host.composer },
               set: { _ in
                 if let editor = host.composer { host.editorClosed(editor) }
-              }), readerWidth: max(360, bounds.size.width - (bounds.size.width <= 900 ? 340 : 593)),
-            catalog: catalog
+              }), readerWidth: readerWidth, catalog: catalog
           ) {
             _ = $0.window?.makeFirstResponder($0)
+          }
+          // Over the list beside a docked Draft, Undo stays in reach at its usual height.
+          .overlay(alignment: .bottomLeading) {
+            if let inbox = host.inbox, host.composer?.placement(compact: false) == .dock {
+              inbox.changeToast(colors: MailColors(scheme: scheme))
+                .frame(maxWidth: 340)
+                .frame(width: max(0, bounds.size.width - readerWidth), alignment: .trailing)
+                .padding(.bottom, 68)
+            }
           }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -188,7 +198,7 @@ private struct ReaderCommands: View {
             UnwiredMac.shared.showMore(in: host, below: moreFrame)
             moreOpen = false
           } label: {
-            icon("ellipsis", active: moreOpen)
+            icon("ellipsis", active: moreOpen || zooming)
           }
           .disabled(
             ![.print, .toggleRead, .spam, .moveTo].contains { host.inbox?.allows($0) == true }
