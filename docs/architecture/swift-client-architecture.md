@@ -1170,16 +1170,16 @@ supported commands. [#4379](https://github.com/unwired-dev/product/issues/4379),
 [#4382](https://github.com/unwired-dev/product/issues/4382) track what the approved
 frames show beyond them in the composer, Settings, message commands, Drafts and Outbox.
 
-The reader's More menu is an `NSMenu`. Export as PDF… saves the page that Print…
-prints: the system save panel opens as a sheet, then the offscreen WebKit view writes
-a temporary PDF without loading anything, which then replaces the chosen file at once. A
-failed save shows one alert and leaves an existing file as it was. An export keeps the message it was asked for when
-another one opens. Move to Spam offers Undo like Archive, in the toast above the Search
-bar and in Edit ▸ Undo. The Command Palette's full list follows the frames and leaves
-it out, so only typing finds it. Message Zoom… shows the current level and opens a
-popover that runs the same zoom commands as the View menu, whose shortcuts also work
-while the popover has the focus. Zoom In, Zoom Out and Actual Size are dimmed at 300%,
-50% and 100% in all of them.
+The reader's More menu is an `NSMenu`. Export as PDF… saves the page that Print… prints:
+the system save panel opens as a sheet, then the offscreen WebKit view writes a
+temporary PDF without loading anything, which then replaces the chosen file at once. A
+failed save shows one alert and leaves an existing file as it was. An export keeps the
+message it was asked for when another one opens. Move to Spam offers Undo like Archive,
+in the toast above the Search bar and in Edit ▸ Undo. The Command Palette's full list
+follows the frames and leaves it out, so only typing finds it. Message Zoom… shows the
+current level and opens a popover that runs the same zoom commands as the View menu,
+whose shortcuts also work while the popover has the focus. Zoom In, Zoom Out and Actual
+Size are dimmed at 300%, 50% and 100% in all of them.
 
 The Profile menu is an `NSMenu` under the Profile Switcher, with each Profile's monogram,
 providers, unread count and sign-in state. Every Inbox window and Settings share one
