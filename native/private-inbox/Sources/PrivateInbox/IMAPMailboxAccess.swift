@@ -57,13 +57,14 @@ import Foundation
     }
   }
 
-  public func save(name: String, bytes: Data, protecting files: Set<String>) async throws -> String
+  public func save(name: String, bytes: Data, message: String, protecting files: Set<String>)
+    async throws -> String
   {
     try await gate.perform {
       try Task.checkCancellation()
       try validate()
       let connection = self.connection
-      let protected = files.union(store.presentedAttachments)
+      let protected = files.union(store.presentedAttachments.keys)
       let file = try await store.bodyWork(
         connection: connection, address: owner.address, generation: generation, verified: true,
         discard: { try $0.discardAttachment(connection: connection, file: $1) }
@@ -74,7 +75,7 @@ import Foundation
       do {
         try Task.checkCancellation()
         try validate()
-        store.presentedAttachments.insert(file)
+        store.presentedAttachments[file] = message
         return file
       } catch {
         try await discard(file)

@@ -119,6 +119,8 @@ private struct ComposerHost<Guard: View>: ViewModifier {
         #endif
       }
     }
+    // Read-only on purpose: the sheet closes only when its composer closes. Swipes take the
+    // guard's Close check, and `closed` then clears the model, which dismisses the sheet.
     .sheet(item: Binding(get: { model?.sheet == true ? model : nil }, set: { _ in })) { item in
       ComposeForm(model: item, catalog: catalog, placement: .sheet, focus: focus)
         .interactiveDismissDisabled()
@@ -175,8 +177,8 @@ private struct ComposeForm: View {
     Menu(label("actions"), systemImage: "ellipsis") {
       if !model.templates.isEmpty {
         Menu(label("templates.menu")) {
-          ForEach(model.templates.indices, id: \.self) { i in
-            Button(model.templates[i].name) { model.insert(model.templates[i]) }
+          ForEach(model.templates) { template in
+            Button(template.name) { model.insert(template) }
           }
         }
       }

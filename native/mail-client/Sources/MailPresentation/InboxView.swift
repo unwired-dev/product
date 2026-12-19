@@ -176,7 +176,7 @@ public nonisolated struct MailColors {
   var dockShadow: Color { .black.opacity(0.08) }
 }
 
-public struct InboxConnection {
+public struct InboxConnection: Identifiable {
   public let address: String
   let providerLabel: String?
   let previousAliases: [String]
@@ -218,12 +218,16 @@ public struct InboxConnection {
   func name(_ catalog: InterfaceCatalog) -> String {
     readOnly ? catalog.text("inbox.allInboxes") : address
   }
+
+  /// The mailbox, which stays the same when connections are added, removed or reordered. Nil for
+  /// All Inboxes.
+  public var id: MailboxScope? { readOnly ? nil : workers.first?.scope }
 }
 
 struct MailWindow<Document: View, Settings: View>: View {
   let model: InboxModel
   let connections: [InboxConnection]
-  @Binding var connection: Int
+  @Binding var connection: InboxConnection.ID
   let catalog: InterfaceCatalog
   let render: (ReaderBody.Rich, Binding<Bool>) -> Document
   let settings: () -> Settings
@@ -248,9 +252,13 @@ struct MailWindow<Document: View, Settings: View>: View {
   #endif
 
   private var colors: MailColors { MailColors(scheme: scheme) }
+  /// The selection always names one of `connections`, which a window never changes.
+  private var current: InboxConnection {
+    connections.first { $0.id == connection } ?? connections[0]
+  }
 
   init(
-    model: InboxModel, connections: [InboxConnection], connection: Binding<Int>,
+    model: InboxModel, connections: [InboxConnection], connection: Binding<InboxConnection.ID>,
     catalog: InterfaceCatalog,
     render: @escaping (ReaderBody.Rich, Binding<Bool>) -> Document,
     settings: @escaping () -> Settings
@@ -265,7 +273,7 @@ struct MailWindow<Document: View, Settings: View>: View {
 
   #if os(macOS)
     init(
-      desktop: MacInbox, connection: Binding<Int>,
+      desktop: MacInbox, connection: Binding<InboxConnection.ID>,
       render: @escaping (ReaderBody.Rich, Binding<Bool>) -> Document
     ) where Settings == EmptyView {
       self.init(
@@ -367,7 +375,7 @@ struct MailWindow<Document: View, Settings: View>: View {
         today = .now
       }
       .task(id: mobile?.query ?? "") {
-        await model.observe(profile: connections[connection].profile, query: mobile?.query ?? "")
+        await model.observe(profile: current.profile, query: mobile?.query ?? "")
       }
       .id(attempt)
     #else
@@ -418,14 +426,14 @@ struct MailWindow<Document: View, Settings: View>: View {
                 )
                 .accessibilityAddTraits(mobile.allInboxes ? .isSelected : [])
               }
-              ForEach(connections.indices, id: \.self) { index in
-                let active = index == connection && mobile?.allInboxes != true
+              ForEach(connections) { item in
+                let active = item.id == connection && mobile?.allInboxes != true
                 Button {
-                  connection = index
+                  connection = item.id
                 } label: {
                   HStack {
                     Image(systemName: "tray").foregroundStyle(colors.ink).accessibilityHidden(true)
-                    Text(connections[index].name(catalog)).fontWeight(active ? .semibold : .regular)
+                    Text(item.name(catalog)).fontWeight(active ? .semibold : .regular)
                   }
                   .padding(.horizontal, 8)
                   .frame(maxWidth: .infinity, minHeight: scale == 1 ? 28 : 44, alignment: .leading)
@@ -518,7 +526,7 @@ struct MailWindow<Document: View, Settings: View>: View {
         return
       }
     #endif
-    await connections[connection].reconnect()
+    await current.reconnect()
     await model.reconnect()
   }
 
@@ -541,19 +549,21 @@ struct MailWindow<Document: View, Settings: View>: View {
     Menu(catalog.text("mailboxes.title"), systemImage: "tray") {
       #if os(iOS)
         mobileMenu
-        let selection = Binding<Int?>(
+        let selection = Binding<InboxConnection.ID>(
           get: { mobile?.allInboxes == true ? nil : connection },
-          set: { if let index = $0 { connection = index } else { mobile?.navigate(.allInboxes) } })
+          set: { if let id = $0 { connection = id } else { mobile?.navigate(.allInboxes) } })
         Picker(catalog.text("inbox.title"), selection: selection) {
-          if let mobile { Text(mobile.catalog.text("inbox.allInboxes")).tag(nil as Int?) }
-          ForEach(connections.indices, id: \.self) { index in
-            Text(connections[index].address).tag(Optional(index))
+          if let mobile {
+            Text(mobile.catalog.text("inbox.allInboxes")).tag(nil as InboxConnection.ID)
+          }
+          ForEach(connections) { item in
+            Text(item.address).tag(item.id)
           }
         }
       #else
         Picker(catalog.text("inbox.title"), selection: $connection) {
-          ForEach(connections.indices, id: \.self) { index in
-            Text(connections[index].name(catalog)).tag(index)
+          ForEach(connections) { item in
+            Text(item.name(catalog)).tag(item.id)
           }
         }
       #endif
@@ -609,7 +619,7 @@ struct MailWindow<Document: View, Settings: View>: View {
     #endif
     return catalog.text(
       "inbox.subtitleLabel",
-      values: ["scope": connections[connection].name(catalog), "status": unread])
+      values: ["scope": current.name(catalog), "status": unread])
   }
 
   @ViewBuilder private func list(narrow: Bool = false) -> some View {
@@ -815,8 +825,8 @@ struct MailWindow<Document: View, Settings: View>: View {
                   .accessibilityHidden(true)
                   Text(catalog.text("inbox.empty")).font(.system(size: 15, weight: .semibold))
                   let scope =
-                    connection == 0
-                    ? catalog.text("inbox.allInboxes") : connections[connection].address
+                    connection == nil
+                    ? catalog.text("inbox.allInboxes") : current.address
                   Text(catalog.text("inbox.emptyDetail", values: ["scope": scope]))
                   .multilineTextAlignment(.center).padding(.horizontal, 16)
                 }.foregroundStyle(colors.secondary).padding(.top, 35)

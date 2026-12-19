@@ -108,14 +108,12 @@ extension AppleMailbox: MailExportSource {
     try await access.exportStaging()
   }
 
-  func publishExport(_ revisions: MailExportRevisions, move: @Sendable () throws -> Void)
+  func publishExport(_ sources: [any MailExportSource], move: @Sendable () throws -> Void)
     async throws
   {
-    let sources = try revisions.map { source, revision in
-      guard let mailbox = source as? AppleMailbox, mailbox.scope == revision.scope else {
-        throw MailboxFailure.invalidated
-      }
-      return (mailbox.access, revision.number)
+    let sources = try sources.map { source in
+      guard let mailbox = source as? AppleMailbox else { throw MailboxFailure.invalidated }
+      return mailbox.access
     }
     do { try await access.publishExport(sources, move: move) } catch { throw failure(error) }
   }
@@ -177,12 +175,12 @@ extension AppleMailbox: GmailSource, AttachmentExport {
     } catch { throw failure(error) }
   }
 
-  public func save(name: String, bytes: Data, protecting files: Set<String>)
+  public func save(name: String, bytes: Data, message: String, protecting files: Set<String>)
     async throws(MailboxFailure) -> String
   {
-    do { return try await access.save(name: name, bytes: bytes, protecting: files) } catch {
-      throw failure(error)
-    }
+    do {
+      return try await access.save(name: name, bytes: bytes, message: message, protecting: files)
+    } catch { throw failure(error) }
   }
 
   public func discard(_ file: String) async throws(MailboxFailure) {

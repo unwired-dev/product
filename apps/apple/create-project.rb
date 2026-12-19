@@ -27,6 +27,8 @@ project.root_object.package_references << package
 catalogs = project.main_group.new_file('../../packages/localization/catalogs.bundle')
 shared = project.main_group.new_group('Shared', 'Shared')
 bootstrap = Dir['Shared/**/*.swift'].map { |file| shared.new_file(file.delete_prefix('Shared/')) }
+# Files shows Documents as On My iPhone › Unwired Mail. It holds only mail exports.
+sharing = { 'UIFileSharingEnabled' => true, 'LSSupportsOpeningDocumentsInPlace' => true }
 [
   ['UnwiredMobile', :ios, 'iOS', 'dev.unwired.pilot.mobile'],
   ['UnwiredMac', :osx, 'macOS', 'dev.unwired.pilot.mac'],
@@ -59,7 +61,7 @@ bootstrap = Dir['Shared/**/*.swift'].map { |file| shared.new_file(file.delete_pr
     FileUtils.mkdir_p(project.path)
     rights = platform == :osx ? Xcodeproj::Plist.read_from_path('macOS/Pilot.entitlements') : {}
     rights['com.apple.developer.applesignin'] = ['Default']
-    background = {}
+    background = platform == :ios ? sharing.dup : {}
     if platform == :ios
       background['UIBackgroundModes'] = ['processing']
       background['BGTaskSchedulerPermittedIdentifiers'] = %w[dev.unwired.mail.gmail-freshness dev.unwired.mail.outbox]
@@ -89,7 +91,7 @@ bootstrap = Dir['Shared/**/*.swift'].map { |file| shared.new_file(file.delete_pr
   if testing && platform == :ios
     info = "#{project.path.basename}/#{name}.plist"
     FileUtils.mkdir_p(project.path)
-    attributes = { 'CFBundleURLTypes' => [{ 'CFBundleURLSchemes' => %w[mailto unwired-mail] }] }
+    attributes = { 'CFBundleURLTypes' => [{ 'CFBundleURLSchemes' => %w[mailto unwired-mail] }] }.merge(sharing)
     if mobile
       identifier += ".#{mobile}"
       attributes['UnwiredMobileFixtures'] = mobile
@@ -133,6 +135,7 @@ bootstrap = Dir['Shared/**/*.swift'].map { |file| shared.new_file(file.delete_pr
       settings['SUPPORTS_MACCATALYST'] = 'NO'
       settings['INFOPLIST_KEY_UIApplicationSceneManifest_Generation'] = 'YES'
       settings['INFOPLIST_KEY_UILaunchScreen_Generation'] = 'YES'
+      settings['INFOPLIST_KEY_CFBundleDisplayName'] = 'Unwired Mail'
     else
       settings['ENABLE_APP_SANDBOX'] = 'YES'
       settings['ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME'] = 'AccentColor'
