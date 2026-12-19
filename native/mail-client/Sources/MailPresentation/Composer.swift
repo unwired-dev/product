@@ -268,6 +268,8 @@ private struct ComposeForm: View {
             sender
             Spacer()
           }
+          // The menu reports less height than its two-line label draws.
+          .fixedSize(horizontal: false, vertical: true)
           .padding(.horizontal, 24).frame(minHeight: 44)
           colors.rule.frame(height: 1)
         }
