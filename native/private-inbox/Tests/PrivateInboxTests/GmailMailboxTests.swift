@@ -237,8 +237,7 @@ extension PrivateInboxTests {
       return (opened["revision"] as? Int, opened["document"] as? String)
     }
     // The main actor runs this loop while the open waits for the lock; the commit queues behind it.
-    for _ in 0..<500 where !queued.started { try await Task.sleep(for: .milliseconds(10)) }
-    #expect(queued.started)
+    try await waitUntil { queued.started }
     threads.onWorker = nil
     let checked = threads.mainChecks
     let committing = Task { @MainActor in
@@ -247,10 +246,8 @@ extension PrivateInboxTests {
         generation: generation)["revision"] as? Int
     }
     // The commit's last main-actor check comes just before it dispatches its work.
-    for _ in 0..<500 where threads.mainChecks == checked {
-      try await Task.sleep(for: .milliseconds(10))
-    }
-    #expect(threads.mainChecks > checked)
+    try await waitUntil { threads.mainChecks > checked }
+    // Nothing finishes while the lock is held, and no event marks that.
     try await Task.sleep(for: .milliseconds(50))
     #expect(!queued.finished)
     unlock.signal()
@@ -907,8 +904,7 @@ extension PrivateInboxTests {
           ran = true
         }
       }
-      for _ in 0..<1000 where !ran { try await Task.sleep(for: .milliseconds(10)) }
-      #expect(ran)
+      try await waitUntil { ran }
       answering.resume()
       try await other.value
       if stage.hasPrefix("remove") {

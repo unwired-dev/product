@@ -242,7 +242,7 @@ func encryptedOutboxFencesExpiryAndRevocationDuringRenewal(cacheOnly: Bool) asyn
   google.gmailRequests = []
   let reopened = try DraftRepository(adapter.drafts(account: account)).outbox()
   if cacheOnly {
-    try store.markMailbox(connection, access: "cached")
+    try store.markMailbox(connection.rawValue, access: "cached")
     fixture.backend.revoked.insert(device)
     let refreshes = google.refreshes
     await reopened.resume()
@@ -256,8 +256,8 @@ func encryptedOutboxFencesExpiryAndRevocationDuringRenewal(cacheOnly: Bool) asyn
   #expect(google.gmailRequests.isEmpty)
   let claims = try #require(fixture.backend.claims[account.id])
   let ring = try #require(store.loadVault(account.id)?.ring)
-  let claim = try ring.identifier("draft-delivery", entry.id)
-  #expect(claims == [claim: device] && claim != entry.id)
+  let claim = try ring.identifier("draft-delivery", entry.id.rawValue)
+  #expect(claims == [claim: device] && claim != entry.id.rawValue)
   #expect(try await reopened.list(profile: "default").first?.state == .queued)
 
   // Both provider waits must leave the registration gate available to

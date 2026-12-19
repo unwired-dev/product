@@ -470,11 +470,9 @@ extension Gmail: GmailSource {
 
 @MainActor private func openFirst(in inbox: InboxModel) async throws -> Task<Void, Never> {
   let observing = Task { await inbox.observe(profile: "personal") }
-  while inbox.snapshot == nil { try await Task.sleep(for: .milliseconds(5)) }
+  try await waitUntil { inbox.snapshot != nil }
   inbox.select(inbox.snapshot?.rows.first?.id)
-  while inbox.presentation == nil && !inbox.readerFailed {
-    try await Task.sleep(for: .milliseconds(5))
-  }
+  try await waitUntil { inbox.presentation != nil || inbox.readerFailed }
   return observing
 }
 

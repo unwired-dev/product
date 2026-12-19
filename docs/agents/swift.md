@@ -111,6 +111,9 @@ API you reach for is the current one.
   handle each thrown error. Malformed input, such as a bridge value or a provider
   response, is a failure the caller handles. Reserve `!` and `try!` for a
   programmer error, such as a URL literal. Tests use `#require`.
+- **Waiting in tests:** await a stream, continuation or task, or poll with
+  `waitUntil`, which ends the test at a deadline. A fixed sleep only proves that
+  nothing changes, and a comment says so.
 - **Dependencies:** a new Swift package needs the owner's approval. The vault's
   dependencies are pinned and checked by `scripts/private-inbox-pins.test.mjs`.
 

@@ -825,10 +825,10 @@ extension PrivateInboxTests {
     _ = try await engine.signIn(.google)
     _ = try await engine.authorize(.gmail)
     let local = try #require(adapter.localMailboxes().connections.first)
-    let first = AppleMailbox(
+    let first = try AppleMailbox(
       try GmailMailboxAccess(
         store: store, gate: RegistrationOperationGate(), account: fixture.account,
-        connection: local.id))
+        connection: local.id.rawValue))
     let account = first.scope.account
     let document = """
       {"version":1,"checkpoint":{"kind":"current","historyId":"1"},"messages":[
@@ -963,7 +963,7 @@ extension PrivateInboxTests {
     #expect(try adapter.defaultSenders(account: account).isEmpty)
     let editing = try SessionVault(store).drafts(account: account.id)
     _ = try await session.synchronize(choose, for: account)
-    #expect(try editing.profile(local.id) == "default")
+    #expect(try editing.profile(local.id.rawValue) == "default")
     #expect(try editing.defaultSenders()["default"]?.address == address)
     _ = try await mailbox.read()
     let saved = try #require(adapter.defaultSenders(account: account)["default"])
@@ -985,7 +985,7 @@ extension PrivateInboxTests {
       .chooseSender(scope, address: address, replacing: previous), for: account)
     #expect(try adapter.defaultSenders(account: account)["default"]?.address == address)
     var changed = try store.saved()
-    changed.update(local.id) { $0.authorizationNeeded = true }
+    changed.update(local.id.rawValue) { $0.authorizationNeeded = true }
     try store.save(changed)
     await #expect(throws: SyncFailure.changed) {
       try await session.synchronize(choose, for: account)
@@ -1007,7 +1007,7 @@ extension PrivateInboxTests {
     let local = try #require(adapter.localMailboxes().connections.first)
     let epoch = try #require(local.epoch)
     let vault = SessionVault(store)
-    let primary = try #require(store.saved().connection(local.id)?.receipt.address)
+    let primary = try #require(store.saved().connection(local.id.rawValue)?.receipt.address)
     let address = alias ? "different@example.invalid" : primary
     func choice(_ version: Int) throws -> StoredPayload {
       try fixture.row(
@@ -1021,9 +1021,9 @@ extension PrivateInboxTests {
     fixture.backend.records[fixture.account, default: [:]][key] = row
     _ = try await session.synchronize(for: active.account)
     let original = try vault.drafts(account: fixture.account)
-    #expect(try original.defaultSenders()["default"]?.connection == local.id)
+    #expect(try original.defaultSenders()["default"]?.connection == local.id.rawValue)
     #if os(macOS)
-      #expect(try original.sendingIdentities().first { $0.chosen }?.id == local.id)
+      #expect(try original.sendingIdentities().first { $0.chosen }?.id == local.id.rawValue)
     #endif
 
     // Restoration tolerates an unreadable record. It must still withdraw the old sender.
@@ -1042,11 +1042,11 @@ extension PrivateInboxTests {
     _ = try await session.synchronize(for: active.account)
     let drafts = try vault.drafts(account: fixture.account)
     var saved = try store.saved()
-    saved.update(local.id) { $0.authorizationNeeded = true }
+    saved.update(local.id.rawValue) { $0.authorizationNeeded = true }
     try store.save(saved)
     let sender = try #require(drafts.defaultSenders()["default"])
-    #expect(sender.connection == local.id && sender.address == address)
-    saved.update(local.id) { $0.epoch = "replacement" }
+    #expect(sender.connection == local.id.rawValue && sender.address == address)
+    saved.update(local.id.rawValue) { $0.epoch = "replacement" }
     try store.save(saved)
     #expect(throws: PrivateInboxError.mailboxInvalidated) { try drafts.defaultSenders() }
     #expect(try vault.drafts(account: fixture.account).defaultSenders().isEmpty)
@@ -1063,10 +1063,10 @@ extension PrivateInboxTests {
     let local = try #require(adapter.localMailboxes().connections.first)
     let vault = SessionVault(store)
     let access = try vault.drafts(account: fixture.account)
-    let generation = store.mailboxGeneration(local.id).uuidString
+    let generation = store.mailboxGeneration(local.id.rawValue).uuidString
     let address = "past@example.invalid"
     let names = try await access.rememberAliases(
-      connection: local.id, generation: generation, current: [address])
+      connection: local.id.rawValue, generation: generation, current: [address])
     #expect(names == [address])
     let rows = fixture.backend.records[fixture.account, default: [:]].filter {
       $0.key.hasPrefix("mailbox-alias.")
@@ -1077,31 +1077,31 @@ extension PrivateInboxTests {
     let sealed = try JSONEncoder().encode(row.encryptedPayload)
     #expect(sealed.range(of: Data(address.utf8)) == nil)
     var saved = try store.saved()
-    saved.update(local.id) { $0.aliasHistory = nil }
+    saved.update(local.id.rawValue) { $0.aliasHistory = nil }
     try store.save(saved)
     let restored = try await access.rememberAliases(
-      connection: local.id, generation: generation, current: [])
+      connection: local.id.rawValue, generation: generation, current: [])
     #expect(restored == [address])
-    #expect(try access.previousAliases(local.id) == [address])
+    #expect(try access.previousAliases(local.id.rawValue) == [address])
     let active = address.uppercased()
     let updated = try await access.rememberAliases(
-      connection: local.id, generation: generation, current: [active])
+      connection: local.id.rawValue, generation: generation, current: [active])
     #expect(updated == [active])
     store.session = nil
     let fresh = "local@example.invalid"
     _ = try? await access.rememberAliases(
-      connection: local.id, generation: generation, current: [fresh])
+      connection: local.id.rawValue, generation: generation, current: [fresh])
     let (reopened, _, _) = fixture.device(reopening: store)
     let history = try SessionVault(reopened).drafts(account: fixture.account).previousAliases(
-      local.id)
+      local.id.rawValue)
     #expect(Set(history) == [active, fresh])
     await #expect(throws: PrivateInboxError.mailboxInvalidated) {
-      try await access.manualAliases(connection: local.id, generation: generation)
+      try await access.manualAliases(connection: local.id.rawValue, generation: generation)
     }
     saved = try store.saved()
-    saved.update(local.id) { $0.epoch = "replacement" }
+    saved.update(local.id.rawValue) { $0.epoch = "replacement" }
     try store.save(saved)
-    #expect(try vault.drafts(account: fixture.account).previousAliases(local.id).isEmpty)
+    #expect(try vault.drafts(account: fixture.account).previousAliases(local.id.rawValue).isEmpty)
   }
 
   @Test @MainActor func encryptedNotificationRuleFollowsTheLiveMailbox() async throws {
@@ -1115,11 +1115,11 @@ extension PrivateInboxTests {
     let vault = SessionVault(store)
     let access = try vault.drafts(account: fixture.account)
     let generation = try vault.mailbox(
-      account: fixture.account, connection: local.id, profile: "default"
+      account: fixture.account, connection: local.id.rawValue, profile: "default"
     ).generation
     func enabled() async throws -> Bool {
       try await access.notificationRules(
-        connection: local.id, epoch: epoch,
+        connection: local.id.rawValue, epoch: epoch,
         generation: generation, profile: "default"
       ).enabled
     }
@@ -1128,7 +1128,7 @@ extension PrivateInboxTests {
       enabled: Bool, version: Int
     ) {
       try await access.notificationChoice(
-        connection: local.id, epoch: epoch,
+        connection: local.id.rawValue, epoch: epoch,
         generation: generation, profile: "default", change: change)
     }
     let initial = try await choice()
@@ -1175,7 +1175,7 @@ extension PrivateInboxTests {
     let old = try AppleMailbox(
       GmailMailboxAccess(
         store: store, gate: RegistrationOperationGate(),
-        account: fixture.account, connection: local.id))
+        account: fixture.account, connection: local.id.rawValue))
     let account = old.scope.account
     let models = AppleAssistance()
     let consent = AssistanceSettings(

@@ -107,6 +107,7 @@
         var last = ContinuousClock.now
         var longest = Duration.zero
         while !Task.isCancelled {
+          // The sampling interval. Anything longer between two samples blocked the main actor.
           try? await Task.sleep(for: .milliseconds(1))
           let now = ContinuousClock.now
           longest = max(longest, now - last)

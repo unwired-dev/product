@@ -50,7 +50,7 @@
     let view = WKWebView(
       frame: CGRect(x: 0, y: 0, width: 340, height: 320), configuration: configuration)
     view.loadHTMLString(rich.document, baseURL: nil)
-    while view.isLoading { try await Task.sleep(for: .milliseconds(10)) }
+    try await waitUntil { !view.isLoading }
     return view
   }
 

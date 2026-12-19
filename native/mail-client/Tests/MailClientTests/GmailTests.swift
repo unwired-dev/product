@@ -162,11 +162,19 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore {
       let body = try! JSONSerialization.data(withJSONObject: data)
       return GmailReply(status: 200, body: String(decoding: body, as: UTF8.self))
     }
-    func metadata(_ id: String) -> GmailReply {
+    func number(_ text: String) throws(MailboxFailure) -> Int {
+      guard let number = Int(text) else {
+        Issue.record("Expected a number, got \(text)")
+        throw .invalidated
+      }
+      return number
+    }
+    func metadata(_ id: String) throws(MailboxFailure) -> GmailReply {
       guard let labels = labels[id] else { return GmailReply(status: 404, body: "") }
+      let seconds = if let time = tied[id] { time } else { try number(id) }
       return json([
         "id": id, "threadId": sharedThread ?? id, "labelIds": labels,
-        "internalDate": String(1_797_242_400_000 + (tied[id] ?? Int(id)!) * 1000),
+        "internalDate": String(1_797_242_400_000 + seconds * 1000),
       ])
     }
     switch request {
@@ -217,7 +225,7 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore {
         ]
       ])
     case .list(let label, let token):
-      let start = Int(token ?? "0")!
+      let start = try number(token ?? "0")
       if label == nil { pages.append(start) }
       if label == nil, let failure = pageFailure {
         pageFailure = nil
@@ -236,7 +244,7 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore {
       return json(result)
     case .history(let id):
       histories += 1
-      let start = Int(id)!
+      let start = try number(id)
       if start <= expired { return GmailReply(status: 404, body: "") }
       var result: [String: Any] = ["historyId": String(head)]
       if let next = history[start + 1] {
@@ -244,7 +252,7 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore {
         if start + 1 < head { result["nextPageToken"] = "more" }
       }
       return json(result)
-    case .metadata(let target): return metadata(target.id)
+    case .metadata(let target): return try metadata(target.id)
     case .modify(let target, let add, let remove):
       let action = onWrite
       onWrite = nil
@@ -257,7 +265,7 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore {
       if old != new { effects += 1 }
       labels[target.id] = new
       if lost { lost = false; throw .unavailable }
-      let reply = metadata(target.id)
+      let reply = try metadata(target.id)
       let delayed = onReply
       onReply = nil
       await delayed?()
@@ -577,7 +585,7 @@ func deletedDuringWriteStaysDeleted(afterMutation: Bool) async throws {
   for await _ in posted { break }
   #expect(await other.histories == unrelated)
   let background = Task { await runtime.handleWake(.background) }
-  while await other.histories == unrelated { await Task.yield() }
+  try await waitUntil { await other.histories != unrelated }
   release.yield()
   #expect(await push.value == .synchronized)
   #expect(await background.value == .synchronized)

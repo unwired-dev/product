@@ -1171,7 +1171,7 @@ func graphEditDiscardsOnlyKnownUnsentPreparation(uncertain: Bool) async throws {
   }
   unreadable()
   let locked = Task { await runtime.resumeDelivery(foreground: false) }
-  while expire == nil { await Task.yield() }
+  try await waitUntil { expire != nil }
   expire?()
   #expect(await !locked.value)
   #expect(vault.submissions.isEmpty && expire == nil)
@@ -1251,7 +1251,7 @@ func graphEditDiscardsOnlyKnownUnsentPreparation(uncertain: Bool) async throws {
   let cancelled = runtime(retryDelay: .seconds(600))
   vault.beforeRead = { throw MailboxFailure.locked }
   let background = Task { await cancelled.resumeDelivery(foreground: false) }
-  while vault.beforeRead != nil { await Task.yield() }
+  try await waitUntil { vault.beforeRead == nil }
   background.cancel()
   #expect(await !background.value)
   #expect(releases == 1 && vault.submissions.isEmpty)
@@ -1265,8 +1265,8 @@ func graphEditDiscardsOnlyKnownUnsentPreparation(uncertain: Bool) async throws {
     vault.beforeRead = { throw MailboxFailure.locked }; throw MailboxFailure.locked
   }
   let waiting = Task { await opened.resumeDelivery(foreground: false) }
-  while vault.beforeRead == nil { await Task.yield() }
-  while vault.beforeRead != nil { await Task.yield() }
+  try await waitUntil { vault.beforeRead != nil }
+  try await waitUntil { vault.beforeRead == nil }
   await opened.resumeDelivery(foreground: true)
   #expect(await waiting.value)
   #expect(vault.submissions == [entry.message] && releases == 2)

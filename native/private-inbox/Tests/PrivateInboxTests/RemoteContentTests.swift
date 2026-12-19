@@ -624,7 +624,7 @@ private final class ImageServer: @unchecked Sendable {
     // swiftlint:disable:next force_cast
     let secIdentity = identity as! SecIdentity
     sec_protocol_options_set_local_identity(
-      tls.securityProtocolOptions, sec_identity_create(secIdentity)!)
+      tls.securityProtocolOptions, try #require(sec_identity_create(secIdentity)))
     let parameters = NWParameters(tls: tls, tcp: NWProtocolTCP.Options())
     parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: .any)
     listener = try NWListener(using: parameters)
