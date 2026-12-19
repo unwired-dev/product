@@ -267,6 +267,22 @@
         ?? MessageZoom(UserDefaults.standard.integer(forKey: MessageZoom.defaultKey))
     }
     public var showZoom: () -> Void = {}
+
+    /// The last change with its Undo, which Edit ▸ Undo (⌘Z) also runs.
+    @ViewBuilder public func changeToast(colors: MailColors) -> some View {
+      if allows(.undo), outgoing?.folder == nil {
+        HStack(spacing: 26) {
+          ChangeLabel(change: model.lastChange, catalog: catalog)
+            .labelReservedIconWidth(22).labelIconToTitleSpacing(10).font(.title3).lineLimit(1)
+          Button(catalog.text("native.undo")) { self.run(.undo) }
+            .buttonStyle(.plain).font(.title2).fixedSize()
+            .foregroundStyle(colors.scheme == .light ? colors.ink : colors.primary)
+        }
+        .fontWeight(.semibold).foregroundStyle(colors.primary)
+        .padding(.leading, 16).padding(.trailing, 20).frame(minHeight: 48)
+        .modifier(MacControlGlass()).padding(.horizontal, 16)
+      }
+    }
     public var compose: () -> Void = {}
     public var respond: (Draft.Response.Kind) -> Void = { _ in }
     public var collections: MailCollections?
@@ -620,7 +636,8 @@
       case .moveTo: canMoveToArchive || (!model.saving && !destinations.isEmpty)
       case .pin: !pinning && pins != nil && selectedID != nil
       case .spam: model.selected.map(model.canSpam) == true
-      case .messageZoom, .actualSize: zoomable
+      case .messageZoom: zoomable
+      case .actualSize: zoomable && shownZoom.percent != 100
       case .zoomIn: zoomable && shownZoom.larger != nil
       case .zoomOut: zoomable && shownZoom.smaller != nil
       case .refresh: model.snapshot != nil

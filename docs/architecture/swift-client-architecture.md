@@ -1173,10 +1173,12 @@ frames show beyond them in the composer, Settings, message commands, Drafts and 
 The reader's More menu is an `NSMenu`. Export as PDF… saves the page that Print…
 prints: the system save panel opens as a sheet, then the offscreen WebKit view writes
 the PDF without loading anything. An export keeps the message it was asked for when
-another one opens. Move to Spam offers Undo like Archive. The Command Palette's full
-list follows the frames and leaves it out, so only typing finds it. Message Zoom…
-shows the current level and opens a popover that runs the same zoom commands as the
-View menu. Zoom In and Zoom Out are dimmed at 300% and 50% in all of them.
+another one opens. Move to Spam offers Undo like Archive, in the toast above the Search
+bar and in Edit ▸ Undo. The Command Palette's full list follows the frames and leaves
+it out, so only typing finds it. Message Zoom… shows the current level and opens a
+popover that runs the same zoom commands as the View menu, whose shortcuts also work
+while the popover has the focus. Zoom In, Zoom Out and Actual Size are dimmed at 300%,
+50% and 100% in all of them.
 
 The Profile menu is an `NSMenu` under the Profile Switcher, with each Profile's monogram,
 providers, unread count and sign-in state. Every Inbox window and Settings share one

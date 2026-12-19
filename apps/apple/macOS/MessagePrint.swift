@@ -13,15 +13,18 @@ final class MessagePrint: NSObject, WKNavigationDelegate {
   /// Where Export as PDF… saves the page. Nil when it prints.
   private var destination: URL?
 
-  /// Prints the page, or saves it as a PDF where the person chooses, named after `subject`.
+  private var subject = ""
+
+  /// Prints the page, or saves it as a PDF where the person chooses. `subject` names either.
   func start(
-    _ html: String, window: NSWindow, exporting subject: String? = nil,
+    _ html: String, window: NSWindow, subject: String, exporting: Bool,
     valid: @escaping () -> Bool, finish: @escaping () -> Void
   ) {
     self.window = window
     self.valid = valid
     self.finish = finish
-    guard let subject else { load(html); return }
+    self.subject = subject
+    guard exporting else { load(html); return }
     let panel = NSSavePanel()
     self.panel = panel
     panel.allowedContentTypes = [.pdf]
@@ -34,6 +37,8 @@ final class MessagePrint: NSObject, WKNavigationDelegate {
     panel.beginSheetModal(for: window) { [weak self] response in
       guard let self, self.panel === panel else { return }
       self.panel = nil
+      // The sheet is still up here, and a failure needs one of its own.
+      panel.orderOut(nil)
       guard response == .OK, let url = panel.url, self.valid() else { cancel(); return }
       destination = url
       load(html)
@@ -62,13 +67,10 @@ final class MessagePrint: NSObject, WKNavigationDelegate {
   }
 
   func webView(_ view: WKWebView, didFinish navigation: WKNavigation!) {
-    // The save panel may still be closing. A PDF needs no sheet of its own.
-    guard valid(), let window, destination != nil || window.attachedSheet == nil else {
-      cancel()
-      return
-    }
+    guard valid(), let window, window.attachedSheet == nil else { cancel(); return }
     timeout?.cancel()
-    let info = NSPrintInfo()
+    // A copy keeps the person's paper, which an export shows no panel to choose.
+    let info = NSPrintInfo.shared.copy() as! NSPrintInfo
     if let destination {
       info.jobDisposition = .save
       info.dictionary()[NSPrintInfo.AttributeKey.jobSavingURL] = destination
@@ -80,10 +82,13 @@ final class MessagePrint: NSObject, WKNavigationDelegate {
     let operation = view.printOperation(with: info)
     // WebKit's printing view starts with a zero frame, which the print panel can trap on.
     operation.view?.frame = view.bounds
+    operation.jobTitle = subject
     operation.showsPrintPanel = destination == nil
     operation.showsProgressPanel = destination == nil
+    // The operation does not keep its delegate, and the window can drop it before this ends.
     operation.runModal(
-      for: window, delegate: self, didRun: #selector(done(_:success:context:)), contextInfo: nil)
+      for: window, delegate: self, didRun: #selector(done(_:success:context:)),
+      contextInfo: Unmanaged.passRetained(self).toOpaque())
   }
 
   // WebKit prints on its own thread, where AppKit may call this.
@@ -94,6 +99,7 @@ final class MessagePrint: NSObject, WKNavigationDelegate {
       // A cancelled print is not a failure. A PDF that was not written is.
       if success || destination == nil { cancel() } else { fail() }
     }
+    if let context { Unmanaged<MessagePrint>.fromOpaque(context).release() }
   }
 
   func webView(_ view: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) {

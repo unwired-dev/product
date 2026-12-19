@@ -11,10 +11,14 @@ struct ZoomPopover: NSViewRepresentable {
   func updateNSView(_ view: Anchor, context: Context) {
     view.show(shown ? host.inbox : nil)
   }
-  static func dismantleNSView(_ view: Anchor, coordinator: ()) { view.show(nil) }
+  static func dismantleNSView(_ view: Anchor, coordinator: ()) {
+    view.show(nil)
+    // The view can go before its popover reports that it closed.
+    view.host.zooming = nil
+  }
 
   final class Anchor: NSView, NSPopoverDelegate {
-    private let host: DesktopWindow
+    fileprivate let host: DesktopWindow
     private let edge = NSView()
     private var popover: NSPopover?
 

@@ -1845,7 +1845,7 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
     inbox.run(.zoomIn)
     #expect(inbox.shownZoom.percent == 300)
     inbox.run(.actualSize)
-    #expect(inbox.shownZoom.percent == 100)
+    #expect(inbox.shownZoom.percent == 100 && !inbox.allows(.actualSize))
     inbox.zoom = 50
     #expect(!inbox.allows(.zoomOut) && inbox.allows(.zoomIn))
   }

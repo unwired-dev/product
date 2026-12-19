@@ -45,6 +45,7 @@ struct DesktopContent: View {
             VStack(spacing: -4) {
               if host.composer == nil {
                 inbox.outgoing?.refusal(colors: MailColors(scheme: scheme))
+                inbox.changeToast(colors: MailColors(scheme: scheme))
               }
               // Collapsed, not removed, so an open composer keeps the search text.
               InboxBar(inbox: inbox, catalog: catalog).id(ObjectIdentifier(inbox))

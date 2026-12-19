@@ -103,6 +103,22 @@ extension InterfaceCatalog {
   }
 }
 
+/// What the toast says the last change did.
+struct ChangeLabel: View {
+  let change: SearchCoordinator.Action
+  let catalog: InterfaceCatalog
+
+  var body: some View {
+    switch change {
+    case .archive: Label(catalog.text("inbox.changed.archive"), systemImage: "archivebox")
+    case .trash: Label(catalog.text("inbox.changed.trash"), systemImage: "trash")
+    case .spam: Label(catalog.text("inbox.changed.spam"), systemImage: "xmark.bin")
+    case .move: Label(catalog.text("inbox.changed.move"), systemImage: "folder")
+    case .toggleRead: Label(catalog.text("inbox.changed.toggleRead"), systemImage: "envelope")
+    }
+  }
+}
+
 // Shared mail-core content and graphite tokens, in sRGB.
 public nonisolated struct MailColors {
   public init(scheme: ColorScheme) { self.scheme = scheme }
@@ -835,26 +851,19 @@ struct MailWindow<Document: View, Settings: View>: View {
           #endif
         }
         .refreshable { await refresh() }
-        .safeAreaInset(edge: .bottom) {
-          if model.canUndo {
-            HStack(spacing: 16) {
-              switch model.lastChange {
-              case .archive: Label(catalog.text("inbox.changed.archive"), systemImage: "archivebox")
-              case .trash: Label(catalog.text("inbox.changed.trash"), systemImage: "trash")
-              case .spam: Label(catalog.text("inbox.changed.spam"), systemImage: "xmark.bin")
-              case .move: Label(catalog.text("inbox.changed.move"), systemImage: "folder")
-              case .toggleRead:
-                Label(catalog.text("inbox.changed.toggleRead"), systemImage: "envelope")
+        #if os(iOS)
+          .safeAreaInset(edge: .bottom) {
+            if model.canUndo {
+              HStack(spacing: 16) {
+                ChangeLabel(change: model.lastChange, catalog: catalog)
+                Button(catalog.text("native.undo")) { model.restore() }.keyboardShortcut("z")
+                .disabled(mobile?.palette == true || mobile?.composer != nil)
               }
-              Button(catalog.text("native.undo")) { model.restore() }.keyboardShortcut("z")
-                #if os(iOS)
-                  .disabled(mobile?.palette == true || mobile?.composer != nil)
-                #endif
+              .fontWeight(.semibold).padding(.horizontal, 18)
+              .frame(minHeight: 48).glassEffect().padding(.bottom, 12)
             }
-            .fontWeight(.semibold).padding(.horizontal, 18)
-            .frame(minHeight: 48).glassEffect().padding(.bottom, 12)
           }
-        }
+        #endif
       }
       .foregroundStyle(colors.primary)
       .background(colors.content.ignoresSafeArea())

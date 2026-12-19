@@ -175,6 +175,7 @@ import SwiftUI
     }
     if profile != nil { pendingMessage = false }
     preservingPlace = false
+    zooming = nil
     inbox = next
     profile = id
     recover()
@@ -508,7 +509,7 @@ import SwiftUI
     let job = MessagePrint()
     printing = job
     job.start(
-      html, window: window, exporting: exporting ? inbox.selectedMessage?.subject : nil,
+      html, window: window, subject: inbox.selectedMessage?.subject ?? "", exporting: exporting,
       valid: { [weak self] in
         guard let self else { return false }
         // An export saves the message it was asked for, even after another one opens.
