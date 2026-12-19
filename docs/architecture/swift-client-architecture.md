@@ -1299,8 +1299,8 @@ looks it up again whenever that connection changes, so the reader and its
 actions follow the message's current folder. Archive, Delete, Spam and Move
 close it as they close a listed message. Selecting another message, or a
 message that is gone, ends the hold, and protected storage that becomes
-unreadable withdraws it with the list. Navigating while the lookup runs keeps
-the newer place. Mail this device has not saved, such as an IMAP message moved by
+unreadable withdraws it with the list. Returning to the Inbox or opening another
+message while the lookup runs keeps that place. Mail this device has not saved, such as an IMAP message moved by
 another client ([#4447](https://github.com/unwired-dev/product/issues/4447)),
 still shows **Couldn’t open mail**. A link's `folder` is only a
 locator and may name any folder.
