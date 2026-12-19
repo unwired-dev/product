@@ -69,10 +69,11 @@ final class MessagePrint: NSObject, WKNavigationDelegate {
   }
 
   func webView(_ view: WKWebView, didFinish navigation: WKNavigation!) {
-    guard valid(), let window, window.attachedSheet == nil else { cancel(); return }
-    timeout?.cancel()
     // A copy keeps the person's paper, which an export shows no panel to choose.
-    let info = NSPrintInfo.shared.copy() as! NSPrintInfo
+    guard valid(), let window, window.attachedSheet == nil,
+      let info = NSPrintInfo.shared.copy() as? NSPrintInfo
+    else { cancel(); return }
+    timeout?.cancel()
     if destination != nil {
       info.jobDisposition = .save
       info.dictionary()[NSPrintInfo.AttributeKey.jobSavingURL] = draft
