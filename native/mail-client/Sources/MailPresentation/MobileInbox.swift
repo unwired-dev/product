@@ -188,19 +188,19 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
             }
         }
       }
-      // A change's toast sits 12pt above the search bar, which would otherwise cover it.
-      .safeAreaInset(edge: .bottom, spacing: 0) {
-        if scene.compact && !scene.account {
-          ChangeToast(model: scene.inbox, catalog: scene.catalog, mobile: scene)
-        }
-      }
       .safeAreaInset(edge: .bottom, spacing: 0) {
         if !scene.account,
           scene.composer?.placement(compact: scene.compact) == .card
             || (scene.composer == nil && (size != .compact || scene.inbox.selection == nil))
         {
-          searchBar
-            .allowsHitTesting(!scene.palette)
+          VStack(spacing: 0) {
+            // On iPhone a change's toast sits 12pt above the search bar, which would cover it.
+            if scene.compact {
+              ChangeToast(model: scene.inbox, catalog: scene.catalog, mobile: scene)
+            }
+            searchBar
+          }
+          .allowsHitTesting(!scene.palette)
         }
       }
       .coordinateSpace(name: "mail-window")
