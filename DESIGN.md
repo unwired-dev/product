@@ -994,6 +994,12 @@ These frame sizes differ from the device on purpose. Here the system wins:
   above each template row and hide the last one. The app's shared Settings
   group draws separators between the template rows instead (owner decision,
   2026-12-09, [#3739](https://github.com/unwired-dev/product/issues/3739)).
+- **Export Synced Data size:** the E1 frames (iPhone 3245:2439, iPad 3248:5763)
+  repeat the 4.1 GB of Downloaded Mail. An export holds message text only, so the
+  app shows the size of the saved message bodies without attachments. The
+  Mailboxes page and the failure alerts have no frame. The owner approved all
+  three on 2026-12-19
+  ([#4376](https://github.com/unwired-dev/product/issues/4376)).
 
 These frames show a decision the app has not built yet. The frame wins, and the
 app follows under the issue named:
