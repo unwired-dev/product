@@ -1214,7 +1214,8 @@ the Profile’s pending Outbox entries. Undo returns the message to Drafts
 before opening the editor. On launch the key Inbox offers Restore or Discard
 for unsaved changes in its Profile. New Message stores an empty Draft before its
 first edit, so Discard removes that Draft with the record in one commit, unless
-another window has it open or another device has changed it
+another window has it open or a change from another device has reached it. A
+change still on its way returns as a conflicting copy, as after an empty Close
 ([#4386](https://github.com/unwired-dev/product/issues/4386)). Adding, removing or moving a mailbox replaces
 the Mac runtime and closes every open composer. Their last text stays in memory
 until the same account’s next runtime journals it, and the key Inbox offers it in the
