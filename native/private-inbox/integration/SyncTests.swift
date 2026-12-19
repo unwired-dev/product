@@ -441,6 +441,12 @@ extension PrivateInboxTests {
     #expect(second.key != first && !second.submitted)
     _ = try await session.synchronize(confirm(second.key), for: account)
     _ = try await session.synchronize(confirm(second.key, resuming: true), for: account)
+    // Another device can replace even a finished key before this window resumes it.
+    fixture.backend.recovery[account.id] = newer
+    fixture.recoveryRevision += 1
+    await #expect(throws: SyncFailure.changed) {
+      try await session.synchronize(confirm(second.key, resuming: true), for: account)
+    }
     #expect(fixture.replacements == 2)
   }
 

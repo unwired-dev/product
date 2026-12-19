@@ -609,7 +609,8 @@
       PageStatus(busy: busy, failed: $failed) {
         // Closing Settings would drop a key the person may have written down.
         if let replacement, case .account(let account) = state {
-          replaceRecoveryKey(account, confirming: replacement)
+          // Leaving the app clears the entry, so the person types it again first.
+          if !replacementEntry.isEmpty { replaceRecoveryKey(account, confirming: replacement) }
         } else {
           retry()
         }
@@ -1561,13 +1562,16 @@
           } catch {
             guard sameAccount(try? adapter.state(), state) else { retry(); return }
             switch (shown, error) {
-            case (_, SessionFailure.cancelled): return
+            case (nil, SessionFailure.cancelled): return
+            // A prepared removal refuses the command before anything is sent.
+            case (nil, _), (_, SessionFailure.backupRequired): failed = true
             case (let shown?, SyncFailure.rejected): show(shown, mismatch: true)
-            case (nil, _): failed = true
             case (let shown?, _):
               let pending = try? adapter.replacementKey()
               if pending.map({ $0.submitted && $0.key == shown.key }) ?? true {
                 show(shown, mismatch: false)
+              } else if case SessionFailure.cancelled = error {
+                return
               } else {
                 // Another key is current or pending, so this one must not be kept.
                 if case SyncFailure.changed = error { replacement = nil }

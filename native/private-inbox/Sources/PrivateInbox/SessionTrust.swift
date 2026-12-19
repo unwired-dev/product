@@ -307,7 +307,9 @@ extension SessionVault {
     } else {
       // Another window settled the request, so this key is current already or superseded.
       guard !resuming else {
-        guard vault.recoveryKey == key.bytes else { throw WriteFailure.changed }
+        guard vault.recoveryKey == key.bytes,
+          current.encryptedPayload == vault.recoveryEnvelope
+        else { throw WriteFailure.changed }
         return
       }
       envelope = try KeyRingEnvelope.recovery(vault.ring, key: key, account: account)
