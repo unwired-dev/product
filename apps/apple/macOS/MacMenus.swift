@@ -156,7 +156,6 @@ extension UnwiredMac: NSMenuItemValidation {
       items[profile.id] = item
     }
     menu.addItem(.separator())
-    let symbolColor = NSColor(MailColors(scheme: dark ? .dark : .light).secondary)
     for (title, symbol, action) in [
       ("profiles.new", "plus", #selector(newProfile(_:))),
       ("profiles.manage", "gearshape", #selector(manageProfiles(_:))),
@@ -164,8 +163,7 @@ extension UnwiredMac: NSMenuItemValidation {
       let item = menu.addItem(withTitle: catalog.text(title), action: action, keyEquivalent: "")
       item.target = self
       item.representedObject = host
-      item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
-        .withSymbolConfiguration(.init(paletteColors: [symbolColor]))
+      item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
       item.preferredImageVisibility = .visible
     }
     // The counts arrive while the menu is open, so reading saved mail never delays it.
