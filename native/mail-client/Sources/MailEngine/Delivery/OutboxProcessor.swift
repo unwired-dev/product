@@ -181,6 +181,44 @@ import MailDomain
     return restored
   }
 
+  /// The provider that a message's mailbox sends through, or nil once the mailbox is gone.
+  package func provider(_ entry: OutboxEntry) -> DeliveryProvider? {
+    (try? vault.sender(entry.draft.connection))?.provider
+  }
+
+  /// Try Again. Returns the message to Drafts, as Edit does, then admits that Draft through
+  /// Send's checks as a new attempt. A refused Send leaves the Draft and has no entry.
+  package func retry(_ entry: OutboxEntry, profile: String, acknowledgingUnknown: Bool = false)
+    async throws -> (draft: Draft, entry: OutboxEntry?)
+  {
+    // The device that claimed a message may have sent it, and a known send must never repeat.
+    guard [.failed, .unknown].contains(entry.state), entry.problem != .claimed,
+      confirmedAt(entry) == nil
+    else { throw DraftFailure.unavailable }
+    let draft = try await undo(
+      entry, profile: profile, acknowledgingUnknown: acknowledgingUnknown)
+    // An edit made since the message returned no longer matches, so it is not sent.
+    let saved = try? await repository.list(profile: profile).first { $0.draft == draft }
+    guard let saved else { return (draft, nil) }
+    return (draft, try? await admit(saved, profile: profile))
+  }
+
+  /// Delete. Removes a message that was not sent, or may not have been, and keeps no Draft.
+  package func delete(_ entry: OutboxEntry, profile: String, acknowledgingUnknown: Bool = false)
+    async throws
+  {
+    guard entry.editable,
+      entry.state == .failed || (entry.state == .unknown && acknowledgingUnknown)
+    else { throw DraftFailure.unavailable }
+    _ = try await repository.update { document in
+      guard try vault.profile(entry.draft.connection) == profile else { throw DraftFailure.stale }
+      try document.replace(entry, with: nil)
+    }
+    retryAt[entry.id] = nil
+    repository.scheduleSync()
+    if entry.messageId != nil { schedule(at: now()) }
+  }
+
   // An activation, mailbox-ready signal or explicit check joins the same pass.
   // Expiry fences even a pause/resume during a claim, disk write or token refresh.
   public func resume() async { await resume(coalescing: false) }

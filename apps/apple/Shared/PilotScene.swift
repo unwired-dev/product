@@ -63,7 +63,7 @@ import SwiftUI
     let trace = try await readTrace(url)
     #if os(macOS)
       if let design = ProcessInfo.processInfo.environment["UNWIRED_MAC_DESIGN"],
-        ["1", "empty", "no-mail"].contains(design)
+        ["1", "empty", "no-mail", "delivery"].contains(design)
       {
         return try await designConnections(trace: trace, identifier: identifier, design: design)
       }
@@ -264,7 +264,8 @@ import SwiftUI
                   .inbox, profile: profile)
               }
             }, reconcile: policy.reconcile,
-            reminders: policy.reminderDeadlines)
+            reminders: policy.reminders,
+            notificationsAllowed: policy.allowed)
         } catch {
           reporting.record(error)
           refresh?.retire()

@@ -28,7 +28,18 @@ import Observation
             draftScopes: draftScopes)
           // Synthetic mail has no Private Sync service. Its local Drafts are the source of truth.
           let repository = DraftRepository(storage, automaticSync: false)
-          if MacInboxFixture.seedsDrafts(for: scopes), try await storage.read().document == nil {
+          let delivery = ProcessInfo.processInfo.environment["UNWIRED_MAC_DESIGN"] == "delivery"
+          if delivery, try await storage.read().document == nil {
+            for draft in MacInboxFixture.drafts {
+              _ = try await repository.create(draft, profile: "personal")
+            }
+            for draft in try await MacInboxFixture.outbox(storage) {
+              let saved = try await repository.create(draft, profile: "personal")
+              _ = try await repository.outbox().admit(saved, profile: "personal")
+            }
+          } else if MacInboxFixture.seedsDrafts(for: scopes),
+            try await storage.read().document == nil
+          {
             let sender = Draft.Sender(
               connection: "personal", address: MacInboxFixture.personal.address)
             for subject in ["Saturday dinner", "Photos from the wedding"] {
@@ -39,7 +50,9 @@ import Observation
           }
           let refresh = RefreshCoordinator(
             outbox: try repository.outbox(), workers: workers,
-            hold: { _ in false }, release: {}, route: { _ in nil }, reconcile: { _ in })
+            hold: { _ in false }, release: {}, route: { _ in nil }, reconcile: { _ in },
+            reminders: { delivery ? MacInboxFixture.reminders(profile: $0) : [:] },
+            notificationsAllowed: { !delivery })
           guard await refresh.resumeDelivery(foreground: true), !Task.isCancelled else {
             refresh.retire()
             throw MailboxFailure.unavailable

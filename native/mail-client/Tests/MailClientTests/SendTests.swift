@@ -265,12 +265,12 @@ import Testing
       opened.append($0)
     }
     await work.reload()
-    await work.undo(entry)
+    await work.perform(.edit, on: entry)
     #expect(work.entries.isEmpty && opened.isEmpty)
     await personal.reload()
     #expect(personal.entries == [entry] && personal.drafts.isEmpty)
     personal.folder = .outbox
-    await personal.undo(entry)
+    await personal.perform(.edit, on: entry)
     #expect(personal.entries.isEmpty && personal.folder == nil)
     #expect(opened == [entry.draft] && personal.drafts == opened)
     await work.reload()

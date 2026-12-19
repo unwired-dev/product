@@ -82,6 +82,9 @@ import UniformTypeIdentifiers
       }
     }
 
+    /// Says why Try Again could not send the Draft that this composer opened.
+    public func explainRefusedSend() { problem = sendProblem ?? .send }
+
     public var commands: (() -> Void)?
     public enum Command: CaseIterable { case send, attach, copies, discard }
 

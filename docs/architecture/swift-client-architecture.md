@@ -1192,10 +1192,9 @@ supported commands. [#4369](https://github.com/unwired-dev/product/issues/4369),
 [#4370](https://github.com/unwired-dev/product/issues/4370),
 [#4439](https://github.com/unwired-dev/product/issues/4439),
 [#4380](https://github.com/unwired-dev/product/issues/4380),
-[#4382](https://github.com/unwired-dev/product/issues/4382),
 [#4436](https://github.com/unwired-dev/product/issues/4436) and
 [#4437](https://github.com/unwired-dev/product/issues/4437) track what the approved
-frames show beyond them in the composer, Settings, message commands, Drafts and Outbox.
+frames show beyond them in the composer, Settings, message commands and Drafts.
 
 The reader's More menu is an `NSMenu`. Export as PDF… saves the page that Print… prints:
 the system save panel opens as a sheet, then the offscreen WebKit view writes a
@@ -1236,8 +1235,11 @@ request to the selected message’s mailbox.
 
 All Inboxes uses the Profile’s [Default Sending Identity](../drafts.md#composing)
 independently of the selected message. The sidebar opens saved Drafts and
-the Profile’s pending Outbox entries. Undo returns the message to Drafts
-before opening the editor. On launch the key Inbox offers Restore or Discard
+the Profile’s pending Outbox entries, whose row follows Sent while a message is
+in it. Undo returns the message to Drafts
+before opening the editor. The [Draft](../drafts.md#drafts-in-the-swift-mac-client)
+and [Outbox](../outbox.md#outbox-in-the-swift-mac-client) guides describe their lists
+and readers. On launch the key Inbox offers Restore or Discard
 for unsaved changes in its Profile. New Message stores an empty Draft before its
 first edit, so Discard removes that Draft with the record in one commit, unless
 another window has it open or a change from another device has reached it. A
@@ -1264,7 +1266,8 @@ For a populated comparison, run the signed Mac pilot with
 Select Ana Kovač’s Lisbon message in Personal, open
 a second window and switch it to Work. For the palette’s No Selection state,
 launch with `UNWIRED_MAC_DESIGN=no-mail` and press ⌘K in the empty connected
-Inbox. Use `UNWIRED_MAC_DESIGN=empty` to
+Inbox. Use `UNWIRED_MAC_DESIGN=delivery` on an empty store for Draft reminders and an Outbox
+whose messages fail, stay unknown and wait. Use `UNWIRED_MAC_DESIGN=empty` to
 leave Work without a mailbox and check Manage Profiles. The pilot uses synthetic provider
 responses and the encrypted local Draft and Outbox stores. It does not send
 mail to a provider. Test real restoration with macOS set to retain windows

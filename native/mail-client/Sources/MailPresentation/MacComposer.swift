@@ -354,10 +354,10 @@
           Spacer()
           if !link.destination.isEmpty {
             Button(label("remove"), role: .destructive) { finish(link.text, nil) }
-              .buttonStyle(MacFilledStyle(prominent: false))
+              .buttonStyle(MacFilledStyle(tone: .destructive))
           }
           Button(label("apply"), action: apply).keyboardShortcut(.defaultAction)
-            .buttonStyle(MacFilledStyle(prominent: true)).disabled(target == nil)
+            .buttonStyle(MacFilledStyle(tone: .primary)).disabled(target == nil)
         }
       }
       .font(.system(size: 13)).padding(14).frame(width: 340)
@@ -732,17 +732,24 @@
   }
 
   /// Send and Apply, or Remove Link when not prominent.
-  private struct MacFilledStyle: ButtonStyle {
-    let prominent: Bool
+  struct MacFilledStyle: ButtonStyle {
+    enum Tone { case primary, secondary, destructive }
+    let tone: Tone
     @Environment(\.colorScheme) private var scheme
     @Environment(\.isEnabled) private var enabled
 
     func makeBody(configuration: Configuration) -> some View {
       let colors = MailColors(scheme: scheme)
-      configuration.label.fontWeight(prominent ? .semibold : .regular)
-        .foregroundStyle(prominent ? colors.accentOnFill : colors.destructive)
+      let foreground =
+        switch tone {
+        case .primary: colors.accentOnFill
+        case .secondary: colors.primary
+        case .destructive: colors.destructive
+        }
+      configuration.label.fontWeight(tone == .primary ? .semibold : .regular)
+        .foregroundStyle(foreground)
         .padding(.horizontal, 12).frame(height: 28)
-        .background(prominent ? colors.accent : colors.quiet, in: .rect(cornerRadius: 6))
+        .background(tone == .primary ? colors.accent : colors.quiet, in: .rect(cornerRadius: 6))
         .compositingGroup().opacity(!enabled ? 0.4 : configuration.isPressed ? 0.8 : 1)
         .contentShape(Rectangle()).fixedSize()
     }
@@ -755,7 +762,7 @@
     var body: some View {
       let refusal = model.sendProblem
       Button(catalog.text("drafts.send")) { Task { await model.perform(.send) } }
-        .buttonStyle(MacFilledStyle(prominent: true))
+        .buttonStyle(MacFilledStyle(tone: .primary))
         .keyboardShortcut(.return, modifiers: .command)
         .disabled(refusal != nil || model.question)
         .help(refusal?.reason(catalog) ?? "")

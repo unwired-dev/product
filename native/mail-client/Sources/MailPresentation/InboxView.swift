@@ -14,9 +14,7 @@ extension InboxMessage {
       let locale = catalog.locale
       let calendar = catalog.override == nil ? Calendar.current : locale.calendar
       let style = Date.FormatStyle(locale: locale, calendar: calendar)
-      var clock = received.formatted(style.hour().minute())
-      let zero = 0.formatted(.number.locale(locale))
-      if clock.hasPrefix(zero) { clock.removeFirst(zero.count) }
+      let clock = catalog.clock(received)
       if calendar.isDateInToday(received) {
         return catalog.text("message.today", values: ["time": clock])
       }
@@ -72,6 +70,18 @@ nonisolated struct InboxDayMarks {
 }
 
 extension InterfaceCatalog {
+  #if os(macOS)
+    /// The hour and minute, without the leading zero that some regions write.
+    func clock(_ date: Date, zone: TimeZone = .current) -> String {
+      let calendar = override == nil ? Calendar.current : locale.calendar
+      var clock = date.formatted(
+        Date.FormatStyle(locale: locale, calendar: calendar, timeZone: zone).hour().minute())
+      let zero = 0.formatted(.number.locale(locale))
+      if clock.hasPrefix(zero) { clock.removeFirst(zero.count) }
+      return clock
+    }
+  #endif
+
   func rowDate(_ date: Date, now: Date, calendar: Calendar = .autoupdatingCurrent) -> (
     visible: String, spoken: String
   ) {

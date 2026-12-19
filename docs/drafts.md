@@ -146,8 +146,9 @@ transport and known native exit gaps.
   ([#3966](https://github.com/unwired-dev/product/issues/3966)) it sits at the
   bottom of the sidebar above **Settings**, and the list's subtitle counts the
   Drafts. On iPhone and iPad, choosing **Drafts** ends a search, and on iPad the Drafts
-  screen offers no **Filter**. A Draft chosen there opens in the composer: beside the list on the Mac,
-  and as a Draft opens elsewhere on iPhone and iPad. Each row there is
+  screen offers no **Filter**. A Draft chosen there opens in the composer: beside the list on the maintained Mac client,
+  and as a Draft opens elsewhere on iPhone and iPad. The Swift Mac client shows it
+  [in the reader first](#drafts-in-the-swift-mac-client). Each row there is
   drawn as a message row: recipients and time, subject, excerpt, then the **From**
   line, and a conflicting copy adds its **DRAFT · CONFLICT** label below. The
   one-line excerpt comes from the start of the body when its plain-text form is nonempty.
@@ -168,7 +169,7 @@ transport and known native exit gaps.
   editing; its title and From control label also use bounded previews and announce
   shortening. Mac From menu items use full addresses; iPhone and iPad choices
   retain bounded previews. Sender/subject search lists received mail alone; clearing the search
-  restores the Draft rows. Selecting one opens it directly for editing; Drafts have no reader.
+  restores the Draft rows. Selecting one opens it directly for editing, except in the [Swift Mac client](#drafts-in-the-swift-mac-client).
 - The composer shows the body first, then attachments, then the **Subject**,
   **To**, **Cc** and **Bcc** fields with right-aligned labels. Except in the Mac
   New Message window described above, its header holds
@@ -773,6 +774,20 @@ nothing more; nothing is stored once another Product Account signed in.
 
 The [Tiptap evaluation editor](draft-editor-evaluation.md) is an opt-in test build
 of the body editor for comparison with this composer; it does not change it.
+
+### Drafts in the Swift Mac client
+
+The Swift Mac client lists Drafts that need attention first: those with an overdue
+reminder or a problem the sidebar badge counts. A Draft with a Send Reminder shows
+**Reminder overdue** with the time here, or **Reminder** with the time and city of its
+own time zone, in place of the excerpt. The list moves a Draft to **Needs attention**
+at the moment its reminder is due. While notifications are off and a Draft has a
+reminder, **Notifications are off** offers **Open Settings**.
+
+One click, or the arrow keys, shows a Draft in the reader with its last edit. A
+double-click, Return or a click on its text opens the composer (owner decision of
+19 December 2026, [#4382](https://github.com/unwired-dev/product/issues/4382)). The
+message commands in the toolbar stay dimmed.
 
 ## Saving
 
