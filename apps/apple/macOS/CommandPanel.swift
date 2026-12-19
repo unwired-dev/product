@@ -378,6 +378,12 @@ struct CommandPanel: View {
     // A background edit can make Send available. Only user input may retarget Return.
     .onChange(of: search, initial: true) { selected = rows.first { !$0.disabled }?.id }
     .onChange(of: moving) { selected = rows.first { !$0.disabled }?.id }
+    // Folders that arrive after typing highlight the first one, but never retarget a valid choice.
+    .onChange(of: host.moveSelection.map { host.inbox?.moveTargets(for: $0) ?? [] }) {
+      if !rows.contains(where: { $0.id == selected && !$0.disabled }) {
+        selected = rows.first { !$0.disabled }?.id
+      }
+    }
     .task(id: host.moveSelection) {
       if let selection = host.moveSelection { await host.inbox?.loadMoveTargets(for: selection) }
     }

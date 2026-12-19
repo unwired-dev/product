@@ -152,7 +152,7 @@ private func firstRow(_ worker: MailboxWorker) async throws -> (
   _ = try await window.reconnect()
   #expect(await gmail.state("1").contains("TRASH"))
   #expect(try await window.undo().changed == 1)
-  #expect(await icloud.changes.contains("move"))
+  #expect(await icloud.moved == ["4 Saved -> Bin"])
 }
 
 // A renumbered destination folder cannot prove the lost APPEND's outcome: the move stops for the
