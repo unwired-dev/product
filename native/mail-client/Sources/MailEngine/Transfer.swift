@@ -120,13 +120,14 @@ extension MailboxWorker {
   // Gmail and of a Microsoft account granted the import, or the selectable folders of an IMAP
   // server whose Undo can move the copy to a trustworthy Trash. Drafts, All Mail and Trash are
   // left out.
-  func copyFolders() async -> [GmailLabel] {
+  // Undo trashes a copy already made, which needs no import grant.
+  func copyFolders(importing: Bool = true) async -> [GmailLabel] {
     // A connection no window has opened reads its saved folders.
     var saved = published
     if saved == nil { saved = try? await read(displayOnly: true).1 }
     guard let imap else {
       guard takesCopies, let labels = saved?.labels else { return [] }
-      if let graph, await !graph.transport.importsMIME() { return [] }
+      if importing, let graph, await !graph.transport.importsMIME() { return [] }
       return [GmailLabel(id: "INBOX", name: "INBOX")] + labels
     }
     guard let state = saved?.imap, state.capabilities?.moves == true else { return [] }
@@ -140,7 +141,7 @@ extension MailboxWorker {
 
   // Undo can still move a copy out of this folder into Trash.
   func trashes(_ folder: String) async -> Bool {
-    await copyFolders().contains { $0.id.utf8.elementsEqual(folder.utf8) }
+    await copyFolders(importing: false).contains { $0.id.utf8.elementsEqual(folder.utf8) }
   }
 
   func copyMark(_ folder: String, messageID: String) async throws -> Transfer.Mark {
@@ -216,9 +217,10 @@ extension MailboxWorker {
 
   // The read state, star and received date come along where the destination keeps them; labels
   // and the Thread stay behind.
-  func appendCopy(_ bytes: Data, to folder: String, of message: InboxMessage, mark: Transfer.Mark)
-    async throws -> Transfer.Copy?
-  {
+  func appendCopy(
+    _ bytes: Data, to folder: String, of message: InboxMessage, messageID: String,
+    mark: Transfer.Mark
+  ) async throws -> Transfer.Copy? {
     if let graph {
       guard bytes.count <= Self.graphImportLimit,
         let id = try await graph.importCopy(bytes, into: folder)
@@ -232,6 +234,11 @@ extension MailboxWorker {
       guard let copy = try await gmail.importCopy(bytes, labels: labels) else {
         throw TransferFailure.refused
       }
+      // Gmail may merge an import with a message that arrived meanwhile and name that one, so
+      // the reply counts only as a message added after the mark.
+      guard let history = mark.history,
+        try await gmail.added(after: history, messageID: messageID)?.contains(copy) == true
+      else { throw TransferFailure.renumbered }
       return .gmail(copy)
     }
     guard let uidValidity = mark.uidValidity, let uidNext = mark.uidNext else {
@@ -330,6 +337,9 @@ extension MailboxWorker {
     imap != nil ? mailbox is any IMAPBodyStore : mailbox is any GmailSource
   }
 
+  // Reads its messages' bytes and, once a copy is made, can move the source to its own Trash.
+  func sendsCopies() -> Bool { readsSource && moves(published?.imap).trash }
+
   public func transfer(
     _ row: Row, in inbox: Inbox, to target: MailboxWorker, folder: String
   ) async throws -> UUID {
@@ -339,7 +349,7 @@ extension MailboxWorker {
       target.scope.connection.id != scope.connection.id, target.owner.profile == owner.profile,
       (target.scope.profile ?? owner.profile) == owner.profile,
       folders.contains(where: { $0.id.utf8.elementsEqual(folder.utf8) }), !row.message.isDraft,
-      moves(published?.imap).trash
+      sendsCopies()
     else { throw MailboxFailure.invalidated }
     try validate(row, in: inbox)
     let destination = Transfer.Destination(
@@ -516,7 +526,8 @@ extension MailboxWorker {
       }
       guard let mark = item.mark else { throw MailboxFailure.invalidated }
       if copy == nil {
-        copy = try await target.appendCopy(bytes, to: folder, of: item.message, mark: mark)
+        copy = try await target.appendCopy(
+          bytes, to: folder, of: item.message, messageID: messageID, mark: mark)
         if copy == nil {
           copy = try await target.findCopy(folder, messageID: messageID, mark: mark)
         }

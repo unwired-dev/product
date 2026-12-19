@@ -50,7 +50,9 @@ extension RegistrationStore {
   // administrator can grant it, so one without it asks Microsoft at most once per session, by
   // refreshing its tokens without a prompt. A refusal leaves the saved tokens as they were, and a
   // personal account never asks.
-  func graphImports(connection id: String, address: String) async throws -> Bool {
+  func graphImports(
+    connection id: String, address: String, gate: RegistrationOperationGate? = nil
+  ) async throws -> Bool {
     let (credential, mailbox) = try connectedMailbox(id)
     guard mailbox.mailProvider == .microsoftGraph, mailbox.address == address,
       verifiedMailboxes.contains(id)
@@ -62,7 +64,7 @@ extension RegistrationStore {
     case .askable: guard importGrantRequests.insert(id).inserted else { return false }
     }
     let generation = mailboxGeneration(id)
-    guard let identity = try? await microsoft.extendImport(credential),
+    guard let identity = try? await outside(gate, { try await microsoft.extendImport(credential) }),
       microsoft.importGrant(identity.credential) == .granted
     else { return false }
     // Keep the new tokens only for the same connection, still holding the tokens they extend.

@@ -304,7 +304,7 @@ extension GmailMailboxAccess {
     guard isMicrosoft else { return false }
     return
       (try? await perform(preflight: false) {
-        try await store.graphImports(connection: connection, address: owner.address)
+        try await store.graphImports(connection: connection, address: owner.address, gate: gate)
       }) == true
   }
 

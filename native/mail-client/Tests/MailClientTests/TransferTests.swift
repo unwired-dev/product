@@ -408,6 +408,23 @@ private func gmailDestination(account: String) async throws -> (Gmail, MailboxWo
   #expect(try await source.read().1.projected.contains { $0.id == row.message.id })
 }
 
+// The pickers offer only pairs that both sides can complete: an IMAP source whose server cannot
+// move its message to Trash offers no other connection's folders.
+@Test func icloudSourceWithoutTrashMovesOffersNoDestinations() async throws {
+  let account = UUID().uuidString
+  let server = IMAPFixture(account: account)
+  await server.moves(false)
+  let source = MailboxWorker(mailbox: ICloudSource(server), profile: "personal")
+  try await source.refresh()
+  let (_, target) = try await gmailDestination(account: account)
+  let window = try SearchCoordinator(
+    account: source.scope.account, profile: "personal", workers: [source, target])
+  let row = try #require(
+    try await window.project(.inboxes).rows.first { $0.id.thread.scope == source.scope })
+  try await window.select([row.id])
+  #expect(await window.moveTargets().isEmpty)
+}
+
 #if os(macOS)
   // A Microsoft message moves into an iCloud folder byte for byte, read from Graph's MIME, and the
   // Outlook message goes to Deleted Items. Undo returns it to the Inbox.
@@ -511,6 +528,51 @@ private func gmailDestination(account: String) async throws -> (Gmail, MailboxWo
     #expect(await outlook.imports == 1)
     #expect(await server.moved == ["3 INBOX -> Bin"])
     #expect(await restarted.permitsTransferUndo(id))
+  }
+
+  // A Gmail message imports into an Outlook folder whose account holds the grant.
+  @Test(.timeLimit(.minutes(1))) func gmailMessageImportsIntoOutlook() async throws {
+    let (gmail, source, _, _) = try await connections()
+    let outlook = try Outlook(
+      scope: MailboxScope(
+        account: source.scope.account.id, connection: .init(stringLiteral: UUID().uuidString),
+        epoch: "1", generation: "1"))
+    defer { Task { await outlook.close() } }
+    let target = MailboxWorker(mailbox: outlook, profile: "personal")
+    try await target.refresh()
+    await outlook.grantImport()
+    let (inbox, row) = try await firstRow(source)
+    _ = try await source.transfer(row, in: inbox, to: target, folder: "INBOX")
+    try await source.reconnect()
+    #expect(await outlook.imports == 1)
+    #expect(await gmail.state("1").contains("TRASH"))
+  }
+
+  // An Outlook message's APPEND lands but its reply is lost. The next attempt reads the Microsoft
+  // source again, finds the copy and moves the Outlook message to Deleted Items once.
+  @Test(.timeLimit(.minutes(1))) func interruptedCopyFromOutlookResumes() async throws {
+    let account = UUID().uuidString
+    let outlook = try Outlook(
+      scope: MailboxScope(
+        account: account, connection: .init(stringLiteral: UUID().uuidString), epoch: "1",
+        generation: "1"))
+    defer { Task { await outlook.close() } }
+    let source = MailboxWorker(mailbox: outlook, profile: "personal")
+    try await source.refresh()
+    let icloud = IMAPFixture(account: account)
+    await icloud.allowMoves()
+    await icloud.loseAppend()
+    let target = MailboxWorker(mailbox: icloud, profile: "personal")
+    try await target.refresh()
+    let (inbox, row) = try await firstRow(source)
+    await outlook.supplyRaw(row.message.id, original)
+    _ = try await source.transfer(row, in: inbox, to: target, folder: "Saved")
+    try await source.reconnect()
+    #expect(try await source.read().1.transfers?.first?.mark != nil)
+    try await source.reconnect()
+    #expect(await icloud.appended.count == 1)
+    #expect(try await source.read().1.transfers?.isEmpty == true)
+    #expect(try await !source.read().1.projected.contains { $0.id == row.message.id })
   }
 
   // A Microsoft message moves into a Gmail label, and Gmail's copy keeps it unread.

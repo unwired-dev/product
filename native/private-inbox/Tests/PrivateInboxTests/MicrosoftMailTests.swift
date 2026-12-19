@@ -1118,4 +1118,41 @@ extension PrivateInboxTests {
       }
     }
   }
+
+  // Only a work or school token that writes mail can hold or ask for the import grant: its tenant
+  // is an organization's, while a personal account's token is opaque or names the consumer tenant.
+  @Test @MainActor func onlyWorkOrSchoolMailWritersCanHoldTheImportGrant() throws {
+    let provider = GraphMailProvider(
+      clientID: "synthetic-client", callbackScheme: "synthetic"
+    ) { _, _ in
+      throw RegistrationError.cancelled
+    }
+    func token(_ tenant: String?) -> String {
+      let claims = tenant.map { #"{"tid":"\#($0)"}"# } ?? "{}"
+      let payload = Data(claims.utf8).base64EncodedString()
+        .replacingOccurrences(of: "=", with: "").replacingOccurrences(of: "+", with: "-")
+        .replacingOccurrences(of: "/", with: "_")
+      return "e30." + payload + ".signature"
+    }
+    func grant(_ access: String, _ scopes: [String]) throws -> ImportGrant {
+      provider.importGrant(
+        try JSONEncoder().encode(
+          MicrosoftTokens(
+            accessToken: access, refreshToken: "refresh", expiresAt: Date(), scopes: scopes)))
+    }
+    let mail = ["offline_access", "User.Read", "Mail.ReadWrite"]
+    let organization = token("5f0c2c64-2b5c-4f4e-8a5e-7b6d3c2a1f00")
+    #expect(try grant(organization, mail) == .askable)
+    #expect(try grant(organization, mail + ["Mail-Advanced.ReadWrite"]) == .granted)
+    #expect(try grant(organization, ["Mail.Read", "Mail-Advanced.ReadWrite"]) == .never)
+    #expect(try grant(token("9188040d-6c67-4c5b-b112-36a45d0f9da0"), mail) == .never)
+    #expect(try grant("EwB4A8l6BAAU-opaque", mail) == .never)
+    #expect(try grant(token(nil), mail) == .never)
+    #expect(provider.importGrant(Data("not tokens".utf8)) == .never)
+    #expect(
+      GraphMailProvider.refreshScopes(
+        mail + ["https://graph.microsoft.com/Mail-Advanced.ReadWrite"]
+      )
+      .contains("Mail-Advanced.ReadWrite"))
+  }
 }

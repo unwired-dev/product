@@ -178,10 +178,11 @@ struct MicrosoftTokens: Codable {
         ], previous: tokens
       ).identity
     }
-    do { return try await renew(tokens.scopes) } catch RegistrationError.gmailUnavailable
-      where tokens.importsMail
+    do { return try await renew(tokens.scopes) } catch let error as RegistrationError
+      where tokens.importsMail && [.gmailUnavailable, .unavailable].contains(error)
     {
-      // An administrator can withdraw the import grant; the mail grant stays.
+      // An administrator can withdraw the import grant, and Microsoft then refuses the refresh
+      // or its scope; the mail grant stays.
       return try await renew(
         tokens.scopes.filter { !$0.lowercased().hasSuffix("mail-advanced.readwrite") })
     }
@@ -189,6 +190,10 @@ struct MicrosoftTokens: Codable {
 
   func importGrant(_ credential: Data) -> ImportGrant {
     guard let tokens = try? JSONDecoder().decode(MicrosoftTokens.self, from: credential) else {
+      return .never
+    }
+    // The copy's read state and its Undo write as Mail.ReadWrite does.
+    guard tokens.scopes.contains(where: { $0.lowercased().hasSuffix("mail.readwrite") }) else {
       return .never
     }
     return tokens.importsMail ? .granted : tokens.workOrSchool ? .askable : .never

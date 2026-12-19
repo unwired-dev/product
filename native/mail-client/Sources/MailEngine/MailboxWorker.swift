@@ -1611,7 +1611,10 @@ extension MailboxWorker {
     _ rows: [IMAPState.Message], state: IMAPState, inbox: Inbox, revision: Int? = nil
   ) -> [Row] {
     rows.compactMap { original in
-      guard let message = state.visible([original]).first else { return nil }
+      // A message moving to another connection has left every view of this one.
+      guard state.transfers?.contains(where: { $0.message.id == original.id }) != true,
+        let message = state.visible([original]).first
+      else { return nil }
       return Row(
         window: inbox.id, message: message, imap: original, folder: original.folder,
         searchRevision: revision)

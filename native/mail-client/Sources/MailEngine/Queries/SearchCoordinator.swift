@@ -328,7 +328,7 @@ public actor SearchCoordinator {
   // The selected message's folders in this Profile's other connections, where both providers
   // support a cross-provider move (ADR 0011: capabilities, not provider names).
   public func moveTargets() async -> [MoveTarget] {
-    guard let (row, source) = moving(), source.worker.readsSource else { return [] }
+    guard let (row, source) = moving(), await source.worker.sendsCopies() else { return [] }
     var targets = [MoveTarget]()
     for worker in workers + peers where worker.scope != row.id.thread.scope && worker.takesCopies {
       targets += await worker.copyFolders().map {

@@ -142,8 +142,9 @@ transaction.
   consented for the app. A refusal leaves the saved tokens and mail access as
   they were. A refresh keeps the scope once granted, and drops it without a
   prompt if the administrator withdraws it. A Microsoft connection's folders
-  are offered as destinations only while its tokens hold the scope, so a
-  personal account's never are.
+  are offered as destinations only while its tokens hold the scope and
+  `Mail.ReadWrite`, so a personal account's never are. Undo of a finished move
+  trashes the copy with `Mail.ReadWrite` alone.
 
 ## ADR 0031: Refresh On-Premises Exchange Connection OAuth authorization on device
 
