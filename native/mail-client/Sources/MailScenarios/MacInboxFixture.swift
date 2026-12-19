@@ -15,15 +15,17 @@ public enum MacInboxFixture: String, CaseIterable, Sendable {
       epoch: "1", generation: "1", profile: rawValue)
   }
 
-  /// The lifecycle workload takes precedence over design flags at launch.
+  /// The lifecycle workload takes precedence over design flags at launch. The design's iCloud
+  /// mailbox comes with both fixtures.
   public static func seedsDrafts(for active: [MailboxScope]) -> Bool {
-    Set(active) == Set(allCases.map(\.scope))
+    Set(allCases.map(\.scope)).isSubset(of: active)
   }
 
   /// The empty Work fixture removes the provider, not the owner of existing local edits.
   public static func draftScopes(for active: [MailboxScope]) -> [MailboxScope] {
     guard active.first?.account == personal.scope.account else { return active }
-    return allCases.map(\.scope)
+    let fixtures = allCases.map(\.scope)
+    return fixtures + active.filter { !fixtures.contains($0) }
   }
 
   var labels: [[String: String]] {

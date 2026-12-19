@@ -429,9 +429,9 @@ import Observation
   func designConnections(trace: PilotTrace, identifier: String, design: String) async throws
     -> [InboxConnection]
   {
-    // Earlier synthetic caches have Lisbon read, Revolut unread and no attachments.
+    // Earlier synthetic caches have Lisbon read or archived, Revolut unread and no attachments.
     let empty = design == "no-mail"
-    let name = identifier + (empty ? ".design-no-mail-v2" : ".design-v6")
+    let name = identifier + (empty ? ".design-no-mail-v2" : ".design-v7")
     let directory = URL.applicationSupportDirectory.appending(path: name)
     try await createDirectory(directory)
     var connections = [InboxConnection]()
