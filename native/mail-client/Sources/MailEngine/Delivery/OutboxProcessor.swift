@@ -25,6 +25,16 @@ import MailDomain
   private var active = false
   private var generation = 0
   private var answers = [Draft.ID: (entry: OutboxEntry, answer: DeliveryAnswer, at: Double)]()
+  /// A message that Try Again replaced. A Sent lookup that was already running can still find it.
+  private struct Replaced {
+    let original: OutboxEntry
+    var attempt: OutboxEntry?
+    var sent: (message: String?, at: Double)?
+  }
+  private var replaced = [Draft.ID: Replaced]()
+  private var retries = 0
+  /// Try Again takes a message out for a moment before its new attempt joins the Outbox.
+  package var retrying: Bool { retries > 0 }
 
   init(
     _ repository: DraftRepository, delivery: any DeliveryOperations,
@@ -181,6 +191,62 @@ import MailDomain
     return restored
   }
 
+  /// The provider that a message's mailbox sends through, or nil once the mailbox is gone.
+  package func provider(_ entry: OutboxEntry) -> DeliveryProvider? {
+    (try? vault.sender(entry.draft.connection))?.provider
+  }
+
+  /// Try Again. Returns the message to Drafts, as Edit does, then admits that Draft through
+  /// Send's checks as a new attempt. A refused Send leaves the Draft and says why.
+  package func retry(_ entry: OutboxEntry, profile: String, acknowledgingUnknown: Bool = false)
+    async throws -> (draft: Draft, entry: Result<OutboxEntry, any Error>)
+  {
+    // The device that claimed a message may have sent it, and a known send must never repeat.
+    guard [.failed, .unknown].contains(entry.state), entry.problem != .claimed,
+      confirmedAt(entry) == nil,
+      // Another window may have retried it already. That attempt keeps its link to the original.
+      replaced[entry.id]?.original.matches(entry) != true
+    else { throw DraftFailure.unavailable }
+    retries += 1
+    defer { retries -= 1 }
+    replaced[entry.id] = Replaced(original: entry)
+    let draft: Draft
+    do {
+      draft = try await undo(entry, profile: profile, acknowledgingUnknown: acknowledgingUnknown)
+    } catch {
+      replaced[entry.id] = nil
+      throw error
+    }
+    do {
+      // An edit made since the message returned no longer matches, so it is not sent.
+      let saved = try await repository.list(profile: profile).first { $0.draft == draft }
+      guard let saved else { throw DraftFailure.stale }
+      let next = try await admit(saved, profile: profile)
+      replaced[entry.id]?.attempt = next
+      if replaced[entry.id]?.sent != nil { schedule(at: now()) }
+      return (draft, .success(next))
+    } catch {
+      replaced[entry.id] = nil
+      return (draft, .failure(error))
+    }
+  }
+
+  /// Delete. Removes a message that was not sent, or may not have been, and keeps no Draft.
+  package func delete(_ entry: OutboxEntry, profile: String, acknowledgingUnknown: Bool = false)
+    async throws
+  {
+    guard entry.editable,
+      entry.state == .failed || (entry.state == .unknown && acknowledgingUnknown)
+    else { throw DraftFailure.unavailable }
+    _ = try await repository.update { document in
+      guard try vault.profile(entry.draft.connection) == profile else { throw DraftFailure.stale }
+      try document.replace(entry, with: nil)
+    }
+    retryAt[entry.id] = nil
+    repository.scheduleSync()
+    if entry.messageId != nil { schedule(at: now()) }
+  }
+
   // An activation, mailbox-ready signal or explicit check joins the same pass.
   // Expiry fences even a pause/resume during a claim, disk write or token refresh.
   public func resume() async { await resume(coalescing: false) }
@@ -265,15 +331,24 @@ import MailDomain
       }
       for entry in entries {
         guard permitted() else { return }
+        let sent = replaced.values.first { $0.attempt?.matches(entry) == true }?.sent
         // A timer services only its due work. It must not bypass another
         // message's backoff or repeat a completed, inconclusive Sent check.
-        if let date = retryAt[entry.id], date > now() {
+        if sent == nil, let date = retryAt[entry.id], date > now() {
           schedule(at: date)
           continue
         }
         retryAt[entry.id] = nil
         do {
-          if let at = entry.unsubscribe?.sentAt {
+          if let sent, entry.state == .waiting {
+            // The message that this attempt repeats was sent after all.
+            _ = try await repository.update {
+              try $0.replace(
+                entry, with: nil,
+                receipt: SentReceipt(id: entry.id, message: sent.message, sentAt: sent.at))
+            }
+            repository.scheduleSync()
+          } else if let at = entry.unsubscribe?.sentAt {
             try await completeRequest(entry, at: at)
           } else if let known = answers[entry.id] {
             try await record(known.answer, for: known.entry, permitted: permitted)
@@ -636,6 +711,10 @@ import MailDomain
   ) async throws {
     let at = confirmedAt(entry) ?? now().rounded(.down)
     answers[entry.id] = (entry, answer, at)
+    if case .sent(let message) = answer, replaced[entry.id]?.original.matches(entry) == true {
+      replaced[entry.id]?.sent = (message, at)
+      needsPass = true
+    }
     if case .sent = answer, !entry.editable {
       try await completeRequest(entry, at: at)
       answers[entry.id] = nil

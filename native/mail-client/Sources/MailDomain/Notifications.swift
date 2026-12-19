@@ -1,5 +1,16 @@
 import Foundation
 
+/// When a Draft's Send Reminder is due, and the time zone it was set in.
+public struct DraftReminder: Equatable, Sendable {
+  package let due: Date
+  package let zone: TimeZone
+
+  package init(due: Date, zone: TimeZone) {
+    self.due = due
+    self.zone = zone
+  }
+}
+
 public typealias NotificationSettings = (authorized: Bool, previews: Bool, badge: Bool)
 public typealias NotificationRules = (enabled: Bool, local: String?, published: String?)
 public typealias MailAlert = (message: String, title: String, body: String)

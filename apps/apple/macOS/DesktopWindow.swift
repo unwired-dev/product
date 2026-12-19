@@ -145,6 +145,22 @@ import SwiftUI
         do { try await self.openDraft(.existing(draft)) } catch { self.showFailure() }
       }
     }
+    outgoing.openRefused = { [weak self, weak mail] draft, reason in
+      guard let self, self.mail === mail, profile == id else { return }
+      Task {
+        guard await self.finishDraft(), self.profile == id, self.mail === mail else { return }
+        do {
+          try await self.openDraft(.existing(draft))
+          self.composer?.explainRefusedSend(reason)
+        } catch { self.showFailure() }
+      }
+    }
+    outgoing.confirm = { [weak self] in await self?.confirm($0) == true }
+    outgoing.openNotificationSettings = {
+      let pane = "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id="
+      guard let url = URL(string: pane + (Bundle.main.bundleIdentifier ?? "")) else { return }
+      NSWorkspace.shared.open(url)
+    }
     guard
       let next = MacInbox(
         profile: id, connections: connections,
@@ -227,7 +243,11 @@ import SwiftUI
     return true
   }
 
-  func windowDidBecomeKey(_ notification: Notification) { recover() }
+  func windowDidBecomeKey(_ notification: Notification) {
+    recover()
+    // The person may return from allowing notifications in System Settings.
+    Task { await inbox?.outgoing?.reload() }
+  }
 
   private func recover() {
     guard window.isKeyWindow, let mail, let inbox, !blocked, composer == nil else { return }
@@ -413,6 +433,22 @@ import SwiftUI
     show()
     let response = await alert.beginSheetModal(for: window)
     return response.rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
+  }
+
+  private func confirm(_ question: MacOutgoing.Question) async -> Bool {
+    guard !blocked, let mail, let inbox else { return false }
+    let alert = NSAlert()
+    alert.messageText = question.title
+    alert.informativeText = question.detail
+    // Return must not send a message twice or delete one.
+    let action = alert.addButton(withTitle: question.action)
+    action.keyEquivalent = ""
+    action.hasDestructiveAction = question.destructive
+    alert.addButton(withTitle: catalog.text("common.cancel")).keyEquivalent = "\u{1b}"
+    let answer = await alert.beginSheetModal(for: window)
+    // The account may have connected again while the question was open.
+    return answer == .alertFirstButtonReturn && !closed && self.inbox === inbox
+      && self.mail === mail && mail === MacRuntime.shared.mail
   }
 
   private func returnDestination(_ profile: String) -> DesktopWindow? {

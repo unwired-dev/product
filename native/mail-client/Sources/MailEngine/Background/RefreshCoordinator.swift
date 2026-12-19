@@ -9,7 +9,8 @@ import MailDomain
   public enum Action: Sendable { case archive, read }
   public let outbox: OutboxProcessor
   public let workers: [MailboxWorker]
-  package let reminders: (String) async -> [Draft.ID: Int]
+  package let reminders: (String) async -> [Draft.ID: DraftReminder]
+  package let notificationsAllowed: () async -> Bool
   public var outgoingChanged: (() -> Void)?
   public var drafts: DraftRepository { outbox.repository }
 
@@ -52,7 +53,8 @@ import MailDomain
     release: @escaping () -> Void, route: @escaping (String) -> MailboxScope.Connection.ID?,
     refreshReminderPreferences: @escaping () async -> Void = {},
     reconcile: @escaping ([(MailboxScope, Int?)]) async -> Void,
-    reminders: @escaping (String) async -> [Draft.ID: Int] = { _ in [:] },
+    reminders: @escaping (String) async -> [Draft.ID: DraftReminder] = { _ in [:] },
+    notificationsAllowed: @escaping () async -> Bool = { true },
     retryDelay: Duration = .seconds(2)
   ) {
     self.outbox = outbox
@@ -64,6 +66,7 @@ import MailDomain
     self.refreshReminderPreferences = refreshReminderPreferences
     self.reconcile = reconcile
     self.reminders = reminders
+    self.notificationsAllowed = notificationsAllowed
     outbox.activeMailbox = { [workers = self.workers] scope in workers.first { $0.scope == scope } }
     outbox.repository.syncWarningsChanged = { [weak self] in self?.outgoingChanged?() }
     outbox.repository.committed = { [weak self] revision, document, draftsChanged in

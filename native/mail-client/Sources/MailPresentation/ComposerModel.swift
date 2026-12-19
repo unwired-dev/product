@@ -10,6 +10,7 @@ import UniformTypeIdentifiers
   public enum Action { case close, discard, save, send, expand }
   enum Problem: Equatable {
     case recipient, missing, address, attachment, sender, save(Action), editor, send, moved
+    case sentFolder
   }
 
   let session: DraftSession
@@ -80,6 +81,11 @@ import UniformTypeIdentifiers
       for (index, asset) in assets.enumerated() {
         await importForwardedFile(asset) { try await reader.attachmentBytes(at: index) }
       }
+    }
+
+    /// Says why Try Again could not send the Draft that this composer opened.
+    public func explainRefusedSend(_ reason: any Error) {
+      problem = sendProblem ?? (reason as? DeliveryFailure == .sentFolder ? .sentFolder : .send)
     }
 
     public var commands: (() -> Void)?

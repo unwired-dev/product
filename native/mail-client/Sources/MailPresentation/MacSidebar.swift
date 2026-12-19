@@ -138,6 +138,7 @@
                 SidebarRow(
                   destination: .unified(role), symbol: role.symbol,
                   title: catalog.text(role.titleKey)))
+              if role == .sent { inbox.outgoing?.outboxRow(colors: colors) }
             }
           }
           ForEach(inbox.mailboxSections(), id: \.key) { mailbox in

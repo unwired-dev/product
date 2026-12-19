@@ -249,9 +249,12 @@ import Testing
       "notifies":["[\"personal\",\"d\"]"]}
     """#
   sink.settings.previews = true
-  #expect(await policy.reminderDeadlines(profile: "personal") == ["d": 2222222222000])
+  let due = Date(timeIntervalSince1970: 2_222_222_222)
+  #expect(await policy.reminders(profile: "personal") == ["d": .init(due: due, zone: .gmt)])
   // The device does not own this notification, but its overdue Draft still needs attention.
-  #expect(await policy.reminderDeadlines(profile: "other") == ["d": 3333333333000])
+  #expect(
+    await policy.reminders(profile: "other")["d"]?.due
+      == Date(timeIntervalSince1970: 3_333_333_333))
   await policy.reconcile(unread: [])
   let first = try #require(sink.schedules.first)
   #expect(first.count == 1)

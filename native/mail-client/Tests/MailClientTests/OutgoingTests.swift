@@ -1,0 +1,240 @@
+#if os(macOS)
+  import Foundation
+  import MailDomain
+  import Testing
+
+  @testable import MailEngine
+  @testable import MailPresentation
+
+  /// A Mac window's Drafts and Outbox over one synthetic account.
+  @MainActor private final class Window {
+    let vault = DeliveryFixture()
+    private let suite = UUID().uuidString
+    private var runtime: RefreshCoordinator?
+    var reminders = [Draft.ID: DraftReminder]()
+    var opened = [Draft](), refused = [Draft](), reasons = [any Error](),
+      questions = [MacOutgoing.Question]()
+    var confirms = true
+
+    func outgoing() throws -> MacOutgoing {
+      let runtime = RefreshCoordinator(
+        outbox: vault.reopen(), workers: [], hold: { _ in false },
+        release: {}, route: { _ in nil }, reconcile: { _ in },
+        reminders: { _ in self.reminders }, notificationsAllowed: { false })
+      self.runtime = runtime
+      let source = URL(filePath: #filePath).deletingLastPathComponent()
+        .appending(path: "../../../../packages/localization/catalogs.bundle").standardizedFileURL
+      let catalog = InterfaceCatalog(
+        directory: source, defaults: try #require(UserDefaults(suiteName: suite)))
+      catalog.override = "en"
+      let outgoing = MacOutgoing(profile: "personal", runtime: runtime, catalog: catalog) {
+        self.opened.append($0)
+      }
+      outgoing.openRefused = {
+        self.refused.append($0)
+        self.reasons.append($1)
+      }
+      outgoing.confirm = {
+        self.questions.append($0)
+        return self.confirms
+      }
+      return outgoing
+    }
+
+    /// A second window over the same account.
+    func another(_ outgoing: MacOutgoing) -> MacOutgoing {
+      MacOutgoing(
+        profile: "personal", runtime: runtime!, catalog: outgoing.catalog, open: { _ in })
+    }
+
+    /// Sends one message into `answer` and shows the Outbox.
+    func outbox(_ answer: Submission) async throws -> (MacOutgoing, OutboxEntry) {
+      vault.answer = answer
+      vault.time = try await vault.admit().sendAt + 1
+      let entry = try #require(try await vault.run())
+      let outgoing = try outgoing()
+      outgoing.folder = .outbox
+      await outgoing.reload()
+      outgoing.selection = entry.id
+      return (outgoing, entry)
+    }
+
+    func close() {
+      runtime?.retire()
+      UserDefaults.standard.removePersistentDomain(forName: suite)
+    }
+  }
+
+  @Test @MainActor func macDraftsShowOverdueRemindersBeforeUpcomingOnes() async throws {
+    let window = Window()
+    defer { window.close() }
+    let outgoing = try window.outgoing()
+    let store = DraftRepository(window.vault)
+    let ids: [Draft.ID] = ["overdue-1", "tomorrow1", "plain-123"]
+    for (index, id) in ids.enumerated() {
+      var draft = try window.vault.draft()
+      draft.id = id
+      // The overdue Draft has the oldest edit.
+      draft.updatedAt = Double(index + 1)
+      _ = try await store.create(draft, profile: "personal")
+    }
+    let midnight = Calendar.current.startOfDay(for: .now)
+    let zone = try #require(TimeZone(identifier: "America/New_York"))
+    var there = Calendar.current
+    there.timeZone = zone
+    let tomorrow = try #require(there.date(byAdding: .day, value: 1, to: .now))
+    let nine = try #require(there.date(bySettingHour: 9, minute: 0, second: 0, of: tomorrow))
+    window.reminders = [
+      ids[0]: DraftReminder(due: midnight, zone: zone),
+      ids[1]: DraftReminder(due: nine, zone: zone),
+    ]
+    outgoing.folder = .drafts
+    await outgoing.reload()
+    #expect(outgoing.groups.attention.map(\.id) == [ids[0]])
+    #expect(outgoing.groups.others.map(\.id) == [ids[2], ids[1]])
+    #expect(outgoing.summary == "3 Drafts · 1 needs attention")
+    #expect(outgoing.notificationsOff && outgoing.nextReminder == nine)
+    let clock = outgoing.catalog.clock(midnight)
+    // Another time zone sets when a reminder was due, not how late it is here.
+    #expect(
+      try outgoing.line(#require(outgoing.reminders[ids[0]])) == "Reminder overdue · \(clock)")
+    let morning = outgoing.catalog.clock(nine, zone: zone)
+    #expect(
+      try outgoing.line(#require(outgoing.reminders[ids[1]]))
+        == "Reminder · Tomorrow, \(morning) (New York)")
+  }
+
+  @Test(arguments: [false, true]) @MainActor func macEditReturnsAnUnsentMessageToDrafts(
+    uncertain: Bool
+  ) async throws {
+    let window = Window()
+    defer { window.close() }
+    let (outgoing, entry) = try await window.outbox(uncertain ? .unknown : .tooLarge)
+    window.confirms = false
+    if uncertain {
+      await outgoing.perform(.edit, on: entry)
+      #expect(outgoing.entries == [entry] && window.opened.isEmpty)
+    }
+    window.confirms = true
+    await outgoing.perform(.edit, on: entry)
+    #expect(
+      window.questions.map(\.detail)
+        == Array(
+          repeating:
+            "Gmail may already have sent this message. Edit it only if it is not in Sent in Gmail.",
+          count: uncertain ? 2 : 0))
+    #expect(outgoing.entries.isEmpty && outgoing.drafts.count == 1)
+    #expect(window.opened == outgoing.drafts)
+    #expect(window.vault.submissions.count == 1)
+  }
+
+  @Test(arguments: [false, true]) @MainActor func macTryAgainAdmitsANewAttempt(uncertain: Bool)
+    async throws
+  {
+    let window = Window()
+    defer { window.close() }
+    let (outgoing, entry) = try await window.outbox(uncertain ? .unknown : .tooLarge)
+    #expect(
+      outgoing.status(entry)
+        == (uncertain
+          ? "Delivery unknown. Check Sent in Gmail before sending it again."
+          : "Not sent. It is too large for Gmail."))
+    window.confirms = false
+    if uncertain {
+      await outgoing.perform(.retry, on: entry)
+      #expect(outgoing.entries == [entry])
+    }
+    window.confirms = true
+    await outgoing.perform(.retry, on: entry)
+    let question = window.questions.last
+    #expect(question?.action == (uncertain ? "Send Again" : nil))
+    #expect(
+      question?.detail
+        == (uncertain
+          ? "Gmail may already have sent this message. Send it again only if it is not in Sent in Gmail."
+          : nil))
+    let next = try #require(outgoing.entries.first)
+    #expect(outgoing.entries.count == 1 && next.state == .waiting && next != entry)
+    #expect(outgoing.folder == .outbox && outgoing.selectedEntry == next)
+    #expect(outgoing.drafts.isEmpty && window.opened.isEmpty && window.refused.isEmpty)
+    #expect(next.sendAt == window.vault.time.rounded(.down) + 10_000)
+    // The new attempt waits for its own Undo time.
+    #expect(window.vault.submissions.count == 1)
+  }
+
+  @Test(arguments: [false, true]) @MainActor func macTryAgainKeepsTheDraftThatSendRefuses(
+    uncertain: Bool
+  ) async throws {
+    let window = Window()
+    defer { window.close() }
+    let (outgoing, entry) = try await window.outbox(uncertain ? .unknown : .tooLarge)
+    window.vault.access = .authorizationRequired
+    await outgoing.perform(.retry, on: entry)
+    #expect(outgoing.entries.isEmpty && outgoing.drafts.count == 1)
+    #expect(window.refused == outgoing.drafts && window.opened.isEmpty)
+    #expect(window.reasons.map { $0 as? DeliveryFailure } == [.authorization])
+    #expect(window.vault.submissions.count == 1)
+  }
+
+  @Test @MainActor func macTryAgainNeverFollowsAnotherDevicesClaim() async throws {
+    let window = Window()
+    defer { window.close() }
+    window.vault.claimedElsewhere = true
+    let (outgoing, entry) = try await window.outbox(.tooLarge)
+    #expect(entry.problem == .claimed && outgoing.actions(entry) == [.edit, .delete])
+    await outgoing.perform(.retry, on: entry)
+    await #expect(throws: DraftFailure.unavailable) {
+      try await window.vault.reopen().retry(entry, profile: "personal")
+    }
+    #expect(outgoing.entries == [entry] && window.vault.submissions.isEmpty)
+    window.confirms = false
+    await outgoing.perform(.delete, on: entry)
+    #expect(
+      window.questions.map(\.detail) == [
+        "Gmail may already have sent this message. Deleting it here doesn’t take it back."
+      ])
+  }
+
+  @Test @MainActor func macTryAgainLeavesOtherSelectionsAndWindowsInPlace() async throws {
+    let window = Window()
+    defer { window.close() }
+    let (outgoing, entry) = try await window.outbox(.tooLarge)
+    let other = window.another(outgoing)
+    other.folder = .outbox
+    await other.reload()
+    window.vault.primaryAddress = "primary@example.org"
+    window.vault.verifiedAliases = ["from@example.org"]
+    window.vault.onAliases = {
+      await other.reload()
+      #expect(other.entries.isEmpty && other.folder == .outbox)
+      outgoing.folder = .drafts
+      outgoing.selection = "another-draft"
+    }
+    await outgoing.perform(.retry, on: entry)
+    #expect(outgoing.entries.map(\.state) == [.waiting])
+    #expect(outgoing.folder == .drafts && outgoing.selection == "another-draft")
+  }
+
+  @Test(arguments: [false, true]) @MainActor func macDeleteRemovesAnUnsentMessageOnceConfirmed(
+    uncertain: Bool
+  ) async throws {
+    let window = Window()
+    defer { window.close() }
+    let (outgoing, entry) = try await window.outbox(uncertain ? .unknown : .tooLarge)
+    window.confirms = false
+    await outgoing.perform(.delete, on: entry)
+    #expect(outgoing.entries == [entry])
+    window.confirms = true
+    window.vault.interrupt = { _ in true }
+    await outgoing.perform(.delete, on: entry)
+    #expect(outgoing.entries == [entry] && outgoing.refused?.action == .delete)
+    window.vault.interrupt = nil
+    await outgoing.perform(.delete, on: entry)
+    #expect(window.questions.count == 3 && window.questions.allSatisfy(\.destructive))
+    #expect(
+      window.questions.first?.title
+        == (uncertain ? "Sending status unknown" : "Delete this message?"))
+    #expect(outgoing.entries.isEmpty && outgoing.drafts.isEmpty && outgoing.folder == nil)
+    #expect(outgoing.refused == nil && window.vault.submissions.count == 1)
+  }
+#endif

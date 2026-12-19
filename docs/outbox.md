@@ -358,6 +358,21 @@ it.
 The [Outbox architecture notes](architecture/outbox.md) record internal
 mechanisms and the scope of the retry policy.
 
+### Outbox in the Swift Mac client
+
+The reader of a message that was not sent says **Couldn’t send this message** with the
+reason, and offers **Edit Draft**, **Try Again** and **Delete**. Try Again returns the
+message to Drafts, then sends that Draft through Send's checks as a new attempt with its
+own Undo time. When Send refuses it, the Draft stays and opens in the composer with the
+reason. A message that another Trusted Device claimed offers no Try Again, as that device
+may have sent it.
+
+A message whose delivery is unknown offers the same three actions and asks before each:
+Try Again says that the provider may already have sent it. Delete always asks. The
+sidebar row follows Sent while a message waits, and hides its count while it is selected
+(owner decisions of 19 December 2026,
+[#4382](https://github.com/unwired-dev/product/issues/4382)).
+
 ## Verification
 
 ```sh

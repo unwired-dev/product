@@ -101,6 +101,7 @@ import Testing
   // Replaces Gmail's Sent list, or one message's metadata.
   var gmailSent: (list: Bool, body: String)?
   var checks = 0
+  var duringCheck: (() async throws -> Void)?
   var interrupt: ((String) -> Bool)?
   var lostWrite = false
   var beforePush: (() async throws -> Void)?
@@ -137,10 +138,10 @@ import Testing
 
   var verifiedAliases = [String]()
   var aliasError: MailboxFailure?
-  var onAliases: (() -> Void)?
+  var onAliases: (() async -> Void)?
   func aliases(_ mailbox: DeliveryMailbox) async throws -> [String] {
     let verifiedAliases = verifiedAliases
-    onAliases?()
+    await onAliases?()
     if let aliasError { throw aliasError }
     return verifiedAliases
   }
@@ -202,6 +203,9 @@ import Testing
     }
     checks += 1
     onRequest?()
+    let hook = duringCheck
+    duringCheck = nil
+    try await hook?()
     if let gmailSent, gmailSent.list { return GmailReply(status: 200, body: gmailSent.body) }
     let ids = evidence.indices.map { ["id": String($0)] }
     return GmailReply(
@@ -265,12 +269,12 @@ import Testing
       opened.append($0)
     }
     await work.reload()
-    await work.undo(entry)
+    await work.perform(.edit, on: entry)
     #expect(work.entries.isEmpty && opened.isEmpty)
     await personal.reload()
     #expect(personal.entries == [entry] && personal.drafts.isEmpty)
     personal.folder = .outbox
-    await personal.undo(entry)
+    await personal.perform(.edit, on: entry)
     #expect(personal.entries.isEmpty && personal.folder == nil)
     #expect(opened == [entry.draft] && personal.drafts == opened)
     await work.reload()
@@ -572,6 +576,36 @@ func resumeBeforeClaimOrHandoffSettles(duringClaim: Bool) async throws {
   await processor.processDue()
   #expect(vault.submissions == [first.message, second.message] && vault.checks == 2)
   #expect(try await processor.list(profile: "personal").isEmpty)
+}
+
+@Test @MainActor func tryAgainIsWithdrawnWhenARunningCheckFindsTheOriginal() async throws {
+  let vault = DeliveryFixture()
+  vault.answer = .unknown
+  vault.time = try await vault.admit().sendAt
+  let processor = vault.reopen()
+  defer { processor.pause() }
+  await processor.resume()
+  let unknown = try #require(try await processor.list(profile: "personal").first)
+  #expect(unknown.state == .unknown && vault.checks == 1)
+  var retried: OutboxEntry?
+  vault.duringCheck = {
+    retried = try await processor.retry(unknown, profile: "personal", acknowledgingUnknown: true)
+      .entry.get()
+    // A second window that still shows the message answers the same question.
+    await #expect(throws: DraftFailure.unavailable) {
+      try await processor.retry(unknown, profile: "personal", acknowledgingUnknown: true)
+    }
+    vault.evidence = [try #require(unknown.boundary)]
+  }
+  await processor.resume()
+  let next = try #require(retried)
+  #expect(next.state == .waiting && next.id != unknown.id)
+  let document = try await processor.repository.read().document
+  #expect(try document.entries.isEmpty && document.drafts.isEmpty)
+  #expect(try document.hasDelivery(next.id))
+  vault.time = next.sendAt + 1
+  await processor.processDue()
+  #expect(vault.submissions == [unknown.message])
 }
 
 @Test @MainActor func frozenHeadersAndListMarkupPreserveTheEdit() async throws {

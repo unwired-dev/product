@@ -130,6 +130,11 @@
       permitted: @escaping @MainActor () -> Bool
     ) -> Submission {
       guard permitted(), (try? sender(mailbox.connection)) == mailbox else { return .unavailable }
+      // A recipient's domain chooses a problem to show.
+      let headers = message.segments.first?.text ?? ""
+      if headers.contains("@too-large.example") { return .tooLarge }
+      if headers.contains("@unknown.example") { return .unknown }
+      if headers.contains("@offline.example") { return .unavailable }
       return .response(GmailReply(status: 200, body: #"{"id":"\#(UUID().uuidString)"}"#))
     }
 
