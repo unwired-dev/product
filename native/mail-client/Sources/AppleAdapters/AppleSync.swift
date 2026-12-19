@@ -20,8 +20,8 @@ extension AppleSession: PrivateSyncOperations {
   public func confirmsRecoveryKey(_ key: String, _ entry: String) -> Bool {
     vault.confirmsRecoveryKey(key, entry)
   }
-  public func replaceRecoveryKey(_ key: String) async throws {
-    try await run { try await vault.replaceRecoveryKey(key) }
+  public func replaceRecoveryKey(_ key: String, resuming: Bool) async throws {
+    try await run { try await vault.replaceRecoveryKey(key, resuming: resuming) }
   }
   public func reenroll() async throws { try await run(vault.reenroll) }
   public func requestEnrollment() async throws { try await run(vault.requestEnrollment) }

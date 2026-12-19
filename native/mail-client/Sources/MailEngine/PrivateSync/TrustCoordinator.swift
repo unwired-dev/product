@@ -60,8 +60,8 @@ import MailDomain
         let replacement = try vault.replacementKey()
         present(replacement.key, replacement.submitted)
       }
-      if case .replaceRecoveryKey(let key, _) = command {
-        try await vault.replaceRecoveryKey(key)
+      if case .replaceRecoveryKey(let key, _, let resuming) = command {
+        try await vault.replaceRecoveryKey(key, resuming: resuming)
       }
     case .revoke(let device):
       let state = try vault.trust()

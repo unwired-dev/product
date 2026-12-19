@@ -326,7 +326,8 @@ extension SessionCoordinator {
     // Shows a new key that replaces nothing until the person confirms it, or the submitted
     // key of a replacement that is still unanswered.
     case prepareRecoveryKey(present: @MainActor (_ key: String, _ submitted: Bool) -> Void)
-    case replaceRecoveryKey(String, confirmedBy: String)
+    // Resuming only finishes the submitted replacement; it never publishes the key afresh.
+    case replaceRecoveryKey(String, confirmedBy: String, resuming: Bool)
     case approve(request: String, code: String)
     case decline(request: String)
     case revoke(device: String)
@@ -373,7 +374,7 @@ extension SessionCoordinator {
         guard case .account(let active) = try vault.state(), active.account == account,
           !active.pendingDevice
         else { throw SessionFailure.invalidIdentity }
-      case .replaceRecoveryKey(let key, let entry):
+      case .replaceRecoveryKey(let key, let entry, _):
         guard vault.confirmsRecoveryKey(key, entry) else { throw SyncFailure.rejected }
       case .recover(let entry):
         guard vault.readsAsRecoveryKey(entry) else { throw SyncFailure.rejected }

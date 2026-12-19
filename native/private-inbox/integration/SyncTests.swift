@@ -318,8 +318,8 @@ extension PrivateInboxTests {
     return try #require(shown)
   }
 
-  private func confirm(_ key: String) -> SessionCoordinator.SyncCommand {
-    .replaceRecoveryKey(key, confirmedBy: String(key.suffix(4)))
+  private func confirm(_ key: String, resuming: Bool = false) -> SessionCoordinator.SyncCommand {
+    .replaceRecoveryKey(key, confirmedBy: String(key.suffix(4)), resuming: resuming)
   }
 
   @Test(arguments: [true, false]) @MainActor
@@ -430,12 +430,17 @@ extension PrivateInboxTests {
     await #expect(throws: SyncFailure.changed) {
       try await session.synchronize(confirm(first), for: account)
     }
+    // A second window can still show the superseded key.
+    await #expect(throws: SyncFailure.changed) {
+      try await session.synchronize(confirm(first, resuming: true), for: account)
+    }
     #expect(fixture.replacements == 1)
     #expect(fixture.backend.recovery[account.id] == newer)
     await #expect(throws: SessionFailure.backupRequired) { try await session.signOut() }
     let second = try await prepare(session, account)
     #expect(second.key != first && !second.submitted)
     _ = try await session.synchronize(confirm(second.key), for: account)
+    _ = try await session.synchronize(confirm(second.key, resuming: true), for: account)
     #expect(fixture.replacements == 2)
   }
 
@@ -453,7 +458,7 @@ extension PrivateInboxTests {
     for entry in ["", String(old.suffix(4)), String(shown.key.prefix(4))] {
       await #expect(throws: SyncFailure.rejected) {
         try await session.synchronize(
-          .replaceRecoveryKey(shown.key, confirmedBy: entry), for: account)
+          .replaceRecoveryKey(shown.key, confirmedBy: entry, resuming: false), for: account)
       }
     }
     #expect(fixture.replacements == 0 && fixture.backend.recovery[account.id] == wrapper)

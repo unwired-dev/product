@@ -53,8 +53,9 @@ enters the last four characters of the new one; leaving before that changes noth
 The device then saves the new key and publishes its wrapper. If the request gets no
 definite answer, both keys must be kept: the same new key is shown again, also after a
 relaunch, and **Try Again** sends the same wrapper. If another device replaced the key
-first, the new one is dropped and the current key stays. Replacing needs a first key
-that was confirmed, and the Swift client has no screen for that confirmation yet.
+while that request was unanswered, the new one is dropped and the current key stays.
+Replacing needs a first key that was confirmed, and the Swift client has no screen for
+that confirmation yet ([#4420](https://github.com/unwired-dev/product/issues/4420)).
 
 On iPhone and iPad, **Copy** and **Save to Files** sit under the key; neither
 confirms it, and **Confirm Recovery Key** still needs the last four characters.

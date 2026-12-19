@@ -282,7 +282,7 @@ extension SessionVault {
 
   // A read of the old revision cannot rule out a late commit. Only retry
   // the saved envelope, verifier and revision, never a new key at that revision.
-  public func replaceRecoveryKey(_ shown: String) async throws {
+  public func replaceRecoveryKey(_ shown: String, resuming: Bool) async throws {
     let key = try RecoveryKey(parsing: shown)
     let current = try await recovery()
     var vault = try store.publishedVault()
@@ -305,6 +305,11 @@ extension SessionVault {
         throw WriteFailure.changed
       }
     } else {
+      // Another window settled the request, so this key is current already or superseded.
+      guard !resuming else {
+        guard vault.recoveryKey == key.bytes else { throw WriteFailure.changed }
+        return
+      }
       envelope = try KeyRingEnvelope.recovery(vault.ring, key: key, account: account)
     }
     guard current.encryptedPayload.keyVersion == vault.ring.current,

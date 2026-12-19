@@ -606,7 +606,14 @@
     }
 
     private var status: PageStatus {
-      PageStatus(busy: busy, failed: $failed, retry: retry)
+      PageStatus(busy: busy, failed: $failed) {
+        // Closing Settings would drop a key the person may have written down.
+        if let replacement, case .account(let account) = state {
+          replaceRecoveryKey(account, confirming: replacement)
+        } else {
+          retry()
+        }
+      }
     }
 
     // Elsewhere the root wraps the stack, so it covers the pushed pages too.
@@ -1536,7 +1543,7 @@
           var prepared: RecoveryKeyReplacement?
           let command: SessionCoordinator.SyncCommand =
             if let shown {
-              .replaceRecoveryKey(shown.key, confirmedBy: entry)
+              .replaceRecoveryKey(shown.key, confirmedBy: entry, resuming: shown.unconfirmed)
             } else {
               .prepareRecoveryKey { prepared = .init(key: $0, unconfirmed: $1) }
             }
@@ -1556,15 +1563,14 @@
             switch (shown, error) {
             case (_, SessionFailure.cancelled): return
             case (let shown?, SyncFailure.rejected): show(shown, mismatch: true)
-            case (nil, _), (_, SyncFailure.changed):
-              // Another key is current or pending, so this one must not be kept or sent again.
-              replacement = nil
-              failed = true
+            case (nil, _): failed = true
             case (let shown?, _):
               let pending = try? adapter.replacementKey()
               if pending.map({ $0.submitted && $0.key == shown.key }) ?? true {
                 show(shown, mismatch: false)
               } else {
+                // Another key is current or pending, so this one must not be kept.
+                if case SyncFailure.changed = error { replacement = nil }
                 failed = true
               }
             }
