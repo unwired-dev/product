@@ -437,6 +437,8 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
         .padding(.leading, composer ? 13 : 14).padding(.trailing, 8)
         .frame(width: compactReader ? 200 : nil)
         .frame(
+          // The picker's chip and placeholder need 283pt; its slot takes that width while open.
+          minWidth: !scene.compact && !scene.account && scene.movePicker ? 283 : nil,
           maxWidth: scene.compact ? nil : (scene.account ? 300 : scene.movePicker ? 283 : 278),
           minHeight: composer ? 32.2 : 36
         )
@@ -748,10 +750,12 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
             escape()
           } label: {
             KeyCap(scene.catalog.text("commands.keys.escape")).foregroundStyle(colors.secondary)
-              .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+              // In the picker the key cap keeps a 44pt touch area but lays out at its drawn width,
+              // close after the placeholder, which needs the room.
+              .frame(minWidth: moving ? nil : 44, minHeight: 44)
+              .padding(.horizontal, moving ? 6 : 0).contentShape(Rectangle())
           }.buttonStyle(.plain)
-            // The picker's placeholder needs the room the key cap's touch area takes beside it.
-            .padding(.horizontal, moving ? -8 : 0)
+            .padding(.leading, moving ? -14 : 0).padding(.trailing, moving ? -6 : 0)
             .accessibilityLabel(
               scene.catalog.text(moving ? "commands.backLabel" : "commands.keys.close")
             )
@@ -759,7 +763,8 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
         }
       }
       .font(scene.compact ? .body : .subheadline)
-      .padding(.leading, pickerPhone ? 12 : 16).padding(.trailing, scene.compact ? 16 : 4)
+      .padding(.leading, pickerPhone ? 12 : 16)
+      .padding(.trailing, scene.compact ? 16 : moving ? 6 : 4)
       .frame(minHeight: 44)
       .foregroundStyle(colors.primary)
     }
@@ -871,8 +876,10 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
           Text(scene.catalog.text("commands.moveOne")).fontWeight(.semibold).lineLimit(1)
           if !compact, let subject = inbox.selected?.message.subject {
             Text(subject).font(.footnote).foregroundStyle(colors.secondary).lineLimit(1)
+              .frame(maxWidth: .infinity, alignment: .leading)
+          } else {
+            Spacer(minLength: 0)
           }
-          Spacer(minLength: 0)
         }
         .font(.subheadline).foregroundStyle(colors.primary)
         .padding(.leading, 12).padding(.trailing, compact ? 12 : 22)
