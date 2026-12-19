@@ -16,6 +16,8 @@
       private(set) var state: SessionState?
       private(set) var ready = false
       private(set) var runtime: RefreshCoordinator?
+      /// The first Recovery Key, which the person confirms before the Inbox opens.
+      private(set) var recoveryKey: String?
       struct Sending: Equatable {
         let values: [String: Draft.Sender]
         let revisions: [String: String]
@@ -35,12 +37,18 @@
       func lock() {
         ready = false
         state = nil
+        recoveryKey = nil
         sending = nil
       }
 
       func update(_ session: ApplicationSession) {
         guard UIApplication.shared.isProtectedDataAvailable else { lock(); return }
         state = try? session.adapter?.state()
+        if case .account(let current) = state, !current.mailboxes.isEmpty {
+          recoveryKey = try? session.adapter?.firstRecoveryKey(account: current.account)
+        } else {
+          recoveryKey = nil
+        }
         if case .account(let current) = state, !current.pendingDevice,
           let refresh = session.refresh, refresh.workers.first?.scope.account == current.account
         {
@@ -117,6 +125,9 @@
         Bundle.main.object(forInfoDictionaryKey: "UnwiredMobileFixtures") as? String
       @State private var unavailable = MobileWindow.mode == "unavailable"
       @State private var offer: MobileMailbox?
+      @State private var recoveryKey =
+        MobileWindow.mode == "recovery"
+        ? "K4QF-7M2X-PL9D-W3RT-8NVA-6YCE-Q2HB-5TZK-M8RV-3NWD-J7XC-L4PE-9GFA" : nil
 
       private struct OfflineImages: RemoteImages {
         func image(_ url: URL) async throws(MailboxFailure) -> Data? { nil }
@@ -159,7 +170,9 @@
 
     var body: some View {
       Group {
-        if let scene, unlocked {
+        if let recoveryKey {
+          RecoveryKeyStep(key: recoveryKey, catalog: catalog, window: window, confirm: confirm)
+        } else if let scene, unlocked {
           MobileInbox(scene: scene) {
             #if REGISTRATION
               account
@@ -213,7 +226,8 @@
       .alert(
         catalog.text("notifications.firstMailbox.title"),
         isPresented: Binding(
-          get: { offer != nil && scene != nil && unlocked }, set: { if !$0 { offer = nil } }
+          get: { offer != nil && scene != nil && unlocked && recoveryKey == nil },
+          set: { if !$0 { offer = nil } }
         ), presenting: offer
       ) { scope in
         Button(catalog.text("message.notNow"), role: .cancel) {}
@@ -269,6 +283,33 @@
           scene?.account = false
           session.activate()
         }
+      }
+    #endif
+
+    #if REGISTRATION
+      private var recoveryKey: String? { installation.recoveryKey }
+      private func window() -> UIWindow? { anchor.window }
+
+      private func confirm(_ command: SessionCoordinator.SyncCommand) async throws {
+        guard let window = anchor.window, case .account(let current) = installation.state else {
+          throw SessionFailure.unavailable
+        }
+        _ = try await session.perform(in: window) {
+          try await $0.synchronize(command, for: current.account)
+        }
+        session.mobile.update(session)
+      }
+    #else
+      private func window() -> UIWindow? {
+        UIApplication.shared.connectedScenes.lazy.compactMap { ($0 as? UIWindowScene)?.keyWindow }
+          .first
+      }
+
+      private func confirm(_ command: SessionCoordinator.SyncCommand) async throws {
+        guard case .confirmBackup(let entry) = command, entry.uppercased() == "9GFA" else {
+          throw SyncFailure.rejected
+        }
+        recoveryKey = nil
       }
     #endif
 

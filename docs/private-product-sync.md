@@ -37,7 +37,9 @@ registration creates a new Product Account, the registration screen shows
 **Save your Recovery Key**. The key is 52 Crockford base32 characters in 13 groups
 of four. The copy explains that it is the only way to unlock encrypted product
 data if every trusted device is lost, and that it cannot be reset. Gmail
-authorization continues as before; the Recovery Key does not block it.
+authorization continues as before; the Recovery Key does not block it. The Swift
+client on iPhone and iPad asks for the key after the first mailbox instead, as
+described below.
 
 The key stays on screen, across relaunches, until the person enters its final
 group under **Last four characters** and chooses **Confirm Recovery Key**, which on
@@ -45,6 +47,13 @@ iPhone and iPad stays disabled until something is entered. Case,
 spaces and the look-alikes O, I and L are accepted. A mismatch keeps the key
 visible and explains the error. After confirmation the screen shows **Sync is on**,
 and the key is no longer shown.
+
+In the Swift client on iPhone and iPad, **Save your Recovery Key** is the last
+onboarding step: it follows the first mailbox and fills the screen, also after a
+relaunch, until the key is confirmed. Then the Inbox opens. Confirming needs no current
+sign-in, because the key and its check stay on the device. The key is hidden, and a
+started entry cleared, while the app is inactive. **Replace…**, approving a device and
+removing one all need this confirmation first.
 
 In the Swift client on iPhone and iPad, **Replace…** under **Account & Devices**
 replaces a confirmed Recovery Key. It asks for a fresh Product Sign-In, then shows a
@@ -57,8 +66,6 @@ definite answer, both keys must be kept: that saved key is shown again, also aft
 relaunch, and **Try Again** sends the same wrapper. **Replace…** first checks the stored
 key: if another device replaced it while that request was unanswered, the saved one is
 dropped and a new key is shown instead.
-Replacing needs a first key that was confirmed, and the Swift client has no screen for
-that confirmation yet ([#4420](https://github.com/unwired-dev/product/issues/4420)).
 
 On iPhone and iPad, **Copy** and **Save to Files** sit under the key; neither
 confirms it, and **Confirm Recovery Key** still needs the last four characters.

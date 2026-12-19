@@ -702,6 +702,7 @@
     "withNotice": "{{description}} {{notice}}"
   },
   "recoveryKeyConfirmation": {
+    "detail": "It unlocks your mail if you lose all your devices. Unwired can’t recover it for you, so keep it somewhere safe and offline.",
     "prompt": "To confirm you saved it, enter the last four characters of your Recovery Key.",
     "label": "Last four characters",
     "confirm": "Confirm Recovery Key",
