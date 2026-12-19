@@ -569,11 +569,14 @@
       .contentShape(Rectangle()).onHover { hovered = $0 }
       .onChange(of: field) { if field != role { chosen = nil } }
       .onChange(of: model.draft[entry: role]) { chosen = nil }
+      // A caret or selection that moves takes Delete back to the text. The selection that the
+      // focus brings arrives before the field has it, so a click on a recipient keeps its choice.
+      .onReceive(
+        NotificationCenter.default.publisher(for: NSTextView.didChangeSelectionNotification)
+      ) { _ in if field == role { chosen = nil } }
     }
 
     private func entry(_ name: String) -> some View {
-      // The tap only clears the chosen recipient; the field keeps its own trait.
-      // swiftlint:disable:next accessibility_trait_for_button
       TextField(
         name,
         text: Binding(get: { model.draft[entry: role] }, set: { model.enter($0, in: role) }),
@@ -583,7 +586,6 @@
       .textFieldStyle(.plain).autocorrectionDisabled().frame(height: 20)
       .focused($field, equals: role)
       .onSubmit { model.enter(model.draft[entry: role], in: role, finish: true) }
-      .simultaneousGesture(TapGesture().onEnded { chosen = nil })
       // Delete removes the chosen recipient, or chooses the last one when there is no text.
       // The key sends U+007F, where SwiftUI's `.delete` is U+0008.
       .onKeyPress(phases: [.down, .repeat]) { press in
