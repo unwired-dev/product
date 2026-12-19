@@ -163,7 +163,7 @@ import SwiftUI
     private var restoration: Task<Void, Never>?
     private var activation: Task<Void, Never>?
     private var poller: Task<Void, Never>?
-    private var active = false
+    private(set) var active = false
     #if os(iOS)
       let mobile = MobileInstallation()
     #endif

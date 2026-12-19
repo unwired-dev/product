@@ -223,16 +223,23 @@ import Observation
       _ original: ProfileDetails?, _ edited: ProfileDetails, settling: Set<String>,
       account: MailboxScope.Account, in adapter: AppleSession
     ) async throws {
+      let session = ApplicationSession.shared
+      // A refused edit also needs the current Profiles, so that trying again can succeed.
+      defer {
+        // Locking the Mac during an edit keeps its mail closed.
+        if session.active {
+          update()
+          // Publishing can show that another device moved a mailbox, which needs a new runtime.
+          if mail == nil { session.activate() }
+        }
+      }
       let store = PreferenceStore(adapter, account: account)
       try await store.saveProfile(
         editing: original, name: edited.name, color: edited.color, icon: edited.icon,
         settling: settling)
-      update()
+      if session.active { update() }
       // An edit that cannot publish stays saved. The next activation publishes it.
-      do { try await store.publishProfiles() } catch {
-        ApplicationSession.shared.reporting.record(error)
-      }
-      update()
+      do { try await store.publishProfiles() } catch { session.reporting.record(error) }
     }
 
     /// Text from composers that a registration change closed. Removing a mailbox leaves no
