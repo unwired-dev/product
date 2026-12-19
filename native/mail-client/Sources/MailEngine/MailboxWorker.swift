@@ -550,7 +550,8 @@ public actor MailboxWorker {
     }
     guard revision.scope == scope else { throw MailboxFailure.invalidated }
     if let rejection { rejected = rejection }
-    publish(state, revision: revision, cacheOnly: false)
+    // What was saved: an IMAP state shows its moves to other connections from its own document.
+    publish(folderState?.snapshot() ?? state, revision: revision, cacheOnly: false)
   }
 
   // Reapply just this transition to the winning document. Never replay a provider call.

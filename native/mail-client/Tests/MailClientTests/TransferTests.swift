@@ -425,6 +425,26 @@ private func gmailDestination(account: String) async throws -> (Gmail, MailboxWo
   #expect(await window.moveTargets().isEmpty)
 }
 
+// A queued move takes the iCloud message out of saved-mail search too, not just the Inbox.
+@Test func movingICloudMessageLeavesSavedSearch() async throws {
+  let account = UUID().uuidString
+  let (_, _, source) = try await icloudSource(account: account)
+  let (_, target) = try await gmailDestination(account: account)
+  let (inbox, row) = try await firstRow(source)
+  let before = try await source.saved(.inboxes, in: inbox, query: SavedQuery(""), pins: [])
+  #expect(before.rows.contains { $0.message.id == row.message.id })
+  _ = try await source.transfer(row, in: inbox, to: target, folder: "INBOX")
+  let after = try await source.saved(.inboxes, in: inbox, query: SavedQuery(""), pins: [])
+  #expect(!after.rows.contains { $0.message.id == row.message.id })
+
+  // Undo before the copy returns the message to the open window at once, without a reconnect.
+  var snapshots = inbox.snapshots.makeAsyncIterator()
+  _ = await snapshots.next()
+  try await source.undoTransfer(try #require(try await source.read().1.transfers?.first).id)
+  let shown = try #require(await snapshots.next()?.rows.first { $0.message.id == row.message.id })
+  _ = try await source.organize(.read, shown, in: inbox)
+}
+
 #if os(macOS)
   // A Microsoft message moves into an iCloud folder byte for byte, read from Graph's MIME, and the
   // Outlook message goes to Deleted Items. Undo returns it to the Inbox.
@@ -574,19 +594,6 @@ private func gmailDestination(account: String) async throws -> (Gmail, MailboxWo
     #expect(try await source.read().1.transfers?.isEmpty == true)
     #expect(try await !source.read().1.projected.contains { $0.id == row.message.id })
     #expect(await outlook.writes == 1)
-  }
-
-  // A queued move takes the iCloud message out of saved-mail search too, not just the Inbox.
-  @Test func movingICloudMessageLeavesSavedSearch() async throws {
-    let account = UUID().uuidString
-    let (_, _, source) = try await icloudSource(account: account)
-    let (_, target) = try await gmailDestination(account: account)
-    let (inbox, row) = try await firstRow(source)
-    let before = try await source.saved(.inboxes, in: inbox, query: SavedQuery(""), pins: [])
-    #expect(before.rows.contains { $0.message.id == row.message.id })
-    _ = try await source.transfer(row, in: inbox, to: target, folder: "INBOX")
-    let after = try await source.saved(.inboxes, in: inbox, query: SavedQuery(""), pins: [])
-    #expect(!after.rows.contains { $0.message.id == row.message.id })
   }
 
   // A Microsoft message moves into a Gmail label, and Gmail's copy keeps it unread.
