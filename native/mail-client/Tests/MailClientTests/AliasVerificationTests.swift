@@ -197,7 +197,7 @@ import Testing
     code.replies = [.failure(.unavailable)]
     model.entry = "481920"
     model.verify()
-    while code.waits == nil { await Task.yield() }
+    try await waitUntil { code.waits != nil }
     model.close()
     #expect(code.canceled && model.entry.isEmpty)
     code.waits?.resume()
