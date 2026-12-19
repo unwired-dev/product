@@ -68,9 +68,6 @@ fi
 "${RUBY:-ruby}" "$root/native/private-inbox/integration/create-project.rb" "$platform"
 xcodebuild=(xcodebuild -project "$UNWIRED_STORAGE_PROBE/StorageProbe.xcodeproj" -scheme StorageProbe
   -onlyUsePackageVersionsFromResolvedFile -derivedDataPath "$UNWIRED_STORAGE_PROBE/DerivedData")
-if [[ -n "${UNWIRED_SWIFT_SOURCE_PACKAGES:-}" ]]; then
-  xcodebuild+=(-clonedSourcePackagesDirPath "$UNWIRED_SWIFT_SOURCE_PACKAGES")
-fi
 destination='platform=macOS'
 [[ "$platform" == macos ]] || destination='generic/platform=iOS Simulator'
 # Build before booting the simulator, which would compete for a small hosted runner. A failed

@@ -154,15 +154,6 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: 24
-      - name: Cache SwiftPM checkouts
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/Library/Caches/org.swift.swiftpm
-            ~/Library/Caches/unwired-swift-packages
-          key: swift-packages-v1-${{ runner.os }}-xcode27-${{ hashFiles('native/private-inbox/Package.resolved') }}
-          restore-keys: |
-            swift-packages-v1-${{ runner.os }}-xcode27-
       - name: Check native toolchain
         run: |
           xcodebuild -version
@@ -174,12 +165,12 @@ jobs:
       - name: Check storage runner failure handling
         run: node --test scripts/private-inbox-runner.test.mjs scripts/native-build-lock.test.mjs
       - name: Verify native encryption and credential removal
-        # Reuse cached SwiftPM checkouts while keeping the generated probe project and DerivedData
-        # ephemeral so regenerated PBX UUIDs and per-run ephemeral IMAP/SMTP ports never collide.
+        # The probe build compiles SwiftMail and its NIO packages. With the simulator booted beside
+        # it, this step took from 18 to over 40 minutes on hosted runners in December 2026. Its
+        # package checkouts stay in the probe's own DerivedData: with the shared SwiftPM checkout
+        # directory, the test run once hung for 33 minutes resolving the package graph.
         timeout-minutes: 40
-        run: |
-          UNWIRED_SWIFT_SOURCE_PACKAGES="$HOME/Library/Caches/unwired-swift-packages" \
-          zsh native/private-inbox/integration/test.zsh ios
+        run: zsh native/private-inbox/integration/test.zsh ios
       - name: Upload native test evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
