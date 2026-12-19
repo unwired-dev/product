@@ -113,6 +113,34 @@ extension InterfaceCatalog {
   }
 }
 
+#if os(iOS)
+  /// The outcome of the last change, with Undo, 12pt above whatever it sits on.
+  struct ChangeToast: View {
+    let model: InboxModel
+    let catalog: InterfaceCatalog
+    let mobile: MobileScene?
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+      let colors = MailColors(scheme: scheme)
+      if model.canUndo {
+        HStack(spacing: 16) {
+          ChangeLabel(change: model.lastChange, catalog: catalog).foregroundStyle(colors.primary)
+          // The action is accent/ink in Light and text/primary in Dark (DESIGN.md › Toast).
+          let blocked = mobile?.palette == true || mobile?.composer != nil
+          Button(catalog.text("native.undo")) { model.restore() }.keyboardShortcut("z")
+            .disabled(blocked)
+            .foregroundStyle(scheme == .light ? colors.ink : colors.primary)
+            // The explicit colour would hide the system's disabled dimming.
+            .opacity(blocked ? 0.4 : 1)
+        }
+        .fontWeight(.semibold).padding(.horizontal, 18)
+        .frame(minHeight: 48).glassEffect().padding(.bottom, 12)
+      }
+    }
+  }
+#endif
+
 /// What the toast says the last change did.
 struct ChangeLabel: View {
   let change: SearchCoordinator.Action
@@ -247,6 +275,17 @@ public struct InboxConnection: Identifiable {
 
   func name(_ catalog: InterfaceCatalog) -> String {
     readOnly ? catalog.text("inbox.allInboxes") : address
+  }
+
+  /// The connection's heading: its provider and address. IMAP at an Apple address is iCloud.
+  func title(_ catalog: InterfaceCatalog) -> String? {
+    guard !readOnly, let worker = workers.first else { return nil }
+    let domain = address.split(separator: "@").last?.lowercased() ?? ""
+    let icloud = worker.provider == "imap" && ["icloud.com", "me.com", "mac.com"].contains(domain)
+    let provider = catalog.text(
+      icloud ? "invitation.providers.icloud" : "mailProviders." + worker.provider)
+    return catalog.text(
+      "mailboxes.connectionTitle", values: ["provider": provider, "address": address])
   }
 
   /// The mailbox, which stays the same when connections are added, removed or reordered. Nil for
@@ -674,6 +713,8 @@ struct MailWindow<Document: View, Settings: View>: View {
                 Task { await refresh() }
               }
               .labelStyle(.iconOnly).buttonStyle(.glass)
+              // The Move picker's wider field covers it, and the open palette takes every tap.
+              .opacity(mobile.movePicker ? 0 : 1)
             }
           }
           .padding(.horizontal, 14 * scale).padding(.top, narrow ? 8 : 14)
@@ -868,14 +909,9 @@ struct MailWindow<Document: View, Settings: View>: View {
         .refreshable { await refresh() }
         #if os(iOS)
           .safeAreaInset(edge: .bottom) {
-            if model.canUndo {
-              HStack(spacing: 16) {
-                ChangeLabel(change: model.lastChange, catalog: catalog)
-                Button(catalog.text("native.undo")) { model.restore() }.keyboardShortcut("z")
-                .disabled(mobile?.palette == true || mobile?.composer != nil)
-              }
-              .fontWeight(.semibold).padding(.horizontal, 18)
-              .frame(minHeight: 48).glassEffect().padding(.bottom, 12)
+            // On iPhone the window draws the toast above its floating search bar instead.
+            if mobile?.compact != true {
+              ChangeToast(model: model, catalog: catalog, mobile: mobile)
             }
           }
         #endif

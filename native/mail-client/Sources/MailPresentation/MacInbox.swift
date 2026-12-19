@@ -383,19 +383,9 @@
       model.move(selection, to: target)
     }
 
-    /// A connection's heading: its provider and address. IMAP at an Apple address is iCloud.
+    /// A connection's heading: its provider and address.
     public func title(of scope: MailboxScope) -> String? {
-      guard
-        let connection = connections.dropFirst().first(where: { $0.workers.first?.scope == scope }),
-        let worker = connection.workers.first
-      else { return nil }
-      let domain = connection.address.split(separator: "@").last?.lowercased() ?? ""
-      let icloud =
-        worker.provider == "imap" && ["icloud.com", "me.com", "mac.com"].contains(domain)
-      let provider = catalog.text(
-        icloud ? "invitation.providers.icloud" : "mailProviders." + worker.provider)
-      return catalog.text(
-        "mailboxes.connectionTitle", values: ["provider": provider, "address": connection.address])
+      connections.dropFirst().first { $0.workers.first?.scope == scope }?.title(catalog)
     }
 
     public func response(

@@ -9,10 +9,14 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
   nonisolated let scope: MailboxScope
   nonisolated let isIMAP = true
   nonisolated let imapChoices: [String: String]
-  init(choices: [String: String] = [:], profile: String = "personal", account: String = "a") {
+  init(
+    choices: [String: String] = [:], profile: String = "personal", account: String = "a",
+    connection: String = "imap"
+  ) {
     imapChoices = choices
     scope = MailboxScope(
-      account: account, connection: "imap", epoch: "original", generation: "session",
+      account: account, connection: .init(stringLiteral: connection), epoch: "original",
+      generation: "session",
       profile: profile)
   }
   private var document: String?

@@ -53,7 +53,8 @@ import SwiftUI
       #endif
     }
     #if os(iOS)
-      if let mode = Bundle.main.object(forInfoDictionaryKey: "UnwiredMobileFixtures") as? String {
+      let mode = Bundle.main.object(forInfoDictionaryKey: "UnwiredMobileFixtures") as? String
+      if let mode, mode != "move" {
         return try await MobileWindow.fixtures(
           mode: mode, directory: directory, identifier: identifier)
       }
@@ -61,6 +62,11 @@ import SwiftUI
     guard let url = Bundle.main.url(forResource: "archive-v1", withExtension: "json")
     else { throw MailboxFailure.unavailable }
     let trace = try await readTrace(url)
+    #if os(iOS)
+      if mode == "move" {
+        return try await moveConnections(trace: trace, directory: directory, identifier: identifier)
+      }
+    #endif
     #if os(macOS)
       if let design = ProcessInfo.processInfo.environment["UNWIRED_MAC_DESIGN"],
         ["1", "empty", "no-mail", "delivery"].contains(design)
@@ -84,6 +90,76 @@ import SwiftUI
         })
     }
     return result
+  }
+
+  #if os(iOS)
+    /// The iPhone and iPad Move picker frames' Personal Profile: Gmail with Receipts and Travel,
+    /// and an iCloud mailbox that takes moved messages.
+    private func moveConnections(trace: PilotTrace, directory: URL, identifier: String)
+      async throws -> [InboxConnection]
+    {
+      let fixture = MacInboxFixture.personal
+      let provider = try fixture.provider(trace: trace, directory: directory)
+      let store = PilotMailbox(
+        provider: provider, directory: directory, identifier: identifier, slot: 0)
+      let seed = try fixture.seed(trace: trace)
+      try await store.prepare(seed: seed.document, bodies: seed.bodies)
+      await store.reconnect()
+      let icloud = DesignICloud(trace: trace)
+      let destination = MailboxWorker(mailbox: icloud, profile: fixture.rawValue)
+      try await destination.refresh()
+      return [
+        InboxConnection(
+          address: fixture.address,
+          worker: MailboxWorker(
+            mailbox: DesignGmail(store, scope: provider.scope), profile: fixture.rawValue)
+        ) { await store.reconnect() },
+        InboxConnection(address: icloud.address, worker: destination) {
+          try? await destination.refresh()
+        },
+      ]
+    }
+  #endif
+
+  /// The design Gmail mailbox, which also serves a message's source so it can move to iCloud.
+  actor DesignGmail: CachedBodyStore, GmailTransport, GmailSource {
+    nonisolated let scope: MailboxScope
+    private let store: PilotMailbox
+
+    init(_ store: PilotMailbox, scope: MailboxScope) {
+      self.store = store
+      self.scope = scope
+    }
+
+    func read() async throws(MailboxFailure) -> MailboxDocument { try await store.read() }
+
+    func commit(document: String, expectedRevision: MailboxRevision) async throws(MailboxFailure)
+      -> MailboxRevision
+    { try await store.commit(document: document, expectedRevision: expectedRevision) }
+
+    func body(id: String, readOnly: Bool) async throws -> String? {
+      try await store.body(id: id, readOnly: readOnly)
+    }
+
+    func request(_ request: GmailRequest) async throws(MailboxFailure) -> GmailReply {
+      try await store.request(request)
+    }
+
+    func source(id: String) async throws -> Data {
+      struct Body: Decodable { let text: String? }
+      let text = try await body(id: id, readOnly: true).flatMap {
+        try JSONDecoder().decode(Body.self, from: Data($0.utf8)).text
+      }
+      return Data(
+        "Message-ID: <\(id)@design.example>\r\nFrom: design@example.test\r\n\r\n\(text ?? "")\r\n"
+          .utf8)
+    }
+
+    func save(name: String, bytes: Data, message: String, protecting: Set<String>)
+      throws(MailboxFailure) -> String
+    { throw .unavailable }
+
+    func discard(_ file: String) {}
   }
 
   // The pilot target defaults to the main actor; its file reads and writes run off it.

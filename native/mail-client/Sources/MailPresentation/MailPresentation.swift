@@ -410,6 +410,12 @@ import Observation
     }
   }
 
+  /// The selected message's own folders or labels that it can move to.
+  var destinations: [GmailLabel] {
+    guard canChange, let selected else { return [] }
+    return snapshot?.destinations(for: selected) ?? []
+  }
+
   /// The Profile's other connections' folders that the message can move to.
   func moveTargets(for id: MailboxProjection.ID) async -> [SearchCoordinator.MoveTarget] {
     guard canChange, let window, snapshot?.row(id) != nil, (try? await window.select([id])) != nil

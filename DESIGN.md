@@ -890,6 +890,13 @@ Everywhere else the frames win over this document, as the
 
 These frame sizes differ from the device on purpose. Here the system wins:
 
+- **iPad Move picker:** by the owner's decision of 2026-12-19
+  ([#4391](https://github.com/unwired-dev/product/issues/4391)), the iPad
+  Command Palette's Move picker is the Mac's, at the
+  [Mac frame's](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=111-28232)
+  sizes. Its rows are 44pt tall for touch. Its text keeps the Mac's fixed 13pt
+  and 11pt and does not follow Dynamic Type or the iPad type rule below.
+
 - **iPad Settings height:** frames whose Settings sidebar lists more rows than
   the screen holds are drawn 912pt tall, or 880pt for Storage & Export, to show
   the whole list. On the device the sidebar scrolls.
