@@ -194,7 +194,7 @@ import Observation
     }
     if self.window === window && selection == nil {
       select(found)
-    } else {
+    } else if selection != found {
       await window.release(found)
     }
     return true
