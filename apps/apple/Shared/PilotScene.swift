@@ -76,8 +76,10 @@ import SwiftUI
         provider: provider, directory: directory, identifier: identifier, slot: index)
       try await mailbox.prepare(seed: seed.document, bodies: seed.bodies)
       let worker = MailboxWorker(mailbox: mailbox, profile: "personal", now: trace.clock())
+      // The synthetic account has no stored Mark as Read choice. Design and performance
+      // fixtures above keep their seeded read state.
       result.append(
-        InboxConnection(address: await mailbox.address, worker: worker) {
+        InboxConnection(address: await mailbox.address, worker: worker, readOnOpen: .immediately) {
           await mailbox.reconnect()
         })
     }

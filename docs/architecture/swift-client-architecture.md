@@ -1017,6 +1017,24 @@ failure falls back to readable text. The stored document, Print, PDF and Draft
 content stay unchanged. On iPhone the Reply menu holds the
 message actions, leaving Message Zoom in More.
 
+Opening an unread message reads it as its Mail Profile's **Mark as Read** choice
+says, as [Gmail Inbox](../gmail-inbox.md) describes for every provider.
+[`InboxModel`](../../native/mail-client/Sources/MailPresentation/MailPresentation.swift)
+reads the choice through [`ReadOnOpen`](../../native/mail-client/Sources/MailPresentation/ReadOnOpen.swift)
+at each opening and, once the reader has loaded, makes a quiet `.read` change on
+the open row's worker. A row pinned to a mailbox revision, as in search, Pins, a
+folder or a paged list, then opens its reader again from the current row, so the
+reader's actions keep working. An `is:unread` search still drops the result it
+reads ([#4445](https://github.com/unwired-dev/product/issues/4445)). The
+pending change carries the shared document's `quiet` flag, so a refusal is not
+announced and the window keeps its latest Undo. A change the person makes while
+the read is saved and sent waits for it, so the read's commits cannot make that
+change stale. After 2 seconds counts only time with the app active, and returning
+starts it again. An opening ends once it marks or sees the message read, in any
+window; selecting the open message again keeps it, so Mark as Unread stands. The synthetic pilot has no stored choice and
+marks immediately; its design, fixture and performance mailboxes keep their
+seeded read state.
+
 [Invitation responses](../../native/mail-client/Sources/MailEngine/Reader/InvitationResponses.swift)
 use the [maintained revision key](../invitation-responses.md). Swift preserves
 the original UID and decodes calendar addresses once for matching and delivery.

@@ -388,6 +388,28 @@ public actor SearchCoordinator {
     return outcome
   }
 
+  /// Marks a listed message the person opened as read, as Mark as Read does, without touching the
+  /// selection or the latest Undo. A refusal settles quietly, as for any quiet change. Returns
+  /// whether the row was pinned to a mailbox revision, which the read has now moved on, so a
+  /// reader opened from it must open again.
+  @discardableResult package func readOpened(_ id: MailboxProjection.ID) async throws -> Bool {
+    guard !closed, let row = current.rows.first(where: { $0.id == id }), row.message.unread,
+      row.message.draft != true,
+      let status = current.coverage.first(where: { $0.scope == id.thread.scope }),
+      !status.cacheOnly, status.failure == nil, let source = sources[id.thread.scope]
+    else { throw MailboxFailure.invalidated }
+    do {
+      _ = try await source.worker.organize(.read, rows: [row.source], in: source.inbox, quiet: true)
+      // The read is saved; sending it now only spares it the wait for the next refresh.
+      do { try await source.worker.reconnect() } catch MailboxFailure.deviceRevoked {
+        throw MailboxFailure.deviceRevoked
+      } catch {}
+    } catch MailboxFailure.deviceRevoked {
+      throw await revoke()
+    }
+    return row.source.searchRevision != nil
+  }
+
   public func canUndo() async -> Bool {
     if let moved {
       guard !closed, let source = sources[moved.scope] else { return false }

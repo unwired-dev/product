@@ -35,6 +35,22 @@ import Observation
   var readOnly: Bool { comparison || snapshot?.cacheOnly != false }
 
   private let assistanceSettings: AssistanceSettings?
+  // Opening an unread message reads it as its Mail Profile's Mark as Read choice says.
+  private let readOnOpen: ReadOnOpen?
+  private var opening: Opening? {
+    willSet { if newValue?.id != opening?.id { opening?.task?.cancel() } }
+  }
+  // Ends when it marks, when the message is read or when the choice is Manually. Selecting the
+  // open message again keeps it, so Mark as Unread stands while the message stays open.
+  private struct Opening {
+    let id: MailboxProjection.ID
+    var task: Task<Void, Never>?
+    var due = false
+    var marking = false
+    var ended = false
+  }
+  // A person's change waits for the automatic read, whose commits would otherwise make it stale.
+  private var reading: Task<Void, Never>?
   // Scoped to the selected message's own mailbox, so All Inboxes uses that mailbox's Profile.
   private(set) var assistance: AssistanceSession?
   private var assistanceScope: MailboxScope?
@@ -42,9 +58,11 @@ import Observation
   init(
     workers: [MailboxWorker], readOnly: Bool = false,
     assistance settings: AssistanceSettings? = nil,
-    preferences: PreferenceStore? = nil, remoteContent: RemoteContentSettings = .shared
+    preferences: PreferenceStore? = nil, remoteContent: RemoteContentSettings = .shared,
+    readOnOpen: ReadOnOpen? = nil
   ) {
     self.workers = workers
+    self.readOnOpen = readOnly ? nil : readOnOpen
     self.remoteContent = remoteContent
     self.preferences = preferences
     comparison = readOnly
@@ -149,6 +167,7 @@ import Observation
         if !saving { archived = ready }
         if subject != selected?.message.subject { assistance?.cancel() }
         if selection != nil && selected == nil { select(nil) }
+        readOpened()
       }
     } catch {
       if window === coordinator { unavailable = !Task.isCancelled }
@@ -184,8 +203,11 @@ import Observation
     if let id { assist(in: id.thread.scope) }
     guard let window, let id, selected != nil else {
       selection = nil
+      opening = nil
       return
     }
+    // Trying the reader again keeps its opening, which may have marked the message already.
+    if opening?.id != id { open(id) }
     reader = Task { [weak self] in
       do {
         if let transfer = self?.transfer {
@@ -193,13 +215,104 @@ import Observation
           guard !Task.isCancelled else { await result.close(); return }
           self?.presentation = result
           self?.body = result.body
+          self?.readOpened()
         } else {
           let result = try await window.reader(id)
-          if !Task.isCancelled { self?.body = result }
+          if !Task.isCancelled {
+            self?.body = result
+            self?.readOpened()
+          }
         }
       } catch {
         if !Task.isCancelled { self?.readerFailed = true }
       }
+    }
+  }
+
+  // Until the stored choice is read, opening marks nothing. When it cannot be read, it marks
+  // immediately. After 2 seconds waits only for an opening that began unread.
+  private func open(_ id: MailboxProjection.ID) {
+    opening = Opening(id: id, ended: readOnOpen == nil || selected?.message.unread != true)
+    guard let readOnOpen, opening?.ended == false else { return }
+    opening?.task = Task { [weak self] in
+      let choice = (try? await readOnOpen.choice(id.thread.profile)) ?? .immediately
+      if choice == .afterTwoSeconds { await Self.stayInFront(readOnOpen) }
+      guard !Task.isCancelled, let self else { return }
+      if choice == .manually {
+        endOpening()
+      } else {
+        opening?.due = true
+        readOpened()
+      }
+    }
+  }
+
+  private func endOpening() {
+    opening?.task?.cancel()
+    opening?.ended = true
+  }
+
+  // Returns once the app has stayed in front for the delay. Leaving sooner restarts it on return.
+  private static func stayInFront(_ readOnOpen: ReadOnOpen) async {
+    let presence = readOnOpen.presence ?? .shared
+    while !Task.isCancelled {
+      for await active in Observations({ presence.active }) where active { break }
+      let departures = presence.departures
+      let timer = Task { try await Task.sleep(for: readOnOpen.delay) }
+      let leaving = Task {
+        for await count in Observations({ presence.departures }) where count != departures {
+          break
+        }
+        timer.cancel()
+      }
+      let stayed = await withTaskCancellationHandler {
+        (try? await timer.value) != nil
+      } onCancel: {
+        timer.cancel()
+      }
+      leaving.cancel()
+      if stayed { return }
+    }
+  }
+
+  // Each opening marks its message once, as Mark as Read does, once the reader has loaded it and
+  // can change it. A message read meanwhile, here or in another window, ends the opening, so a
+  // later Mark as Unread stands. A read the mailbox could not save waits for the next projection.
+  private func readOpened() {
+    guard let opening, !opening.ended, body != nil, let window else { return }
+    guard let row = selected, row.id == opening.id, row.message.unread else {
+      endOpening()
+      return
+    }
+    guard opening.due, !opening.marking, !saving, row.message.draft != true,
+      snapshot?.coverage.contains(where: {
+        $0.scope == row.id.thread.scope && !$0.cacheOnly && $0.failure == nil
+      }) == true
+    else { return }
+    self.opening?.marking = true
+    reading = Task {
+      let pinned = try? await window.readOpened(row.id)
+      if self.window === window { await window.settleActions(in: row.id.thread.scope) }
+      if pinned == true { reopenReader(row.id) }
+      guard self.opening?.id == row.id, self.opening?.ended == false else { return }
+      if pinned != nil { endOpening() } else { self.opening?.marking = false }
+    }
+  }
+
+  // A reader opened from a row pinned to a mailbox revision, as in search, Pins or a folder,
+  // stops working once the automatic read moves that revision on. Open it again from the current
+  // row and swap it in without clearing what is shown; the document view keeps its page.
+  private func reopenReader(_ id: MailboxProjection.ID) {
+    guard selection == id, presentation != nil, let window, let transfer else { return }
+    reader = Task { [weak self] in
+      guard let result = try? await window.presentation(id, transfer: transfer) else { return }
+      guard let self, !Task.isCancelled, selection == id, let previous = presentation else {
+        await result.close()
+        return
+      }
+      presentation = result
+      body = result.body
+      await previous.close()
     }
   }
 
@@ -283,8 +396,15 @@ import Observation
     guard let window else { return }
     saving = true
     acknowledgeFailure()
+    let automatic = reading
     Task {
-      defer { if self.window === window { saving = false } }
+      defer {
+        if self.window === window {
+          saving = false
+          readOpened()
+        }
+      }
+      await automatic?.value
       do {
         let outcome = try await change(window)
         guard self.window === window else { return }

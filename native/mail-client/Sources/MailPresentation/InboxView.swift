@@ -200,12 +200,13 @@ public struct InboxConnection: Identifiable {
   let readOnly: Bool
   let canSend: Bool
   let assistance: AssistanceSettings?
+  let readOnOpen: ReadOnOpen?
   let reconnect: () async -> Void
 
   public init(
     address: String, worker: MailboxWorker, canSend: Bool = true,
     providerLabel: String? = nil, previousAliases: [String] = [],
-    assistance: AssistanceSettings? = nil,
+    assistance: AssistanceSettings? = nil, readOnOpen: ReadOnOpen? = nil,
     reconnect: @escaping () async -> Void
   ) {
     self.address = address
@@ -215,6 +216,7 @@ public struct InboxConnection: Identifiable {
     workers = [worker]
     readOnly = false
     self.assistance = assistance
+    self.readOnOpen = readOnOpen
     self.reconnect = reconnect
   }
 
@@ -228,6 +230,8 @@ public struct InboxConnection: Identifiable {
     // The windows of one account share its settings; each message uses its own mailbox's Profile.
     let shared = readOnlyInboxes.first?.assistance
     assistance = readOnlyInboxes.allSatisfy { $0.assistance === shared } ? shared : nil
+    // One account's mailboxes read the same storage.
+    readOnOpen = readOnlyInboxes.first?.readOnOpen
     reconnect = {}
   }
 

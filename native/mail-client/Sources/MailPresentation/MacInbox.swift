@@ -439,7 +439,8 @@
       }
       destination = start
       let opened = items.first { $0.id == start.scope } ?? items[0]
-      model = InboxModel(workers: opened.workers, assistance: opened.assistance)
+      model = InboxModel(
+        workers: opened.workers, assistance: opened.assistance, readOnOpen: opened.readOnOpen)
       // Pins and Unified Mailboxes name each selection's own folder; their rows scope it.
       let folder = saved?.selected?.folder.flatMap { $0 == "INBOX" ? nil : $0 }
       let anyFolder =
@@ -595,7 +596,8 @@
       if !keepingPending { pending = nil }
       // Leaving the view forgets its summary before the next render.
       model.dismissAssistance()
-      model = InboxModel(workers: listed.workers, assistance: listed.assistance)
+      model = InboxModel(
+        workers: listed.workers, assistance: listed.assistance, readOnOpen: listed.readOnOpen)
     }
 
     func go(_ next: Destination) {

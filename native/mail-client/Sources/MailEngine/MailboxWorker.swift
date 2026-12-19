@@ -657,10 +657,11 @@ public actor MailboxWorker {
     try await organize(action, rows: [row], in: inbox)
   }
 
-  /// Validate and append all intents against one document. Retrying a CAS never sends mail.
+  /// Validate and append all intents against one document. Retrying a CAS never sends mail. A
+  /// quiet change, as opening marks mail read, announces no refusal and keeps the latest Undo.
   func organize(
     _ action: GmailAction, rows: [Row], in inbox: Inbox, acknowledged: Int? = nil,
-    reportSpamFailure: (@Sendable () -> Void)? = nil
+    quiet: Bool = false, reportSpamFailure: (@Sendable () -> Void)? = nil
   ) async throws -> Undo? {
     guard let first = rows.first, Set(rows.map { $0.message.id }).count == rows.count,
       rows.allSatisfy({ $0.searchRevision == first.searchRevision })
@@ -696,12 +697,14 @@ public actor MailboxWorker {
           guard folderState != nil else { throw MailboxFailure.invalidated }
           try folderState?.enqueue(
             action, id: id, message: original, owner: owner,
-            choices: imap?.transport.imapChoices ?? [:])
+            choices: imap?.transport.imapChoices ?? [:], quiet: quiet)
         } else {
           guard folderState == nil, change.kind != .archive || message.inView("INBOX")
           else { throw MailboxFailure.invalidated }
           try state.validate(message)
-          pending.append(Pending(id: id, owner: owner, message: message, action: change))
+          pending.append(
+            Pending(
+              id: id, owner: owner, message: message, action: change, quiet: quiet ? true : nil))
         }
         if change.kind == .spam || (message.inView("INBOX") && change.remove.contains("INBOX")) {
           let original =
@@ -721,6 +724,7 @@ public actor MailboxWorker {
       if let folderState { state = folderState.snapshot() } else { state.pending = pending }
       return items
     }
+    if quiet { return nil }
     undoable[inbox.id] = nil
     if change.destination != nil {
       // A newer move supersedes a grouped restore if any of its messages moved again.

@@ -72,7 +72,7 @@ extension InboxConnection {
   }
 
   func model() -> InboxModel {
-    InboxModel(workers: workers, readOnly: readOnly, assistance: assistance)
+    InboxModel(workers: workers, readOnly: readOnly, assistance: assistance, readOnOpen: readOnOpen)
   }
 }
 
@@ -246,7 +246,9 @@ struct InboxFilter: Equatable {
     inbox.select(nil)
     inbox =
       combined
-      ? InboxModel(workers: profileMailboxes.map(\.worker), preferences: preferences)
+      ? InboxModel(
+        workers: profileMailboxes.map(\.worker), preferences: preferences,
+        readOnOpen: connection.readOnOpen)
       : connection.model()
     if let previous = notices[connection.profileBookmark] {
       inbox.notices = previous
