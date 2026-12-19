@@ -77,12 +77,18 @@ extension AppleSession: PreferenceOperations {
     try read { try vault.profiles(account: account) }
   }
 
-  public func editProfile(account: String, profile: ProfileDetails, creating: Bool) throws {
+  public func editProfile(
+    account: String, profile: ProfileDetails, creating: Bool, settling: Set<String>
+  ) throws {
     try read {
       try vault.editProfile(
         account: account, id: profile.id, name: profile.name,
-        color: profile.color, icon: profile.icon, creating: creating)
+        color: profile.color, icon: profile.icon, creating: creating, settling: settling)
     }
+  }
+
+  public func requireProfileSupport() async throws {
+    try await run(vault.requireProfileSupport)
   }
 
   public func publishProfiles() async throws {

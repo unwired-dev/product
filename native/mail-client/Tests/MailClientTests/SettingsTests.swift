@@ -66,6 +66,108 @@ import Testing
     #expect(try places.place(token: "32") != nil)
   }
 
+  @Test @MainActor func macProfileEditsRunInTurnAndExplainRefusals() async throws {
+    let catalog = InterfaceCatalog(
+      directory: URL(filePath: #filePath).deletingLastPathComponent()
+        .appending(path: "../../../../packages/localization/catalogs.bundle").standardizedFileURL,
+      preferred: { ["en"] })
+    final class Saved {
+      var list: [ProfileDetails] = [
+        ("default", "", nil, nil, false, nil), ("work", "Work", nil, "laptop", false, nil),
+      ]
+      var refused = false
+      var settled = Set<String>()
+      var profiles: MacProfiles?
+    }
+    let saved = Saved()
+    let accounts: [MacProfiles.Account] = [
+      .init(profile: "default", provider: "mailProviders.gmail", needsSignIn: false),
+      .init(profile: "default", provider: "imap.providers.icloud", needsSignIn: false),
+      .init(profile: "work", provider: "mailProviders.microsoft-graph", needsSignIn: true),
+    ]
+    let profiles = MacProfiles(saved.list, accounts: accounts, catalog: catalog) {
+      original, edited, settling in
+      await Task.yield()
+      if saved.refused { throw SyncFailure.changed }
+      if let original {
+        let index = try #require(saved.list.firstIndex { $0.id == original.id })
+        // The vault refuses an edit that starts from a stale record.
+        guard saved.list[index] == original else { throw SyncFailure.changed }
+        saved.settled = settling
+        saved.list[index] = edited
+      } else {
+        saved.list.append(("family", edited.name, nil, nil, false, nil))
+      }
+      saved.profiles?.update(saved.list, accounts: accounts)
+    }
+    saved.profiles = profiles
+
+    #expect(profiles.name("default") == "Primary Profile")
+    #expect(!profiles.canEdit("default") && profiles.canEdit("work"))
+    let gmail = catalog.text("mailProviders.gmail")
+    let imap = catalog.text("imap.providers.icloud")
+    let microsoft = catalog.text("mailProviders.microsoft-graph")
+    #expect(profiles.connections("default") == "\(gmail), \(imap)")
+    #expect(profiles.detail("default", unread: 12) == "\(gmail) · \(imap) · 12 unread")
+    #expect(profiles.detail("default", unread: 0) == "\(gmail) · \(imap)")
+    #expect(profiles.detail("work", unread: 3) == "Needs sign-in · \(microsoft) · 3 unread")
+
+    // Both edits start before either is saved. The second keeps what the first changed.
+    async let renamed: Void = profiles.rename("work", from: "Work", to: "Office")
+    async let restyled: Void = profiles.restyle("work", color: "blue", icon: "firstLetter")
+    _ = try await (renamed, restyled)
+    let work = try #require(profiles["work"])
+    #expect(work.name == "Office" && work.color == "blue" && work.icon == nil)
+    #expect(!profiles.saving)
+
+    try await profiles.create(name: "Family")
+    #expect(profiles.list.map(\.id) == ["default", "work", "family"])
+    #expect(profiles.connections("family") == "No mailboxes")
+
+    saved.refused = true
+    await #expect(throws: SyncFailure.changed) {
+      try await profiles.rename("work", from: "Office", to: "Team")
+    }
+    #expect(profiles.name("work") == "Office" && !profiles.saving)
+    #expect(
+      profiles.refusal(.rename, SyncFailure.changed)
+        == ("Rename Profile", catalog.text("profiles.changed")))
+    #expect(
+      profiles.refusal(.new, SyncFailure.rejected)
+        == ("New Profile", catalog.text("profiles.newFailed")))
+    // A refused edit does not block the next one.
+    saved.refused = false
+    // A name typed over one that has since changed elsewhere never replaces it.
+    await #expect(throws: SyncFailure.changed) {
+      try await profiles.rename("work", from: "Work", to: "Wor")
+    }
+    try await profiles.rename("work", from: "Office", to: "Team")
+    #expect(profiles.name("work") == "Team")
+
+    // Only an edit of the contested field reports the conflict.
+    let index = try #require(saved.list.firstIndex { $0.id == "work" })
+    saved.list[index].competing = ["name": "Studio"]
+    profiles.update(saved.list, accounts: accounts)
+    try await profiles.restyle("work", color: "pink")
+    #expect(saved.settled == ["color"])
+    await #expect(throws: SyncFailure.changed) {
+      try await profiles.rename("work", from: "Team", to: "Atelier")
+    }
+    // Confirming the shown name settles the name alone. Without a conflict it saves nothing.
+    #expect(saved.settled == ["name"])
+    saved.list[index].competing = ["color": ""]
+    profiles.update(saved.list, accounts: accounts)
+    saved.settled = []
+    try await profiles.rename("work", from: "Atelier", to: "Atelier")
+    #expect(saved.settled.isEmpty)
+    // A name field that repeats its finished rename is not a conflict.
+    try await profiles.rename("work", from: "Team", to: "Atelier")
+    #expect(saved.settled.isEmpty)
+    #expect(
+      profiles.refusal(.new, SyncFailure.upgradeRequired)
+        == (catalog.text("profiles.upgradeTitle"), catalog.text("profiles.upgradeMessage")))
+  }
+
   @Test @MainActor func shippedCatalogAndRegionalFallback() throws {
     let source = URL(filePath: #filePath).deletingLastPathComponent()
       .appending(path: "../../../../packages/localization").standardizedFileURL

@@ -444,12 +444,7 @@
   #if REGISTRATION
     extension ApplicationSession {
       func providerName(_ mailbox: SessionMailbox?, address: String) -> String {
-        let domain = address.split(separator: "@").last?.lowercased() ?? ""
-        let icloud =
-          mailbox?.consent == nil && ["icloud.com", "me.com", "mac.com"].contains(domain)
-        return catalog.text(
-          icloud
-            ? "imap.providers.icloud" : "mailProviders." + (mailbox?.consent?.rawValue ?? "imap"))
+        catalog.text(Self.providerKey(mailbox, address: address))
       }
     }
 

@@ -37,25 +37,26 @@
 
   public struct MacProfileAvatar: View {
     // Same curated identifiers as mail-core's profile-windows.ts.
-    private static let symbols = [
+    public static let symbols = [
       "person": "person.fill", "people": "person.2", "laptop": "laptopcomputer",
       "book": "text.book.closed", "airplane": "airplane", "cart": "cart",
       "paintbrush": "paintbrush", "star": "star",
     ]
     @Environment(\.colorScheme) private var scheme
     private let name: String
-    private let style: (icon: String?, color: String?)?
+    private let icon, color: String?
     private let size: CGFloat
 
-    public init(name: String, style: (icon: String?, color: String?)?, size: CGFloat) {
+    public init(name: String, icon: String?, color: String?, size: CGFloat) {
       self.name = name
-      self.style = style
+      self.icon = icon
+      self.color = color
       self.size = size
     }
 
     public var body: some View {
       Group {
-        if let symbol = Self.symbols[style?.icon ?? ""] {
+        if let symbol = Self.symbols[icon ?? ""] {
           Image(systemName: symbol).symbolRenderingMode(.monochrome).font(.system(size: 10))
             .accessibilityHidden(true)
         } else {
@@ -63,15 +64,61 @@
             .accessibilityHidden(true)
         }
       }.foregroundStyle(.white).frame(width: size, height: size)
-        .background(MailColors(scheme: scheme).profile(style?.color ?? "graphite"), in: Circle())
+        .background(MailColors(scheme: scheme).profile(color ?? "graphite"), in: Circle())
+    }
+  }
+
+  private struct MacProfileSwitcher: View {
+    let inbox: MacInbox
+    let colors: MailColors
+    @State private var frame = CGRect.zero
+    @State private var open = false
+
+    var body: some View {
+      let catalog = inbox.catalog
+      let details = inbox.profiles?[inbox.profile]
+      let name = inbox.profiles?.name(inbox.profile) ?? inbox.profile
+      Button {
+        // Returns when the menu closes.
+        open = true
+        inbox.showProfiles(frame)
+        open = false
+      } label: {
+        HStack(spacing: 8) {
+          MacProfileAvatar(name: name, icon: details?.icon, color: details?.color, size: 22)
+          Text(name).fontWeight(.semibold).lineLimit(1)
+          Spacer(minLength: 0)
+          Image(systemName: "chevron.down").font(.system(size: 10))
+            .foregroundStyle(colors.secondary).accessibilityHidden(true)
+        }.padding(.horizontal, 8).frame(height: 28)
+          .contentShape(Rectangle())
+      }
+      .buttonStyle(SwitcherStyle(open: open, colors: colors))
+      .onGeometryChange(for: CGRect.self) {
+        $0.frame(in: .global)
+      } action: {
+        frame = $0
+      }
+      .accessibilityLabel(catalog.text("profiles.mailProfile"))
+      .accessibilityValue(
+        [
+          name, catalog.text("profiles.icons." + (details?.icon ?? "firstLetter")),
+          catalog.text("profiles.colors." + (details?.color ?? "graphite")),
+        ].joined(separator: ", ")
+      )
+      .padding(.top, 6).padding(.bottom, 2)
     }
   }
 
   /// Keeps the label's color while its menu is open and deepens the fill instead.
   private struct SwitcherStyle: ButtonStyle {
+    let open: Bool
+    let colors: MailColors
+
     func makeBody(configuration: Configuration) -> some View {
       configuration.label.background(
-        Color.primary.opacity(configuration.isPressed ? 0.06 : 0), in: .rect(cornerRadius: 6))
+        open || configuration.isPressed ? colors.selection : colors.quiet,
+        in: .rect(cornerRadius: 6))
     }
   }
 
@@ -202,9 +249,9 @@
     private(set) var query = ""
     public private(set) var searchRequest = 0
     public var updatedAt: Date?
-    public var profiles: [String: String] = [:]
-    public var profileStyle: (icon: String?, color: String?)?
-    public var switchProfile: (String) -> Void = { _ in }
+    public var profiles: MacProfiles?
+    /// Opens the Profile menu below the switcher's frame in the window.
+    public var showProfiles: (CGRect) -> Void = { _ in }
     public var settings: () -> Void = {}
     public var manageProfiles: () -> Void = {}
     public var moveTo: () -> Void = {}
@@ -644,7 +691,8 @@
               .accessibilityHidden(true)
             Text(catalog.text("inbox.noMailboxes")).font(.system(size: 15, weight: .semibold))
             Text(
-              catalog.text("inbox.noMailboxesDetail", values: ["profile": profiles[profile] ?? ""])
+              catalog.text(
+                "inbox.noMailboxesDetail", values: ["profile": profiles?.name(profile) ?? ""])
             )
             .frame(maxWidth: 260).multilineTextAlignment(.center)
             Button(action: manageProfiles) {
@@ -665,47 +713,7 @@
     }
 
     func profileMenu(colors: MailColors) -> some View {
-      let icon = profileStyle?.icon ?? "firstLetter"
-      let color = profileStyle?.color ?? "graphite"
-      let name = profiles[profile] ?? profile
-      let appearance = outgoing.map {
-        [
-          name, $0.catalog.text("profiles.icons." + icon),
-          $0.catalog.text("profiles.colors." + color),
-        ]
-        .joined(separator: ", ")
-      }
-      return Menu {
-        Picker(
-          catalog.text("profiles.mailProfile"),
-          selection: Binding(get: { self.profile }, set: { self.switchProfile($0) })
-        ) {
-          ForEach(profiles.keys.sorted(), id: \.self) { key in
-            Text(self.profiles[key] ?? key).tag(key)
-          }
-        }
-        .pickerStyle(.inline).labelsHidden()
-        if let catalog = outgoing?.catalog {
-          Divider()
-          Button(
-            catalog.text("profiles.manage"), systemImage: "gearshape", action: manageProfiles
-          ).labelStyle(.titleAndIcon)
-        }
-      } label: {
-        HStack(spacing: 8) {
-          MacProfileAvatar(name: name, style: profileStyle, size: 22)
-          Text(name).fontWeight(.semibold).lineLimit(1)
-          Spacer(minLength: 0)
-          Image(systemName: "chevron.down").font(.system(size: 10)).foregroundStyle(
-            colors.secondary)
-        }.padding(.horizontal, 8).frame(height: 28)
-          .background(colors.quiet, in: .rect(cornerRadius: 6))
-          .contentShape(Rectangle())
-      }
-      .menuStyle(.button).buttonStyle(SwitcherStyle()).menuIndicator(.hidden)
-      .accessibilityLabel(catalog.text("profiles.mailProfile"))
-      .accessibilityValue(appearance ?? name)
-      .padding(.top, 6).padding(.bottom, 2)
+      MacProfileSwitcher(inbox: self, colors: colors)
     }
 
     func sidebarActions(colors: MailColors) -> some View {

@@ -246,7 +246,9 @@ a divergent edit keeps both choices locally. Resolving it requires the latest
 pair of choices, including for preview length. Only the chosen value and timestamp travel inside the encrypted
 record. A [Profile](../adr/profiles.md) name, color or icon can likewise conflict.
 Uncontested fields still publish. Resolving a conflict requires saving against the
-latest pair of choices. Hidden suggestions retain their timestamp rule. Sender and domain unblocks
+latest pair of choices. Choosing a Profile name, color or icon, also the same one again,
+settles only that field. Editing a Profile keeps open mail
+and Drafts valid; moving a mailbox or removing its Profile does not. Hidden suggestions retain their timestamp rule. Sender and domain unblocks
 win timestamp ties. Move receipts, counts and the Badge and sound switch stay local.
 
 Both Swift targets copy the [shared catalogs](../localization.md). The installation's
@@ -1167,6 +1169,13 @@ supported commands. [#4379](https://github.com/unwired-dev/product/issues/4379),
 [#4381](https://github.com/unwired-dev/product/issues/4381) and
 [#4382](https://github.com/unwired-dev/product/issues/4382) track what the approved
 frames show beyond them in the composer, Settings, message commands, Drafts and Outbox.
+
+The Profile menu is an `NSMenu` under the Profile Switcher, with each Profile's monogram,
+providers, unread count and sign-in state. Every Inbox window and Settings share one
+`MacProfiles`, so an edit shows in all of them. Edits run in turn, and each is saved in the
+vault before it is published. A failed publication keeps the edit for the next activation.
+The Default Profile has no record, so its name, color and icon cannot change. The pilot
+keeps its edits in memory until it quits.
 
 Expand and Return pass a saved revision
 to a new editor. A refused transfer leaves the source editable and Retry
