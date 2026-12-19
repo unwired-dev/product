@@ -35,10 +35,9 @@ write it.
   gives a value, use the system default and record the gap in the PR.
 - **Text size:** a line that can hold a sender, an address or a file name keeps
   `lineLimit(1)` only below the accessibility sizes
-  (`dynamicTypeSize.isAccessibilitySize`), and a glyph sized in points scales
-  with `@ScaledMetric`. On the Mac, `dynamicTypeSize` and `@ScaledMetric` do not
-  scale text, so an AppKit text view scales its DESIGN.md size by
-  `NSFont.preferredFont(forTextStyle:)`, as the composer body does.
+  (`dynamicTypeSize.isAccessibilitySize`). On the Mac, `dynamicTypeSize` and
+  `@ScaledMetric` do not scale text, so an AppKit text view scales its DESIGN.md
+  size by `NSFont.preferredFont(forTextStyle:)`, as the composer body does.
 - **Weight:** make text bold with `bold()`. Use `fontWeight(_:)` for the other
   weights DESIGN.md asks for, such as semibold and medium.
 - **Size:** read the available space with `containerRelativeFrame`,

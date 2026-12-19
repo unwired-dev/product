@@ -243,8 +243,6 @@ struct MailWindow<Document: View, Settings: View>: View {
   @Environment(\.colorScheme) private var scheme
   @Environment(\.dynamicTypeSize) private var type
   #if os(iOS)
-    /// Grows the Mailboxes avatar with the text beside it.
-    @ScaledMetric(relativeTo: .body) private var avatarScale: CGFloat = 1
     @Environment(\.horizontalSizeClass) private var size
     private var compact: Bool { size == .compact }
     private var scale: CGFloat { compact ? 1 : 1.15 }
@@ -398,7 +396,8 @@ struct MailWindow<Document: View, Settings: View>: View {
           ScrollView {
             VStack(alignment: .leading, spacing: 0) {
               HStack(spacing: 8 * scale) {
-                let diameter = (scale == 1 ? 22 : 28) * avatarScale
+                // The #2193 frames keep this 28pt monogram at the largest text size too.
+                let diameter: CGFloat = scale == 1 ? 22 : 28
                 Image(systemName: "person.fill")
                   .font(.system(size: diameter / 2))
                   .foregroundStyle(colors.accentOnFill)
