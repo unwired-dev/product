@@ -124,7 +124,7 @@ extension InterfaceCatalog {
     var body: some View {
       let colors = MailColors(scheme: scheme)
       if model.canUndo {
-        HStack(spacing: 16) {
+        HStack(spacing: MailSpacing.l) {
           ChangeLabel(change: model.lastChange, catalog: catalog).foregroundStyle(colors.primary)
           // The action is accent/ink in Light and text/primary in Dark (DESIGN.md › Toast).
           let blocked = mobile?.palette == true || mobile?.composer != nil
@@ -135,7 +135,7 @@ extension InterfaceCatalog {
             .opacity(blocked ? 0.4 : 1)
         }
         .fontWeight(.semibold).padding(.horizontal, 18)
-        .frame(minHeight: 48).glassEffect().padding(.bottom, 12)
+        .frame(minHeight: 48).glassEffect().padding(.bottom, MailSpacing.m)
       }
     }
   }
@@ -155,79 +155,6 @@ struct ChangeLabel: View {
     case .toggleRead: Label(catalog.text("inbox.changed.toggleRead"), systemImage: "envelope")
     }
   }
-}
-
-// Shared mail-core content and graphite tokens, in sRGB.
-public nonisolated struct MailColors {
-  public init(scheme: ColorScheme) { self.scheme = scheme }
-  let scheme: ColorScheme
-  private func token(_ light: Int, _ dark: Int) -> Color {
-    let rgb = scheme == .light ? light : dark
-    return Color(
-      red: Double(rgb >> 16) / 255, green: Double((rgb >> 8) & 255) / 255,
-      blue: Double(rgb & 255) / 255)
-  }
-
-  public var content: Color { token(0xFFFFFF, 0x1E1E1E) }
-  public var primary: Color { (scheme == .light ? Color.black : .white).opacity(0.85) }
-  public var secondary: Color { token(0x4F4F54, 0xB0B0B5) }
-  public var accent: Color { token(0x3A3D44, 0x6A6E78) }
-  public var ink: Color { token(0x3A3D44, 0xC8CBD2) }
-  public var destructive: Color { token(0xD70015, 0xFF6961) }
-  public var selection: Color { ink.opacity(scheme == .light ? 0.12 : 0.16) }
-  public var panel: Color { token(0xF8F8F8, 0x1A1A1A) }
-  public var focusRing: Color { accent.opacity(scheme == .light ? 0.32 : 0.28) }
-  public var quiet: Color { scheme == .light ? .black.opacity(0.05) : .white.opacity(0.06) }
-  /// A control on a selected row, darker so its white label keeps its contrast.
-  var selectedQuiet: Color { .black.opacity(0.2) }
-  var unread: Color { token(0x3A3D44, 0x7A7E88) }
-  /// For a line on a sidebar, panel or filled card, where `rule` is too faint.
-  public var separator: Color { (scheme == .light ? Color.black : .white).opacity(0.1) }
-  public var rule: Color { token(0xE5E5E5, 0x353535) }
-  public var monogram: Color { token(0x15171B, 0x6A6E78) }
-  public var warning: Color { token(0x9A5B00, 0xFFB340) }
-  public func profile(_ name: String) -> Color {
-    switch name {
-    case "blue": token(0x0A58CA, 0x3B6FD6)
-    case "brown": token(0x7A5C3E, 0x8C6A4A)
-    case "green": token(0x237A3A, 0x2A8443)
-    case "indigo": token(0x3634A3, 0x5E5CE6)
-    case "pink": token(0xC2185B, 0xD6336C)
-    case "purple": token(0x8944AB, 0x9558BB)
-    case "teal": token(0x0E7490, 0x117C97)
-    default: monogram
-    }
-  }
-  public var control: Color { scheme == .light ? .black.opacity(0.08) : .white.opacity(0.07) }
-  var track: Color { scheme == .light ? .black.opacity(0.09) : .white.opacity(0.16) }
-  var filterSheet: Color { token(0xF8F8F8, 0x1A1A1A) }
-  var filterRow: Color { token(0xEBEBEB, 0x272727) }
-  var commandField: Color { token(0xF2F2F2, 0x2B2B2B) }
-  public var disabledText: Color { token(0x60626A, 0xA2A5AE) }
-  public var disabledFill: Color {
-    scheme == .light ? token(0x3A3D44, 0).opacity(0.1) : .white.opacity(0.08)
-  }
-  public var onDevice: Color { token(0xA3321F, 0xFF9E88) }
-  var onDeviceSurface: Color { token(0xFBEEEA, 0x3A2420) }
-  /// Tints iPhone and iPad Liquid Glass, so that it reads as the panel surface over content.
-  public var glassTint: Color { token(0xC6C6C6, 0x3B3B3B) }
-  // Brand surfaces look the same in Light and Dark.
-  public static let brandDeep = Color(red: 21.0 / 255, green: 23.0 / 255, blue: 27.0 / 255)
-  public static let brandWell = Color.white.opacity(0.08)
-  public static let brandWellBorder = Color.white.opacity(0.16)
-  public static let brandAction = Color.white.opacity(0.12)
-  public static let brandDisabledFill = Color.white.opacity(0.1)
-  public static let brandDisabledInk = Color(
-    red: 154.0 / 255, green: 158.0 / 255, blue: 167.0 / 255)
-  var avatar: Color { token(0xF1F1F4, 0x2C2C2E) }
-  var avatarEdge: Color { token(0xD8D8DB, 0x424243) }
-  /// Text and symbols on an `accent` fill, such as a selected row.
-  public var accentOnFill: Color { .white }
-  /// Dims the content behind a touch card, such as the iPad New Message card.
-  var scrim: Color { .black.opacity(scheme == .light ? 0.22 : 0.4) }
-  var cardShadow: Color { .black.opacity(0.22) }
-  /// Above the Mac composer dock's top edge.
-  var dockShadow: Color { .black.opacity(0.08) }
 }
 
 public struct InboxConnection: Identifiable {
@@ -314,13 +241,14 @@ struct MailWindow<Document: View, Settings: View>: View {
   #if os(iOS)
     @Environment(\.horizontalSizeClass) private var size
     private var compact: Bool { size == .compact }
-    private var scale: CGFloat { compact ? 1 : 1.15 }
+    private var scale: CGFloat { compact ? 1 : MailScale.ipadList }
   #else
     private var compact: Bool { false }
     private var scale: CGFloat { 1 }
   #endif
 
   private var colors: MailColors { MailColors(scheme: scheme) }
+  private var text: MailType { scale == 1 ? .standard : .ipadList }
   /// The selection always names one of `connections`, which a window never changes.
   private var current: InboxConnection {
     connections.first { $0.id == connection } ?? connections[0]
@@ -464,7 +392,7 @@ struct MailWindow<Document: View, Settings: View>: View {
         #else
           ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-              HStack(spacing: 8 * scale) {
+              HStack(spacing: MailSpacing.s * scale) {
                 // The #2193 frames keep this 28pt monogram at the largest text size too.
                 let diameter: CGFloat = scale == 1 ? 22 : 28
                 Image(systemName: "person.fill")
@@ -477,22 +405,23 @@ struct MailWindow<Document: View, Settings: View>: View {
                   catalog.text(mobile?.hasAccount == true ? "profiles.title" : "profiles.sample")
                 ).fontWeight(.semibold)
               }
-              .padding(.leading, 8)
+              .padding(.leading, MailSpacing.s)
               .frame(minHeight: 32 * scale)
-              .padding(.top, scale == 1 ? 4 : 10)
+              .padding(.top, scale == 1 ? MailSpacing.xs : 10)
               let section = catalog.text("mailboxes.title")
-              Text(section).font(scale == 1 ? .subheadline : .footnote)
+              Text(section).font(text.subheadline)
                 .fontWeight(.semibold).foregroundStyle(colors.secondary)
-                .padding(.leading, 8).padding(.top, 14).padding(.bottom, 4)
+                .padding(.leading, MailSpacing.s).padding(.top, 14).padding(.bottom, MailSpacing.xs)
               if let mobile {
                 Button(mobile.catalog.text("inbox.allInboxes"), systemImage: "tray.2") {
                   mobile.navigate(.allInboxes)
                 }
                 .fontWeight(mobile.allInboxes ? .semibold : .regular)
-                .buttonStyle(.plain).padding(.horizontal, 8)
+                .buttonStyle(.plain).padding(.horizontal, MailSpacing.s)
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 .background(
-                  mobile.allInboxes ? colors.ink.opacity(0.12) : .clear, in: .rect(cornerRadius: 7)
+                  mobile.allInboxes ? colors.ink.opacity(0.12) : .clear,
+                  in: .rect(cornerRadius: MailRadius.row)
                 )
                 .accessibilityAddTraits(mobile.allInboxes ? .isSelected : [])
               }
@@ -505,11 +434,11 @@ struct MailWindow<Document: View, Settings: View>: View {
                     Image(systemName: "tray").foregroundStyle(colors.ink).accessibilityHidden(true)
                     Text(item.name(catalog)).fontWeight(active ? .semibold : .regular)
                   }
-                  .padding(.horizontal, 8)
+                  .padding(.horizontal, MailSpacing.s)
                   .frame(maxWidth: .infinity, minHeight: scale == 1 ? 28 : 44, alignment: .leading)
                   .background(
                     active ? colors.selection : .clear,
-                    in: RoundedRectangle(cornerRadius: 6 * scale)
+                    in: RoundedRectangle(cornerRadius: MailRadius.control * scale)
                   )
                   .contentShape(Rectangle())
                 }
@@ -517,9 +446,9 @@ struct MailWindow<Document: View, Settings: View>: View {
                 .accessibilityAddTraits(active ? .isSelected : [])
               }
             }
-            .font(scale == 1 ? .body : .subheadline)
+            .font(text.body)
             .foregroundStyle(colors.primary)
-            .padding(.horizontal, 16 * scale)
+            .padding(.horizontal, MailSpacing.l * scale)
           }
           if let mobile {
             VStack(alignment: .leading, spacing: 0) {
@@ -717,7 +646,7 @@ struct MailWindow<Document: View, Settings: View>: View {
               .opacity(mobile.movePicker ? 0 : 1)
             }
           }
-          .padding(.horizontal, 14 * scale).padding(.top, narrow ? 8 : 14)
+          .padding(.horizontal, 14 * scale).padding(.top, narrow ? MailSpacing.s : 14)
           listContents(narrow: narrow).frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(colors.content.ignoresSafeArea())
@@ -734,8 +663,8 @@ struct MailWindow<Document: View, Settings: View>: View {
       let stacked = type.isAccessibilitySize
       let layout =
         stacked
-        ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
-        : AnyLayout(HStackLayout(spacing: 12))
+        ? AnyLayout(VStackLayout(alignment: .leading, spacing: MailSpacing.m))
+        : AnyLayout(HStackLayout(spacing: MailSpacing.m))
       return layout {
         Image(systemName: "hand.draw").font(.body).foregroundStyle(colors.ink)
           .frame(width: 26).accessibilityHidden(true)
@@ -759,8 +688,10 @@ struct MailWindow<Document: View, Settings: View>: View {
         .buttonStyle(.plain).accessibilityLabel(catalog.text("commands.dismissHint"))
         .frame(maxWidth: stacked ? .infinity : nil, alignment: .trailing)
       }
-      .padding(.leading, 16).padding(.trailing, stacked ? 8 : -8).padding(.vertical, 12)
-      .background(colors.quiet, in: .rect(cornerRadius: 10)).padding(.bottom, 8)
+      .padding(.leading, MailSpacing.l).padding(.trailing, stacked ? MailSpacing.s : -MailSpacing.s)
+      .padding(.vertical, MailSpacing.m)
+      .background(colors.quiet, in: .rect(cornerRadius: MailRadius.card))
+      .padding(.bottom, MailSpacing.s)
     }
   #endif
 
@@ -784,9 +715,9 @@ struct MailWindow<Document: View, Settings: View>: View {
           if !compact && !searching {
             #if os(iOS)
               Text(catalog.text(mobile?.allInboxes == true ? "inbox.allInboxes" : "inbox.title"))
-                .font(.headline).frame(minHeight: 23).padding(.top, narrow ? 0 : 7)
+                .font(text.title3Emphasized).frame(minHeight: 23).padding(.top, narrow ? 0 : 7)
             #endif
-            Text(subtitle).font(scale == 1 ? .subheadline : .footnote).foregroundStyle(
+            Text(subtitle).font(text.subheadline).foregroundStyle(
               colors.secondary)
           }
           if model.readOnly && !snapshot.coverage.isEmpty {
@@ -811,7 +742,9 @@ struct MailWindow<Document: View, Settings: View>: View {
         #if os(iOS)
           .padding(.top, searching || showHint || (!compact && mobile != nil) ? 0 : 11)
         #endif
-        .padding(.bottom, searching ? (compact ? 4 : 3) : (showHint ? 8 : 10)).padding(
+        .padding(
+          .bottom, searching ? (compact ? MailSpacing.xs : 3) : (showHint ? MailSpacing.s : 10)
+        ).padding(
           .horizontal, 14 * scale)
         #if os(iOS)
           if searching, let mobile, !mobile.allInboxes, mobile.profileMailboxes.count > 1 {
@@ -821,7 +754,8 @@ struct MailWindow<Document: View, Settings: View>: View {
               Text(scene.catalog.text("search.currentMailbox")).tag(false)
             }
             .pickerStyle(.segmented)
-            .frame(minHeight: 44).padding(.horizontal, 16).padding(.bottom, compact ? 33 : 20)
+            .frame(minHeight: 44).padding(.horizontal, MailSpacing.l).padding(
+              .bottom, compact ? 33 : MailSpacing.xl)
           }
         #endif
         ScrollViewReader { proxy in
@@ -868,13 +802,13 @@ struct MailWindow<Document: View, Settings: View>: View {
                     Text(day).fixedSize().accessibilityAddTraits(.isHeader)
                     colors.rule.frame(height: 1)
                   }
-                  .font(compact || scale > 1 ? .footnote : .subheadline)
+                  .font(compact ? .footnote : text.subheadline)
                   .fontWeight(.semibold).foregroundStyle(colors.secondary)
                   .frame(minHeight: compact ? 38 : 32 * scale)
-                  .padding(.horizontal, compact ? 4 : 10 * scale)
+                  .padding(.horizontal, compact ? MailSpacing.xs : 10 * scale)
                   #if os(macOS)
                     // The frames leave 4pt more above each later day than above the first.
-                    .padding(.top, index == 0 ? 0 : 4)
+                    .padding(.top, index == 0 ? 0 : MailSpacing.xs)
                   #endif
                 }
                 messageRow(row, separator: marks.separator).id(row.id)
@@ -883,7 +817,7 @@ struct MailWindow<Document: View, Settings: View>: View {
                 Color.clear.frame(height: 0).accessibilityHidden(true)
                   .task(id: page) { await model.showOlder(page) }
               }
-            }.padding(.horizontal, compact ? 16 : 6 * scale)
+            }.padding(.horizontal, compact ? MailSpacing.l : 6 * scale)
           }
           #if os(macOS)
             .onChange(of: model.selection) { if let id = model.selection { proxy.scrollTo(id) } }
@@ -900,7 +834,7 @@ struct MailWindow<Document: View, Settings: View>: View {
                     connection == nil
                     ? catalog.text("inbox.allInboxes") : current.address
                   Text(catalog.text("inbox.emptyDetail", values: ["scope": scope]))
-                  .multilineTextAlignment(.center).padding(.horizontal, 16)
+                  .multilineTextAlignment(.center).padding(.horizontal, MailSpacing.l)
                 }.foregroundStyle(colors.secondary).padding(.top, 35)
               }
             }
@@ -922,7 +856,7 @@ struct MailWindow<Document: View, Settings: View>: View {
         #if os(macOS)
           ToolbarItem(placement: .navigation) {
             Text(desktop?.title ?? catalog.text("inbox.title"))
-              .font(.title3.weight(.semibold)).lineLimit(1)
+              .font(text.title3Emphasized).lineLimit(1)
               .padding(.leading, 9).padding(.top, 10)
           }
           .sharedBackgroundVisibility(.hidden)
@@ -1015,7 +949,7 @@ struct MailWindow<Document: View, Settings: View>: View {
         VStack(alignment: .leading, spacing: scale > 1 ? 2 * scale : compact ? 2 : 1) {
           HStack {
             resultText(message.sender)
-              .font(compact || scale == 1 ? .body : .subheadline)
+              .font(text.body)
               .fontWeight(strongSender ? .semibold : .regular)
             Spacer()
             HStack(spacing: 5) {
@@ -1032,7 +966,7 @@ struct MailWindow<Document: View, Settings: View>: View {
                     .accessibilityHidden(true)
                 }
               #endif
-              Text(time).font(compact || scale == 1 ? .subheadline : .footnote)
+              Text(time).font(text.subheadline)
                 .foregroundStyle(selected ? colors.accentOnFill : colors.secondary)
             }
             #if os(iOS)
@@ -1068,16 +1002,19 @@ struct MailWindow<Document: View, Settings: View>: View {
             preview
           #endif
         }
-        .font(compact || scale != 1 ? .subheadline : .body)
+        .font(compact ? .subheadline : text.body)
         .lineLimit(type.isAccessibilitySize ? nil : 1)
       }
       .foregroundStyle(selected ? colors.accentOnFill : colors.primary)
       .fontWeight(.regular)
-      .padding(.leading, compact ? 2 : 8 * scale)
-      .padding(.trailing, compact ? 0 : 12 * scale)
-      .padding(.vertical, compact ? 12 : 7 * scale)
+      .padding(.leading, compact ? 2 : MailSpacing.s * scale)
+      .padding(.trailing, compact ? 0 : MailSpacing.m * scale)
+      .padding(.vertical, compact ? MailSpacing.m : 7 * scale)
       .frame(minHeight: compact ? 97 : rowHeight * scale)
-      .background(selected ? colors.accent : .clear, in: RoundedRectangle(cornerRadius: 7 * scale))
+      .background(
+        selected ? colors.accent : .clear,
+        in: RoundedRectangle(cornerRadius: MailRadius.row * scale)
+      )
       .overlay(alignment: .bottom) {
         if separator && !selected { colors.rule.frame(height: 1) }
       }

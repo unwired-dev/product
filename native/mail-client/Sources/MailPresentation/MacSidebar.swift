@@ -135,7 +135,7 @@
     var body: some View {
       ScrollView {
         VStack(alignment: .leading, spacing: 0) {
-          inbox.profileMenu(colors: colors).padding(.bottom, 4)
+          inbox.profileMenu(colors: colors).padding(.bottom, MailSpacing.xs)
           section("favorites", catalog.text("mailboxes.favorites")) {
             row(
               SidebarRow(
@@ -169,7 +169,7 @@
             }
           }
         }
-        .font(.body).foregroundStyle(colors.primary).padding(.horizontal, 16)
+        .font(.body).foregroundStyle(colors.primary).padding(.horizontal, MailSpacing.l)
       }
     }
 
@@ -187,7 +187,7 @@
             .font(.system(size: 10)).frame(width: 12).accessibilityHidden(true)
         }
         .font(.subheadline.weight(.semibold)).foregroundStyle(colors.secondary)
-        .padding(.horizontal, 8).padding(.bottom, 5)
+        .padding(.horizontal, MailSpacing.s).padding(.bottom, 5)
         .frame(maxWidth: .infinity, minHeight: 30, alignment: .bottomLeading)
         .contentShape(Rectangle())
       }
@@ -203,7 +203,7 @@
       return Button {
         inbox.open(row.destination)
       } label: {
-        HStack(spacing: 8) {
+        HStack(spacing: MailSpacing.s) {
           Image(systemName: row.symbol).font(.system(size: 13)).frame(width: 16)
             .foregroundStyle(colors.ink).accessibilityHidden(true)
           Text(row.title).fontWeight(active ? .semibold : .regular).lineLimit(1)
@@ -218,9 +218,9 @@
             .accessibilityHidden(true)
           }
         }
-        .padding(.horizontal, 8)
+        .padding(.horizontal, MailSpacing.s)
         .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
-        .background(active ? colors.selection : .clear, in: .rect(cornerRadius: 6))
+        .background(active ? colors.selection : .clear, in: .rect(cornerRadius: MailRadius.control))
         .contentShape(Rectangle())
       }
       .buttonStyle(.plain)
