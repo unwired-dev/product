@@ -1526,7 +1526,8 @@ Declare one as [`Identifier`](../../native/mail-client/Sources/MailDomain/Identi
 of its owner, as `Draft.ID` and `MailboxScope.Connection.ID` do. It is never
 empty and is encoded as the bare string, so stored documents and Private Sync
 records keep their format. Use its `rawValue` only where a value leaves the
-typed code: the vault, a notification's `userInfo`, a document key or a digest.
+typed code: the vault, a notification's `userInfo`, a digest, or a document or
+composite key.
 
 Keep the semantic document, safe display values and immutable, `Sendable`
 snapshots here. Keep SDK objects, credential-bearing transport envelopes, private
