@@ -93,8 +93,8 @@
     private let colors = AccountColors()
 
     var body: some View {
-      Image(systemName: "chevron.right").font(.footnote.weight(.semibold))
-        .foregroundStyle(regular ? AnyShapeStyle(colors.primary) : AnyShapeStyle(.tertiary))
+      Image(systemName: "chevron.right").fontWeight(.semibold)
+        .foregroundStyle(regular ? AnyShapeStyle(colors.secondary) : AnyShapeStyle(.tertiary))
         .accessibilityHidden(true)
     }
   }
@@ -105,6 +105,7 @@
 
     var body: some View {
       Text(value).font(regular ? .footnote : .subheadline)
+        .lineHeight(.multiple(factor: regular ? 16 / 13 : 20 / 15))
         .foregroundStyle(AccountColors().secondary)
         .fixedSize(horizontal: false, vertical: true).padding(.horizontal, regular ? 14 : 16)
     }
@@ -126,7 +127,9 @@
             title: StoragePage.storage.title, detail: label("mailDetail"), regular: regular
           ) {
             HStack(spacing: regular ? 10 : 8) {
-              if let stored = model.stored { Text(size(stored.downloaded + stored.index)) }
+              if let stored = model.stored {
+                Text(size(stored.downloaded + stored.index)).fontWeight(regular ? .medium : nil)
+              }
               Chevron(regular: regular)
             }
           }
@@ -167,7 +170,7 @@
 
     var body: some View {
       ScrollView {
-        VStack(alignment: .leading, spacing: regular ? 8 : 10) {
+        VStack(alignment: .leading, spacing: regular ? 9.2 : 10.4) {
           switch page {
           case .storage: storage
           case .mailboxes: mailboxes
@@ -301,7 +304,7 @@
           } label: {
             StorageRow(title: label("mailboxes"), regular: regular) {
               HStack(spacing: regular ? 10 : 8) {
-                Text(selection)
+                Text(selection).fontWeight(regular ? .medium : nil)
                 Chevron(regular: regular)
               }
             }
