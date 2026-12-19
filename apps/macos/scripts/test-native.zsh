@@ -24,6 +24,9 @@ cleanup() {
       rm -rf "$HOME/Library/Containers/$bundle_id" || cleanup_exit=1
     fi
   fi
+  if [[ -n "${probe_derived_data:-}" ]]; then
+    rm -f "$probe_derived_data"/Build/Products/run-"${UNWIRED_TEST_ARTIFACTS:t}".xctestrun || cleanup_exit=1
+  fi
   rm -rf "$probe_dir" "$UNWIRED_TEST_ARTIFACTS/Mock.app" "$UNWIRED_TEST_ARTIFACTS/cleanup" || cleanup_exit=1
   if (( cleanup_exit == 0 )); then
     rm -rf "$UNWIRED_TEST_ARTIFACTS/Cleanup.app" || cleanup_exit=1
@@ -110,14 +113,16 @@ if (( use_probe_cache )); then
   probe_lock="${probe_derived_data}.lock"
   : >> "$probe_lock"
   zsystem flock -f probe_lock_fd "$probe_lock"
-  if [[ -f "$probe_derived_data/.built" && -d "$probe_derived_data/Build/Products/Debug/WindowProbe-Runner.app" ]]; then
+  probe_xctestruns=("$probe_derived_data"/Build/Products/WindowProbe_*.xctestrun(N))
+  if [[ -f "$probe_derived_data/.built" && -d "$probe_derived_data/Build/Products/Debug/WindowProbe-Runner.app" && $#probe_xctestruns -gt 0 ]]; then
     print "Reusing cached WindowProbe build: $probe_hash"
   else
-    rm -f "$probe_derived_data/.built"
+    rm -f "$probe_derived_data/.built" "$probe_derived_data"/Build/Products/WindowProbe_*.xctestrun(N)
     xcodebuild build-for-testing -project WindowProbe.xcodeproj -scheme WindowProbe \
       -destination 'platform=macOS' -derivedDataPath "$probe_derived_data" \
       CODE_SIGN_IDENTITY=- ARCHS=arm64 > "$UNWIRED_TEST_ARTIFACTS/build.log" 2>&1
-    if [[ -d "$probe_derived_data/Build/Products/Debug/WindowProbe-Runner.app" ]]; then
+    probe_xctestruns=("$probe_derived_data"/Build/Products/WindowProbe_*.xctestrun(N))
+    if [[ -d "$probe_derived_data/Build/Products/Debug/WindowProbe-Runner.app" && $#probe_xctestruns -gt 0 ]]; then
       : > "$probe_derived_data/.built"
     fi
   fi
@@ -127,6 +132,38 @@ else
     -destination 'platform=macOS' -derivedDataPath "$probe_derived_data" \
     CODE_SIGN_IDENTITY=- ARCHS=arm64 > "$UNWIRED_TEST_ARTIFACTS/build.log" 2>&1
 fi
+
+probe_xctestruns=("$probe_derived_data"/Build/Products/WindowProbe_*.xctestrun(N))
+if (( $#probe_xctestruns == 0 )); then
+  print -u2 "Missing WindowProbe xctestrun template in $probe_derived_data/Build/Products"
+  exit 1
+fi
+xctestrun_plan="$probe_derived_data/Build/Products/run-${UNWIRED_TEST_ARTIFACTS:t}.xctestrun"
+python3 -c '
+import os, plistlib, sys
+src, dst, target_name = sys.argv[1], sys.argv[2], sys.argv[3]
+keys = sys.argv[4:]
+with open(src, "rb") as f:
+    data = plistlib.load(f)
+updated = 0
+def patch(entry):
+    global updated
+    if isinstance(entry, dict):
+        env = entry.setdefault("EnvironmentVariables", {})
+        for k in keys:
+            env[k] = os.environ[k]
+        updated += 1
+if isinstance(data.get(target_name), dict):
+    patch(data[target_name])
+for cfg in data.get("TestConfigurations", []):
+    for target in cfg.get("TestTargets", []):
+        if target.get("BlueprintName") == target_name or target.get("ProductModuleName") == target_name:
+            patch(target)
+if updated == 0:
+    sys.exit(f"No {target_name} target found in {src}")
+with open(dst, "wb") as f:
+    plistlib.dump(data, f)
+' "$probe_xctestruns[1]" "$xctestrun_plan" WindowProbe UNWIRED_APP_PATH UNWIRED_TEST_SCENARIO
 
 # Concurrent XCUITest runs share one desktop and time out each other's event synthesis, so one
 # journey runs per user at a time. The kernel releases the lock when its owner exits.
@@ -142,11 +179,12 @@ fi
 (print $$ > "$journey_lock")
 "$repo_root/scripts/record-host-load.sh" "$UNWIRED_TEST_ARTIFACTS/host-load.txt" "before $journey"
 test_exit=0
-xcodebuild test-without-building "-only-testing:WindowProbe/WindowTests/$journey" -project WindowProbe.xcodeproj -scheme WindowProbe \
-  -destination 'platform=macOS' -test-timeouts-enabled YES \
-  -maximum-test-execution-time-allowance "$allowance" -derivedDataPath "$probe_derived_data" \
-  -resultBundlePath "$UNWIRED_TEST_ARTIFACTS/WindowProbe.xcresult" CODE_SIGN_IDENTITY=- ARCHS=arm64 \
+xcodebuild test-without-building "-only-testing:WindowProbe/WindowTests/$journey" \
+  -xctestrun "$xctestrun_plan" -destination 'platform=macOS' -test-timeouts-enabled YES \
+  -maximum-test-execution-time-allowance "$allowance" \
+  -resultBundlePath "$UNWIRED_TEST_ARTIFACTS/WindowProbe.xcresult" \
   | tee "$UNWIRED_TEST_ARTIFACTS/xcodebuild.log" || test_exit=$?
+rm -f "$xctestrun_plan"
 "$repo_root/scripts/record-host-load.sh" "$UNWIRED_TEST_ARTIFACTS/host-load.txt" "after $journey"
 (( test_exit == 0 )) || exit "$test_exit"
 # A successful build with no executed journey is not test evidence.

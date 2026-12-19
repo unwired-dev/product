@@ -82,7 +82,15 @@ test('skips only the builds that a pull request cannot affect', (t) => {
 
   for (const [files, ...skipped] of [
     [['scripts/new-helper.mjs']],
-    [['pnpm-lock.yaml']],
+    [
+      ['tools/system-category-benchmark/.mise.toml'],
+      'skip',
+      'skip-expo',
+      'skip-client',
+      'skip-storage',
+    ],
+    [['pnpm-lock.yaml'], 'skip-storage'],
+    [['pnpm-workspace.yaml', 'pnpm-lock.yaml'], 'skip-storage'],
     [['native/private-inbox/Sources/PrivateInbox/Store.swift']],
     [['native/mail-client/Sources/Mail.swift'], 'skip-expo'],
     [['native/private-inbox/integration/test.zsh'], 'skip-expo'],
@@ -97,10 +105,104 @@ test('skips only the builds that a pull request cannot affect', (t) => {
       'skip-client',
       'skip-storage',
     ],
+    [
+      ['renovate.json', '.coderabbit.yaml'],
+      'skip-expo',
+      'skip-client',
+      'skip-storage',
+    ],
     // One path that a job reads is enough to run it.
     [['apps/apple/iOS/App.swift', 'apps/mobile/src/app.ts'], 'skip-storage'],
   ]) {
     git('switch', '-q', '--detach', base);
     assert.deepEqual(skip(commit(files)), outputs(...skipped), files.join(' '));
   }
+
+  // Version-bump PRs from the same repository skip macOS jobs only when package.json edits are version-only.
+  git('switch', '-q', '--detach', base);
+  const manifestBase = commit([
+    'apps/mobile/package.json',
+    'apps/macos/package.json',
+  ]);
+  for (const manifest of [
+    'apps/mobile/package.json',
+    'apps/macos/package.json',
+  ]) {
+    writeFileSync(
+      path.join(cwd, manifest),
+      `${JSON.stringify(
+        { name: manifest, version: '0.2.0', scripts: { build: 'a' } },
+        null,
+        2,
+      )}\n`,
+    );
+  }
+  git('add', '.');
+  git('commit', '-qm', 'seed manifests');
+  const seededBase = git('rev-parse', 'HEAD');
+  for (const manifest of [
+    'apps/mobile/package.json',
+    'apps/macos/package.json',
+  ]) {
+    writeFileSync(
+      path.join(cwd, manifest),
+      `${JSON.stringify(
+        { name: manifest, version: '0.2.1', scripts: { build: 'a' } },
+        null,
+        2,
+      )}\n`,
+    );
+  }
+  mkdirSync(path.join(cwd, '.changeset'), { recursive: true });
+  writeFileSync(path.join(cwd, '.changeset/123-demo.md'), 'note\n');
+  writeFileSync(path.join(cwd, 'apps/mobile/CHANGELOG.md'), '# 0.2.1\n');
+  git('add', '.');
+  git('commit', '-qm', 'Version packages');
+  const versionBump = git('rev-parse', 'HEAD');
+  const releaseEnv = {
+    BASE_SHA: seededBase,
+    GITHUB_REPOSITORY: 'unwired-dev/product',
+    HEAD_REPO: 'unwired-dev/product',
+    HEAD_REF: 'changeset-release/main',
+  };
+  assert.deepEqual(
+    skip(versionBump, releaseEnv),
+    outputs('skip-expo', 'skip-client', 'skip-storage'),
+    'same-repo changeset-release/main version-only PR skips macOS jobs',
+  );
+  // A fork with the same branch name must not skip macOS jobs.
+  assert.deepEqual(
+    skip(versionBump, { ...releaseEnv, HEAD_REPO: 'fork-user/product' }),
+    outputs('skip-storage'),
+    'fork changeset-release/main PR does not skip macOS jobs',
+  );
+  // A script or dependency edit in package.json (even a nested "version" key) must not skip macOS jobs.
+  writeFileSync(
+    path.join(cwd, 'apps/mobile/package.json'),
+    `${JSON.stringify(
+      {
+        name: 'apps/mobile/package.json',
+        version: '0.2.1',
+        scripts: { build: 'a', version: 'echo nested' },
+      },
+      null,
+      2,
+    )}\n`,
+  );
+  git('add', '.');
+  git('commit', '-qm', 'add nested version script in manifest');
+  const scriptChange = git('rev-parse', 'HEAD');
+  assert.deepEqual(
+    skip(scriptChange, releaseEnv),
+    outputs('skip-storage'),
+    'changeset-release/main with nested version key in package.json runs macOS jobs',
+  );
+  // A push to main never skips, even if release env vars were set.
+  assert.deepEqual(
+    skip(manifestBase, {
+      ...releaseEnv,
+      GITHUB_EVENT_NAME: 'push',
+    }),
+    outputs(),
+  );
 });
