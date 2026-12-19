@@ -239,6 +239,20 @@ private struct ComposeForm: View {
       }
     }
 
+    /// At the accessibility sizes the card's header has no room for a wrapped address, so From
+    /// scrolls with the fields. The card's menu keeps a one-line height, so the text sizes the
+    /// row and an invisible menu over it opens the choices.
+    private var cardFrom: some View {
+      let colors = MailColors(scheme: scheme)
+      return VStack(alignment: .leading) {
+        Text(label("fromLabel")).foregroundStyle(colors.secondary)
+        Text(draft.from.wrappable).foregroundStyle(colors.primary)
+      }
+      .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+      .accessibilityHidden(true)
+      .overlay { senderMenu(card: true, cover: true).buttonStyle(.plain) }
+    }
+
     private func cardHeader(_ scene: MobileScene) -> some View {
       let colors = MailColors(scheme: scheme)
       return VStack(spacing: 0) {
@@ -262,22 +276,6 @@ private struct ComposeForm: View {
         .padding(.leading, 24).padding(.trailing, 17)
         .padding(.top, 6).frame(minHeight: 64)
         colors.rule.frame(height: 1)
-        // The header has no room for a wrapped address, so From takes its own row.
-        if typeSize.isAccessibilitySize {
-          // The card's menu keeps a one-line height, so the text sizes the row and an
-          // invisible menu over it opens the choices. The fields scroll; this row doesn't shrink.
-          VStack(alignment: .leading) {
-            Text(label("fromLabel")).foregroundStyle(colors.secondary)
-            Text(draft.from.wrappable).foregroundStyle(colors.primary)
-          }
-          .fixedSize(horizontal: false, vertical: true)
-          .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-          .padding(.horizontal, 24).padding(.vertical, 6)
-          .accessibilityHidden(true)
-          .overlay { senderMenu(card: true, cover: true).buttonStyle(.plain) }
-          .layoutPriority(1)
-          colors.rule.frame(height: 1)
-        }
         HStack(spacing: 0) {
           Spacer()
           tools
@@ -311,6 +309,14 @@ private struct ComposeForm: View {
       Divider()
       ScrollView {
         VStack(alignment: .leading, spacing: 10) {
+          #if os(iOS)
+            if typeSize.isAccessibilitySize, let mobile, !mobile.compact,
+              placement == .card || placement == .full
+            {
+              cardFrom
+              Divider()
+            }
+          #endif
           if !draft.body.supportsNativeEditing {
             Text(label("unsupportedBody"))
           }
