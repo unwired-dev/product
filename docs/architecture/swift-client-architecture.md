@@ -1172,7 +1172,8 @@ frames show beyond them in the composer, Settings, message commands, Drafts and 
 
 The reader's More menu is an `NSMenu`. Export as PDF… saves the page that Print…
 prints: the system save panel opens as a sheet, then the offscreen WebKit view writes
-the PDF without loading anything. An export keeps the message it was asked for when
+a temporary PDF without loading anything, which then replaces the chosen file at once. A
+failed save shows one alert and leaves an existing file as it was. An export keeps the message it was asked for when
 another one opens. Move to Spam offers Undo like Archive, in the toast above the Search
 bar and in Edit ▸ Undo. The Command Palette's full list follows the frames and leaves
 it out, so only typing finds it. Message Zoom… shows the current level and opens a

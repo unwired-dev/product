@@ -12,6 +12,8 @@ final class MessagePrint: NSObject, WKNavigationDelegate {
   private var panel: NSSavePanel?
   /// Where Export as PDF… saves the page. Nil when it prints.
   private var destination: URL?
+  /// AppKit writes the PDF here first: it explains a failed write with an alert of its own.
+  private let draft = URL.temporaryDirectory.appending(path: UUID().uuidString + ".pdf")
 
   private var subject = ""
 
@@ -71,9 +73,9 @@ final class MessagePrint: NSObject, WKNavigationDelegate {
     timeout?.cancel()
     // A copy keeps the person's paper, which an export shows no panel to choose.
     let info = NSPrintInfo.shared.copy() as! NSPrintInfo
-    if let destination {
+    if destination != nil {
       info.jobDisposition = .save
-      info.dictionary()[NSPrintInfo.AttributeKey.jobSavingURL] = destination
+      info.dictionary()[NSPrintInfo.AttributeKey.jobSavingURL] = draft
       info.dictionary()[NSPrintInfo.AttributeKey.headerAndFooter] = false
     }
     info.isHorizontallyCentered = false
@@ -96,8 +98,14 @@ final class MessagePrint: NSObject, WKNavigationDelegate {
     _ operation: NSPrintOperation, success: Bool, context: UnsafeMutableRawPointer?
   ) {
     Task { @MainActor in
+      defer { try? FileManager.default.removeItem(at: draft) }
       // A cancelled print is not a failure. A PDF that was not written is.
-      if success || destination == nil { cancel() } else { fail() }
+      guard let destination, valid() else { cancel(); return }
+      do {
+        guard success else { throw CocoaError(.fileWriteUnknown) }
+        try Data(contentsOf: draft).write(to: destination, options: .atomic)
+        cancel()
+      } catch { fail() }
     }
     if let context { Unmanaged<MessagePrint>.fromOpaque(context).release() }
   }
