@@ -351,6 +351,25 @@ private let sender = Draft.Sender(
     #expect(model.draft.body.map(\.kind) == [.paragraph, .heading1])
     #expect(model.draft.body[0].spans?.map(\.text) == ["abé"])
     #expect(model.draft.body[0].spans?.first?.marks == [.bold])
+    // A cancelled composition removes the text it replaced, and the next edit starts afresh.
+    reset(start, select: NSRange(location: 3, length: 5))
+    let none = NSRange(location: NSNotFound, length: 0)
+    view.setMarkedText(
+      "n", selectedRange: NSRange(location: 1, length: 0), replacementRange: none)
+    view.setMarkedText(
+      "", selectedRange: NSRange(location: 0, length: 0), replacementRange: none)
+    #expect(view.string == "ab\n" && model.draft.body.text == view.string)
+    view.setSelectedRange(NSRange(location: 0, length: 0))
+    view.insertText("x", replacementRange: view.selectedRange())
+    #expect(model.draft.body.map(\.kind) == [.paragraph, .heading1])
+    #expect(model.draft.body[0].spans?.map(\.text) == ["xab"])
+    // A style chosen at the caret survives a composition that a click ends.
+    reset(Draft.paragraphs("ab"), select: NSRange(location: 2, length: 0))
+    editor.toggle(.italic)
+    view.setMarkedText(
+      "c", selectedRange: NSRange(location: 1, length: 0), replacementRange: none)
+    view.unmarkText()
+    #expect(model.draft.body[0].spans?.map(\.marks) == [nil, [.italic]])
     // The first pasted line takes the kind of the block it replaces.
     reset(start, select: NSRange(location: 3, length: 5))
     view.insertText("A\r\nB", replacementRange: view.selectedRange())

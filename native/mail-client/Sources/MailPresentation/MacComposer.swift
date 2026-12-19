@@ -581,13 +581,15 @@
       .textFieldStyle(.plain).autocorrectionDisabled().frame(height: 20)
       .focused($field, equals: role)
       .onSubmit { model.enter(model.draft[entry: role], in: role, finish: true) }
-      // Delete before the text selects the last recipient, and then removes it.
-      .onKeyPress(.delete) {
-        guard model.draft[entry: role].isEmpty, let last = people.last else { return .ignored }
+      // Delete removes the chosen recipient, or chooses the last one when there is no text.
+      // The key sends U+007F, where SwiftUI's `.delete` is U+0008.
+      .onKeyPress(keys: [.delete, "\u{7f}"]) { _ in
         if let person = people.first(where: { $0.address == chosen }) {
           remove(person)
-        } else {
+        } else if model.draft[entry: role].isEmpty, let last = people.last {
           chosen = last.address
+        } else {
+          return .ignored
         }
         return .handled
       }
@@ -596,25 +598,27 @@
     private func token(_ person: Draft.Recipient, field name: String) -> some View {
       let colors = MailColors(scheme: scheme)
       let selected = chosen == person.address
-      return Text(person.name ?? person.address).lineLimit(1).truncationMode(.middle)
-        .foregroundStyle(selected ? colors.accentOnFill : colors.primary)
-        .padding(.horizontal, 8).frame(height: 20)
-        .background(selected ? colors.accent : colors.quiet, in: .rect(cornerRadius: 6))
-        .contentShape(Rectangle()).help(person.address)
-        .onTapGesture { choose(person) }
-        .contextMenu { Button(label("removeRecipient")) { remove(person) } }
-        .accessibilityElement(children: .ignore)
-        .accessibilityAddTraits(.isButton).accessibilityAddTraits(selected ? .isSelected : [])
-        .accessibilityAction { choose(person) }
-        .accessibilityLabel(
-          catalog.text(
-            "drafts.recipientLabel",
-            values: [
-              "field": name,
-              "recipient": person.name.map { "\($0) <\(person.address)>" } ?? person.address,
-            ])
-        )
-        .accessibilityAction(named: label("removeRecipient")) { remove(person) }
+      return Button {
+        choose(person)
+      } label: {
+        Text(person.name ?? person.address).lineLimit(1).truncationMode(.middle)
+          .foregroundStyle(selected ? colors.accentOnFill : colors.primary)
+          .padding(.horizontal, 8).frame(height: 20)
+          .background(selected ? colors.accent : colors.quiet, in: .rect(cornerRadius: 6))
+          .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain).focusable(false).help(person.address)
+      .contextMenu { Button(label("removeRecipient")) { remove(person) } }
+      .accessibilityAddTraits(selected ? .isSelected : [])
+      .accessibilityLabel(
+        catalog.text(
+          "drafts.recipientLabel",
+          values: [
+            "field": name,
+            "recipient": person.name.map { "\($0) <\(person.address)>" } ?? person.address,
+          ])
+      )
+      .accessibilityAction(named: label("removeRecipient")) { remove(person) }
     }
   }
 

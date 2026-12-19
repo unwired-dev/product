@@ -184,6 +184,7 @@ final class BodyEditor: NSObject {
       changed(replacing: typed?.range)
       if view.hasMarkedText() { return }
       replacement = nil
+      pending = nil
       // A new line has no text to take its style from.
       if var style = typed?.style, let model, let selection, selection.isEmpty,
         let index = model.draft.body.blocks(in: selection).first,
@@ -196,7 +197,8 @@ final class BodyEditor: NSObject {
     }
 
     func textViewDidChangeSelection(_ notification: Notification) {
-      pending = nil
+      // Ending a composition by a click removes its text and types it again in the same style.
+      if replacement == nil { pending = nil }
       track()
     }
 
@@ -409,6 +411,22 @@ final class BodyEditor: NSObject {
     static let listIndent: CGFloat = 24
     /// The first character of each list item and what it shows before its text.
     var markers = [(offset: Int, text: String)]()
+    private var unmarking = false
+
+    /// Cancelling a composition changes the text, but AppKit reports only the question before it.
+    override func setMarkedText(
+      _ string: Any, selectedRange: NSRange, replacementRange: NSRange
+    ) {
+      super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
+      if !hasMarkedText(), !unmarking { didChangeText() }
+    }
+
+    /// AppKit clears the marked text and types it again, which is one change.
+    override func unmarkText() {
+      unmarking = true
+      super.unmarkText()
+      unmarking = false
+    }
 
     override func draw(_ dirtyRect: NSRect) {
       super.draw(dirtyRect)

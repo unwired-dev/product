@@ -974,8 +974,9 @@ These frame sizes differ from the device on purpose. Here the system wins:
   keeps its own size ([#4380](https://github.com/unwired-dev/product/issues/4380)).
 - **Swift Mac composer:** the New Message window's controls keep the place the system gives
   them in its 52pt title bar, 2pt left of and 3pt above the frames (528:66294, 528:66454).
-  The format bar draws its symbols at one size in their natural proportions, so Italic is
-  about 2pt narrower and shorter than the frames, which fit each symbol to a 16pt box.
+  The format bar draws its text mark and list symbols at one size in their natural
+  proportions, so Bold is about 2pt shorter, and Italic about 2pt narrower and shorter,
+  than the frames, which fit each symbol to a 16pt box.
   While its menu is open, the system dims the Text Style control, and the selected text
   behind the Link Editor has the system's inactive selection color. The Dark Link Editor
   frame still draws the Command Input expanded; the app follows its Light sibling and
