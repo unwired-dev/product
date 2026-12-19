@@ -18,6 +18,10 @@ import * as Schema from 'effect/Schema';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const parseJson = Schema.decodeUnknownSync(Schema.UnknownFromJsonString);
+const running = (pid) => {
+  const ps = spawnSync('ps', ['-o', 'stat=', '-p', pid], { encoding: 'utf8' });
+  return ps.status === 0 && !ps.stdout.trim().startsWith('Z');
+};
 const scenarios = [
   ['success', 0, 2],
   // CoreSimulator may shut a device down before the runner does (#2741).
@@ -103,6 +107,15 @@ if (command === 'xcrun' && args[1] === 'create') { fs.appendFileSync(path.join(b
 if (command === 'xcrun' && args[1] === 'shutdown' && scenario === 'already-shut-down') { console.error('Unable to shutdown device in current state: Shutdown'); process.exit(149); }
 if (command === 'xcrun' && args[1] === 'shutdown' && scenario === 'shutdown-failure') { console.error('Unable to shutdown device in current state: Booted'); process.exit(1); }
 if (command === 'xcrun' && args[1] === 'delete') { fs.appendFileSync(path.join(base, 'deleted'), args[2] + '\\n'); if (scenario === 'delete-failure') process.exit(1); }
+if (command === 'xcodebuild' && args[0] === 'build-for-testing') {
+  const dd = args[args.indexOf('-derivedDataPath') + 1];
+  const products = path.join(dd, 'Build/Products');
+  fs.mkdirSync(path.join(products, 'Debug-iphonesimulator/InboxProbe-Runner.app'), { recursive: true });
+  fs.writeFileSync(
+    path.join(products, 'InboxProbe_iphonesimulator27.0-arm64.xctestrun'),
+    '<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>InboxProbe</key><dict><key>EnvironmentVariables</key><dict><key>UNWIRED_BUNDLE_ID</key><string>dev.unwired.mock.prebuild</string><key>UNWIRED_APPEARANCE</key><string>stale</string><key>UNWIRED_TEST_SCENARIO</key><string>stale</string></dict></dict></dict></plist>',
+  );
+}
 if (command === 'xcodebuild' && args[0] === 'test-without-building') {
   const attempt = next('attempts');
   if (scenario === 'terminated') { process.kill(process.ppid, 'SIGTERM'); process.exit(143); }
@@ -198,7 +211,20 @@ if (command === 'xcodebuild' && args[0] === 'test-without-building') {
 test('native runner: caches InboxProbe build and runs multi-appearance on one simulator', (t) => {
   mkdirSync(path.join(root, 'scratchpad'), { recursive: true });
   const directory = mkdtempSync(path.join(root, 'scratchpad/native-runner-'));
-  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const hungDescendantPidFile = path.join(directory, 'hung-descendant-pid');
+  t.after(() => {
+    if (existsSync(hungDescendantPidFile)) {
+      const pid = readFileSync(hungDescendantPidFile, 'utf8').trim();
+      if (pid && running(pid)) {
+        try {
+          process.kill(Number(pid), 'SIGKILL');
+        } catch {
+          // Process already exited between running() and kill().
+        }
+      }
+    }
+    rmSync(directory, { recursive: true, force: true });
+  });
   const scripts = path.join(directory, 'apps/mobile/scripts');
   const nativeTests = path.join(directory, 'apps/mobile/native-tests');
   const bin = path.join(directory, 'bin');
@@ -256,15 +282,26 @@ if (command === 'xcrun' && args[1] === 'uninstall') {
     process.exit(1);
   }
 }
+if (command === 'codesign' && process.env.FAIL_VISUAL_CODESIGN_ONCE === '1') {
+  const countFile = ${JSON.stringify(path.join(directory, 'fail-codesign-count'))};
+  const n = fs.existsSync(countFile) ? Number(fs.readFileSync(countFile, 'utf8')) + 1 : 1;
+  fs.writeFileSync(countFile, String(n));
+  if (n === 3) {
+    console.error('simulated visual codesign failure');
+    process.exit(1);
+  }
+}
 if (command === 'codesign' && process.env.HANG_VISUAL_CODESIGN === '1') {
   const countFile = ${JSON.stringify(path.join(directory, 'codesign-count'))};
   const n = fs.existsSync(countFile) ? Number(fs.readFileSync(countFile, 'utf8')) + 1 : 1;
   fs.writeFileSync(countFile, String(n));
   if (n > 1) {
     const { spawn } = await import('node:child_process');
-    spawn('sh', ['-c', 'trap "" TERM; exec sleep 30'], {
-      stdio: ['ignore', 'inherit', 'inherit'],
-    });
+    spawn(
+      'sh',
+      ['-c', 'trap "" TERM; echo $$ > "$1"; exec sleep 30', 'sh', ${JSON.stringify(hungDescendantPidFile)}],
+      { stdio: ['ignore', 'inherit', 'inherit'] },
+    );
     setInterval(() => {}, 1000);
     await new Promise(() => {});
   }
@@ -282,11 +319,22 @@ if (command === 'xcodebuild' && args[0] === '-version') { console.log('Xcode 27.
 if (command === 'xcodebuild' && args[0] === 'build-for-testing') {
   log('build-for-testing');
   const dd = args[args.indexOf('-derivedDataPath') + 1];
-  fs.mkdirSync(path.join(dd, 'Build/Products/Debug-iphonesimulator/InboxProbe-Runner.app'), { recursive: true });
+  const products = path.join(dd, 'Build/Products');
+  fs.mkdirSync(path.join(products, 'Debug-iphonesimulator/InboxProbe-Runner.app'), { recursive: true });
+  // Bake sentinel build-time values so tests prove cached runs override the .xctestrun env.
+  fs.writeFileSync(
+    path.join(products, 'InboxProbe_iphonesimulator27.0-arm64.xctestrun'),
+    '<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>InboxProbe</key><dict><key>EnvironmentVariables</key><dict><key>UNWIRED_BUNDLE_ID</key><string>dev.unwired.mock.prebuild</string><key>UNWIRED_APPEARANCE</key><string>stale</string><key>UNWIRED_TEST_SCENARIO</key><string>stale</string></dict></dict></dict></plist>',
+  );
 }
 if (command === 'xcodebuild' && args[0] === 'test-without-building') {
   const resultPath = args[args.indexOf('-resultBundlePath') + 1];
-  log('test:' + path.basename(resultPath) + ':' + process.env.UNWIRED_BUNDLE_ID);
+  const xctestrunPath = args[args.indexOf('-xctestrun') + 1];
+  const raw = fs.readFileSync(xctestrunPath, 'utf8');
+  const bundleMatch = raw.match(/<key>UNWIRED_BUNDLE_ID<\\/key>\\s*<string>([^<]*)<\\/string>/);
+  const appearanceMatch = raw.match(/<key>UNWIRED_APPEARANCE<\\/key>\\s*<string>([^<]*)<\\/string>/);
+  const scenarioMatch = raw.match(/<key>UNWIRED_TEST_SCENARIO<\\/key>\\s*<string>([^<]*)<\\/string>/);
+  log('test:' + path.basename(resultPath) + ':' + (bundleMatch ? bundleMatch[1] : '') + ':' + (appearanceMatch ? appearanceMatch[1] : '') + ':' + (scenarioMatch ? scenarioMatch[1] : ''));
   console.log('Executed 1 test, with 0 failures');
 }
 `;
@@ -344,14 +392,19 @@ if (command === 'xcodebuild' && args[0] === 'test-without-building') {
   );
   const tests1 = events1.filter((entry) => entry.startsWith('test:'));
   assert.equal(tests1.length, 4);
-  const [, d1Light, b1Light] = tests1[0].split(':');
-  const [, d1Dark, b1Dark] = tests1[1].split(':');
-  const [, d2Light, b2Light] = tests1[2].split(':');
-  const [, d2Dark, b2Dark] = tests1[3].split(':');
+  const [, d1Light, b1Light, a1Light] = tests1[0].split(':');
+  const [, d1Dark, b1Dark, a1Dark] = tests1[1].split(':');
+  const [, d2Light, b2Light, a2Light] = tests1[2].split(':');
+  const [, d2Dark, b2Dark, a2Dark] = tests1[3].split(':');
   assert.equal(d1Light, 'owned-1-light.xcresult');
   assert.equal(d1Dark, 'owned-1-dark.xcresult');
   assert.equal(d2Light, 'owned-2-light.xcresult');
   assert.equal(d2Dark, 'owned-2-dark.xcresult');
+  assert.equal(a1Light, 'light');
+  assert.equal(a1Dark, 'dark');
+  assert.equal(a2Light, 'light');
+  assert.equal(a2Dark, 'dark');
+  assert.notEqual(b1Light, 'dev.unwired.mock.prebuild');
   assert.notEqual(b1Light, b1Dark);
   assert.notEqual(b2Light, b2Dark);
   assert.notEqual(b1Dark, b2Dark);
@@ -369,7 +422,8 @@ if (command === 'xcodebuild' && args[0] === 'test-without-building') {
   const uninstallFail = runOnce('light,dark', { FAIL_UNINSTALL: '1' });
   assert.notEqual(uninstallFail.status, 0);
 
-  // Second run with unchanged InboxTests.swift skips build-for-testing completely.
+  // Second run with unchanged InboxTests.swift skips build-for-testing completely and patches the
+  // cached .xctestrun with fresh bundle ID and appearance (never the prebuilt sentinels).
   writeFileSync(eventsLog, '');
   const second = runOnce('dark');
   assert.equal(second.status, 0, second.stdout + second.stderr);
@@ -379,6 +433,15 @@ if (command === 'xcodebuild' && args[0] === 'test-without-building') {
     events2.filter((entry) => entry === 'build-for-testing').length,
     0,
   );
+  const tests2 = events2.filter((entry) => entry.startsWith('test:'));
+  assert.equal(tests2.length, 1);
+  const [, cachedResult, cachedBundle, cachedAppearance, cachedScenario] =
+    tests2[0].split(':');
+  assert.match(cachedResult, /\.xcresult$/u);
+  assert.match(cachedBundle, /^dev\.unwired\.mock\.[0-9a-f]{32}$/u);
+  assert.notEqual(cachedBundle, b1Light);
+  assert.equal(cachedAppearance, 'dark');
+  assert.equal(cachedScenario, 'open-read-relaunch');
 
   // Editing InboxTests.swift invalidates the probe cache and triggers a rebuild.
   writeFileSync(path.join(nativeTests, 'InboxTests.swift'), '// swift v2\n');
@@ -416,11 +479,15 @@ if (command === 'xcodebuild' && args[0] === 'test-without-building') {
   );
   const combinedTests = events4.filter((entry) => entry.startsWith('test:'));
   assert.equal(combinedTests.length, 2);
-  const [, j1Result, j1Bundle] = combinedTests[0].split(':');
-  const [, j2Result, j2Bundle] = combinedTests[1].split(':');
+  const [, j1Result, j1Bundle, j1Appearance] = combinedTests[0].split(':');
+  const [, j2Result, j2Bundle, j2Appearance] = combinedTests[1].split(':');
   assert.equal(j1Result, 'owned-6-testSelectAndReplaceMessage.xcresult');
   assert.equal(j2Result, 'owned-6-testInboxVisual.xcresult');
   assert.notEqual(j1Bundle, j2Bundle);
+  assert.notEqual(j1Bundle, 'dev.unwired.mock.prebuild');
+  assert.notEqual(j2Bundle, 'dev.unwired.mock.prebuild');
+  assert.equal(j1Appearance, 'dark');
+  assert.equal(j2Appearance, 'dark');
   assert.equal(existsSync(visualDir), true);
 
   // Under UNWIRED_ALLOW_VISUAL_FAILURE=1, a visual setup failure does not fail the E2E journey.
@@ -465,6 +532,63 @@ if (command === 'xcodebuild' && args[0] === 'test-without-building') {
     1,
   );
 
+  // Under UNWIRED_ALLOW_VISUAL_FAILURE=1, an optional visual uninstall failure does not fail E2E.
+  writeFileSync(eventsLog, '');
+  const isolatedUninstallFail = runOnce('dark', {
+    CI: '1',
+    UNWIRED_PROBE_CACHE: '1',
+    UNWIRED_JOURNEY: 'testSelectAndReplaceMessage,testInboxVisual',
+    UNWIRED_ALLOW_VISUAL_FAILURE: '1',
+    FAIL_UNINSTALL: '1',
+  });
+  assert.equal(
+    isolatedUninstallFail.status,
+    0,
+    isolatedUninstallFail.stdout + isolatedUninstallFail.stderr,
+  );
+  assert.match(isolatedUninstallFail.stderr, /Visual app uninstall failed/u);
+  assert.equal(
+    readFileSync(eventsLog, 'utf8')
+      .trim()
+      .split('\n')
+      .filter((entry) => entry.startsWith('test:')).length,
+    1,
+  );
+
+  // Under UNWIRED_ALLOW_VISUAL_FAILURE=1, a failed visual app prep does not leave a stale bundle ID
+  // for the next appearance's uninstall; the following appearance installs and runs cleanly.
+  writeFileSync(eventsLog, '');
+  const prepFailRecovery = runOnce('light,dark', {
+    CI: '1',
+    UNWIRED_PROBE_CACHE: '1',
+    UNWIRED_JOURNEY: 'testSelectAndReplaceMessage,testInboxVisual',
+    UNWIRED_ALLOW_VISUAL_FAILURE: '1',
+    FAIL_VISUAL_CODESIGN_ONCE: '1',
+  });
+  assert.equal(
+    prepFailRecovery.status,
+    0,
+    prepFailRecovery.stdout + prepFailRecovery.stderr,
+  );
+  assert.match(prepFailRecovery.stderr, /Visual app installation failed/u);
+  const prepEvents = readFileSync(eventsLog, 'utf8').trim().split('\n');
+  const prepUninstalls = prepEvents.filter((entry) =>
+    entry.startsWith('sim-uninstall:'),
+  );
+  // Two uninstalls total: interaction light->dark, then interaction dark -> visual light.
+  // Visual dark must NOT uninstall again because visual light never installed.
+  assert.equal(prepUninstalls.length, 2, prepUninstalls.join('\n'));
+  for (const entry of prepUninstalls) {
+    assert.match(
+      entry,
+      /^sim-uninstall:dev\.unwired\.mock\.[0-9a-f]{32}$/u,
+      entry,
+    );
+  }
+  const prepTests = prepEvents.filter((entry) => entry.startsWith('test:'));
+  assert.equal(prepTests.length, 3, prepTests.join('\n'));
+  assert.equal(prepTests[2].split(':')[3], 'dark');
+
   // A hung visual descendant holding stdout open is terminated with its whole process group on timeout.
   writeFileSync(eventsLog, '');
   const hangStart = Date.now();
@@ -473,16 +597,39 @@ if (command === 'xcodebuild' && args[0] === 'test-without-building') {
     UNWIRED_PROBE_CACHE: '1',
     UNWIRED_JOURNEY: 'testSelectAndReplaceMessage,testInboxVisual',
     UNWIRED_ALLOW_VISUAL_FAILURE: '1',
-    UNWIRED_VISUAL_TIMEOUT_SECONDS: '1',
+    UNWIRED_VISUAL_TIMEOUT_SECONDS: '2',
     HANG_VISUAL_CODESIGN: '1',
   });
   const hangElapsedMs = Date.now() - hangStart;
   assert.equal(hungVisual.status, 0, hungVisual.stdout + hungVisual.stderr);
   assert.match(hungVisual.stderr, /Visual app installation failed/u);
+  assert.equal(
+    existsSync(hungDescendantPidFile),
+    true,
+    'Expected hanging visual descendant to start before timeout',
+  );
+  const descendantPid = readFileSync(hungDescendantPidFile, 'utf8').trim();
+  assert.match(descendantPid, /^\d+$/u);
+  assert.equal(
+    running(descendantPid),
+    false,
+    `Expected hanging descendant ${descendantPid} to be killed on timeout`,
+  );
   assert.ok(
     hangElapsedMs < 10_000,
     `Expected process-group kill well under 10s, took ${hangElapsedMs}ms`,
   );
+
+  // Per-run .xctestrun plans are cleaned up and never accumulate inside the shared probe cache.
+  for (const entry of readdirSync(probeCache)) {
+    const products = path.join(probeCache, entry, 'Build/Products');
+    if (existsSync(products)) {
+      const leftover = readdirSync(products).filter((name) =>
+        name.startsWith('run-'),
+      );
+      assert.deepEqual(leftover, []);
+    }
+  }
 });
 
 test('host load reports unavailable inspection and never overrides a runner result', (t) => {
@@ -516,11 +663,6 @@ test('host load reports unavailable inspection and never overrides a runner resu
   }
   assert.equal(invoke(directory).status, 0);
 });
-
-const running = (pid) => {
-  const ps = spawnSync('ps', ['-o', 'stat=', '-p', pid], { encoding: 'utf8' });
-  return ps.status === 0 && !ps.stdout.trim().startsWith('Z');
-};
 
 // A hung CoreSimulator: xcrun never answers, or exits while its child keeps the output.
 for (const [name, end] of [

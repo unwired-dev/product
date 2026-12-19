@@ -27,6 +27,9 @@ cleanup() {
     xcrun simctl shutdown "$device_id" >/dev/null 2>&1 || true
     xcrun simctl delete "$device_id" >/dev/null 2>&1 || cleanup_exit=1
   done
+  if [[ -n "${probe_derived_data:-}" ]]; then
+    rm -f "$probe_derived_data"/Build/Products/run-"${run_dir:t}"-*.xctestrun(N) || cleanup_exit=1
+  fi
   rm -rf "$run_dir/Mock.app" "$run_dir"/appearance-*/Mock.app(N) "$run_dir/DerivedData" || cleanup_exit=1
   return "$cleanup_exit"
 }
@@ -84,10 +87,7 @@ export UNWIRED_BUNDLE_ID="$base_bundle_id"
 export UNWIRED_TEST_SCENARIO=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["scenario"])' "$run_dir/ownership.json")
 app_bundle="$run_dir/Mock.app"
 
-cp "$mobile_root/native-tests/InboxTests.swift" "$run_dir/"
 builtin cd -q "$run_dir"
-# Use the Ruby installation that provides CocoaPods and its xcodeproj gem.
-"${RUBY:-ruby}" "$mobile_root/native-tests/create-project.rb"
 
 # Cache the compiled InboxProbe bundle by source + toolchain hash so repeat runs and CI jobs do not
 # recompile the 9k-line InboxTests.swift from scratch (opt out locally with UNWIRED_PROBE_CACHE=0;
@@ -118,27 +118,35 @@ if (( use_probe_cache )); then
   probe_lock="${probe_derived_data}.lock"
   : >> "$probe_lock"
   zsystem flock -f probe_lock_fd "$probe_lock"
-  if [[ -f "$probe_derived_data/.built" && -d "$probe_derived_data/Build/Products/Debug-iphonesimulator/InboxProbe-Runner.app" ]]; then
+  probe_xctestruns=("$probe_derived_data"/Build/Products/InboxProbe_*.xctestrun(N))
+  if [[ -f "$probe_derived_data/.built" && -d "$probe_derived_data/Build/Products/Debug-iphonesimulator/InboxProbe-Runner.app" && $#probe_xctestruns -gt 0 ]]; then
     print "Reusing cached InboxProbe build: $probe_hash"
   else
-    rm -f "$probe_derived_data/.built"
+    rm -f "$probe_derived_data/.built" "$probe_derived_data"/Build/Products/InboxProbe_*.xctestrun(N)
+    cp "$mobile_root/native-tests/InboxTests.swift" "$run_dir/"
+    # Use the Ruby installation that provides CocoaPods and its xcodeproj gem.
+    "${RUBY:-ruby}" "$mobile_root/native-tests/create-project.rb"
     xcodebuild build-for-testing -project InboxProbe.xcodeproj -scheme InboxProbe \
       -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
       -derivedDataPath "$probe_derived_data" CODE_SIGNING_ALLOWED=NO \
       > "$run_dir/build.log" 2>&1
-    if [[ -d "$probe_derived_data/Build/Products/Debug-iphonesimulator/InboxProbe-Runner.app" ]]; then
+    probe_xctestruns=("$probe_derived_data"/Build/Products/InboxProbe_*.xctestrun(N))
+    if [[ -d "$probe_derived_data/Build/Products/Debug-iphonesimulator/InboxProbe-Runner.app" && $#probe_xctestruns -gt 0 ]]; then
       : > "$probe_derived_data/.built"
     fi
   fi
   zsystem flock -u "$probe_lock_fd"
 else
+  cp "$mobile_root/native-tests/InboxTests.swift" "$run_dir/"
+  # Use the Ruby installation that provides CocoaPods and its xcodeproj gem.
+  "${RUBY:-ruby}" "$mobile_root/native-tests/create-project.rb"
   xcodebuild build-for-testing -project InboxProbe.xcodeproj -scheme InboxProbe \
     -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
     -derivedDataPath "$probe_derived_data" CODE_SIGNING_ALLOWED=NO \
     > "$run_dir/build.log" 2>&1
 fi
 
-settle_limit=${UNWIRED_SIMULATOR_SETTLE_SECONDS:-90}
+settle_limit=${UNWIRED_SIMULATOR_SETTLE_SECONDS:-150}
 settle_cpu_threshold=${UNWIRED_SIMULATOR_SETTLE_CPU:-80}
 
 # Runs a visual-phase command within the remaining visual deadline so optional visual work can
@@ -195,6 +203,48 @@ finally:
 ' "$remaining" "$log_path" "$@"
 }
 
+# Writes a per-run .xctestrun inside Build/Products (so __TESTROOT__ resolves to the cached probe
+# products) with the current disposable bundle ID, test scenario, and appearance.
+write_probe_xctestrun() {
+  local isolate=$1
+  local dst=$2
+  local templates=("$probe_derived_data"/Build/Products/InboxProbe_*.xctestrun(N))
+  if (( $#templates == 0 )); then
+    print -u2 "Missing InboxProbe xctestrun template in $probe_derived_data/Build/Products"
+    return 1
+  fi
+  local script='
+import os, plistlib, sys
+src, dst, target_name = sys.argv[1], sys.argv[2], sys.argv[3]
+keys = sys.argv[4:]
+with open(src, "rb") as f:
+    data = plistlib.load(f)
+updated = 0
+def patch(entry):
+    global updated
+    if isinstance(entry, dict):
+        env = entry.setdefault("EnvironmentVariables", {})
+        for k in keys:
+            env[k] = os.environ[k]
+        updated += 1
+if isinstance(data.get(target_name), dict):
+    patch(data[target_name])
+for cfg in data.get("TestConfigurations", []):
+    for target in cfg.get("TestTargets", []):
+        if target.get("BlueprintName") == target_name or target.get("ProductModuleName") == target_name:
+            patch(target)
+if updated == 0:
+    sys.exit(f"No {target_name} target found in {src}")
+with open(dst, "wb") as f:
+    plistlib.dump(data, f)
+'
+  if (( isolate )); then
+    run_visual_cmd "" python3 -c "$script" "$templates[1]" "$dst" InboxProbe UNWIRED_BUNDLE_ID UNWIRED_TEST_SCENARIO UNWIRED_APPEARANCE
+  else
+    python3 -c "$script" "$templates[1]" "$dst" InboxProbe UNWIRED_BUNDLE_ID UNWIRED_TEST_SCENARIO UNWIRED_APPEARANCE
+  fi
+}
+
 for device_type in "${device_types[@]}"; do
   for attempt in 1 2; do
     device_id=$(xcrun simctl create "Inbox bootstrap ${run_dir:t}" "$device_type" com.apple.CoreSimulator.SimRuntime.iOS-27-0)
@@ -205,8 +255,10 @@ for device_type in "${device_types[@]}"; do
     # A library photo for journeys that insert an image through the system Photos picker.
     xcrun simctl addmedia "$device_id" "$mobile_root/native-tests/photo.png"
     active_bundle_id="$base_bundle_id"
+    bundle_installed=0
     export UNWIRED_BUNDLE_ID="$active_bundle_id"
     xcrun simctl install "$device_id" "$app_bundle"
+    bundle_installed=1
     # Contacts stays denied, so typing a recipient never raises its system prompt (#2145).
     xcrun simctl privacy "$device_id" revoke contacts "$active_bundle_id"
     # A fresh device renders its wallpaper gallery after boot: PosterBoard extensions can spike CPU
@@ -244,15 +296,16 @@ for device_type in "${device_types[@]}"; do
       # The visual journey's status bar is the one the frames draw, so screenshots compare (#1061).
       # An ISO time also fixes the date iPad shows, in the host's time zone (#1062).
       if [[ $journey == testInboxVisual ]]; then
-        status_iso=$(python3 -c 'from datetime import datetime, timezone; print(datetime(2026, 9, 28, 9, 41, 0).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z"))')
         if (( isolate_visual )); then
-          if ! run_visual_cmd "" xcrun simctl status_bar "$device_id" override \
-            --time "$status_iso" --dataNetwork wifi --wifiMode active \
-            --wifiBars 3 --cellularMode active --cellularBars 4 --batteryState discharging --batteryLevel 100; then
+          if ! status_iso=$(run_visual_cmd "" python3 -c 'from datetime import datetime, timezone; print(datetime(2026, 9, 28, 9, 41, 0).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z"))') ||
+            ! run_visual_cmd "" xcrun simctl status_bar "$device_id" override \
+              --time "$status_iso" --dataNetwork wifi --wifiMode active \
+              --wifiBars 3 --cellularMode active --cellularBars 4 --batteryState discharging --batteryLevel 100; then
             print -u2 "Visual status bar override failed ($device_type); visual report job will flag it"
             continue
           fi
         else
+          status_iso=$(python3 -c 'from datetime import datetime, timezone; print(datetime(2026, 9, 28, 9, 41, 0).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z"))')
           xcrun simctl status_bar "$device_id" override \
             --time "$status_iso" --dataNetwork wifi --wifiMode active \
             --wifiBars 3 --cellularMode active --cellularBars 4 --batteryState discharging --batteryLevel 100
@@ -261,39 +314,56 @@ for device_type in "${device_types[@]}"; do
       for appearance in "${appearances[@]}"; do
         run_index=$(( run_index + 1 ))
         if (( run_index > 1 )); then
-          # Uninstall the previous bundle (failing on error) and install a fresh
+          # Uninstall any installed bundle from a previous run and install a fresh
           # disposable bundle ID so iOS Keychain state never carries across runs.
-          xcrun simctl uninstall "$device_id" "$active_bundle_id"
+          if (( bundle_installed )); then
+            if (( isolate_visual )); then
+              if ! run_visual_cmd "" xcrun simctl uninstall "$device_id" "$active_bundle_id"; then
+                print -u2 "Visual app uninstall failed ($device_type); visual report job will flag it"
+                break
+              fi
+            else
+              xcrun simctl uninstall "$device_id" "$active_bundle_id"
+            fi
+            bundle_installed=0
+            active_bundle_id=""
+          fi
           appearance_dir="$run_dir/appearance-${device_id}-${journey}-${appearance}-${attempt}-${run_index}"
-          mkdir -p "$appearance_dir"
           if (( isolate_visual )); then
-            if ! active_bundle_id=$(run_visual_cmd "" python3 "$repo_root/scripts/prepare-mock-app.py" mobile "$source_app" "$appearance_dir/Mock.app") ||
-              ! run_visual_cmd "" xcrun simctl install "$device_id" "$appearance_dir/Mock.app" ||
-              ! run_visual_cmd "" xcrun simctl privacy "$device_id" revoke contacts "$active_bundle_id"; then
+            next_bundle_id=""
+            if ! run_visual_cmd "" mkdir -p "$appearance_dir" ||
+              ! next_bundle_id=$(run_visual_cmd "" python3 "$repo_root/scripts/prepare-mock-app.py" mobile "$source_app" "$appearance_dir/Mock.app") ||
+              [[ -z "$next_bundle_id" ]] ||
+              ! run_visual_cmd "" xcrun simctl install "$device_id" "$appearance_dir/Mock.app"; then
               print -u2 "Visual app installation failed ($device_type); visual report job will flag it"
               continue
             fi
+            active_bundle_id="$next_bundle_id"
+            bundle_installed=1
+            if ! run_visual_cmd "" xcrun simctl privacy "$device_id" revoke contacts "$active_bundle_id"; then
+              print -u2 "Visual app privacy setup failed ($device_type); visual report job will flag it"
+              continue
+            fi
           else
-            active_bundle_id=$(python3 "$repo_root/scripts/prepare-mock-app.py" mobile "$source_app" "$appearance_dir/Mock.app")
+            mkdir -p "$appearance_dir"
+            next_bundle_id=$(python3 "$repo_root/scripts/prepare-mock-app.py" mobile "$source_app" "$appearance_dir/Mock.app")
             xcrun simctl install "$device_id" "$appearance_dir/Mock.app"
+            active_bundle_id="$next_bundle_id"
+            bundle_installed=1
             xcrun simctl privacy "$device_id" revoke contacts "$active_bundle_id"
           fi
         fi
         export UNWIRED_BUNDLE_ID="$active_bundle_id"
         export UNWIRED_APPEARANCE="$appearance"
-        regenerate_project=0
         if (( $#journeys > 1 && $#appearances > 1 )); then
-          regenerate_project=1
           result_bundle="$run_dir/${device_id}-${journey}-${appearance}.xcresult"
           test_log="$run_dir/${device_id}-${journey}-${appearance}.log"
           load_label="$device_type ($journey/$appearance) attempt $attempt"
         elif (( $#journeys > 1 )); then
-          regenerate_project=1
           result_bundle="$run_dir/${device_id}-${journey}.xcresult"
           test_log="$run_dir/${device_id}-${journey}.log"
           load_label="$device_type ($journey) attempt $attempt"
         elif (( $#appearances > 1 )); then
-          regenerate_project=1
           result_bundle="$run_dir/${device_id}-${appearance}.xcresult"
           test_log="$run_dir/${device_id}-${appearance}.log"
           load_label="$device_type ($appearance) attempt $attempt"
@@ -302,57 +372,60 @@ for device_type in "${device_types[@]}"; do
           test_log="$run_dir/$device_id.log"
           load_label="$device_type attempt $attempt"
         fi
-        if (( regenerate_project )); then
-          if (( isolate_visual )); then
-            if ! run_visual_cmd "" "${RUBY:-ruby}" "$mobile_root/native-tests/create-project.rb"; then
-              print -u2 "Visual probe project update failed ($device_type); visual report job will flag it"
-              continue
-            fi
-          else
-            "${RUBY:-ruby}" "$mobile_root/native-tests/create-project.rb"
-          fi
-        fi
+        xctestrun_plan="$probe_derived_data/Build/Products/run-${run_dir:t}-${attempt}-${run_index}.xctestrun"
         if (( isolate_visual )); then
+          if ! write_probe_xctestrun 1 "$xctestrun_plan"; then
+            rm -f "$xctestrun_plan" || true
+            print -u2 "Visual probe plan update failed ($device_type); visual report job will flag it"
+            continue
+          fi
           if ! run_visual_cmd "" xcrun simctl ui "$device_id" appearance "$appearance"; then
+            rm -f "$xctestrun_plan" || true
             print -u2 "Visual appearance switch failed ($device_type); visual report job will flag it"
             continue
           fi
+          run_visual_cmd "" "$repo_root/scripts/record-host-load.sh" "$run_dir/host-load.txt" "before $load_label" || true
         else
+          write_probe_xctestrun 0 "$xctestrun_plan"
           xcrun simctl ui "$device_id" appearance "$appearance"
+          "$repo_root/scripts/record-host-load.sh" "$run_dir/host-load.txt" "before $load_label"
         fi
-        "$repo_root/scripts/record-host-load.sh" "$run_dir/host-load.txt" "before $load_label"
         test_exit=0
         if (( isolate_visual )); then
           run_visual_cmd "$test_log" \
-            xcodebuild test-without-building -project InboxProbe.xcodeproj -scheme InboxProbe \
+            xcodebuild test-without-building -xctestrun "$xctestrun_plan" \
               -destination "platform=iOS Simulator,id=$device_id" \
-              -derivedDataPath "$probe_derived_data" -resultBundlePath "$result_bundle" \
+              -resultBundlePath "$result_bundle" \
               -only-testing:"InboxProbe/InboxTests/$journey" \
-              -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO || test_exit=$?
+              -parallel-testing-enabled NO || test_exit=$?
+          rm -f "$xctestrun_plan" || true
+          run_visual_cmd "" "$repo_root/scripts/record-host-load.sh" "$run_dir/host-load.txt" "after $load_label" || true
         else
-          xcodebuild test-without-building -project InboxProbe.xcodeproj -scheme InboxProbe \
+          xcodebuild test-without-building -xctestrun "$xctestrun_plan" \
             -destination "platform=iOS Simulator,id=$device_id" \
-            -derivedDataPath "$probe_derived_data" -resultBundlePath "$result_bundle" \
+            -resultBundlePath "$result_bundle" \
             -only-testing:"InboxProbe/InboxTests/$journey" \
-            -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO \
+            -parallel-testing-enabled NO \
             > "$test_log" 2>&1 || test_exit=$?
+          rm -f "$xctestrun_plan"
+          "$repo_root/scripts/record-host-load.sh" "$run_dir/host-load.txt" "after $load_label"
         fi
-        "$repo_root/scripts/record-host-load.sh" "$run_dir/host-load.txt" "after $load_label"
         if (( test_exit == 0 )) && grep -Eq 'Executed [1-9][0-9]* tests?, with 0 failures' "$test_log"; then
           if [[ "$journey" == testInboxVisual && -n "${UNWIRED_VISUAL_CAPTURE_DIR:-}" ]]; then
-            mkdir -p "$UNWIRED_VISUAL_CAPTURE_DIR"
             if (( isolate_visual )); then
-              if ! run_visual_cmd "" xcrun xcresulttool export attachments --path "$result_bundle" --output-path "$UNWIRED_VISUAL_CAPTURE_DIR"; then
+              if ! run_visual_cmd "" mkdir -p "$UNWIRED_VISUAL_CAPTURE_DIR" ||
+                ! run_visual_cmd "" xcrun xcresulttool export attachments --path "$result_bundle" --output-path "$UNWIRED_VISUAL_CAPTURE_DIR"; then
                 print -u2 "Visual attachment export failed; visual report job will flag it"
               fi
             else
+              mkdir -p "$UNWIRED_VISUAL_CAPTURE_DIR"
               xcrun xcresulttool export attachments --path "$result_bundle" --output-path "$UNWIRED_VISUAL_CAPTURE_DIR"
             fi
           fi
           continue
         fi
         if (( isolate_visual )); then
-          tail -60 "$test_log" >&2
+          [[ -f "$test_log" ]] && tail -60 "$test_log" >&2 || true
           print -u2 "Visual capture journey failed ($device_type); visual report job will flag it"
           continue
         fi

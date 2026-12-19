@@ -172,7 +172,8 @@ jobs:
               -derivedDataPath "$probe_dir" CODE_SIGNING_ALLOWED=NO \
               > "$OLDPWD/artifacts/expo-bootstrap/probe-build.log" 2>&1
           )
-          if [[ -d "$probe_dir/Build/Products/Debug-iphonesimulator/InboxProbe-Runner.app" ]]; then
+          probe_xctestruns=("$probe_dir"/Build/Products/InboxProbe_*.xctestrun(N))
+          if [[ -d "$probe_dir/Build/Products/Debug-iphonesimulator/InboxProbe-Runner.app" && $#probe_xctestruns -gt 0 ]]; then
             : > "$probe_dir/.built"
           fi
       - name: Generate the iOS project

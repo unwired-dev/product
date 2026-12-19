@@ -456,9 +456,21 @@ if (command === 'xcodebuild') {
     fs.writeFileSync(path.join(base, 'build-lock-probe'), String(probe.status));
     const ddIndex = args.indexOf('-derivedDataPath');
     if (ddIndex !== -1) {
-      fs.mkdirSync(path.join(args[ddIndex + 1], 'Build/Products/Debug/WindowProbe-Runner.app'), { recursive: true });
+      const products = path.join(args[ddIndex + 1], 'Build/Products');
+      fs.mkdirSync(path.join(products, 'Debug/WindowProbe-Runner.app'), { recursive: true });
+      fs.writeFileSync(
+        path.join(products, 'WindowProbe_macosx27.0-arm64.xctestrun'),
+        '<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>WindowProbe</key><dict><key>EnvironmentVariables</key><dict><key>UNWIRED_APP_PATH</key><string>' + (process.env.UNWIRED_APP_PATH || '') + '</string><key>UNWIRED_TEST_SCENARIO</key><string>' + (process.env.UNWIRED_TEST_SCENARIO || '') + '</string></dict></dict></dict></plist>',
+      );
     }
     process.exit(0);
+  }
+  const xctestrunIndex = args.indexOf('-xctestrun');
+  if (xctestrunIndex !== -1) {
+    const raw = fs.readFileSync(args[xctestrunIndex + 1], 'utf8');
+    const appPathMatch = raw.match(/<key>UNWIRED_APP_PATH<\\/key>\\s*<string>([^<]*)<\\/string>/);
+    const scenarioMatch = raw.match(/<key>UNWIRED_TEST_SCENARIO<\\/key>\\s*<string>([^<]*)<\\/string>/);
+    fs.appendFileSync(path.join(base, 'xctestrun-envs'), (appPathMatch ? appPathMatch[1] : '') + '|' + (scenarioMatch ? scenarioMatch[1] : '') + '\\n');
   }
   // Status 2: another process cannot take the journey lock while the test runs.
   const probe = spawnSync('zsh', ['-c', 'zmodload zsh/system; zsystem flock -t 0.1 -f fd "$1"', 'probe', path.join(base, 'unwired-mac-journey.lock')]);
@@ -607,6 +619,18 @@ if (command === 'xcodebuild') {
                 .split('\n').length,
               1,
             );
+            const envs = readFileSync(
+              path.join(directory, 'xctestrun-envs'),
+              'utf8',
+            )
+              .trim()
+              .split('\n');
+            assert.equal(envs.length, 2);
+            const [firstAppPath, firstScenario] = envs[0].split('|');
+            const [secondAppPath, secondScenario] = envs[1].split('|');
+            assert.notEqual(firstAppPath, secondAppPath);
+            assert.equal(firstScenario, 'open-read-relaunch');
+            assert.equal(secondScenario, 'open-read-relaunch');
           }
         }
       } finally {

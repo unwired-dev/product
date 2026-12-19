@@ -857,11 +857,11 @@ test(
     const { directory, checkout, env } = fixture('success');
     try {
       const sourcePackages = path.join(directory, 'external-packages');
-      mkdirSync(path.join(sourcePackages, 'checkouts/swift-log'), {
+      mkdirSync(path.join(sourcePackages, 'checkouts/external-swift-pkg'), {
         recursive: true,
       });
       writeFileSync(
-        path.join(sourcePackages, 'checkouts/swift-log/LICENSE.txt'),
+        path.join(sourcePackages, 'checkouts/external-swift-pkg/LICENSE.txt'),
         'Apache permission text',
       );
       writeFileSync(
@@ -871,13 +871,13 @@ test(
             dependencies: [
               {
                 packageRef: {
-                  identity: 'swift-log',
-                  location: 'https://github.com/apple/swift-log.git',
+                  identity: 'external-swift-pkg',
+                  location: 'https://github.com/example/external-swift-pkg.git',
                 },
                 state: {
-                  checkoutState: { revision: 'c'.repeat(40), version: '1.6.4' },
+                  checkoutState: { revision: 'd'.repeat(40), version: '2.1.0' },
                 },
-                subpath: 'swift-log',
+                subpath: 'external-swift-pkg',
               },
             ],
           },
@@ -926,6 +926,18 @@ test(
       assert.equal(
         existsSync(path.join(sourcePackages, 'workspace-state.json')),
         true,
+      );
+      const nativeLicences = decodeJson(
+        readFileSync(
+          path.join(evidence, run, 'ios-native-licences.json'),
+          'utf8',
+        ),
+      );
+      assert.deepEqual(
+        nativeLicences.swiftPackages.map(
+          (item) => `${item.identity} ${item.licenceFiles}`,
+        ),
+        ['external-swift-pkg LICENSE.txt'],
       );
     } finally {
       rmSync(directory, { recursive: true, force: true });
