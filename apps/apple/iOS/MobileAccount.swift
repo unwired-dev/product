@@ -52,15 +52,16 @@
     }
   }
 
-  // The iPad frames fade a disabled default button, where the system turns it grey.
+  // The frames fade a disabled default button, where the system turns it grey.
   private struct AccentButton: ButtonStyle {
     let colors: AccountColors
+    var regular = true
     @Environment(\.isEnabled) private var enabled
 
     func makeBody(configuration: Configuration) -> some View {
       configuration.label
-        .padding(.horizontal, 14).frame(minHeight: 32)
-        .background(colors.accent, in: .rect(cornerRadius: 8))
+        .padding(.horizontal, regular ? 14 : 16).frame(minHeight: regular ? 32 : 44)
+        .background(colors.accent, in: .rect(cornerRadius: regular ? 8 : 22))
         .compositingGroup()
         .opacity(enabled ? (configuration.isPressed ? 0.6 : 1) : 0.4)
         .padding(.vertical, 6).contentShape(.rect).padding(.vertical, -6)
@@ -2378,6 +2379,8 @@
     let title: String
     let regular: Bool
     var busy = false
+    // The iPhone bar's glass would show behind a faded button.
+    var faded = false
     @ViewBuilder let content: Content
     // The iPad row's leading button.
     @ViewBuilder let extra: Extra
@@ -2429,7 +2432,7 @@
           }
           ToolbarItem(placement: .topBarTrailing) {
             confirm.buttonStyle(.glassProminent)
-          }
+          }.sharedBackgroundVisibility(faded ? .hidden : .automatic)
         }
       }
       // A scroll view has no ideal height, so the fitted sheet takes the form's.
@@ -2578,7 +2581,10 @@
     private var status: String? { model.status.map { text($0, ["address": model.alias]) } }
 
     var body: some View {
-      FormSheet(title: text("aliasVerification.title"), regular: regular) {
+      FormSheet(
+        title: text("aliasVerification.title"), regular: regular,
+        faded: !enabled && model.step != .verifying
+      ) {
         Text(
           text(
             model.sent ? "aliasVerification.enterCode" : "aliasVerification.intro",
@@ -2666,6 +2672,8 @@
       }
     }
 
+    private var enabled: Bool { model.sent ? model.canVerify : model.canSend }
+
     private func note(_ status: String) -> some View {
       let failed = model.failure != nil
       return HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -2675,7 +2683,7 @@
             .accessibilityHidden(true)
         } else if !regular {
           Image(systemName: failed ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
-            .frame(width: 18).foregroundStyle(failed ? colors.destructive : colors.ink)
+            .font(failed ? .subheadline : .footnote).frame(width: 18)
             .accessibilityHidden(true)
         }
         Text(status).lineHeight(regular ? nil : .multiple(factor: 18 / 13))
@@ -2694,16 +2702,19 @@
       if model.step == .verifying {
         ProgressView().accessibilityLabel(text("aliasVerification.verify"))
       } else {
-        let enabled = model.sent ? model.canVerify : model.canSend
         let button = Button {
           if model.sent { model.verify() } else { model.send() }
         } label: {
           // The system otherwise picks a dark label on the accent.
           Text(text(model.sent ? "aliasVerification.verify" : "aliasVerification.send"))
-            .fontWeight(.semibold)
-            .foregroundStyle(enabled || regular ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+            .fontWeight(.semibold).foregroundStyle(.white)
         }.tint(colors.accent).disabled(!enabled)
-        if regular { button.buttonStyle(AccentButton(colors: colors)) } else { button }
+        if regular || !enabled {
+          // The iPhone bar would otherwise wrap the label.
+          button.buttonStyle(AccentButton(colors: colors, regular: regular)).fixedSize()
+        } else {
+          button
+        }
       }
     }
   }
