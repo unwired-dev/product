@@ -38,8 +38,8 @@ Simulator, exports the journey's attachments from its result bundle and writes t
 `artifacts/expo-bootstrap/native-<id>/visual-report/`. It exits 1 when the journey fails or the
 report is incomplete.
 
-In CI, **Expo native E2E (iPhone)** and **Expo native E2E (iPad)** capture `testInboxVisual`
-on the same booted simulator after the interaction journey and upload the attachments; the
+In CI, **Expo native visual capture (iPhone)** and **Expo native visual capture (iPad)** run
+`testInboxVisual` in parallel with the interaction journeys and upload the attachments; the
 non-required Ubuntu **Expo visual report (iPhone)** and **Expo visual report (iPad)** jobs
 then run `scripts/visual-report.mjs`, add `report.md` to the job summary and upload the report as
 `expo-visual-report-<iPhone|iPad>-<run>-<attempt>`.

@@ -446,11 +446,12 @@ which dominates the duration, is not paid serially:
   builds an ad-hoc signed arm64 simulator Release app with packaged JavaScript
   (reusing cached CocoaPods, SwiftPM checkouts and DerivedData), and uploads it
   as a tar archive (`expo-native-app-<run id>`).
-- `Expo native E2E (iPhone)` and `Expo native E2E (iPad)` start when the build
+- `Expo native E2E (iPhone)`, `Expo native E2E (iPad)`, `Expo native visual capture (iPhone)`
+  and `Expo native visual capture (iPad)` start in parallel when the build
   finishes. Each downloads that app, restores the cached `InboxProbe` build and
-  runs both the E2E journey and visual screenshot capture on one simulator via
-  `test-native.zsh`, then uploads the screenshots for Ubuntu comparison. These
-  jobs need no JavaScript installation.
+  runs its journey (`testSelectAndReplaceMessage` or `testInboxVisual`) on its own
+  simulator via `test-native.zsh`; the visual capture jobs upload the screenshots
+  for Ubuntu comparison. These jobs need no JavaScript installation.
 
 The [Native workflow](../.github/workflows/native.yml) holds the checks that outlive
 this host and installs the workspace without either legacy app. `Swift client` runs the
@@ -462,18 +463,20 @@ workspace JavaScript packages.
 
 No signing credentials, provider accounts or running Metro server are required.
 
-Assertion failures fail immediately, zero selected tests never pass, and only
-recognized infrastructure failures or zero-test success receive one fresh-device
-retry. The build job has a 35-minute timeout and each journey job a 45-minute
-timeout; the interaction step has a separate 38-minute limit for harness
+In the interaction journey, assertion failures fail immediately, zero selected tests
+never pass, and only recognized infrastructure failures or zero-test success receive
+one fresh-device retry. Visual capture runs with `UNWIRED_ALLOW_VISUAL_FAILURE=1` and a
+420-second capture deadline: a failed or late capture leaves its job green, and the
+visual report flags the missing screenshots. The build job has a 35-minute timeout and each journey job a 45-minute
+timeout; the journey step has a separate 38-minute limit for harness
 compilation (skipped on cache hit), one simulator startup, its settle wait and
-its journeys, including the bounded infrastructure retry. The storage job has a
+its journey, including the bounded infrastructure retry. The storage job has a
 50-minute timeout; its native integration step has a 40-minute limit, including
 the bounded infrastructure retry and cleanup. Superseded runs and runs for closed
 pull requests are cancelled.
 Logs and XCTest result bundles, including screenshots, run ownership, simulator
 IDs, exit results and, for the journeys, host load, are uploaded with seven-day retention, including on failure,
-as `expo-native-e2e-<device>-<run id>-<attempt>`,
+as `expo-native-<interaction|visual>-<device>-<run id>-<attempt>`,
 `expo-native-build-<run id>-<attempt>` and `native-checks-<run id>-<attempt>`.
 Re-running a failed journey job reuses the app from the original build while that
 artifact is retained.

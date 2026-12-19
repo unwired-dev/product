@@ -225,7 +225,7 @@ jobs:
           retention-days: 7
 
   native-e2e:
-    name: Expo native E2E (${{ matrix.device.name }})
+    name: Expo native ${{ matrix.journey.label }} (${{ matrix.device.name }})
     needs: native-build
     runs-on: xcode-27
     timeout-minutes: 45
@@ -237,6 +237,15 @@ jobs:
             type: com.apple.CoreSimulator.SimDeviceType.iPhone-18-Pro
           - name: iPad
             type: com.apple.CoreSimulator.SimDeviceType.iPad-Pro-11-inch-M5-12GB
+        # Each job's simulator startup and journey take 15-25 min on a loaded runner, so the
+        # interaction journey and visual capture run in parallel jobs, not on one simulator.
+        journey:
+          - label: E2E
+            key: interaction
+            tests: testSelectAndReplaceMessage
+          - label: visual capture
+            key: visual
+            tests: testInboxVisual
     defaults:
       run:
         shell: zsh -e -o pipefail {0}
@@ -274,13 +283,13 @@ jobs:
         run: |
           tar -xf artifacts/expo-bootstrap/UnwiredMail.app.tar -C "$RUNNER_TEMP"
           rm artifacts/expo-bootstrap/UnwiredMail.app.tar
-      # Runs the E2E journey and visual screenshot capture on one booted simulator, then hands the
-      # screenshots to the Ubuntu visual-report job so visual reporting uses zero macOS runners.
-      - name: Run ${{ matrix.device.name }} interaction and visual capture journeys
+      # The visual job hands its screenshots to the Ubuntu visual-report job, so comparison uses
+      # no macOS runner.
+      - name: Run ${{ matrix.device.name }} ${{ matrix.journey.key }} journey
         timeout-minutes: 38
         env:
           UNWIRED_PROBE_CACHE: '1'
-          UNWIRED_JOURNEY: testSelectAndReplaceMessage,testInboxVisual
+          UNWIRED_JOURNEY: ${{ matrix.journey.tests }}
           UNWIRED_ALLOW_VISUAL_FAILURE: '1'
           UNWIRED_VISUAL_TIMEOUT_SECONDS: '420'
           UNWIRED_STEP_BUDGET_SECONDS: '2100'
@@ -289,7 +298,7 @@ jobs:
           UNWIRED_VISUAL_CAPTURE_DIR="$PWD/artifacts/expo-bootstrap/visual-captures" \
             zsh apps/mobile/scripts/test-native.zsh "$RUNNER_TEMP/UnwiredMail.app" "${{ matrix.device.type }}"
       - name: Record visual capture metadata
-        if: always()
+        if: always() && matrix.journey.key == 'visual'
         continue-on-error: true
         run: |
           mkdir -p artifacts/expo-bootstrap/visual-captures
@@ -297,7 +306,7 @@ jobs:
             > artifacts/expo-bootstrap/visual-captures/revision.txt 2>/dev/null || print unstamped > artifacts/expo-bootstrap/visual-captures/revision.txt
           xcodebuild -version | paste -sd ' ' - > artifacts/expo-bootstrap/visual-captures/toolchain.txt
       - name: Upload visual captures for Ubuntu comparison
-        if: always()
+        if: always() && matrix.journey.key == 'visual'
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -310,7 +319,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: expo-native-e2e-${{ matrix.device.name }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: expo-native-${{ matrix.journey.key }}-${{ matrix.device.name }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             artifacts/expo-bootstrap/**/result.json
             artifacts/expo-bootstrap/**/ownership.json
