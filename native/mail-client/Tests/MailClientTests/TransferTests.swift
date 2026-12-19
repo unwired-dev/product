@@ -141,6 +141,20 @@ private func firstRow(_ worker: MailboxWorker) async throws -> (
   #expect(await gmail.state("1").contains("INBOX"))
 }
 
+// Undo in a window that does not list the destination still trashes the copy at once.
+@Test func mailboxWindowUndoTrashesThePeerCopy() async throws {
+  let (gmail, source, icloud, target) = try await connections()
+  let window = try SearchCoordinator(
+    account: source.scope.account, profile: "personal", workers: [source], peers: [target])
+  try await window.select([try #require(try await window.project(.inboxes).rows.first).id])
+  let targets = await window.moveTargets()
+  _ = try await window.move(to: try #require(targets.first { $0.folder == "Saved" }))
+  _ = try await window.reconnect()
+  #expect(await gmail.state("1").contains("TRASH"))
+  #expect(try await window.undo().changed == 1)
+  #expect(await icloud.changes.contains("move"))
+}
+
 // A renumbered destination folder cannot prove the lost APPEND's outcome: the move stops for the
 // person, the source stays, and discarding it returns the message.
 @Test func renumberedDestinationStopsTheMoveUntilDiscarded() async throws {

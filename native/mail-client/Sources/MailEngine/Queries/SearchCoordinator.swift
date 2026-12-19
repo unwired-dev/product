@@ -47,7 +47,7 @@ public actor SearchCoordinator {
   public private(set) var selection = Set<MailboxProjection.ID>()
   private var receipts = [MailboxScope: MailboxWorker.Undo]()
   // The latest move into another connection, which Undo reverses instead of `receipts`.
-  private var moved: (scope: MailboxScope, id: UUID)?
+  private var moved: (scope: MailboxScope, id: UUID, target: MailboxWorker)?
   private var changing = false
   // A message opened outside the list, looked up again whenever its connection changes.
   private struct Holding: Equatable {
@@ -348,7 +348,7 @@ public actor SearchCoordinator {
     do {
       let id = try await source.worker.transfer(
         row.source, in: source.inbox, to: worker, folder: target.folder)
-      if !closed { moved = (row.id.thread.scope, id) }
+      if !closed { moved = (row.id.thread.scope, id, worker) }
       release(row.id)
     } catch MailboxFailure.deviceRevoked {
       throw await revoke()
@@ -465,6 +465,11 @@ public actor SearchCoordinator {
       do { try await source.worker.undoTransfer(moved.id) } catch MailboxFailure.deviceRevoked {
         throw await revoke()
       }
+      // A peer this window doesn't refresh sends the copy to its Trash now. A failure waits in
+      // its queue for the next refresh.
+      do { try await moved.target.reconnect() } catch MailboxFailure.deviceRevoked {
+        throw await revoke()
+      } catch {}
       if self.moved?.id == moved.id { self.moved = nil }
       outcome.changed = 1
       return outcome
