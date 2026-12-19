@@ -183,7 +183,9 @@ private let sender = Draft.Sender(
   }
 
   @Test @MainActor func composerDecidesTitleRecipientsDropsAndImports() async throws {
-    let model = try await openComposer(DraftFixture())
+    let vault = DraftFixture()
+    vault.picked = Data("plan".utf8)
+    let model = try await openComposer(vault)
     let catalog = InterfaceCatalog()
     let newMessage = catalog.text("drafts.newMessage")
     #expect(model.needsRecipient && model.title(in: .dock, catalog: catalog) == newMessage)
@@ -201,7 +203,9 @@ private let sender = Draft.Sender(
     await model.imported(.failure(CocoaError(.fileReadNoPermission)))
     #expect(model.notice == .attachment)
     await model.imported(.success(file))
-    #expect(model.draft.attachments?.map(\.type) == ["application/pdf"])
+    let added = try #require(model.draft.attachments?.first)
+    #expect(model.draft.attachments?.count == 1 && added.type == "application/pdf")
+    #expect(added.state == .complete && model.notice == nil)
     model.tearDown()
   }
 
