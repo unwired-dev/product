@@ -182,6 +182,7 @@
     let compact: Bool
     @State private var draft: InboxFilter
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.dynamicTypeSize) private var size
 
     init(scene: MobileScene, compact: Bool, draft: InboxFilter) {
       self.scene = scene
@@ -229,7 +230,8 @@
                     HStack(spacing: compact ? 12 : 9) {
                       Image(systemName: "tray").foregroundStyle(colors.ink).frame(width: 20)
                         .accessibilityHidden(true)
-                      Text(mailbox.address).lineLimit(1).truncationMode(.middle)
+                      Text(mailbox.address).lineLimit(size.isAccessibilitySize ? nil : 1)
+                        .truncationMode(.middle)
                       Spacer()
                       if included {
                         Image(systemName: "checkmark").accessibilityHidden(true).foregroundStyle(

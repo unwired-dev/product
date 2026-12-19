@@ -150,11 +150,14 @@ private struct ComposeForm: View {
     @Environment(MobileScene.self) private var mobile: MobileScene?
   #endif
   @Environment(\.colorScheme) private var scheme
+  @Environment(\.dynamicTypeSize) private var typeSize
   @FocusState private var field: Draft.Field?
   @State private var quoted = false
   private var draft: Draft { model.draft }
   private var title: String { model.title(in: placement, catalog: catalog) }
   private func label(_ name: String) -> String { catalog.text("drafts." + name) }
+  /// Titles, addresses and file names wrap at the accessibility sizes instead of truncating.
+  private var lines: Int? { typeSize.isAccessibilitySize ? nil : 1 }
   private func perform(_ action: ComposerModel.Action) { Task { await model.perform(action) } }
 
   private var close: some View {
@@ -204,7 +207,7 @@ private struct ComposeForm: View {
   private var standardHeader: some View {
     HStack {
       if placement != .window { close }
-      Text(title).font(.headline).lineLimit(1)
+      Text(title).font(.headline).lineLimit(lines)
       Spacer()
       #if os(macOS)
         if placement == .window, let commands = model.commands {
@@ -236,7 +239,7 @@ private struct ComposeForm: View {
         HStack(spacing: 11.5) {
           close.labelStyle(.iconOnly).buttonBorderShape(.circle).controlSize(.large).frame(
             width: 40, height: 44)
-          Text(title).fontWeight(.semibold).foregroundStyle(colors.primary).lineLimit(1)
+          Text(title).fontWeight(.semibold).foregroundStyle(colors.primary).lineLimit(lines)
             .frame(maxWidth: .infinity)
           CommandInput(scene: scene, composer: true).frame(width: 200)
           senderMenu(card: true).buttonStyle(.plain).frame(maxWidth: 247.7).layoutPriority(1)
@@ -327,7 +330,7 @@ private struct ComposeForm: View {
           }
           ForEach(draft.attachments ?? [], id: \.id) { file in
             HStack {
-              Label(file.name, systemImage: "paperclip").lineLimit(1)
+              Label(file.name, systemImage: "paperclip").lineLimit(lines)
               if file.state != .complete {
                 Text(
                   label(
@@ -347,9 +350,7 @@ private struct ComposeForm: View {
             Text(reason(problem)).foregroundStyle(.secondary)
             switch problem {
             case .save(.discard):
-              Button(
-                label("templates.tryAgain") + " — " + label("discardDraft"), role: .destructive
-              ) { perform(.discard) }
+              Button(label("retryDiscard"), role: .destructive) { perform(.discard) }
             case .save(.save): Button(label("saveDraft")) { Task { await model.retrySave() } }
             case .save(.close), .moved: Button(label("close")) { perform(.close) }
             default: EmptyView()
@@ -459,7 +460,10 @@ private struct ComposeForm: View {
             "drafts.recipientLabel",
             values: [
               "field": name,
-              "recipient": person.name.map { "\($0) <\(person.address)>" } ?? person.address,
+              "recipient": person.name.map {
+                catalog.text(
+                  "drafts.namedAddress", values: ["name": $0, "address": person.address])
+              } ?? person.address,
             ])
         )
         .accessibilityHint(label("removeRecipient"))
@@ -528,7 +532,7 @@ private struct ComposeForm: View {
       if card {
         HStack(spacing: 7) {
           Text(label("fromLabel")).foregroundStyle(colors.secondary)
-          Text(draft.from).foregroundStyle(colors.primary).lineLimit(1).truncationMode(.middle)
+          Text(draft.from).foregroundStyle(colors.primary).lineLimit(lines).truncationMode(.middle)
             .minimumScaleFactor(0.9)
             .frame(maxWidth: .infinity, alignment: .leading)
           Image(systemName: "chevron.up.chevron.down").font(.caption2).foregroundStyle(
@@ -538,7 +542,8 @@ private struct ComposeForm: View {
         .background(colors.commandField, in: .rect(cornerRadius: 6))
         .frame(minHeight: 44).contentShape(Rectangle())
       } else {
-        Text(label("fromLabel") + "  " + draft.from).lineLimit(1)
+        // One string, so a translation can reorder it. Its two spaces draw the frames' gap.
+        Text(catalog.text("drafts.fromMenu", values: ["address": draft.from])).lineLimit(lines)
       }
     }
   }

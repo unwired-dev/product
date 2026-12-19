@@ -669,11 +669,12 @@
       let color = profileStyle?.color ?? "graphite"
       let name = profiles[profile] ?? profile
       let appearance = outgoing.map {
-        [
-          name, $0.catalog.text("profiles.icons." + icon),
-          $0.catalog.text("profiles.colors." + color),
-        ]
-        .joined(separator: ", ")
+        $0.catalog.text(
+          "profiles.appearanceValue",
+          values: [
+            "name": name, "icon": $0.catalog.text("profiles.icons." + icon),
+            "color": $0.catalog.text("profiles.colors." + color),
+          ])
       }
       return Menu {
         Picker(

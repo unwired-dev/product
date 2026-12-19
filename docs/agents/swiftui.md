@@ -24,6 +24,8 @@ write it.
   never a key. SwiftLint's `interface_catalog_text` rejects literals passed
   directly to `MailPresentation` text, controls and accessibility modifiers. It
   misses concatenation, ternaries that contain a call and text returned by helpers.
+  Build visible and spoken text from one catalog string with named placeholders,
+  never by joining strings or catalog fragments, so a translation can reorder it.
 
 ## Appearance and layout
 
@@ -31,6 +33,12 @@ write it.
   as DESIGN.md names them, so it follows Dynamic Type. Each padding, spacing,
   size and corner radius comes from DESIGN.md or the approved frame. If neither
   gives a value, use the system default and record the gap in the PR.
+- **Text size:** a line that can hold a sender, an address or a file name keeps
+  `lineLimit(1)` only below the accessibility sizes
+  (`dynamicTypeSize.isAccessibilitySize`), and a glyph sized in points scales
+  with `@ScaledMetric`. On the Mac, `dynamicTypeSize` and `@ScaledMetric` do not
+  scale text, so an AppKit text view scales its DESIGN.md size by
+  `NSFont.preferredFont(forTextStyle:)`, as the composer body does.
 - **Weight:** make text bold with `bold()`. Use `fontWeight(_:)` for the other
   weights DESIGN.md asks for, such as semibold and medium.
 - **Size:** read the available space with `containerRelativeFrame`,

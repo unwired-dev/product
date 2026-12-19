@@ -85,7 +85,9 @@
           self.catalog.text("inbox.rowLabel_mailbox", values: ["row": row, "mailbox": name])
         }
         return (
-          "mailbox:" + id.rawValue, provider + " · " + name,
+          "mailbox:" + id.rawValue,
+          catalog.text(
+            "mailboxes.connectionTitle", values: ["provider": provider, "address": name]),
           rows.map { $0.labeled(label($0.title)) }
         )
       }
