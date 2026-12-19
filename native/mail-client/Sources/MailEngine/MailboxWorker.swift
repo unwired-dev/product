@@ -95,6 +95,8 @@ public actor MailboxWorker {
   let imap: IMAPReader?
   private var settled = Set<String>()
   private var blockedMove: (id: String, token: UUID)?
+  // The IMAP head whose provider change is being sent. Its saved attempt is not a stopped change.
+  private var sending: String?
   private var movedInto = Set<String>()
   private var watching = false
   public private(set) var searchLimited = false
@@ -309,7 +311,7 @@ public actor MailboxWorker {
     // The same heads `Snapshot.blocked` names: they wait for the person.
     result.blocked =
       state.transfers?.contains(where: \.isBlocked) == true
-      || state.imap?.pending?.first?.blocked == true
+      || state.imap?.pending?.first.map { $0.blocked && $0.id != sending } == true
       || (state.imap == nil && state.pending?.first.map { $0.count >= 5 } == true)
     result.failedFolders = failedFolders
     result.paused = paused || gmailPause != nil
@@ -1685,16 +1687,25 @@ extension MailboxWorker {
         return
       }
       let outcome: IMAPReader.Outcome
+      sending = head.id
       do {
-        outcome = try await imap.apply(head) {
-          try await self.changeIMAP { current in
-            guard current.pending?.first == head else { throw MailboxFailure.conflict }
-            current.pending?[0].attempts = 1
+        do {
+          outcome = try await imap.apply(head) {
+            try await self.changeIMAP { current in
+              guard current.pending?.first == head else { throw MailboxFailure.conflict }
+              current.pending?[0].attempts = 1
+            }
           }
+        } catch is IMAPFailure {
+          outcome = try await imap.refusal(head)
         }
-      } catch is IMAPFailure {
-        outcome = try await imap.refusal(head)
+      } catch {
+        sending = nil
+        // An interrupted change shows as stopped now, not at the next refresh.
+        if !windows.isEmpty { _ = await savedInbox() }
+        throw error
       }
+      sending = nil
       // A definitive provider answer must reach the owner-checked commit
       // even if the caller cancelled while waiting for it.
       try await Task { try await self.settleIMAP(head, outcome) }.value
