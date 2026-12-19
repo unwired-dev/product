@@ -1182,7 +1182,8 @@ follows the frames and leaves it out, so only typing finds it. Message Zoom… s
 current level and opens a popover that runs the same zoom commands as the View menu,
 whose shortcuts also work while the popover has the focus. Any other menu command
 closes it first. Zoom In, Zoom Out and Actual
-Size are dimmed at 300%, 50% and 100% in all of them.
+Size are dimmed at 300%, 50% and 100% in all of them, and in the Command Palette, which
+leaves them out for plain text.
 
 The Profile menu is an `NSMenu` under the Profile Switcher, with each Profile's monogram,
 providers, unread count and sign-in state. Every Inbox window and Settings share one

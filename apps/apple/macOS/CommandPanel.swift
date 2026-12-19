@@ -169,9 +169,11 @@ struct CommandPanel: View {
         inbox.pinned ? "unpin" : "pin")
       // The frames' full list leaves it out, so only typing finds it.
       if !search.isEmpty { command(.spam, "contextMenu.spam", "", "spam") }
-      command(.zoomIn, "native.zoomIn", "⌘+", "zoomIn")
-      command(.zoomOut, "native.zoomOut", "⌘−", "zoomOut")
-      command(.actualSize, "native.actualSize", "⌘0", "actualSize")
+      // At their limits these stay listed and disabled. Plain text has none of them.
+      let zoomable = inbox.zoomable
+      command(.zoomIn, "native.zoomIn", "⌘+", "zoomIn", always: zoomable)
+      command(.zoomOut, "native.zoomOut", "⌘−", "zoomOut", always: zoomable)
+      command(.actualSize, "native.actualSize", "⌘0", "actualSize", always: zoomable)
       let app = catalog.text("commands.app")
       command(.newMessage, "native.newMessage", "⌘N", "compose", in: app)
       command(.search, "commands.search", "⌘F", "search", in: app)
