@@ -106,7 +106,12 @@ public enum CachedMailExport {
     guard selected.allSatisfy({ sources[$0.connection] != nil }) else {
       throw MailboxFailure.invalidated
     }
-    let mailboxes = try await mailboxes(in: workers).filter { selected.contains($0.id) }
+    var mailboxes = [CachedMailbox]()
+    for worker in workers {
+      mailboxes += try await unlocking(worker.exportSource, unlocked) {
+        try await worker.cachedMailboxes()
+      }.filter { selected.contains($0.id) }
+    }
     let total = mailboxes.reduce(0) { $0 + $1.messages.count }
     var manifest = Manifest(format: destination.format.rawValue.uppercased())
     var summary = MailExportSummary()

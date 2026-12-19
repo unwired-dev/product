@@ -421,6 +421,20 @@ private struct FullDisk: MailExportDestination {
   }
 }
 
+@Test func anExportWaitsWhenTheDeviceLocksBeforeItsFirstFile() async throws {
+  let mail = try SavedMail()
+  let selected = Set(try await CachedMailExport.mailboxes(in: mail.workers).map(\.id))
+  await mail.second.lock(true)
+  try await withDocuments { documents in
+    let (_, summary) = try await LocalMailExport.save(in: documents) { output in
+      try await CachedMailExport.write(
+        account: mail.account, workers: mail.workers, selected: selected, to: output,
+        unlocked: { await mail.second.lock(false) })
+    }
+    #expect(summary.complete && summary.messages == 18)
+  }
+}
+
 /// Protected files refuse writes once the device locks, with an error of their own.
 private final class LockingDisk: MailExportDestination {
   let base: any MailExportDestination
