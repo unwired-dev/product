@@ -301,6 +301,22 @@ extension CachedMailExport {
   }
 }
 
+@Test func aChosenMailboxWhoseAccountWasDisconnectedFailsTheExport() async throws {
+  let mail = try SavedMail()
+  let selected = Set(try await CachedMailExport.mailboxes(in: mail.workers).map(\.id))
+  try await withDocuments { documents in
+    await #expect(throws: MailboxFailure.invalidated) {
+      try await LocalMailExport.save(in: documents) { output in
+        try await CachedMailExport.write(
+          account: mail.account, workers: Array(mail.workers.dropLast()),
+          selected: selected, to: output)
+      }
+    }
+    let exported = try names(in: documents)
+    #expect(exported.isEmpty)
+  }
+}
+
 @Test(arguments: [
   ("2026-12-05T01:02:03Z", "Sat Dec  5 01:02:03 2026"),
   ("2026-12-15T01:02:03Z", "Tue Dec 15 01:02:03 2026"),
