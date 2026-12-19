@@ -713,7 +713,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
         Image(systemName: "command").font(.footnote).foregroundStyle(
           scene.compact ? colors.secondary : colors.primary
         )
-        .padding(.trailing, scene.compact || composer ? 0 : 10)
+        .padding(.trailing, scene.compact || composer || moving ? 0 : 10)
         let placeholder = scene.catalog.text(
           moving ? "commands.chooseMailbox" : "commands.placeholder")
         HStack(spacing: 8) {
@@ -779,17 +779,25 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
                 run(row)
               } label: {
                 HStack(spacing: compact ? 12 : 10) {
-                  Image(systemName: row.symbol).font(compact ? .body : .subheadline)
-                    .imageScale(
-                      row.symbol == "arrowshape.turn.up.left.2" || row.symbol == "tray.2"
-                        ? .small : .medium
-                    )
-                    .frame(width: compact ? 26 : 22, height: compact ? 24 : 20).accessibilityHidden(
-                      true)
-                  Text(row.title)
+                  // The picker's folder symbols are a step smaller than the commands', as drawn.
+                  let symbolFont: Font =
+                    moving ? (compact ? .subheadline : .footnote) : (compact ? .body : .subheadline)
+                  Group {
+                    Image(systemName: row.symbol).font(symbolFont)
+                      .imageScale(
+                        row.symbol == "arrowshape.turn.up.left.2" || row.symbol == "tray.2"
+                          ? .small : .medium
+                      )
+                      .frame(width: compact ? 26 : 22, height: compact ? 24 : 20)
+                      .accessibilityHidden(true)
+                    Text(row.title)
+                  }
+                  // The current mailbox dims as drawn, while its label keeps full contrast.
+                  .opacity(row.hint == nil ? 1 : 0.35)
                   Spacer()
                   if let hint = row.hint {
                     Text(hint).font(.footnote).foregroundStyle(colors.secondary)
+                      .padding(.trailing, 5)
                   } else if row.action == nil {
                     Text(
                       scene.catalog.text(
@@ -807,13 +815,17 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
                 .padding(.horizontal, compact ? 12 : 10).frame(minHeight: 44).contentShape(
                   Rectangle())
               }
-              .disabled(row.action == nil).buttonStyle(.plain)
+              // A row with a hint is not a control; it is dimmed above instead of disabled.
+              .disabled(row.action == nil && row.hint == nil).buttonStyle(.plain)
+              .accessibilityRemoveTraits(row.hint == nil ? [] : .isButton)
               .accessibilityAddTraits(selected ? .isSelected : [])
               .foregroundStyle(selected ? .white : colors.primary)
               .background(selected ? colors.accent : .clear, in: .rect(cornerRadius: 10))
               .id(i)
             }
           }.padding(.horizontal, 8).padding(.top, moving ? 0 : compact ? 2 : 8)
+            // The iPad picker keeps 19pt between its last row and the footer's rule.
+            .padding(.bottom, moving && !compact ? 6 : 0)
             .onGeometryChange(for: CGFloat.self) {
               $0.size.height
             } action: {
@@ -852,7 +864,8 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
           }
         }
         .font(.subheadline).foregroundStyle(colors.primary)
-        .padding(.horizontal, 12).padding(.top, compact ? 4 : 8).padding(.bottom, compact ? 4 : 0)
+        .padding(.leading, 12).padding(.trailing, compact ? 12 : 22)
+        .padding(.top, compact ? 6 : 5).padding(.bottom, compact ? 4 : 0)
         colors.rule.frame(height: 1).padding(.horizontal, compact ? 22 : 18)
           .padding(.vertical, compact ? 6 : 5)
       }
@@ -913,10 +926,10 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
           let height = anchor?.height ?? 36
           let inset = max(0, (44 - height) / 2)
           let available = max(0, size.height - y - height - 9)
-          // The footer is 47pt; the picker's header and rule add 63pt.
+          // The footer is 47pt; the picker's header and rule add 60pt.
           let limit =
             (composer || moving) && contentHeight > 0
-            ? contentHeight + 47 + (moving ? 63 : 0) : 658
+            ? contentHeight + 47 + (moving ? 60 : 0) : 658
           VStack(alignment: .leading, spacing: 8 - inset) {
             field(rows)
               // The picker's chip and placeholder need 283pt beside the esc key cap.
@@ -928,7 +941,8 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
                     Capsule().stroke(
                       colors.accent.opacity(scheme == .dark ? 0.28 : 0.32), lineWidth: 3
                     )
-                    .padding(.leading, -2).padding(.trailing, composer ? -2 : -10).padding(
+                    .padding(.leading, -2).padding(.trailing, composer || moving ? -2 : -10)
+                    .padding(
                       .vertical, -2)
                   }
               }
