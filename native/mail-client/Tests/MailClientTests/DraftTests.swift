@@ -522,6 +522,27 @@ func discardedRecoveryKeepsAnEmptyDraftOpenInAnotherWindow(otherProcess: Bool) a
   #expect(!window.closed)
 }
 
+// A window can open the empty Draft while Discard waits for storage.
+@Test @MainActor func discardedRecoveryKeepsAnEmptyDraftOpenedDuringItsCommit() async throws {
+  let vault = DraftFixture()
+  let repository = DraftRepository(vault, automaticSync: false)
+  let blank = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
+  _ = try await repository.create(blank, profile: "personal")
+  let retired = try await repository.open(id: blank.id, profile: "personal")
+  var edit = blank
+  edit.subject = "Unsaved"
+  try retired.edit(edit)
+  repository.adopt([try #require(retired.retire(edit))])
+  var window: DraftSession?
+  // The first read lists the recovery. The second is the removal's own.
+  vault.beforeRead = {
+    vault.beforeRead = { window = try await repository.open(id: blank.id, profile: "personal") }
+  }
+  try await repository.discardRecovery(id: blank.id, profile: "personal")
+  #expect(try await repository.list(profile: "personal").map(\.draft) == [blank])
+  #expect(window?.closed == false)
+}
+
 @Test @MainActor func discardedRecoveryKeepsAnotherDevicesVersion() async throws {
   let left = DraftFixture()
   let right = DraftFixture()
