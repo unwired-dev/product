@@ -10,12 +10,12 @@ import MailDomain
       // Discarding an unsubmitted proposal is local, even after sign-in expires.
       return try await trust.perform(command)
     }
+    if case .confirmBackup(let entry) = command {
+      // The key and its check stay on this device, so this needs no current sign-in either.
+      return try vault.confirmBackup(entry)
+    }
     defer { vault.finishSync() }
     try vault.beginSync()
-    if case .confirmBackup(let entry) = command {
-      try vault.confirmBackup(entry)
-      return
-    }
     let state = try vault.trust()
     // Product Sign-In and device proof can recover the exact committed
     // wrapper. The vault forbids a write without the device encryption key.

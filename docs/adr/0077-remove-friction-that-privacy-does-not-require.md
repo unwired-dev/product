@@ -51,6 +51,14 @@ Keychain, so a removed device that still shares the Apple Account never receives
 it. The person may turn the copy on again afterwards, after a warning that every
 device signed in to their Apple Account receives it.
 
+> **Amendment — 2026-12-19 ([#4420](https://github.com/unwired-dev/product/issues/4420)):**
+> The owner chose the approved onboarding frames for the Swift client on iPhone and
+> iPad. There the first Recovery Key is a full-screen step after the first mailbox,
+> and the person confirms it before the Inbox opens. This replaces the first two
+> sentences of this decision for that client. The key must still be confirmed before
+> another device is approved and before sign-out. The iCloud Keychain copy and what a
+> Device Revocation does to it are unchanged.
+
 **4. Notifications are offered during setup and name the sender and subject
 ([#1991](https://github.com/unwired-dev/product/issues/1991)).** When the first
 mailbox connects, setup asks once whether to notify about new mail; yes turns that

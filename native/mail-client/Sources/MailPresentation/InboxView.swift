@@ -157,6 +157,14 @@ public nonisolated struct MailColors {
   var onDeviceSurface: Color { token(0xFBEEEA, 0x3A2420) }
   /// Tints iPhone and iPad Liquid Glass, so that it reads as the panel surface over content.
   public var glassTint: Color { token(0xC6C6C6, 0x3B3B3B) }
+  // Brand surfaces look the same in Light and Dark.
+  public static let brandDeep = Color(red: 21.0 / 255, green: 23.0 / 255, blue: 27.0 / 255)
+  public static let brandWell = Color.white.opacity(0.08)
+  public static let brandWellBorder = Color.white.opacity(0.16)
+  public static let brandAction = Color.white.opacity(0.12)
+  public static let brandDisabledFill = Color.white.opacity(0.1)
+  public static let brandDisabledInk = Color(
+    red: 154.0 / 255, green: 158.0 / 255, blue: 167.0 / 255)
   var avatar: Color { token(0xF1F1F4, 0x2C2C2E) }
   var avatarEdge: Color { token(0xD8D8DB, 0x424243) }
   /// Text and symbols on an `accent` fill, such as a selected row.

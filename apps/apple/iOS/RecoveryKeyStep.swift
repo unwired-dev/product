@@ -1,0 +1,235 @@
+#if REGISTRATION || PILOT_TESTING
+  import AppleAdapters
+  import MailEngine
+  import MailPresentation
+  import SwiftUI
+
+  /// The last onboarding step: the account's first Recovery Key, confirmed before the Inbox opens.
+  struct RecoveryKeyStep: View {
+    let key: String
+    let catalog: InterfaceCatalog
+    let window: () -> UIWindow?
+    let confirm: (SessionCoordinator.SyncCommand) async throws -> Void
+
+    /// Names the catalog text under `recoveryKeyConfirmation`.
+    private enum Notice: String { case copied, saved, saveFailed }
+
+    @State private var confirmation = RecoveryKeyConfirmation()
+    @State private var notice: Notice?
+    @State private var saving = false
+    @FocusState private var focused: Bool
+    @Environment(\.horizontalSizeClass) private var size
+    @Environment(\.scenePhase) private var phase
+
+    private var regular: Bool { size == .regular && UIDevice.current.userInterfaceIdiom == .pad }
+    private var bodyFont: Font { regular ? .subheadline : .body }
+    private var corner: CGFloat { regular ? 7 : 20 }
+
+    private func text(_ key: String) -> String { catalog.text("recoveryKeyConfirmation." + key) }
+
+    var body: some View {
+      GeometryReader { proxy in
+        ScrollView {
+          VStack(alignment: .leading, spacing: 14) {
+            heading
+            keyWell
+            actions
+            if let notice { line(text(notice.rawValue), color: .white.opacity(0.8)) }
+            field
+            if let failure = confirmation.failure {
+              line(text(failure.rawValue), color: MailColors(scheme: .dark).destructive)
+            }
+            if !regular { Spacer(minLength: 0) }
+            Button(text("confirm"), action: submit)
+              .buttonStyle(StepButton(primary: true, regular: regular))
+              .disabled(!confirmation.ready)
+              .padding(.horizontal, regular ? 0 : -8).padding(.top, regular ? 14.5 : 0)
+          }
+          .padding(.horizontal, 24).padding(.top, regular ? 24 : 88).padding(.bottom, 24)
+          .frame(maxWidth: regular ? 528 : .infinity, minHeight: proxy.size.height)
+          .frame(maxWidth: .infinity)
+        }.scrollBounceBehavior(.basedOnSize)
+      }
+      .ignoresSafeArea(.container, edges: regular ? .vertical : [])
+      .background(MailColors.brandDeep.ignoresSafeArea())
+      .foregroundStyle(.white).tint(.white).privacySensitive()
+      // The surface is dark in both appearances, so the status bar and keyboard are too.
+      .preferredColorScheme(.dark)
+      .onChange(of: phase) { if phase != .active { confirmation.entry = "" } }
+    }
+
+    @ViewBuilder private var heading: some View {
+      Image(systemName: "key").font(.system(size: 20)).accessibilityHidden(true)
+        .frame(width: 56, height: 56)
+        .background(
+          .white.opacity(regular ? 0.08 : 0.1), in: .rect(cornerRadius: regular ? 14 : 16))
+      StepTitle(text: catalog.text("privateSync.recovery-key.title"), regular: regular)
+      Text(text("detail")).font(bodyFont)
+        .lineHeight(.multiple(factor: regular ? 18.0 / 15 : 22.0 / 17)).opacity(0.8)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var keyWell: some View {
+      Text(key.replacing("-", with: "  ")).font((regular ? Font.body : .title2).weight(.medium))
+        .tracking(regular ? 1.8 : 2.03)
+        .lineHeight(.multiple(factor: regular ? 29.0 / 17 : 34.0 / 22))
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityLabel(key.replacing("-", with: ", "))
+        // The app switcher keeps a picture of an inactive scene.
+        .opacity(phase == .active ? 1 : 0)
+        // The frames set each line low in its line height.
+        .padding(.top, 19.5).padding(.bottom, 12.5)
+        .padding(.leading, 21).padding(.trailing, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(MailColors.brandWell, in: .rect(cornerRadius: regular ? 14 : 20))
+        .overlay {
+          RoundedRectangle(cornerRadius: regular ? 14 : 20)
+            .strokeBorder(MailColors.brandWellBorder, lineWidth: 1)
+        }
+    }
+
+    private var actions: some View {
+      HStack(spacing: 10) {
+        Button(text("copy"), action: copy)
+        Button(text("saveToFiles"), action: save)
+      }.buttonStyle(StepButton(primary: false, regular: regular))
+        // The frame's spacing is between the drawn buttons, not their 44pt targets.
+        .padding(.vertical, regular ? -1.25 : 0)
+    }
+
+    private var field: some View {
+      // The tap only widens the field’s target; the field keeps its own trait.
+      // swiftlint:disable:next accessibility_trait_for_button
+      TextField(
+        "", text: $confirmation.entry,
+        prompt: Text(text("label")).foregroundStyle(.white.opacity(0.6))
+      )
+      .accessibilityLabel(text("label")).accessibilityHint(text("prompt")).font(bodyFont)
+      .textInputAutocapitalization(.characters).autocorrectionDisabled()
+      .focused($focused).submitLabel(.done).onSubmit(submit)
+      .padding(.horizontal, regular ? 15 : 21).frame(minHeight: regular ? 46 : 52)
+      .background(MailColors.brandWell, in: .rect(cornerRadius: corner))
+      .overlay {
+        let mismatch = confirmation.failure == .mismatch
+        RoundedRectangle(cornerRadius: corner).strokeBorder(
+          mismatch ? MailColors(scheme: .dark).destructive : MailColors.brandWellBorder,
+          lineWidth: mismatch ? 1.5 : 1)
+      }
+      .contentShape(.rect).onTapGesture { focused = true }
+    }
+
+    private func line(_ value: String, color: Color) -> some View {
+      Text(value).font(.footnote).foregroundStyle(color)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func copy() {
+      UIPasteboard.general.setItems(
+        [["public.utf8-plain-text": key]],
+        options: [.localOnly: true, .expirationDate: Date(timeIntervalSinceNow: 120)])
+      show(.copied)
+    }
+
+    private func save() {
+      guard !saving else { return }
+      let contents = catalog.text(
+        "recoveryKeyConfirmation.file", values: ["recoveryKey": key])
+      saving = true
+      notice = nil
+      Task {
+        defer { saving = false }
+        do {
+          let saved = try await saveRecoveryKey(contents, named: text("fileName")) {
+            try await saveToFiles($0, from: window())
+          }
+          if saved { show(.saved) }
+        } catch { show(.saveFailed) }
+      }
+    }
+
+    private func submit() {
+      guard let command = confirmation.command() else { return }
+      // The keyboard would cover the answer.
+      focused = false
+      Task {
+        do {
+          try await confirm(command)
+          confirmation.finish(nil)
+        } catch { confirmation.finish(error) }
+        if let failure = confirmation.failure { announce(failure.rawValue) }
+      }
+    }
+
+    private func show(_ notice: Notice) {
+      self.notice = notice
+      announce(notice.rawValue)
+    }
+
+    private func announce(_ key: String) {
+      AccessibilityNotification.Announcement(text(key)).post()
+    }
+  }
+
+  /// Fills each line as the frames do. `Text` moves a word down rather than leave one alone.
+  private struct StepTitle: UIViewRepresentable {
+    let text: String
+    let regular: Bool
+
+    func makeUIView(context: Context) -> UILabel {
+      let label = UILabel()
+      label.numberOfLines = 0
+      label.lineBreakStrategy = []
+      label.textColor = .white
+      label.adjustsFontForContentSizeCategory = true
+      label.accessibilityTraits = .header
+      return label
+    }
+
+    func updateUIView(_ label: UILabel, context: Context) {
+      label.text = text
+      label.font =
+        regular
+        ? UIFontMetrics(forTextStyle: .title2).scaledFont(for: .systemFont(ofSize: 25))
+        : UIFontMetrics(forTextStyle: .largeTitle)
+          .scaledFont(for: .systemFont(ofSize: 34, weight: .bold))
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UILabel, context: Context) -> CGSize? {
+      uiView.sizeThatFits(
+        CGSize(width: proposal.width ?? .infinity, height: .greatestFiniteMagnitude))
+    }
+  }
+
+  private struct StepButton: ButtonStyle {
+    let primary: Bool
+    let regular: Bool
+    @Environment(\.isEnabled) private var enabled
+
+    func makeBody(configuration: Configuration) -> some View {
+      let height: CGFloat = primary ? (regular ? 46 : 52) : (regular ? 41.5 : 44)
+      configuration.label
+        .font(
+          (regular ? Font.subheadline : .body).weight(regular && !primary ? .regular : .semibold)
+        )
+        .multilineTextAlignment(.center).padding(.horizontal, 8)
+        .foregroundStyle(
+          !primary ? .white : enabled ? MailColors.brandDeep : MailColors.brandDisabledInk
+        )
+        .frame(maxWidth: .infinity, minHeight: height)
+        .background(
+          primary
+            ? enabled ? .white : MailColors.brandDisabledFill
+            : regular ? MailColors.brandWell : MailColors.brandAction,
+          in: .rect(cornerRadius: regular ? 7 : height / 2)
+        )
+        .overlay {
+          if primary, !enabled {
+            RoundedRectangle(cornerRadius: regular ? 7 : height / 2)
+              .strokeBorder(MailColors.brandWellBorder, lineWidth: 1)
+          }
+        }
+        .opacity(configuration.isPressed ? 0.6 : 1)
+        .frame(minHeight: 44).contentShape(.rect)
+    }
+  }
+#endif

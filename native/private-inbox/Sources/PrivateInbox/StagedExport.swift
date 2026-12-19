@@ -20,8 +20,24 @@ import Foundation
     name.append(character)
   }
   name = (name.isEmpty ? "Message" : name) + ".pdf"
-  let file = try stageExport(
-    bytes, named: name, under: PrivateInboxStore.Staging.application.messagePDFExports)
+  return try await withExport(
+    bytes, named: name, under: PrivateInboxStore.Staging.application.messagePDFExports,
+    present: present)
+}
+
+@MainActor public func withRecoveryKeyFile(
+  _ contents: String, named name: String, present: @MainActor (URL) async throws -> Bool
+) async throws -> Bool {
+  try await withExport(
+    Data(contents.utf8), named: name,
+    under: PrivateInboxStore.Staging.application.recoveryKeyExports, present: present)
+}
+
+@MainActor private func withExport(
+  _ data: Data, named name: String, under root: URL,
+  present: @MainActor (URL) async throws -> Bool
+) async throws -> Bool {
+  let file = try stageExport(data, named: name, under: root)
   defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
   return try await present(file)
 }

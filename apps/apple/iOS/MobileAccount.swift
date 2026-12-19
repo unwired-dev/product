@@ -707,9 +707,7 @@
             .padding(.horizontal, min(64, proxy.size.width * 0.053))
             .padding(.bottom, min(117, proxy.size.height * 0.15))
             .frame(width: min(460, proxy.size.width * 0.38), alignment: .leading)
-            .background(
-              Color(red: 21 / 255, green: 23 / 255, blue: 27 / 255), in: .rect(cornerRadius: 24)
-            )
+            .background(MailColors.brandDeep, in: .rect(cornerRadius: 24))
             .padding(.leading, 16).padding(.vertical, 16)
             .ignoresSafeArea(edges: .bottom)
           }
