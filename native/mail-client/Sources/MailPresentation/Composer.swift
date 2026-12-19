@@ -264,13 +264,16 @@ private struct ComposeForm: View {
         colors.rule.frame(height: 1)
         // The header has no room for a wrapped address, so From takes its own row.
         if typeSize.isAccessibilitySize {
-          HStack {
-            sender
-            Spacer()
+          // The card's menu keeps a one-line height, so the text sizes the row and an
+          // invisible menu over it opens the choices.
+          VStack(alignment: .leading) {
+            Text(label("fromLabel")).foregroundStyle(colors.secondary)
+            Text(draft.from.wrappable).foregroundStyle(colors.primary)
           }
-          // The menu reports less height than its two-line label draws.
-          .fixedSize(horizontal: false, vertical: true)
-          .padding(.horizontal, 24).frame(minHeight: 44)
+          .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+          .padding(.horizontal, 24).padding(.vertical, 6)
+          .accessibilityHidden(true)
+          .overlay { senderMenu(card: true, cover: true).buttonStyle(.plain) }
           colors.rule.frame(height: 1)
         }
         HStack(spacing: 0) {
@@ -513,7 +516,7 @@ private struct ComposeForm: View {
     senderMenu(card: false)
   }
 
-  private func senderMenu(card: Bool) -> some View {
+  private func senderMenu(card: Bool, cover: Bool = false) -> some View {
     let colors = MailColors(scheme: scheme)
     return Menu {
       #if os(iOS)
@@ -548,7 +551,10 @@ private struct ComposeForm: View {
         senderButtons
       #endif
     } label: {
-      if card {
+      if cover {
+        Color.clear.contentShape(Rectangle())
+          .accessibilityLabel(catalog.text("drafts.fromAddress", values: ["address": draft.from]))
+      } else if card {
         HStack(spacing: 7) {
           Text(label("fromLabel")).foregroundStyle(colors.secondary)
           Text(draft.from).foregroundStyle(colors.primary).lineLimit(1).truncationMode(.middle)
