@@ -51,6 +51,13 @@ extension Array where Element == Draft.Block {
     return first..<Swift.max(first, end)
   }
 
+  /// The blocks a format command changes. One that starts where selected text ends is not selected.
+  private func formatted(in selection: Range<Int>) -> Range<Int> {
+    blocks(
+      in: selection.isEmpty
+        ? selection : selection.lowerBound..<(selection.upperBound - 1))
+  }
+
   /// The style typed text takes: the selected text's, else that of the character before the caret,
   /// or after it at the start of a block. Only a caret inside a link extends the link.
   package func typingStyle(at selection: Range<Int>) -> Draft.Span {
@@ -93,13 +100,13 @@ extension Array where Element == Draft.Block {
 
   /// Gives the selected blocks a kind, or makes them paragraphs when they all have it.
   package func toggling(_ kind: Draft.Block.Kind, in selection: Range<Int>) -> Self {
-    let on = !self[blocks(in: selection)].allSatisfy { $0.kind == kind }
+    let on = !self[formatted(in: selection)].allSatisfy { $0.kind == kind }
     return setting(on ? kind : .paragraph, in: selection)
   }
 
   package func setting(_ kind: Draft.Block.Kind, in selection: Range<Int>) -> Self {
     var body = self
-    for index in blocks(in: selection) where body[index].kind != .table {
+    for index in formatted(in: selection) where body[index].kind != .table {
       body[index].kind = kind
       if !kind.isList { body[index].indent = nil }
     }
@@ -175,7 +182,7 @@ extension Array where Element == Draft.Block {
   /// style of the link's start.
   package func linking(_ link: DraftLink, text: String, to destination: String?) throws -> Self {
     let body = restyling(link.range) { $0.link = destination }
-    if text == link.text { return body }
+    if text.utf8.elementsEqual(link.text.utf8) { return body }
     guard DraftLink.accepts(text: text) else { throw DraftFailure.invalid }
     var run = body.typingStyle(at: link.range)
     run.text = text

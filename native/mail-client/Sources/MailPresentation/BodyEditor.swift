@@ -72,7 +72,13 @@ final class BodyEditor: NSObject {
     #endif
   }
 
-  func mount() { mounted = true }
+  func mount() {
+    mounted = true
+    #if os(macOS)
+      // SwiftUI mounts the view while it updates, when the format bar must not change.
+      Task { track() }
+    #endif
+  }
   func unmount() {
     #if os(iOS)
       model?.slash = nil
@@ -167,7 +173,7 @@ final class BodyEditor: NSObject {
       if replacement != nil, current == nil { return true }
       // The Draft stores one kind of line break, and a pasted image character has no image.
       let plain = text.replacing("\r\n", with: "\n").replacing("\r", with: "\n")
-        .replacing("\u{fffc}", with: "")
+        .replacing(scalar: "\u{fffc}", with: "")
       if !plain.utf8.elementsEqual(text.utf8) {
         textView.insertText(plain, replacementRange: range)
         return false
@@ -311,6 +317,14 @@ final class BodyEditor: NSObject {
     /// Draws the body's semantic styles in the plain text view, which never stores them itself.
     @objc private func render() {
       guard let body = current, let storage = view.textStorage else { return }
+      let markers = body.listNumbers.map { $0 == 0 ? "•" : "\($0)." }
+      // The widest marker and its space fit in the indent.
+      let indent = zip(body, markers).reduce(DraftTextView.listIndent) { widest, item in
+        guard item.0.kind.isList else { return widest }
+        let font = font(item.0.kind, marks: Set(item.0.spans?.first?.marks ?? []))
+        let width = NSAttributedString(string: item.1, attributes: [.font: font]).size().width
+        return max(widest, ceil(width) + DraftTextView.markerGap)
+      }
       storage.beginEditing()
       for (index, line) in body.lines.enumerated() {
         let block = body[index]
@@ -320,7 +334,7 @@ final class BodyEditor: NSObject {
           && body[index - 1].spans?.isEmpty == false && body[index + 1].spans?.isEmpty == false
         let end = min(line.upperBound + 1, storage.length)
         storage.setAttributes(
-          attributes(block, gap: gap), range: NSRange(line.lowerBound..<end))
+          attributes(block, gap: gap, indent: indent), range: NSRange(line.lowerBound..<end))
         var start = line.lowerBound
         for span in block.spans ?? [] {
           let next = start + span.text.utf16.count
@@ -331,14 +345,13 @@ final class BodyEditor: NSObject {
         }
       }
       storage.endEditing()
-      let numbers = body.listNumbers
       view.markers = zip(body.lines, body).enumerated().compactMap { index, item in
         guard item.1.kind.isList else { return nil }
-        return (item.0.lowerBound, numbers[index] == 0 ? "•" : "\(numbers[index]).")
+        return (item.0.lowerBound, markers[index])
       }
       // The line after the last newline has no text and takes the typing attributes.
       if let last = body.last, last.spans?.isEmpty == true {
-        view.typingAttributes = attributes(last, gap: false)
+        view.typingAttributes = attributes(last, gap: false, indent: indent)
       }
       view.needsDisplay = true
       view.invalidateIntrinsicContentSize()
@@ -350,7 +363,9 @@ final class BodyEditor: NSObject {
       NSFont.preferredFont(forTextStyle: .body).pointSize / NSFont.systemFontSize
     }
 
-    private func attributes(_ block: Draft.Block, gap: Bool) -> [NSAttributedString.Key: Any] {
+    private func attributes(_ block: Draft.Block, gap: Bool, indent: CGFloat)
+      -> [NSAttributedString.Key: Any]
+    {
       let window = model?.placement(compact: false) == .window
       let line = scale * (gap ? (window ? 14 : 12) : lineHeight(block.kind))
       let font = font(block.kind, marks: [])
@@ -358,7 +373,7 @@ final class BodyEditor: NSObject {
       style.minimumLineHeight = line
       style.maximumLineHeight = line
       if block.kind.isList {
-        let indent = DraftTextView.listIndent * CGFloat((block.indent ?? 0) + 1)
+        let indent = indent * CGFloat((block.indent ?? 0) + 1)
         style.firstLineHeadIndent = indent
         style.headIndent = indent
       }
@@ -421,6 +436,8 @@ final class BodyEditor: NSObject {
 
   final class DraftTextView: NSTextView {
     static let listIndent: CGFloat = 24
+    /// The space between a marker and its text.
+    static let markerGap: CGFloat = 6
     /// The first character of each list item and what it shows before its text.
     var markers = [(offset: Int, text: String)]()
     private var unmarking = false
@@ -461,7 +478,7 @@ final class BodyEditor: NSObject {
         let size = text.size()
         text.draw(
           at: NSPoint(
-            x: line.minX + (style?.headIndent ?? Self.listIndent) - size.width - 6,
+            x: line.minX + (style?.headIndent ?? Self.listIndent) - size.width - Self.markerGap,
             y: line.minY + (line.height - size.height) / 2))
       }
     }

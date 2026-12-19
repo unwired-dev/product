@@ -80,7 +80,9 @@ extension Array where Element == Draft.Block {
   )? {
     let old = text
     if old.utf8.elementsEqual(input.utf8) { return nil }
-    guard supportsNativeEditing, !input.contains("\u{fffc}") else { throw DraftFailure.invalid }
+    guard supportsNativeEditing, !input.unicodeScalars.contains("\u{fffc}") else {
+      throw DraftFailure.invalid
+    }
     // Repeated characters make a text diff ambiguous. Trust the native edit only
     // when it accounts for the complete change, including any autocorrection.
     if let range, let removed = Range(range, in: old) {

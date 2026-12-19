@@ -1118,10 +1118,11 @@ accepts plain text. A pending input method composition or a missing control
 cannot acknowledge the body. On the Mac it also draws the semantic document's
 marks, text styles, lists and links, which the
 [format bar](../../native/mail-client/Sources/MailPresentation/MacComposer.swift)
-changes through one undoable edit each. The text view never stores them itself:
-every change goes to the Draft first. An empty line between two written lines
-draws as the gap between paragraphs. On iPhone and iPad, typing `/` at the start of
-a block opens [Slash commands](../../native/mail-client/Sources/MailPresentation/SlashMenu.swift)
+changes through one undoable edit each. A mark chosen with no selection is the
+exception: it only sets the style of the next typed text. The text view never
+stores styles itself: every change goes to the Draft first. An empty line
+between two written lines draws as the gap between paragraphs. On iPhone and
+iPad, typing `/` at the start of a block opens [Slash commands](../../native/mail-client/Sources/MailPresentation/SlashMenu.swift)
 at the caret. The native text view keeps focus. A Basic Block choice removes
 the query and changes the block kind in one undoable edit. Attach File removes
 the query before opening the same file picker as the toolbar. Neither action
