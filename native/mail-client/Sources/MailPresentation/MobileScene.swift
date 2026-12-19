@@ -206,7 +206,16 @@ struct InboxFilter: Equatable {
   var composer: ComposerModel?
   var compact = false
   var commandSource: UUID?
-  var palette = false { didSet { if !palette { commandSource = nil } } }
+  var palette = false {
+    didSet {
+      if !palette {
+        commandSource = nil
+        movePicker = false
+      }
+    }
+  }
+  /// The palette shows its Move picker. The command input widens for the picker's chip.
+  var movePicker = false
   public var account = false
   public var showSendingIdentities = false
   var draftList = false

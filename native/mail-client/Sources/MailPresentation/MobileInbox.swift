@@ -437,7 +437,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
         .padding(.leading, composer ? 13 : 14).padding(.trailing, 8)
         .frame(width: compactReader ? 200 : nil)
         .frame(
-          maxWidth: scene.compact ? nil : (scene.account ? 300 : 278),
+          maxWidth: scene.compact ? nil : (scene.account ? 300 : scene.movePicker ? 283 : 278),
           minHeight: composer ? 32.2 : 36
         )
         .glassEffect(.regular.tint(colors.glassTint))
@@ -523,7 +523,11 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
     @State private var highlight = 0
     @FocusState private var focused: Bool
     @State private var target: MailboxProjection.ID?
-    @State private var moving = false
+    /// The Move picker is open; the scene keeps it so the command input can make room.
+    private var moving: Bool {
+      get { scene.movePicker }
+      nonmutating set { scene.movePicker = newValue }
+    }
     /// The picker row chosen with the arrow keys.
     @State private var chosen: String?
     @State private var targets = [SearchCoordinator.MoveTarget]()
@@ -709,10 +713,13 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
     }
 
     private func field(_ rows: [Command]) -> some View {
-      HStack(spacing: 12) {
+      // The iPhone picker's field centres ⌘ in a 26pt box 12pt in, with the chip 8pt after it.
+      let pickerPhone = moving && scene.compact
+      return HStack(spacing: pickerPhone ? 8 : 12) {
         Image(systemName: "command").font(.footnote).foregroundStyle(
           scene.compact ? colors.secondary : colors.primary
         )
+        .frame(width: pickerPhone ? 26 : nil)
         .padding(.trailing, scene.compact || composer || moving ? 0 : 10)
         let placeholder = scene.catalog.text(
           moving ? "commands.chooseMailbox" : "commands.placeholder")
@@ -743,6 +750,8 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
             KeyCap(scene.catalog.text("commands.keys.escape")).foregroundStyle(colors.secondary)
               .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
           }.buttonStyle(.plain)
+            // The picker's placeholder needs the room the key cap's touch area takes beside it.
+            .padding(.horizontal, moving ? -8 : 0)
             .accessibilityLabel(
               scene.catalog.text(moving ? "commands.backLabel" : "commands.keys.close")
             )
@@ -750,7 +759,8 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
         }
       }
       .font(scene.compact ? .body : .subheadline)
-      .padding(.leading, 16).padding(.trailing, scene.compact ? 16 : 4).frame(minHeight: 44)
+      .padding(.leading, pickerPhone ? 12 : 16).padding(.trailing, scene.compact ? 16 : 4)
+      .frame(minHeight: 44)
       .foregroundStyle(colors.primary)
     }
 
@@ -859,10 +869,10 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
           .buttonStyle(.plain).accessibilityLabel(scene.catalog.text("commands.backLabel"))
           .keyboardShortcut(compact ? .cancelAction : nil)
           Text(scene.catalog.text("commands.moveOne")).fontWeight(.semibold).lineLimit(1)
-          Spacer(minLength: 0)
           if !compact, let subject = inbox.selected?.message.subject {
             Text(subject).font(.footnote).foregroundStyle(colors.secondary).lineLimit(1)
           }
+          Spacer(minLength: 0)
         }
         .font(.subheadline).foregroundStyle(colors.primary)
         .padding(.leading, 12).padding(.trailing, compact ? 12 : 22)
@@ -901,7 +911,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
             Spacer()
           }.font(.caption).foregroundStyle(colors.secondary).padding(.horizontal, 20).padding(
             .top, 6
-          ).padding(.bottom, 15)
+          ).padding(.bottom, moving ? 12.5 : 15)
         }
       }
     }
@@ -927,14 +937,13 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
           let height = anchor?.height ?? 36
           let inset = max(0, (44 - height) / 2)
           let available = max(0, size.height - y - height - 9)
-          // The footer is 47pt; the picker's header and rule add 60pt.
+          // The footer is 47pt (44.5pt in the picker); the picker's header and rule add 60pt.
           let limit =
             (composer || moving) && contentHeight > 0
-            ? contentHeight + 47 + (moving ? 60 : 0) : 658
+            ? contentHeight + (moving ? 44.5 + 60 : 47) : 658
           VStack(alignment: .leading, spacing: 8 - inset) {
             field(rows)
-              // The picker's chip and placeholder need 283pt beside the esc key cap.
-              .frame(width: min(max(anchor?.width ?? 278, moving ? 283 : 0), width))
+              .frame(width: min(anchor?.width ?? 278, width))
               .background {
                 colors.content.frame(height: height).clipShape(Capsule())
                   .glassEffect(.regular.tint(colors.glassTint))
