@@ -520,6 +520,9 @@ extension PrivateInboxTests {
     let waiting = Task.immediate {
       try await restarted.synchronize(.confirmBackup(key.suffix(4).lowercased()), for: account)
     }
+    // The command settles Keychain reads first, then queues on the gate.
+    await DeviceKeychain.Items.settle()
+    await Task.yield()
     #expect(try adapter.firstRecoveryKey(account: account) == key)
     adapter.endCommand()
     _ = try await waiting.value

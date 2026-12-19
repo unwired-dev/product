@@ -55,7 +55,8 @@ device signed in to their Apple Account receives it.
 > The owner chose the approved onboarding frames for the Swift client on iPhone and
 > iPad. There the first Recovery Key is a full-screen step after the first mailbox,
 > and the person confirms it before the Inbox opens. This replaces the first two
-> sentences of this decision for that client. The iCloud Keychain copy and what a
+> sentences of this decision for that client. The key must still be confirmed before
+> another device is approved and before sign-out. The iCloud Keychain copy and what a
 > Device Revocation does to it are unchanged.
 
 **4. Notifications are offered during setup and name the sender and subject
