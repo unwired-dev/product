@@ -44,7 +44,7 @@ final class BodyEditor: NSObject {
       view.allowsUndo = true
       view.isAutomaticLinkDetectionEnabled = false
       view.drawsBackground = false
-      view.font = .systemFont(ofSize: 15)
+      view.font = Self.font
       view.string = model.draft.body.text
     #else
       view.allowsEditingTextAttributes = false
@@ -58,7 +58,29 @@ final class BodyEditor: NSObject {
     #endif
     view.isEditable = model.draft.body.supportsNativeEditing
     view.delegate = self
+    #if os(macOS)
+      // AppKit has no Dynamic Type notification of its own; text size changes post this one.
+      NSWorkspace.shared.notificationCenter.addObserver(
+        self, selector: #selector(textSizeChanged),
+        name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
+    #endif
   }
+
+  #if os(macOS)
+    /// The frames' 15pt Mac body at the default text size, scaled as macOS scales the body style.
+    private static var font: NSFont {
+      .systemFont(
+        ofSize: 15 * NSFont.preferredFont(forTextStyle: .body).pointSize / NSFont.systemFontSize)
+    }
+
+    // Also posted for Reduce Motion, Increase Contrast and Reduce Transparency.
+    @objc private func textSizeChanged() {
+      let font = Self.font
+      guard view.font != font else { return }
+      view.font = font
+      view.invalidateIntrinsicContentSize()
+    }
+  #endif
 
   func mount() { mounted = true }
   func unmount() {

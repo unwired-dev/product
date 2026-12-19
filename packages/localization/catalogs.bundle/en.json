@@ -193,6 +193,7 @@
     "closeResponses": "Close",
     "respondFailed": "The reply or forward didn’t open. Choose Reply or Forward again.",
     "recipientsMailbox": "{{recipients}} · {{mailbox}}",
+    "mailboxRecipients": "{{mailbox}}\n{{recipients}}",
     "openFailed": "Couldn’t open mail",
     "actionFailed": "Couldn’t complete the action"
   },
@@ -221,6 +222,7 @@
     "footer_ipad": "Zooms formatted mail as you read it on this iPad. The message and your Drafts don’t change.",
     "footer_mac": "Zooms formatted mail as you read it on this Mac. The message and your Drafts don’t change.",
     "zoomMenu": "Message Zoom…",
+    "zoomMenuLabel": "{{title}}, {{level}}",
     "zoomTitle": "Message zoom · {{value}}%",
     "zoomResets": "Resets when you close this message.",
     "zoomIn": "Zoom In",
@@ -524,6 +526,7 @@
     "verified": "Verified",
     "allowSending": "Allow access to a sending account to add its primary address.",
     "title": "Mailboxes",
+    "connectionTitle": "{{provider}} · {{address}}",
     "back": "Back to Mailboxes",
     "description": "Each mailbox keeps its own access and saved mail on this device. The Inbox shows them together or one at a time.",
     "states": {
@@ -1114,6 +1117,7 @@
     "dismiss": "Dismiss",
     "dismissLabel": "Dismiss summary",
     "title": "Summary",
+    "announcement": "Summary\n{{summary}}",
     "region": "Message summary",
     "progress": "Summarizing",
     "summarizing": "Summarizing on this device…",
@@ -1544,6 +1548,7 @@
     "aliasProvider": "Verified alias · sent through {{provider}}",
     "defaultIdentity": "{{provider}} · default for new messages",
     "fromAddress": "From {{address}}",
+    "fromMenu": "From  {{address}}",
     "noSubject": "No subject",
     "noRecipients": "No recipients",
     "fields": {
@@ -1561,6 +1566,7 @@
     "sendFrom": "Send from {{address}}",
     "sendFromShortened": "Send from {{address}}, address shortened",
     "recipientLabel": "{{field}}: {{recipient}}",
+    "namedAddress": "{{name}} <{{address}}>",
     "removeRecipient": "Removes this recipient",
     "removeDomain": {
       "menu": "Remove “{{domain}}” Recipients…",
@@ -1682,6 +1688,7 @@
       "removeFailed": "The reminder is still set. The change wasn’t saved on this device. Choose Remove Reminder to try again."
     },
     "discardDraft": "Discard Draft",
+    "retryDiscard": "Try Again — Discard Draft",
     "keepEditing": "Keep Editing",
     "deleteDraft": "Delete Draft",
     "saveDraft": "Save Draft",
@@ -2301,6 +2308,7 @@
   "profiles": {
     "primary": "Primary Profile",
     "switcher": "Profile, {{name}}",
+    "appearanceValue": "{{name}}, {{icon}}, {{color}}",
     "new": "New Profile…",
     "manage": "Manage Profiles…",
     "add": "Add Profile…",

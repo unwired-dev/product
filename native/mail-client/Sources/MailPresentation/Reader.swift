@@ -344,10 +344,9 @@ struct Reader<Document: View>: View {
     #if os(iOS)
       if let id = model.selection, let label = mobile?.mailboxLabel(for: id) {
         guard let recipients else { return label }
-        return compact
-          ? label + "\n" + recipients
-          : catalog.text(
-            "message.recipientsMailbox", values: ["recipients": recipients, "mailbox": label])
+        return catalog.text(
+          compact ? "message.mailboxRecipients" : "message.recipientsMailbox",
+          values: ["recipients": recipients, "mailbox": label])
       }
     #endif
     return recipients

@@ -136,7 +136,8 @@ extension UnwiredMac: NSMenuItemValidation {
         menu.items.map { width($0.title) }.max() ?? 0, width(row.title) + 24 + width(level))
       let style = NSMutableParagraphStyle()
       style.tabStops = [NSTextTab(textAlignment: .right, location: column)]
-      row.setAccessibilityLabel(row.title + ", " + level)
+      row.setAccessibilityLabel(
+        catalog.text("reading.zoomMenuLabel", values: ["title": row.title, "level": level]))
       row.attributedTitle = NSAttributedString(
         string: row.title + "\t" + level, attributes: [.font: font, .paragraphStyle: style])
     }

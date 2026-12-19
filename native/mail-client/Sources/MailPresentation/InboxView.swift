@@ -325,7 +325,7 @@ struct MailWindow<Document: View, Settings: View>: View {
                         .foregroundStyle(colors.primary)
                       Text(subtitle).font(.caption).foregroundStyle(colors.secondary)
                     }
-                    .lineLimit(1).frame(maxWidth: .infinity)
+                    .lineLimit(type.isAccessibilitySize ? nil : 1).frame(maxWidth: .infinity)
                     .accessibilityElement(children: .combine)
                     .commandHeader(mobile)
                   }
@@ -412,6 +412,7 @@ struct MailWindow<Document: View, Settings: View>: View {
           ScrollView {
             VStack(alignment: .leading, spacing: 0) {
               HStack(spacing: 8 * scale) {
+                // The #2193 frames keep this 28pt monogram at the largest text size too.
                 let diameter: CGFloat = scale == 1 ? 22 : 28
                 Image(systemName: "person.fill")
                   .font(.system(size: diameter / 2))
