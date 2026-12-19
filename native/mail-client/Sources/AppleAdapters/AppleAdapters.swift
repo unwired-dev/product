@@ -95,6 +95,7 @@ public struct AppleMailbox: GmailHistoryStore, GmailTransport, GraphTransport {
     case .modify(let message, let add, let remove):
       guard message.scope == scope else { throw .invalidated }
       operation = .modify(message: message.id, add: add, remove: remove)
+    case .importMessage(let bytes, let labels): operation = .importMessage(bytes, labels: labels)
     }
     do {
       let reply = try await access.request(operation)
@@ -168,12 +169,16 @@ extension AppleMailbox: GmailSource, AttachmentExport {
     case .recolorCategory(let id, let color):
       operation = .category(["category": id, "color": color])
     case .deleteCategory(let id): operation = .category(["category": id])
+    case .importMIME(let folder, let message):
+      operation = .importMIME(folder: folder, message: message)
     }
     do {
       let reply = try await access.graph(operation)
       return GmailReply(status: reply.status, body: reply.body)
     } catch { throw failure(error) }
   }
+
+  public func importsMIME() async -> Bool { await access.importsMIME() }
 
   public func save(name: String, bytes: Data, message: String, protecting files: Set<String>)
     async throws(MailboxFailure) -> String

@@ -67,6 +67,8 @@ struct IMAPState: Codable, Sendable {
   var partialCopies: [PartialCopy]?
   var relocations: [Relocation]?
   var history: [History]?
+  // Moves of this connection's messages into another connection (cross-provider Move).
+  var transfers: [Transfer]?
 
   static func decode(_ text: String?) throws -> Self {
     guard let text else { return Self() }
@@ -85,6 +87,11 @@ struct IMAPState: Codable, Sendable {
           }
       }), state.pending?.allSatisfy(\.valid) != false, state.history?.allSatisfy(\.valid) != false
     else { throw MailboxFailure.unavailable }
+    let transfers = state.transfers ?? []
+    guard Set(transfers.map(\.id)).count == transfers.count,
+      Set(transfers.map(\.message.id)).count == transfers.count,
+      transfers.allSatisfy({ $0.valid && IMAPState.message($0.message) != nil })
+    else { throw MailboxFailure.invalidated }
     return state
   }
 
@@ -95,7 +102,7 @@ struct IMAPState: Codable, Sendable {
     {
       for (key, value) in old
       where values[key] == nil
-        && !["pending", "partialCopies", "history", "relocations"].contains(key)
+        && !["pending", "partialCopies", "history", "relocations", "transfers"].contains(key)
       {
         values[key] = value
       }
@@ -110,6 +117,7 @@ struct IMAPState: Codable, Sendable {
   func snapshot() -> InboxState {
     var state = InboxState(checkpoint: .init(kind: "imap"))
     state.imap = self
+    state.transfers = transfers
     state.messages = visible(cache("INBOX")?.messages ?? [])
     state.labels = folders.filter { $0.selectable && $0.name != "INBOX" }.map {
       .init(id: $0.name, name: $0.name)

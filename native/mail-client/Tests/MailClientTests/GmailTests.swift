@@ -33,6 +33,15 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore {
   private(set) var rawSources = [String: Data]()
   func supplyRaw(_ id: String, _ bytes: Data) { rawSources[id] = bytes }
   func supplyMessage(_ json: String) { fullMessage = json }
+  // Messages moved in from another connection, by Gmail ID, and each message's Message-ID.
+  private(set) var imported = [String: (bytes: Data, labels: [String])]()
+  private var messageIDs = [String: String]()
+  private var loseImportReply = false
+  func holdMessage(_ id: String, messageID: String) {
+    labels[id] = ["INBOX"]
+    messageIDs[id] = messageID
+  }
+  func loseImport() { loseImportReply = true }
   private(set) var bodyRequests = 0
   private(set) var admissions = [[String]]()
   private(set) var savedBodies = [String: String]()
@@ -172,12 +181,34 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore {
     func metadata(_ id: String) throws(MailboxFailure) -> GmailReply {
       guard let labels = labels[id] else { return GmailReply(status: 404, body: "") }
       let seconds = if let time = tied[id] { time } else { try number(id) }
-      return json([
+      var reply: [String: Any] = [
         "id": id, "threadId": sharedThread ?? id, "labelIds": labels,
         "internalDate": String(1_797_242_400_000 + seconds * 1000),
-      ])
+      ]
+      if let messageID = messageIDs[id] {
+        reply["payload"] = ["headers": [["name": "Message-Id", "value": "<\(messageID)>"]]]
+      }
+      return json(reply)
     }
     switch request {
+    case .search(let text) where text.hasPrefix("rfc822msgid:"):
+      guard let id = text.firstMatch(of: #/^rfc822msgid:(\S+) in:anywhere$/#)?.1 else {
+        throw .invalidated
+      }
+      return json(["messages": messageIDs.filter { $0.value == id }.keys.map { ["id": $0] }])
+    case .importMessage(let bytes, let added):
+      let id = String(900 + imported.count)
+      imported[id] = (bytes, added)
+      labels[id] = added
+      let header = String(decoding: bytes, as: UTF8.self).firstMatch(of: #/Message-ID: <(.+?)>/#)
+      messageIDs[id] = header.map { String($0.1) }
+      head += 1
+      history[head] = ["id": String(head), "messagesAdded": [["message": ["id": id]]]]
+      if loseImportReply {
+        loseImportReply = false
+        throw .unavailable
+      }
+      return json(["id": id, "threadId": id, "labelIds": added])
     case .search(let text):
       guard text == "invoice" || text == "is:unread" else { throw .invalidated }
       await onSearch?()

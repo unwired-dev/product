@@ -100,7 +100,7 @@ public actor MailboxWorker {
   private var movedInto = Set<String>()
   private var watching = false
   public private(set) var searchLimited = false
-  private var roles: GraphReader.Roles = [:]
+  var roles: GraphReader.Roles = [:]
   private var failedFolders = Set<String>()
   private let categoryEdits = WaitLine()
   private var historyRun = GraphReader.HistoryRun()
@@ -111,12 +111,12 @@ public actor MailboxWorker {
   private var searches = [UUID: UUID]()
   private var undoable = [UUID: Undo]()
   // Cross-provider moves this process completed, until their Undo is used or replaced.
-  var moved = [UUID: (transfer: Transfer, uid: UInt32)]()
+  var moved = [UUID: Transfer.Moved]()
   private var undoInFlight = Set<UUID>()
   private(set) var published: InboxState?
   private var latest = (revision: -1, cacheOnly: false, publication: 0)
   let reads = ReadScheduler()
-  private var gmail: GmailReader {
+  var gmail: GmailReader {
     get throws {
       guard graph == nil, imap == nil, let transport = mailbox as? any GmailTransport else {
         throw MailboxFailure.invalidated
@@ -270,7 +270,7 @@ public actor MailboxWorker {
     owner = MailboxOwner(scope, profile: profile)
     self.now = now
     self.arrived = arrived
-    if imap != nil && transferPeer { TransferPeers.shared.add(self) }
+    if takesCopies && transferPeer { TransferPeers.shared.add(self) }
   }
 
   public func open(profile: String) async throws -> Inbox {
@@ -413,7 +413,7 @@ public actor MailboxWorker {
     return (base, state, coverage)
   }
 
-  private func moves(_ state: IMAPState?) -> (archive: Bool, trash: Bool, spam: Bool) {
+  func moves(_ state: IMAPState?) -> (archive: Bool, trash: Bool, spam: Bool) {
     guard let state else {
       guard graph != nil else { return (true, true, true) }
       return (
@@ -495,11 +495,14 @@ public actor MailboxWorker {
       }
       if imap != nil {
         var state = try IMAPState.decode(document.document)
-        if state.pending?.contains(where: { $0.owner != owner }) == true {
+        if state.pending?.contains(where: { $0.owner != owner }) == true
+          || state.transfers?.contains(where: { $0.owner != owner }) == true
+        {
           guard displayOnly, scope.profile == owner.profile else {
             throw MailboxFailure.invalidated
           }
           state.pending = nil
+          state.transfers = nil
           return (
             MailboxDocument(revision: document.revision, document: nil, cacheOnly: true),
             state.snapshot()
@@ -529,7 +532,10 @@ public actor MailboxWorker {
   ) async throws {
     guard !base.cacheOnly else { throw MailboxFailure.unavailable }
     for item in state.pending ?? [] { try state.validate(item.message) }
-    let text = try state.imap?.encoded(over: base.document) ?? state.encoded(over: base.document)
+    // An IMAP connection keeps its moves to other connections in its own document.
+    var folderState = state.imap
+    folderState?.transfers = state.transfers
+    let text = try folderState?.encoded(over: base.document) ?? state.encoded(over: base.document)
     let revision: MailboxRevision
     if let files {
       guard let store = mailbox as? any GmailHistoryStore,
@@ -825,10 +831,11 @@ public actor MailboxWorker {
   }
 
   func dispatch(_ recovery: (UUID, Recovery)?) async throws {
-    if let imap { return try await dispatchIMAP(imap, recovery) }
     var recovery = recovery
     if let (id, action) = recovery, try await recoverTransfer(id, action) { recovery = nil }
+    // A move's copy comes first, so its source's Trash change goes out in the same pass.
     try await dispatchTransfers()
+    if let imap { return try await dispatchIMAP(imap, recovery) }
     if let (id, action) = recovery {
       try await update { state in
         guard let head = state.pending?.first, head.id == id, head.count >= 5 else {

@@ -161,6 +161,8 @@ export function createSyntheticGraph({
     id: string;
     attachments: readonly SyntheticGraphAttachment[];
   }> = [];
+  // Messages moved in from another connection, as imported, by the folder and ID they took.
+  const imports: Array<{ folder: string; raw: string; id: string }> = [];
   const drafts = new Map<string, OutlookDraft>();
   const prepareFailures: PrepareFailure[] = [];
   const discardFailures: Failure[] = [];
@@ -703,8 +705,9 @@ export function createSyntheticGraph({
     });
   };
 
-  // Sent Items' messages with one Message-ID, as the Outbox looks for a message it sent.
-  const sentCopies = (url: URL) => {
+  // A folder's messages with one Message-ID, as the Outbox looks for a message it sent in Sent
+  // Items, or a move for the copy it imported.
+  const copies = (url: URL, folder: string) => {
     const id = /^internetMessageId eq '(?<id>.+)'$/u.exec(
       url.searchParams.get('$filter') ?? '',
     )?.groups?.id;
@@ -712,7 +715,7 @@ export function createSyntheticGraph({
       value: [...messages.values()]
         .filter(
           (each) =>
-            each.folder === 'sentitems' &&
+            each.folder === folder &&
             each.internetMessageId !== undefined &&
             each.internetMessageId === id?.replaceAll("''", "'"),
         )
@@ -784,11 +787,15 @@ export function createSyntheticGraph({
     if (failure !== undefined) {
       return fail(failure);
     }
+    const folder =
+      /^\/v1\.0\/me\/mailFolders\/(?<folder>[^/]+)\/messages$/u.exec(
+        url.pathname,
+      )?.groups?.folder;
     if (
-      url.pathname === '/v1.0/me/mailFolders/sentitems/messages' &&
+      folder !== undefined &&
       url.searchParams.get('$filter')?.startsWith('internetMessageId') === true
     ) {
-      return sentCopies(url);
+      return copies(url, decodeURIComponent(folder));
     }
     return (
       folderMessages(url) ??
@@ -974,6 +981,41 @@ export function createSyntheticGraph({
     searches,
     // Messages Graph accepted, in order.
     sends,
+    // Graph's beta importMime: an unread, delivered message in `folder`, a well-known folder's
+    // name or a folder's ID, made from its MIME, as a move from another connection imports it.
+    importMime: (folder: string, raw: string) => {
+      nextId += 1;
+      const id = `AAMkAGI2-${String(nextId).padStart(4, '0')}_i=`;
+      const messageId = new RegExp('^Message-ID: (?<value>.*)\\r$', 'mu').exec(
+        raw,
+      )?.groups?.value;
+      const receivedAt = Date.UTC(2026, 8, 1) + nextId * 60_000;
+      messages.set(id, {
+        id,
+        conversationId: `conversation-${nextId}`,
+        receivedDateTime: new Date(receivedAt)
+          .toISOString()
+          .replace('.000Z', 'Z'),
+        receivedAt,
+        subject:
+          new RegExp('^Subject: (?<value>.*)\\r$', 'mu').exec(raw)?.groups
+            ?.value ?? '',
+        bodyPreview: '',
+        from: { name: '', address },
+        recipients: {},
+        isRead: false,
+        folder,
+        categories: [],
+        body: { contentType: 'text', content: '' },
+        attachments: [],
+        headers: [],
+        ...(messageId === undefined ? {} : { internetMessageId: messageId }),
+      });
+      invalidateListings();
+      imports.push({ folder, raw, id });
+      return { status: 201, body: JSON.stringify({ id, isDraft: false }) };
+    },
+    imports,
     failSend: (...next: readonly SendFailure[]) => {
       sendFailures.push(...next);
     },

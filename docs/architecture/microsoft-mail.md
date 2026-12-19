@@ -44,7 +44,11 @@ granted mail access, `/me` identity and own Inbox availability are checked befor
 connection publication. New consent requests `offline_access User.Read Mail.ReadWrite Mail.Send`;
 an existing `Mail.Read` or `Mail.ReadWrite` connection keeps its granted capabilities.
 Refresh requests the connection's
-granted scopes rather than requiring an unconsented write scope. A write denied for
+granted scopes rather than requiring an unconsented write scope. The only scope added
+later is `Mail-Advanced.ReadWrite`, for Graph's beta `importMime` of a moved message: a
+work or school connection, whose Graph token names an organization's tenant, asks for it
+once per session through a refresh-token exchange without a prompt, and keeps it only
+when Microsoft grants it. A refresh refused with it retries without it. A write denied for
 missing permission retains its durable action and requests reauthorization, which
 must match the saved Graph subject.
 

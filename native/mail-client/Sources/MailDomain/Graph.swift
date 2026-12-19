@@ -8,6 +8,9 @@ public enum GraphRequest: Sendable {
   case createCategory(name: String, color: String)
   case recolorCategory(id: String, color: String)
   case deleteCategory(id: String)
+  // A message moved from another connection, imported byte for byte through Graph's beta
+  // importMime into a folder ID or well-known name. The bytes are never stored or logged.
+  case importMIME(folder: String, message: Data)
 }
 
 public protocol AttachmentStore: Sendable {
@@ -19,4 +22,10 @@ public protocol AttachmentStore: Sendable {
 public protocol GraphTransport: MailboxStore, AttachmentStore {
   var isMicrosoft: Bool { get }
   func graph(_ request: GraphRequest) async throws(MailboxFailure) -> GmailReply
+  // The connection's grant covers importing mail, so its folders can take a moved message.
+  func importsMIME() async -> Bool
+}
+
+extension GraphTransport {
+  public func importsMIME() async -> Bool { false }
 }

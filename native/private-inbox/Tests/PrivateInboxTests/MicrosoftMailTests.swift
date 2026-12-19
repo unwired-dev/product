@@ -127,6 +127,21 @@ private final class ControlledMicrosoftHTTP: URLProtocol, @unchecked Sendable {
     uploads.append((url, range, body))
     return try uploadReply()
   }
+  // The import grant of every credential but the extended one, and whether Microsoft extends a
+  // grant without a prompt, as after an administrator's consent.
+  var importGrant: ImportGrant = .never
+  var extendsImport = false
+  var importExtensions: [Data] = []
+  func importGrant(_ credential: Data) -> ImportGrant {
+    credential == Data("microsoft-import".utf8) ? .granted : importGrant
+  }
+  func extendImport(_ credential: Data) async throws -> MicrosoftMailIdentity {
+    importExtensions.append(credential)
+    guard extendsImport else { throw RegistrationError.gmailUnavailable }
+    return MicrosoftMailIdentity(
+      credential: Data("microsoft-import".utf8), accessToken: "synthetic-graph-token",
+      scopes: scopes.union([GraphMailProvider.importScope]))
+  }
 }
 
 extension PrivateInboxTests {
@@ -1029,4 +1044,78 @@ extension PrivateInboxTests {
     #expect(try store.load() == nil)
   }
 
+  // A personal account never asks for Graph's import grant. A work or school account asks once
+  // per session without a prompt; a refusal keeps its tokens and mail access, and a grant an
+  // administrator consented to is kept. The import sends the MIME base64 encoded to the beta API.
+  @Test @MainActor func microsoftImportGrantIsAskedSilentlyOncePerSession() async throws {
+    let service = "dev.unwired.microsoft-import.tests.\(UUID().uuidString)"
+    let keys = DeviceKeychain(service: service)
+    let account = "account-synthetic-subject"
+    defer {
+      try? keys.remove("registration")
+      try? keys.remove("product-sync." + account)
+    }
+    let microsoft = SyntheticMicrosoftMailProvider()
+    microsoft.scopes = ["Mail.ReadWrite", "Mail.Send", "User.Read", "offline_access"]
+    let backend = SyntheticProductSyncBackend()
+    let store = RegistrationStore(
+      keys: keys, deployment: "https://synthetic.example.invalid", clientID: "synthetic-client",
+      provider: SyntheticGoogleRegistrationProvider(), microsoft: microsoft,
+      productSync: backend.backend, deviceRevoked: { _ in false },
+      transport: { try backend.transport($0) },
+      connect: { identity, device, _ in
+        try backend.connect("account-" + identity.subject, device: device)
+      })
+    _ = try await store.signIn()
+    _ = try await store.signInMailbox(nil, suggest: true, provider: .microsoftGraph)
+    let id = try #require(try await store.verifyMailbox()["connection"] as? String)
+    try await store.retryMailboxCleanup()
+    try store.storeMailbox()
+    let address = microsoft.address
+    let generation = store.mailboxGeneration(id).uuidString
+    func credential() throws -> Data? { try store.load()?.connection(id)?.credential }
+
+    #expect(try await !store.graphImports(connection: id, address: address))
+    #expect(microsoft.importExtensions.isEmpty)
+
+    microsoft.importGrant = .askable
+    let saved = try credential()
+    #expect(try await !store.graphImports(connection: id, address: address))
+    #expect(try await !store.graphImports(connection: id, address: address))
+    #expect(microsoft.importExtensions == [try #require(saved)])
+    #expect(try credential() == saved)
+    let inbox = "https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages?$top=200"
+    let reply = try await store.graph(
+      url: inbox, connection: id, address: address, generation: generation)
+    #expect(reply["status"] as? Int == 200)
+    #expect(microsoft.refreshed.last == saved)
+
+    store.importGrantRequests.removeAll()
+    microsoft.extendsImport = true
+    #expect(try await store.graphImports(connection: id, address: address))
+    #expect(try credential() == Data("microsoft-import".utf8))
+    #expect(try await store.graphImports(connection: id, address: address))
+    #expect(microsoft.importExtensions.count == 2)
+
+    let mime =
+      Data("Message-ID: <trip@example.org>\r\nSubject: Lisbon\r\n\r\nCaf".utf8) + Data([0xE9])
+    microsoft.sendReply = { (201, Data(#"{"id":"AAMk-copy=","isDraft":false}"#.utf8)) }
+    let imported = try await store.graphImport(
+      folder: "inbox", message: mime, connection: id, address: address, generation: generation)
+    #expect(imported["status"] as? Int == 201)
+    #expect(
+      microsoft.graphSends.map(\.url) == [
+        "https://graph.microsoft.com/beta/me/mailFolders/inbox/importMime"
+      ])
+    #expect(microsoft.graphSends.first.flatMap { Data(base64Encoded: $0.body) } == mime)
+    for (folder, message) in [
+      ("../inbox", mime), ("inbox", Data(count: RegistrationStore.graphMessageLimit + 1)),
+    ] {
+      await #expect(throws: RegistrationError.unavailable) {
+        _ = try await store.graphImport(
+          folder: folder, message: message, connection: id, address: address,
+          generation: generation)
+      }
+    }
+  }
 }

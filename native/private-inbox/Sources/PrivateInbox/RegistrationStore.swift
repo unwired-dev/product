@@ -426,6 +426,8 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
   // A native callback purged custody; the shared flow still needs to present its removal notice.
   var pushRegistrationFailure: RegistrationError?
   var cacheOnlyMailboxes: Set<String> = []
+  // Microsoft connections that asked for the import grant this session.
+  var importGrantRequests: Set<String> = []
   // The message each file came from, so storage can be counted by mailbox.
   var presentedAttachments: [String: String] = [:]
   // Only the current explicit consent can recreate a tombstone it encounters for the first time.

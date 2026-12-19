@@ -245,6 +245,33 @@ extension RegistrationStore {
       url: url, body: body, connection: connection, address: address, generation: generation)
   }
 
+  // A message another connection moved here, imported byte for byte into the labels it arrives
+  // under: its folder, and UNREAD or STARRED. Gmail's date comes from the Date header, its spam
+  // classifier and Calendar never see it, and nothing is sent.
+  func gmailImport(
+    message: Data, labels: [String], connection: String, address: String, generation: String
+  ) async throws -> [String: Any] {
+    guard !message.isEmpty, message.count <= 40 * 1024 * 1024, (1...3).contains(labels.count),
+      labels.allSatisfy({
+        $0.range(of: "^[0-9A-Za-z_]{1,100}$", options: .regularExpression) != nil
+      }),
+      let url = URL(
+        string: "https://gmail.googleapis.com/upload/gmail/v1/users/me/messages/import"
+          + "?uploadType=multipart&internalDateSource=dateHeader&neverMarkSpam=true"
+          + "&processForCalendar=false")
+    else { throw RegistrationError.unavailable }
+    let boundary = "unwired-upload-" + UUID().uuidString
+    var body = Data(
+      "--\(boundary)\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n".utf8)
+    body.append(try JSONSerialization.data(withJSONObject: ["labelIds": labels]))
+    body.append(Data("\r\n--\(boundary)\r\nContent-Type: message/rfc822\r\n\r\n".utf8))
+    body.append(message)
+    body.append(Data("\r\n--\(boundary)--\r\n".utf8))
+    return try await gmail(
+      url: url, body: body, contentType: "multipart/related; boundary=" + boundary,
+      connection: connection, address: address, generation: generation)
+  }
+
   // A new user label that Gmail lists and shows on messages. This file writes the body, so only
   // the name crosses from TypeScript: up to 225 characters, not blank and without control
   // characters. Format characters, such as an emoji's zero-width joiner, stay allowed.

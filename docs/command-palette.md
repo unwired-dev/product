@@ -107,8 +107,12 @@ results never appear in the palette. The vocabulary lives in the
   then moves the source to its Trash, as the
   [provider ADR](adr/providers.md#amendment--2026-12-18-move-to-another-providers-mailbox-connection)
   describes. Its Undo returns the source and moves only that copy to the
-  destination's Trash. The engine offers it for a Gmail message and IMAP
-  destinations such as iCloud. The Swift Mac picker lists these folders below
+  destination's Trash. The engine offers it from Gmail, Microsoft and IMAP
+  messages into IMAP folders such as iCloud's, Gmail's Inbox and labels, and
+  the Inbox and folders of a Microsoft work or school account whose
+  administrator granted the import
+  ([#4392](https://github.com/unwired-dev/product/issues/4392)). Rows show
+  each folder or label by name. The Swift Mac picker lists these folders below
   the message's own, under each connection's heading, in every view of the
   Profile ([#4390](https://github.com/unwired-dev/product/issues/4390)). A
   refused move, and any change that stops until someone acts, shows the
@@ -126,8 +130,6 @@ results never appear in the palette. The vocabulary lives in the
   that its rows are 44pt tall for touch (owner decision, 2026-12-19). While
   it is open, its wider field covers the list's Refresh button, which hides.
   A refused or stopped move shows the same Couldn't update Inbox line there.
-  [#4392](https://github.com/unwired-dev/product/issues/4392) adds the other
-  provider pairs.
 - Commands use the same confirmations, Undo and error reporting as the buttons
   they stand for: an archive from the palette shows the reader's notice and Undo.
 - Running a command closes the palette. Cancel, a tap or click outside, or
