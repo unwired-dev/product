@@ -226,11 +226,11 @@ import Observation
       let session = ApplicationSession.shared
       // A refused edit also needs the current Profiles, so that trying again can succeed.
       defer {
-        // Locking the Mac during an edit keeps its mail closed.
+        // Quitting during an edit keeps its mail closed.
         if session.active {
           update()
           // Publishing can show that another device moved a mailbox, which needs a new runtime.
-          if mail == nil { session.activate() }
+          if mail == nil { session.reactivate() }
         }
       }
       let store = PreferenceStore(adapter, account: account)

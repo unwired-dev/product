@@ -283,6 +283,13 @@ import SwiftUI
       refreshForeground(restoring: true)
     }
 
+    /// Replaces an activation that may already have prepared an outdated runtime.
+    func reactivate() {
+      activation?.cancel()
+      activation = nil
+      activate()
+    }
+
     private func refreshForeground(restoring: Bool) {
       guard active, window == nil, activation == nil else { return }
       if restoring { Task { try? await reporting.flush() } }
