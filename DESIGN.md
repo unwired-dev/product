@@ -960,7 +960,9 @@ These frame sizes differ from the device on purpose. Here the system wins:
   `status/warning`. NSMenuItem offers no subtitle color, so the words alone carry the warning.
   The New Profile and Manage Profiles symbols keep the menu's own text color instead of
   `text/secondary`, because AppKit does not recolor a tinted symbol on a highlighted row
-  ([#4380](https://github.com/unwired-dev/product/issues/4380)).
+  ([#4380](https://github.com/unwired-dev/product/issues/4380)). The reader's More menu
+  (2550:235208, 2550:236050) keeps it for the same reason
+  ([#4381](https://github.com/unwired-dev/product/issues/4381)).
 - **Swift Mac Settings pop-ups:** the system pop-up draws its value in the regular weight
   directly beside its up-down chevron, where the Settings frames (33:5246, 34:6366) draw
   it in Medium, 12pt before the disc. SwiftUI's pop-up ignores both settings, and the

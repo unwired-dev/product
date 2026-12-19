@@ -117,12 +117,29 @@ extension UnwiredMac: NSMenuItemValidation {
       item.preferredImageVisibility = .visible
     }
     item(.print, "native.print", "printer")
+    item(.exportPDF, "reading.exportPDF", "doc.richtext")
     menu.addItem(.separator())
     let unread = host.inbox?.selectedMessage?.unread == true
     item(
       .toggleRead, unread ? "message.markRead" : "message.markUnread",
       unread ? "envelope.open" : "envelope.badge", "u", [.command, .shift])
+    item(.spam, "contextMenu.spam", "xmark.bin")
     item(.moveTo, "commands.move", "folder", "v")
+    menu.addItem(.separator())
+    item(.messageZoom, "reading.zoomMenu", "plus.magnifyingglass")
+    if let zoom = host.inbox?.shownZoom, let row = menu.items.last {
+      // AppKit has no plain text in its shortcut column, so the level ends the widest title.
+      let font = NSFont.menuFont(ofSize: 0)
+      let level = catalog.text("reading.percent", values: ["value": String(zoom.percent)])
+      func width(_ text: String) -> CGFloat { text.size(withAttributes: [.font: font]).width }
+      let column = max(
+        menu.items.map { width($0.title) }.max() ?? 0, width(row.title) + 24 + width(level))
+      let style = NSMutableParagraphStyle()
+      style.tabStops = [NSTextTab(textAlignment: .right, location: column)]
+      row.setAccessibilityLabel(row.title + ", " + level)
+      row.attributedTitle = NSAttributedString(
+        string: row.title + "\t" + level, attributes: [.font: font, .paragraphStyle: style])
+    }
     menu.popUp(
       positioning: nil, at: NSPoint(x: frame.maxX - menu.size.width, y: frame.maxY + 9),
       in: host.window.contentView)
@@ -223,6 +240,9 @@ extension UnwiredMac: NSMenuItemValidation {
 
   @objc private func command(_ item: NSMenuItem) {
     guard validateMenuItem(item), let name = item.representedObject as? String else { return }
+    let key = key
+    // Any other command takes over from an open Message Zoom panel.
+    if !["zoomIn", "zoomOut", "actualSize"].contains(name) { key?.zooming = nil }
     switch name {
     case "newWindow": make(.inbox).show()
     case "showInbox": showInbox()

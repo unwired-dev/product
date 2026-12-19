@@ -198,7 +198,8 @@
     public enum Command: String, CaseIterable {
       case newMessage, search, refresh, nextMessage, previousMessage, allInboxes, goToArchive,
         archive, delete, undo, print
-      case reply, replyAll, forward, toggleRead, drafts, pin, moveTo, zoomIn, zoomOut, actualSize
+      case reply, replyAll, forward, toggleRead, drafts, pin, spam, moveTo, exportPDF
+      case messageZoom, zoomIn, zoomOut, actualSize
     }
 
     /// What the window's list shows.
@@ -260,6 +261,28 @@
       set { if zoomable { model.messageZoom = newValue.map(MessageZoom.init) } }
     }
     public var zoomable: Bool { outgoing?.folder == nil && model.body?.rich != nil }
+    /// The open message's own zoom, or the one this device uses for every message.
+    public var shownZoom: MessageZoom {
+      model.messageZoom
+        ?? MessageZoom(UserDefaults.standard.integer(forKey: MessageZoom.defaultKey))
+    }
+    public var showZoom: () -> Void = {}
+
+    /// The last change with its Undo, which Edit ▸ Undo (⌘Z) also runs.
+    @ViewBuilder public func changeToast(colors: MailColors) -> some View {
+      if allows(.undo), outgoing?.folder == nil {
+        HStack(spacing: 26) {
+          ChangeLabel(change: model.lastChange, catalog: catalog)
+            .labelReservedIconWidth(22).labelIconToTitleSpacing(10).font(.title3).lineLimit(1)
+          Button(catalog.text("native.undo")) { self.run(.undo) }
+            .buttonStyle(.plain).font(.title2).fixedSize()
+            .foregroundStyle(colors.scheme == .light ? colors.ink : colors.primary)
+        }
+        .fontWeight(.semibold).foregroundStyle(colors.primary)
+        .padding(.leading, 16).padding(.trailing, 20).frame(minHeight: 48)
+        .modifier(MacControlGlass()).padding(.horizontal, 16)
+      }
+    }
     public var compose: () -> Void = {}
     public var respond: (Draft.Response.Kind) -> Void = { _ in }
     public var collections: MailCollections?
@@ -357,6 +380,7 @@
       return (draft, reader)
     }
     public var printMessage: () -> Void = {}
+    public var exportMessage: () -> Void = {}
     public var invalidatePlace: () -> Void = {}
 
     public init?(
@@ -611,7 +635,11 @@
       case .toggleRead: model.selected.map(model.canMarkRead) == true
       case .moveTo: canMoveToArchive || (!model.saving && !destinations.isEmpty)
       case .pin: !pinning && pins != nil && selectedID != nil
-      case .zoomIn, .zoomOut, .actualSize: zoomable
+      case .spam: model.selected.map(model.canSpam) == true
+      case .messageZoom: zoomable
+      case .actualSize: zoomable && shownZoom.percent != 100
+      case .zoomIn: zoomable && shownZoom.larger != nil
+      case .zoomOut: zoomable && shownZoom.smaller != nil
       case .refresh: model.snapshot != nil
       case .search: canEditSearch(focused: false)
       case .nextMessage: adjacent(1) != nil
@@ -620,7 +648,7 @@
       case .delete:
         !model.saving && model.selected.map { model.snapshot?.canTrash($0) == true } == true
       case .undo: model.canUndo
-      case .print: model.selected != nil && model.body != nil
+      case .print, .exportPDF: model.selected != nil && model.body != nil
       }
     }
 
@@ -643,14 +671,11 @@
       case .moveTo: moveTo()
       case .drafts: outgoing?.folder = .drafts
       case .pin: togglePin()
-      case .zoomIn, .zoomOut, .actualSize:
-        let current =
-          model.messageZoom
-          ?? MessageZoom(UserDefaults.standard.integer(forKey: "UnwiredMessageZoom"))
-        let next =
-          command == .actualSize
-          ? MessageZoom(100) : command == .zoomIn ? current.larger : current.smaller
-        if let next { zoom = next.percent }
+      case .spam: if let selectedID { model.change(.spam, selectedID) }
+      case .messageZoom: showZoom()
+      case .zoomIn: zoom = shownZoom.larger?.percent
+      case .zoomOut: zoom = shownZoom.smaller?.percent
+      case .actualSize: zoom = 100
       case .allInboxes: choose(nil)
       case .goToArchive:
         guard let archiveMailbox else { return }
@@ -663,6 +688,7 @@
       case .delete: if let selectedID { model.change(.trash, selectedID) }
       case .undo: model.restore()
       case .print: printMessage()
+      case .exportPDF: exportMessage()
       }
     }
 
