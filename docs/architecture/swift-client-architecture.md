@@ -880,7 +880,8 @@ When you build or restyle a screen, compare it with its frame after the first
 layout pass, before you add behavior and tests. Render its preview, or capture
 the pilot, at the frame's size in Light and Dark. Run
 `mise exec -- pnpm design-judge:diff --frame <frame.png> --app <app.png> --out <dir>`
-on each pair and fix the position, size, type and color differences. This early
+on each pair, with `--scale-frame` and `--scale-app` when their pixels per point
+differ, and fix the position, size, type and color differences. This early
 check does not replace the [design judge](../agents/design-judge.md), which
 needs captures of the running app.
 
