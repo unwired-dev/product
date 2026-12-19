@@ -127,9 +127,12 @@ extension InterfaceCatalog {
         HStack(spacing: 16) {
           ChangeLabel(change: model.lastChange, catalog: catalog).foregroundStyle(colors.primary)
           // The action is accent/ink in Light and text/primary in Dark (DESIGN.md › Toast).
+          let blocked = mobile?.palette == true || mobile?.composer != nil
           Button(catalog.text("native.undo")) { model.restore() }.keyboardShortcut("z")
-            .disabled(mobile?.palette == true || mobile?.composer != nil)
+            .disabled(blocked)
             .foregroundStyle(scheme == .light ? colors.ink : colors.primary)
+            // The explicit colour would hide the system's disabled dimming.
+            .opacity(blocked ? 0.4 : 1)
         }
         .fontWeight(.semibold).padding(.horizontal, 18)
         .frame(minHeight: 48).glassEffect().padding(.bottom, 12)

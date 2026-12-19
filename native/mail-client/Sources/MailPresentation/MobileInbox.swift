@@ -196,7 +196,8 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
           VStack(spacing: 0) {
             // On iPhone a change's toast sits 12pt above the search bar, which would cover it.
             if scene.compact {
-              ChangeToast(model: scene.inbox, catalog: scene.catalog, mobile: scene)
+              // Above the search bar's background fade, which reaches up behind it.
+              ChangeToast(model: scene.inbox, catalog: scene.catalog, mobile: scene).zIndex(1)
             }
             searchBar
           }
@@ -788,6 +789,8 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
         .focused($focused)
         .autocorrectionDisabled().textInputAutocapitalization(.never)
         .onSubmit { if rows.indices.contains(highlight) { run(rows[highlight]) } }
+        // The Mac draws the caret in the primary text colour.
+        .tint(colors.primary)
         .padding(.leading, 8)
         // The key cap is drawn at the Mac's size inside a 44pt touch area.
         Button(action: escape) {
