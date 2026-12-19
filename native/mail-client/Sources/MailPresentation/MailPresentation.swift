@@ -40,12 +40,17 @@ import Observation
   private var opening: Opening? {
     willSet { if newValue?.id != opening?.id { opening?.task?.cancel() } }
   }
+  // Ends when it marks, when the message is read or when the choice is Manually. Selecting the
+  // open message again keeps it, so Mark as Unread stands while the message stays open.
   private struct Opening {
     let id: MailboxProjection.ID
     var task: Task<Void, Never>?
     var due = false
     var marking = false
+    var ended = false
   }
+  // A person's change waits for the automatic read, whose commits would otherwise make it stale.
+  private var reading: Task<Void, Never>?
   // Scoped to the selected message's own mailbox, so All Inboxes uses that mailbox's Profile.
   private(set) var assistance: AssistanceSession?
   private var assistanceScope: MailboxScope?
@@ -223,17 +228,14 @@ import Observation
   // Until the stored choice is read, opening marks nothing. When it cannot be read, it marks
   // immediately. After 2 seconds waits only for an opening that began unread.
   private func open(_ id: MailboxProjection.ID) {
-    guard let readOnOpen, selected?.message.unread == true else {
-      opening = nil
-      return
-    }
-    opening = Opening(id: id)
+    opening = Opening(id: id, ended: readOnOpen == nil || selected?.message.unread != true)
+    guard let readOnOpen, opening?.ended == false else { return }
     opening?.task = Task { [weak self] in
       let choice = (try? await readOnOpen.choice(id.thread.profile)) ?? .immediately
       if choice == .afterTwoSeconds { await Self.stayInFront(readOnOpen) }
       guard !Task.isCancelled, let self else { return }
       if choice == .manually {
-        opening = nil
+        endOpening()
       } else {
         opening?.due = true
         readOpened()
@@ -241,13 +243,31 @@ import Observation
     }
   }
 
-  // Returns once the app has stayed in front for the delay. Leaving sooner restarts it.
+  private func endOpening() {
+    opening?.task?.cancel()
+    opening?.ended = true
+  }
+
+  // Returns once the app has stayed in front for the delay. Leaving sooner restarts it on return.
   private static func stayInFront(_ readOnOpen: ReadOnOpen) async {
     let presence = readOnOpen.presence ?? .shared
-    for await (active, departures) in Observations({ (presence.active, presence.departures) })
-    where active {
-      try? await Task.sleep(for: readOnOpen.delay)
-      if Task.isCancelled || (presence.active && presence.departures == departures) { return }
+    while !Task.isCancelled {
+      for await active in Observations({ presence.active }) where active { break }
+      let departures = presence.departures
+      let timer = Task { try await Task.sleep(for: readOnOpen.delay) }
+      let leaving = Task {
+        for await count in Observations({ presence.departures }) where count != departures {
+          break
+        }
+        timer.cancel()
+      }
+      let stayed = await withTaskCancellationHandler {
+        (try? await timer.value) != nil
+      } onCancel: {
+        timer.cancel()
+      }
+      leaving.cancel()
+      if stayed { return }
     }
   }
 
@@ -255,21 +275,22 @@ import Observation
   // message read meanwhile, here or in another window, ends the opening, so a later Mark as
   // Unread stands. A read the mailbox could not save waits for the next projection.
   private func readOpened() {
-    guard let opening, let window else { return }
+    guard let opening, !opening.ended, let window else { return }
     guard let row = selected, row.id == opening.id, row.message.unread else {
-      self.opening = nil
+      endOpening()
       return
     }
-    guard opening.due, !opening.marking, row.message.draft != true,
+    guard opening.due, !opening.marking, !saving, row.message.draft != true,
       snapshot?.coverage.contains(where: {
         $0.scope == row.id.thread.scope && !$0.cacheOnly && $0.failure == nil
       }) == true
     else { return }
     self.opening?.marking = true
-    Task {
+    reading = Task {
       let marked = (try? await window.readOpened(row.id)) != nil
-      guard self.opening?.id == row.id else { return }
-      if marked { self.opening = nil } else { self.opening?.marking = false }
+      if self.window === window { await window.settleActions(in: row.id.thread.scope) }
+      guard self.opening?.id == row.id, self.opening?.ended == false else { return }
+      if marked { endOpening() } else { self.opening?.marking = false }
     }
   }
 
@@ -353,8 +374,15 @@ import Observation
     guard let window else { return }
     saving = true
     acknowledgeFailure()
+    let automatic = reading
     Task {
-      defer { if self.window === window { saving = false } }
+      defer {
+        if self.window === window {
+          saving = false
+          readOpened()
+        }
+      }
+      await automatic?.value
       do {
         let outcome = try await change(window)
         guard self.window === window else { return }

@@ -1023,9 +1023,11 @@ says, as [Gmail Inbox](../gmail-inbox.md) describes for every provider.
 reads the choice through [`ReadOnOpen`](../../native/mail-client/Sources/MailPresentation/ReadOnOpen.swift)
 at each opening and makes a quiet `.read` change on the open row's worker. The
 pending change carries the shared document's `quiet` flag, so a refusal is not
-announced and the window keeps its latest Undo. After 2 seconds counts only
-time with the app active. An opening that sees the message read, in any window,
-ends, so Mark as Unread stands. The synthetic pilot has no stored choice and
+announced and the window keeps its latest Undo. A change the person makes while
+the read is saved and sent waits for it, so the read's commits cannot make that
+change stale. After 2 seconds counts only time with the app active, and returning
+starts it again. An opening ends once it marks or sees the message read, in any
+window; selecting the open message again keeps it, so Mark as Unread stands. The synthetic pilot has no stored choice and
 marks immediately; its design, fixture and performance mailboxes keep their
 seeded read state.
 
