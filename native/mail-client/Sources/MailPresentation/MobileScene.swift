@@ -260,7 +260,8 @@ struct InboxFilter: Equatable {
       combined
       ? InboxModel(
         workers: profileMailboxes.map(\.worker), preferences: preferences,
-        readOnOpen: connection.readOnOpen)
+        // A mailbox hidden from All Inboxes still takes moved messages.
+        readOnOpen: connection.readOnOpen, peers: connections.map(\.worker))
       : connection.model(peers: connections.map(\.worker))
     if let previous = notices[connection.profileBookmark] {
       inbox.notices = previous
