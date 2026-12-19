@@ -113,10 +113,14 @@ results never appear in the palette. The vocabulary lives in the
   Profile ([#4390](https://github.com/unwired-dev/product/issues/4390)). A
   refused move, or one that stops until someone acts, shows the Inbox's
   Couldn't update Inbox line. Retry and Discard for a stopped move follow in
-  [#4451](https://github.com/unwired-dev/product/issues/4451). The iPhone and
-  iPad picker ([#4391](https://github.com/unwired-dev/product/issues/4391))
-  follows, and [#4392](https://github.com/unwired-dev/product/issues/4392) adds
-  the other provider pairs.
+  [#4451](https://github.com/unwired-dev/product/issues/4451). The Swift iPhone
+  and iPad picker lists the same sections, as the
+  [iPhone frame](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=114-7330)
+  shows: its field reads Choose a mailbox and the open Inbox reads Current
+  mailbox ([#4391](https://github.com/unwired-dev/product/issues/4391)).
+  A refused or stopped move shows the same Couldn't update Inbox line there.
+  [#4392](https://github.com/unwired-dev/product/issues/4392) adds the other
+  provider pairs.
 - Commands use the same confirmations, Undo and error reporting as the buttons
   they stand for: an archive from the palette shows the reader's notice and Undo.
 - Running a command closes the palette. Cancel, a tap or click outside, or

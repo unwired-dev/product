@@ -523,6 +523,8 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
     @State private var highlight = 0
     @FocusState private var focused: Bool
     @State private var target: MailboxProjection.ID?
+    @State private var moving = false
+    @State private var targets = [SearchCoordinator.MoveTarget]()
     private var inbox: InboxModel { scene.inbox }
 
     private struct Command {
@@ -530,9 +532,60 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
       let shortcut: String?
       let action: (() -> Void)?
       var keywords = ""
+      var hint: String?
+      var opensPicker = false
+    }
+
+    /// The message's own folders, then each other connection of the Profile that takes a copy.
+    private var destinations: [Command] {
+      guard let target, inbox.selection == target, let mailbox = scene.readerMailbox,
+        let own = mailbox.title(scene.catalog)
+      else { return [] }
+      var rows = [Command]()
+      let inboxTitle = scene.catalog.text("commands.inbox")
+      if mailbox.worker.provider == "gmail" {
+        rows.append(
+          Command(
+            group: own, title: inboxTitle, symbol: "tray", shortcut: nil, action: nil,
+            hint: scene.catalog.text("commands.currentMailbox")))
+      }
+      for label in inbox.destinations {
+        rows.append(
+          Command(group: own, title: label.name, symbol: "folder", shortcut: nil) {
+            inbox.change(.move(label.id), target)
+          })
+      }
+      if inbox.canArchive {
+        rows.append(
+          Command(
+            group: own, title: scene.catalog.text("native.archive"), symbol: "archivebox",
+            shortcut: nil
+          ) {
+            if inbox.selection == target { inbox.archive() }
+          })
+      }
+      for destination in targets {
+        guard
+          let heading = scene.profileMailboxes.first(where: {
+            $0.worker.scope == destination.scope
+          })?.title(scene.catalog)
+        else { continue }
+        let isInbox = destination.folder.uppercased() == "INBOX"
+        rows.append(
+          Command(
+            group: heading, title: isInbox ? inboxTitle : destination.folder,
+            symbol: isInbox ? "tray" : "folder", shortcut: nil
+          ) {
+            inbox.move(target, to: destination)
+          })
+      }
+      return rows
     }
 
     private var commands: [Command] {
+      if moving {
+        return destinations.filter { commandMatches(query, title: $0.title, keywords: "") }
+      }
       var rows = [Command]()
       func text(_ key: String) -> String { scene.catalog.text(key) }
       let app = text("commands.app")
@@ -577,10 +630,16 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
             inbox.change(.trash, target)
           }
         }
+        let movable = destinations.contains { $0.action != nil }
         rows.append(
           Command(
             group: group, title: scene.catalog.text("commands.move"), symbol: "folder",
-            shortcut: nil, action: nil, keywords: scene.catalog.text("commands.keywords.move")))
+            shortcut: nil,
+            action: movable
+              ? {
+                moving = true; query = ""
+              } : nil,
+            keywords: scene.catalog.text("commands.keywords.move"), opensPicker: true))
         if current, let row = inbox.selected, let pinned = scene.pins.state(row) {
           let action = pinned ? "unpin" : "pin"
           rows.append(
@@ -621,11 +680,21 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
 
     private func run(_ row: Command) {
       guard
-        let action = commands.first(where: { $0.title == row.title && $0.group == row.group })?
-          .action
+        let current = commands.first(where: { $0.title == row.title && $0.group == row.group }),
+        let action = current.action
       else { return }
-      scene.palette = false
+      if !current.opensPicker { scene.palette = false }
       action()
+    }
+
+    /// Escape and Back leave the picker for the command list; otherwise Escape closes.
+    private func escape() {
+      if moving {
+        moving = false
+        query = ""
+      } else {
+        scene.palette = false
+      }
     }
 
     private func field(_ rows: [Command]) -> some View {
@@ -634,22 +703,38 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
           scene.compact ? colors.secondary : colors.primary
         )
         .padding(.trailing, scene.compact || composer ? 0 : 10)
-        TextField(
-          scene.catalog.text("commands.placeholder"), text: $query,
-          prompt: Text(scene.catalog.text("commands.placeholder")).foregroundStyle(colors.secondary)
-        )
-        .focused($focused)
-        .autocorrectionDisabled().textInputAutocapitalization(.never)
-        .onSubmit {
-          if showsSelection && rows.indices.contains(highlight) { run(rows[highlight]) }
+        let placeholder = scene.catalog.text(
+          moving ? "commands.chooseMailbox" : "commands.placeholder")
+        HStack(spacing: 8) {
+          if moving {
+            Text(scene.catalog.text("commands.moveChip"))
+              .font((scene.compact ? Font.subheadline : .footnote).weight(.semibold))
+              .foregroundStyle(colors.accentOnFill).lineLimit(1).fixedSize()
+              .padding(.horizontal, scene.compact ? 10 : 6).frame(
+                minHeight: scene.compact ? 26 : 22
+              )
+              .background(colors.accent, in: Capsule())
+          }
+          TextField(
+            placeholder, text: $query,
+            prompt: Text(placeholder).foregroundStyle(colors.secondary)
+          )
+          .focused($focused)
+          .autocorrectionDisabled().textInputAutocapitalization(.never)
+          .onSubmit {
+            if showsSelection && rows.indices.contains(highlight) { run(rows[highlight]) }
+          }
         }
         if !scene.compact {
           Button {
-            scene.palette = false
+            escape()
           } label: {
             KeyCap(scene.catalog.text("commands.keys.escape")).foregroundStyle(colors.secondary)
               .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
-          }.buttonStyle(.plain).accessibilityLabel(scene.catalog.text("commands.keys.close"))
+          }.buttonStyle(.plain)
+            .accessibilityLabel(
+              scene.catalog.text(moving ? "commands.backLabel" : "commands.keys.close")
+            )
             .keyboardShortcut(.cancelAction)
         }
       }
@@ -669,7 +754,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
             ForEach(rows.indices, id: \.self) { i in
               let row = rows[i]
               if i == 0 || rows[i - 1].group != row.group {
-                if i > 0 {
+                if i > 0 && !moving {
                   colors.rule.frame(height: 1).padding(.horizontal, compact ? 14 : 10).padding(
                     .vertical, compact ? 6 : 5)
                 }
@@ -692,7 +777,9 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
                       true)
                   Text(row.title)
                   Spacer()
-                  if row.action == nil {
+                  if let hint = row.hint {
+                    Text(hint).font(.footnote).foregroundStyle(colors.secondary)
+                  } else if row.action == nil {
                     Text(
                       scene.catalog.text(
                         row.group == scene.catalog.text("commands.app")
@@ -715,14 +802,48 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
               .background(selected ? colors.accent : .clear, in: .rect(cornerRadius: 10))
               .id(i)
             }
-          }.padding(.horizontal, 8).padding(.top, compact ? 2 : 8)
+          }.padding(.horizontal, 8).padding(.top, moving ? 0 : compact ? 2 : 8)
             .onGeometryChange(for: CGFloat.self) {
               $0.size.height
             } action: {
               contentHeight = $0
             }
         }
+        // The picker hugs its rows, as its frames show, within the 678pt panel less its 142pt of
+        // field, header and grabber.
+        .frame(maxHeight: moving && contentHeight > 0 ? min(contentHeight, 536) : nil)
         .onChange(of: highlight) { reader.scrollTo(highlight) }
+      }
+    }
+
+    /// Back to the command list, and what the picker moves.
+    private var pickerHeader: some View {
+      let compact = scene.compact
+      return VStack(spacing: 0) {
+        HStack(spacing: compact ? 10 : 8) {
+          Button(action: escape) {
+            HStack(spacing: 2) {
+              Image(systemName: "chevron.left").frame(width: 26, height: 24)
+                .accessibilityHidden(true)
+              Text(scene.catalog.text("commands.back")).lineLimit(1)
+            }
+            .padding(.leading, compact ? 8 : 4).padding(.trailing, compact ? 12 : 10)
+            .frame(minHeight: compact ? 44 : 28)
+            .background(colors.quiet, in: Capsule())
+            .frame(minHeight: 44).contentShape(Rectangle())
+          }
+          .buttonStyle(.plain).accessibilityLabel(scene.catalog.text("commands.backLabel"))
+          .keyboardShortcut(compact ? .cancelAction : nil)
+          Text(scene.catalog.text("commands.moveOne")).fontWeight(.semibold).lineLimit(1)
+          Spacer(minLength: 0)
+          if !compact, let subject = inbox.selected?.message.subject {
+            Text(subject).font(.footnote).foregroundStyle(colors.secondary).lineLimit(1)
+          }
+        }
+        .font(.subheadline).foregroundStyle(colors.primary)
+        .padding(.horizontal, 12).padding(.top, compact ? 4 : 8).padding(.bottom, compact ? 4 : 0)
+        colors.rule.frame(height: 1).padding(.horizontal, compact ? 22 : 18)
+          .padding(.vertical, compact ? 6 : 5)
       }
     }
 
@@ -732,11 +853,12 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
           HStack(spacing: 12) {
             field(rows).background(colors.commandField, in: Capsule())
             Button(scene.catalog.text("common.cancel")) { scene.palette = false }.keyboardShortcut(
-              .cancelAction
+              moving ? nil : .cancelAction
             )
             .foregroundStyle(colors.ink).frame(minHeight: 44)
           }.padding(.leading, 16).padding(.trailing, 12).padding(.vertical, 4)
         }
+        if moving { pickerHeader }
         results(rows)
         if scene.compact {
           Capsule().fill(colors.secondary.opacity(0.35)).frame(width: 36, height: 5)
@@ -747,9 +869,10 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
             KeyCap(scene.catalog.text("commands.keys.arrows"))
             Text(scene.catalog.text("commands.keys.select")).padding(.trailing, 12)
             KeyCap(scene.catalog.text("commands.keys.return"))
-            Text(scene.catalog.text("commands.keys.run")).padding(.trailing, 12)
+            Text(scene.catalog.text(moving ? "commands.keys.move" : "commands.keys.run"))
+              .padding(.trailing, 12)
             KeyCap(scene.catalog.text("commands.keys.escape"))
-            Text(scene.catalog.text("commands.keys.close"))
+            Text(scene.catalog.text(moving ? "commands.keys.back" : "commands.keys.close"))
             Spacer()
           }.font(.caption).foregroundStyle(colors.secondary).padding(.horizontal, 20).padding(
             .top, 6
@@ -766,7 +889,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
           .ignoresSafeArea().onTapGesture { scene.palette = false }
         if scene.compact {
           panel(rows)
-            .frame(maxHeight: 678)
+            .frame(maxHeight: moving ? nil : 678)
             .background {
               UnevenRoundedRectangle(bottomLeadingRadius: 32, bottomTrailingRadius: 32)
                 .fill(colors.content).ignoresSafeArea(edges: .top)
@@ -779,10 +902,14 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
           let height = anchor?.height ?? 36
           let inset = max(0, (44 - height) / 2)
           let available = max(0, size.height - y - height - 9)
-          let limit = composer && contentHeight > 0 ? contentHeight + 47 : 658
+          // The footer is 47pt; the picker's header and rule add 63pt.
+          let limit =
+            (composer || moving) && contentHeight > 0
+            ? contentHeight + 47 + (moving ? 63 : 0) : 658
           VStack(alignment: .leading, spacing: 8 - inset) {
             field(rows)
-              .frame(width: min(anchor?.width ?? 278, width))
+              // The picker's chip and placeholder need 283pt beside the esc key cap.
+              .frame(width: min(max(anchor?.width ?? 278, moving ? 283 : 0), width))
               .background {
                 colors.content.frame(height: height).clipShape(Capsule())
                   .glassEffect(.regular.tint(colors.glassTint))
@@ -803,6 +930,9 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
       }
       .onAppear {
         target = inbox.selection; focused = true
+      }
+      .task(id: target) {
+        if let target { targets = await inbox.moveTargets(for: target) }
       }
       .onChange(of: enabled, initial: true) { highlight = enabled.first ?? -1 }
       .onChange(of: query) { highlight = enabled.first ?? -1 }

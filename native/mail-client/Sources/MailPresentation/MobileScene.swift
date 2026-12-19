@@ -71,8 +71,11 @@ extension InboxConnection {
     return Data(SHA256.hash(data: bytes)).base64EncodedString()
   }
 
-  func model() -> InboxModel {
-    InboxModel(workers: workers, readOnly: readOnly, assistance: assistance, readOnOpen: readOnOpen)
+  /// The connection's own Inbox. Its Profile's other connections are Move destinations only.
+  func model(peers: [MailboxWorker]) -> InboxModel {
+    InboxModel(
+      workers: workers, readOnly: readOnly, assistance: assistance, readOnOpen: readOnOpen,
+      peers: peers)
   }
 }
 
@@ -249,7 +252,7 @@ struct InboxFilter: Equatable {
       ? InboxModel(
         workers: profileMailboxes.map(\.worker), preferences: preferences,
         readOnOpen: connection.readOnOpen)
-      : connection.model()
+      : connection.model(peers: connections.map(\.worker))
     if let previous = notices[connection.profileBookmark] {
       inbox.notices = previous
     } else {
@@ -404,7 +407,7 @@ struct InboxFilter: Equatable {
         $0.profile == Self.startupProfile(account: $0.worker.scope.account.id)
       } ?? connections[0]
     selection = initial.worker.scope
-    inbox = initial.model()
+    inbox = initial.model(peers: connections.map(\.worker))
     notices[initial.profileBookmark] = inbox.notices
     inbox.transfer = transfer
     for item in connections {
