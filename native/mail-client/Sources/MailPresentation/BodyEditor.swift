@@ -181,10 +181,11 @@ final class BodyEditor: NSObject {
 
     func textDidChange(_ notification: Notification) {
       let typed = replacement
+      // The format bar then follows the text, not the style chosen before it.
+      if !view.hasMarkedText() { pending = nil }
       changed(replacing: typed?.range)
       if view.hasMarkedText() { return }
       replacement = nil
-      pending = nil
       // A new line has no text to take its style from.
       if var style = typed?.style, let model, let selection, selection.isEmpty,
         let index = model.draft.body.blocks(in: selection).first,

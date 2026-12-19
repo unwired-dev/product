@@ -370,6 +370,13 @@ private let sender = Draft.Sender(
       "c", selectedRange: NSRange(location: 1, length: 0), replacementRange: none)
     view.unmarkText()
     #expect(model.draft.body[0].spans?.map(\.marks) == [nil, [.italic]])
+    // The format bar shows the style that typing uses, also after a deletion.
+    reset(Draft.paragraphs("ab"), select: NSRange(location: 2, length: 0))
+    editor.toggle(.bold)
+    view.deleteBackward(nil)
+    #expect(view.string == "a" && model.format.marks.isEmpty)
+    view.insertText("x", replacementRange: view.selectedRange())
+    #expect(model.draft.body[0].spans?.map(\.text) == ["ax"])
     // The first pasted line takes the kind of the block it replaces.
     reset(start, select: NSRange(location: 3, length: 5))
     view.insertText("A\r\nB", replacementRange: view.selectedRange())

@@ -572,6 +572,8 @@
     }
 
     private func entry(_ name: String) -> some View {
+      // The tap only clears the chosen recipient; the field keeps its own trait.
+      // swiftlint:disable:next accessibility_trait_for_button
       TextField(
         name,
         text: Binding(get: { model.draft[entry: role] }, set: { model.enter($0, in: role) }),
@@ -581,9 +583,17 @@
       .textFieldStyle(.plain).autocorrectionDisabled().frame(height: 20)
       .focused($field, equals: role)
       .onSubmit { model.enter(model.draft[entry: role], in: role, finish: true) }
+      .simultaneousGesture(TapGesture().onEnded { chosen = nil })
       // Delete removes the chosen recipient, or chooses the last one when there is no text.
       // The key sends U+007F, where SwiftUI's `.delete` is U+0008.
-      .onKeyPress(keys: [.delete, "\u{7f}"]) { _ in
+      .onKeyPress(phases: [.down, .repeat]) { press in
+        guard press.key == .delete || press.key == "\u{7f}" else {
+          chosen = nil
+          return .ignored
+        }
+        // Delete belongs to an input method while it composes.
+        let editor = NSApp.currentEvent?.window?.firstResponder as? NSTextView
+        if editor?.hasMarkedText() == true { return .ignored }
         if let person = people.first(where: { $0.address == chosen }) {
           remove(person)
         } else if model.draft[entry: role].isEmpty, let last = people.last {
