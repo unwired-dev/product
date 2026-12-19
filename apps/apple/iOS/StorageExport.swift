@@ -301,6 +301,9 @@
       return label("someMailboxes", ["total": total.formatted()], count: count)
     }
 
+    /// The iPad frames rule the top edge of two groups.
+    @ViewBuilder private var topRule: some View { if regular { Divider() } }
+
     @ViewBuilder private var confirmation: some View {
       if model.stored == nil {
         unread
@@ -312,7 +315,7 @@
             StorageRow(title: label("mailboxes"), regular: regular) {
               Disclosure(value: selection, regular: regular)
             }
-          }.buttonStyle(.plain)
+          }.buttonStyle(.plain).overlay(alignment: .top) { topRule }
           Divider()
           StorageRow(title: label("format"), regular: regular) {
             PopUp(
@@ -337,8 +340,8 @@
         group {
           StorageRow(
             title: label("notEncrypted"), detail: label("notEncryptedDetail"), regular: regular
-          ) {}.accessibilityElement(children: .combine)
-          // The iPad frame draws no line here.
+          ) {}.accessibilityElement(children: .combine).overlay(alignment: .top) { topRule }
+          // The iPad frame draws this line above the group instead.
           if !regular { Divider() }
           StorageRow(
             title: deviceText("destination"),

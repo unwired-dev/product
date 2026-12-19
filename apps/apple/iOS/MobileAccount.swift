@@ -1195,7 +1195,7 @@
                   let selected = regular && (page ?? .privacy) == row
                   Button {
                     page = row
-                    // The iPad storage pages have no Back; their area's row returns from them.
+                    // Most iPad storage pages have no Back; their area's row returns from them.
                     storagePage = nil
                   } label: {
                     HStack(spacing: regular ? 10 : 12) {
