@@ -104,17 +104,19 @@ final class MessagePrint: NSObject, WKNavigationDelegate {
       guard let destination, valid() else { cancel(); return }
       do {
         guard success else { throw CocoaError(.fileWriteUnknown) }
-        try await Self.save(draft, to: destination)
+        // The page is done, so WebKit ending during a slow save is no failure.
+        view?.navigationDelegate = nil
+        try await save(draft, to: destination)
         cancel()
       } catch { fail() }
     }
     if let context { Unmanaged<MessagePrint>.fromOpaque(context).release() }
   }
 
-  private nonisolated static let disk = DispatchQueue(label: "dev.unwired.export-pdf")
+  private nonisolated let disk = DispatchQueue(label: "dev.unwired.export-pdf")
 
   /// A chosen network share or removable disk can be slow, so this blocks only its own queue.
-  private nonisolated static func save(_ draft: URL, to destination: URL) async throws {
+  private nonisolated func save(_ draft: URL, to destination: URL) async throws {
     try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, any Error>) in
       disk.async {
         done.resume(
