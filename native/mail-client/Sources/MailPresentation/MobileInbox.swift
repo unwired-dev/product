@@ -818,6 +818,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
               // A row with a hint is not a control; it is dimmed above instead of disabled.
               .disabled(row.action == nil && row.hint == nil).buttonStyle(.plain)
               .accessibilityRemoveTraits(row.hint == nil ? [] : .isButton)
+              .allowsHitTesting(row.hint == nil).hoverEffectDisabled(row.hint != nil)
               .accessibilityAddTraits(selected ? .isSelected : [])
               .foregroundStyle(selected ? .white : colors.primary)
               .background(selected ? colors.accent : .clear, in: .rect(cornerRadius: 10))
