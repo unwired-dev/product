@@ -203,11 +203,11 @@ func mobileInboxMovesIntoAnotherConnectionAndUndoes() async throws {
   try await source.reconnect()
   let blocked = try await source.read().1.transfers?.first
   #expect(blocked?.id == id && blocked?.isBlocked == true)
-  #expect(await source.savedInbox().coverage.blockedMove)
+  #expect(await source.savedInbox().coverage.blocked)
   #expect(await icloud.appended.count == 1)
   #expect(await gmail.state("1").contains("INBOX"))
   try await source.recover(id, .discard)
-  #expect(await !source.savedInbox().coverage.blockedMove)
+  #expect(await !source.savedInbox().coverage.blocked)
   #expect(try await source.read().1.transfers?.isEmpty == true)
   #expect(try await source.read().1.projected.contains { $0.id == "1" })
 }
