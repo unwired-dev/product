@@ -21,7 +21,7 @@ import Foundation
   }
 
   static func main() throws {
-    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     let service = "dev.unwired.history.tests.\(UUID().uuidString)"
     defer {
       try? FileManager.default.removeItem(at: directory)

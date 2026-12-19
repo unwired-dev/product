@@ -48,8 +48,8 @@ public enum EnrollmentCollection { case waiting, renew, stored }
 public enum SyncFailure: Error { case changed, rotationRequired, recoveryRequired, rejected }
 
 public typealias SyncConnection = (
-  id: String, record: String, epoch: String?, published: Bool, fresh: Bool, usable: Bool,
-  observed: String?
+  id: MailboxScope.Connection.ID, record: String, epoch: String?, published: Bool, fresh: Bool,
+  usable: Bool, observed: String?
 )
 public typealias SyncRemoval = (record: String, epoch: String?)
 public typealias SyncedDescriptor = (
@@ -61,8 +61,10 @@ public typealias SyncedDescriptor = (
   func finishSync()
   func trust() throws -> DeviceTrust
   func initializeKeys() async throws -> Bool
-  func confirmBackup(_ entry: String) async throws
-  func replaceRecoveryKey(present: @MainActor (String) -> Void) async throws
+  func confirmBackup(_ entry: String) throws
+  func prepareRecoveryKey() async throws -> (key: String, revision: Double?)
+  func confirmsRecoveryKey(_ key: String, _ entry: String) -> Bool
+  func replaceRecoveryKey(_ key: String, preparedAt revision: Double?) async throws
   func reenroll() async throws
   func requestEnrollment() async throws
   func collectEnrollment() async throws -> EnrollmentCollection
@@ -80,14 +82,14 @@ public typealias SyncedDescriptor = (
   func descriptors(readback: Bool) async throws -> [String: SyncedDescriptor]
   func publish(_ record: String, epoch: String, removed: Bool, revision: Double?) async throws
     -> SyncedDescriptor
-  func checkpoint(_ id: String, epoch: String?, published: Bool) throws
+  func checkpoint(_ id: MailboxScope.Connection.ID, epoch: String?, published: Bool) throws
   func settleRemovals(_ records: [String]) async throws
-  func purgeMailbox(_ id: String) async throws
+  func purgeMailbox(_ id: MailboxScope.Connection.ID) async throws
 
   func refreshProfiles() async throws
   func reportActivity() async throws
-  func assignedProfile(_ connection: String) throws -> String
-  func assign(_ connection: String, to profile: String) async throws -> Bool
+  func assignedProfile(_ connection: MailboxScope.Connection.ID) throws -> String
+  func assign(_ connection: MailboxScope.Connection.ID, to profile: String) async throws -> Bool
   func chooseSender(
     _ scope: MailboxScope, address: String, descriptorRevision: Double, replacing: String?)
     async throws

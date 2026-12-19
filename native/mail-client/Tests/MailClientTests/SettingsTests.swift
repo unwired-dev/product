@@ -13,7 +13,7 @@ import Testing
     @Test @MainActor func emptyPilotKeepsWorkDraftAndCheckpointOutOfPersonal() async throws {
       final class PilotVault: DraftFixture {
         var active = MacInboxFixture.allCases.map(\.scope)
-        override func profile(_ connection: String) throws -> String {
+        override func profile(_ connection: MailboxScope.Connection.ID) throws -> String {
           try MacPilotDrafts.profile(connection, in: MacInboxFixture.draftScopes(for: active))
         }
       }
@@ -86,7 +86,7 @@ import Testing
         == "{{subject}}. Hello")
     #expect(english.text("message.count", count: 1) == "1 Message")
     var message = InboxMessage(
-      id: "1", threadId: "1", sender: "Ann", address: "ann@example.org", subject: "Hello",
+      id: "1", thread: "1", sender: "Ann", address: "ann@example.org", subject: "Hello",
       preview: "", receivedAt: Date.now.ISO8601Format(), labels: [], recipients: nil,
       attachment: nil, list: nil)
     let row = english.rowLabel(message)

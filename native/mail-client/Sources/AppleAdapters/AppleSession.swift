@@ -11,12 +11,19 @@ import PrivateInbox
 
   public convenience init(
     window: @escaping @MainActor () -> ASPresentationAnchor?,
-    withdrawNotifications: @escaping @MainActor (String?) -> Void
+    withdrawNotifications: @escaping @MainActor (MailboxScope.Connection.ID?) -> Void
   ) async throws {
     do {
       self.init(
         try await SessionVault.application(
-          window: window, withdrawNotifications: withdrawNotifications))
+          window: window,
+          withdrawNotifications: { id in
+            // Nil withdraws every notification, so an unusable ID must not become nil.
+            guard let id else { return withdrawNotifications(nil) }
+            if let connection = MailboxScope.Connection.ID(rawValue: id) {
+              withdrawNotifications(connection)
+            }
+          }))
     } catch { throw Self.sessionFailure(error) }
   }
 
@@ -69,6 +76,12 @@ import PrivateInbox
     }
   }
 
+  // The vault never stores an empty ID, so one is a broken record.
+  static func connection(_ id: String) throws(SessionFailure) -> MailboxScope.Connection.ID {
+    guard let id = MailboxScope.Connection.ID(rawValue: id) else { throw .unavailable }
+    return id
+  }
+
   func read<T>(_ work: () throws -> T) throws -> T {
     do { return try work() } catch { throw Self.sessionFailure(error) }
   }
@@ -95,7 +108,7 @@ import PrivateInbox
       guard let removal = Removal(rawValue: operation) else { throw SessionFailure.unavailable }
       return .removing(removal, acknowledged: acknowledged)
     case .account(let value):
-      let mailboxes = value.mailboxes.map { mailbox in
+      let mailboxes = try value.mailboxes.map { mailbox in
         let access: SessionMailbox.Access
         if mailbox.authorizationNeeded {
           access = .authorizationRequired
@@ -107,7 +120,7 @@ import PrivateInbox
           access = .unverified
         }
         return SessionMailbox(
-          id: mailbox.id,
+          id: try Self.connection(mailbox.id),
           consent: ConsentProvider(rawValue: mailbox.provider.rawValue), access: access)
       }
       return .account(
@@ -144,21 +157,22 @@ import PrivateInbox
   }
   public func completeLink() async throws { try await run(vault.completeLink) }
 
-  public func consent(_ provider: ConsentProvider, connection: String?, suggest: Bool) async throws
-  {
+  public func consent(
+    _ provider: ConsentProvider, connection: MailboxScope.Connection.ID?, suggest: Bool
+  ) async throws {
     try await run {
       try await vault.consent(
         provider == .gmail ? .gmail : .microsoftGraph,
-        connection: connection, suggest: suggest)
+        connection: connection?.rawValue, suggest: suggest)
     }
   }
   public func verify(_ mailbox: SessionMailbox) async throws {
-    try await run { try await vault.verify(mailbox.id) }
+    try await run { try await vault.verify(mailbox.id.rawValue) }
   }
   public func mark(_ mailbox: SessionMailbox, offline: Bool) throws {
     try read {
       try vault.mark(
-        mailbox.id, cached: offline && mailbox.access != .authorizationRequired,
+        mailbox.id.rawValue, cached: offline && mailbox.access != .authorizationRequired,
         refused: !offline)
     }
   }
@@ -224,12 +238,12 @@ extension AppleSession {
   }
 
   public func repairIMAP(
-    account: MailboxScope.Account, connection: String, profile: String,
+    account: MailboxScope.Account, connection: MailboxScope.Connection.ID, profile: String,
     password: String, smtpPassword: String? = nil
   ) async throws {
     try await run {
       try await vault.repairIMAP(
-        account: account.id, connection: connection, profile: profile,
+        account: account.id, connection: connection.rawValue, profile: profile,
         password: password, smtpPassword: smtpPassword)
     }
   }

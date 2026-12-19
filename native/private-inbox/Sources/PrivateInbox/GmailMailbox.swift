@@ -140,7 +140,7 @@ extension RegistrationStore {
     components.queryItems = query.isEmpty ? nil : query
     // Foundation leaves `+` as is, which Google reads as a space, as in a search for `a+b@`.
     components.percentEncodedQuery = components.percentEncodedQuery?
-      .replacingOccurrences(of: "+", with: "%2B")
+      .replacing("+", with: "%2B")
     guard let url = components.url else { throw RegistrationError.unavailable }
     return url
   }

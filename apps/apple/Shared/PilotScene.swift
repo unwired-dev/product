@@ -197,7 +197,7 @@ import SwiftUI
       }
     }
 
-    private func prepare(routed: String? = nil, restoring: Bool = false) async
+    private func prepare(routed: MailboxScope.Connection.ID? = nil, restoring: Bool = false) async
       -> RefreshCoordinator?
     {
       await openInstallation()
@@ -319,8 +319,8 @@ import SwiftUI
     }
 
     func perform(
-      _ action: RefreshCoordinator.Action, account: String, connection: String,
-      epoch: String, message: String
+      _ action: RefreshCoordinator.Action, account: String,
+      connection: MailboxScope.Connection.ID, epoch: String, message: String
     ) async {
       guard let refresh = await prepare(routed: connection), !Task.isCancelled else { return }
       do {

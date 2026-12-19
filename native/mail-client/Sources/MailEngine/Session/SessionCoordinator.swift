@@ -63,7 +63,9 @@ extension IMAPLogin {
     return .signedOut(operation)
   }
 
-  public func restore(routed: String? = nil, resuming: Bool = false) async throws -> SessionState {
+  public func restore(routed: MailboxScope.Connection.ID? = nil, resuming: Bool = false)
+    async throws -> SessionState
+  {
     try await perform(restoring: true) { state in
       if !resuming { try vault.forgetAccess() }
       switch state {
@@ -145,7 +147,9 @@ extension IMAPLogin {
     }
   }
 
-  private func verifyMailboxes(routed: String? = nil) async throws -> SessionState {
+  private func verifyMailboxes(routed: MailboxScope.Connection.ID? = nil) async throws
+    -> SessionState
+  {
     let state = try await synchronizeIfAvailable()
     guard case .account(let account) = state, !account.pendingDevice else { return state }
     for mailbox in account.mailboxes {
@@ -168,7 +172,9 @@ extension IMAPLogin {
   }
 
   // Both consent and password setup require the original, admitted Product Account.
-  private func confirmSetup(_ account: AccountSession, replacing connection: String? = nil)
+  private func confirmSetup(
+    _ account: AccountSession, replacing connection: MailboxScope.Connection.ID? = nil
+  )
     async throws -> AccountSession?
   {
     do {
@@ -222,7 +228,8 @@ extension IMAPLogin {
   }
 
   public func authorize(
-    _ provider: ConsentProvider, connection: String? = nil, chooseAccount: Bool = false
+    _ provider: ConsentProvider, connection: MailboxScope.Connection.ID? = nil,
+    chooseAccount: Bool = false
   ) async throws -> SessionState {
     try await perform { state in
       guard case .account(let account) = state, !account.pendingDevice else {
@@ -244,7 +251,8 @@ extension IMAPLogin {
   }
 
   private func consent(
-    _ provider: ConsentProvider, account: AccountSession, connection: String?, suggest: Bool
+    _ provider: ConsentProvider, account: AccountSession, connection: MailboxScope.Connection.ID?,
+    suggest: Bool
   ) async throws -> SessionState {
     do {
       try await vault.consent(provider, connection: connection, suggest: suggest)
@@ -315,7 +323,12 @@ extension SessionCoordinator {
     case refresh
     case recover(String)
     case confirmBackup(String)
-    case replaceRecoveryKey(present: @MainActor (String) -> Void)
+    // Shows a new key that replaces nothing until the person confirms it, or the submitted
+    // key of a replacement that is still unanswered, which has no revision.
+    case prepareRecoveryKey(present: @MainActor (_ key: String, _ revision: Double?) -> Void)
+    // Publishes a new key only over the revision it was prepared at. Without one it only
+    // finishes the submitted replacement.
+    case replaceRecoveryKey(String, confirmedBy: String, preparedAt: Double?)
     case approve(request: String, code: String)
     case decline(request: String)
     case revoke(device: String)
@@ -347,6 +360,20 @@ extension SessionCoordinator {
     try await vault.establish(replacing: false)
   }
 
+  /// Renews an expired Product Sign-In for work that runs outside a command, such as an alias code.
+  public func renewSignIn(for account: MailboxScope.Account) async throws -> SessionState {
+    try await perform { state in
+      guard case .account(let current) = state, current.account == account, !current.pendingDevice
+      else { throw SessionFailure.invalidIdentity }
+      if current.provider == .google {
+        try await reconfirm(.google)
+      } else {
+        try await renewSignIn(current.provider)
+      }
+      return try vault.state()
+    }
+  }
+
   public func synchronize(_ command: SyncCommand = .refresh, for account: MailboxScope.Account)
     async throws -> SessionState
   {
@@ -356,12 +383,14 @@ extension SessionCoordinator {
       }
       try await vault.retryCleanup()
       switch command {
-      case .replaceRecoveryKey, .revoke:
+      case .prepareRecoveryKey, .revoke:
         guard !current.pendingDevice else { throw SessionFailure.unavailable }
         try await renewSignIn(current.provider)
         guard case .account(let active) = try vault.state(), active.account == account,
           !active.pendingDevice
         else { throw SessionFailure.invalidIdentity }
+      case .replaceRecoveryKey(let key, let entry, _):
+        guard vault.confirmsRecoveryKey(key, entry) else { throw SyncFailure.rejected }
       case .recover(let entry):
         guard vault.readsAsRecoveryKey(entry) else { throw SyncFailure.rejected }
         if current.provider == .apple {
@@ -388,7 +417,7 @@ extension SessionCoordinator {
         try await sync.synchronize(command)
       } catch SessionFailure.staleAuthentication {
         switch command {
-        case .confirmRevocation, .chooseSender: break
+        case .confirmRevocation, .chooseSender, .replaceRecoveryKey: break
         case .refresh where current.pendingDevice && current.provider == .apple: break
         default: throw SessionFailure.staleAuthentication
         }

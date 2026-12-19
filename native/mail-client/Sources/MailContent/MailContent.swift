@@ -109,9 +109,8 @@ package func readerBody(
 }
 
 func escaped(_ text: String) -> String {
-  text.replacingOccurrences(of: "&", with: "&amp;", options: .literal)
-    .replacingOccurrences(of: "<", with: "&lt;", options: .literal)
-    .replacingOccurrences(of: ">", with: "&gt;", options: .literal)
+  text.replacing(scalar: "&", with: "&amp;").replacing(scalar: "<", with: "&lt;")
+    .replacing(scalar: ">", with: "&gt;")
 }
 
 private let htmlWhitespace = CharacterSet(charactersIn: " \t\n\r\u{C}")
@@ -213,7 +212,7 @@ private struct Reader {
       let id = String(src.dropFirst(4)).removingPercentEncoding,
       !id.isEmpty, id.utf16.count <= 998, !id.contains(where: \.isWhitespace)
     {
-      let label = escaped(alt).replacingOccurrences(of: "\"", with: "&quot;", options: .literal)
+      let label = escaped(alt).replacing(scalar: "\"", with: "&quot;")
       runs?.append((inline.count, nil, alt))
       inline.append((id, markup.count, label))
       markup.append(escaped(alt))

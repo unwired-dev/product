@@ -10,7 +10,7 @@ import UniformTypeIdentifiers
 struct DraftTests {
   @Test @MainActor func draftsStayEncryptedWithTheirProductAccountUntilItIsPurged() async throws {
     let service = "dev.unwired.registration.tests.\(UUID().uuidString)"
-    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     let keys = DeviceKeychain(service: service)
     defer {
       try? keys.remove("registration")
@@ -43,7 +43,7 @@ struct DraftTests {
     await #expect(throws: PrivateInboxError.conflict) {
       _ = try await store.commitDrafts(owner: owner, expectedRevision: 0, document: "{}")
     }
-    let file = directory.appendingPathComponent("drafts.enc")
+    let file = directory.appending(path: "drafts.enc")
     let ciphertext = try Data(contentsOf: file)
     #expect(ciphertext.range(of: Data("Private draft subject".utf8)) == nil)
 
@@ -54,7 +54,7 @@ struct DraftTests {
     #expect(foreign["document"] is NSNull)
     #expect(foreign["revision"] as? Int == 1)
     // A first Draft must never replace a lost key while another encrypted layout depends on it.
-    let probeDirectory = directory.appendingPathComponent("key-probe")
+    let probeDirectory = directory.appending(path: "key-probe")
     let probe = PrivateInboxStore(directory: probeDirectory, service: service + ".probe")
     let probeKeys = DeviceKeychain(service: service + ".probe.database")
     defer { try? probeKeys.remove("encryption-key") }
@@ -70,7 +70,7 @@ struct DraftTests {
     #expect(try probeKeys.read("encryption-key") == nil)
     #expect(
       !FileManager.default.fileExists(
-        atPath: probeDirectory.appendingPathComponent("drafts.enc").path))
+        atPath: probeDirectory.appending(path: "drafts.enc").path))
     // The Outgoing Content Store refuses a document over its limit and keeps the saved one.
     #expect(throws: PrivateInboxError.unavailable) {
       _ = try relaunched.commitDrafts(
@@ -100,7 +100,7 @@ struct DraftTests {
   @MainActor private struct AssetSession {
     let google = SyntheticGoogleRegistrationProvider()
     let service = "dev.unwired.registration.tests.\(UUID().uuidString)"
-    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     let cache: PrivateInboxStore
     let store: RegistrationStore
     let bytes = Data("Private plan bytes".utf8)
@@ -109,7 +109,7 @@ struct DraftTests {
       google.scopes = [RegistrationStore.gmailScope]
       cache = PrivateInboxStore(
         directory: directory, service: service,
-        attachments: directory.appendingPathComponent("tmp"), protectedDataAvailable: { true })
+        attachments: directory.appending(path: "tmp"), protectedDataAvailable: { true })
       store = google.store(
         keys: DeviceKeychain(service: service), mailCache: cache, deviceRevoked: { _ in false })
     }
@@ -122,15 +122,15 @@ struct DraftTests {
 
     // A file as a system picker leaves it: in its own folder under the picker root.
     func picked(_ name: String) throws -> URL {
-      let folder = RegistrationStore.pickedDraftFiles.appendingPathComponent(UUID().uuidString)
+      let folder = RegistrationStore.pickedDraftFiles.appending(path: UUID().uuidString)
       try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-      let file = folder.appendingPathComponent(name)
+      let file = folder.appending(path: name)
       try bytes.write(to: file)
       return file
     }
 
     func exists(_ path: String) -> Bool {
-      FileManager.default.fileExists(atPath: directory.appendingPathComponent(path).path)
+      FileManager.default.fileExists(atPath: directory.appending(path: path).path)
     }
 
     func remove() {
@@ -182,7 +182,7 @@ struct DraftTests {
     #expect(imported["size"] as? Int == bytes.count)
     #expect(digest.count == 64)
     #expect(!FileManager.default.fileExists(atPath: picked.path))
-    let sealed = session.directory.appendingPathComponent("draft-assets/plan00001")
+    let sealed = session.directory.appending(path: "draft-assets/plan00001")
     #expect(try Data(contentsOf: sealed).range(of: bytes) == nil)
     // Verified content without a decodable image has an explicit no-thumbnail reply.
     let read = try await store.readDraftAsset(
@@ -240,7 +240,7 @@ struct DraftTests {
         owner: owner, id: "plan00001", digest: String(repeating: "0", count: 64))
     }
     try FileManager.default.copyItem(
-      at: sealed, to: session.directory.appendingPathComponent("draft-assets/moved0001"))
+      at: sealed, to: session.directory.appending(path: "draft-assets/moved0001"))
     #expect(throws: PrivateInboxError.invalidStore) {
       _ = try cache.readDraftAsset(owner: owner, id: "moved0001", digest: digest)
     }
@@ -298,7 +298,7 @@ struct DraftTests {
     }
     _ = try await store.writeComposerRecovery(
       owner: owner, id: "draft1", document: document, assets: ["plan00001"])
-    let folder = session.directory.appendingPathComponent("composer-recovery")
+    let folder = session.directory.appending(path: "composer-recovery")
     let files = try FileManager.default.contentsOfDirectory(
       at: folder, includingPropertiesForKeys: nil)
     #expect(files.count == 1)
@@ -314,7 +314,7 @@ struct DraftTests {
     #expect(opened["records"] as? [[String: String]] == [["id": "draft1", "document": document]])
     let relaunched = PrivateInboxStore(
       directory: session.directory, service: session.service,
-      attachments: session.directory.appendingPathComponent("tmp"), protectedDataAvailable: { true }
+      attachments: session.directory.appending(path: "tmp"), protectedDataAvailable: { true }
     )
     #expect(try relaunched.openComposerRecovery(owner: owner).map(\.document) == [document])
 
@@ -335,7 +335,7 @@ struct DraftTests {
     // then drops the asset.
     let locked = PrivateInboxStore(
       directory: session.directory, service: session.service,
-      attachments: session.directory.appendingPathComponent("tmp"),
+      attachments: session.directory.appending(path: "tmp"),
       protectedDataAvailable: { false })
     #expect(throws: PrivateInboxError.locked) {
       try locked.writeComposerRecovery(owner: owner, id: "draft2", document: "{}", assets: [])
@@ -351,7 +351,7 @@ struct DraftTests {
     let sealed = try #require(
       try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).first
     )
-    try FileManager.default.copyItem(at: sealed, to: folder.appendingPathComponent("moved"))
+    try FileManager.default.copyItem(at: sealed, to: folder.appending(path: "moved"))
     #expect(try cache.openComposerRecovery(owner: owner).map(\.id) == ["draft3"])
     #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).count == 1)
 
@@ -367,8 +367,8 @@ struct DraftTests {
     let freshService = session.service + ".fresh"
     defer { try? DeviceKeychain(service: freshService + ".database").remove("encryption-key") }
     let fresh = PrivateInboxStore(
-      directory: session.directory.appendingPathComponent("fresh"), service: freshService,
-      attachments: session.directory.appendingPathComponent("tmp"), protectedDataAvailable: { true }
+      directory: session.directory.appending(path: "fresh"), service: freshService,
+      attachments: session.directory.appending(path: "tmp"), protectedDataAvailable: { true }
     )
     try fresh.writeComposerRecovery(owner: owner, id: "draft5", document: "{}", assets: [])
     _ = try fresh.commitDrafts(owner: owner, expectedRevision: 0, document: "{}")
@@ -386,7 +386,7 @@ struct DraftTests {
     _ = try cache.commitDrafts(
       owner: owner, expectedRevision: 0, document: "{}", keep: ["filler001"])
     let handle = try FileHandle(
-      forWritingTo: session.directory.appendingPathComponent("draft-assets/filler001"))
+      forWritingTo: session.directory.appending(path: "draft-assets/filler001"))
     try handle.truncate(atOffset: UInt64(PrivateInboxStore.outgoingContentLimit - 10_000))
     try handle.close()
     func record(_ id: String, _ count: Int) throws {
@@ -445,7 +445,7 @@ struct DraftTests {
     await #expect(throws: PrivateInboxError.conflict) {
       _ = try await store.commitMailTemplates(owner: owner, expectedRevision: 0, document: "{}")
     }
-    let file = session.directory.appendingPathComponent("mail-templates.enc")
+    let file = session.directory.appending(path: "mail-templates.enc")
     let ciphertext = try Data(contentsOf: file)
     #expect(ciphertext.range(of: Data("Private template name".utf8)) == nil)
     // Drafts are a separate document.
@@ -454,13 +454,13 @@ struct DraftTests {
     // After relaunch only the same account reads them, and only while protected data is available.
     let relaunched = PrivateInboxStore(
       directory: session.directory, service: session.service,
-      attachments: session.directory.appendingPathComponent("tmp"), protectedDataAvailable: { true }
+      attachments: session.directory.appending(path: "tmp"), protectedDataAvailable: { true }
     )
     #expect(try relaunched.openMailTemplateDocument(owner: owner) == (1, document))
     #expect(try relaunched.openMailTemplateDocument(owner: "another-account") == (1, nil))
     let locked = PrivateInboxStore(
       directory: session.directory, service: session.service,
-      attachments: session.directory.appendingPathComponent("tmp"),
+      attachments: session.directory.appending(path: "tmp"),
       protectedDataAvailable: { false })
     #expect(throws: PrivateInboxError.locked) {
       _ = try locked.commitMailTemplateDocument(owner: owner, expectedRevision: 1, document: "{}")
@@ -482,7 +482,7 @@ struct DraftTests {
     _ = try cache.commitDraftDocument(owner: owner, expectedRevision: 0, document: document)
     try FileManager.default.removeItem(at: file)
     try FileManager.default.copyItem(
-      at: session.directory.appendingPathComponent("drafts.enc"), to: file)
+      at: session.directory.appending(path: "drafts.enc"), to: file)
     #expect(throws: PrivateInboxError.invalidStore) {
       _ = try relaunched.openMailTemplateDocument(owner: owner)
     }
@@ -517,12 +517,12 @@ struct DraftTests {
     await #expect(throws: PrivateInboxError.conflict) {
       _ = try await store.commitBlockedSenders(owner: owner, expectedRevision: 0, document: "{}")
     }
-    let file = session.directory.appendingPathComponent("blocked-senders.enc")
+    let file = session.directory.appending(path: "blocked-senders.enc")
     let ciphertext = try Data(contentsOf: file)
     #expect(ciphertext.range(of: Data("offers@private.invalid".utf8)) == nil)
     #expect(try cache.openMailTemplateDocument(owner: owner).document == nil)
 
-    let tmp = session.directory.appendingPathComponent("tmp")
+    let tmp = session.directory.appending(path: "tmp")
     let relaunched = PrivateInboxStore(
       directory: session.directory, service: session.service, attachments: tmp,
       protectedDataAvailable: { true })
@@ -539,7 +539,7 @@ struct DraftTests {
     _ = try cache.commitMailTemplateDocument(owner: owner, expectedRevision: 0, document: document)
     try FileManager.default.removeItem(at: file)
     try FileManager.default.copyItem(
-      at: session.directory.appendingPathComponent("mail-templates.enc"), to: file)
+      at: session.directory.appending(path: "mail-templates.enc"), to: file)
     #expect(throws: PrivateInboxError.invalidStore) {
       _ = try relaunched.openBlockedSenderDocument(owner: owner)
     }
@@ -572,11 +572,11 @@ struct DraftTests {
     await #expect(throws: PrivateInboxError.conflict) {
       _ = try await store.commitInboxPreferences(owner: owner, expectedRevision: 0, document: "{}")
     }
-    let file = session.directory.appendingPathComponent("inbox-preferences.enc")
+    let file = session.directory.appending(path: "inbox-preferences.enc")
     #expect(try Data(contentsOf: file).range(of: Data("Private profile name".utf8)) == nil)
     #expect(try cache.openBlockedSenderDocument(owner: owner).document == nil)
 
-    let tmp = session.directory.appendingPathComponent("tmp")
+    let tmp = session.directory.appending(path: "tmp")
     let relaunched = PrivateInboxStore(
       directory: session.directory, service: session.service, attachments: tmp,
       protectedDataAvailable: { true })
@@ -587,7 +587,7 @@ struct DraftTests {
     _ = try cache.commitBlockedSenderDocument(owner: owner, expectedRevision: 0, document: document)
     try FileManager.default.removeItem(at: file)
     try FileManager.default.copyItem(
-      at: session.directory.appendingPathComponent("blocked-senders.enc"), to: file)
+      at: session.directory.appending(path: "blocked-senders.enc"), to: file)
     #expect(throws: PrivateInboxError.invalidStore) {
       _ = try relaunched.openInboxPreferenceDocument(owner: owner)
     }
@@ -620,11 +620,11 @@ struct DraftTests {
     await #expect(throws: PrivateInboxError.conflict) {
       _ = try await store.commitPins(owner: owner, expectedRevision: 0, document: "{}")
     }
-    let file = session.directory.appendingPathComponent("pins.enc")
+    let file = session.directory.appending(path: "pins.enc")
     #expect(try Data(contentsOf: file).range(of: Data("private-thread-id".utf8)) == nil)
     #expect(try cache.openInboxPreferenceDocument(owner: owner).document == nil)
 
-    let tmp = session.directory.appendingPathComponent("tmp")
+    let tmp = session.directory.appending(path: "tmp")
     let relaunched = PrivateInboxStore(
       directory: session.directory, service: session.service, attachments: tmp,
       protectedDataAvailable: { true })
@@ -636,7 +636,7 @@ struct DraftTests {
       owner: owner, expectedRevision: 0, document: document)
     try FileManager.default.removeItem(at: file)
     try FileManager.default.copyItem(
-      at: session.directory.appendingPathComponent("inbox-preferences.enc"), to: file)
+      at: session.directory.appending(path: "inbox-preferences.enc"), to: file)
     #expect(throws: PrivateInboxError.invalidStore) {
       _ = try relaunched.openPinDocument(owner: owner)
     }
@@ -670,11 +670,11 @@ struct DraftTests {
       _ = try await store.commitReadingPreferences(
         owner: owner, expectedRevision: 0, document: "{}")
     }
-    let file = session.directory.appendingPathComponent("reading-preferences.enc")
+    let file = session.directory.appending(path: "reading-preferences.enc")
     #expect(try Data(contentsOf: file).range(of: Data("private-profile-id".utf8)) == nil)
     #expect(try cache.openInboxPreferenceDocument(owner: owner).document == nil)
 
-    let tmp = session.directory.appendingPathComponent("tmp")
+    let tmp = session.directory.appending(path: "tmp")
     let relaunched = PrivateInboxStore(
       directory: session.directory, service: session.service, attachments: tmp,
       protectedDataAvailable: { true })
@@ -686,7 +686,7 @@ struct DraftTests {
       owner: owner, expectedRevision: 0, document: document)
     try FileManager.default.removeItem(at: file)
     try FileManager.default.copyItem(
-      at: session.directory.appendingPathComponent("inbox-preferences.enc"), to: file)
+      at: session.directory.appending(path: "inbox-preferences.enc"), to: file)
     #expect(throws: PrivateInboxError.invalidStore) {
       _ = try relaunched.openReadingPreferenceDocument(owner: owner)
     }
@@ -721,11 +721,11 @@ struct DraftTests {
       _ = try await store.commitComposePreferences(
         owner: owner, expectedRevision: 0, document: "{}")
     }
-    let file = session.directory.appendingPathComponent("compose-preferences.enc")
+    let file = session.directory.appending(path: "compose-preferences.enc")
     #expect(try Data(contentsOf: file).range(of: Data("ana@example.invalid".utf8)) == nil)
     #expect(try cache.openReadingPreferenceDocument(owner: owner).document == nil)
 
-    let tmp = session.directory.appendingPathComponent("tmp")
+    let tmp = session.directory.appending(path: "tmp")
     let relaunched = PrivateInboxStore(
       directory: session.directory, service: session.service, attachments: tmp,
       protectedDataAvailable: { true })
@@ -736,7 +736,7 @@ struct DraftTests {
       owner: owner, expectedRevision: 0, document: document)
     try FileManager.default.removeItem(at: file)
     try FileManager.default.copyItem(
-      at: session.directory.appendingPathComponent("reading-preferences.enc"), to: file)
+      at: session.directory.appending(path: "reading-preferences.enc"), to: file)
     #expect(throws: PrivateInboxError.invalidStore) {
       _ = try relaunched.openComposePreferenceDocument(owner: owner)
     }
@@ -770,10 +770,10 @@ struct DraftTests {
       _ = try await store.commitUnsubscribeRequests(
         owner: owner, expectedRevision: 0, document: "{}")
     }
-    let file = session.directory.appendingPathComponent("unsubscribe-requests.enc")
+    let file = session.directory.appending(path: "unsubscribe-requests.enc")
     #expect(try Data(contentsOf: file).range(of: Data("private.list.example".utf8)) == nil)
 
-    let tmp = session.directory.appendingPathComponent("tmp")
+    let tmp = session.directory.appending(path: "tmp")
     let relaunched = PrivateInboxStore(
       directory: session.directory, service: session.service, attachments: tmp,
       protectedDataAvailable: { true })
@@ -791,7 +791,7 @@ struct DraftTests {
     _ = try cache.commitPinDocument(owner: owner, expectedRevision: 0, document: document)
     try FileManager.default.removeItem(at: file)
     try FileManager.default.copyItem(
-      at: session.directory.appendingPathComponent("pins.enc"), to: file)
+      at: session.directory.appending(path: "pins.enc"), to: file)
     #expect(throws: PrivateInboxError.invalidStore) {
       _ = try relaunched.openUnsubscribeRequestDocument(owner: owner)
     }
@@ -819,7 +819,7 @@ struct DraftTests {
     let committed = try await store.commitWindowPlaces(
       owner: owner, expectedRevision: 0, document: document)
     #expect(committed["revision"] as? Int == 1)
-    let file = session.directory.appendingPathComponent("window-places.enc")
+    let file = session.directory.appending(path: "window-places.enc")
     #expect(try Data(contentsOf: file).range(of: Data("Receipts".utf8)) == nil)
     #expect(try cache.openWindowPlaceDocument(owner: owner) == (1, document))
     #expect(try cache.openWindowPlaceDocument(owner: "another-account") == (1, nil))
@@ -829,7 +829,7 @@ struct DraftTests {
       owner: owner, expectedRevision: 0, document: document)
     try FileManager.default.removeItem(at: file)
     try FileManager.default.copyItem(
-      at: session.directory.appendingPathComponent("unsubscribe-requests.enc"), to: file)
+      at: session.directory.appending(path: "unsubscribe-requests.enc"), to: file)
     #expect(throws: PrivateInboxError.invalidStore) {
       _ = try cache.openWindowPlaceDocument(owner: owner)
     }
@@ -863,10 +863,10 @@ struct DraftTests {
     await #expect(throws: PrivateInboxError.conflict) {
       _ = try await store.commitSavedSearches(owner: owner, expectedRevision: 0, document: "{}")
     }
-    let file = session.directory.appendingPathComponent("saved-searches.enc")
+    let file = session.directory.appending(path: "saved-searches.enc")
     #expect(try Data(contentsOf: file).range(of: Data("Contracts 2026".utf8)) == nil)
 
-    let tmp = session.directory.appendingPathComponent("tmp")
+    let tmp = session.directory.appending(path: "tmp")
     let relaunched = PrivateInboxStore(
       directory: session.directory, service: session.service, attachments: tmp,
       protectedDataAvailable: { true })
@@ -883,7 +883,7 @@ struct DraftTests {
     _ = try cache.commitWindowPlaceDocument(owner: owner, expectedRevision: 0, document: document)
     try FileManager.default.removeItem(at: file)
     try FileManager.default.copyItem(
-      at: session.directory.appendingPathComponent("window-places.enc"), to: file)
+      at: session.directory.appending(path: "window-places.enc"), to: file)
     #expect(throws: PrivateInboxError.invalidStore) {
       _ = try relaunched.openSavedSearchDocument(owner: owner)
     }
@@ -916,12 +916,12 @@ struct DraftTests {
     await #expect(throws: PrivateInboxError.conflict) {
       _ = try await store.commitSendReminders(owner: owner, expectedRevision: 0, document: "{}")
     }
-    let file = session.directory.appendingPathComponent("send-reminders.enc")
+    let file = session.directory.appending(path: "send-reminders.enc")
     let ciphertext = try Data(contentsOf: file)
     #expect(ciphertext.range(of: Data("private-draft-id".utf8)) == nil)
     #expect(try cache.openMailTemplateDocument(owner: owner).document == nil)
 
-    let tmp = session.directory.appendingPathComponent("tmp")
+    let tmp = session.directory.appending(path: "tmp")
     let relaunched = PrivateInboxStore(
       directory: session.directory, service: session.service, attachments: tmp,
       protectedDataAvailable: { true })
@@ -938,7 +938,7 @@ struct DraftTests {
     _ = try cache.commitMailTemplateDocument(owner: owner, expectedRevision: 0, document: document)
     try FileManager.default.removeItem(at: file)
     try FileManager.default.copyItem(
-      at: session.directory.appendingPathComponent("mail-templates.enc"), to: file)
+      at: session.directory.appending(path: "mail-templates.enc"), to: file)
     #expect(throws: PrivateInboxError.invalidStore) {
       _ = try relaunched.openSendReminderDocument(owner: owner)
     }
@@ -958,7 +958,7 @@ struct DraftTests {
     _ = try cache.commitDrafts(
       owner: owner, expectedRevision: 0, document: "{}", keep: ["filler001"])
     let handle = try FileHandle(
-      forWritingTo: session.directory.appendingPathComponent("draft-assets/filler001"))
+      forWritingTo: session.directory.appending(path: "draft-assets/filler001"))
     try handle.truncate(atOffset: UInt64(PrivateInboxStore.outgoingContentLimit - 10_000))
     try handle.close()
     func reminders(_ revision: Int, _ count: Int) throws -> Int {
@@ -993,8 +993,8 @@ struct DraftTests {
     }
     let connection = MailboxConnection.id(subject: session.google.subject)
     let generation = store.generation(session.google.subject)
-    let encoded = bytes.base64EncodedString().replacingOccurrences(of: "=", with: "")
-      .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
+    let encoded = bytes.base64EncodedString().replacing("=", with: "")
+      .replacing("+", with: "-").replacing("/", with: "_")
     let downloaded = try #require(
       try await store.saveAttachment(
         connection: connection, address: session.google.address, generation: generation,
@@ -1039,10 +1039,10 @@ struct DraftTests {
     // A similarly named folder beside the picker root is not the picker's: it is neither read
     // nor removed.
     let unrelated = RegistrationStore.pickedDraftFiles.deletingLastPathComponent()
-      .appendingPathComponent("draft-picks-other-\(UUID().uuidString)")
+      .appending(path: "draft-picks-other-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: unrelated, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: unrelated) }
-    let original = unrelated.appendingPathComponent("plan.pdf")
+    let original = unrelated.appending(path: "plan.pdf")
     try bytes.write(to: original)
     await #expect(throws: RegistrationError.unavailable) {
       _ = try await store.importDraftAsset(
@@ -1072,7 +1072,7 @@ extension DraftTests {
       ])
     _ = try await store.commitDrafts(
       owner: owner, expectedRevision: 0, document: "kept", keep: ["cleanup01"])
-    let folder = session.directory.appendingPathComponent("draft-assets")
+    let folder = session.directory.appending(path: "draft-assets")
     try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder.path)
     defer {
       try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
@@ -1086,7 +1086,7 @@ extension DraftTests {
     #expect(opened["document"] as? String == "removed")
     // The leftover still takes Outgoing Content Store space until it is removed, so a save that
     // would exceed the limit with it is refused.
-    let handle = try FileHandle(forWritingTo: folder.appendingPathComponent("cleanup01"))
+    let handle = try FileHandle(forWritingTo: folder.appending(path: "cleanup01"))
     try handle.truncate(atOffset: UInt64(PrivateInboxStore.outgoingContentLimit - 1_000))
     try handle.close()
     await #expect(throws: PrivateInboxError.unavailable) {

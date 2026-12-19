@@ -42,7 +42,9 @@ public enum PerformanceInbox: String, CaseIterable {
 
 extension PerformanceInbox: GmailTransport {
   public var scope: MailboxScope {
-    MailboxScope(account: "performance", connection: rawValue, epoch: "1", generation: "1")
+    MailboxScope(
+      account: "performance", connection: .init(stringLiteral: rawValue), epoch: "1",
+      generation: "1")
   }
 
   public func request(_ request: GmailRequest) throws(MailboxFailure) -> GmailReply {

@@ -101,7 +101,13 @@ struct UnwiredMobile: App {
       _ application: UIApplication, didReceiveRemoteNotification payload: [AnyHashable: Any],
       fetchCompletionHandler complete: @escaping (UIBackgroundFetchResult) -> Void
     ) {
-      push(payload) { complete($0 == .failed ? .failed : $0 == .ignored ? .noData : .newData) }
+      push(payload) { outcome in
+        switch outcome {
+        case .failed: complete(.failed)
+        case .ignored: complete(.noData)
+        case .synchronized: complete(.newData)
+        }
+      }
     }
 
     func applicationProtectedDataWillBecomeUnavailable(_ application: UIApplication) {

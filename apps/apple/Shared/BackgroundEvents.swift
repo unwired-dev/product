@@ -1,5 +1,6 @@
 #if REGISTRATION
   import AppleAdapters
+  import MailDomain
   import MailEngine
   import UserNotifications
   #if os(iOS)
@@ -50,9 +51,9 @@
         }
       #endif
       guard let account = info["account"] as? String,
-        let connection = info["connection"] as? String,
+        let connection = (info["connection"] as? String).flatMap(MailboxScope.Connection.ID.init),
         let epoch = info["epoch"] as? String, let message = info["message"] as? String,
-        !account.isEmpty, !connection.isEmpty, !epoch.isEmpty, !message.isEmpty,
+        !account.isEmpty, !epoch.isEmpty, !message.isEmpty,
         ["archive", "read"].contains(response.actionIdentifier)
       else { return completion() }
       let action: RefreshCoordinator.Action =

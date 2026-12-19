@@ -9,7 +9,7 @@ import MailDomain
   public let accountID = "pilot-archive-v1"
   private var document: String?
   private var revision = 0
-  private var journals = [String: DraftJournal]()
+  private var journals = [Draft.ID: DraftJournal]()
 
   private var lease: (id: String, digest: String, data: Data)?
 
@@ -31,8 +31,8 @@ import MailDomain
     file.state = .complete
     lease = (file.id, digest, bytes)
     var draft = Draft(
-      connection: MobileMailbox.gmail.rawValue, from: MobileMailbox.gmail.address,
-      updatedAt: Date.now.timeIntervalSince1970 * 1000)
+      connection: .init(stringLiteral: MobileMailbox.gmail.rawValue),
+      from: MobileMailbox.gmail.address, updatedAt: Date.now.timeIntervalSince1970 * 1000)
     draft.to = [.init("tomas.dvorak@seznam.cz", name: nil)]
     draft.subject = "Signing the lease on Thursday"
     let extra = tablet ? " and will bring my ID and the payment confirmation" : ""
@@ -49,7 +49,7 @@ import MailDomain
     return draft
   }
 
-  public func profile(_ connection: String) throws -> String { "personal" }
+  public func profile(_ connection: MailboxScope.Connection.ID) throws -> String { "personal" }
   public func read() async throws -> (revision: Int, document: String?) { (revision, document) }
   public func commit(
     _ document: String, expected: Int, keep: [String], consuming: String?,
@@ -68,21 +68,21 @@ import MailDomain
   }
 
   public func recoveries() async throws -> [DraftJournal] { Array(journals.values) }
-  public func journal(id: String, document: String, assets: [String]) async throws -> String {
+  public func journal(id: Draft.ID, document: String, assets: [String]) async throws -> String {
     let token = UUID().uuidString
     journals[id] = (id, document, token)
     return token
   }
-  public func forget(id: String, token: String) async throws {
+  public func forget(id: Draft.ID, token: String) async throws {
     if journals[id]?.token == token { journals[id] = nil }
   }
 
-  public func pull(known: [String]) async throws -> (
-    records: [DraftRecordValue], unreadable: [String]
+  public func pull(known: [Draft.ID]) async throws -> (
+    records: [DraftRecordValue], unreadable: [Draft.ID]
   ) {
     throw DraftFailure.unavailable
   }
-  public func push(id: String, version: Int, draft: String?, expected: Double?) async throws
+  public func push(id: Draft.ID, version: Int, draft: String?, expected: Double?) async throws
     -> Double?
   {
     throw DraftFailure.unavailable

@@ -43,7 +43,8 @@ private actor Letters: WritableBodyStore, GmailSource, RemoteImages {
   ) {
     self.listID = listID
     scope = .init(
-      account: "account", connection: provider.rawValue, epoch: epoch, generation: "session",
+      account: "account", connection: .init(stringLiteral: provider.rawValue), epoch: epoch,
+      generation: "session",
       profile: "personal")
     self.calendar = calendar
     self.header = header
@@ -55,8 +56,8 @@ private actor Letters: WritableBodyStore, GmailSource, RemoteImages {
   }
 
   func newerMessage() {
-    text = text.replacingOccurrences(of: "m1", with: "m2")
-      .replacingOccurrences(of: "1970-01-01", with: "1970-01-16")
+    text = text.replacing("m1", with: "m2")
+      .replacing("1970-01-01", with: "1970-01-16")
   }
   func replace() { replaced = true }
   private var cacheOnly = false
@@ -317,11 +318,11 @@ extension Gmail: GmailSource {
 #endif
 
 @Test func allDayDurationAcceptsLeadingZeros() throws {
-  let day = invitation.replacingOccurrences(
-    of: "DTSTART;TZID=Pacific Standard Time:20261103T120000",
+  let day = invitation.replacing(
+    "DTSTART;TZID=Pacific Standard Time:20261103T120000",
     with: "DTSTART;VALUE=DATE:20261103")
   func event(_ duration: String) throws -> Invitation {
-    try Invitation(day.replacingOccurrences(of: "PT1H", with: duration))
+    try Invitation(day.replacing("PT1H", with: duration))
   }
   #expect(try event("P01D").end?.at == event("P1D").end?.at)
   #expect(try event("P01W").end?.at == event("P7D").end?.at)
@@ -329,9 +330,9 @@ extension Gmail: GmailSource {
 }
 
 @Test func invitationReplyPreservesCalendarIdentifiers() throws {
-  let source = invitation.replacingOccurrences(of: "UID:event-1", with: "UID: event-1 ")
-    .replacingOccurrences(of: "from@", with: "from%2Btag@")
-    .replacingOccurrences(of: "pat@", with: "pat%2Bguest@")
+  let source = invitation.replacing("UID:event-1", with: "UID: event-1 ")
+    .replacing("from@", with: "from%2Btag@")
+    .replacing("pat@", with: "pat%2Bguest@")
   let event = try Invitation(source)
   #expect(event.uid == " event-1 " && event.organizer == "pat+guest@example.org")
   let reply = try event.reply(
@@ -347,10 +348,10 @@ extension Gmail: GmailSource {
     ("Europe/Prague:20270328T023000", "COUNT=2", ["2027-03-28T01:30:00Z", "2027-04-04T00:30:00Z"]),
     ("Pacific/Apia:20111223T140000", "COUNT=2", ["2011-12-24T00:00:00Z", "2012-01-06T00:00:00Z"]),
   ] {
-    let source = invitation.replacingOccurrences(
-      of: "Pacific Standard Time:20261103T120000", with: start
+    let source = invitation.replacing(
+      "Pacific Standard Time:20261103T120000", with: start
     )
-    .replacingOccurrences(of: "DURATION:PT1H", with: "RRULE:FREQ=WEEKLY;" + end)
+    .replacing("DURATION:PT1H", with: "RRULE:FREQ=WEEKLY;" + end)
     let times = try expected.map {
       try Date.ISO8601FormatStyle().parse($0).timeIntervalSince1970 * 1000
     }
@@ -364,17 +365,17 @@ extension Gmail: GmailSource {
   let defaults = try #require(UserDefaults(suiteName: UUID().uuidString))
   let catalog = InterfaceCatalog(directory: directory, defaults: defaults, preferred: { ["en"] })
   let prague = try #require(TimeZone(identifier: "Europe/Prague"))
-  let source = invitation.replacingOccurrences(of: "CN=Pat", with: "CN=\"Fischer, Lena\"")
-    .replacingOccurrences(
-      of: "TZID=Pacific Standard Time:20261103T120000", with: "TZID=Europe/Lisbon:20261106T130000")
+  let source = invitation.replacing("CN=Pat", with: "CN=\"Fischer, Lena\"")
+    .replacing(
+      "TZID=Pacific Standard Time:20261103T120000", with: "TZID=Europe/Lisbon:20261106T130000")
   let rule = "\nRRULE:FREQ=WEEKLY;COUNT="
   let one = "\nRECURRENCE-ID;TZID=Europe/Lisbon:20261106T130000"
   func summary(
     _ extra: String, method: String = "REQUEST", device: TimeZone? = nil
   ) throws -> (Invitation, InvitationSummary) {
     let event = try Invitation(
-      source.replacingOccurrences(of: "DURATION:PT1H", with: "DURATION:PT1H" + extra)
-        .replacingOccurrences(of: "REQUEST", with: method))
+      source.replacing("DURATION:PT1H", with: "DURATION:PT1H" + extra)
+        .replacing("REQUEST", with: method))
     return (event, InvitationSummary(event, catalog: catalog, device: device ?? prague))
   }
   func notice(_ shown: (event: Invitation, summary: InvitationSummary)) -> InvitationNotice? {
@@ -469,11 +470,9 @@ extension Gmail: GmailSource {
 
 @MainActor private func openFirst(in inbox: InboxModel) async throws -> Task<Void, Never> {
   let observing = Task { await inbox.observe(profile: "personal") }
-  while inbox.snapshot == nil { try await Task.sleep(for: .milliseconds(5)) }
+  try await waitUntil { inbox.snapshot != nil }
   inbox.select(inbox.snapshot?.rows.first?.id)
-  while inbox.presentation == nil && !inbox.readerFailed {
-    try await Task.sleep(for: .milliseconds(5))
-  }
+  try await waitUntil { inbox.presentation != nil || inbox.readerFailed }
   return observing
 }
 
@@ -503,6 +502,21 @@ func followedInvitationReportsARefusedMailbox() async throws {
     event, summary: InvitationSummary(event, catalog: catalog), mailbox: "from@example.org",
     provider: "IMAP", catalog: catalog)
   #expect(!response.underWay && notice?.title == "IMAP needs you to sign in again")
+}
+
+@Test(.timeLimit(.minutes(1))) @MainActor
+func failedFirstAliasReadStillAllowsReplies() async throws {
+  let letters = Letters()
+  await letters.oldBody()
+  let vault = DeliveryFixture()
+  vault.aliasError = .unavailable
+  let worker = MailboxWorker(mailbox: letters, profile: "personal")
+  let (scene, observing) = try await openFirst(worker, vault: vault, catalog: InterfaceCatalog())
+  defer { observing.cancel() }
+  #expect(scene.inbox.presentation?.correspondence != nil)
+  #expect(!scene.canRespond)
+  await scene.refreshSenders()
+  #expect(scene.canRespond)
 }
 
 @Test(.timeLimit(.minutes(1))) @MainActor
@@ -586,8 +600,7 @@ func invitationCardSaysNotSentOnlyWhenNothingLeft(
   let event = try Invitation(invitation)
   let organizer = event.organizer.uppercased()
   let listed = try Invitation(
-    invitation.replacingOccurrences(
-      of: "DURATION:PT1H", with: "DURATION:PT1H\nATTENDEE:mailto:" + organizer))
+    invitation.replacing("DURATION:PT1H", with: "DURATION:PT1H\nATTENDEE:mailto:" + organizer))
   #expect(listed.attendees.count == event.attendees.count + 1)
   #expect(listed.guests == event.attendees)
 }
@@ -597,22 +610,22 @@ func invitationCardSaysNotSentOnlyWhenNothingLeft(
   let outbox = vault.reopen()
   for malformed in [
     "no calendar", invitation + "\nBEGIN:VEVENT",
-    invitation.replacingOccurrences(of: "REQUEST", with: "CANCEL")
-      .replacingOccurrences(of: "DTSTART;TZID=Pacific Standard Time:20261103T120000\n", with: ""),
-    invitation.replacingOccurrences(of: "VERSION:2.0", with: "VERSION:1.0"),
-    invitation.replacingOccurrences(of: "SEQUENCE:1", with: "SEQUENCE:1\nUID:other"),
-    invitation.replacingOccurrences(of: "Pacific Standard Time", with: "Unknown/Zone"),
-    invitation.replacingOccurrences(of: "DURATION:PT1H", with: "RRULE:FREQ=DAILY;COUNT=4"),
+    invitation.replacing("REQUEST", with: "CANCEL")
+      .replacing("DTSTART;TZID=Pacific Standard Time:20261103T120000\n", with: ""),
+    invitation.replacing("VERSION:2.0", with: "VERSION:1.0"),
+    invitation.replacing("SEQUENCE:1", with: "SEQUENCE:1\nUID:other"),
+    invitation.replacing("Pacific Standard Time", with: "Unknown/Zone"),
+    invitation.replacing("DURATION:PT1H", with: "RRULE:FREQ=DAILY;COUNT=4"),
   ] {
     let reader = try await Letters(calendar: malformed).open()
     #expect(reader.unreadableInvitation)
     #expect(try await outbox.respond(.accepted, to: reader) == .unavailable)
   }
   for unsupported in [
-    invitation.replacingOccurrences(of: "REQUEST", with: "CANCEL"),
-    invitation.replacingOccurrences(of: "from@", with: "other@"),
-    invitation.replacingOccurrences(
-      of: "DURATION:PT1H", with: "RRULE:FREQ=WEEKLY;COUNT=4\nRECURRENCE-ID:20261103T200000Z"),
+    invitation.replacing("REQUEST", with: "CANCEL"),
+    invitation.replacing("from@", with: "other@"),
+    invitation.replacing(
+      "DURATION:PT1H", with: "RRULE:FREQ=WEEKLY;COUNT=4\nRECURRENCE-ID:20261103T200000Z"),
   ] {
     let reader = try await Letters(calendar: unsupported).open()
     #expect(reader.invitation != nil)
@@ -748,7 +761,7 @@ func sessionConfirmationWithoutListIDStaysWithTheMessage(header: String) async t
   // Another recovery pass can conservatively classify the in-flight delivery.
   vault.onRequest = {
     #expect(vault.document?.contains("sending") == true)
-    vault.document = vault.document?.replacingOccurrences(of: "sending", with: "unknown")
+    vault.document = vault.document?.replacing("sending", with: "unknown")
     vault.revision += 1
   }
   #expect(try await vault.run() == nil)
@@ -966,7 +979,9 @@ func unknownRetryExpiresAfterOriginalLeavesSentHistory(interrupted: Bool) async 
   _ = try await processor.repository.update { document in
     for i in 1...20 {
       try document.replace(
-        nil, with: nil, receipt: .init(id: "new-\(i)", message: nil, sentAt: vault.time + Double(i))
+        nil, with: nil,
+        receipt: .init(
+          id: .init(stringLiteral: "new-\(i)"), message: nil, sentAt: vault.time + Double(i))
       )
     }
     #expect(try !document.sent.contains { $0.id == original.id })
@@ -1020,8 +1035,7 @@ func unknownRetryExpiresAfterOriginalLeavesSentHistory(interrupted: Bool) async 
 
 extension IMAPFixture: CachedBodyStore {
   func body(id: String, readOnly: Bool) throws -> String? {
-    let event = invitation.replacingOccurrences(
-      of: "SEQUENCE:1", with: "SEQUENCE:\(invitationSequence)")
+    let event = invitation.replacing("SEQUENCE:1", with: "SEQUENCE:\(invitationSequence)")
     let values = ["id": id, "version": 2, "text": "meeting", "calendar": event] as [String: Any]
     return String(decoding: try JSONSerialization.data(withJSONObject: values), as: UTF8.self)
   }

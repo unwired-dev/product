@@ -24,9 +24,11 @@ extension Draft {
     var copy = self
     // Keep the maintained v1 ID shape and bound. A shortened root cannot
     // identify its source, so only tag a full ID with the publication it preserves.
-    let root = id.utf16.count > 100 ? id.components(separatedBy: "-conflict-")[0] : id
-    let tag = root == id ? version.map { "v\($0)-" } ?? "" : ""
-    copy.id = root + "-conflict-" + tag + UUID().uuidString.lowercased()
+    let source = id.rawValue
+    let root =
+      source.utf16.count > 100 ? source.components(separatedBy: "-conflict-")[0] : source
+    let tag = root == source ? version.map { "v\($0)-" } ?? "" : ""
+    copy.id = .unique(after: root + "-conflict-" + tag)
     copy.conflict = true
     return copy
   }
@@ -39,7 +41,7 @@ struct DraftBase: Codable, Equatable {
     let draft: Draft
     let version: Int
   }
-  let id: String
+  let id: Draft.ID
   let draft: Draft?
   let version: Int
   let updatedAt: Double?
@@ -58,7 +60,7 @@ struct DraftBase: Codable, Equatable {
   }
 
   func validate() throws {
-    guard !id.isEmpty, version > 0, version < Int.max, draft == nil || draft?.id == id,
+    guard version > 0, version < Int.max, draft == nil || draft?.id == id,
       removedHere == nil || (draft == nil && removedHere == true),
       pending == nil || (pending?.draft.id == id && pending?.version == version + 1)
     else { throw DraftFailure.invalid }

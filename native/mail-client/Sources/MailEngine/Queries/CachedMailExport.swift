@@ -85,8 +85,10 @@ extension MailboxWorker {
       let body = CachedBody.decode(try await source.exportBody(id: id), id: id)
       func recipients(_ key: String) -> [Draft.Recipient] {
         // The list projection combines To, Cc and Bcc for searching.
-        guard let field = body?.headers?.correspondence?[key] else { return [] }
-        return Draft.Recipient.split(MIMEHeaders.unfolded(field)).compactMap(Draft.Recipient.parse)
+        guard let field = body?.headers?.correspondence?[key],
+          let text = MIMEHeaders.unfolded(field)
+        else { return [] }
+        return Draft.Recipient.split(text).compactMap(Draft.Recipient.parse)
       }
       let text = body.map { readerBody(html: $0.html, text: $0.text).plainText }
       let plain = text?.isEmpty == false ? text : nil

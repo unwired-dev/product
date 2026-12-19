@@ -500,22 +500,20 @@ extension PrivateInboxTests {
     wakes.settle(id, "failed")
     #expect(results == ["ignored", "ignored", "synchronized"])
 
-    // A reader waits for the next wake; one JavaScript never settles fails at the deadline.
-    async let waiting = wakes.next()
-    try await Task.sleep(for: .milliseconds(10))
+    // A reader waits for the next wake; one JavaScript never settles fails at the deadline. An
+    // immediate task registers its reader before the next line runs.
+    let waiting = Task.immediate { await wakes.next() }
     wakes.receive(["provider": "gmail", "routeId": "route-b"]) { results.append($0) }
-    #expect((await waiting)?.route == "route-b")
-    try await Task.sleep(for: .milliseconds(150))
+    #expect((await waiting.value)?.route == "route-b")
+    try await waitUntil { results.count > 3 }
     #expect(results == ["ignored", "ignored", "synchronized", "failed"])
 
     // A reloaded JavaScript context replaces the earlier reader, which receives nothing.
-    async let replaced = wakes.next()
-    try await Task.sleep(for: .milliseconds(10))
-    async let current = wakes.next()
-    try await Task.sleep(for: .milliseconds(10))
-    #expect(await replaced == nil)
+    let replaced = Task.immediate { await wakes.next() }
+    let current = Task.immediate { await wakes.next() }
+    #expect(await replaced.value == nil)
     wakes.receive(["provider": "gmail", "routeId": "route-c"]) { results.append($0) }
-    #expect((await current)?.route == "route-c")
+    #expect((await current.value)?.route == "route-c")
 
     // A development profile selects the APNs sandbox; a build without one uses production.
     #expect(
@@ -527,10 +525,10 @@ extension PrivateInboxTests {
     var wakes: PushWakes? = PushWakes(deadline: .seconds(600))
     weak let released = wakes
     wakes?.receive(["provider": "gmail", "routeId": "route-a"]) { _ in }
-    // Let the timer start, so it holds the queue while it sleeps.
-    try await Task.sleep(for: .milliseconds(10))
+    // Main-actor tasks start in order, so the timer already sleeps, holding the queue, after this.
+    await Task {}.value
     wakes?.drop(nil)
     wakes = nil
-    while released != nil { try await Task.sleep(for: .milliseconds(5)) }
+    try await waitUntil { released == nil }
   }
 }

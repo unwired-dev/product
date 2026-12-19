@@ -1,5 +1,6 @@
 import AppleAdapters
 import Foundation
+import MailDomain
 import MailEngine
 @testable import PrivateInbox
 
@@ -44,7 +45,7 @@ import MailEngine
     else { throw PrivateInboxError.unavailable }
     let mode = args[2]
     let name = "dev.unwired.upgrade." + run.uuidString
-    let folder = URL.applicationSupportDirectory.appendingPathComponent(name)
+    let folder = URL.applicationSupportDirectory.appending(path: name)
     let keys = DeviceKeychain(service: name + ".google-registration")
     let database = DeviceKeychain(service: name + ".database")
     let cache = PrivateInboxStore(directory: folder, service: name)
@@ -62,7 +63,7 @@ import MailEngine
     #elseif SWIFT_CLIENT
       let runtime = PrivateInboxStore.Runtime.swift
     #endif
-    let staging = PrivateInboxStore.Staging(temporary: folder.appendingPathComponent("staging"))
+    let staging = PrivateInboxStore.Staging(temporary: folder.appending(path: "staging"))
     let deployment =
       mode == "deployment" ? "https://other.invalid" : "https://synthetic.example.invalid"
     func acquire(_ selected: PrivateInboxStore.Runtime) async throws {
@@ -84,7 +85,7 @@ import MailEngine
       fatalError("Second writer admitted")
     }
     let files = ["drafts.enc", "draft-assets/" + asset, "mailboxes/\(id)/mailbox.enc"]
-      .map { folder.appendingPathComponent($0) }
+      .map { folder.appending(path: $0) }
     func snapshot() throws -> [Data] { try files.map { try Data(contentsOf: $0) } }
     if mode == "deployment" {
       let before = try keys.read("registration")
@@ -99,12 +100,12 @@ import MailEngine
     if mode == "missing" || mode == "future" {
       let abandoned = [
         staging.recoveryKeyExports, staging.messagePDFExports, staging.pickedDraftFiles,
-        folder.appendingPathComponent("attachments"),
-        folder.appendingPathComponent("mail-export-staging"),
+        folder.appending(path: "attachments"),
+        folder.appending(path: "mail-export-staging"),
       ]
       for url in abandoned {
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-        try bytes.write(to: url.appendingPathComponent("abandoned"))
+        try bytes.write(to: url.appending(path: "abandoned"))
       }
       let before = try snapshot()
       let key = try database.read("encryption-key")
@@ -219,21 +220,25 @@ import MailEngine
       guard case .account(let session) = try adapter.state() else {
         throw PrivateInboxError.unavailable
       }
+      guard let draft = Draft.ID(rawValue: "draft"),
+        let connection = MailboxScope.Connection.ID(rawValue: id)
+      else { throw PrivateInboxError.invalidStore }
       let account = session.account
       let repository = DraftRepository(try adapter.drafts(account: account))
-      let editor = try await repository.open(id: "draft", profile: "default")
+      let editor = try await repository.open(id: draft, profile: "default")
       var value = editor.value
       guard let file = value.attachments?.first, try await editor.bytes(for: file) == bytes,
         value.subject == (mode == "upgrade" ? "Original" : "Rollback")
       else { throw PrivateInboxError.invalidStore }
-      let mailbox = try adapter.mailbox(account: account, connection: id, profile: "default")
+      let mailbox = try adapter.mailbox(
+        account: account, connection: connection, profile: "default")
       let worker = MailboxWorker(mailbox: mailbox, profile: "default")
       let inbox = try await worker.open(profile: "default")
       var snapshots = inbox.snapshots.makeAsyncIterator()
       let snapshot = await snapshots.next()
       let outbox = try repository.outbox()
       let entries = try await outbox.list(profile: "default")
-      guard entries.map(\.id) == ["handoff", "uncertain", "queued"] else {
+      guard entries.map(\.id.rawValue) == ["handoff", "uncertain", "queued"] else {
         throw PrivateInboxError.invalidStore
       }
       if mode == "upgrade" {

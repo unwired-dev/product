@@ -126,8 +126,8 @@ extension PrivateInboxTests {
     #expect(try RecoveryKey(parsing: key.display) == key)
     #expect(
       try RecoveryKey(
-        parsing: key.display.lowercased().replacingOccurrences(of: "-", with: " ")
-          .replacingOccurrences(of: "0", with: "o").replacingOccurrences(of: "1", with: "l")) == key
+        parsing: key.display.lowercased().replacing("-", with: " ")
+          .replacing("0", with: "o").replacing("1", with: "l")) == key
     )
     #expect(throws: ProductSyncError.invalidRecoveryKey) {
       try RecoveryKey(parsing: String(key.display.dropLast()))
@@ -182,7 +182,7 @@ extension PrivateInboxTests {
     #expect(code.display.count == 69)
     #expect(try EnrollmentCode(parsing: code.display.lowercased()) == code)
     #expect(
-      try EnrollmentCode(parsing: code.display.replacingOccurrences(of: "-", with: " ")) == code)
+      try EnrollmentCode(parsing: code.display.replacing("-", with: " ")) == code)
     let mistyped =
       String(code.digits.dropLast()) + (code.digits.last == "0" ? "1" : "0")
     #expect(throws: ProductSyncError.invalidEnrollmentCode) {
@@ -430,7 +430,7 @@ extension PrivateInboxTests {
         + JSONEncoder().encode(backend.recovery),
       as: UTF8.self)
     #expect(
-      !visible.contains(shown) && !visible.contains(shown.replacingOccurrences(of: "-", with: "")))
+      !visible.contains(shown) && !visible.contains(shown.replacing("-", with: "")))
 
     // A Trusted Device without its keys opens the recovery envelope and binds its key with the
     // Recovery Key's proof; another key unlocks nothing.

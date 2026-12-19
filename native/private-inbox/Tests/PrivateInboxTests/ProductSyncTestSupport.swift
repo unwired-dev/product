@@ -27,6 +27,8 @@ import Foundation
   var claims: [String: [String: String]] = [:]
   // Runs before each record write, as another device's write that lands first.
   var beforePut: (@MainActor (String, String) async throws -> Void)?
+  // Loses the reply to a write that landed.
+  var afterPut: (() throws -> Void)?
   // Fails the read that follows a refused write.
   var beforeGet: (() throws -> Void)?
   // Controls read-back independently of the CAS response.
@@ -213,6 +215,7 @@ import Foundation
         let stored = StoredPayload(
           payloadIdentifier: identifier, encryptedPayload: payload, updatedAt: clock)
         records[product.productAccountId, default: [:]][identifier] = stored
+        try afterPut?()
         return stored
       },
       get: { [self] _, product, identifier in

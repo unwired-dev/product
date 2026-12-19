@@ -81,12 +81,12 @@ import MailDomain
   }
 
   // Notification ownership controls alert delivery, not which Drafts need attention.
-  public func reminderDeadlines(profile: String) async -> [String: Int] {
+  public func reminderDeadlines(profile: String) async -> [Draft.ID: Int] {
     guard drafts.vault.accountID == account.id,
       let document = try? await adapter.reminders(account: account.id).document,
       let stored = try? JSONDecoder().decode(Reminders.self, from: Data(document.utf8))
     else { return [:] }
-    var deadlines = [String: Int]()
+    var deadlines = [Draft.ID: Int]()
     for reminder in stored.reminders where reminder.profile == profile {
       deadlines[reminder.draft] = reminder.dueAt
     }
@@ -113,11 +113,10 @@ import MailDomain
       encoder.outputFormatting = .withoutEscapingSlashes
       var alerts = [ReminderAlert]()
       for reminder in reminders?.reminders ?? [] {
-        guard !reminder.profile.isEmpty, !reminder.draft.isEmpty,
-          TimeZone(identifier: reminder.timeZone) != nil
+        guard !reminder.profile.isEmpty, TimeZone(identifier: reminder.timeZone) != nil
         else { return }
         let key = String(
-          decoding: try encoder.encode([reminder.profile, reminder.draft]), as: UTF8.self)
+          decoding: try encoder.encode([reminder.profile, reminder.draft.rawValue]), as: UTF8.self)
         guard owned.contains(key), let draft = byID[reminder.draft] else { continue }
         let (title, body) = content(draft, previews: settings.previews)
         let prefix = settings.previews ? "send-reminder.preview." : "send-reminder."
@@ -152,7 +151,8 @@ import MailDomain
 
   private struct Reminders: Decodable {
     struct Entry: Decodable {
-      let profile, draft, timeZone: String
+      let profile, timeZone: String
+      let draft: Draft.ID
       let dueAt: Int
     }
     let reminders: [Entry]

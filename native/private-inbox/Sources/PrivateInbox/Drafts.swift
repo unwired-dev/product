@@ -290,12 +290,12 @@ extension RegistrationStore {
       else { throw PrivateInboxError.unavailable }
       guard size <= PrivateInboxStore.draftAssetLimit else { throw PrivateInboxError.tooLarge }
       // Make the picker copy under complete protection. Never leave plaintext after import.
-      let folder = pickedDraftFiles.appendingPathComponent(UUID().uuidString, isDirectory: true)
+      let folder = pickedDraftFiles.appending(path: UUID().uuidString, directoryHint: .isDirectory)
       try FileManager.default.createDirectory(
         at: folder, withIntermediateDirectories: true,
         attributes: [.posixPermissions: 0o700, .protectionKey: FileProtectionType.complete])
       defer { try? FileManager.default.removeItem(at: folder) }
-      let file = folder.appendingPathComponent("selection")
+      let file = folder.appending(path: "selection")
       try FileManager.default.copyItem(at: url, to: file)
       try FileManager.default.setAttributes(
         [.protectionKey: FileProtectionType.complete], ofItemAtPath: file.path)

@@ -8,7 +8,7 @@ struct DraftSyncTests {
   @Test @MainActor func draftsAndFilesSynchronizeSealedToTheirAccountDraftAndPosition() async throws
   {
     let service = "dev.unwired.draft-sync.tests.\(UUID().uuidString)"
-    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     let keys = DeviceKeychain(service: service)
     let backend = SyntheticProductSyncBackend()
     let google = SyntheticGoogleRegistrationProvider()

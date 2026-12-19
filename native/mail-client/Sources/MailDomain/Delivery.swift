@@ -23,9 +23,9 @@ public struct FrozenMessage: Codable, Equatable, Sendable {
 
   public let segments: [Segment]
   public let size: Int
-  public let threadId: String?
+  public let threadId: ProviderThread.ID?
 
-  package init(segments: [Segment], size: Int, threadId: String?) {
+  package init(segments: [Segment], size: Int, threadId: ProviderThread.ID?) {
     self.segments = segments
     self.size = size
     self.threadId = threadId
@@ -47,12 +47,13 @@ public struct GraphDraftFile: Sendable {
 }
 
 public struct DeliveryMailbox: Equatable, Sendable {
-  public let connection, address, epoch, generation: String
+  public let connection: MailboxScope.Connection.ID
+  public let address, epoch, generation: String
   public let provider: DeliveryProvider
   public let access: SessionMailbox.Access
 
   package init(
-    connection: String, address: String, epoch: String, generation: String,
+    connection: MailboxScope.Connection.ID, address: String, epoch: String, generation: String,
     provider: DeliveryProvider, access: SessionMailbox.Access
   ) {
     self.provider = provider
@@ -74,11 +75,11 @@ public enum Submission: Sendable {
 @MainActor public protocol DeliveryOperations: DraftOperations {
   var isCurrent: Bool { get }
   func receivingAddress(_ scope: MailboxScope) throws -> String
-  func sender(_ connection: String) throws -> DeliveryMailbox?
+  func sender(_ connection: MailboxScope.Connection.ID) throws -> DeliveryMailbox?
   func aliases(_ mailbox: DeliveryMailbox) async throws -> [String]
   func rememberAliases(_ current: [String], for mailbox: DeliveryMailbox) async throws -> [String]
   func verify(_ mailbox: DeliveryMailbox) async throws
-  func claim(_ id: String, from mailbox: DeliveryMailbox) async throws -> Bool
+  func claim(_ id: Draft.ID, from mailbox: DeliveryMailbox) async throws -> Bool
   func prepare(
     _ message: FrozenMessage, messageId: String, files: [GraphDraftFile],
     from mailbox: DeliveryMailbox
@@ -112,6 +113,7 @@ public enum DeliveryProvider: String, Sendable {
   ) async -> Submission
   func imap(_ mailbox: DeliveryMailbox) throws -> any IMAPTransport
   func append(
-    _ message: FrozenMessage, folder: String, session: String, from mailbox: DeliveryMailbox,
+    _ message: FrozenMessage, folder: String, session: IMAPSession.ID,
+    from mailbox: DeliveryMailbox,
     permitted: @escaping @MainActor () -> Bool) async throws
 }

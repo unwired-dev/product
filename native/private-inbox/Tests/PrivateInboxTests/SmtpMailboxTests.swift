@@ -9,7 +9,7 @@ extension PrivateInboxTests {
   // Sent copy; stale work and malformed envelopes reach no server.
   @Test @MainActor func imapConnectionSendsThroughSmtpAndFilesItsSentCopy() async throws {
     let service = "dev.unwired.registration.tests.\(UUID().uuidString)"
-    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     let keys = DeviceKeychain(service: service)
     defer {
       try? keys.remove("registration")

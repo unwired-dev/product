@@ -15,10 +15,7 @@ package struct GmailPart: Decodable, Sendable {
       if let attachmentId { loaded = try await fetch(attachmentId) } else { loaded = self }
       guard let data = loaded.data, loaded.size == size, data.utf8.count <= 4 * ((size + 2) / 3)
       else { throw MailboxFailure.unavailable }
-      var base64 = data.replacingOccurrences(of: "-", with: "+").replacingOccurrences(
-        of: "_", with: "/")
-      base64 += String(repeating: "=", count: (4 - base64.utf8.count % 4) % 4)
-      guard let bytes = Data(base64Encoded: base64), bytes.count == size else {
+      guard let bytes = Data(base64URLEncoded: data), bytes.count == size else {
         throw MailboxFailure.unavailable
       }
       return bytes
@@ -93,7 +90,7 @@ package struct GmailPart: Decodable, Sendable {
       let ordinary = children.isEmpty && !attachedMessage
       if ordinary, let disposition = fields["content-disposition"],
         disposition.contains(where: {
-          MIMEHeaders.unfolded($0).lowercased().hasPrefix("attachment")
+          MIMEHeaders.unfolded($0)?.lowercased().hasPrefix("attachment") == true
         })
       {
         neutral["content-disposition"] = ["attachment"]

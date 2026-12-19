@@ -57,7 +57,7 @@ extension PrivateInboxTests {
     let service = "dev.unwired.reporting-removal.tests.\(UUID().uuidString)"
     let accountKeys = DeviceKeychain(service: service + ".account")
     let reportingKeys = DeviceKeychain(service: service + ".reporting")
-    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer {
       try? accountKeys.remove("registration")
       try? reportingKeys.remove("installation")
@@ -74,7 +74,7 @@ extension PrivateInboxTests {
       metadata: ReportingMetadata(
         appNamespace: "dev.unwired.mail", platform: "macos", appVersion: "1", build: "1",
         osVersion: "27", channel: "qualification"),
-      collector: SentryReportingCollector(cache: directory.appendingPathComponent("collector")),
+      collector: SentryReportingCollector(cache: directory.appending(path: "collector")),
       session: session)
     _ = try reporting.consent(enabled: true, renewIdentity: false)
     let beforeData = try #require(try reportingKeys.read("installation"))
@@ -99,7 +99,7 @@ extension PrivateInboxTests {
   func accountPurgeWaitsForDurableReportingWithdrawalAndRetries() async throws {
     let keys = removalDevice()
     let account = "account-synthetic-product-subject"
-    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer {
       removeItems(keys, accounts: [account])
       try? keys.remove("product-sync-device-key." + account)
@@ -126,7 +126,7 @@ extension PrivateInboxTests {
       metadata: ReportingMetadata(
         appNamespace: "dev.unwired.mail", platform: "macos", appVersion: "1", build: "1",
         osVersion: "27", channel: "qualification"),
-      collector: SentryReportingCollector(cache: directory.appendingPathComponent("collector")),
+      collector: SentryReportingCollector(cache: directory.appending(path: "collector")),
       session: session)
     _ = try reporting.consent(enabled: true, renewIdentity: false)
     let before = reportingData

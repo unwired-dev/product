@@ -6,10 +6,13 @@ public struct AppleMessageSource: MessageSource, AttachmentExport {
   private let access: IMAPMailboxAccess
   public let scope: MailboxScope
 
-  @MainActor public init(_ access: IMAPMailboxAccess) {
+  @MainActor public init(_ access: IMAPMailboxAccess) throws(MailboxFailure) {
+    guard let connection = MailboxScope.Connection.ID(rawValue: access.connection) else {
+      throw .unavailable
+    }
     self.access = access
     scope = MailboxScope(
-      account: access.account, connection: access.connection, epoch: access.epoch,
+      account: access.account, connection: connection, epoch: access.epoch,
       generation: access.generation, profile: access.profile)
   }
 
@@ -54,13 +57,12 @@ public struct AppleRemoteImages: RemoteImages {
 }
 
 extension AppleSession {
-  public func messageSource(account: MailboxScope.Account, connection: String, profile: String)
-    throws
-    -> AppleMessageSource
-  {
+  public func messageSource(
+    account: MailboxScope.Account, connection: MailboxScope.Connection.ID, profile: String
+  ) throws -> AppleMessageSource {
     do {
-      return AppleMessageSource(
-        try vault.imapMailbox(account: account.id, connection: connection, profile: profile))
+      return try AppleMessageSource(
+        vault.imapMailbox(account: account.id, connection: connection.rawValue, profile: profile))
     } catch { throw failure(error) }
   }
 }

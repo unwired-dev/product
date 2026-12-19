@@ -54,7 +54,8 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
     @SceneStorage("unifiedProfile") private var unifiedProfile: String?
     @SceneStorage("reader") private var reader: String?
     private struct Recovery: Identifiable {
-      let id, profile: String
+      let id: Draft.ID
+      let profile: String
     }
     @State private var recovery: Recovery?
     @State private var started = false

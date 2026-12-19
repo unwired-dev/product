@@ -126,7 +126,7 @@ struct GmailHistory: Codable, Sendable {
   private func write(_ rows: [InboxMessage], into files: inout [String: String]) throws -> [Segment]
   {
     guard !rows.isEmpty else { return [] }
-    let name = UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "")
+    let name = UUID().uuidString.lowercased().replacing("-", with: "")
     files[name] = String(decoding: try JSONEncoder().encode(rows), as: UTF8.self)
     return [Segment(name: name, count: rows.count)]
   }

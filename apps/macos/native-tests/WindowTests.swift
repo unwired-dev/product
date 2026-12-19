@@ -2870,7 +2870,7 @@ final class WindowTests: XCTestCase {
     let window = app.windows["Inbox 1"]
     performanceSetup(app, window: window)
     // The sandboxed copy may read and write only its run directory, beside Mock.app.
-    let file = appURL.deletingLastPathComponent().appendingPathComponent("recovery-note.txt")
+    let file = appURL.deletingLastPathComponent().appending(path: "recovery-note.txt")
     try Data("Attached before the force quit".utf8).write(to: file)
     addTeardownBlock { try? FileManager.default.removeItem(at: file) }
     // Pasting the file attaches it; give the person their pasteboard back.
@@ -3091,7 +3091,7 @@ final class WindowTests: XCTestCase {
     XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-draft-editor")
     let appURL = URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"]))
     // The sandboxed runner may write only its run directory, beside Mock.app.
-    let file = appURL.deletingLastPathComponent().appendingPathComponent("inline-photo.png")
+    let file = appURL.deletingLastPathComponent().appending(path: "inline-photo.png")
     // Wide enough that the image fits the docked body's height at each display size.
     let drawn = NSImage(size: NSSize(width: 600, height: 200), flipped: false) { rect in
       NSColor.systemTeal.setFill()
@@ -3269,9 +3269,9 @@ final class WindowTests: XCTestCase {
     // A folder of the runner's own, outside the app's container: the app can read the file only
     // through the access the drop grants it.
     let folder = FileManager.default.temporaryDirectory
-      .appendingPathComponent(UUID().uuidString, isDirectory: true)
-    let file = folder.appendingPathComponent("drop-note.txt")
-    let outside = folder.appendingPathComponent("subject-note.txt")
+      .appending(path: UUID().uuidString, directoryHint: .isDirectory)
+    let file = folder.appending(path: "drop-note.txt")
+    let outside = folder.appending(path: "subject-note.txt")
     XCTAssertNoThrow(
       try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true))
     XCTAssertNoThrow(try Data("Dropped on the page".utf8).write(to: file))
@@ -4014,7 +4014,7 @@ final class WindowTests: XCTestCase {
     let from = first.popUpButtons.matching(NSPredicate(format: "label BEGINSWITH %@", "Send from"))
       .firstMatch
     XCTAssertTrue(from.waitForExistence(timeout: 5))
-    let sender = from.label.replacingOccurrences(of: "Send from ", with: "")
+    let sender = from.label.replacing("Send from ", with: "")
     from.click()
     XCTAssertTrue(app.menuItems[sender].waitForExistence(timeout: 5))
     first.typeKey(.escape, modifierFlags: [])
@@ -4164,7 +4164,7 @@ final class WindowTests: XCTestCase {
     // A pasted file that is not an image becomes an Attachment. The sandboxed copy may read only
     // its run directory, beside Mock.app.
     let appURL = URL(fileURLWithPath: ProcessInfo.processInfo.environment["UNWIRED_APP_PATH"] ?? "")
-    let file = appURL.deletingLastPathComponent().appendingPathComponent("paste-note.txt")
+    let file = appURL.deletingLastPathComponent().appending(path: "paste-note.txt")
     XCTAssertNoThrow(try Data("Pasted into the page".utf8).write(to: file))
     addTeardownBlock { try? FileManager.default.removeItem(at: file) }
     guard pasteboard.changeCount == before else {
@@ -4901,7 +4901,7 @@ final class WindowTests: XCTestCase {
     let environment = ProcessInfo.processInfo.environment
     let appURL = URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"]))
     // The sandboxed session writes the runner-created record; this external probe only reads it.
-    let evidence = appURL.deletingLastPathComponent().appendingPathComponent("lifecycle.jsonl")
+    let evidence = appURL.deletingLastPathComponent().appending(path: "lifecycle.jsonl")
     addTeardownBlock { [self] in
       if let data = try? Data(contentsOf: evidence) {
         let attachment = XCTAttachment(data: data, uniformTypeIdentifier: "public.json")
@@ -5204,7 +5204,7 @@ final class WindowTests: XCTestCase {
     let env = ProcessInfo.processInfo.environment
     XCTAssertEqual(env["UNWIRED_TEST_SCENARIO"], "registration-performance")
     let url = URL(fileURLWithPath: try XCTUnwrap(env["UNWIRED_APP_PATH"]))
-    let evidence = url.deletingLastPathComponent().appendingPathComponent("lifecycle.jsonl")
+    let evidence = url.deletingLastPathComponent().appending(path: "lifecycle.jsonl")
     let app = XCUIApplication(url: url)
     app.launchArguments += ["-ApplePersistenceIgnoreState", "YES"]
     app.launchEnvironment["UNWIRED_LIFECYCLE_PATH"] = evidence.path
@@ -5290,7 +5290,7 @@ final class WindowTests: XCTestCase {
     let environment = ProcessInfo.processInfo.environment
     XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-performance")
     let appURL = URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"]))
-    let evidence = appURL.deletingLastPathComponent().appendingPathComponent("lifecycle.jsonl")
+    let evidence = appURL.deletingLastPathComponent().appending(path: "lifecycle.jsonl")
     let app = XCUIApplication(url: appURL)
     // Every launch starts from one new window, whatever AppKit saved at the previous quit.
     app.launchArguments += ["-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en"]
@@ -5419,7 +5419,7 @@ final class WindowTests: XCTestCase {
     let page = environment["UNWIRED_TEST_SCENARIO"] == "registration-draft-editor"
     if !page { XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-performance") }
     let appURL = URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"]))
-    let evidence = appURL.deletingLastPathComponent().appendingPathComponent("lifecycle.jsonl")
+    let evidence = appURL.deletingLastPathComponent().appending(path: "lifecycle.jsonl")
     let app = XCUIApplication(url: appURL)
     // With the system's inline predictions on, the three synthesized key presses after "feedb"
     // reached the page about 5 s late and never reached the app’s key monitor (#2966). Both
@@ -5583,7 +5583,7 @@ final class WindowTests: XCTestCase {
     let page = environment["UNWIRED_TEST_SCENARIO"] == "registration-draft-editor"
     XCTAssertTrue(page || environment["UNWIRED_TEST_SCENARIO"] == "registration-performance")
     let appURL = URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"]))
-    let evidence = appURL.deletingLastPathComponent().appendingPathComponent("lifecycle.jsonl")
+    let evidence = appURL.deletingLastPathComponent().appending(path: "lifecycle.jsonl")
     let app = XCUIApplication(url: appURL)
     app.launchArguments += ["-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en"]
     app.launchEnvironment["UNWIRED_LIFECYCLE_PATH"] = evidence.path
@@ -5613,7 +5613,7 @@ final class WindowTests: XCTestCase {
     let page = environment["UNWIRED_TEST_SCENARIO"] == "registration-draft-editor"
     XCTAssertTrue(page || environment["UNWIRED_TEST_SCENARIO"] == "registration-performance")
     let appURL = URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"]))
-    let evidence = appURL.deletingLastPathComponent().appendingPathComponent("lifecycle.jsonl")
+    let evidence = appURL.deletingLastPathComponent().appending(path: "lifecycle.jsonl")
     let app = XCUIApplication(url: appURL)
     app.launchArguments += ["-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en"]
     app.launchEnvironment["UNWIRED_LIFECYCLE_PATH"] = evidence.path
@@ -6387,7 +6387,7 @@ final class WindowTests: XCTestCase {
     func favorites() -> [String] {
       let names = ["All Inboxes", "Sent", "Archive", "All Mail", "Spam", "Trash"]
       return window.buttons.allElementsBoundByIndex
-        .map { ($0.label.replacingOccurrences(of: ". In All Mailboxes", with: ""), $0.frame.minY) }
+        .map { ($0.label.replacing(". In All Mailboxes", with: ""), $0.frame.minY) }
         .filter { names.contains($0.0) }
         .sorted { $0.1 < $1.1 }
         .map(\.0)
@@ -7433,7 +7433,7 @@ final class WindowTests: XCTestCase {
     // A folder of the runner's own, outside the app's container: the app writes there only
     // through the access the save panel grants it.
     let folder = FileManager.default.temporaryDirectory
-      .appendingPathComponent(UUID().uuidString, isDirectory: true)
+      .appending(path: UUID().uuidString, directoryHint: .isDirectory)
     XCTAssertNoThrow(
       try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true))
     addTeardownBlock { try? FileManager.default.removeItem(at: folder) }

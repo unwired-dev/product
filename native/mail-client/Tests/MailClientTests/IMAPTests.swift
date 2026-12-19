@@ -35,7 +35,7 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
   private var absent = false
   private var next = 4
   private var flags = [String]()
-  private var selected = [String: String]()
+  private var selected = [IMAPSession.ID: String]()
   private var overrides = [String: [String]]()
   private var expunged = Set<String>()
   private var clearBeforeExpunge = false
@@ -120,12 +120,12 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
     return next
   }
 
-  func closeIMAP(_ session: String) {
+  func closeIMAP(_ session: IMAPSession.ID) {
     selected[session] = nil
     closed += 1
   }
 
-  func imap(_ request: IMAPRequest, session: String) async throws -> Data {
+  func imap(_ request: IMAPRequest, session: IMAPSession.ID?) async throws -> Data {
     func json(_ value: [String: Any]) throws -> Data {
       try JSONSerialization.data(withJSONObject: value)
     }
@@ -157,7 +157,7 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
       failRefresh = false
       throw MailboxFailure.unavailable
     case .examine(let name), .select(let name):
-      selected[session] = name
+      selected[try #require(session)] = name
       return try json([
         "uidValidity": name == "Saved" ? archiveValidity : validity, "uidNext": next,
         "messages": 450,
@@ -223,7 +223,7 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
       try await Task.sleep(for: .seconds(600))
       throw MailboxFailure.unavailable
     case .flags(let uids):
-      let folder = try #require(selected[session])
+      let folder = try #require(session.flatMap { selected[$0] })
       let current = uids.compactMap { uid -> [String: Any]? in
         let key = "\(uid).\(folder)"
         guard !absent, !expunged.contains(key) else { return nil }
@@ -251,11 +251,11 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
       changes.append("delete \(uid)")
       if rejectDeletion { throw IMAPFailure.rejected }
       if changes.count == 2 { throw MailboxFailure.unavailable }
-      setFlags(["\\Deleted"], in: try #require(selected[session]), uid: uid)
+      setFlags(["\\Deleted"], in: try #require(session.flatMap { selected[$0] }), uid: uid)
     case .mark: changes.append("flag")
     case .expunge(let uid):
       changes.append("expunge \(uid)")
-      let folder = try #require(selected[session])
+      let folder = try #require(session.flatMap { selected[$0] })
       let key = "\(uid).\(folder)"
       if clearBeforeExpunge { overrides[key] = [] }
       if overrides[key]?.contains("\\Deleted") == true { expunged.insert(key) }
@@ -272,7 +272,7 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
   let inbox = try await worker.open(profile: "personal")
   let initial = try #require(try await worker.folder("Filed", in: inbox).first)
   #expect(initial.message.draft == true)
-  #expect(initial.message.threadId == "<root+tag=42@[127.0.0.1]>")
+  #expect(initial.message.thread == "<root+tag=42@[127.0.0.1]>")
   await store.setFlags([])
   _ = try await worker.folder("Filed", in: inbox)
   let updated = try #require(try await worker.historyPage(0, in: inbox, folder: "Filed").first)

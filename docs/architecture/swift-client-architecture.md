@@ -185,7 +185,11 @@ prompt. The [existing protocol](private-product-sync.md) and Convex routes are u
   A later sign-in requests admission. Only a sealed approval or Recovery Key
   proof can supply missing keys. PrivateInbox saves the ring before admission
   or rotation acknowledgement. A submitted removal survives a lost reply.
-  Recovery Key replacement requires fresh Product Sign-In. PrivateInbox
+  Recovery Key replacement requires fresh Product Sign-In, then shows a key.
+  A newly generated key is neither saved nor sent, so leaving changes nothing,
+  and the previous key works until the final group of the new one is entered.
+  It carries the revision of the stored wrapper it was prepared at; if that
+  has changed by confirmation, the new key is dropped. PrivateInbox then
   saves the proposed key, wrapper and expected revision in the device-only
   Keychain before submitting the wrapped existing ring and verifier. After a
   lost response, seeing the old revision still leaves the proposal pending.
@@ -193,9 +197,8 @@ prompt. The [existing protocol](private-product-sync.md) and Convex routes are u
   write. An older proposal without a revision can resume against its
   original confirmed wrapper only. A device missing its encryption key
   can recover an exact winner after fresh sign-in and device proof, but
-  cannot publish a replacement.
-  Confirmation checks the final group and re-reads
-  the authoritative wrapper before retiring the proposal.
+  cannot publish a replacement. Until the request is settled, the same saved
+  and possibly sent key is shown again and no new one is generated.
   The Trusted Devices list takes membership and registration dates from
   the roster. Only [sealed device reports](../adr/devices.md#adr-0079-report-a-trusted-devices-kind-and-last-activity-in-sealed-records)
   supply another device’s kind and last activity. Each device refreshes
@@ -1237,6 +1240,16 @@ and five attempts. Sending another code on the same connection
 invalidates the old one. Only the verified address and mailbox binding
 enter encrypted Product Sync. The verification message bypasses Drafts
 and the Outbox so it cannot be retried on another device.
+A save that fails or gets no reply keeps the code, so the same entry can
+finish it.
+
+On iPhone and iPad, **Verify…** under Sending Identities opens that check. Send
+With lists the active Profile's connections that are signed in and are not Gmail;
+the row is hidden without one.
+[AliasVerificationModel](../../native/mail-client/Sources/MailPresentation/AliasVerificationModel.swift)
+holds the sheet's steps and failures. It renews an expired Product Sign-In once for
+the message and once for the save. Closing the sheet cancels the code. If a save
+got no reply, the app then reads the aliases again.
 
 On iPhone and iPad, From groups the active Profile's sending addresses
 by mailbox and shows the provider and default. Manage Sending Identities
@@ -1273,16 +1286,17 @@ remote choices and conflicts even if publishing local edits fails.
 A mail wake, including an IMAP IDLE change, refreshes
 the preferences of Profiles with reminders owned by this device before
 reconciling their alerts. New mail checks quiet hours again at each alert.
-Privacy & Data holds the on-device assistance controls. The services for
-Recovery Key replacement, alias verification and Storage & Export have no
-screens yet. [#4374](https://github.com/unwired-dev/product/issues/4374),
-[#4375](https://github.com/unwired-dev/product/issues/4375) and
-[#4376](https://github.com/unwired-dev/product/issues/4376) add them.
+Privacy & Data holds the on-device assistance controls. On iPhone and iPad,
+Account & Devices replaces the Recovery Key.
+[RecoveryKeyReplacement](../../native/mail-client/Sources/MailPresentation/RecoveryKeyReplacement.swift)
+decides whether a failed request keeps or drops the key on screen. The services for
+Storage & Export have no screens yet;
+[#4376](https://github.com/unwired-dev/product/issues/4376) adds them.
 [#4377](https://github.com/unwired-dev/product/issues/4377) adds the composer's
 assistance results, [#4378](https://github.com/unwired-dev/product/issues/4378) the
 pending and conflicting Quiet states, and
 [#4373](https://github.com/unwired-dev/product/issues/4373) the Signatures, Templates
-and Appearance destinations. All six block the
+and Appearance destinations. All four block the
 [cutover](https://github.com/unwired-dev/product/issues/4294). While a device is pending,
 the approval code is available only in the active scene. Leaving the scene
 clears the Recovery Key entry. Sign In keeps the native Back control when
@@ -1521,6 +1535,13 @@ provider folder, Thread, message, Draft and delivery identifiers. Include the
 connection incarnation in references to provider data. Include folder identity
 and UIDVALIDITY for IMAP UIDs. An email address, row index or bare provider ID
 is never sufficient to select an owner.
+
+Declare one as [`Identifier`](../../native/mail-client/Sources/MailDomain/Identifier.swift)
+of its owner, as `Draft.ID` and `MailboxScope.Connection.ID` do. It is never
+empty and is encoded as the bare string, so stored documents and Private Sync
+records keep their format. Use its `rawValue` only where a value leaves the
+typed code: the vault, a notification's `userInfo`, a digest, or a document or
+composite key.
 
 Keep the semantic document, safe display values and immutable, `Sendable`
 snapshots here. Keep SDK objects, credential-bearing transport envelopes, private

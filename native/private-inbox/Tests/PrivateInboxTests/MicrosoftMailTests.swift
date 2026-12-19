@@ -741,7 +741,7 @@ extension PrivateInboxTests {
   // can be unknown.
   @Test @MainActor func largeMicrosoftMessagesBecomeDraftsWithVerifiedFiles() async throws {
     let service = "dev.unwired.microsoft-drafts.tests.\(UUID().uuidString)"
-    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     let keys = DeviceKeychain(service: service)
     let account = "account-synthetic-subject"
     defer {

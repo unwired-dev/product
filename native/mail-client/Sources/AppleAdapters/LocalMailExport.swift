@@ -44,8 +44,8 @@ public enum LocalMailExport {
     try manager.createDirectory(
       at: staging, withIntermediateDirectories: true,
       attributes: [.posixPermissions: 0o700])
-    var temporary = staging.appendingPathComponent(name, isDirectory: true)
-    let destination = parent.appendingPathComponent(name, isDirectory: true)
+    var temporary = staging.appending(path: name, directoryHint: .isDirectory)
+    let destination = parent.appending(path: name, directoryHint: .isDirectory)
     try manager.createDirectory(
       at: temporary, withIntermediateDirectories: false,
       attributes: [.posixPermissions: 0o700])
@@ -58,7 +58,7 @@ public enum LocalMailExport {
     try await publish(revisions) {
       try Task.checkCancellation()
       let manager = FileManager.default
-      guard manager.fileExists(atPath: staged.appendingPathComponent("manifest.json").path),
+      guard manager.fileExists(atPath: staged.appending(path: "manifest.json").path),
         parent.resolvingSymlinksInPath().path == parent.path
       else { throw MailboxFailure.invalidated }
       try manager.moveItem(at: staged, to: destination)
@@ -71,17 +71,17 @@ public enum LocalMailExport {
 
     func beginMailbox(_ number: Int) throws {
       try FileManager.default.createDirectory(
-        at: url.appendingPathComponent("mailbox-\(number)", isDirectory: true),
+        at: url.appending(path: "mailbox-\(number)", directoryHint: .isDirectory),
         withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
     }
 
     func write(_ bytes: Data, as file: MailExportFile) throws {
       let output: URL
       switch file {
-      case .manifest: output = url.appendingPathComponent("manifest.json")
+      case .manifest: output = url.appending(path: "manifest.json")
       case .message(let mailbox, let number):
-        let directory = url.appendingPathComponent("mailbox-\(mailbox)", isDirectory: true)
-        output = directory.appendingPathComponent("\(number).eml")
+        let directory = url.appending(path: "mailbox-\(mailbox)", directoryHint: .isDirectory)
+        output = directory.appending(path: "\(number).eml")
       }
       var options: Data.WritingOptions = [.withoutOverwriting]
       #if os(iOS)
