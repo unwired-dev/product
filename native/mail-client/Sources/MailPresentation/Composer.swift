@@ -144,6 +144,8 @@ private struct ComposerHost<Guard: View>: ViewModifier {
 extension String {
   /// An address that wraps after "@" and "." instead of taking a hyphen it does not have.
   var wrappable: String { replacing("@", with: "@\u{200B}").replacing(".", with: ".\u{200B}") }
+  /// A file name that wraps between any two characters instead of taking a hyphen.
+  var breakable: String { map(String.init).joined(separator: "\u{200B}") }
 }
 
 private struct ComposeForm: View {
@@ -360,7 +362,10 @@ private struct ComposeForm: View {
           }
           ForEach(draft.attachments ?? [], id: \.id) { file in
             HStack {
-              Label(file.name, systemImage: "paperclip").lineLimit(lines)
+              Label(
+                typeSize.isAccessibilitySize ? file.name.breakable : file.name,
+                systemImage: "paperclip"
+              ).lineLimit(lines)
               if file.state != .complete {
                 Text(
                   label(
