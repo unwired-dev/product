@@ -528,6 +528,8 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
       get { scene.movePicker }
       nonmutating set { scene.movePicker = newValue }
     }
+    /// The iPad draws the Move picker as the Mac's (owner decision on #4391), with 44pt rows.
+    private var macPicker: Bool { moving && !scene.compact }
     /// The picker row chosen with the arrow keys.
     @State private var chosen: String?
     @State private var targets = [SearchCoordinator.MoveTarget]()
@@ -562,7 +564,8 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
         rows.append(
           Command(
             group: own, title: inboxTitle, symbol: "tray", shortcut: nil, action: nil,
-            hint: scene.catalog.text("commands.currentMailbox")))
+            hint: scene.catalog.text(
+              scene.compact ? "commands.currentMailbox" : "commands.currentFolder")))
       }
       for label in inbox.destinations {
         rows.append(
@@ -712,7 +715,11 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
       }
     }
 
-    private func field(_ rows: [Command]) -> some View {
+    @ViewBuilder private func field(_ rows: [Command]) -> some View {
+      if macPicker { macField(rows) } else { commandField(rows) }
+    }
+
+    private func commandField(_ rows: [Command]) -> some View {
       // The iPhone picker's field centres ⌘ in a 26pt box 12pt in, with the chip 8pt after it.
       let pickerPhone = moving && scene.compact
       return HStack(spacing: pickerPhone ? 8 : 12) {
@@ -720,17 +727,14 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
           scene.compact ? colors.secondary : colors.primary
         )
         .frame(width: pickerPhone ? 26 : nil)
-        .padding(.trailing, scene.compact || composer || moving ? 0 : 10)
+        .padding(.trailing, scene.compact || composer ? 0 : 10)
         let placeholder = scene.catalog.text(
           moving ? "commands.chooseMailbox" : "commands.placeholder")
         HStack(spacing: 8) {
           if moving {
-            Text(scene.catalog.text("commands.moveChip"))
-              .font((scene.compact ? Font.subheadline : .footnote).weight(.semibold))
+            Text(scene.catalog.text("commands.moveChip")).font(.subheadline.weight(.semibold))
               .foregroundStyle(colors.accentOnFill).lineLimit(1).fixedSize()
-              .padding(.horizontal, scene.compact ? 10 : 6).frame(
-                minHeight: scene.compact ? 26 : 22
-              )
+              .padding(.horizontal, 10).frame(minHeight: 26)
               .background(colors.accent, in: Capsule())
           }
           TextField(
@@ -748,23 +752,148 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
             escape()
           } label: {
             KeyCap(scene.catalog.text("commands.keys.escape")).foregroundStyle(colors.secondary)
-              // In the picker the key cap keeps a 44pt touch area but lays out at its drawn width,
-              // close after the placeholder, which needs the room.
-              .frame(minWidth: moving ? nil : 44, minHeight: 44)
-              .padding(.horizontal, moving ? 6 : 0).contentShape(Rectangle())
-          }.buttonStyle(.plain)
-            .padding(.leading, moving ? -14 : 0).padding(.trailing, moving ? -6 : 0)
-            .accessibilityLabel(
-              scene.catalog.text(moving ? "commands.backLabel" : "commands.keys.close")
-            )
+              .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+          }.buttonStyle(.plain).accessibilityLabel(scene.catalog.text("commands.keys.close"))
             .keyboardShortcut(.cancelAction)
         }
       }
       .font(scene.compact ? .body : .subheadline)
       .padding(.leading, pickerPhone ? 12 : 16)
-      .padding(.trailing, scene.compact ? 16 : moving ? 6 : 4)
+      .padding(.trailing, scene.compact ? 16 : 4)
       .frame(minHeight: 44)
       .foregroundStyle(colors.primary)
+    }
+
+    /// The Mac Move picker's field: a "Move to" chip, "Choose a folder" and its esc key cap.
+    private func macField(_ rows: [Command]) -> some View {
+      let placeholder = scene.catalog.text("commands.chooseFolder")
+      return HStack(spacing: 10) {
+        Image(systemName: "command").font(.system(size: 11)).frame(width: 14)
+          .accessibilityHidden(true)
+        Text(scene.catalog.text("commands.moveChip")).font(.system(size: 13, weight: .semibold))
+          .foregroundStyle(colors.accentOnFill).lineLimit(1).fixedSize()
+          .padding(.horizontal, 8).frame(minHeight: 20)
+          .background(colors.accent, in: .rect(cornerRadius: 6))
+        TextField(
+          placeholder, text: $query, prompt: Text(placeholder).foregroundStyle(colors.secondary)
+        )
+        .focused($focused)
+        .autocorrectionDisabled().textInputAutocapitalization(.never)
+        .onSubmit { if rows.indices.contains(highlight) { run(rows[highlight]) } }
+        .padding(.leading, 5)
+        // The key cap is drawn at the Mac's size inside a 44pt touch area.
+        Button(action: escape) {
+          Text(scene.catalog.text("commands.keys.escape")).font(.system(size: 10, weight: .medium))
+            .foregroundStyle(colors.secondary).frame(minWidth: 29, minHeight: 17)
+            .background(colors.quiet, in: .rect(cornerRadius: 5))
+            .padding(.horizontal, 8).frame(minHeight: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).padding(.horizontal, -8)
+        .accessibilityLabel(scene.catalog.text("commands.backLabel"))
+        .keyboardShortcut(.cancelAction)
+      }
+      .font(.system(size: 13)).padding(.leading, 14).padding(.trailing, 8).frame(minHeight: 44)
+      .foregroundStyle(colors.primary)
+    }
+
+    /// The picker list's height, as the Mac computes it: rows of 44pt and headings of 26pt.
+    private func macListHeight(_ rows: [Command]) -> CGFloat {
+      let headings = rows.indices.filter { $0 == 0 || rows[$0].group != rows[$0 - 1].group }.count
+      return CGFloat(max(rows.count, 1) * 44 + headings * 26)
+    }
+
+    private var macSeparator: some View {
+      colors.separator.frame(height: 1).padding(.horizontal, 8).frame(height: 9)
+    }
+
+    private func macHint(_ key: String, _ action: String, width: CGFloat) -> some View {
+      HStack(spacing: 5) {
+        Text(scene.catalog.text("commands.keys." + key)).fontWeight(.medium)
+          .frame(minWidth: width, minHeight: 17).background(
+            colors.quiet, in: .rect(cornerRadius: 5))
+        Text(scene.catalog.text("commands.keys." + action))
+      }
+    }
+
+    /// The Mac Move picker's panel, with rows tall enough to touch.
+    private func macPanel(_ rows: [Command]) -> some View {
+      VStack(alignment: .leading, spacing: 0) {
+        HStack(spacing: 8) {
+          Button(action: escape) {
+            HStack(spacing: 4) {
+              Image(systemName: "chevron.left").font(.system(size: 10)).frame(width: 14)
+                .accessibilityHidden(true)
+              Text(scene.catalog.text("commands.back"))
+            }
+            .padding(.horizontal, 8).frame(height: 24)
+            .background(colors.quiet, in: .rect(cornerRadius: 6))
+            .frame(minHeight: 44).contentShape(Rectangle())
+          }
+          .buttonStyle(.plain).padding(.vertical, -8)
+          .accessibilityLabel(scene.catalog.text("commands.backLabel"))
+          Text(scene.catalog.text("commands.moveOne")).fontWeight(.semibold)
+          Spacer(minLength: 0)
+          Text(inbox.selected?.message.subject ?? "").font(.system(size: 11))
+            .foregroundStyle(colors.secondary).padding(.trailing, 6)
+        }
+        .lineLimit(1).padding(.horizontal, 4).frame(height: 28)
+        macSeparator
+        ScrollViewReader { reader in
+          ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+              if rows.isEmpty {
+                Text(scene.catalog.text("commands.noneFound")).foregroundStyle(colors.secondary)
+                  .frame(height: 44).padding(.horizontal, 8)
+              }
+              ForEach(rows.indices, id: \.self) { i in
+                let row = rows[i]
+                if i == 0 || rows[i - 1].group != row.group {
+                  Text(row.group).lineLimit(1).font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(colors.secondary).padding(.horizontal, 10).padding(.top, 4)
+                    .frame(maxWidth: .infinity, minHeight: 26, alignment: .leading)
+                }
+                let selected = i == highlight
+                Button {
+                  run(row)
+                } label: {
+                  HStack(spacing: 10) {
+                    Group {
+                      Image(systemName: row.symbol).resizable().scaledToFit()
+                        .frame(width: 12, height: 12).frame(width: 14).accessibilityHidden(true)
+                      Text(row.title).lineLimit(1)
+                    }
+                    .opacity(row.hint == nil ? 1 : 0.35)
+                    Spacer()
+                    if let hint = row.hint {
+                      Text(hint).font(.system(size: 11)).foregroundStyle(colors.secondary)
+                    }
+                  }
+                  .padding(.horizontal, 10).frame(height: 44).contentShape(Rectangle())
+                }
+                // The current folder is not a control; it is dimmed above instead of disabled.
+                .buttonStyle(.plain)
+                .accessibilityRemoveTraits(row.hint == nil ? [] : .isButton)
+                .allowsHitTesting(row.hint == nil).hoverEffectDisabled(row.hint != nil)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+                .foregroundStyle(selected ? colors.accentOnFill : colors.primary)
+                .background(selected ? colors.accent : .clear, in: .rect(cornerRadius: 6))
+                .id(i)
+              }
+            }
+          }
+          .frame(height: min(macListHeight(rows), 536))
+          .onChange(of: highlight) { reader.scrollTo(highlight) }
+        }
+        macSeparator
+        HStack(spacing: 16) {
+          macHint("arrows", "select", width: 28)
+          macHint("return", "move", width: 42)
+          macHint("escape", "back", width: 29)
+        }
+        .font(.system(size: 10)).foregroundStyle(colors.secondary).padding(.horizontal, 10)
+        .frame(height: 23)
+      }
+      .font(.system(size: 13)).foregroundStyle(colors.primary).padding(6)
     }
 
     private var showsSelection: Bool { !scene.compact || navigating || !query.isEmpty }
@@ -794,7 +923,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
                 HStack(spacing: compact ? 12 : 10) {
                   // The picker's folder symbols are a step smaller than the commands', as drawn.
                   let symbolFont: Font =
-                    moving ? (compact ? .subheadline : .footnote) : (compact ? .body : .subheadline)
+                    moving ? .subheadline : (compact ? .body : .subheadline)
                   Group {
                     Image(systemName: row.symbol).font(symbolFont)
                       .imageScale(
@@ -838,8 +967,6 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
               .id(i)
             }
           }.padding(.horizontal, 8).padding(.top, moving ? 0 : compact ? 2 : 8)
-            // The iPad picker keeps 19pt between its last row and the footer's rule.
-            .padding(.bottom, moving && !compact ? 6 : 0)
             .onGeometryChange(for: CGFloat.self) {
               $0.size.height
             } action: {
@@ -853,37 +980,27 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
       }
     }
 
-    /// Back to the command list, and what the picker moves.
+    /// The iPhone picker's way back to the command list, and what it moves.
     private var pickerHeader: some View {
-      let compact = scene.compact
-      return VStack(spacing: 0) {
-        HStack(spacing: compact ? 10 : 8) {
+      VStack(spacing: 0) {
+        HStack(spacing: 10) {
           Button(action: escape) {
             HStack(spacing: 2) {
               Image(systemName: "chevron.left").frame(width: 26, height: 24)
                 .accessibilityHidden(true)
               Text(scene.catalog.text("commands.back")).lineLimit(1)
             }
-            .padding(.leading, compact ? 8 : 4).padding(.trailing, compact ? 12 : 10)
-            .frame(minHeight: compact ? 44 : 28)
+            .padding(.leading, 8).padding(.trailing, 12).frame(minHeight: 44)
             .background(colors.quiet, in: Capsule())
-            .frame(minHeight: 44).contentShape(Rectangle())
           }
           .buttonStyle(.plain).accessibilityLabel(scene.catalog.text("commands.backLabel"))
-          .keyboardShortcut(compact ? .cancelAction : nil)
+          .keyboardShortcut(.cancelAction)
           Text(scene.catalog.text("commands.moveOne")).fontWeight(.semibold).lineLimit(1)
-          if !compact, let subject = inbox.selected?.message.subject {
-            Text(subject).font(.footnote).foregroundStyle(colors.secondary).lineLimit(1)
-              .frame(maxWidth: .infinity, alignment: .leading)
-          } else {
-            Spacer(minLength: 0)
-          }
+          Spacer(minLength: 0)
         }
         .font(.subheadline).foregroundStyle(colors.primary)
-        .padding(.leading, 12).padding(.trailing, compact ? 12 : 22)
-        .padding(.top, compact ? 6 : 5).padding(.bottom, compact ? 4 : 0)
-        colors.rule.frame(height: 1).padding(.horizontal, compact ? 22 : 18)
-          .padding(.vertical, compact ? 6 : 5)
+        .padding(.horizontal, 12).padding(.top, 6).padding(.bottom, 4)
+        colors.rule.frame(height: 1).padding(.horizontal, 22).padding(.vertical, 6)
       }
     }
 
@@ -909,14 +1026,13 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
             KeyCap(scene.catalog.text("commands.keys.arrows"))
             Text(scene.catalog.text("commands.keys.select")).padding(.trailing, 12)
             KeyCap(scene.catalog.text("commands.keys.return"))
-            Text(scene.catalog.text(moving ? "commands.keys.move" : "commands.keys.run"))
-              .padding(.trailing, 12)
+            Text(scene.catalog.text("commands.keys.run")).padding(.trailing, 12)
             KeyCap(scene.catalog.text("commands.keys.escape"))
-            Text(scene.catalog.text(moving ? "commands.keys.back" : "commands.keys.close"))
+            Text(scene.catalog.text("commands.keys.close"))
             Spacer()
           }.font(.caption).foregroundStyle(colors.secondary).padding(.horizontal, 20).padding(
             .top, 6
-          ).padding(.bottom, moving ? 12.5 : 15)
+          ).padding(.bottom, 15)
         }
       }
     }
@@ -942,30 +1058,46 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
           let height = anchor?.height ?? 36
           let inset = max(0, (44 - height) / 2)
           let available = max(0, size.height - y - height - 9)
-          // The footer is 47pt (44.5pt in the picker); the picker's header and rule add 60pt.
+          // The footer is 47pt. The Mac-style picker adds 81pt of header, rules, hints and padding.
           let limit =
-            (composer || moving) && contentHeight > 0
-            ? (moving ? min(contentHeight, 536) + 44.5 + 60 : contentHeight + 47) : 658
-          VStack(alignment: .leading, spacing: 8 - inset) {
+            macPicker
+            ? min(macListHeight(rows), 536) + 81
+            : composer && contentHeight > 0 ? contentHeight + 47 : 658
+          // The Mac picker's 301pt field grows from the input's leading edge, 6pt above its panel.
+          VStack(alignment: .leading, spacing: (macPicker ? 6 : 8) - inset) {
             field(rows)
-              // The picker's chip and placeholder need 283pt; the field grows from its leading edge.
-              .frame(width: min(max(anchor?.width ?? 278, moving ? 283 : 0), width))
+              .frame(width: min(macPicker ? 301 : anchor?.width ?? 278, width))
               .background {
                 colors.content.frame(height: height).clipShape(Capsule())
                   .glassEffect(.regular.tint(colors.glassTint))
                   .overlay {
-                    Capsule().stroke(
-                      colors.accent.opacity(scheme == .dark ? 0.28 : 0.32), lineWidth: 3
-                    )
-                    .padding(.leading, -2).padding(.trailing, composer || moving ? -2 : -10)
-                    .padding(
-                      .vertical, -2)
+                    if macPicker {
+                      Capsule().strokeBorder(colors.focusRing, lineWidth: 3).padding(-3)
+                        .frame(height: height + 6)
+                    } else {
+                      Capsule().stroke(
+                        colors.accent.opacity(scheme == .dark ? 0.28 : 0.32), lineWidth: 3
+                      )
+                      .padding(.leading, -2).padding(.trailing, composer ? -2 : -10)
+                      .padding(
+                        .vertical, -2)
+                    }
                   }
               }
-            panel(rows)
-              .frame(width: width, height: min(limit, available))
-              .glassEffect(.regular.tint(colors.glassTint), in: .rect(cornerRadius: 14))
-              .shadow(color: .black.opacity(0.12), radius: 12, y: 6)
+            if macPicker {
+              macPanel(rows)
+                .frame(width: width, height: min(limit, available), alignment: .top)
+                .background(
+                  colors.panel.opacity(scheme == .light ? 0.6 : 0.9), in: .rect(cornerRadius: 12)
+                )
+                .glassEffect(in: .rect(cornerRadius: 12))
+                .shadow(color: .black.opacity(scheme == .light ? 0.06 : 0.30), radius: 8, y: 6)
+            } else {
+              panel(rows)
+                .frame(width: width, height: min(limit, available))
+                .glassEffect(.regular.tint(colors.glassTint), in: .rect(cornerRadius: 14))
+                .shadow(color: .black.opacity(0.12), radius: 12, y: 6)
+            }
           }.offset(x: x, y: y - inset)
         }
       }

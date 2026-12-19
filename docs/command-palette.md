@@ -114,10 +114,16 @@ results never appear in the palette. The vocabulary lives in the
   refused move, or one that stops until someone acts, shows the Inbox's
   Couldn't update Inbox line. Retry and Discard for a stopped move follow in
   [#4451](https://github.com/unwired-dev/product/issues/4451). The Swift iPhone
-  and iPad picker lists the same sections, as the
-  [iPhone frame](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=114-7330)
-  shows: its field reads Choose a mailbox and the open Inbox reads Current
-  mailbox ([#4391](https://github.com/unwired-dev/product/issues/4391)).
+  and iPad picker lists the same sections
+  ([#4391](https://github.com/unwired-dev/product/issues/4391)). On iPhone it
+  follows the
+  [iPhone frame](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=114-7330):
+  its field reads Choose a mailbox and the open Inbox reads Current mailbox. On
+  iPad it is the Mac picker, as the
+  [Mac frame](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=111-28232)
+  draws it, with Choose a folder, Current folder and the Mac's sizes, except
+  that its rows are 44pt tall for touch (owner decision, 2026-12-19). While
+  it is open, its wider field covers the list's Refresh button, which hides.
   A refused or stopped move shows the same Couldn't update Inbox line there.
   [#4392](https://github.com/unwired-dev/product/issues/4392) adds the other
   provider pairs.
