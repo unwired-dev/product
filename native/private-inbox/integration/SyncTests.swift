@@ -371,6 +371,10 @@ extension PrivateInboxTests {
     fixture.delayReplacement = false
     let (_, _, restarted) = fixture.device(reopening: store)
     _ = try await restarted.restore()
+    // Another window's key cannot compete with the unanswered one.
+    await #expect(throws: SyncFailure.changed) {
+      try await restarted.synchronize(confirm(RecoveryKey.generate().display), for: account)
+    }
     #expect(try await prepare(restarted, account) == (shown.key, true))
     _ = try await restarted.synchronize(confirm(shown.key), for: account)
     let winner = try #require(fixture.delayedEnvelope)

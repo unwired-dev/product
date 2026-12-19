@@ -197,9 +197,11 @@
     let confirm: () -> Void
     let cancel: () -> Void
     @Environment(\.scenePhase) private var phase
+    @FocusState private var focused: Bool
     private let colors = AccountColors()
 
     var body: some View {
+      let reach: CGFloat = regular ? 6 : 0
       ScrollView {
         VStack(alignment: .leading, spacing: 0) {
           if replacement.unconfirmed {
@@ -220,11 +222,15 @@
               .frame(maxWidth: .infinity).padding(.vertical, regular ? 9 : 12)
           }.padding(.vertical, 7)
           note(text("recoveryKeyReplacement.prompt"))
+          // The tap only widens the field’s target to 44pt; the field keeps its own trait.
+          // swiftlint:disable:next accessibility_trait_for_button
           accountGroup(nil, regular: regular) {
             TextField("", text: $entry).accessibilityLabel(text("revocation.label"))
               .textInputAutocapitalization(.characters).autocorrectionDisabled()
-              .frame(minHeight: regular ? 32 : 50)
+              .focused($focused).frame(minHeight: regular ? 32 : 50)
           }
+          .padding(.vertical, reach).contentShape(.rect).onTapGesture { focused = true }
+          .padding(.vertical, -reach)
           .overlay {
             if replacement.mismatch {
               RoundedRectangle(cornerRadius: regular ? 12 : 16)
@@ -233,9 +239,7 @@
           }
           .padding(.top, regular ? 14 : 20).padding(.bottom, 7)
           if replacement.mismatch {
-            let mismatch = text("revocation.mismatch")
-            note(mismatch, colors.destructive)
-              .onAppear { AccessibilityNotification.Announcement(mismatch).post() }
+            note(text("revocation.mismatch"), colors.destructive)
           } else {
             note(text("revocation.label"))
           }
@@ -1540,37 +1544,54 @@
               return try await coordinator.synchronize(command, for: account.account)
             }
             guard sameAccount(result, state) else { retry(); return }
-            replacement = prepared
+            // The person can leave the page while a new key is prepared.
+            if page == .account { replacement = prepared }
             replaced = shown != nil
           } catch {
             guard sameAccount(try? adapter.state(), state) else { retry(); return }
             switch (shown, error) {
             case (_, SessionFailure.cancelled): return
-            case (let shown?, SyncFailure.rejected):
-              replacement = .init(
-                key: shown.key, unconfirmed: shown.unconfirmed, mismatch: true)
-            case (let shown?, _): replacement = .init(key: shown.key, unconfirmed: true)
-            case (nil, _): failed = true
+            case (let shown?, SyncFailure.rejected): show(shown, mismatch: true)
+            case (nil, _), (_, SyncFailure.changed):
+              // Another key is current or pending, so this one must not be kept or sent again.
+              replacement = nil
+              failed = true
+            case (let shown?, _):
+              let pending = try? adapter.replacementKey()
+              if pending.map({ $0.submitted && $0.key == shown.key }) ?? true {
+                show(shown, mismatch: false)
+              } else {
+                failed = true
+              }
             }
           }
         }
       #else
         // The pilot loses the first reply, so Try Again can finish the sample replacement.
-        guard var next = shown else {
+        guard let shown else {
           replacement = .init(
             key: "T8WN-3KQ5-ZR2D-H6VB-9PXE-M4CJ-W7FA-2LTN-Q5RG-8DHK-X3MV-6BZP-4NYQ",
             unconfirmed: false)
           return
         }
-        next.mismatch = entry.uppercased() != "4NYQ"
-        if !next.mismatch, next.unconfirmed {
+        let mismatch = entry.uppercased() != "4NYQ"
+        if mismatch || !shown.unconfirmed {
+          show(shown, mismatch: mismatch)
+        } else {
           replacement = nil
           replaced = true
-        } else {
-          if !next.mismatch { next.unconfirmed = true }
-          replacement = next
         }
       #endif
+    }
+
+    // Keeps the key on screen after a wrong entry or a request without a definite answer.
+    private func show(_ shown: RecoveryKeyReplacement, mismatch: Bool) {
+      replacement = .init(
+        key: shown.key, unconfirmed: shown.unconfirmed || !mismatch, mismatch: mismatch)
+      // The notice announces itself only when it first appears.
+      guard mismatch || shown.unconfirmed else { return }
+      let message = text(mismatch ? "revocation.mismatch" : "recoveryKeyReplacement.unconfirmed")
+      AccessibilityNotification.Announcement(message).post()
     }
 
     @ViewBuilder private func devices(_ account: AccountSession) -> some View {
