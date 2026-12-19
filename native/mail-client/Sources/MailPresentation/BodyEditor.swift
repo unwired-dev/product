@@ -12,7 +12,10 @@ import SwiftUI
 final class BodyEditor: NSObject {
   private weak var model: ComposerModel?
   #if os(macOS)
-    let view = NSTextView()
+    let view = DraftTextView()
+    /// The style of the next typed text, after a command at the caret or a new line.
+    private var pending: Draft.Span?
+    private var replacement: (range: NSRange, style: Draft.Span)?
     var text: String { view.string }
     var selectionEnd: Int? { view.hasMarkedText() ? nil : NSMaxRange(view.selectedRange()) }
   #else
@@ -44,7 +47,8 @@ final class BodyEditor: NSObject {
       view.allowsUndo = true
       view.isAutomaticLinkDetectionEnabled = false
       view.drawsBackground = false
-      view.font = .systemFont(ofSize: 15)
+      view.textContainerInset = .zero
+      view.textContainer?.lineFragmentPadding = 0
       view.string = model.draft.body.text
     #else
       view.allowsEditingTextAttributes = false
@@ -58,6 +62,9 @@ final class BodyEditor: NSObject {
     #endif
     view.isEditable = model.draft.body.supportsNativeEditing
     view.delegate = self
+    #if os(macOS)
+      render()
+    #endif
   }
 
   func mount() { mounted = true }
@@ -90,9 +97,17 @@ final class BodyEditor: NSObject {
     let undo = view.undoManager
     if undo?.isUndoing != true && undo?.isRedoing != true {
       let previous = model.draft.body
-      model.edit { $0.body = try $0.body.editing(text, replacing: range) }
+      #if os(macOS)
+        let style = replacement?.style ?? Draft.Span("")
+        model.edit { $0.body = try $0.body.typing(text, replacing: range, style: style) }
+      #else
+        model.edit { $0.body = try $0.body.editing(text, replacing: range) }
+      #endif
       if model.draft.body != previous { undoBody(previous) }
     }
+    #if os(macOS)
+      render()
+    #endif
     view.invalidateIntrinsicContentSize()
   }
 
@@ -102,6 +117,9 @@ final class BodyEditor: NSObject {
       guard let model = editor.model, editor.mounted else { return }
       editor.undoBody(model.draft.body)
       model.edit { $0.body = previous }
+      #if os(macOS)
+        editor.render()
+      #endif
     }
   }
 
@@ -122,6 +140,7 @@ final class BodyEditor: NSObject {
     #if os(macOS)
       view.string = model.draft.body.text
       view.setSelectedRange(range)
+      render()
     #else
       view.text = model.draft.body.text
       view.selectedRange = range
@@ -132,12 +151,276 @@ final class BodyEditor: NSObject {
 
 #if os(macOS)
   extension BodyEditor: NSTextViewDelegate {
-    func textDidChange(_ notification: Notification) { changed() }
+    func textView(
+      _ textView: NSTextView, shouldChangeTextIn range: NSRange, replacementString text: String?
+    ) -> Bool {
+      guard let model, let text, let target = Range(range), textView.undoManager?.isUndoing != true,
+        textView.undoManager?.isRedoing != true
+      else { return true }
+      let body = model.draft.body
+      // Return in an empty list item, quote or code line ends it.
+      if text == "\n", range.length == 0, let index = body.blocks(in: target).first,
+        body.lines[index].isEmpty, body[index].kind.continues
+      {
+        choose(body[index].kind)
+        return false
+      }
+      replacement = (range, pending ?? body.typingStyle(at: target))
+      return true
+    }
+
+    func textDidChange(_ notification: Notification) {
+      let typed = replacement
+      changed(replacing: typed?.range)
+      replacement = nil
+      // A new line has no text to take its style from.
+      if var style = typed?.style, let model, let selection, selection.isEmpty,
+        let index = model.draft.body.blocks(in: selection).first,
+        model.draft.body.lines[index].isEmpty
+      {
+        style.link = nil
+        pending = style
+        track()
+      }
+    }
+
+    func textViewDidChangeSelection(_ notification: Notification) {
+      pending = nil
+      track()
+    }
+
+    func textView(_ textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+      guard selector == #selector(NSResponder.cancelOperation), let model,
+        model.placement(compact: false) == .dock
+      else { return false }
+      Task { await model.perform(.close) }
+      return true
+    }
+
+    /// Adds or removes a mark on the selected text, or on the text typed next.
+    func toggle(_ mark: Draft.Span.Mark) {
+      guard let model, let selection, view.isEditable else { return }
+      if selection.isEmpty {
+        var style = pending ?? model.draft.body.typingStyle(at: selection)
+        style.set(mark, on: style.marks?.contains(mark) != true)
+        pending = style
+        track()
+      } else {
+        format(model.draft.body.toggling(mark, in: selection))
+      }
+    }
+
+    /// Gives the selected blocks a kind, or makes them body text when they all have it.
+    func choose(_ kind: Draft.Block.Kind) {
+      guard let model, let selection, view.isEditable else { return }
+      format(model.draft.body.toggling(kind, in: selection))
+    }
+
+    /// Selects a link's text, which the body then marks while the Link Editor has focus.
+    func show(_ link: DraftLink) {
+      view.setSelectedRange(NSRange(link.range))
+      view.scrollRangeToVisible(view.selectedRange())
+    }
+
+    /// The first line of the selection, in the view.
+    var selectedRect: CGRect {
+      guard let layout = view.layoutManager, let container = view.textContainer else { return .zero }
+      let glyphs = layout.glyphRange(
+        forCharacterRange: view.selectedRange(), actualCharacterRange: nil)
+      var rect = CGRect.zero
+      layout.enumerateEnclosingRects(
+        forGlyphRange: glyphs, withinSelectedGlyphRange: glyphs, in: container
+      ) { line, stop in
+        rect = line
+        stop.pointee = true
+      }
+      return rect
+    }
+
+    /// Changes a link of `source`, the body its editor opened on.
+    func link(_ link: DraftLink, of source: [Draft.Block], text: String, to destination: String?) {
+      guard let model, view.isEditable, model.draft.body == source else { return }
+      model.edit { $0.body = try $0.body.linking(link, text: text, to: destination) }
+      guard model.draft.body != source else { return }
+      replace(body: source, caret: link.range.lowerBound + text.utf16.count)
+    }
+
+    private func format(_ body: [Draft.Block]) {
+      guard let model, body != model.draft.body else { return }
+      let previous = model.draft.body
+      view.breakUndoCoalescing()
+      model.edit { $0.body = body }
+      guard model.draft.body != previous else { return }
+      undoBody(previous)
+      render()
+    }
+
+    /// Tells the format bar what the selection holds.
+    private func track() {
+      guard let model, let selection else { return }
+      let body = model.draft.body
+      guard text.utf8.elementsEqual(body.text.utf8) else { return }
+      var format = ComposerModel.BodyFormat()
+      format.marks = pending.map { Set($0.marks ?? []) } ?? body.marks(in: selection)
+      format.kind = body.blocks(in: selection).first.map { body[$0].kind } ?? .paragraph
+      format.link = body.link(at: selection)
+      if model.format != format { model.format = format }
+    }
+
+    /// Draws the body's semantic styles in the plain text view, which never stores them itself.
+    private func render() {
+      guard let model, let storage = view.textStorage else { return }
+      let body = model.draft.body
+      guard storage.string.utf8.elementsEqual(body.text.utf8) else { return }
+      storage.beginEditing()
+      for (index, line) in body.lines.enumerated() {
+        let block = body[index]
+        // An empty line between two written lines is the gap between paragraphs.
+        let gap =
+          line.isEmpty && block.kind == .paragraph && index > 0 && index + 1 < body.count
+          && body[index - 1].spans?.isEmpty == false && body[index + 1].spans?.isEmpty == false
+        let end = min(line.upperBound + 1, storage.length)
+        storage.setAttributes(
+          attributes(block, gap: gap), range: NSRange(line.lowerBound..<end))
+        var start = line.lowerBound
+        for span in block.spans ?? [] {
+          let next = start + span.text.utf16.count
+          if span.marks != nil || span.link != nil {
+            storage.addAttributes(attributes(block, span), range: NSRange(start..<next))
+          }
+          start = next
+        }
+      }
+      storage.endEditing()
+      let numbers = body.listNumbers
+      view.markers = zip(body.lines, body).enumerated().compactMap { index, item in
+        guard item.1.kind.isList else { return nil }
+        return (item.0.lowerBound, numbers[index] == 0 ? "•" : "\(numbers[index]).")
+      }
+      // The line after the last newline has no text and takes the typing attributes.
+      if let last = body.last, last.spans?.isEmpty == true {
+        view.typingAttributes = attributes(last, gap: false)
+      }
+      view.needsDisplay = true
+      track()
+    }
+
+    private func attributes(_ block: Draft.Block, gap: Bool) -> [NSAttributedString.Key: Any] {
+      let window = model?.placement(compact: false) == .window
+      let line = gap ? (window ? 14 : 12) : lineHeight(block.kind)
+      let font = font(block.kind, marks: [])
+      let style = NSMutableParagraphStyle()
+      style.minimumLineHeight = line
+      style.maximumLineHeight = line
+      if block.kind.isList {
+        let indent = DraftTextView.listIndent * CGFloat((block.indent ?? 0) + 1)
+        style.firstLineHeadIndent = indent
+        style.headIndent = indent
+      }
+      switch block.align {
+      case .center: style.alignment = .center
+      case .right: style.alignment = .right
+      case .justify: style.alignment = .justified
+      case nil: break
+      }
+      return [
+        .font: font, .foregroundColor: NSColor.labelColor, .paragraphStyle: style,
+        // AppKit puts the space a line height adds above the text. The frames center the text.
+        .baselineOffset: gap ? 0 : max(0, (line - font.ascender + font.descender) / 2),
+      ]
+    }
+
+    private func attributes(_ block: Draft.Block, _ span: Draft.Span) -> [NSAttributedString.Key:
+      Any]
+    {
+      let marks = Set(span.marks ?? [])
+      var result: [NSAttributedString.Key: Any] = [.font: font(block.kind, marks: marks)]
+      if marks.contains(.underline) || span.link != nil {
+        result[.underlineStyle] = NSUnderlineStyle.single.rawValue
+      }
+      if marks.contains(.strikethrough) {
+        result[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
+      }
+      return result
+    }
+
+    private func lineHeight(_ kind: Draft.Block.Kind) -> CGFloat {
+      switch kind {
+      case .heading1: 34
+      case .heading2: 30
+      case .heading3: 28
+      default: 22
+      }
+    }
+
+    private func font(_ kind: Draft.Block.Kind, marks: Set<Draft.Span.Mark>) -> NSFont {
+      let (size, weight): (CGFloat, NSFont.Weight) =
+        switch kind {
+        case .heading1: (26, .bold)
+        case .heading2: (22, .bold)
+        case .heading3: (19, .semibold)
+        default: (15, .regular)
+        }
+      let bold = marks.contains(.bold) ? NSFont.Weight.bold : weight
+      let font =
+        kind == .code || marks.contains(.code)
+        ? NSFont.monospacedSystemFont(ofSize: size, weight: bold)
+        : NSFont.systemFont(ofSize: size, weight: bold)
+      guard kind == .quote || marks.contains(.italic) else { return font }
+      let italic = font.fontDescriptor.withSymbolicTraits(
+        font.fontDescriptor.symbolicTraits.union(.italic))
+      return NSFont(descriptor: italic, size: size) ?? font
+    }
+  }
+
+  final class DraftTextView: NSTextView {
+    static let listIndent: CGFloat = 24
+    /// The first character of each list item and what it shows before its text.
+    var markers = [(offset: Int, text: String)]()
+
+    override func draw(_ dirtyRect: NSRect) {
+      super.draw(dirtyRect)
+      guard !markers.isEmpty, let layoutManager, let storage = textStorage else { return }
+      for marker in markers {
+        // The text's first line, or the empty line after the last newline.
+        let last = marker.offset >= storage.length
+        let glyph = layoutManager.glyphIndexForCharacter(at: marker.offset)
+        let line =
+          last
+          ? layoutManager.extraLineFragmentRect
+          : layoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+        guard line.intersects(dirtyRect) else { continue }
+        let attributes =
+          last ? typingAttributes : storage.attributes(at: marker.offset, effectiveRange: nil)
+        let style = attributes[.paragraphStyle] as? NSParagraphStyle
+        let font = attributes[.font] as? NSFont ?? .systemFont(ofSize: 15)
+        let text = NSAttributedString(
+          string: marker.text, attributes: [.font: font, .foregroundColor: NSColor.labelColor])
+        let size = text.size()
+        text.draw(
+          at: NSPoint(
+            x: line.minX + (style?.headIndent ?? Self.listIndent) - size.width - 6,
+            y: line.minY + (line.height - size.height) / 2))
+      }
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+      let marks: [String: Draft.Span.Mark] = ["b": .bold, "i": .italic, "u": .underline]
+      guard window?.firstResponder === self,
+        event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting(.capsLock)
+          == .command,
+        let mark = marks[event.charactersIgnoringModifiers?.lowercased() ?? ""]
+      else { return super.performKeyEquivalent(with: event) }
+      (delegate as? BodyEditor)?.toggle(mark)
+      return true
+    }
   }
 
   struct NativeBody: NSViewRepresentable {
     let editor: BodyEditor
     let label: String
+    /// The visible part of the page, so that a click below the text also places the caret.
+    let minHeight: CGFloat
     func makeCoordinator() -> BodyEditor { editor }
     func makeNSView(context: Context) -> NSTextView {
       editor.mount()
@@ -154,7 +437,7 @@ final class BodyEditor: NSObject {
       else { return nil }
       container.containerSize = CGSize(width: width, height: .greatestFiniteMagnitude)
       layout.ensureLayout(for: container)
-      return CGSize(width: width, height: max(100, layout.usedRect(for: container).height + 24))
+      return CGSize(width: width, height: max(minHeight, layout.usedRect(for: container).height))
     }
   }
 #else

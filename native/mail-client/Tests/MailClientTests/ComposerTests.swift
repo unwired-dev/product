@@ -147,6 +147,50 @@ private let sender = Draft.Sender(
   #expect(edit.first?.spans?.first?.marks == [.bold] && edit.text == "Hi Mara!\n👋")
 }
 
+@Test func formattingChangesOnlyTheSelectedTextAndBlocks() throws {
+  var body = Draft.paragraphs("One two\nThree")
+  body = body.toggling(.bold, in: 4..<10)
+  #expect(body[0].spans?.map(\.marks) == [nil, [.bold]])
+  #expect(body[1].spans?.map(\.text) == ["Th", "ree"])
+  #expect(body.marks(in: 4..<10) == [.bold] && body.marks(in: 3..<10).isEmpty)
+  #expect(body.toggling(.bold, in: 4..<10) == Draft.paragraphs("One two\nThree"))
+  let list = body.toggling(.numbered, in: 0..<9)
+  #expect(list.map(\.kind) == [.numbered, .numbered] && list.listNumbers == [1, 2])
+  #expect(list.toggling(.numbered, in: 0..<9) == body)
+  // The style before the caret continues, and a new line keeps the list but not a heading.
+  let typed = try list.typing(
+    "One two!\n\nThree", replacing: nil, style: list.typingStyle(at: 7..<7))
+  #expect(typed.map(\.kind) == [.numbered, .numbered, .numbered])
+  #expect(typed[0].spans?.last?.text == "two!" && typed[0].spans?.last?.marks == [.bold])
+  let heading = Draft.paragraphs("Title").toggling(.heading1, in: 0..<0)
+  let after = try heading.typing(
+    "Title\n", replacing: NSRange(location: 5, length: 0), style: Draft.Span(""))
+  #expect(after.map(\.kind) == [.heading1, .paragraph])
+  let before = try heading.typing(
+    "\nTitle", replacing: NSRange(location: 0, length: 0), style: Draft.Span(""))
+  #expect(before.map(\.kind) == [.paragraph, .heading1])
+}
+
+@Test func linksOpenAtTheCaretAndRejectUnsafeDestinations() throws {
+  let body = Draft.paragraphs("See the plan")
+  #expect(body.link(at: 5..<5) == nil)
+  let chosen = try #require(body.link(at: 8..<12))
+  #expect(chosen.text == "plan" && chosen.destination.isEmpty)
+  let linked = try body.linking(chosen, text: "new plan", to: "https://example.org/plan")
+  #expect(linked.text == "See the new plan")
+  let link = try #require(linked.link(at: 10..<10))
+  #expect(link.range == 8..<16 && link.destination == "https://example.org/plan")
+  // Text typed after a link is not part of it.
+  #expect(linked.typingStyle(at: 16..<16).link == nil)
+  #expect(linked.typingStyle(at: 10..<10).link == link.destination)
+  #expect(try linked.linking(link, text: link.text, to: nil).text == linked.text)
+  #expect(try linked.linking(link, text: link.text, to: nil).link(at: 10..<10) == nil)
+  #expect(DraftLink.destination(" mailto:ana@example.org ") == "mailto:ana@example.org")
+  for unsafe in ["javascript:alert(1)", "example.org", "https://", "https:///x", "https://a b"] {
+    #expect(DraftLink.destination(unsafe) == nil)
+  }
+}
+
 #if os(macOS)
   import AppKit
   @testable import PrivateInbox
@@ -206,7 +250,12 @@ private let sender = Draft.Sender(
     let newMessage = catalog.text("drafts.newMessage")
     #expect(model.needsRecipient && model.title(in: .dock, catalog: catalog) == newMessage)
     model.edit { $0.subject = "Plans" }
-    #expect(model.title(in: .dock, catalog: catalog) == "Plans")
+    #expect(model.title(in: .dock, catalog: catalog) == newMessage)
+    let reply = sender.response(
+      .replyAll, message: "one", thread: nil, subject: "Plans", headers: [:], received: "Sunday",
+      readable: "When?")
+    model.edit { $0.response = reply.response }
+    #expect(model.title(in: .dock, catalog: catalog) == catalog.text("message.replyAll"))
     #expect(model.title(in: .window, catalog: catalog) == newMessage)
     model.enter("guest@example.org", in: .to, finish: true)
     #expect(!model.needsRecipient)
@@ -223,6 +272,59 @@ private let sender = Draft.Sender(
     #expect(model.draft.attachments?.count == 1 && added.type == "application/pdf")
     #expect(added.state == .complete && model.notice == nil)
     model.tearDown()
+  }
+
+  @Test @MainActor func formatBarFollowsTheEditorAndItsUndo() async throws {
+    let model = try await openComposer(DraftFixture())
+    let (editor, view) = (model.editor, model.editor.view)
+    let window = NSWindow()
+    window.contentView = view
+    defer { model.tearDown() }
+    func type(_ text: String) { view.insertText(text, replacementRange: view.selectedRange()) }
+    type("Plans ")
+    editor.toggle(.bold)
+    #expect(model.format.marks == [.bold])
+    type("now")
+    #expect(model.draft.body[0].spans?.map(\.text) == ["Plans ", "now"])
+    #expect(model.draft.body[0].spans?.last?.marks == [.bold] && model.format.marks == [.bold])
+    type("\n")
+    editor.choose(.bulleted)
+    type("First")
+    type("\n")
+    #expect(model.draft.body.map(\.kind) == [.paragraph, .bulleted, .bulleted])
+    #expect(model.format.kind == .bulleted && view.markers.count == 2)
+    // Return in an empty item ends the list without adding a line.
+    type("\n")
+    #expect(model.draft.body.map(\.kind) == [.paragraph, .bulleted, .paragraph])
+    #expect(model.format.kind == .paragraph && view.string == "Plans now\nFirst\n")
+    // Choosing a list again turns it off, and Command-B works while the body has focus.
+    view.setSelectedRange(NSRange(location: 2, length: 0))
+    editor.choose(.numbered)
+    #expect(model.draft.body[0].kind == .numbered && model.format.kind == .numbered)
+    editor.choose(.numbered)
+    #expect(model.draft.body[0].kind == .paragraph && model.format.kind == .paragraph)
+    window.makeFirstResponder(view)
+    let bold = try #require(
+      NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,
+        windowNumber: window.windowNumber, context: nil, characters: "b",
+        charactersIgnoringModifiers: "b", isARepeat: false, keyCode: 11))
+    #expect(window.performKeyEquivalent(with: bold) && model.format.marks == [.bold])
+    #expect(window.performKeyEquivalent(with: bold) && model.format.marks.isEmpty)
+    view.setSelectedRange(NSRange(location: 0, length: 5))
+    let plain = model.draft.body
+    // The test runs in one event, whose changes AppKit would undo together.
+    let undo = try #require(view.undoManager)
+    undo.removeAllActions()
+    editor.toggle(.italic)
+    #expect(model.format.marks == [.italic] && model.draft.body != plain)
+    undo.undo()
+    #expect(model.draft.body == plain && view.string == plain.text)
+    undo.removeAllActions()
+    let link = try #require(model.format.link)
+    editor.link(link, of: plain, text: "Plan", to: "https://example.org/")
+    #expect(view.string == "Plan now\nFirst\n")
+    #expect(model.draft.body[0].spans?.first?.link == "https://example.org/")
   }
 
   @Test @MainActor func draftCommandsUseOnlyTheirOwnEditorAndConfirmDeletion() async throws {

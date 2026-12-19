@@ -1,0 +1,745 @@
+#if os(macOS)
+  import MailDomain
+  import MailEngine
+  import SwiftUI
+
+  /// The Mac composer: the overlay docked under the reader, or a New Message window, whose title
+  /// bar holds its header.
+  struct MacComposeForm: View {
+    @Bindable var model: ComposerModel
+    let catalog: InterfaceCatalog
+    let placement: ComposerModel.Placement
+    let focus: (ComposerTextView) -> Void
+    @Environment(\.colorScheme) private var scheme
+    @FocusState private var field: Draft.Field?
+    @State private var linking = false
+    private var colors: MailColors { MailColors(scheme: scheme) }
+    private func label(_ name: String) -> String { catalog.text("drafts." + name) }
+    private func perform(_ action: ComposerModel.Action) { Task { await model.perform(action) } }
+
+    var body: some View {
+      VStack(spacing: 0) {
+        if placement == .window {
+          titleBar
+          rule
+        } else {
+          header
+        }
+        MacFormatBar(model: model, catalog: catalog, linking: $linking)
+        if placement == .window { rule }
+        MacComposerBody(
+          model: model, catalog: catalog, inset: placement == .window ? 20 : 12, linking: $linking
+        ) { focus(model.editor.view) }
+        MacComposerFields(model: model, catalog: catalog, field: $field)
+          .padding(.bottom, placement == .window ? 6 : 0)
+        if placement != .window {
+          rule
+          HStack {
+            MacSenderMenu(model: model, catalog: catalog)
+            Spacer()
+            MacSendButton(model: model, catalog: catalog)
+          }
+          .padding(.leading, 24).padding(.trailing, 16).padding(.top, 8).padding(.bottom, 12)
+        }
+      }
+      .font(.system(size: 13)).foregroundStyle(colors.primary)
+      .disabled(model.busy)
+      .background(colors.content)
+      .onExitCommand { if placement == .dock { perform(.close) } }
+      .accessibilityAction(.escape) { if placement == .dock { perform(.close) } }
+      .onAppear { if model.needsRecipient { field = .to } else { focus(model.editor.view) } }
+      .onChange(of: field) { previous, _ in
+        if let previous { model.enter(model.draft[entry: previous], in: previous, finish: true) }
+      }
+      .alert(
+        label("saveQuestion"),
+        isPresented: Binding(
+          get: { model.question }, set: { if !$0 { model.dismissQuestion() } })
+      ) {
+        Button(label("saveAction")) { perform(.save) }
+        Button(label("dontSave"), role: .destructive) { perform(.discard) }
+        Button(catalog.text("common.cancel"), role: .cancel) { model.keepEditing() }
+      } message: {
+        Text(label("saveQuestionDetail"))
+      }
+      .confirmationDialog(label("discardConfirm"), isPresented: $model.confirmingDiscard) {
+        Button(label("discardDraft"), role: .destructive) { perform(.discard) }
+      }
+      .dropDestination(for: URL.self) { urls, _ in
+        guard model.accepts(dropped: urls) else { return false }
+        Task { await model.attach(urls) }
+        return true
+      }
+      .fileImporter(isPresented: $model.picking, allowedContentTypes: [.data]) { result in
+        Task { await model.imported(result) }
+      }
+    }
+
+    private var rule: some View { colors.separator.frame(height: 1) }
+
+    private var title: some View {
+      Text(model.title(in: placement, catalog: catalog)).fontWeight(.semibold).lineLimit(1)
+        .frame(maxWidth: .infinity, alignment: .leading).accessibilityAddTraits(.isHeader)
+    }
+
+    private var header: some View {
+      HStack(spacing: 8) {
+        title
+        if model.canExpand {
+          MacBarButton(label("expand"), symbol: "arrow.up.left.and.arrow.down.right") {
+            perform(.expand)
+          }
+        }
+        MacBarButton(label("discardDraft"), symbol: "trash") { model.confirmingDiscard = true }
+      }
+      .padding(.leading, 32).padding(.trailing, 16).padding(.top, 10).padding(.bottom, 2)
+    }
+
+    private var titleBar: some View {
+      HStack(spacing: 10) {
+        title
+        if let commands = model.commands {
+          MacCommandButton(catalog: catalog, compact: true, action: commands)
+        }
+        MacSenderMenu(model: model, catalog: catalog).layoutPriority(1)
+        Menu {
+          Button(label("discard"), role: .destructive) { model.confirmingDiscard = true }
+        } label: {
+          Image(systemName: "ellipsis").font(.system(size: 14)).accessibilityHidden(true)
+            .frame(width: 32, height: 28).contentShape(Rectangle())
+        }
+        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+        .accessibilityLabel(label("actions")).help(label("actions"))
+        MacSendButton(model: model, catalog: catalog)
+      }
+      // The window controls sit in the leading space.
+      .padding(.leading, 98).padding(.trailing, 17).padding(.top, 2).frame(height: 52)
+    }
+  }
+
+  private struct MacBarButton: View {
+    let title, symbol: String
+    let size: CGFloat
+    let action: () -> Void
+
+    init(_ title: String, symbol: String, size: CGFloat = 14, action: @escaping () -> Void) {
+      self.title = title
+      self.symbol = symbol
+      self.size = size
+      self.action = action
+    }
+
+    var body: some View {
+      Button(action: action) { Image(systemName: symbol).accessibilityHidden(true) }
+        .buttonStyle(MacBarStyle(on: false, size: size)).accessibilityLabel(title).help(title)
+    }
+  }
+
+  private struct MacBarStyle: ButtonStyle {
+    let on: Bool
+    let size: CGFloat
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.isEnabled) private var enabled
+    @State private var hovered = false
+
+    func makeBody(configuration: Configuration) -> some View {
+      let colors = MailColors(scheme: scheme)
+      configuration.label.font(.system(size: size)).foregroundStyle(colors.primary)
+        .frame(width: 32, height: 28)
+        .background(
+          on || configuration.isPressed ? colors.selection : hovered ? colors.quiet : .clear,
+          in: .rect(cornerRadius: 6)
+        )
+        // Not by fill alone, so that a control that is on also shows without color.
+        .overlay {
+          if on { RoundedRectangle(cornerRadius: 6).strokeBorder(colors.ink, lineWidth: 2) }
+        }
+        .opacity(enabled ? 1 : 0.35).contentShape(Rectangle())
+        .onHover { hovered = enabled && $0 }
+    }
+  }
+
+  private struct MacBarToggle: ToggleStyle {
+    func makeBody(configuration: Configuration) -> some View {
+      Button {
+        configuration.isOn.toggle()
+      } label: {
+        configuration.label.labelStyle(.iconOnly)
+      }
+      .buttonStyle(MacBarStyle(on: configuration.isOn, size: 17))
+    }
+  }
+
+  /// Text style, marks, lists, link and files. Every control follows the body's selection.
+  private struct MacFormatBar: View {
+    let model: ComposerModel
+    let catalog: InterfaceCatalog
+    @Binding var linking: Bool
+    @Environment(\.colorScheme) private var scheme
+    private var editor: BodyEditor { model.editor }
+    private func label(_ name: String) -> String { catalog.text("drafts." + name) }
+
+    private static let marks: [(Draft.Span.Mark, String)] = [
+      (.bold, "bold"), (.italic, "italic"), (.underline, "underline"),
+      (.strikethrough, "strikethrough"),
+    ]
+    private static let lists: [(Draft.Block.Kind, String)] = [
+      (.bulleted, "list.bullet"), (.numbered, "list.number"),
+    ]
+
+    var body: some View {
+      HStack(spacing: 4) {
+        Group {
+          MacTextStyleMenu(model: model, catalog: catalog)
+          separator
+          ForEach(Self.marks, id: \.0) { mark, symbol in
+            toggle(label("marks." + mark.rawValue), symbol, on: model.format.marks.contains(mark)) {
+              editor.toggle(mark)
+            }
+          }
+          separator
+          ForEach(Self.lists, id: \.0) { kind, symbol in
+            toggle(label("blocks." + kind.rawValue), symbol, on: model.format.kind == kind) {
+              editor.choose(kind)
+            }
+          }
+          MacBarButton(
+            label(model.format.link?.destination == "" ? "link.add" : "link.edit"), symbol: "link"
+          ) {
+            guard let link = model.format.link else { return }
+            editor.show(link)
+            linking = true
+          }
+          .disabled(model.format.link == nil)
+        }
+        .disabled(!model.draft.body.supportsNativeEditing)
+        Spacer(minLength: 0)
+        MacBarButton(label("assets.attachFile"), symbol: "paperclip") { model.picking = true }
+          .keyboardShortcut("a", modifiers: [.command, .shift])
+        if !model.templates.isEmpty { templates }
+      }
+      .padding(.leading, 24).padding(.trailing, 16).padding(.vertical, 4)
+      .accessibilityElement(children: .contain).accessibilityLabel(label("formatting"))
+    }
+
+    private var separator: some View {
+      MailColors(scheme: scheme).separator.frame(width: 1, height: 16)
+    }
+
+    private func toggle(
+      _ title: String, _ symbol: String, on: Bool, action: @escaping () -> Void
+    ) -> some View {
+      Toggle(title, systemImage: symbol, isOn: Binding(get: { on }, set: { _ in action() }))
+        .toggleStyle(MacBarToggle()).help(title)
+    }
+
+    private var templates: some View {
+      Menu {
+        ForEach(model.templates) { template in
+          Button(template.name) { model.insert(template) }
+        }
+      } label: {
+        Image(systemName: "doc.on.doc").font(.system(size: 14)).accessibilityHidden(true)
+          .frame(width: 32, height: 28).contentShape(Rectangle())
+      }
+      .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+      .accessibilityLabel(label("templates.menu")).help(label("templates.menu"))
+    }
+  }
+
+  private struct MacTextStyleMenu: View {
+    let model: ComposerModel
+    let catalog: InterfaceCatalog
+    @Environment(\.colorScheme) private var scheme
+
+    private func name(_ kind: Draft.Block.Kind) -> String {
+      catalog.text("drafts.blocks." + (kind == .paragraph ? "body" : kind.rawValue))
+    }
+
+    var body: some View {
+      let kind = model.format.kind
+      Menu {
+        Picker(
+          catalog.text("drafts.textStyle"),
+          selection: Binding(
+            get: { kind }, set: { if $0 != model.format.kind { model.editor.choose($0) } })
+        ) {
+          ForEach(
+            [Draft.Block.Kind.paragraph, .heading1, .heading2, .heading3, .quote, .code], id: \.self
+          ) { Text(name($0)).tag($0) }
+        }
+        .pickerStyle(.inline).labelsHidden()
+      } label: {
+        HStack(spacing: 6) {
+          Image(systemName: "textformat").font(.system(size: 11)).accessibilityHidden(true)
+          // A table has no text style. A list is body text, whose own button shows it, so that the
+          // bar keeps its place under the pointer.
+          Text(kind == .table ? "" : name(kind.isList ? .paragraph : kind)).lineLimit(1)
+          Image(systemName: "chevron.up.chevron.down").font(.system(size: 9))
+            .foregroundStyle(MailColors(scheme: scheme).secondary).accessibilityHidden(true)
+        }
+        .padding(.leading, 8).padding(.trailing, 6).frame(height: 28).contentShape(Rectangle())
+      }
+      .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+      .accessibilityLabel(catalog.text("drafts.textStyle")).accessibilityValue(name(kind))
+      .help(catalog.text("drafts.textStyle"))
+    }
+  }
+
+  /// Opens on the link at the caret, or on selected text to link.
+  private struct MacLinkEditor: View {
+    let link: DraftLink
+    let source: [Draft.Block]
+    let model: ComposerModel
+    let catalog: InterfaceCatalog
+    let close: () -> Void
+    @Environment(\.colorScheme) private var scheme
+    @FocusState private var focused: Bool
+    @State private var text: String
+    @State private var destination: String
+    @State private var checked = false
+
+    init(
+      link: DraftLink, source: [Draft.Block], model: ComposerModel, catalog: InterfaceCatalog,
+      close: @escaping () -> Void
+    ) {
+      self.link = link
+      self.source = source
+      self.model = model
+      self.catalog = catalog
+      self.close = close
+      _text = State(initialValue: link.text)
+      _destination = State(initialValue: link.destination)
+    }
+
+    private func label(_ name: String) -> String { catalog.text("drafts.link." + name) }
+    private var target: String? {
+      text.allSatisfy(\.isWhitespace) ? nil : DraftLink.destination(destination)
+    }
+
+    private func finish(_ text: String, _ destination: String?) {
+      model.editor.link(link, of: source, text: text, to: destination)
+      close()
+    }
+
+    private func apply() {
+      checked = true
+      if let target { finish(text, target) }
+    }
+
+    var body: some View {
+      let colors = MailColors(scheme: scheme)
+      let invalid =
+        checked && !destination.allSatisfy(\.isWhitespace)
+        && DraftLink.destination(destination) == nil
+      VStack(alignment: .leading, spacing: 10) {
+        row("text", $text)
+        row("destination", $destination, prompt: label("placeholder")).focused($focused)
+        Text(label(invalid ? "invalid" : "hint")).font(.system(size: 11))
+          .foregroundStyle(invalid ? colors.destructive : colors.primary)
+          .fixedSize(horizontal: false, vertical: true)
+        HStack(spacing: 8) {
+          Spacer()
+          if !link.destination.isEmpty {
+            Button(label("remove"), role: .destructive) { finish(link.text, nil) }
+              .buttonStyle(MacFilledStyle(prominent: false))
+          }
+          Button(label("apply"), action: apply).keyboardShortcut(.defaultAction)
+            .buttonStyle(MacFilledStyle(prominent: true)).disabled(target == nil)
+        }
+      }
+      .font(.system(size: 13)).padding(14).frame(width: 340)
+      .background(colors.panel.opacity(0.92))
+      .onSubmit(apply).onExitCommand(perform: close)
+      .onAppear { focused = true }
+      .onChange(of: focused) { if !focused { checked = true } }
+      .onChange(of: invalid) {
+        if invalid { AccessibilityNotification.Announcement(label("invalid")).post() }
+      }
+    }
+
+    private func row(_ name: String, _ value: Binding<String>, prompt: String = "") -> some View {
+      HStack(spacing: 8) {
+        Text(label(name)).frame(width: 36, alignment: .leading).accessibilityHidden(true)
+        TextField(label(name), text: value, prompt: Text(prompt)).textFieldStyle(.plain)
+          .padding(.horizontal, 8).frame(height: 26)
+          .background(MailColors(scheme: scheme).quiet, in: .rect(cornerRadius: 6))
+      }
+    }
+  }
+
+  private struct MacComposerBody: View {
+    let model: ComposerModel
+    let catalog: InterfaceCatalog
+    /// The space above the first line.
+    let inset: CGFloat
+    @Binding var linking: Bool
+    let focusBody: () -> Void
+    @State private var height: CGFloat = 0
+
+    var body: some View {
+      ScrollView {
+        VStack(alignment: .leading, spacing: 10) {
+          if !model.draft.body.supportsNativeEditing {
+            Text(catalog.text("drafts.unsupportedBody"))
+          }
+          NativeBody(
+            editor: model.editor, label: catalog.text("drafts.body"),
+            minHeight: extras ? 100 : max(22, height - inset - 12)
+          )
+          .popover(
+            isPresented: $linking,
+            attachmentAnchor: .rect(.rect(linking ? model.editor.selectedRect : .zero)),
+            arrowEdge: .bottom
+          ) {
+            if let link = model.format.link {
+              MacLinkEditor(link: link, source: model.draft.body, model: model, catalog: catalog) {
+                linking = false
+                focusBody()
+              }
+            }
+          }
+          ComposerSignature(model: model, catalog: catalog)
+          ComposerNotice(model: model, catalog: catalog)
+        }
+        .textFieldStyle(.plain)
+        .padding(.horizontal, 32).padding(.top, inset).padding(.bottom, 12)
+      }
+      .onGeometryChange(for: CGFloat.self) {
+        $0.size.height
+      } action: {
+        height = $0
+      }
+      .frame(minHeight: 60)
+    }
+
+    /// Whether anything follows the body in its page.
+    private var extras: Bool {
+      let draft = model.draft
+      return draft.signature != nil || draft.quoted != nil || model.offered != nil
+        || model.notice != nil || !draft.body.supportsNativeEditing
+    }
+  }
+
+  /// Attachments, Subject and the recipients, at the bottom of the composer.
+  private struct MacComposerFields: View {
+    let model: ComposerModel
+    let catalog: InterfaceCatalog
+    @FocusState.Binding var field: Draft.Field?
+    @Environment(\.colorScheme) private var scheme
+    @State private var height: CGFloat = 0
+    private var draft: Draft { model.draft }
+    private func label(_ name: String) -> String { catalog.text("drafts." + name) }
+
+    var body: some View {
+      // Many files or recipients scroll, so that the body keeps its place.
+      ScrollView {
+        VStack(alignment: .leading, spacing: 0) {
+          if let files = draft.attachments, !files.isEmpty {
+            MacFlow(spacing: 8, lineSpacing: 8) {
+              ForEach(files, id: \.id) { file in
+                MacAttachment(file: file, catalog: catalog) { model.remove(file) }
+              }
+            }
+            .padding(.bottom, 12)
+          }
+          MacFieldRow(title: label("subject")) {
+            TextField(
+              label("subject"),
+              text: Binding(
+                get: { draft.subject }, set: { text in model.edit { $0.subject = text } }),
+              prompt: Text(verbatim: "")
+            )
+            .textFieldStyle(.plain).frame(height: 35)
+          }
+          ForEach(Draft.Field.allCases, id: \.self) { role in
+            if role != .bcc || model.copies {
+              MacRecipients(role: role, model: model, catalog: catalog, field: $field)
+            }
+          }
+          if model.needsRecipient {
+            Text(label("recipient.required")).font(.system(size: 11))
+              .foregroundStyle(MailColors(scheme: scheme).secondary)
+              .padding(.leading, 72).padding(.bottom, 8)
+          }
+        }
+        .padding(.horizontal, 24)
+        .onGeometryChange(for: CGFloat.self) {
+          $0.size.height
+        } action: {
+          height = $0
+        }
+      }
+      .scrollBounceBehavior(.basedOnSize)
+      .frame(maxHeight: height).fixedSize(horizontal: false, vertical: height <= 240)
+      .layoutPriority(height <= 240 ? 1 : 0)
+    }
+  }
+
+  /// A rule, then a label in the right-aligned column beside its value.
+  private struct MacFieldRow<Content: View>: View {
+    let title: String
+    @ViewBuilder let content: Content
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+      let colors = MailColors(scheme: scheme)
+      VStack(spacing: 0) {
+        colors.separator.frame(height: 1)
+        HStack(alignment: .top, spacing: 8) {
+          Text(verbatim: title + ":").foregroundStyle(colors.secondary).lineLimit(1)
+            .minimumScaleFactor(0.8)
+            .frame(width: 64, height: 35, alignment: .trailing).accessibilityHidden(true)
+          content.frame(maxWidth: .infinity, alignment: .leading)
+        }
+      }
+    }
+  }
+
+  private struct MacRecipients: View {
+    let role: Draft.Field
+    let model: ComposerModel
+    let catalog: InterfaceCatalog
+    @FocusState.Binding var field: Draft.Field?
+    @FocusState private var chosen: String?
+    @State private var hovered = false
+    @Environment(\.colorScheme) private var scheme
+    private var people: [Draft.Recipient] { model.draft[keyPath: role.recipients] }
+    private func label(_ name: String) -> String { catalog.text("drafts." + name) }
+
+    private func remove(_ person: Draft.Recipient) {
+      model.edit { $0[keyPath: role.recipients].removeAll { $0 == person } }
+      field = role
+    }
+
+    var body: some View {
+      let colors = MailColors(scheme: scheme)
+      let name = label("fields." + role.rawValue.lowercased())
+      MacFieldRow(title: name) {
+        VStack(alignment: .leading, spacing: 0) {
+          HStack(spacing: 8) {
+            MacFlow(spacing: 8, lineSpacing: 8, fillsLast: true) {
+              ForEach(people, id: \.address) { token($0, field: name) }
+              entry(name)
+            }
+            .padding(.vertical, 7.5)
+            if role == .cc, !model.copies {
+              Button(label("fields.bcc")) {
+                model.showCopies()
+                field = .bcc
+              }
+              .buttonStyle(.plain).foregroundStyle(colors.secondary)
+              .accessibilityLabel(label("showCcBcc"))
+              // The frames show no control here, so it appears with the pointer or the caret.
+              .opacity(hovered || field == .cc ? 1 : 0)
+            }
+          }
+          if let notice = model.notices[role] {
+            Text(label(notice == .duplicate ? "recipient.duplicate" : "recipient.invalid"))
+              .font(.system(size: 11)).foregroundStyle(colors.secondary).padding(.bottom, 8)
+          }
+        }
+      }
+      .contentShape(Rectangle()).onHover { hovered = $0 }
+    }
+
+    private func entry(_ name: String) -> some View {
+      TextField(
+        name,
+        text: Binding(get: { model.draft[entry: role] }, set: { model.enter($0, in: role) }),
+        prompt: Text(people.isEmpty ? label("addRecipients") : "")
+          .foregroundStyle(MailColors(scheme: scheme).secondary)
+      )
+      .textFieldStyle(.plain).autocorrectionDisabled().frame(height: 20)
+      .focused($field, equals: role)
+      .onSubmit { model.enter(model.draft[entry: role], in: role, finish: true) }
+      // Delete before the text selects the last recipient, and then removes it.
+      .onKeyPress(.delete) {
+        guard model.draft[entry: role].isEmpty, let last = people.last else { return .ignored }
+        chosen = last.address
+        return .handled
+      }
+    }
+
+    private func token(_ person: Draft.Recipient, field name: String) -> some View {
+      let colors = MailColors(scheme: scheme)
+      let selected = chosen == person.address
+      return Text(person.name ?? person.address).lineLimit(1).truncationMode(.middle)
+        .foregroundStyle(selected ? colors.accentOnFill : colors.primary)
+        .padding(.horizontal, 8).frame(height: 20)
+        .background(selected ? colors.accent : colors.quiet, in: .rect(cornerRadius: 6))
+        .contentShape(Rectangle()).help(person.address)
+        .focusable().focused($chosen, equals: person.address).focusEffectDisabled()
+        .onTapGesture { chosen = person.address }
+        .onDeleteCommand { remove(person) }
+        .contextMenu { Button(label("removeRecipient")) { remove(person) } }
+        .accessibilityElement(children: .ignore).accessibilityAddTraits(.isButton)
+        .accessibilityLabel(
+          catalog.text(
+            "drafts.recipientLabel",
+            values: [
+              "field": name,
+              "recipient": person.name.map { "\($0) <\(person.address)>" } ?? person.address,
+            ])
+        )
+        .accessibilityAction(named: label("removeRecipient")) { remove(person) }
+    }
+  }
+
+  private extension InterfaceCatalog {
+    func fileSize(_ bytes: Int) -> String {
+      func size(_ unit: Int) -> [String: String] {
+        let number = Double(bytes) / Double(unit)
+        return [
+          "size": number.formatted(.number.precision(.fractionLength(0...1)).locale(locale))
+        ]
+      }
+      if bytes < 1024 { return text("attachment.bytes", count: bytes, values: size(1)) }
+      return bytes < 1024 * 1024
+        ? text("attachment.kilobytes", values: size(1024))
+        : text("attachment.megabytes", values: size(1024 * 1024))
+    }
+  }
+
+  private struct MacAttachment: View {
+    let file: DraftAsset
+    let catalog: InterfaceCatalog
+    let remove: () -> Void
+    @Environment(\.colorScheme) private var scheme
+
+    /// "PDF · 291 KB", or why the file is not there yet.
+    private var detail: String {
+      guard file.state == .complete, let size = file.size else {
+        return catalog.text(
+          "drafts.assets.status." + (file.state == .importing ? "importing" : "notAdded"))
+      }
+      let type = URL(filePath: file.name).pathExtension.uppercased()
+      return type.isEmpty ? catalog.fileSize(size) : type + " · " + catalog.fileSize(size)
+    }
+
+    var body: some View {
+      let colors = MailColors(scheme: scheme)
+      HStack(spacing: 8) {
+        HStack(spacing: 8) {
+          Image(systemName: "doc").font(.system(size: 12)).accessibilityHidden(true)
+          VStack(alignment: .leading, spacing: 0) {
+            Text(verbatim: file.name).fontWeight(.semibold).truncationMode(.middle)
+              .frame(height: 16)
+            Text(detail).font(.system(size: 11)).foregroundStyle(colors.secondary)
+              .frame(height: 14)
+          }
+          .lineLimit(1)
+        }
+        .accessibilityElement(children: .combine)
+        MacBarButton(
+          catalog.text("drafts.assets.removeLabel", values: ["name": file.name]),
+          symbol: "xmark", size: 16, action: remove)
+      }
+      .padding(.leading, 10).padding(.trailing, 4).frame(height: 42)
+      .background(colors.quiet, in: .rect(cornerRadius: 10))
+    }
+  }
+
+  private struct MacSenderMenu: View {
+    let model: ComposerModel
+    let catalog: InterfaceCatalog
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+      let colors = MailColors(scheme: scheme)
+      let draft = model.draft
+      Menu {
+        ForEach(model.senders, id: \.choiceID) { sender in
+          Toggle(
+            sender.address,
+            isOn: Binding(
+              get: { draft.connection == sender.connection && draft.from == sender.address },
+              set: { _ in model.choose(sender) }))
+        }
+      } label: {
+        HStack(spacing: 6) {
+          Text(catalog.text("drafts.fromLabel")).foregroundStyle(colors.secondary)
+          Text(verbatim: draft.from).lineLimit(1).truncationMode(.middle)
+          Image(systemName: "chevron.up.chevron.down").font(.system(size: 10))
+            .foregroundStyle(colors.secondary).accessibilityHidden(true)
+        }
+        .padding(.leading, 10).padding(.trailing, 8).frame(height: 28)
+        .background(colors.quiet, in: .rect(cornerRadius: 6)).contentShape(Rectangle())
+      }
+      .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
+      .accessibilityLabel(catalog.text("drafts.sendFrom", values: ["address": draft.from]))
+    }
+  }
+
+  /// Send and Apply, or Remove Link when not prominent.
+  private struct MacFilledStyle: ButtonStyle {
+    let prominent: Bool
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.isEnabled) private var enabled
+
+    func makeBody(configuration: Configuration) -> some View {
+      let colors = MailColors(scheme: scheme)
+      configuration.label.fontWeight(prominent ? .semibold : .regular)
+        .foregroundStyle(prominent ? colors.accentOnFill : colors.destructive)
+        .padding(.horizontal, 12).frame(height: 28)
+        .background(prominent ? colors.accent : colors.quiet, in: .rect(cornerRadius: 6))
+        .opacity(!enabled ? 0.5 : configuration.isPressed ? 0.8 : 1)
+        .contentShape(Rectangle()).fixedSize()
+    }
+  }
+
+  private struct MacSendButton: View {
+    let model: ComposerModel
+    let catalog: InterfaceCatalog
+
+    var body: some View {
+      let refusal = model.sendProblem
+      Button(catalog.text("drafts.send")) { Task { await model.perform(.send) } }
+      .buttonStyle(MacFilledStyle(prominent: true))
+      .keyboardShortcut(.return, modifiers: .command)
+      .disabled(refusal != nil || model.question)
+      .help(refusal?.reason(catalog) ?? "")
+      .accessibilityHint(refusal?.reason(catalog) ?? "")
+    }
+  }
+
+  /// Wraps its views to new lines. `fillsLast` gives the last one the rest of its line.
+  private struct MacFlow: Layout {
+    let spacing, lineSpacing: CGFloat
+    var fillsLast = false
+
+    private func frames(_ width: CGFloat, _ subviews: Subviews) -> [CGRect] {
+      var frames = [CGRect]()
+      var origin = CGPoint.zero
+      var line: CGFloat = 0
+      for (index, view) in subviews.enumerated() {
+        let fills = fillsLast && index == subviews.count - 1
+        var size = view.sizeThatFits(.init(width: fills ? 120 : width, height: nil))
+        if origin.x > 0, origin.x + min(size.width, width) > width {
+          origin = CGPoint(x: 0, y: origin.y + line + lineSpacing)
+          line = 0
+        }
+        if fills { size.width = width - origin.x }
+        frames.append(CGRect(origin: origin, size: size))
+        origin.x += size.width + spacing
+        line = max(line, size.height)
+      }
+      return frames
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+      let width = proposal.width ?? 400
+      return CGSize(width: width, height: frames(width, subviews).map(\.maxY).max() ?? 0)
+    }
+
+    func placeSubviews(
+      in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
+    ) {
+      for (view, frame) in zip(subviews, frames(bounds.width, subviews)) {
+        view.place(
+          at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
+          proposal: .init(frame.size))
+      }
+    }
+  }
+#endif

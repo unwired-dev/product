@@ -83,6 +83,8 @@ import SwiftUI
     window.titleVisibility = .hidden
     window.titlebarAppearsTransparent = true
     window.toolbarStyle = .unified
+    // An empty toolbar gives the title bar its full height, where the composer draws its header.
+    if kind == .composer { window.toolbar = NSToolbar() }
     window.isReleasedWhenClosed = false
     window.isRestorable = kind == .inbox
     window.isExcludedFromWindowsMenu = kind != .inbox

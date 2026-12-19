@@ -36,6 +36,10 @@ extension Draft {
   }
 }
 
+extension Draft.Span {
+  package init(_ text: String) { self.init(text: text) }
+}
+
 extension Draft.Recipient {
   package init(_ address: String, name: String?) {
     self.init(name: name, address: address)

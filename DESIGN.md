@@ -676,6 +676,9 @@ form accessories, keyboards, status bar).
   The Mac New Message window has no composer header or bottom row: its toolbar
   row holds the window controls, the "New Message" title, the Command Input, the
   From pop-up, the Compose actions overflow and Send.
+  In the Swift Mac composer an empty line between two written lines draws as a
+  12pt gap in the overlay and a 14pt gap in the New Message window, as their
+  frames do ([#4379](https://github.com/unwired-dev/product/issues/4379)).
   In the approved compose design ([iPhone](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=279-19140),
   [iPad](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=295-50811),
   [Mac](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=297-46535)),

@@ -1570,6 +1570,7 @@
       "action": "Remove {{count}}"
     },
     "recipientPlaceholder": "Name or email address",
+    "addRecipients": "Add recipients",
     "recipient": {
       "invalid": "Enter a valid email address.",
       "incomplete": "“{{address}}” is not a complete address. Correct it to send.",
