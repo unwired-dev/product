@@ -222,6 +222,7 @@
     "footer_ipad": "Zooms formatted mail as you read it on this iPad. The message and your Drafts don’t change.",
     "footer_mac": "Zooms formatted mail as you read it on this Mac. The message and your Drafts don’t change.",
     "zoomMenu": "Message Zoom…",
+    "zoomMenuLabel": "{{title}}, {{level}}",
     "zoomTitle": "Message zoom · {{value}}%",
     "zoomResets": "Resets when you close this message.",
     "zoomIn": "Zoom In",
