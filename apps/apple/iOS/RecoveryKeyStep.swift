@@ -20,7 +20,6 @@
     @FocusState private var focused: Bool
     @Environment(\.horizontalSizeClass) private var size
     @Environment(\.scenePhase) private var phase
-    @ScaledMetric(relativeTo: .title2) private var padTitle: CGFloat = 25
 
     private var regular: Bool { size == .regular && UIDevice.current.userInterfaceIdiom == .pad }
     private var bodyFont: Font { regular ? .subheadline : .body }
@@ -64,9 +63,7 @@
         .frame(width: 56, height: 56)
         .background(
           .white.opacity(regular ? 0.08 : 0.1), in: .rect(cornerRadius: regular ? 14 : 16))
-      Text(catalog.text("privateSync.recovery-key.title"))
-        .font(regular ? .system(size: padTitle) : .largeTitle.bold())
-        .fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
+      StepTitle(text: catalog.text("privateSync.recovery-key.title"), regular: regular)
       Text(text("detail")).font(bodyFont)
         .lineHeight(.multiple(factor: regular ? 18.0 / 15 : 22.0 / 17)).opacity(0.8)
         .fixedSize(horizontal: false, vertical: true)
@@ -173,6 +170,36 @@
     }
   }
 
+  /// Fills each line as the frames do. `Text` moves a word down rather than leave one alone.
+  private struct StepTitle: UIViewRepresentable {
+    let text: String
+    let regular: Bool
+
+    func makeUIView(context: Context) -> UILabel {
+      let label = UILabel()
+      label.numberOfLines = 0
+      label.lineBreakStrategy = []
+      label.textColor = .white
+      label.adjustsFontForContentSizeCategory = true
+      label.accessibilityTraits = .header
+      return label
+    }
+
+    func updateUIView(_ label: UILabel, context: Context) {
+      label.text = text
+      label.font =
+        regular
+        ? UIFontMetrics(forTextStyle: .title2).scaledFont(for: .systemFont(ofSize: 25))
+        : UIFontMetrics(forTextStyle: .largeTitle)
+          .scaledFont(for: .systemFont(ofSize: 34, weight: .bold))
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UILabel, context: Context) -> CGSize? {
+      uiView.sizeThatFits(
+        CGSize(width: proposal.width ?? .infinity, height: .greatestFiniteMagnitude))
+    }
+  }
+
   private struct StepButton: ButtonStyle {
     let primary: Bool
     let regular: Bool
@@ -195,6 +222,12 @@
             : regular ? MailColors.brandWell : MailColors.brandAction,
           in: .rect(cornerRadius: regular ? 7 : height / 2)
         )
+        .overlay {
+          if primary, !enabled {
+            RoundedRectangle(cornerRadius: regular ? 7 : height / 2)
+              .strokeBorder(MailColors.brandWellBorder, lineWidth: 1)
+          }
+        }
         .opacity(configuration.isPressed ? 0.6 : 1)
         .frame(minHeight: 44).contentShape(.rect)
     }
