@@ -307,7 +307,8 @@ styles) so the file stays editable.
   iPad screen. iPhone alerts are centred. An iPhone sheet at a medium or smaller
   detent floats 8pt inside the screen's sides and bottom, as iOS 27 draws it; at
   or near full height, as the Move picker's detent is, it attaches to the screen
-  edges. A backdrop covers the whole window or screen. Popovers have no arrow.
+  edges. A backdrop covers the whole window or screen. Popovers have no arrow,
+  except the Swift Mac client's system popovers.
 - **Dates and times:** the system formatter writes them in the interface
   language's conventions, and one language never mixes formats. The English
   reference frames write `13 Oct`, `Tue 13 Oct, 8:00` and `Today, 18:00`; the
@@ -971,6 +972,14 @@ These frame sizes differ from the device on purpose. Here the system wins:
   it in Medium, 12pt before the disc. SwiftUI's pop-up ignores both settings, and the
   [native component rule](docs/agents/native-components.md#native-behavior-and-design)
   keeps its own size ([#4380](https://github.com/unwired-dev/product/issues/4380)).
+- **Swift Mac composer:** the New Message window's controls keep the place the system gives
+  them in its 52pt title bar, 2pt left of and 3pt above the frames (528:66294, 528:66454).
+  The format bar draws its symbols at one size in their natural proportions, so Italic is
+  about 2pt narrower and shorter than the frames, which fit each symbol to a 16pt box.
+  While its menu is open, the system dims the Text Style control, and the selected text
+  behind the Link Editor has the system's inactive selection color. The Dark Link Editor
+  frame still draws the Command Input expanded; the app follows its Light sibling and
+  keeps it compact ([#4379](https://github.com/unwired-dev/product/issues/4379)).
 - **Mac system menu items:** macOS adds its own items to the Window, View and Help
   menus, such as Fill, Move & Resize, Enter Full Screen and the Help search field,
   which the #4291 menu frames leave out. The

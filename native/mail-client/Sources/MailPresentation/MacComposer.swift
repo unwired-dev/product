@@ -12,7 +12,7 @@
     let focus: (ComposerTextView) -> Void
     @Environment(\.colorScheme) private var scheme
     @FocusState private var field: Draft.Field?
-    @State private var linking = false
+    @State private var linking: LinkTarget?
     private var colors: MailColors { MailColors(scheme: scheme) }
     private func label(_ name: String) -> String { catalog.text("drafts." + name) }
     private func perform(_ action: ComposerModel.Action) { Task { await model.perform(action) } }
@@ -26,6 +26,7 @@
           header
         }
         MacFormatBar(model: model, catalog: catalog, linking: $linking)
+          .padding(.leading, placement == .window ? 17 : 24)
         if placement == .window { rule }
         MacComposerBody(
           model: model, catalog: catalog, inset: placement == .window ? 20 : 12, linking: $linking
@@ -174,7 +175,7 @@
   private struct MacFormatBar: View {
     let model: ComposerModel
     let catalog: InterfaceCatalog
-    @Binding var linking: Bool
+    @Binding var linking: LinkTarget?
     @Environment(\.colorScheme) private var scheme
     private var editor: BodyEditor { model.editor }
     private func label(_ name: String) -> String { catalog.text("drafts." + name) }
@@ -200,7 +201,7 @@
           separator
           ForEach(Self.lists, id: \.0) { kind, symbol in
             toggle(label("blocks." + kind.rawValue), symbol, on: model.format.kind == kind) {
-              editor.choose(kind)
+              editor.toggle(kind)
             }
           }
           MacBarButton(
@@ -208,7 +209,7 @@
           ) {
             guard let link = model.format.link else { return }
             editor.show(link)
-            linking = true
+            linking = LinkTarget(link: link, source: model.draft.body)
           }
           .disabled(model.format.link == nil)
         }
@@ -218,7 +219,7 @@
           .keyboardShortcut("a", modifiers: [.command, .shift])
         if !model.templates.isEmpty { templates }
       }
-      .padding(.leading, 24).padding(.trailing, 16).padding(.vertical, 4)
+      .padding(.trailing, 16).padding(.vertical, 4)
       .accessibilityElement(children: .contain).accessibilityLabel(label("formatting"))
     }
 
@@ -261,8 +262,7 @@
       Menu {
         Picker(
           catalog.text("drafts.textStyle"),
-          selection: Binding(
-            get: { kind }, set: { if $0 != model.format.kind { model.editor.choose($0) } })
+          selection: Binding(get: { kind }, set: { model.editor.choose($0) })
         ) {
           ForEach(
             [Draft.Block.Kind.paragraph, .heading1, .heading2, .heading3, .quote, .code], id: \.self
@@ -284,6 +284,13 @@
       .accessibilityLabel(catalog.text("drafts.textStyle")).accessibilityValue(name(kind))
       .help(catalog.text("drafts.textStyle"))
     }
+  }
+
+  /// What the Link Editor opened on, which stays the same while it is open.
+  private struct LinkTarget: Identifiable {
+    let id = UUID()
+    let link: DraftLink
+    let source: [Draft.Block]
   }
 
   /// Opens on the link at the caret, or on selected text to link.
@@ -313,6 +320,11 @@
     }
 
     private func label(_ name: String) -> String { catalog.text("drafts.link." + name) }
+    /// The Light frame draws the labels and the hint in the primary color, the Dark one does not.
+    private var caption: Color {
+      let colors = MailColors(scheme: scheme)
+      return scheme == .dark ? colors.secondary : colors.primary
+    }
     private var target: String? {
       text.allSatisfy(\.isWhitespace) ? nil : DraftLink.destination(destination)
     }
@@ -336,7 +348,7 @@
         row("text", $text)
         row("destination", $destination, prompt: label("placeholder")).focused($focused)
         Text(label(invalid ? "invalid" : "hint")).font(.system(size: 11))
-          .foregroundStyle(invalid ? colors.destructive : colors.primary)
+          .foregroundStyle(invalid ? colors.destructive : caption)
           .fixedSize(horizontal: false, vertical: true)
         HStack(spacing: 8) {
           Spacer()
@@ -359,11 +371,15 @@
     }
 
     private func row(_ name: String, _ value: Binding<String>, prompt: String = "") -> some View {
-      HStack(spacing: 8) {
-        Text(label(name)).frame(width: 36, alignment: .leading).accessibilityHidden(true)
-        TextField(label(name), text: value, prompt: Text(prompt)).textFieldStyle(.plain)
-          .padding(.horizontal, 8).frame(height: 26)
-          .background(MailColors(scheme: scheme).quiet, in: .rect(cornerRadius: 6))
+      let colors = MailColors(scheme: scheme)
+      return HStack(spacing: 8) {
+        Text(label(name)).foregroundStyle(caption).frame(width: 36, alignment: .leading)
+          .accessibilityHidden(true)
+        TextField(
+          label(name), text: value, prompt: Text(prompt).foregroundStyle(colors.secondary)
+        )
+        .textFieldStyle(.plain).padding(.horizontal, 8).frame(height: 26)
+        .background(colors.quiet, in: .rect(cornerRadius: 6))
       }
     }
   }
@@ -373,7 +389,7 @@
     let catalog: InterfaceCatalog
     /// The space above the first line.
     let inset: CGFloat
-    @Binding var linking: Bool
+    @Binding var linking: LinkTarget?
     let focusBody: () -> Void
     @State private var height: CGFloat = 0
 
@@ -388,17 +404,19 @@
             minHeight: extras ? 100 : max(22, height - inset - 12)
           )
           .popover(
-            isPresented: $linking,
-            attachmentAnchor: .rect(.rect(linking ? model.editor.selectedRect : .zero)),
+            item: $linking,
+            attachmentAnchor: .rect(
+              .rect(linking == nil ? .zero : model.editor.selectedRect)),
             arrowEdge: .bottom
-          ) {
-            if let link = model.format.link {
-              MacLinkEditor(link: link, source: model.draft.body, model: model, catalog: catalog) {
-                linking = false
-                focusBody()
-              }
+          ) { target in
+            MacLinkEditor(
+              link: target.link, source: target.source, model: model, catalog: catalog
+            ) {
+              linking = nil
+              focusBody()
             }
           }
+          .onChange(of: model.draft.body) { linking = nil }
           ComposerSignature(model: model, catalog: catalog)
           ComposerNotice(model: model, catalog: catalog)
         }
@@ -501,14 +519,22 @@
     let model: ComposerModel
     let catalog: InterfaceCatalog
     @FocusState.Binding var field: Draft.Field?
-    @FocusState private var chosen: String?
+    @State private var chosen: String?
     @State private var hovered = false
+    @FocusState private var copying: Bool
     @Environment(\.colorScheme) private var scheme
     private var people: [Draft.Recipient] { model.draft[keyPath: role.recipients] }
     private func label(_ name: String) -> String { catalog.text("drafts." + name) }
 
     private func remove(_ person: Draft.Recipient) {
       model.edit { $0[keyPath: role.recipients].removeAll { $0 == person } }
+      chosen = nil
+      field = role
+    }
+
+    /// The field keeps the focus, so that Delete never reaches the mail behind the composer.
+    private func choose(_ person: Draft.Recipient) {
+      chosen = person.address
       field = role
     }
 
@@ -528,10 +554,10 @@
                 model.showCopies()
                 field = .bcc
               }
-              .buttonStyle(.plain).foregroundStyle(colors.secondary)
-              .accessibilityLabel(label("showCcBcc"))
-              // The frames show no control here, so it appears with the pointer or the caret.
-              .opacity(hovered || field == .cc ? 1 : 0)
+              .buttonStyle(.plain).focused($copying)
+              // The frames show no control here, so it appears with the pointer or the focus.
+              // Clear, not transparent, which would also hide it from VoiceOver.
+              .foregroundStyle(hovered || copying || field == .cc ? colors.secondary : .clear)
             }
           }
           if let notice = model.notices[role] {
@@ -541,6 +567,8 @@
         }
       }
       .contentShape(Rectangle()).onHover { hovered = $0 }
+      .onChange(of: field) { if field != role { chosen = nil } }
+      .onChange(of: model.draft[entry: role]) { chosen = nil }
     }
 
     private func entry(_ name: String) -> some View {
@@ -556,7 +584,11 @@
       // Delete before the text selects the last recipient, and then removes it.
       .onKeyPress(.delete) {
         guard model.draft[entry: role].isEmpty, let last = people.last else { return .ignored }
-        chosen = last.address
+        if let person = people.first(where: { $0.address == chosen }) {
+          remove(person)
+        } else {
+          chosen = last.address
+        }
         return .handled
       }
     }
@@ -569,11 +601,11 @@
         .padding(.horizontal, 8).frame(height: 20)
         .background(selected ? colors.accent : colors.quiet, in: .rect(cornerRadius: 6))
         .contentShape(Rectangle()).help(person.address)
-        .focusable().focused($chosen, equals: person.address).focusEffectDisabled()
-        .onTapGesture { chosen = person.address }
-        .onDeleteCommand { remove(person) }
+        .onTapGesture { choose(person) }
         .contextMenu { Button(label("removeRecipient")) { remove(person) } }
-        .accessibilityElement(children: .ignore).accessibilityAddTraits(.isButton)
+        .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isButton).accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityAction { choose(person) }
         .accessibilityLabel(
           catalog.text(
             "drafts.recipientLabel",
@@ -621,7 +653,8 @@
       let colors = MailColors(scheme: scheme)
       HStack(spacing: 8) {
         HStack(spacing: 8) {
-          Image(systemName: "doc").font(.system(size: 12)).accessibilityHidden(true)
+          Image(systemName: "doc").font(.system(size: 12)).foregroundStyle(colors.secondary)
+            .accessibilityHidden(true)
           VStack(alignment: .leading, spacing: 0) {
             Text(verbatim: file.name).fontWeight(.semibold).truncationMode(.middle)
               .frame(height: 16)
@@ -683,7 +716,7 @@
         .foregroundStyle(prominent ? colors.accentOnFill : colors.destructive)
         .padding(.horizontal, 12).frame(height: 28)
         .background(prominent ? colors.accent : colors.quiet, in: .rect(cornerRadius: 6))
-        .opacity(!enabled ? 0.5 : configuration.isPressed ? 0.8 : 1)
+        .compositingGroup().opacity(!enabled ? 0.4 : configuration.isPressed ? 0.8 : 1)
         .contentShape(Rectangle()).fixedSize()
     }
   }
@@ -695,11 +728,11 @@
     var body: some View {
       let refusal = model.sendProblem
       Button(catalog.text("drafts.send")) { Task { await model.perform(.send) } }
-      .buttonStyle(MacFilledStyle(prominent: true))
-      .keyboardShortcut(.return, modifiers: .command)
-      .disabled(refusal != nil || model.question)
-      .help(refusal?.reason(catalog) ?? "")
-      .accessibilityHint(refusal?.reason(catalog) ?? "")
+        .buttonStyle(MacFilledStyle(prominent: true))
+        .keyboardShortcut(.return, modifiers: .command)
+        .disabled(refusal != nil || model.question)
+        .help(refusal?.reason(catalog) ?? "")
+        .accessibilityHint(refusal?.reason(catalog) ?? "")
     }
   }
 

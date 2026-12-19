@@ -87,17 +87,21 @@ extension Array where Element == Draft.Block {
 
   /// Gives the selected blocks a kind, or makes them paragraphs when they all have it.
   package func toggling(_ kind: Draft.Block.Kind, in selection: Range<Int>) -> Self {
-    let chosen = blocks(in: selection)
-    let next = self[chosen].allSatisfy { $0.kind == kind } ? .paragraph : kind
+    let on = !self[blocks(in: selection)].allSatisfy { $0.kind == kind }
+    return setting(on ? kind : .paragraph, in: selection)
+  }
+
+  package func setting(_ kind: Draft.Block.Kind, in selection: Range<Int>) -> Self {
     var body = self
-    for index in chosen where body[index].kind != .table {
-      body[index].kind = next
-      if !next.isList { body[index].indent = nil }
+    for index in blocks(in: selection) where body[index].kind != .table {
+      body[index].kind = kind
+      if !kind.isList { body[index].indent = nil }
     }
     return body
   }
 
   /// Typed or pasted text takes `style`, and the blocks it creates continue the one it splits.
+  /// The kinds match `splice` in semantic-document.ts.
   package func typing(_ input: String, replacing range: NSRange?, style: Draft.Span) throws -> Self
   {
     guard let change = try change(to: input, replacing: range) else { return self }
@@ -110,16 +114,24 @@ extension Array where Element == Draft.Block {
       }
     }
     var body = try replacing(change.range, with: blocks, mode: .typing).body
-    guard blocks.count > 1, let first = self.blocks(in: change.range).first else { return body }
+    let touched = self.blocks(in: change.range)
+    guard let first = touched.first, let end = touched.last else { return body }
     let source = self[first]
     let last = first + blocks.count - 1
+    let atStart = lines[first].lowerBound == change.range.lowerBound
     // Return at the start of a block inserts one before it.
-    let above = lines[first].lowerBound == change.range.lowerBound && source.spans?.isEmpty == false
+    let above = atStart && blocks.count > 1 && blocks[0].spans?.isEmpty == true
     for index in first...last {
       let kind = index == (above ? last : first) ? source.kind : source.kind.continued
       body[index].kind = kind
       body[index].align = source.align
       body[index].indent = kind.isList ? source.indent : nil
+    }
+    // A change that ends at the start of a later block leaves that block as it was.
+    if end > first, lines[end].lowerBound == change.range.upperBound, atStart || blocks.count > 1 {
+      body[last].kind = self[end].kind
+      body[last].align = self[end].align
+      body[last].indent = self[end].indent
     }
     return body
   }

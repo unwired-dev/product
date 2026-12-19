@@ -157,12 +157,22 @@ final class BodyEditor: NSObject {
       guard let model, let text, let target = Range(range), textView.undoManager?.isUndoing != true,
         textView.undoManager?.isRedoing != true
       else { return true }
+      // The Draft has no marked text yet, so its commit replaces what its first keystroke did.
+      // AppKit can drop the mark before it asks about the commit.
+      if replacement != nil, current == nil { return true }
+      // The Draft stores one kind of line break, and a pasted image character has no image.
+      let plain = text.replacing("\r\n", with: "\n").replacing("\r", with: "\n")
+        .replacing("\u{fffc}", with: "")
+      if !plain.utf8.elementsEqual(text.utf8) {
+        textView.insertText(plain, replacementRange: range)
+        return false
+      }
       let body = model.draft.body
-      // Return in an empty list item, quote or code line ends it.
+      // Return in an empty list item or quote line ends it.
       if text == "\n", range.length == 0, let index = body.blocks(in: target).first,
-        body.lines[index].isEmpty, body[index].kind.continues
+        body.lines[index].isEmpty, body[index].kind.isList || body[index].kind == .quote
       {
-        choose(body[index].kind)
+        choose(.paragraph)
         return false
       }
       replacement = (range, pending ?? body.typingStyle(at: target))
@@ -172,6 +182,7 @@ final class BodyEditor: NSObject {
     func textDidChange(_ notification: Notification) {
       let typed = replacement
       changed(replacing: typed?.range)
+      if view.hasMarkedText() { return }
       replacement = nil
       // A new line has no text to take its style from.
       if var style = typed?.style, let model, let selection, selection.isEmpty,
@@ -190,6 +201,14 @@ final class BodyEditor: NSObject {
     }
 
     func textView(_ textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+      // Delete before a list item's text removes its marker.
+      if selector == #selector(NSResponder.deleteBackward), let body = current, let selection,
+        selection.isEmpty, let index = body.blocks(in: selection).first, body[index].kind.isList,
+        body.lines[index].lowerBound == selection.lowerBound
+      {
+        choose(.paragraph)
+        return true
+      }
       guard selector == #selector(NSResponder.cancelOperation), let model,
         model.placement(compact: false) == .dock
       else { return false }
@@ -197,23 +216,37 @@ final class BodyEditor: NSObject {
       return true
     }
 
+    /// The Draft's body, while the view shows the same text, so that offsets mean the same in both.
+    private var current: [Draft.Block]? {
+      guard let body = model?.draft.body, text.utf8.elementsEqual(body.text.utf8) else {
+        return nil
+      }
+      return body
+    }
+
     /// Adds or removes a mark on the selected text, or on the text typed next.
     func toggle(_ mark: Draft.Span.Mark) {
-      guard let model, let selection, view.isEditable else { return }
+      guard let body = current, let selection, view.isEditable else { return }
       if selection.isEmpty {
-        var style = pending ?? model.draft.body.typingStyle(at: selection)
+        var style = pending ?? body.typingStyle(at: selection)
         style.set(mark, on: style.marks?.contains(mark) != true)
         pending = style
         track()
       } else {
-        format(model.draft.body.toggling(mark, in: selection))
+        format(body.toggling(mark, in: selection))
       }
     }
 
-    /// Gives the selected blocks a kind, or makes them body text when they all have it.
+    /// Gives the selected blocks a kind.
     func choose(_ kind: Draft.Block.Kind) {
-      guard let model, let selection, view.isEditable else { return }
-      format(model.draft.body.toggling(kind, in: selection))
+      guard let body = current, let selection, view.isEditable else { return }
+      format(body.setting(kind, in: selection))
+    }
+
+    /// Gives the selected blocks a kind, or makes them body text when they all have it.
+    func toggle(_ kind: Draft.Block.Kind) {
+      guard let body = current, let selection, view.isEditable else { return }
+      format(body.toggling(kind, in: selection))
     }
 
     /// Selects a link's text, which the body then marks while the Link Editor has focus.
@@ -224,7 +257,9 @@ final class BodyEditor: NSObject {
 
     /// The first line of the selection, in the view.
     var selectedRect: CGRect {
-      guard let layout = view.layoutManager, let container = view.textContainer else { return .zero }
+      guard let layout = view.layoutManager, let container = view.textContainer else {
+        return .zero
+      }
       let glyphs = layout.glyphRange(
         forCharacterRange: view.selectedRange(), actualCharacterRange: nil)
       var rect = CGRect.zero
@@ -239,7 +274,7 @@ final class BodyEditor: NSObject {
 
     /// Changes a link of `source`, the body its editor opened on.
     func link(_ link: DraftLink, of source: [Draft.Block], text: String, to destination: String?) {
-      guard let model, view.isEditable, model.draft.body == source else { return }
+      guard let model, view.isEditable, current == source else { return }
       model.edit { $0.body = try $0.body.linking(link, text: text, to: destination) }
       guard model.draft.body != source else { return }
       replace(body: source, caret: link.range.lowerBound + text.utf16.count)
@@ -257,9 +292,7 @@ final class BodyEditor: NSObject {
 
     /// Tells the format bar what the selection holds.
     private func track() {
-      guard let model, let selection else { return }
-      let body = model.draft.body
-      guard text.utf8.elementsEqual(body.text.utf8) else { return }
+      guard let model, let selection, let body = current else { return }
       var format = ComposerModel.BodyFormat()
       format.marks = pending.map { Set($0.marks ?? []) } ?? body.marks(in: selection)
       format.kind = body.blocks(in: selection).first.map { body[$0].kind } ?? .paragraph
@@ -269,9 +302,7 @@ final class BodyEditor: NSObject {
 
     /// Draws the body's semantic styles in the plain text view, which never stores them itself.
     private func render() {
-      guard let model, let storage = view.textStorage else { return }
-      let body = model.draft.body
-      guard storage.string.utf8.elementsEqual(body.text.utf8) else { return }
+      guard let body = current, let storage = view.textStorage else { return }
       storage.beginEditing()
       for (index, line) in body.lines.enumerated() {
         let block = body[index]
@@ -302,6 +333,7 @@ final class BodyEditor: NSObject {
         view.typingAttributes = attributes(last, gap: false)
       }
       view.needsDisplay = true
+      view.invalidateIntrinsicContentSize()
       track()
     }
 

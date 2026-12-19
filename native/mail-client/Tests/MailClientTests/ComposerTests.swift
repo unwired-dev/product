@@ -299,9 +299,9 @@ private let sender = Draft.Sender(
     #expect(model.format.kind == .paragraph && view.string == "Plans now\nFirst\n")
     // Choosing a list again turns it off, and Command-B works while the body has focus.
     view.setSelectedRange(NSRange(location: 2, length: 0))
-    editor.choose(.numbered)
+    editor.toggle(.numbered)
     #expect(model.draft.body[0].kind == .numbered && model.format.kind == .numbered)
-    editor.choose(.numbered)
+    editor.toggle(.numbered)
     #expect(model.draft.body[0].kind == .paragraph && model.format.kind == .paragraph)
     window.makeFirstResponder(view)
     let bold = try #require(
@@ -325,6 +325,47 @@ private let sender = Draft.Sender(
     editor.link(link, of: plain, text: "Plan", to: "https://example.org/")
     #expect(view.string == "Plan now\nFirst\n")
     #expect(model.draft.body[0].spans?.first?.link == "https://example.org/")
+  }
+
+  @Test @MainActor func composedPastedAndDeletedTextKeepsTheBlocksAroundIt() async throws {
+    let model = try await openComposer(DraftFixture())
+    let (editor, view) = (model.editor, model.editor.view)
+    let window = NSWindow()
+    window.contentView = view
+    defer { model.tearDown() }
+    func reset(_ body: [Draft.Block], select range: NSRange) {
+      model.edit { $0.body = body }
+      editor.replace(body: body, caret: 0)
+      view.setSelectedRange(range)
+    }
+    var start = Draft.paragraphs("ab\nTitle")
+    start[0].spans?[0].marks = [.bold]
+    start[1].kind = .heading1
+    // A dead key marks text before it commits, and the commit replaces the mark.
+    reset(start, select: NSRange(location: 2, length: 0))
+    view.setMarkedText(
+      "´", selectedRange: NSRange(location: 1, length: 0),
+      replacementRange: NSRange(location: NSNotFound, length: 0))
+    #expect(view.hasMarkedText() && model.draft.body == start)
+    view.insertText("é", replacementRange: view.markedRange())
+    #expect(model.draft.body.map(\.kind) == [.paragraph, .heading1])
+    #expect(model.draft.body[0].spans?.map(\.text) == ["abé"])
+    #expect(model.draft.body[0].spans?.first?.marks == [.bold])
+    // The first pasted line takes the kind of the block it replaces.
+    reset(start, select: NSRange(location: 3, length: 5))
+    view.insertText("A\r\nB", replacementRange: view.selectedRange())
+    #expect(view.string == "ab\nA\nB" && model.draft.body.text == view.string)
+    #expect(model.draft.body.map(\.kind) == [.paragraph, .heading1, .paragraph])
+    // Deleting a whole line keeps the kind of the next one.
+    reset(start, select: NSRange(location: 0, length: 3))
+    view.deleteBackward(nil)
+    #expect(model.draft.body.map(\.kind) == [.heading1] && view.string == "Title")
+    // Delete before a list item's text removes its marker, and keeps its text.
+    var item = Draft.paragraphs("Item")
+    item[0].kind = .bulleted
+    reset(item, select: NSRange(location: 0, length: 0))
+    view.doCommand(by: #selector(NSResponder.deleteBackward))
+    #expect(model.draft.body.map(\.kind) == [.paragraph] && view.string == "Item")
   }
 
   @Test @MainActor func draftCommandsUseOnlyTheirOwnEditorAndConfirmDeletion() async throws {
