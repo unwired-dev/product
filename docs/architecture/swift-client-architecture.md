@@ -1166,8 +1166,9 @@ Command Palette or ⌘F closes the Draft first, with the same question as a mail
 The menus, Command Palette, More menu and Keyboard Shortcuts sheet list only
 supported commands. [#4379](https://github.com/unwired-dev/product/issues/4379),
 [#4380](https://github.com/unwired-dev/product/issues/4380),
-[#4381](https://github.com/unwired-dev/product/issues/4381) and
-[#4382](https://github.com/unwired-dev/product/issues/4382) track what the approved
+[#4382](https://github.com/unwired-dev/product/issues/4382),
+[#4436](https://github.com/unwired-dev/product/issues/4436) and
+[#4437](https://github.com/unwired-dev/product/issues/4437) track what the approved
 frames show beyond them in the composer, Settings, message commands, Drafts and Outbox.
 
 The reader's More menu is an `NSMenu`. Export as PDF… saves the page that Print… prints:
