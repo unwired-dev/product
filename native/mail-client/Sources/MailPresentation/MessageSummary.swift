@@ -63,7 +63,7 @@
           switch next {
           case .preview(let preview):
             AccessibilityNotification.Announcement(
-              catalog.text("summary.title") + "\n" + preview.text
+              catalog.text("summary.announcement", values: ["summary": preview.text])
             ).post()
           case .failed(let failure):
             AccessibilityNotification.Announcement(catalog.text(Self.message(failure))).post()

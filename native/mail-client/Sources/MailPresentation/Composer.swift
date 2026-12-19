@@ -142,6 +142,13 @@ private struct ComposerHost<Guard: View>: ViewModifier {
   }
 }
 
+extension String {
+  /// An address that wraps after "@" and "." instead of taking a hyphen it does not have.
+  var wrappable: String { replacing("@", with: "@\u{200B}").replacing(".", with: ".\u{200B}") }
+  /// A file name that wraps between any two characters instead of taking a hyphen.
+  var breakable: String { map(String.init).joined(separator: "\u{200B}") }
+}
+
 /// What the body leads into: the signature, the offer to replace it, and the quoted message.
 struct ComposerSignature: View {
   let model: ComposerModel
@@ -199,9 +206,7 @@ struct ComposerNotice: View {
       Text(problem.reason(catalog)).foregroundStyle(.secondary)
       switch problem {
       case .save(.discard):
-        Button(
-          label("templates.tryAgain") + " — " + label("discardDraft"), role: .destructive
-        ) { perform(.discard) }
+        Button(label("retryDiscard"), role: .destructive) { perform(.discard) }
       case .save(.save): Button(label("saveDraft")) { Task { await model.retrySave() } }
       case .save(.close), .moved: Button(label("close")) { perform(.close) }
       default: EmptyView()
@@ -244,10 +249,13 @@ extension ComposerModel.Problem {
     let focus: (ComposerTextView) -> Void
     @Environment(MobileScene.self) private var mobile: MobileScene?
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.dynamicTypeSize) private var typeSize
     @FocusState private var field: Draft.Field?
     private var draft: Draft { model.draft }
     private var title: String { model.title(in: placement, catalog: catalog) }
     private func label(_ name: String) -> String { catalog.text("drafts." + name) }
+    /// Addresses and file names wrap at the accessibility sizes instead of truncating.
+    private var lines: Int? { typeSize.isAccessibilitySize ? nil : 1 }
     private func perform(_ action: ComposerModel.Action) { Task { await model.perform(action) } }
 
     private var close: some View {
@@ -284,6 +292,7 @@ extension ComposerModel.Problem {
     private var standardHeader: some View {
       HStack {
         if placement != .window { close }
+        // The header is full of controls at the accessibility sizes, so the title stays one line.
         Text(title).font(.headline).lineLimit(1)
         Spacer()
         if placement == .window { sender }
@@ -300,16 +309,35 @@ extension ComposerModel.Problem {
       }
     }
 
+    /// At the accessibility sizes the card's header row has no room for a wrapped address, so
+    /// From takes a fixed row of its own beneath it (ADR 0057, #2882). The card's menu keeps a
+    /// one-line height, so the text sizes the row and an invisible menu over it opens the choices.
+    private var cardFrom: some View {
+      let colors = MailColors(scheme: scheme)
+      return VStack(alignment: .leading) {
+        Text(label("fromLabel")).foregroundStyle(colors.secondary)
+        Text(draft.from.wrappable).foregroundStyle(colors.primary)
+      }
+      .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+      .padding(.horizontal, 24).padding(.vertical, 6)
+      .accessibilityHidden(true)
+      .overlay { senderMenu(card: true, cover: true).buttonStyle(.plain) }
+    }
+
     private func cardHeader(_ scene: MobileScene) -> some View {
       let colors = MailColors(scheme: scheme)
       return VStack(spacing: 0) {
         HStack(spacing: 11.5) {
+          // At the accessibility sizes the glass circle outgrows 40×44, so the row grows with it.
           close.labelStyle(.iconOnly).buttonBorderShape(.circle).controlSize(.large).frame(
-            width: 40, height: 44)
+            width: typeSize.isAccessibilitySize ? nil : 40,
+            height: typeSize.isAccessibilitySize ? nil : 44)
           Text(title).fontWeight(.semibold).foregroundStyle(colors.primary).lineLimit(1)
             .frame(maxWidth: .infinity)
           CommandInput(scene: scene, composer: true).frame(width: 200)
-          senderMenu(card: true).buttonStyle(.plain).frame(maxWidth: 247.7).layoutPriority(1)
+          if !typeSize.isAccessibilitySize {
+            senderMenu(card: true).buttonStyle(.plain).frame(maxWidth: 247.7).layoutPriority(1)
+          }
           sendButton {
             Text(label("send")).fontWeight(.semibold).foregroundStyle(colors.accentOnFill)
               .frame(minWidth: 65.6, minHeight: 32.2)
@@ -321,6 +349,10 @@ extension ComposerModel.Problem {
         .padding(.leading, 24).padding(.trailing, 17)
         .padding(.top, 6).frame(minHeight: 64)
         colors.rule.frame(height: 1)
+        if typeSize.isAccessibilitySize {
+          cardFrom
+          colors.rule.frame(height: 1)
+        }
         HStack(spacing: 0) {
           Spacer()
           tools
@@ -328,6 +360,8 @@ extension ComposerModel.Problem {
         .labelStyle(CardTool()).buttonStyle(.plain).padding(.horizontal, 17)
         .frame(minHeight: 44)
       }
+      // A short card (landscape, keyboard up) takes the space from the fields, which scroll.
+      .fixedSize(horizontal: false, vertical: typeSize.isAccessibilitySize)
     }
 
     var body: some View {
@@ -358,7 +392,10 @@ extension ComposerModel.Problem {
             ComposerSignature(model: model, catalog: catalog)
             ForEach(draft.attachments ?? [], id: \.id) { file in
               HStack {
-                Label(file.name, systemImage: "paperclip").lineLimit(1)
+                Label(
+                  typeSize.isAccessibilitySize ? file.name.breakable : file.name,
+                  systemImage: "paperclip"
+                ).lineLimit(lines)
                 if file.state != .complete {
                   Text(
                     label(
@@ -444,7 +481,10 @@ extension ComposerModel.Problem {
               "drafts.recipientLabel",
               values: [
                 "field": name,
-                "recipient": person.name.map { "\($0) <\(person.address)>" } ?? person.address,
+                "recipient": person.name.map {
+                  catalog.text(
+                    "drafts.namedAddress", values: ["name": $0, "address": person.address])
+                } ?? person.address,
               ])
           )
           .accessibilityHint(label("removeRecipient"))
@@ -473,7 +513,7 @@ extension ComposerModel.Problem {
       senderMenu(card: false)
     }
 
-    private func senderMenu(card: Bool) -> some View {
+    private func senderMenu(card: Bool, cover: Bool = false) -> some View {
       let colors = MailColors(scheme: scheme)
       return Menu {
         if !model.senderAvailable { Text(ComposerModel.Problem.sender.reason(catalog)) }
@@ -504,7 +544,10 @@ extension ComposerModel.Problem {
           senderButtons
         }
       } label: {
-        if card {
+        if cover {
+          Color.clear.contentShape(Rectangle())
+            .accessibilityLabel(catalog.text("drafts.fromAddress", values: ["address": draft.from]))
+        } else if card {
           HStack(spacing: 7) {
             Text(label("fromLabel")).foregroundStyle(colors.secondary)
             Text(draft.from).foregroundStyle(colors.primary).lineLimit(1).truncationMode(.middle)
@@ -516,8 +559,16 @@ extension ComposerModel.Problem {
           .padding(.leading, 12).padding(.trailing, 9).frame(minHeight: 32.2)
           .background(colors.commandField, in: .rect(cornerRadius: 6))
           .frame(minHeight: 44).contentShape(Rectangle())
+        } else if typeSize.isAccessibilitySize {
+          // A menu label cuts a long line short, so the address gets its own lines.
+          VStack(alignment: .leading) {
+            Text(label("fromLabel"))
+            Text(draft.from.wrappable)
+          }
+          .multilineTextAlignment(.leading)
         } else {
-          Text(label("fromLabel") + "  " + draft.from).lineLimit(1)
+          // One string, so a translation can reorder it. Its two spaces draw the frames' gap.
+          Text(catalog.text("drafts.fromMenu", values: ["address": draft.from])).lineLimit(1)
         }
       }
     }

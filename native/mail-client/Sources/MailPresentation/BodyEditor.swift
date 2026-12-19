@@ -64,6 +64,11 @@ final class BodyEditor: NSObject {
     view.delegate = self
     #if os(macOS)
       render()
+      // AppKit has no Dynamic Type notification of its own; text size changes post this one.
+      // So do Reduce Motion, Increase Contrast and Reduce Transparency.
+      NSWorkspace.shared.notificationCenter.addObserver(
+        self, selector: #selector(render),
+        name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
     #endif
   }
 
@@ -304,7 +309,7 @@ final class BodyEditor: NSObject {
     }
 
     /// Draws the body's semantic styles in the plain text view, which never stores them itself.
-    private func render() {
+    @objc private func render() {
       guard let body = current, let storage = view.textStorage else { return }
       storage.beginEditing()
       for (index, line) in body.lines.enumerated() {
@@ -340,9 +345,14 @@ final class BodyEditor: NSObject {
       track()
     }
 
+    /// The frames' sizes are for the default text size, and scale as macOS scales the body style.
+    private var scale: CGFloat {
+      NSFont.preferredFont(forTextStyle: .body).pointSize / NSFont.systemFontSize
+    }
+
     private func attributes(_ block: Draft.Block, gap: Bool) -> [NSAttributedString.Key: Any] {
       let window = model?.placement(compact: false) == .window
-      let line = gap ? (window ? 14 : 12) : lineHeight(block.kind)
+      let line = scale * (gap ? (window ? 14 : 12) : lineHeight(block.kind))
       let font = font(block.kind, marks: [])
       let style = NSMutableParagraphStyle()
       style.minimumLineHeight = line
@@ -389,13 +399,14 @@ final class BodyEditor: NSObject {
     }
 
     private func font(_ kind: Draft.Block.Kind, marks: Set<Draft.Span.Mark>) -> NSFont {
-      let (size, weight): (CGFloat, NSFont.Weight) =
+      let (points, weight): (CGFloat, NSFont.Weight) =
         switch kind {
         case .heading1: (26, .bold)
         case .heading2: (22, .bold)
         case .heading3: (19, .semibold)
         default: (15, .regular)
         }
+      let size = scale * points
       let bold = marks.contains(.bold) ? NSFont.Weight.bold : weight
       let font =
         kind == .code || marks.contains(.code)

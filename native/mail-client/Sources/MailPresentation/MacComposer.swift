@@ -523,6 +523,7 @@
     @State private var hovered = false
     @FocusState private var copying: Bool
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.dynamicTypeSize) private var typeSize
     private var people: [Draft.Recipient] { model.draft[keyPath: role.recipients] }
     private func label(_ name: String) -> String { catalog.text("drafts." + name) }
 
@@ -610,12 +611,14 @@
     private func token(_ person: Draft.Recipient, field name: String) -> some View {
       let colors = MailColors(scheme: scheme)
       let selected = chosen == person.address
+      let wraps = typeSize.isAccessibilitySize
       return Button {
         choose(person)
       } label: {
-        Text(person.name ?? person.address).lineLimit(1).truncationMode(.middle)
+        Text(person.name ?? (wraps ? person.address.wrappable : person.address))
+          .lineLimit(wraps ? nil : 1).truncationMode(.middle)
           .foregroundStyle(selected ? colors.accentOnFill : colors.primary)
-          .padding(.horizontal, 8).frame(height: 20)
+          .padding(.horizontal, 8).frame(minHeight: 20)
           .background(selected ? colors.accent : colors.quiet, in: .rect(cornerRadius: 6))
           .contentShape(Rectangle())
       }
@@ -627,7 +630,9 @@
           "drafts.recipientLabel",
           values: [
             "field": name,
-            "recipient": person.name.map { "\($0) <\(person.address)>" } ?? person.address,
+            "recipient": person.name.map {
+              catalog.text("drafts.namedAddress", values: ["name": $0, "address": person.address])
+            } ?? person.address,
           ])
       )
       .accessibilityAction(named: label("removeRecipient")) { remove(person) }
@@ -654,6 +659,7 @@
     let catalog: InterfaceCatalog
     let remove: () -> Void
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     /// "PDF · 291 KB", or why the file is not there yet.
     private var detail: String {
@@ -662,7 +668,9 @@
           "drafts.assets.status." + (file.state == .importing ? "importing" : "notAdded"))
       }
       let type = URL(filePath: file.name).pathExtension.uppercased()
-      return type.isEmpty ? catalog.fileSize(size) : type + " · " + catalog.fileSize(size)
+      let bytes = catalog.fileSize(size)
+      return type.isEmpty
+        ? bytes : catalog.text("drafts.assets.typeSize", values: ["type": type, "size": bytes])
     }
 
     var body: some View {
@@ -672,19 +680,19 @@
           Image(systemName: "doc").font(.system(size: 12)).foregroundStyle(colors.secondary)
             .accessibilityHidden(true)
           VStack(alignment: .leading, spacing: 0) {
-            Text(verbatim: file.name).fontWeight(.semibold).truncationMode(.middle)
-              .frame(height: 16)
+            Text(verbatim: typeSize.isAccessibilitySize ? file.name.breakable : file.name)
+              .fontWeight(.semibold).truncationMode(.middle).frame(minHeight: 16)
             Text(detail).font(.system(size: 11)).foregroundStyle(colors.secondary)
               .frame(height: 14)
           }
-          .lineLimit(1)
+          .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
         }
         .accessibilityElement(children: .combine)
         MacBarButton(
           catalog.text("drafts.assets.removeLabel", values: ["name": file.name]),
           symbol: "xmark", size: 16, action: remove)
       }
-      .padding(.leading, 10).padding(.trailing, 4).frame(height: 42)
+      .padding(.leading, 10).padding(.trailing, 4).frame(minHeight: 42)
       .background(colors.quiet, in: .rect(cornerRadius: 10))
     }
   }
@@ -693,6 +701,7 @@
     let model: ComposerModel
     let catalog: InterfaceCatalog
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
       let colors = MailColors(scheme: scheme)
@@ -708,11 +717,12 @@
       } label: {
         HStack(spacing: 6) {
           Text(catalog.text("drafts.fromLabel")).foregroundStyle(colors.secondary)
-          Text(verbatim: draft.from).lineLimit(1).truncationMode(.middle)
+          Text(verbatim: typeSize.isAccessibilitySize ? draft.from.wrappable : draft.from)
+            .lineLimit(typeSize.isAccessibilitySize ? nil : 1).truncationMode(.middle)
           Image(systemName: "chevron.up.chevron.down").font(.system(size: 10))
             .foregroundStyle(colors.secondary).accessibilityHidden(true)
         }
-        .padding(.leading, 10).padding(.trailing, 8).frame(height: 28)
+        .padding(.leading, 10).padding(.trailing, 8).frame(minHeight: 28)
         .background(colors.quiet, in: .rect(cornerRadius: 6)).contentShape(Rectangle())
       }
       .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)

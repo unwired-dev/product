@@ -215,6 +215,7 @@
     "noSubject": "Kein Betreff",
     "noRecipients": "Keine Empfänger",
     "fromLabel": "Von",
+    "fromMenu": "Von  {{address}}",
     "fromAddress": "Von {{address}}",
     "fields": {
       "to": "An",
@@ -315,6 +316,7 @@
     "dismiss": "Ausblenden",
     "dismissLabel": "Zusammenfassung ausblenden",
     "title": "Zusammenfassung",
+    "announcement": "Zusammenfassung\n{{summary}}",
     "region": "Zusammenfassung der Nachricht",
     "summarizing": "Wird auf diesem Gerät zusammengefasst …",
     "disclaimer": "Auf diesem Gerät aus dem hier gezeigten Text erstellt. Kann ungenau sein und wird nicht gespeichert."

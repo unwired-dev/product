@@ -101,10 +101,13 @@
       }
       .accessibilityLabel(catalog.text("profiles.mailProfile"))
       .accessibilityValue(
-        [
-          name, catalog.text("profiles.icons." + (details?.icon ?? "firstLetter")),
-          catalog.text("profiles.colors." + (details?.color ?? "graphite")),
-        ].joined(separator: ", ")
+        catalog.text(
+          "profiles.appearanceValue",
+          values: [
+            "name": name,
+            "icon": catalog.text("profiles.icons." + (details?.icon ?? "firstLetter")),
+            "color": catalog.text("profiles.colors." + (details?.color ?? "graphite")),
+          ])
       )
       .padding(.top, 6).padding(.bottom, 2)
     }

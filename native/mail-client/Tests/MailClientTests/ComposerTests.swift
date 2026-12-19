@@ -815,6 +815,20 @@ private let sender = Draft.Sender(
     #expect(body.string == (multiline ? "Hi 👋\nX\nY!\nB" : "Hi 👋...!B"))
   }
 
+  @Test @MainActor func macBodyReturnsToTheTextSizeWhenDisplayOptionsChange() async throws {
+    let model = try await openComposer(DraftFixture())
+    let body = model.editor.view
+    let font = try #require(body.font)
+    // The frames' 15pt at the default text size.
+    if NSFont.preferredFont(forTextStyle: .body).pointSize == NSFont.systemFontSize {
+      #expect(font.pointSize == 15)
+    }
+    body.font = .systemFont(ofSize: font.pointSize + 5)
+    NSWorkspace.shared.notificationCenter.post(
+      name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
+    #expect(body.font == font)
+  }
+
   @Test @MainActor func nativeUndoAndPlainPasteStayWithTheFocusedComposer() async throws {
     let vault = DraftFixture()
     var draft = sender.message()
