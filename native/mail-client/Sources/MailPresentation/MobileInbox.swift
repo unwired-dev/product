@@ -544,6 +544,8 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
       var opensPicker = false
       /// Tells apart picker rows that share a title, such as a label named Archive.
       var id = ""
+      /// The row's identity in the list: its id, or its group and title in the command list.
+      var key: String { id.isEmpty ? group + "\u{1F}" + title : id }
     }
 
     /// The model and message the picker's other folders were loaded for, once nothing is saving.
@@ -580,7 +582,8 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
             shortcut: nil, action: { if inbox.selection == target { inbox.archive() } },
             id: "archive"))
       }
-      for destination in targets {
+      // Like the message's own folders, other connections' folders need an Inbox that can change.
+      for destination in targets where !inbox.readOnly && !inbox.saving {
         guard
           let heading = scene.profileMailboxes.first(where: {
             $0.worker.scope == destination.scope
@@ -845,8 +848,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
                 Text(scene.catalog.text("commands.noneFound")).foregroundStyle(colors.secondary)
                   .frame(height: 44).padding(.horizontal, 8)
               }
-              ForEach(rows.indices, id: \.self) { i in
-                let row = rows[i]
+              ForEach(rows.enumerated(), id: \.element.key) { i, row in
                 if i == 0 || rows[i - 1].group != row.group {
                   Text(row.group).lineLimit(1).font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(colors.secondary).padding(.horizontal, 10).padding(.top, 4)
@@ -877,12 +879,14 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
                 .accessibilityAddTraits(selected ? .isSelected : [])
                 .foregroundStyle(selected ? colors.accentOnFill : colors.primary)
                 .background(selected ? colors.accent : .clear, in: .rect(cornerRadius: 6))
-                .id(i)
+                .id(row.key)
               }
             }
           }
           .frame(height: min(macListHeight(rows), 536))
-          .onChange(of: highlight) { reader.scrollTo(highlight) }
+          .onChange(of: highlight) {
+            if rows.indices.contains(highlight) { reader.scrollTo(rows[highlight].key) }
+          }
         }
         macSeparator
         HStack(spacing: 16) {
@@ -904,8 +908,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
         ScrollView {
           VStack(spacing: 0) {
             if rows.isEmpty { Text(scene.catalog.text("commands.noneFound")).padding() }
-            ForEach(rows.indices, id: \.self) { i in
-              let row = rows[i]
+            ForEach(rows.enumerated(), id: \.element.key) { i, row in
               if i == 0 || rows[i - 1].group != row.group {
                 if i > 0 && !moving {
                   colors.rule.frame(height: 1).padding(.horizontal, compact ? 14 : 10).padding(
@@ -964,7 +967,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
               .accessibilityAddTraits(selected ? .isSelected : [])
               .foregroundStyle(selected ? .white : colors.primary)
               .background(selected ? colors.accent : .clear, in: .rect(cornerRadius: 10))
-              .id(i)
+              .id(row.key)
             }
           }.padding(.horizontal, 8).padding(.top, moving ? 0 : compact ? 2 : 8)
             .onGeometryChange(for: CGFloat.self) {
@@ -976,7 +979,9 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
         // The picker hugs its rows, as its frames show, within the 678pt panel less its 142pt of
         // field, header and grabber.
         .frame(maxHeight: moving && contentHeight > 0 ? min(contentHeight, 536) : nil)
-        .onChange(of: highlight) { reader.scrollTo(highlight) }
+        .onChange(of: highlight) {
+          if rows.indices.contains(highlight) { reader.scrollTo(rows[highlight].key) }
+        }
       }
     }
 
