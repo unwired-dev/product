@@ -227,9 +227,7 @@
     let connections: [InboxConnection]
     public let outgoing: MacOutgoing?
     let catalog: InterfaceCatalog
-    private let sendable: [MailboxScope.Connection.ID]
-    public var defaultSender: MailboxScope.Connection.ID?
-    private let profileAddresses: [String]
+    private let senders: MacSenders
     private(set) var destination: Destination
     /// The connection the destination lists: its mailbox, or All Inboxes for the combined views.
     private var listed: InboxConnection {
@@ -383,17 +381,14 @@
       model.move(selection, to: target)
     }
 
-    /// A connection's heading: its provider and address. IMAP at an Apple address is iCloud.
+    /// A connection's heading: its provider and address.
     public func title(of scope: MailboxScope) -> String? {
       guard
         let connection = connections.dropFirst().first(where: { $0.workers.first?.scope == scope }),
         let worker = connection.workers.first
       else { return nil }
-      let domain = connection.address.split(separator: "@").last?.lowercased() ?? ""
-      let icloud =
-        worker.provider == "imap" && ["icloud.com", "me.com", "mac.com"].contains(domain)
       let provider = catalog.text(
-        icloud ? "invitation.providers.icloud" : "mailProviders." + worker.provider)
+        connection.isICloud ? "invitation.providers.icloud" : "mailProviders." + worker.provider)
       return catalog.text(
         "mailboxes.connectionTitle", values: ["provider": provider, "address": connection.address])
     }
@@ -402,8 +397,10 @@
       _ kind: Draft.Response.Kind, selection: MailboxProjection.ID,
       transfer: @escaping @Sendable () -> any RemoteImages
     ) async throws -> (Draft, MessageReader) {
-      guard let coordinator = model.window, let address = receivingAddress, selectedID == selection,
-        let message = selectedMessage, sendable.contains(selection.thread.scope.connection.id)
+      let scope = selection.thread.scope
+      await senders.loaded(scope)
+      guard let coordinator = model.window, selectedID == selection,
+        let message = selectedMessage, let mailbox = senders.sender(of: scope.connection.id)
       else { throw DraftFailure.stale }
       let reader = try await coordinator.presentation(selection, transfer: transfer)
       guard coordinator === model.window, selectedID == selection,
@@ -412,11 +409,12 @@
           || (allows(.forward) && reader.attachmentInventoryComplete
             && reader.body.canForwardAsText)
       else { await reader.close(); throw DraftFailure.unavailable }
-      let sender = Draft.Sender(connection: selection.thread.scope.connection.id, address: address)
-      let draft = sender.response(
+      let recognized = senders.recognized(in: profile)
+      let draft = mailbox.receiving(headers, among: recognized).response(
         kind, message: message.id, thread: message.thread,
         subject: message.subject, headers: headers, received: message.receivedAt,
-        readable: reader.body.plainText, identities: profileAddresses, files: reader.attachments)
+        readable: reader.body.plainText, identities: recognized.map(\.address),
+        files: reader.attachments)
       return (draft, reader)
     }
     public var printMessage: () -> Void = {}
@@ -425,9 +423,7 @@
 
     public init?(
       profile: String, connections: [InboxConnection],
-      sendable: [MailboxScope.Connection.ID]? = nil,
-      defaultSender: MailboxScope.Connection.ID? = nil, profileAddresses: [String]? = nil,
-      outgoing: MacOutgoing? = nil, restoring place: MacPlace? = nil
+      senders: MacSenders? = nil, outgoing: MacOutgoing? = nil, restoring place: MacPlace? = nil
     ) {
       let account = connections.first?.workers.first?.scope.account
       guard !profile.isEmpty, outgoing == nil || outgoing?.profile == profile,
@@ -442,9 +438,7 @@
       self.profile = profile
       self.outgoing = outgoing
       catalog = outgoing?.catalog ?? InterfaceCatalog()
-      self.sendable = sendable ?? connections.compactMap { $0.workers.first?.scope.connection.id }
-      self.defaultSender = defaultSender
-      self.profileAddresses = profileAddresses ?? connections.map(\.address)
+      self.senders = senders ?? MacSenders(connections: connections)
       let items = [InboxConnection(readOnlyInboxes: connections)] + connections
       self.connections = items
       let saved = place?.profile == profile ? place : nil
@@ -532,9 +526,9 @@
 
     private var mailbox: MailboxScope.Connection.ID? { destination.scope?.connection.id }
 
-    public var sender: MailboxScope.Connection.ID? {
-      if outgoing?.folder == nil, let mailbox { return sendable.contains(mailbox) ? mailbox : nil }
-      return defaultSender ?? sendable.first
+    public var sender: Draft.Sender? {
+      if outgoing?.folder == nil, let mailbox { return senders.sender(of: mailbox) }
+      return senders.defaultSender(in: profile)
     }
 
     var noMailboxes: Bool { connections[0].workers.isEmpty }
@@ -673,7 +667,7 @@
       case .drafts: outgoing != nil
       case .reply, .replyAll, .forward:
         model.body != nil
-          && selectedID.map { sendable.contains($0.thread.scope.connection.id) } == true
+          && selectedID.flatMap { senders.sender(of: $0.thread.scope.connection.id) } != nil
           && selectedMessage?.draft != true
           && (command != .forward || model.body?.canForwardAsText == true)
       case .toggleRead: model.selected.map(model.canMarkRead) == true

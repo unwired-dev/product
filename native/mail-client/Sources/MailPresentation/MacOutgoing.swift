@@ -15,6 +15,7 @@
 
     let profile: String
     private let runtime: RefreshCoordinator
+    private let senders: MacSenders?
     let catalog: InterfaceCatalog
     let open: (Draft) -> Void
     /// Opens a Draft that Try Again returned and Send then refused.
@@ -37,11 +38,13 @@
     private var generation = 0
 
     public init(
-      profile: String, runtime: RefreshCoordinator, catalog: InterfaceCatalog,
+      profile: String, runtime: RefreshCoordinator, senders: MacSenders? = nil,
+      catalog: InterfaceCatalog,
       open: @escaping (Draft) -> Void
     ) {
       self.profile = profile
       self.runtime = runtime
+      self.senders = senders
       self.catalog = catalog
       self.open = open
     }
@@ -68,7 +71,8 @@
         let allowed = await runtime.notificationsAllowed()
         guard generation == request, !Task.isCancelled else { return }
         drafts = saved.map(\.draft).sorted { $0.updatedAt > $1.updatedAt }
-        warnings = runtime.outbox.draftWarnings(drafts)
+        warnings = runtime.outbox.draftWarnings(
+          drafts, senders: senders?.offered(in: profile) ?? [])
         self.reminders = reminders.filter { id, _ in drafts.contains { $0.id == id } }
         for (id, reminder) in self.reminders where overdue(reminder) { warnings.insert(id) }
         nextReminder = self.reminders.values.filter { !overdue($0) }.map(\.due).min()

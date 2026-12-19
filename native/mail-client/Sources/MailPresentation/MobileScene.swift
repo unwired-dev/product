@@ -27,6 +27,15 @@ nonisolated public enum MailDestination: Equatable, Sendable {
   }
 }
 
+extension InterfaceCatalog {
+  /// The line under an address in From.
+  func senderDetail(provider: String, alias: Bool, standard: Bool) -> String {
+    let detail =
+      alias ? text("drafts.aliasProvider", values: ["provider": provider]) : provider
+    return standard ? text("drafts.defaultIdentity", values: ["provider": detail]) : detail
+  }
+}
+
 extension Draft.Sender {
   var choiceID: [String] { [connection.rawValue, address] }
 
@@ -313,15 +322,11 @@ struct InboxFilter: Equatable {
   public func senderDescription(_ sender: Draft.Sender) -> String {
     guard
       let mailbox = profileMailboxes.first(where: { $0.sender.connection == sender.connection }),
-      var provider = mailbox.providerLabel
+      let provider = mailbox.providerLabel
     else { return "" }
-    if mailbox.sender.address != sender.address {
-      provider = catalog.text("drafts.aliasProvider", values: ["provider": provider])
-    }
-    if sender == profileSender {
-      provider = catalog.text("drafts.defaultIdentity", values: ["provider": provider])
-    }
-    return provider
+    return catalog.senderDetail(
+      provider: provider, alias: mailbox.sender.address != sender.address,
+      standard: sender == profileSender)
   }
 
   private var senders: [Draft.Sender] {

@@ -25,7 +25,10 @@ import Observation
           let draftScopes = MacInboxFixture.draftScopes(for: scopes)
           let storage = try MacPilotDrafts(
             mailboxes: zip(workers, connections).map { ($0.scope, $1.address) },
-            draftScopes: draftScopes)
+            draftScopes: draftScopes,
+            aliases: MacInboxFixture.seedsDrafts(for: scopes)
+              ? ["personal": ["mara@novak.cz"]] : [:]
+          )
           // Synthetic mail has no Private Sync service. Its local Drafts are the source of truth.
           let repository = DraftRepository(storage, automaticSync: false)
           let delivery = ProcessInfo.processInfo.environment["UNWIRED_MAC_DESIGN"] == "delivery"
@@ -61,7 +64,8 @@ import Observation
           let identities = zip(workers, connections).map { worker, connection in
             MacIdentity(
               profile: worker.scope.profile ?? "personal", id: worker.scope.connection.id,
-              address: connection.address, available: true, chosen: false)
+              address: connection.address,
+              chosen: worker.scope.connection.id == "personal" ? connection.address : nil)
           }
           let created = MacMail(
             refresh: refresh, connections: connections, identities: identities,
@@ -186,19 +190,9 @@ import Observation
             needsSignIn: mailbox.access == .authorizationRequired)
         }
         if let mail, mail.refresh === refresh, mail.assistance === session.assistance {
-          // A new Default Sending Identity keeps the workers, windows and Drafts. When it
-          // cannot be read, drop only the default, because it may have been withdrawn.
-          mail.identities =
-            identities
-            ?? mail.identities.map {
-              MacIdentity(
-                profile: $0.profile, id: $0.id, address: $0.address, available: $0.available,
-                chosen: false)
-            }
-          for window in UnwiredMac.shared.inboxes where window.mail === mail {
-            guard let inbox = window.inbox else { continue }
-            inbox.defaultSender = mail.defaultSender(inbox.profile)
-          }
+          // A new Default Sending Identity keeps the workers, windows and Drafts.
+          mail.senders.update(identities)
+          Task { await mail.senders.refresh() }
           mail.adopt(list, accounts: accounts)
           mail.synchronizeCollections()
           return
@@ -279,7 +273,7 @@ import Observation
   let refresh: RefreshCoordinator
   fileprivate let assistance: AssistanceSettings?
   let connections: [InboxConnection]
-  fileprivate(set) var identities: [MacIdentity]
+  let senders: MacSenders
   let profiles: MacProfiles
   private let fallback: String
   private var startupKey: String {
@@ -308,13 +302,24 @@ import Observation
     collectionOperations = collections
     self.refresh = refresh
     self.connections = connections
-    self.identities = identities
+    senders = MacSenders(
+      connections: connections, identities: identities, outbox: refresh.outbox)
     self.profiles = profiles
     fallback = startupProfile
     self.places = places
     self.assistance = assistance
     refresh.outgoingChanged = { [weak self] in self?.version += 1 }
+    senders.changed = { [weak self] in self?.sendersChanged() }
+    Task { [senders] in await senders.refresh() }
     openCollections()
+  }
+
+  private func sendersChanged() {
+    for window in UnwiredMac.shared.windows where window.mail === self {
+      guard let profile = window.profile else { continue }
+      window.composer?.senders = senders.offered(in: profile)
+    }
+    version += 1
   }
 
   private func openCollections() {
@@ -327,10 +332,6 @@ import Observation
   fileprivate func adopt(_ list: [ProfileDetails], accounts: [MacProfiles.Account]) {
     profiles.update(list, accounts: accounts)
     openCollections()
-  }
-
-  func defaultSender(_ profile: String) -> MailboxScope.Connection.ID? {
-    identities.first { $0.profile == profile && $0.chosen }?.id
   }
 
   func profile(_ connection: InboxConnection) -> String {
@@ -368,8 +369,8 @@ import Observation
   #endif
 
   enum DraftSource {
-    case new(MailboxScope.Connection.ID)
-    case response(Draft)
+    /// A new message, or a reply or forward with its quote.
+    case new(Draft)
     case existing(Draft, restoring: Bool = false)
   }
 
@@ -378,9 +379,6 @@ import Observation
     expand: ((DraftRevision) async throws -> Void)?
   ) async throws -> ComposerModel {
     guard MacRuntime.shared.mail === self, profiles[owner] != nil else { throw DraftFailure.stale }
-    let senders = identities.filter { $0.profile == owner && $0.available }.map {
-      Draft.Sender(connection: $0.id, address: $0.address)
-    }
     let draft: Draft
     let restoring: Bool
     switch source {
@@ -388,26 +386,18 @@ import Observation
       // The repository checks Profile ownership even after the From mailbox is removed.
       draft = saved
       restoring = recover
-    case .response(let response):
-      guard
-        senders.contains(where: {
-          $0.connection == response.connection && $0.address == response.from
-        })
-      else { throw DraftFailure.unavailable }
-      draft = try await refresh.drafts.create(response, profile: owner).draft
-      restoring = false
-    case .new(let connection):
-      guard let identity = identities.first(where: { $0.profile == owner && $0.id == connection }),
-        identity.available || identity.chosen
-      else { throw DraftFailure.unavailable }
-      let sender = Draft.Sender(connection: connection, address: identity.address)
-      draft = try await refresh.drafts.create(sender.message(), profile: owner).draft
+    case .new(let message):
+      let sender = Draft.Sender(connection: message.connection, address: message.from)
+      // An address that cannot send now still opens, and From explains why Send is blocked.
+      guard senders.recognized(in: owner).contains(sender) else { throw DraftFailure.unavailable }
+      draft = try await refresh.drafts.create(message, profile: owner).draft
       restoring = false
     }
     let editor = try await refresh.drafts.open(id: draft.id, profile: owner, restoring: restoring)
     guard MacRuntime.shared.mail === self, editor.value == draft else { throw DraftFailure.stale }
-    return ComposerModel(
-      session: editor, senders: senders, assistance: assistance, window: window, expand: expand
+    let composer = ComposerModel(
+      session: editor, senders: senders.offered(in: owner), assistance: assistance, window: window,
+      expand: expand
     ) {
       [weak self] revision in
       guard let self, MacRuntime.shared.mail === self else { throw DraftFailure.stale }
@@ -423,6 +413,11 @@ import Observation
       }
       for target in targets { target.inbox?.outgoing?.admitted(entry) }
     }
+    let catalog = UnwiredMac.shared.catalog
+    composer.senderMenu = (
+      { [profiles] in profiles.name(owner) }, { [senders] in senders.detail($0, catalog: catalog) }
+    )
+    return composer
   }
 
   func place(token: String) throws -> Data? {

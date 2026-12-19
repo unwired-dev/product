@@ -708,12 +708,17 @@
       let colors = MailColors(scheme: scheme)
       let draft = model.draft
       Menu {
-        ForEach(model.senders, id: \.choiceID) { sender in
-          Toggle(
-            sender.address,
-            isOn: Binding(
-              get: { draft.connection == sender.connection && draft.from == sender.address },
-              set: { _ in model.choose(sender) }))
+        Section(model.senderMenu?.profile() ?? "") {
+          ForEach(model.senders, id: \.choiceID) { sender in
+            Toggle(
+              isOn: Binding(
+                get: { draft.connection == sender.connection && draft.from == sender.address },
+                set: { _ in model.choose(sender) })
+            ) {
+              Text(sender.address)
+              if let detail = model.senderMenu?.detail(sender) { Text(detail) }
+            }
+          }
         }
       } label: {
         HStack(spacing: 6) {

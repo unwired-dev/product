@@ -46,7 +46,7 @@ import MailDomain
   }
 
   // Resolve each sender once for the Profile's saved Drafts, without attempting delivery.
-  package func draftWarnings(_ drafts: [Draft]) -> Set<Draft.ID> {
+  package func draftWarnings(_ drafts: [Draft], senders: [Draft.Sender] = []) -> Set<Draft.ID> {
     let connections = Set(drafts.map(\.connection))
     var verified = [MailboxScope.Connection.ID: String]()
     for connection in connections {
@@ -57,8 +57,11 @@ import MailDomain
     return Set(
       drafts.compactMap { draft in
         let failed = draft.assets.contains { $0.state == .failed }
+        let primary = verified[draft.connection]
+        let sender = Draft.Sender(connection: draft.connection, address: draft.from)
         return draft.conflict == true || failed || repository.syncWarnings.contains(draft.id)
-          || verified[draft.connection] != draft.from ? draft.id : nil
+          || primary == nil || (primary != draft.from && !senders.contains(sender))
+          ? draft.id : nil
       })
   }
 

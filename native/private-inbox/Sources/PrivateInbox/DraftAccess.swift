@@ -65,7 +65,8 @@ import Foundation
 
   #if os(macOS)
     public func sendingIdentities() throws -> [(
-      profile: String, id: String, address: String, available: Bool, chosen: Bool
+      profile: String, id: String, address: String, available: Bool, chosen: String?,
+      previousAliases: [String]
     )] {
       let defaults = try defaultSenders()
       let saved = try store.saved()
@@ -74,9 +75,11 @@ import Foundation
         let available =
           mailbox.authorizationNeeded != true
           && (mailbox.receipt.mailProvider != .imap || mailbox.smtp != nil)
-        // An alias default still selects its own mailbox.
-        let chosen = defaults[profile]?.connection == mailbox.id
-        return (profile, mailbox.id, mailbox.receipt.address, available, chosen)
+        let chosen = defaults[profile].flatMap { $0.connection == mailbox.id ? $0.address : nil }
+        return (
+          profile, mailbox.id, mailbox.receipt.address, available, chosen,
+          try previousAliases(mailbox.id)
+        )
       }
     }
 

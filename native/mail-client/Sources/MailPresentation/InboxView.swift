@@ -245,6 +245,13 @@ public struct InboxConnection: Identifiable {
     reconnect = {}
   }
 
+  /// IMAP at an Apple address is iCloud.
+  var isICloud: Bool {
+    let domain = address.split(separator: "@").last?.lowercased() ?? ""
+    return workers.first?.provider == "imap"
+      && ["icloud.com", "me.com", "mac.com"].contains(domain)
+  }
+
   func name(_ catalog: InterfaceCatalog) -> String {
     readOnly ? catalog.text("inbox.allInboxes") : address
   }
