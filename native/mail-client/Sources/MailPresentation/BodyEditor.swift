@@ -73,8 +73,11 @@ final class BodyEditor: NSObject {
         ofSize: 15 * NSFont.preferredFont(forTextStyle: .body).pointSize / NSFont.systemFontSize)
     }
 
+    // Also posted for Reduce Motion, Increase Contrast and Reduce Transparency.
     @objc private func textSizeChanged() {
-      view.font = Self.font
+      let font = Self.font
+      guard view.font != font else { return }
+      view.font = font
       view.invalidateIntrinsicContentSize()
     }
   #endif

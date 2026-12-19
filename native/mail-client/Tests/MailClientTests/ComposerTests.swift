@@ -646,6 +646,17 @@ private let sender = Draft.Sender(
     #expect(body.string == (multiline ? "Hi 👋\nX\nY!\nB" : "Hi 👋...!B"))
   }
 
+  @Test @MainActor func macBodyReturnsToTheTextSizeWhenDisplayOptionsChange() async throws {
+    let model = try await openComposer(DraftFixture())
+    let body = model.editor.view
+    // The frames' 15pt at the default text size.
+    #expect(body.font?.pointSize == 15)
+    body.font = .systemFont(ofSize: 20)
+    NSWorkspace.shared.notificationCenter.post(
+      name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
+    #expect(body.font?.pointSize == 15)
+  }
+
   @Test @MainActor func nativeUndoAndPlainPasteStayWithTheFocusedComposer() async throws {
     let vault = DraftFixture()
     var draft = sender.message()
