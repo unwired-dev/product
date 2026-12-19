@@ -260,15 +260,22 @@ parity and [#4292](https://github.com/unwired-dev/product/issues/4292) owns roll
 ### Downloaded copies
 
 The Swift storage service counts encrypted message bodies and downloaded
-attachments by mailbox. It excludes files in use by native presentations
-and markers for messages without a stored body. Search uses the existing
-mailbox and body stores without a separate index.
+attachments by mailbox. It leaves out markers for messages without a stored
+body. Attachments that are open count as stored, but clearing leaves them.
+A mailbox that waits for reauthorization counts in the totals and is cleared
+with the rest, but **By Mailbox** lists only connected mailboxes.
+Search uses the existing mailbox and body stores without a separate index, so
+**Search Index** shows the size of the saved message lists and history, which
+clearing never removes.
 
 Clearing requires the inventory the person confirmed. The vault checks the
 account, connection generations, mailbox owners and files again under the
 registration gate and storage lock. A stale inventory requires another look.
 Only downloadable copies are removed. Message lists, Pins, pending changes,
-Drafts and the Outbox stay on the device.
+Drafts and the Outbox stay on the device. If mail was downloaded while the
+question was on screen,
+[StorageModel](../../native/mail-client/Sources/MailPresentation/StorageModel.swift)
+counts again and clears those copies too, at most three times.
 
 ### Export cached mail
 
@@ -277,25 +284,38 @@ limits **Export Synced Data** to mail already on the device.
 [CachedMailExport](../../native/mail-client/Sources/MailEngine/Queries/CachedMailExport.swift)
 reads the encrypted mailbox windows, saved history and locally available
 message bodies. It checks account and mailbox ownership on each read. The
-registration gate covers the final revision checks, ownership checks and
-move together. These local reads make no network
+registration gate covers the final ownership checks and the move together.
+These local reads make no network
 requests, including provider authorization or device status checks.
 
-The snapshot contains one numbered EML file per cached message, grouped by
-mailbox. The JSON manifest maps mailbox addresses to directories and lists
-the messages for which only a preview was available. Files contain readable
+An export writes the message lists of the chosen mailboxes as they were when it
+started. Mail or a mailbox that appears later waits for the next export. Removing, replacing or signing out of
+a mailbox still fails it. While the device is locked, the export waits and then
+repeats the message it was writing.
+
+The person chooses the mailboxes and the format: one MBOX file per mailbox, or
+a folder per mailbox with one numbered EML file per message. The JSON manifest
+maps mailbox addresses and folders to those files, counts their messages and
+lists the messages for which only a preview was available. Files contain readable
 text and selected message headers. Only original To and Cc headers identify
 recipients. The searchable recipient list can include blind recipients.
 Files omit raw HTML, attachments, remote content, credentials and key material.
 [LocalMailExport](../../native/mail-client/Sources/AppleAdapters/LocalMailExport.swift)
 requires confirmation that the files will be unencrypted. It stages the set
-privately and moves it into the chosen folder in the app’s on-device
-Documents directory only after the manifest is complete. It excludes
-external document providers because they can upload local files.
-Cancellation or an invalidated mailbox discards the staging directory.
-Startup and mailbox removal also clear abandoned staging files.
-[#4376](https://github.com/unwired-dev/product/issues/4376) adds the approved
-Storage & Export screens, the fixed export folder and MBOX output.
+privately and, once the manifest is written, moves it to a new
+`Unwired Mail Export {yyyy-MM-dd}` folder in the app’s on-device Documents
+directory. A second export on the same day gets a number. There is no picker,
+because external document providers can upload local files. Cancelling keeps
+the files written so far, and the manifest marks the export incomplete. A full
+disk or an invalidated mailbox discards the staging directory. Startup and
+mailbox removal also clear abandoned staging files.
+
+On iPhone and iPad, Files shows the Documents directory as **On My iPhone** or
+**On My iPad › Unwired Mail**. Only exports belong there: databases, keys and
+downloaded copies stay in the private store. An export keeps running while the
+person uses the rest of the app, for as long as iOS allows in the background,
+and continues when they come back. The export reads message text only, so its
+confirmation shows the size of the saved message bodies without attachments.
 
 ### On-device assistance and translation
 
@@ -1292,14 +1312,16 @@ Privacy & Data holds the on-device assistance controls. On iPhone and iPad,
 first mailbox until the first Recovery Key is confirmed, and
 Account & Devices replaces a confirmed one.
 [RecoveryKeyReplacement](../../native/mail-client/Sources/MailPresentation/RecoveryKeyReplacement.swift)
-decides whether a failed request keeps or drops the key on screen. The services for
-Storage & Export have no screens yet;
-[#4376](https://github.com/unwired-dev/product/issues/4376) adds them.
+decides whether a failed request keeps or drops the key on screen.
+[StorageExport](../../apps/apple/iOS/StorageExport.swift) shows Storage & Export on
+iPhone and iPad, and
+[StorageModel](../../native/mail-client/Sources/MailPresentation/StorageModel.swift)
+holds its logic.
 [#4377](https://github.com/unwired-dev/product/issues/4377) adds the composer's
 assistance results, [#4378](https://github.com/unwired-dev/product/issues/4378) the
 pending and conflicting Quiet states, and
 [#4373](https://github.com/unwired-dev/product/issues/4373) the Signatures, Templates
-and Appearance destinations. All four block the
+and Appearance destinations. All three block the
 [cutover](https://github.com/unwired-dev/product/issues/4294). While a device is pending,
 the approval code is available only in the active scene. Leaving the scene
 clears the Recovery Key entry. Sign In keeps the native Back control when

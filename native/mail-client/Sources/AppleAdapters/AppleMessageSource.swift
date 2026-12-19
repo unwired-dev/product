@@ -29,12 +29,13 @@ public struct AppleMessageSource: MessageSource, AttachmentExport {
     } catch { throw failure(error) }
   }
 
-  public func save(name: String, bytes: Data, protecting: Set<String>) async throws(MailboxFailure)
-    -> String
+  public func save(name: String, bytes: Data, message: String, protecting: Set<String>)
+    async throws(MailboxFailure) -> String
   {
-    do { return try await access.save(name: name, bytes: bytes, protecting: protecting) } catch {
-      throw failure(error)
-    }
+    do {
+      return try await access.save(
+        name: name, bytes: bytes, message: message, protecting: protecting)
+    } catch { throw failure(error) }
   }
 
   public func exportURL(_ file: String) async throws -> URL {

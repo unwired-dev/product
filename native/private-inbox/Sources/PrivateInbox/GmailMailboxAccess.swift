@@ -136,30 +136,22 @@ public struct MailboxSnapshot: Sendable {
     return try store.draftOwner().0.mailExportStaging
   }
 
-  // Hold the same registration gate as mailbox commits, replacement and
-  // account purge until the complete snapshot has been moved into place.
+  // Hold the same registration gate as replacement and account purge until
+  // the export has been moved into place. Mail may have arrived since it
+  // started, but every mailbox must still belong to the same account.
   public func publishExport(
-    _ revisions: [(GmailMailboxAccess, Int)], move: @Sendable () throws -> Void
+    _ sources: [GmailMailboxAccess], move: @Sendable () throws -> Void
   ) async throws {
     try await gate.perform {
-      guard !revisions.isEmpty else { throw PrivateInboxError.mailboxInvalidated }
-      for (source, revision) in revisions {
-        try Task.checkCancellation()
-        guard source.gate === gate, source.store === store, source.account == account else {
-          throw PrivateInboxError.mailboxInvalidated
-        }
-        try source.validate()
-        let current = try await store.readMailbox(source.connection, requireOwner: true)
-        guard current.revision == revision else { throw PrivateInboxError.conflict }
-      }
-      // Recheck synchronously after the last suspension, including owners
-      // that were checked before the other mailboxes were read.
-      try validate()
-      for (source, _) in revisions { try source.validate() }
+      guard !sources.isEmpty,
+        sources.allSatisfy({
+          $0.gate === gate && $0.store === store && $0.account == account
+        })
+      else { throw PrivateInboxError.mailboxInvalidated }
+      for source in sources { try source.validate() }
       guard try store.draftOwner().0.isProtectedDataAvailable() else {
         throw PrivateInboxError.locked
       }
-      try Task.checkCancellation()
       try move()
     }
   }
@@ -343,14 +335,15 @@ extension GmailMailboxAccess {
     }
   }
 
-  public func save(name: String, bytes: Data, protecting files: Set<String>) async throws -> String
+  public func save(name: String, bytes: Data, message: String, protecting files: Set<String>)
+    async throws -> String
   {
     guard !isIMAP else { throw PrivateInboxError.mailboxInvalidated }
     var saved: String?
     do {
       return try await perform(preflight: false) {
         let connection = self.connection
-        let protected = files.union(store.presentedAttachments)
+        let protected = files.union(store.presentedAttachments.keys)
         let file = try await store.bodyWork(
           connection: connection, address: owner.address, generation: generation, verified: true,
           discard: { try $0.discardAttachment(connection: connection, file: $1) }
@@ -360,7 +353,7 @@ extension GmailMailboxAccess {
         }
         saved = file
         try Task.checkCancellation()
-        store.presentedAttachments.insert(file)
+        store.presentedAttachments[file] = message
         return file
       }
     } catch {

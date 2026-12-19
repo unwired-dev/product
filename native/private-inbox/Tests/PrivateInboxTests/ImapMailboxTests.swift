@@ -379,7 +379,8 @@ extension PrivateInboxTests {
       _ = try await access.message(folder: "INBOX", uidValidity: 7, uid: 11)
     }
     imap.failure = nil
-    let file = try await access.save(name: "report.bin", bytes: Data([0, 255]), protecting: [])
+    let file = try await access.save(
+      name: "report.bin", bytes: Data([0, 255]), message: "11", protecting: [])
     let url = try await store.attachmentFile(
       connection: id, address: "alex@example.invalid", generation: generation, file: file)
     #expect(try Data(contentsOf: url) == Data([0, 255]))

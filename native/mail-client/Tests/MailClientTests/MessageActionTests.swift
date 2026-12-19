@@ -141,7 +141,9 @@ private actor Letters: WritableBodyStore, GmailSource, RemoteImages {
     guard revision == (try read()).revision else { throw .conflict }
     cached = document
   }
-  func save(name: String, bytes: Data, protecting: Set<String>) throws(MailboxFailure) -> String {
+  func save(name: String, bytes: Data, message: String, protecting: Set<String>)
+    throws(MailboxFailure) -> String
+  {
     throw .unavailable
   }
   func discard(_ file: String) {}
@@ -187,7 +189,9 @@ extension Gmail: GmailSource {
     guard let raw = rawSources[id] else { throw MailboxFailure.unavailable }
     return raw
   }
-  func save(name: String, bytes: Data, protecting: Set<String>) throws(MailboxFailure) -> String {
+  func save(name: String, bytes: Data, message: String, protecting: Set<String>)
+    throws(MailboxFailure) -> String
+  {
     throw .unavailable
   }
   func discard(_ file: String) {}

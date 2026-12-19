@@ -446,7 +446,8 @@ private actor Source: MessageSource, AttachmentExport {
     }
     return value
   }
-  func save(name: String, bytes: Data, protecting: Set<String>) async throws(MailboxFailure)
+  func save(name: String, bytes: Data, message: String, protecting: Set<String>)
+    async throws(MailboxFailure)
     -> String
   {
     saved = bytes

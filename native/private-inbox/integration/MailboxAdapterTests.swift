@@ -50,12 +50,18 @@ extension PrivateInboxTests {
       connection: id, address: google.address, subject: google.subject,
       id: "102", document: "excluded", tier: .excluded, protectedIds: [])
     let active = try await access.save(
-      name: "open", bytes: Data("presentation".utf8), protecting: [])
+      name: "open", bytes: Data("presentation".utf8), message: "101", protecting: [])
     let url = try await access.exportURL(active)
     let before = queries.withLock { $0 }
     let first = try await session.downloads(account: account)
     #expect(first.mailboxes[id]?.messages == 1)
     #expect(first.mailboxes[id]?.attachments == 0)
+    // Clearing leaves the open attachment, but it still takes space.
+    #expect(first.mailboxes[id]?.bytes == 8 + 28)
+    #expect(first.mailboxes[id]?.stored == 8 + 28 + 12)
+    #expect(first.mailboxes[id]?.lists ?? 0 > list.utf8.count)
+    let usage = first.usage(of: ["101", "102", "missing"], in: id)
+    #expect(usage.attachments == 1 && usage.bodies == 8 + 28 && usage.bytes == 8 + 28 + 12)
     let loose = try cache.saveAttachment(
       connection: id, name: "file", bytes: Data([1, 2]), protectedFiles: [])
     await #expect(throws: PrivateInboxError.conflict) {
@@ -199,10 +205,10 @@ extension PrivateInboxTests {
     let empty = try await other.read()
     let otherRevision = try await other.commit(document: "{}", expectedRevision: empty.revision)
     #expect(otherRevision.number == opened.revision.number)
-    let revisions = [(access, opened.revision.number), (otherAccess, otherRevision.number)]
+    let sources = [access, otherAccess]
     let staged = try otherAccess.exportStaging()
     let beforePublish = queries.withLock { $0 }
-    try await access.publishExport(revisions) {
+    try await access.publishExport(sources) {
       MainActor.assumeIsolated {
         if gate.tryAcquire() {
           gate.release()
@@ -222,11 +228,10 @@ extension PrivateInboxTests {
     let committed = try await adapter.commit(
       document: "{}", expectedRevision: opened.revision, segments: ["page1": document],
       keep: ["page1"])
-    await #expect(throws: PrivateInboxError.conflict) {
-      try await otherAccess.publishExport(revisions) {
-        Issue.record("A stale mailbox was published")
-      }
-    }
+    // Mail that arrives during an export is left for the next one.
+    var published = false
+    try await otherAccess.publishExport(sources) { MainActor.assumeIsolated { published = true } }
+    #expect(published)
     let segment = try await store.openMailboxSegment(
       connection: id, name: "page1", generation: generation)
     #expect(segment["document"] as? String == document)
@@ -371,7 +376,7 @@ extension PrivateInboxTests {
     await #expect(throws: MailboxFailure.invalidated) { try await other.exportSnapshot() }
     #expect(!FileManager.default.fileExists(atPath: staged.path))
     await #expect(throws: PrivateInboxError.mailboxInvalidated) {
-      try await otherAccess.publishExport([(otherAccess, otherRevision.number)]) {
+      try await otherAccess.publishExport([otherAccess]) {
         Issue.record("A revoked device published a saved export")
       }
     }

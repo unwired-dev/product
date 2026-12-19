@@ -5,15 +5,32 @@ public protocol MailExportSource: Sendable {
   func exportBody(id: String) async throws -> String?
 }
 
-public typealias MailExportRevisions = [(source: any MailExportSource, revision: MailboxRevision)]
+public enum MailExportFormat: String, CaseIterable, Sendable { case mbox, eml }
 
 public enum MailExportFile: Sendable {
   case manifest, message(mailbox: Int, number: Int)
 }
 
 public protocol MailExportDestination: Sendable {
-  func beginMailbox(_ number: Int) throws
+  var format: MailExportFormat { get }
+  /// Returns the name the manifest gives the mailbox's file or folder.
+  func beginMailbox(_ number: Int) throws -> String
+  /// A write that fails leaves nothing of itself behind, so it can be repeated.
   func write(_ bytes: Data, as file: MailExportFile) throws
+}
+
+/// What an export wrote. A cancelled one keeps its files and is not complete.
+public struct MailExportSummary: Sendable {
+  public var messages = 0
+  public var mailboxes = 0
+  public var complete = true
+  public package(set) var sources = [any MailExportSource]()
+
+  public init(messages: Int = 0, mailboxes: Int = 0, complete: Bool = true) {
+    self.messages = messages
+    self.mailboxes = mailboxes
+    self.complete = complete
+  }
 }
 
 /// The cached provider row shared with the maintained v1 mailbox document.
