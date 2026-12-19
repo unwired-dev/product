@@ -446,12 +446,68 @@ import Observation
       let seed = try fixture.seed(trace: trace, empty: empty)
       try await store.prepare(seed: seed.document, bodies: seed.bodies)
       await store.reconnect()
-      let worker = MailboxWorker(mailbox: store, profile: fixture.rawValue)
+      let movable = fixture == .personal && design == "1"
+      let worker =
+        movable
+        ? MailboxWorker(
+          mailbox: DesignGmail(store, scope: provider.scope), profile: fixture.rawValue)
+        : MailboxWorker(mailbox: store, profile: fixture.rawValue)
       connections.append(
         InboxConnection(address: fixture.address, worker: worker, assistance: assistance) {
           await store.reconnect()
         })
+      // The frames' Personal Profile also has an iCloud mailbox that takes moved messages.
+      if movable {
+        let icloud = DesignICloud(trace: trace)
+        let worker = MailboxWorker(mailbox: icloud, profile: fixture.rawValue)
+        try await worker.refresh()
+        connections.append(
+          InboxConnection(address: icloud.address, worker: worker, assistance: assistance) {
+            try? await worker.refresh()
+          })
+      }
     }
     return connections
+  }
+
+  /// The design Gmail mailbox, which also serves a message's source so it can move to iCloud.
+  private actor DesignGmail: CachedBodyStore, GmailTransport, GmailSource {
+    nonisolated let scope: MailboxScope
+    private let store: PilotMailbox
+
+    init(_ store: PilotMailbox, scope: MailboxScope) {
+      self.store = store
+      self.scope = scope
+    }
+
+    func read() async throws(MailboxFailure) -> MailboxDocument { try await store.read() }
+
+    func commit(document: String, expectedRevision: MailboxRevision) async throws(MailboxFailure)
+      -> MailboxRevision
+    { try await store.commit(document: document, expectedRevision: expectedRevision) }
+
+    func body(id: String, readOnly: Bool) async throws -> String? {
+      try await store.body(id: id, readOnly: readOnly)
+    }
+
+    func request(_ request: GmailRequest) async throws(MailboxFailure) -> GmailReply {
+      try await store.request(request)
+    }
+
+    func source(id: String) async throws -> Data {
+      struct Body: Decodable { let text: String? }
+      let text = try await body(id: id, readOnly: true).flatMap {
+        try JSONDecoder().decode(Body.self, from: Data($0.utf8)).text
+      }
+      return Data(
+        "Message-ID: <\(id)@design.example>\r\nFrom: design@example.test\r\n\r\n\(text ?? "")\r\n"
+          .utf8)
+    }
+
+    func save(name: String, bytes: Data, message: String, protecting: Set<String>)
+      throws(MailboxFailure) -> String
+    { throw .unavailable }
+
+    func discard(_ file: String) {}
   }
 #endif

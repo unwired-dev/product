@@ -108,12 +108,15 @@ results never appear in the palette. The vocabulary lives in the
   [provider ADR](adr/providers.md#amendment--2026-12-18-move-to-another-providers-mailbox-connection)
   describes. Its Undo returns the source and moves only that copy to the
   destination's Trash. The engine offers it for a Gmail message and IMAP
-  destinations such as iCloud. The Swift Mac
-  ([#4390](https://github.com/unwired-dev/product/issues/4390)) and iPhone and
-  iPad ([#4391](https://github.com/unwired-dev/product/issues/4391)) Move
-  pickers list these rows in follow-ups, and
-  [#4392](https://github.com/unwired-dev/product/issues/4392) adds the other
-  provider pairs.
+  destinations such as iCloud. The Swift Mac picker lists these folders below
+  the message's own, under each connection's heading, in every view of the
+  Profile ([#4390](https://github.com/unwired-dev/product/issues/4390)). A
+  refused move, or one that stops until someone acts, shows the Inbox's
+  Couldn't update Inbox line. Retry and Discard for a stopped move follow in
+  [#4451](https://github.com/unwired-dev/product/issues/4451). The iPhone and
+  iPad picker ([#4391](https://github.com/unwired-dev/product/issues/4391))
+  follows, and [#4392](https://github.com/unwired-dev/product/issues/4392) adds
+  the other provider pairs.
 - Commands use the same confirmations, Undo and error reporting as the buttons
   they stand for: an archive from the palette shows the reader's notice and Undo.
 - Running a command closes the palette. Cancel, a tap or click outside, or

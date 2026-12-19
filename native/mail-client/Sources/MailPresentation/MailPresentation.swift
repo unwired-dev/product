@@ -5,6 +5,7 @@ import Observation
 /// Create one per scene. A selection never crosses a subscription boundary.
 @Observable final class InboxModel {
   private let workers: [MailboxWorker]
+  private let peers: [MailboxWorker]
   private let preferences: PreferenceStore?
   private(set) var window: SearchCoordinator?
   private var reader: Task<Void, Never>?
@@ -59,9 +60,10 @@ import Observation
     workers: [MailboxWorker], readOnly: Bool = false,
     assistance settings: AssistanceSettings? = nil,
     preferences: PreferenceStore? = nil, remoteContent: RemoteContentSettings = .shared,
-    readOnOpen: ReadOnOpen? = nil
+    readOnOpen: ReadOnOpen? = nil, peers: [MailboxWorker] = []
   ) {
     self.workers = workers
+    self.peers = peers
     self.readOnOpen = readOnly ? nil : readOnOpen
     self.remoteContent = remoteContent
     self.preferences = preferences
@@ -149,7 +151,8 @@ import Observation
         loadedQuery = query
         return
       }
-      coordinator = try SearchCoordinator(account: account, profile: profile, workers: eligible)
+      coordinator = try SearchCoordinator(
+        account: account, profile: profile, workers: eligible, peers: peers)
     } catch {
       if !Task.isCancelled { unavailable = true }
       return
@@ -161,7 +164,7 @@ import Observation
         guard let self, window === coordinator else { return }
         let subject = selected?.message.subject
         snapshot = value
-        if value.spamRejected { failed = true }
+        if value.refused { failed = true }
         loadedQuery = query
         if let id = restoring(value) { select(id) }
         if !saving { archived = ready }
@@ -404,6 +407,21 @@ import Observation
     apply(action, in: id.thread.scope) { window in
       try await window.select([id])
       return try await window.apply(action, reportSpamFailure: report)
+    }
+  }
+
+  /// The Profile's other connections' folders that the message can move to.
+  func moveTargets(for id: MailboxProjection.ID) async -> [SearchCoordinator.MoveTarget] {
+    guard canChange, let window, snapshot?.row(id) != nil, (try? await window.select([id])) != nil
+    else { return [] }
+    return await window.moveTargets()
+  }
+
+  func move(_ id: MailboxProjection.ID, to target: SearchCoordinator.MoveTarget) {
+    guard canChange, snapshot?.row(id) != nil else { return }
+    apply(.move(target.folder), in: id.thread.scope) { window in
+      try await window.select([id])
+      return try await window.move(to: target)
     }
   }
 

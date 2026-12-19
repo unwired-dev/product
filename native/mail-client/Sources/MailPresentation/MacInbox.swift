@@ -361,6 +361,43 @@
       model.change(.move(destination.id), selection)
     }
 
+    /// The Profile's other connections' folders for the open Move picker.
+    private var moveTargets:
+      (selection: MailboxProjection.ID, targets: [SearchCoordinator.MoveTarget])?
+
+    public func moveTargets(for selection: MailboxProjection.ID) -> [SearchCoordinator.MoveTarget] {
+      moveTargets?.selection == selection && selectedID == selection
+        ? moveTargets?.targets ?? [] : []
+    }
+
+    public func loadMoveTargets(for selection: MailboxProjection.ID) async {
+      let current = model
+      let targets = await current.moveTargets(for: selection)
+      guard model === current, selectedID == selection, !Task.isCancelled else { return }
+      moveTargets = (selection, targets)
+    }
+
+    public func move(to target: SearchCoordinator.MoveTarget, selection: MailboxProjection.ID) {
+      guard selectedID == selection, allows(.moveTo), moveTargets(for: selection).contains(target)
+      else { return }
+      model.move(selection, to: target)
+    }
+
+    /// A connection's heading: its provider and address. IMAP at an Apple address is iCloud.
+    public func title(of scope: MailboxScope) -> String? {
+      guard
+        let connection = connections.dropFirst().first(where: { $0.workers.first?.scope == scope }),
+        let worker = connection.workers.first
+      else { return nil }
+      let domain = connection.address.split(separator: "@").last?.lowercased() ?? ""
+      let icloud =
+        worker.provider == "imap" && ["icloud.com", "me.com", "mac.com"].contains(domain)
+      let provider = catalog.text(
+        icloud ? "invitation.providers.icloud" : "mailProviders." + worker.provider)
+      return catalog.text(
+        "mailboxes.connectionTitle", values: ["provider": provider, "address": connection.address])
+    }
+
     public func response(
       _ kind: Draft.Response.Kind, selection: MailboxProjection.ID,
       transfer: @escaping @Sendable () -> any RemoteImages
@@ -440,7 +477,8 @@
       destination = start
       let opened = items.first { $0.id == start.scope } ?? items[0]
       model = InboxModel(
-        workers: opened.workers, assistance: opened.assistance, readOnOpen: opened.readOnOpen)
+        workers: opened.workers, assistance: opened.assistance, readOnOpen: opened.readOnOpen,
+        peers: connections.flatMap(\.workers))
       // Pins and Unified Mailboxes name each selection's own folder; their rows scope it.
       let folder = saved?.selected?.folder.flatMap { $0 == "INBOX" ? nil : $0 }
       let anyFolder =
@@ -597,7 +635,8 @@
       // Leaving the view forgets its summary before the next render.
       model.dismissAssistance()
       model = InboxModel(
-        workers: listed.workers, assistance: listed.assistance, readOnOpen: listed.readOnOpen)
+        workers: listed.workers, assistance: listed.assistance, readOnOpen: listed.readOnOpen,
+        peers: connections.dropFirst().flatMap(\.workers))
     }
 
     func go(_ next: Destination) {

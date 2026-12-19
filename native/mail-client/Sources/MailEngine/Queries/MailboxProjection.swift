@@ -93,6 +93,8 @@ public struct MailboxProjection: Sendable {
     var revision: Int?
     package internal(set) var revealed = 0
     public internal(set) var pending = 0
+    // A cross-provider move waits for the person, after five failed attempts or a renumbering.
+    package internal(set) var blockedMove = false
     package internal(set) var destinations = [GmailLabel]()
     var canArchive = false
     var canTrash = false
@@ -111,7 +113,8 @@ public struct MailboxProjection: Sendable {
     let index: Int
   }
   package internal(set) var nextPage: Page?
-  package internal(set) var spamRejected = false
+  /// A Spam report or cross-provider move this window queued was refused.
+  package internal(set) var refused = false
   public var unread: Int { rows.count { $0.message.unread } }
   package func row(_ id: ID) -> Row? {
     rows.first { $0.id == id } ?? held.first { $0.id == id }
@@ -239,7 +242,7 @@ extension MailboxProjection {
 
   package var needsAttention: Bool {
     if case .attention = syncStatus { return true }
-    return false
+    return coverage.contains(where: \.blockedMove)
   }
 
   package func canArchive(_ row: Row) -> Bool {

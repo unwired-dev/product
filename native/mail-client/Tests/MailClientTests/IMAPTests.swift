@@ -374,7 +374,7 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
   await store.setFlags(["\\Draft"])
   try await worker.reconnect()
   #expect(await store.changes == ["move"])
-  #expect(await worker.takeSpamFailure(in: inbox))
+  #expect(await worker.takeRefusal(in: inbox))
   await worker.close(inbox)
 }
 
