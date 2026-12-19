@@ -1168,6 +1168,13 @@ supported commands. [#4379](https://github.com/unwired-dev/product/issues/4379),
 [#4382](https://github.com/unwired-dev/product/issues/4382) track what the approved
 frames show beyond them in the composer, Settings, message commands, Drafts and Outbox.
 
+The Profile menu is an `NSMenu` under the Profile Switcher, with each Profile's monogram,
+providers, unread count and sign-in state. Every Inbox window and Settings share one
+`MacProfiles`, so an edit shows in all of them. Edits run in turn, and each is saved in the
+vault before it is published. A failed publication keeps the edit for the next activation.
+The Default Profile has no record, so its name, color and icon cannot change. The pilot
+keeps its edits in memory until it quits.
+
 Expand and Return pass a saved revision
 to a new editor. A refused transfer leaves the source editable and Retry
 repeats the transfer. Zoom belongs to the selected message in that window.

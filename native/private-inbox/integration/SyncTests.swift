@@ -1415,7 +1415,7 @@ extension PrivateInboxTests {
     adapter.endCommand()
     #expect(try await waiting.value == PreferenceStore.QuietSchedule())
     fixture.backend.offline = true
-    let work = try a.saveProfile(name: " Work ", color: "green", icon: nil)
+    let work = try await a.saveProfile(name: " Work ", color: "green", icon: nil)
     defer { _ = try? a.badges(profile: work, setting: true) }
     #expect(try !a.badges(profile: work, setting: false))
     #expect(try a.badges(profile: "default"))
@@ -1445,7 +1445,8 @@ extension PrivateInboxTests {
     var definitions = try #require(draft["profiles"] as? [[String: Any]])
     definitions[0]["pendingStyle"] = ["color": "green"]
     try store.recordProfiles(draft.merging(["profiles": definitions]) { _, updated in updated })
-    try a.saveProfile(editing: #require(a.profiles().first), name: "Work", color: "blue", icon: nil)
+    try await a.saveProfile(
+      editing: #require(a.profiles().first), name: "Work", color: "blue", icon: nil)
     #expect(try a.profiles().first?.color == "blue")
     // The original write becomes visible only after the retry has refreshed.
     let created = try #require(
@@ -1457,9 +1458,9 @@ extension PrivateInboxTests {
     try await b.publishProfiles()
     let original = try #require(b.profiles().first)
     #expect(original.name == "Work" && original.color == "blue")
-    try a.saveProfile(
+    try await a.saveProfile(
       editing: #require(a.profiles().first), name: "Office", color: "red", icon: nil)
-    try b.saveProfile(editing: original, name: "Team", color: "blue", icon: "star")
+    try await b.saveProfile(editing: original, name: "Team", color: "blue", icon: "star")
     try await b.publishProfiles()
     try await a.publishProfiles()
     try await a.publishProfiles()
@@ -1469,20 +1470,22 @@ extension PrivateInboxTests {
     try await b.publishProfiles()
     let merged = try #require(b.profiles().first)
     #expect(merged.name == "Team" && merged.color == "red" && merged.icon == "star")
-    try b.saveProfile(editing: merged, name: "Work", color: merged.color, icon: merged.icon)
+    try await b.saveProfile(editing: merged, name: "Work", color: merged.color, icon: merged.icon)
     try await b.publishProfiles()
     try await a.publishProfiles()
     let reverted = try #require(a.profiles().first)
     #expect(reverted.name == "Office" && reverted.competing?["name"] == "Work")
-    try a.saveProfile(editing: reverted, name: "Office", color: reverted.color, icon: reverted.icon)
+    try await a.saveProfile(
+      editing: reverted, name: "Office", color: reverted.color, icon: reverted.icon)
     try await a.publishProfiles()
     try await b.publishProfiles()
     #expect(try b.profiles().first?.name == "Office")
-    try a.saveProfile(editing: #require(a.profiles().first), name: "Away", color: nil, icon: nil)
+    try await a.saveProfile(
+      editing: #require(a.profiles().first), name: "Away", color: nil, icon: nil)
     fixture.loseProfileReply = true
     await #expect(throws: SessionFailure.offline) { try await a.publishProfiles() }
     fixture.loseProfileReply = false
-    try a.saveProfile(
+    try await a.saveProfile(
       editing: #require(a.profiles().first), name: "Office", color: "red", icon: "star")
     try await a.publishProfiles()
     try await b.publishProfiles()

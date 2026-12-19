@@ -203,11 +203,11 @@ import MailDomain
 
   @discardableResult public func saveProfile(
     editing original: ProfileDetails? = nil, name: String, color: String?, icon: String?
-  ) throws -> String {
+  ) async throws -> String {
     let id = original?.id
     let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !name.isEmpty else { throw SyncFailure.rejected }
-    try vault.beginPreferences(account: account, profile: id ?? "default")
+    try await vault.acquirePreferences(account: account, profile: id ?? "default")
     defer { vault.endPreferences() }
     if let original {
       guard let current = try profiles().first(where: { $0.id == original.id }), current == original
@@ -220,7 +220,7 @@ import MailDomain
   }
 
   public func publishProfiles() async throws {
-    try vault.beginPreferences(account: account, profile: "default")
+    try await vault.acquirePreferences(account: account, profile: "default")
     defer { vault.endPreferences() }
     try await vault.publishProfiles()
   }

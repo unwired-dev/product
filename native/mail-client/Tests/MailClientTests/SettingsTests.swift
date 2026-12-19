@@ -66,6 +66,77 @@ import Testing
     #expect(try places.place(token: "32") != nil)
   }
 
+  @Test @MainActor func macProfileEditsRunInTurnAndExplainRefusals() async throws {
+    let catalog = InterfaceCatalog(
+      directory: URL(filePath: #filePath).deletingLastPathComponent()
+        .appending(path: "../../../../packages/localization/catalogs.bundle").standardizedFileURL,
+      preferred: { ["en"] })
+    final class Saved {
+      var list: [ProfileDetails] = [
+        ("default", "", nil, nil, false, nil), ("work", "Work", nil, "laptop", false, nil),
+      ]
+      var refused = false
+      var profiles: MacProfiles?
+    }
+    let saved = Saved()
+    let accounts: [MacProfiles.Account] = [
+      .init(profile: "default", provider: "gmail", needsSignIn: false),
+      .init(profile: "default", provider: "imap", needsSignIn: false),
+      .init(profile: "work", provider: "microsoft-graph", needsSignIn: true),
+    ]
+    let profiles = MacProfiles(saved.list, accounts: accounts, catalog: catalog) {
+      original, edited in
+      await Task.yield()
+      if saved.refused { throw SyncFailure.changed }
+      if let original {
+        let index = try #require(saved.list.firstIndex { $0.id == original.id })
+        // The vault refuses an edit that starts from a stale record.
+        guard saved.list[index] == original else { throw SyncFailure.changed }
+        saved.list[index] = edited
+      } else {
+        saved.list.append(("family", edited.name, nil, nil, false, nil))
+      }
+      saved.profiles?.update(saved.list, accounts: accounts)
+    }
+    saved.profiles = profiles
+
+    #expect(profiles.name("default") == "Primary Profile")
+    #expect(!profiles.canEdit("default") && profiles.canEdit("work"))
+    let gmail = catalog.text("mailProviders.gmail")
+    let imap = catalog.text("mailProviders.imap")
+    let microsoft = catalog.text("mailProviders.microsoft-graph")
+    #expect(profiles.connections("default") == "\(gmail), \(imap)")
+    #expect(profiles.detail("default", unread: 12) == "\(gmail) · \(imap) · 12 unread")
+    #expect(profiles.detail("default", unread: 0) == "\(gmail) · \(imap)")
+    #expect(profiles.detail("work", unread: 3) == "Needs sign-in · \(microsoft) · 3 unread")
+
+    // Both edits start before either is saved. The second keeps what the first changed.
+    async let renamed: Void = profiles.rename("work", to: "Office")
+    async let restyled: Void = profiles.restyle("work", color: "blue", icon: "firstLetter")
+    _ = try await (renamed, restyled)
+    let work = try #require(profiles["work"])
+    #expect(work.name == "Office" && work.color == "blue" && work.icon == nil)
+    #expect(!profiles.saving)
+
+    try await profiles.create(name: "Family")
+    #expect(profiles.list.map(\.id) == ["default", "work", "family"])
+    #expect(profiles.connections("family") == "No mailboxes")
+
+    saved.refused = true
+    await #expect(throws: SyncFailure.changed) { try await profiles.rename("work", to: "Team") }
+    #expect(profiles.name("work") == "Office" && !profiles.saving)
+    #expect(
+      profiles.refusal(.rename, SyncFailure.changed)
+        == ("Rename Profile", catalog.text("profiles.changed")))
+    #expect(
+      profiles.refusal(.new, SyncFailure.rejected)
+        == ("New Profile", catalog.text("profiles.newFailed")))
+    // A refused edit does not block the next one.
+    saved.refused = false
+    try await profiles.rename("work", to: "Team")
+    #expect(profiles.name("work") == "Team")
+  }
+
   @Test @MainActor func shippedCatalogAndRegionalFallback() throws {
     let source = URL(filePath: #filePath).deletingLastPathComponent()
       .appending(path: "../../../../packages/localization").standardizedFileURL

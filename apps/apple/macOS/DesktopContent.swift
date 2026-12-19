@@ -1,4 +1,5 @@
 import AppKit
+import MailDomain
 import MailPresentation
 import SwiftUI
 
@@ -11,7 +12,8 @@ struct DesktopContent: View {
   var body: some View {
     Group {
       if host.kind == .settings {
-        DesktopSettings(mail: current, catalog: catalog, selection: $host.settingsSection)
+        DesktopSettings(
+          host: host, mail: current, catalog: catalog, selection: $host.settingsSection)
       } else if let current, current === host.mail {
         GeometryReader { bounds in
           Group {
@@ -335,6 +337,7 @@ private struct ShortcutSheet: View {
 }
 
 private struct DesktopSettings: View {
+  let host: DesktopWindow
   let mail: MacMail?
   let catalog: InterfaceCatalog
   @Binding var selection: String
@@ -342,6 +345,7 @@ private struct DesktopSettings: View {
   @State private var search = ""
   @AppStorage("interfaceLanguage") private var language = ""
   @State private var startup = ""
+  @State private var chosenProfile: String?
   private let sections = ["mailboxes", "profiles", "language"]
   private var colors: MailColors { MailColors(scheme: scheme) }
 
@@ -384,31 +388,152 @@ private struct DesktopSettings: View {
               }
           }
         }
-      }.padding(.horizontal, 12).background(colors.quiet, in: .rect(cornerRadius: 10))
+      }.padding(.horizontal, 12).background(colors.quiet).clipShape(.rect(cornerRadius: 10))
       if let footer {
         Text(footer).font(.subheadline).foregroundStyle(colors.secondary).padding(.leading, 12)
       }
     }
   }
 
-  private func choice<Options: View>(
-    _ title: String, selection: Binding<String>, @ViewBuilder options: () -> Options
+  private func choice<Value: Hashable, Options: View>(
+    _ title: String, value: String, selection: Binding<Value>, @ViewBuilder options: () -> Options
   ) -> some View {
     HStack {
       Text(title).accessibilityHidden(true)
       Spacer()
-      Picker(title, selection: selection, content: options).labelsHidden().fixedSize()
-        .buttonStyle(.borderless)
-        .background(alignment: .trailing) {
-          Circle().fill(Color.primary.opacity(0.08)).frame(width: 18, height: 18)
-        }
+      // The closed control shows only the name, without the menu item's symbol.
+      Picker(selection: selection, content: options) {
+        Text(title)
+      } currentValueLabel: {
+        Text(value)
+      }
+      .labelsHidden().fixedSize().buttonStyle(.borderless)
+      .background(alignment: .trailing) {
+        Circle().fill(Color.primary.opacity(0.08)).frame(width: 18, height: 18)
+      }
     }
+  }
+
+  @ViewBuilder private func profileGroups(_ mail: MacMail) -> some View {
+    let profiles = mail.profiles
+    // A Profile removed elsewhere leaves the first one selected.
+    let selected = chosenProfile.flatMap { profiles[$0] } ?? profiles.list.first
+    group(catalog.text("profiles.settings.profiles")) {
+      ForEach(profiles.list, id: \.id) { profile in
+        let name = profiles.name(profile.id)
+        Button {
+          chosenProfile = profile.id
+        } label: {
+          HStack(spacing: 10) {
+            MacProfileAvatar(name: name, icon: profile.icon, color: profile.color, size: 24)
+            VStack(alignment: .leading, spacing: 2) {
+              Text(name)
+              Text(profiles.connections(profile.id)).font(.subheadline)
+                .foregroundStyle(colors.secondary)
+            }
+            Spacer()
+            if profile.id == startup {
+              Text(catalog.text("profiles.startup")).foregroundStyle(colors.secondary)
+            }
+            Image(systemName: "chevron.right").font(.system(size: 10))
+              .foregroundStyle(colors.secondary).accessibilityHidden(true)
+          }.frame(minHeight: 52)
+        }
+        .buttonStyle(SettingsRowStyle(selected: profile.id == selected?.id))
+        .accessibilityLabel(name)
+        .accessibilityValue(profile.id == startup ? catalog.text("profiles.startup") : "")
+        .accessibilityHint(profiles.connections(profile.id))
+        .accessibilityAddTraits(profile.id == selected?.id ? .isSelected : [])
+      }
+      Button(catalog.text("profiles.add")) { host.newProfile() }
+        .buttonStyle(SettingsRowStyle()).disabled(profiles.saving)
+    }
+    if let selected {
+      profileDetails(selected, in: profiles)
+    }
+    group(
+      catalog.text("profiles.settings.device"),
+      footer: catalog.text("profiles.settings.deviceFooter")
+    ) {
+      choice(
+        catalog.text("profiles.startup"), value: profiles.name(startup), selection: $startup
+      ) {
+        ForEach(profiles.list, id: \.id) { Text(profiles.name($0.id)).tag($0.id) }
+      }
+      .onChange(of: ObjectIdentifier(mail), initial: true) { startup = mail.startupProfile }
+      .onChange(of: startup) { mail.startupProfile = startup }
+    }
+  }
+
+  private func profileDetails(_ profile: ProfileDetails, in profiles: MacProfiles) -> some View {
+    let name = profiles.name(profile.id)
+    let color = profile.color ?? "graphite"
+    let icon = profile.icon ?? "firstLetter"
+    let colorName = catalog.text("profiles.colors." + color)
+    let iconName = catalog.text("profiles.icons." + icon)
+    return group(name, footer: catalog.text("profiles.settings.synchronized")) {
+      if profiles.canEdit(profile.id) {
+        HStack {
+          Text(catalog.text("profiles.name")).accessibilityHidden(true)
+          ProfileName(title: catalog.text("profiles.name"), name: name) { entry in
+            await host.changeProfiles(.rename) { try await $0.rename(profile.id, to: entry) }
+          }
+          // A rename elsewhere, or another chosen Profile, starts from the listed name.
+          .id([profile.id, name]).foregroundStyle(colors.secondary)
+        }
+        choice(
+          catalog.text("profiles.color"), value: colorName,
+          selection: Binding(get: { color }, set: { restyle(profile.id, color: $0) })
+        ) {
+          ForEach(MacProfiles.colors, id: \.self) { each in
+            Label {
+              Text(catalog.text("profiles.colors." + each))
+            } icon: {
+              Image(nsImage: swatch(each))
+            }.tag(each)
+          }
+        }.disabled(profiles.saving)
+        choice(
+          catalog.text("profiles.icon"), value: iconName,
+          selection: Binding(get: { icon }, set: { restyle(profile.id, icon: $0) })
+        ) {
+          ForEach(MacProfiles.icons, id: \.self) { each in
+            Label(
+              catalog.text("profiles.icons." + each),
+              systemImage: MacProfileAvatar.symbols[each] ?? "character"
+            ).tag(each)
+          }
+        }.disabled(profiles.saving)
+      } else {
+        LabeledContent(catalog.text("profiles.name"), value: name)
+        LabeledContent(catalog.text("profiles.color"), value: colorName)
+        LabeledContent(catalog.text("profiles.icon"), value: iconName)
+      }
+    }
+  }
+
+  private func restyle(_ id: String, color: String? = nil, icon: String? = nil) {
+    Task {
+      await host.changeProfiles(.restyle) { try await $0.restyle(id, color: color, icon: icon) }
+    }
+  }
+
+  /// Menus draw a plain symbol in their own text color, so the Profile Color is in the image.
+  private func swatch(_ color: String) -> NSImage {
+    let fill = NSColor(colors.profile(color))
+    let symbol = NSImage(systemSymbolName: "circle.fill", accessibilityDescription: nil)
+    return symbol?.withSymbolConfiguration(.init(paletteColors: [fill])) ?? NSImage()
   }
 
   @ViewBuilder private var groups: some View {
     if selection == "language" {
       group(catalog.text("language.title"), footer: catalog.text("language.detail")) {
-        choice(catalog.text("language.title"), selection: $language) {
+        choice(
+          catalog.text("language.title"),
+          value: catalog.languages.first { $0.code == language }?.name
+            ?? catalog.text("language.systemDefault"),
+          selection: $language
+        ) {
           Text(catalog.text("language.systemDefault")).tag("")
           ForEach(catalog.languages, id: \.code) { Text($0.name).tag($0.code) }
         }
@@ -418,30 +543,11 @@ private struct DesktopSettings: View {
         }
       }
     } else if let mail {
-      let profiles = mail.profiles.keys.sorted()
       if selection == "profiles" {
-        group(title(selection)) {
-          ForEach(profiles, id: \.self) { key in
-            let name = mail.profiles[key] ?? ""
-            HStack(spacing: 10) {
-              MacProfileAvatar(name: name, style: mail.profileStyles[key], size: 24)
-              Text(name)
-            }
-          }
-        }
-        group(
-          catalog.text("profiles.settings.device"),
-          footer: catalog.text("profiles.settings.deviceFooter")
-        ) {
-          choice(catalog.text("profiles.startup"), selection: $startup) {
-            ForEach(profiles, id: \.self) { key in Text(mail.profiles[key] ?? "").tag(key) }
-          }
-          .onChange(of: ObjectIdentifier(mail), initial: true) { startup = mail.startupProfile }
-          .onChange(of: startup) { mail.startupProfile = startup }
-        }
+        profileGroups(mail)
       } else {
-        let connections = profiles.flatMap { key in
-          mail.connections.filter { mail.profile($0) == key }
+        let connections = mail.profiles.list.flatMap { profile in
+          mail.connections.filter { mail.profile($0) == profile.id }
         }
         if !connections.isEmpty {
           group(catalog.text("settings.sections.accounts")) {
@@ -451,7 +557,7 @@ private struct DesktopSettings: View {
                   .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                   Text(connections[index].address)
-                  Text(mail.profiles[mail.profile(connections[index])] ?? "")
+                  Text(mail.profiles.name(mail.profile(connections[index])))
                     .font(.subheadline).foregroundStyle(colors.secondary)
                 }
               }.frame(minHeight: 52).accessibilityElement(children: .combine)
@@ -508,5 +614,69 @@ private struct DesktopSettings: View {
       }
     }
     .foregroundStyle(colors.primary)
+  }
+}
+
+/// A row that acts when clicked. Its fill reaches the card's edges, past the rows' inset.
+private struct SettingsRowStyle: ButtonStyle {
+  var selected = false
+  @Environment(\.colorScheme) private var scheme
+  @Environment(\.isEnabled) private var enabled
+
+  func makeBody(configuration: Configuration) -> some View {
+    let colors = MailColors(scheme: scheme)
+    configuration.label.opacity(enabled ? 1 : 0.35)
+      .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
+      .background {
+        ZStack {
+          if selected { colors.selection }
+          if configuration.isPressed { colors.selection }
+        }.padding(.horizontal, -12)
+      }
+      .contentShape(Rectangle())
+  }
+}
+
+/// A Profile's name, saved when editing ends.
+private struct ProfileName: View {
+  let title, name: String
+  let rename: (String) async -> Bool
+  @State private var entry: String
+  @State private var submitted: String?
+  @FocusState private var focused: Bool
+
+  init(title: String, name: String, rename: @escaping (String) async -> Bool) {
+    self.title = title
+    self.name = name
+    self.rename = rename
+    _entry = State(initialValue: name)
+  }
+
+  var body: some View {
+    TextField(title, text: $entry).labelsHidden().textFieldStyle(.plain)
+      .multilineTextAlignment(.trailing).autocorrectionDisabled()
+      .focused($focused).disabled(submitted != nil)
+      .onSubmit(submit)
+      .onExitCommand {
+        entry = name
+        focused = false
+      }
+      .onChange(of: focused) { if !focused { submit() } }
+      // Choosing another Profile does not take the focus first.
+      .onDisappear(perform: submit)
+  }
+
+  private func submit() {
+    let chosen = entry.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard submitted == nil else { return }
+    guard !chosen.isEmpty, chosen != name else {
+      entry = name
+      return
+    }
+    submitted = chosen
+    Task {
+      if !(await rename(chosen)) { entry = name }
+      submitted = nil
+    }
   }
 }

@@ -149,7 +149,6 @@ import SwiftUI
         profileAddresses: identities.map(\.address), outgoing: outgoing, restoring: place)
     else { return }
     next.profiles = mail.profiles
-    next.profileStyle = mail.profileStyles[id]
     #if PILOT_TESTING
       next.updatedAt = mail.loadedAt
     #endif
@@ -160,9 +159,9 @@ import SwiftUI
     next.compose = { [weak self] in self?.newMessage() }
     next.settings = { UnwiredMac.shared.showSettings() }
     next.manageProfiles = { UnwiredMac.shared.showProfiles() }
-    next.switchProfile = { [weak self] id in
-      guard let self, id != profile, !blocked else { return }
-      Task { if await self.finishDraft() { self.select(id) } }
+    next.showProfiles = { [weak self] frame in
+      guard let self, !blocked else { return }
+      UnwiredMac.shared.showProfileMenu(in: self, below: frame)
     }
     next.printMessage = { [weak self] in self?.printMessage() }
     next.invalidatePlace = { [weak self] in
@@ -175,6 +174,50 @@ import SwiftUI
     inbox = next
     profile = id
     recover()
+  }
+
+  func switchProfile(_ id: String) {
+    guard id != profile, !blocked else { return }
+    Task { if await finishDraft() { select(id) } }
+  }
+
+  /// Asks for a new Profile's name and creates it without switching to it.
+  func newProfile() {
+    guard !blocked, let mail, mail === MacRuntime.shared.mail else { return }
+    let alert = NSAlert()
+    alert.messageText = catalog.text("profiles.newTitle")
+    alert.informativeText = catalog.text("profiles.newMessage")
+    alert.addButton(withTitle: catalog.text("profiles.create"))
+    alert.addButton(withTitle: catalog.text("common.cancel")).keyEquivalent = "\u{1b}"
+    let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 230, height: 24))
+    field.placeholderString = catalog.text("profiles.name")
+    field.setAccessibilityLabel(catalog.text("profiles.name"))
+    alert.accessoryView = field
+    alert.window.initialFirstResponder = field
+    Task {
+      guard await alert.beginSheetModal(for: window) == .alertFirstButtonReturn else { return }
+      let name = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !name.isEmpty else { return }
+      await changeProfiles(.new) { try await $0.create(name: name) }
+    }
+  }
+
+  /// Runs a Profile change and explains a refused one. Returns whether it was saved.
+  @discardableResult func changeProfiles(
+    _ change: MacProfiles.Change, _ run: (MacProfiles) async throws -> Void
+  ) async -> Bool {
+    guard let mail else { return false }
+    do { try await run(mail.profiles) } catch {
+      guard !closed, self.mail === mail, window.attachedSheet == nil else { return false }
+      let refusal = mail.profiles.refusal(change, error)
+      let alert = NSAlert()
+      alert.messageText = refusal.title
+      alert.informativeText = refusal.message
+      alert.addButton(withTitle: catalog.text("profiles.ok"))
+      await alert.beginSheetModal(for: window)
+      return false
+    }
+    return true
   }
 
   func windowDidBecomeKey(_ notification: Notification) { recover() }
