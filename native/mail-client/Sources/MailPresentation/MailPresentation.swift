@@ -110,7 +110,7 @@ import Observation
   /// Shows Try Again when the window cannot read what its view needs.
   func markUnavailable(_ value: Bool = true) { unavailable = value }
 
-  var selected: MailboxProjection.Row? { snapshot?.rows.first { $0.id == selection } }
+  var selected: MailboxProjection.Row? { selection.flatMap { snapshot?.row($0) } }
   var unread: Int { snapshot?.unread ?? 0 }
   var canArchive: Bool { canChange && selected.map { snapshot?.canArchive($0) == true } == true }
   var canUndo: Bool { archived && canChange }
@@ -186,7 +186,22 @@ import Observation
     failed = false
   }
 
+  /// Opens a message the list does not show from its connection's saved mail, unless another
+  /// message opened meanwhile. Returns whether the saved mail has it.
+  func reveal(_ id: String, thread: Bool, in scope: MailboxScope) async -> Bool {
+    guard let window, let found = await window.hold(id, thread: thread, in: scope) else {
+      return false
+    }
+    if self.window === window && selection == nil { select(found) }
+    return true
+  }
+
   func select(_ id: MailboxProjection.ID?) {
+    if let window, let previous = selection, previous != id,
+      snapshot?.held.contains(where: { $0.id == previous }) == true
+    {
+      Task { await window.release(previous) }
+    }
     if let window, let query = loadedQuery, !query.isEmpty,
       let scope = (id ?? selection)?.thread.scope
     {
@@ -372,7 +387,7 @@ import Observation
   }
 
   func change(_ action: SearchCoordinator.Action, _ id: MailboxProjection.ID) {
-    guard canChange, let row = snapshot?.rows.first(where: { $0.id == id }),
+    guard canChange, let row = snapshot?.row(id),
       action != .toggleRead || canMarkRead(row), action != .spam || canSpam(row)
     else { return }
     let report: @Sendable () -> Void = { [weak notices] in

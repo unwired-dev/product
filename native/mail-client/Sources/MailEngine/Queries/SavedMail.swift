@@ -60,7 +60,8 @@ extension MailboxWorker {
   /// One revision for the requested windows, history, overlays and saved bodies.
   func saved(
     _ view: MailView, in inbox: Inbox, query: SavedQuery?, pins: Set<String>,
-    pages: Int = 0, previous: MailboxProjection? = nil, byConversation: Bool = false
+    pages: Int = 0, previous: MailboxProjection? = nil, byConversation: Bool = false,
+    only match: ((InboxMessage) -> Bool)? = nil
   ) async throws
     -> MailboxProjection
   {
@@ -76,7 +77,9 @@ extension MailboxWorker {
     var result = MailboxProjection()
     for row in candidates.values {
       let message = row.message
-      if view == .pins {
+      if let match {
+        guard match(message) else { continue }
+      } else if view == .pins {
         let key = (byConversation ? message.thread?.rawValue : nil) ?? row.pinKey
         guard pins.contains(key), !message.isDraft else { continue }
       }
@@ -105,6 +108,19 @@ extension MailboxWorker {
     if !coverage.failedFolders.isEmpty { coverage.complete = false }
     result.coverage = [coverage]
     return result
+  }
+
+  /// The saved message with this ID, or the newest saved message of this Thread, in any folder.
+  func located(_ id: String, thread: Bool, in inbox: Inbox) async throws -> MailboxProjection.Row? {
+    // A move made here gives an IMAP message a new UID in its new folder.
+    var ids: Set = [id]
+    for relocation in published?.imap?.relocations ?? [] where ids.contains(relocation.from) {
+      if let target = relocation.to { ids.insert(target) }
+    }
+    let found = try await saved(.pins, in: inbox, query: nil, pins: []) {
+      thread ? ($0.thread?.rawValue ?? $0.id) == id && !$0.isDraft : ids.contains($0.id)
+    }
+    return found.rows.min(by: MailboxProjection.Row.newer)
   }
 
   func savedRows(

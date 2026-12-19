@@ -751,6 +751,57 @@
     #expect(try await relaunched.drafts.list(profile: "personal").first?.draft == editor.draft)
   }
 
+  // Mail past the first Inbox page, or archived since its notification arrived, opens from its
+  // connection's saved mail without paging the Inbox, and the reader acts on it where it is.
+  @Test(.timeLimit(.minutes(1))) @MainActor func savedMailOpensBeyondTheListedInbox() async throws {
+    let store = Gmail(count: 310)
+    let worker = await store.worker()
+    try await worker.refresh()
+    await store.change(["300"], to: ["UNREAD", "Label_2"], event: "labelsRemoved")
+    try await worker.refresh()
+    let scene = MobileScene(
+      connections: [InboxConnection(address: "a@example.org", worker: worker) {}],
+      drafts: DraftRepository(DraftFixture()), outbox: nil, catalog: InterfaceCatalog())
+    let inbox = scene.inbox
+    let observing = Task { await inbox.observe(profile: "personal") }
+    defer { observing.cancel() }
+    try await waitUntil { inbox.snapshot != nil }
+    let listed = try #require(inbox.snapshot).rows
+    #expect(!listed.contains { ["1", "300"].contains($0.message.id) })
+    let connection = store.scope.connection.id
+    func receive(_ destination: MailDestination, _ id: String) async throws {
+      scene.failure = false
+      scene.receive(destination)
+      try await waitUntil { inbox.selected?.message.id == id || scene.failure }
+    }
+
+    try await receive(
+      .message(account: "account", connection: connection, epoch: "1", message: "1"), "1")
+    #expect(!scene.failure && inbox.canArchive && inbox.snapshot?.rows.count == listed.count)
+    try await waitUntil { inbox.body != nil }
+    inbox.archive()
+    try await waitUntil { inbox.selection == nil && !inbox.saving }
+    #expect(await !store.state("1").contains("INBOX"))
+
+    let link = "unwired-mail://thread/300?mailbox=\(connection.rawValue)&folder=Archive"
+    try await receive(.link(try #require(URL(string: link))), "300")
+    let archived = try #require(inbox.selected)
+    #expect(!inbox.canArchive && inbox.canMarkRead(archived))
+    #expect(inbox.snapshot?.canTrash(archived) == true)
+    inbox.change(.toggleRead, archived.id)
+    try await waitUntil { inbox.selected?.message.unread == false }
+    #expect(await !store.state("300").contains("UNREAD"))
+
+    try await receive(
+      .message(account: "account", connection: connection, epoch: "1", message: "missing"), "")
+    #expect(scene.failure && inbox.selection == nil)
+    try await receive(
+      .message(account: "other", connection: connection, epoch: "1", message: "300"), "")
+    #expect(scene.failure && inbox.selection == nil)
+    #expect(inbox.snapshot?.rows.map(\.id) == listed.map(\.id))
+    scene.retire()
+  }
+
   @Test @MainActor func targetedLinksResolveProfilesBeforeMailboxSelection() throws {
     let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     let connections = ["default", "work"].map { profile in

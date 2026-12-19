@@ -225,7 +225,8 @@ expires, the reply stays queued with its deadline until the next opportunity.
 ## Opening a notification
 
 On iPhone and iPad a tap opens the message in its connection's current Mail Profile
-once Registration admits the mail shell. On the Mac the key Inbox window, or another
+once Registration admits the mail shell. In the Swift client this includes older Inbox
+mail and mail that has since left the Inbox, when this device has it saved. On the Mac the key Inbox window, or another
 open one, comes forward and selects the message in its current Profile. A hidden application
 unhides first and a minimized window returns from the Dock, so neither opens another window;
 the window that reads the click is the one that comes forward. With no Inbox window open, a new

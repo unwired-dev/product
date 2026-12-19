@@ -47,6 +47,14 @@ public actor SearchCoordinator {
   // The latest move into another connection, which Undo reverses instead of `receipts`.
   private var moved: (scope: MailboxScope, id: UUID)?
   private var changing = false
+  // A message opened outside the list, looked up again whenever its connection changes.
+  private struct Holding: Equatable {
+    let scope: MailboxScope
+    let id: String
+    let thread: Bool
+  }
+  private var holding: Holding?
+  private var held = [MailboxProjection.Row]()
 
   public init(account: MailboxScope.Account, profile: String, workers: [MailboxWorker]) throws {
     self.account = account
@@ -68,6 +76,8 @@ public actor SearchCoordinator {
     selection = []
     receipts = [:]
     moved = nil
+    holding = nil
+    held = []
     let opened = sources.values
     sources = [:]
     await Windows.shared.remove(self)
@@ -245,7 +255,7 @@ public actor SearchCoordinator {
   ) async throws -> T {
     let token = request
     guard let source = sources[id.thread.scope],
-      let row = (current.rows + current.online).first(where: { $0.id == id })
+      let row = (current.rows + current.held + current.online).first(where: { $0.id == id })
     else { throw MailboxFailure.invalidated }
     do {
       let body = try await load(source.worker, row.source, source.inbox)
@@ -257,7 +267,7 @@ public actor SearchCoordinator {
   }
 
   public func select(_ ids: Set<MailboxProjection.ID>) throws {
-    guard !changing, ids.isSubset(of: current.rows.map(\.id)) else {
+    guard !changing, ids.allSatisfy({ current.row($0) != nil }) else {
       throw MailboxFailure.invalidated
     }
     selection = ids
@@ -272,7 +282,7 @@ public actor SearchCoordinator {
 
   private func plan(_ action: Action) -> (GmailAction, [MailboxProjection.Row])? {
     guard !changing, !closed, !selection.isEmpty else { return nil }
-    var selected = current.rows.filter { selection.contains($0.id) }
+    var selected = (current.rows + current.held).filter { selection.contains($0.id) }
     guard selected.count == selection.count else { return nil }
     let change: GmailAction
     switch action {
@@ -330,6 +340,7 @@ public actor SearchCoordinator {
       let id = try await source.worker.transfer(
         row.source, in: source.inbox, to: worker, folder: target.folder)
       if !closed { moved = (row.id.thread.scope, id) }
+      release(row.id)
     } catch MailboxFailure.deviceRevoked {
       throw await revoke()
     }
@@ -341,7 +352,8 @@ public actor SearchCoordinator {
 
   private func moving() -> (MailboxProjection.Row, Source)? {
     guard !changing, !closed, selection.count == 1,
-      let row = current.rows.first(where: { selection.contains($0.id) }), row.message.draft != true,
+      let row = (current.rows + current.held).first(where: { selection.contains($0.id) }),
+      row.message.draft != true,
       row.message.inView("INBOX"),
       let status = current.coverage.first(where: { $0.scope == row.id.thread.scope }),
       !status.cacheOnly, status.failure == nil, let source = sources[row.id.thread.scope]
@@ -383,6 +395,7 @@ public actor SearchCoordinator {
         if !closed { receipts[scope] = undo }
       }
     }
+    if action != .toggleRead && outcome.changed > 0 { selected.map(\.id).forEach(release) }
     if receipts.values.reduce(0, { $0 + $1.count }) != outcome.changed { receipts = [:] }
     outcome.hasUndo = !receipts.isEmpty
     return outcome
@@ -393,7 +406,7 @@ public actor SearchCoordinator {
   /// whether the row was pinned to a mailbox revision, which the read has now moved on, so a
   /// reader opened from it must open again.
   @discardableResult package func readOpened(_ id: MailboxProjection.ID) async throws -> Bool {
-    guard !closed, let row = current.rows.first(where: { $0.id == id }), row.message.unread,
+    guard !closed, let row = current.row(id), row.message.unread,
       row.message.draft != true,
       let status = current.coverage.first(where: { $0.scope == id.thread.scope }),
       !status.cacheOnly, status.failure == nil, let source = sources[id.thread.scope]
@@ -483,6 +496,48 @@ extension SearchCoordinator {
     }
   }
 
+  /// Opens a message outside the list from its connection's saved mail, by ID or by Thread, as a
+  /// notification or link does. Returns its row once this window has published it, or nil when the
+  /// saved mail has no such message.
+  package func hold(_ id: String, thread: Bool, in scope: MailboxScope) async
+    -> MailboxProjection.ID?
+  {
+    guard observer != nil, sources[scope] != nil else { return nil }
+    let request = Holding(scope: scope, id: id, thread: thread)
+    holding = request
+    held = []
+    await settleActions(in: scope)
+    return holding == request ? held.first?.id : nil
+  }
+
+  /// Ends the hold when that message is no longer open.
+  package func release(_ id: MailboxProjection.ID) {
+    guard held.contains(where: { $0.id == id }) else { return }
+    holding = nil
+    held = []
+  }
+
+  private func locate(token: UUID) async throws {
+    guard let request = holding, let source = sources[request.scope] else { return }
+    for attempt in 0...1 {
+      try check(token)
+      do {
+        let row = try await source.worker.located(
+          request.id, thread: request.thread, in: source.inbox)
+        try check(token)
+        if holding == request { held = row.map { [$0] } ?? [] }
+        return
+      } catch MailboxFailure.conflict where attempt == 0 {
+        continue
+      } catch MailboxFailure.deviceRevoked {
+        throw await revoke()
+      } catch {
+        // Keep what is open. The next change of its connection looks again.
+        return
+      }
+    }
+  }
+
   /// The page belongs to this subscription. Repeated callbacks from the same
   /// list end cannot advance the window twice.
   package func showOlder(_ page: MailboxProjection.Page) { observer?.yield(.older(page)) }
@@ -528,6 +583,7 @@ extension SearchCoordinator {
         try check(token)
         let usesSnapshot = filter == nil && view == .inboxes && pages == 0
         let reload: [MailboxScope]
+        var changed: MailboxScope?
         switch update {
         case .settled(let id):
           refreshes.removeValue(forKey: id)?.resume()
@@ -545,10 +601,13 @@ extension SearchCoordinator {
           }
           continue
         case .rescan(let scope):
-          guard !usesSnapshot else { continue }
-          reload = [scope]
+          changed = scope
+          guard !usesSnapshot || holding?.scope == scope else { continue }
+          reload = usesSnapshot ? [] : [scope]
         case .snapshot(let snapshot):
           let scope = snapshot.revision.scope
+          // A held message read from this revision is still current.
+          if held.first?.source.searchRevision != snapshot.revision.number { changed = scope }
           if snapshot.coverage.failure == .deviceRevoked { throw await revoke() }
           if snapshot.coverage.failure != nil || usesSnapshot {
             parts[scope] = .init(inbox: snapshot, profile: profile)
@@ -578,9 +637,12 @@ extension SearchCoordinator {
           }
           try check(token)
         }
+        if let changed, holding?.scope == changed { try await locate(token: token) }
         guard parts.count == shown.count else { continue }
         current = MailboxProjection(
           parts: shown.compactMap { parts[$0.scope] }, subscription: token, pages: pages)
+        let listed = Set(current.rows.map(\.id))
+        current.held = held.filter { !listed.contains($0.id) }
         if case .snapshot(let snapshot) = update, snapshot.rejected != nil,
           let source = sources[snapshot.revision.scope]
         {
