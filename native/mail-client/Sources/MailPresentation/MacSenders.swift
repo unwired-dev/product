@@ -119,9 +119,15 @@
       guard let outbox, sender(of: id) != nil else { return nil }
       if let task = reading[id] { return task }
       let task = Task {
-        let answer = try? await outbox.aliases(in: scope)
+        var answer: (current: [Draft.Sender], known: [Draft.Sender])?
+        do {
+          answer = try await outbox.aliases(in: scope)
+          attempted.insert(id)
+        } catch {
+          // An unverified mailbox is refused before any request, so the next reply can wait.
+          if error as? DraftFailure != .stale { attempted.insert(id) }
+        }
         reading[id] = nil
-        attempted.insert(id)
         // A failed read keeps the list.
         guard let answer else { return }
         let before = (aliases[id], known[id])

@@ -1914,7 +1914,10 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
     let id = try #require(inbox.model.snapshot?.rows.first { $0.id.message == "returned" }?.id)
     inbox.model.select(id)
     try await waitFor { inbox.allows(.replyAll) }
-    // Nothing has read the aliases yet. The reply waits for them.
+    // Offline at launch, nothing could read the aliases. The reply still waits for them.
+    vault.access = .cached
+    await senders.refresh()
+    vault.access = .verified
     let (reply, reader) = try await inbox.response(kind, selection: id) { NoTransfer() }
     await reader.close()
     #expect(reply.connection == "gmail" && reply.from == "alias@example.org")
