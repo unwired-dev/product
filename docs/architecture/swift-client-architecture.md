@@ -1321,7 +1321,7 @@ holds its logic.
 assistance results, [#4378](https://github.com/unwired-dev/product/issues/4378) the
 pending and conflicting Quiet states, and
 [#4373](https://github.com/unwired-dev/product/issues/4373) the Signatures, Templates
-and Appearance destinations. All four block the
+and Appearance destinations. All three block the
 [cutover](https://github.com/unwired-dev/product/issues/4294). While a device is pending,
 the approval code is available only in the active scene. Leaving the scene
 clears the Recovery Key entry. Sign In keeps the native Back control when

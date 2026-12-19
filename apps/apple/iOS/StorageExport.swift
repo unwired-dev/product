@@ -93,8 +93,9 @@
     private let colors = AccountColors()
 
     var body: some View {
-      Image(systemName: "chevron.right").fontWeight(.semibold)
-        .foregroundStyle(regular ? AnyShapeStyle(colors.secondary) : AnyShapeStyle(.tertiary))
+      Image(systemName: "chevron.right")
+        .font(regular ? .footnote.weight(.semibold) : .body.weight(.semibold))
+        .foregroundStyle(regular ? colors.secondary : Color(.tertiaryLabel))
         .accessibilityHidden(true)
     }
   }

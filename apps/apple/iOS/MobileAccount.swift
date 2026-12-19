@@ -338,7 +338,7 @@
     }
   }
 
-  /// The iPad frames draw a pop-up value with their own chevron disc; iPhone keeps the system's.
+  /// The frames draw a pop-up value with their own chevron disc.
   struct PopUp<Value: Hashable, Options: View>: View {
     let title: String
     let value: String
