@@ -181,7 +181,7 @@
     private var notificationsOff: some View {
       VStack(alignment: .leading, spacing: 4) {
         VStack(alignment: .leading, spacing: 2) {
-          Text(catalog.text("drafts.notificationsOff.title")).fontWeight(.semibold)
+          Text(catalog.text("drafts.notificationsOff.title")).fontWeight(.medium)
             .foregroundStyle(colors.primary)
           Text(catalog.text("drafts.notificationsOff.detail")).foregroundStyle(colors.secondary)
             .fixedSize(horizontal: false, vertical: true)
@@ -189,10 +189,11 @@
         Button(action: model.openNotificationSettings) {
           Text(catalog.text("drafts.notificationsOff.open")).fontWeight(.semibold)
             .foregroundStyle(colors.primary).padding(.horizontal, 12).frame(height: 28)
-            .background(colors.control, in: Capsule()).contentShape(Capsule())
+            .background(colors.track, in: Capsule()).contentShape(Capsule())
         }.buttonStyle(.plain)
       }
-      .frame(maxWidth: .infinity, alignment: .leading).padding(12)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .padding([.horizontal, .top], 12).padding(.bottom, 11)
       .background(colors.quiet, in: .rect(cornerRadius: 10))
     }
 
@@ -234,7 +235,7 @@
               preview(draft, entry, reminder).foregroundStyle(secondary)
             }
           }
-          .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+          .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 8)
           .contentShape(Rectangle())
           .foregroundStyle(selected ? colors.accentOnFill : colors.primary)
         }
@@ -248,8 +249,9 @@
             .disabled(model.working.contains(entry.id))
         }
       }
-      .padding(.leading, 8).padding(.trailing, 12).frame(minHeight: 68)
+      .padding(.leading, 8).padding(.trailing, 12).frame(minHeight: 67, alignment: .top)
       .background(selected ? colors.accent : .clear, in: .rect(cornerRadius: 7))
+      .padding(.bottom, 1)
       .overlay(alignment: .bottom) {
         if !selected { colors.rule.frame(height: 1) }
       }
@@ -281,7 +283,8 @@
     var body: some View {
       ScrollView {
         VStack(alignment: .leading, spacing: 0) {
-          Text(model.title(draft)).font(.system(size: 20, weight: .bold)).padding(.bottom, 16)
+          Text(model.title(draft)).font(.system(size: 20, weight: .bold))
+            .padding(.bottom, entry == nil ? 12 : 16)
             .accessibilityAddTraits(.isHeader)
           HStack(alignment: .top, spacing: 10) {
             let to = ["recipients": model.recipients(draft)]
@@ -299,7 +302,8 @@
               Text(time).font(.subheadline).foregroundStyle(colors.secondary).fixedSize()
             }
           }
-          colors.rule.frame(height: 1).padding(.top, 13).padding(.bottom, entry == nil ? 12 : 16)
+          colors.rule.frame(height: 1).padding(.top, entry == nil ? 14 : 13)
+            .padding(.bottom, entry == nil ? 12 : 16)
           if let entry { notice(entry) }
           if entry == nil {
             // A Draft has no text to select here, because a click on it starts editing.
@@ -307,8 +311,13 @@
               model.open(draft)
             } label: {
               // A Draft without text still needs somewhere to click.
-              text.frame(maxWidth: .infinity, minHeight: 22, alignment: .topLeading)
-                .contentShape(Rectangle())
+              VStack(alignment: .leading, spacing: 18) {
+                ForEach(paragraphs.indices, id: \.self) {
+                  FilledText(text: paragraphs[$0], color: colors.primary)
+                }
+              }
+              .frame(maxWidth: .infinity, minHeight: 22, alignment: .topLeading)
+              .contentShape(Rectangle())
             }
             .buttonStyle(.plain).pointerStyle(.horizontalText)
             .accessibilityHint(catalog.text("outbox.editDraft"))
@@ -369,7 +378,8 @@
             }
           }
         }
-        .frame(maxWidth: .infinity, alignment: .leading).padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 14).padding(.vertical, 12)
         .background(colors.quiet, in: .rect(cornerRadius: 10)).padding(.bottom, 16)
       }
     }
@@ -380,6 +390,46 @@
     ) -> some View {
       Button(catalog.text(label)) { Task { await model.perform(action, on: entry) } }
         .buttonStyle(MacFilledStyle(tone: tone))
+    }
+  }
+
+  /// Fills each line as the frames do. `Text` moves a word down rather than leave one alone.
+  private struct FilledText: NSViewRepresentable {
+    let text: String
+    let color: Color
+
+    final class Canvas: NSView {
+      var text = NSAttributedString() { didSet { needsDisplay = true } }
+      override var isFlipped: Bool { true }
+      // The button around the text takes the click.
+      override func hitTest(_ point: NSPoint) -> NSView? { nil }
+      override func draw(_ dirtyRect: NSRect) {
+        text.draw(with: bounds, options: .usesLineFragmentOrigin)
+      }
+    }
+
+    func makeNSView(context: Context) -> Canvas { Canvas() }
+
+    func updateNSView(_ view: Canvas, context: Context) {
+      let paragraph = NSMutableParagraphStyle()
+      paragraph.lineBreakStrategy = []
+      paragraph.lineSpacing = 4
+      view.text = NSAttributedString(
+        string: text,
+        attributes: [
+          .font: NSFont.preferredFont(forTextStyle: .title3), .foregroundColor: NSColor(color),
+          .paragraphStyle: paragraph,
+        ])
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: Canvas, context: Context) -> CGSize? {
+      // A bounding rectangle takes a width of 0 as no limit.
+      let width = max(proposal.width ?? .greatestFiniteMagnitude, 1)
+      let size = nsView.text.boundingRect(
+        with: CGSize(width: width, height: .greatestFiniteMagnitude),
+        options: .usesLineFragmentOrigin
+      ).size
+      return CGSize(width: min(size.width.rounded(.up), width), height: size.height.rounded(.up))
     }
   }
 
