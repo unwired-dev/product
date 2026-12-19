@@ -1312,9 +1312,11 @@ Privacy & Data holds the on-device assistance controls. On iPhone and iPad,
 first mailbox until the first Recovery Key is confirmed, and
 Account & Devices replaces a confirmed one.
 [RecoveryKeyReplacement](../../native/mail-client/Sources/MailPresentation/RecoveryKeyReplacement.swift)
-decides whether a failed request keeps or drops the key on screen. The services for
-Storage & Export have no screens yet;
-[#4376](https://github.com/unwired-dev/product/issues/4376) adds them.
+decides whether a failed request keeps or drops the key on screen.
+[StorageExport](../../apps/apple/iOS/StorageExport.swift) shows Storage & Export on
+iPhone and iPad, and
+[StorageModel](../../native/mail-client/Sources/MailPresentation/StorageModel.swift)
+holds its logic.
 [#4377](https://github.com/unwired-dev/product/issues/4377) adds the composer's
 assistance results, [#4378](https://github.com/unwired-dev/product/issues/4378) the
 pending and conflicting Quiet states, and
