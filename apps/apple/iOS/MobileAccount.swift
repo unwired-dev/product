@@ -139,6 +139,144 @@
     }
   }
 
+  private struct AccountNotice: View {
+    let message: String
+    let symbol: String
+    let tint: Color
+    let regular: Bool
+
+    var body: some View {
+      accountGroup(nil, regular: regular) {
+        HStack(alignment: .top, spacing: regular ? 9 : 10) {
+          Image(systemName: symbol).foregroundStyle(tint).accessibilityHidden(true)
+          Text(message).lineHeight(regular ? nil : .multiple(factor: 22 / 17))
+            .fixedSize(horizontal: false, vertical: true)
+        }.padding(.vertical, regular ? 11.5 : 13)
+      }
+      .font(regular ? .subheadline : .body)
+      .onAppear { AccessibilityNotification.Announcement(message).post() }
+    }
+  }
+
+  private struct ReplacementButton: ButtonStyle {
+    let prominent: Bool
+    let regular: Bool
+    @Environment(\.isEnabled) private var enabled
+    private let colors = AccountColors()
+
+    func makeBody(configuration: Configuration) -> some View {
+      let height: CGFloat = regular ? 32 : 50
+      let reach = max(0, (44 - height) / 2)
+      return configuration.label
+        .font((regular ? Font.subheadline : .footnote).weight(prominent ? .semibold : .regular))
+        .foregroundStyle(
+          !enabled ? colors.disabledText : prominent ? .white : colors.primary
+        )
+        .padding(.horizontal, 14).padding(.vertical, 4)
+        .frame(maxWidth: regular ? nil : .infinity, minHeight: height)
+        .background(
+          !enabled ? colors.disabledFill : prominent ? colors.accent : colors.quiet,
+          in: .rect(cornerRadius: regular ? 7 : 25)
+        )
+        .opacity(configuration.isPressed ? 0.6 : 1)
+        .padding(.vertical, reach).contentShape(.rect).padding(.vertical, -reach)
+    }
+  }
+
+  private struct RecoveryKeyReplacementForm: View {
+    let replacement: RecoveryKeyReplacement.Key
+    @Binding var entry: String
+    let regular: Bool
+    let confirm: () -> Void
+    let cancel: () -> Void
+    @Environment(\.scenePhase) private var phase
+    @FocusState private var focused: Bool
+    private let colors = AccountColors()
+
+    var body: some View {
+      let reach: CGFloat = regular ? 6 : 0
+      ScrollView {
+        VStack(alignment: .leading, spacing: 0) {
+          if replacement.unconfirmed {
+            AccountNotice(
+              message: text("recoveryKeyReplacement.unconfirmed"),
+              symbol: "exclamationmark.triangle.fill", tint: colors.warning, regular: regular
+            ).padding(.bottom, regular ? 9 : 10)
+          }
+          note(text("recoveryKeyReplacement.proposal")).fontWeight(.semibold)
+            .accessibilityAddTraits(.isHeader)
+          accountGroup(nil, regular: regular) {
+            Text(replacement.key).font((regular ? Font.headline : .body).weight(.medium))
+              .lineHeight(.multiple(factor: (regular ? 23.0 : 24) / 17))
+              .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+              .accessibilityLabel(replacement.key.replacing("-", with: ", "))
+              // The app switcher keeps a picture of an inactive scene.
+              .opacity(phase == .active ? 1 : 0)
+              .frame(maxWidth: .infinity).padding(.vertical, regular ? 9 : 12)
+          }.padding(.vertical, 7)
+          note(text("recoveryKeyReplacement.prompt"))
+          // The tap only widens the field’s target to 44pt; the field keeps its own trait.
+          // swiftlint:disable:next accessibility_trait_for_button
+          accountGroup(nil, regular: regular) {
+            TextField("", text: $entry).accessibilityLabel(text("revocation.label"))
+              .textInputAutocapitalization(.characters).autocorrectionDisabled()
+              .focused($focused).frame(minHeight: regular ? 32 : 50)
+          }
+          .padding(.vertical, reach).contentShape(.rect).onTapGesture { focused = true }
+          .padding(.vertical, -reach)
+          .overlay {
+            if replacement.mismatch {
+              RoundedRectangle(cornerRadius: regular ? 12 : 16)
+                .strokeBorder(colors.destructive, lineWidth: 1.5)
+            }
+          }
+          .padding(.top, regular ? 14 : 20).padding(.bottom, 7)
+          if replacement.mismatch {
+            note(text("revocation.mismatch"), colors.destructive)
+          } else {
+            note(text("revocation.label"))
+          }
+          actions.padding(.top, regular ? 9 : 31)
+        }
+        .font(regular ? .subheadline : .body)
+        .padding(.horizontal, regular ? 0 : 16).padding(.top, regular ? 0 : 8)
+        .padding(.bottom, 24)
+      }
+      .background(colors.content.ignoresSafeArea()).privacySensitive()
+    }
+
+    private func note(_ value: String, _ color: Color? = nil) -> some View {
+      Text(value).font(regular ? .footnote : .subheadline)
+        .lineHeight(.multiple(factor: regular ? 15.0 / 13 : 18.0 / 15))
+        .foregroundStyle(color ?? colors.secondary)
+        .fixedSize(horizontal: false, vertical: true).padding(.horizontal, regular ? 14 : 16)
+    }
+
+    @ViewBuilder private var actions: some View {
+      let confirmation = Button(
+        text(replacement.unconfirmed ? "common.retry" : "recoveryKeyConfirmation.confirm")
+      ) {
+        // The keyboard would cover the answer and Try Again.
+        focused = false
+        confirm()
+      }
+      .buttonStyle(ReplacementButton(prominent: true, regular: regular))
+      .disabled(entry.isEmpty)
+      let cancellation = Button(text("common.cancel"), role: .cancel, action: cancel)
+        .buttonStyle(ReplacementButton(prominent: false, regular: regular))
+      if regular {
+        HStack(spacing: 9) {
+          cancellation; confirmation
+        }
+        .frame(maxWidth: .infinity, alignment: .trailing)
+      } else {
+        VStack(spacing: 10) {
+          confirmation; cancellation
+        }
+      }
+    }
+  }
+
   private struct ReadingSettings: View {
     let regular: Bool
     @AppStorage("UnwiredMessageZoom") private var zoom = 100
@@ -399,6 +537,7 @@
     @State private var supersededRemoval: String?
     @State private var removalEntry = ""
     @State private var proposal: (device: String, proposal: String, submitted: Bool)?
+    @State private var replacement = RecoveryKeyReplacement()
     private var regular: Bool { size == .regular && UIDevice.current.userInterfaceIdiom == .pad }
 
     var body: some View {
@@ -413,9 +552,14 @@
       }
       .interactiveDismissDisabled(busy)
       .onChange(of: phase) {
-        if phase != .active { recovery = ""; removalEntry = "" }
+        if phase != .active { recovery = ""; removalEntry = ""; replacement.entry = "" }
       }
-      .onChange(of: page) { if page != .account { selectedDevice = nil } }
+      .onChange(of: page) {
+        if page != .account {
+          selectedDevice = nil
+          replacement.leave()
+        }
+      }
       .onChange(of: selectedDevice) {
         confirmRemoval = false
         removalEntry = ""
@@ -433,6 +577,7 @@
         removalNotice = nil
         supersededRemoval = nil
         proposal = nil
+        replacement.reset()
         page = nil
       }
     }
@@ -449,7 +594,15 @@
     }
 
     private var status: PageStatus {
-      PageStatus(busy: busy, failed: $failed, retry: retry)
+      PageStatus(busy: busy, failed: $failed) {
+        // Closing Settings would drop a key the person may have written down.
+        if replacement.shown != nil, case .account(let account) = state {
+          // Leaving the app clears the entry, so the person types it again first.
+          if !replacement.entry.isEmpty { replaceRecoveryKey(account) }
+        } else {
+          retry()
+        }
+      }
     }
 
     // Elsewhere the root wraps the stack, so it covers the pushed pages too.
@@ -885,21 +1038,30 @@
           VStack(alignment: .leading, spacing: 12) {
             let selected = page ?? .privacy
             let device = selected == .account ? selectedSummary : nil
-            let title = device?.name ?? selected.title
-            HStack {
-              if device != nil {
+            let replacing = selected == .account ? replacement.shown : nil
+            let title =
+              replacing == nil
+              ? device?.name ?? selected.title : text("recoveryKeyReplacement.title")
+            HStack(spacing: 10) {
+              if device != nil || replacing != nil {
                 Button {
-                  selectedDevice = nil
+                  if replacing == nil { selectedDevice = nil } else { replacement.dismiss() }
                 } label: {
-                  Image(systemName: "chevron.left").frame(width: 44, height: 44)
-                }.accessibilityLabel(text("settings.back"))
+                  Image(systemName: "chevron.left").font(.footnote.weight(.semibold))
+                    .foregroundStyle(colors.primary).frame(width: 32, height: 32)
+                    .background(colors.quiet, in: .circle)
+                    .padding(6).contentShape(.rect).padding(-6)
+                    .accessibilityLabel(text("settings.back"))
+                }
               }
               Text(title).font(.headline).foregroundStyle(colors.primary)
                 .accessibilityAddTraits(.isHeader)
               Spacer()
               MobileAccountTitle(title).frame(maxWidth: 300)
             }.frame(minHeight: 44)
-            if let device {
+            if let replacing {
+              replacementForm(replacing, account)
+            } else if let device {
               deviceDetail(device, account)
             } else {
               detail(selected, account).id(selected).padding(.top, selected == .account ? 0 : 12)
@@ -926,6 +1088,18 @@
                 if let device = trusted?.first(where: { $0.id == id }) {
                   pushed(deviceDetail(device, account))
                     .navigationTitle(device.name).navigationBarTitleDisplayMode(.inline)
+                }
+              }
+              .navigationDestination(
+                isPresented: Binding(
+                  get: { replacement.shown != nil }, set: { if !$0 { replacement.dismiss() } })
+              ) {
+                if let shown = replacement.shown {
+                  let title = text("recoveryKeyReplacement.title")
+                  pushed(replacementForm(shown, account))
+                    .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
+                    .navigationBarBackButtonHidden(busy)
+                    .toolbar { ToolbarItem(placement: .principal) { MobileAccountTitle(title) } }
                 }
               }
           }
@@ -1332,8 +1506,87 @@
       #endif
     }
 
+    private func replacementForm(
+      _ shown: RecoveryKeyReplacement.Key, _ account: AccountSession
+    ) -> some View {
+      RecoveryKeyReplacementForm(
+        replacement: shown, entry: $replacement.entry, regular: regular
+      ) {
+        replaceRecoveryKey(account)
+      } cancel: {
+        replacement.dismiss()
+      }
+    }
+
+    // Shows a new key, or the one a lost reply left unconfirmed, then sends only a confirmed one.
+    private func replaceRecoveryKey(_ account: AccountSession) {
+      let shown = replacement.shown
+      #if REGISTRATION
+        guard !busy, let window = anchor.window, let adapter = session.adapter else { return }
+        busy = true
+        let command = replacement.command { replacement.prepare($0, revision: $1) }
+        Task {
+          defer { busy = false }
+          do {
+            let result = try await session.perform(in: window) { coordinator in
+              guard sameAccount(try adapter.state(), state) else {
+                throw SessionFailure.invalidIdentity
+              }
+              return try await coordinator.synchronize(command, for: account.account)
+            }
+            guard sameAccount(result, state) else {
+              replacement.reset()
+              retry()
+              return
+            }
+            replacement.succeed(visible: page == .account)
+          } catch {
+            guard sameAccount(try? adapter.state(), state) else {
+              replacement.reset()
+              retry()
+              return
+            }
+            let removal = try? adapter.preparedRemoval(account: account.account)
+            report(
+              replacement.fail(
+                error, awaiting: shown.flatMap { try? adapter.awaitsReplacement($0.key) },
+                removalPrepared: removal != nil))
+          }
+        }
+      #else
+        // The pilot loses the first reply, so Try Again can finish the sample replacement.
+        let entry = replacement.entry
+        _ = replacement.command { _, _ in }
+        if let shown, entry.uppercased() != "4NYQ" || !shown.unconfirmed {
+          let error: any Error =
+            entry.uppercased() == "4NYQ" ? SessionFailure.offline : SyncFailure.rejected
+          report(replacement.fail(error, awaiting: true, removalPrepared: false))
+          return
+        }
+        if shown == nil {
+          replacement.prepare(
+            "T8WN-3KQ5-ZR2D-H6VB-9PXE-M4CJ-W7FA-2LTN-Q5RG-8DHK-X3MV-6BZP-4NYQ", revision: 1)
+        }
+        replacement.succeed(visible: true)
+      #endif
+    }
+
+    private func report(_ outcome: RecoveryKeyReplacement.Outcome) {
+      switch outcome {
+      case .kept(let notice?): AccessibilityNotification.Announcement(text(notice)).post()
+      case .kept, .cancelled: break
+      case .failed: failed = true
+      }
+    }
+
     @ViewBuilder private func devices(_ account: AccountSession) -> some View {
       card(account, detail: true)
+      if replacement.replaced {
+        AccountNotice(
+          message: text("recoveryKeyReplacement.replaced"), symbol: "checkmark.circle.fill",
+          tint: colors.ink, regular: regular
+        ).padding(.top, regular ? -11 : -14)
+      }
       if let proposal, trusted?.contains(where: { $0.id == proposal.device }) != true,
         rosterFailure != nil || trusted != nil
       {
@@ -1402,7 +1655,11 @@
           Image(systemName: "key").font(regular ? .caption2 : .footnote).accessibilityHidden(true)
             .frame(minWidth: regular ? 20 : 24)
             .foregroundStyle(colors.ink)
-          caption(text("recovery.label"), text("privateSync.recovery-key.description"))
+          caption(text("recovery.label"), text("recoveryKeyReplacement.detail"))
+          Spacer(minLength: 0)
+          quiet(text("recoveryKeyReplacement.replace")) { replaceRecoveryKey(account) }
+            // The device list holds the sign-in window until it settles.
+            .disabled(trusted == nil && rosterFailure == nil)
         }
       }.padding(.top, regular ? 0 : 1)
       let other: ProductProvider = account.provider == .apple ? .google : .apple

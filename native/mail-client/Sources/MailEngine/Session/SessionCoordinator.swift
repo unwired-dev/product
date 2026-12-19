@@ -323,7 +323,12 @@ extension SessionCoordinator {
     case refresh
     case recover(String)
     case confirmBackup(String)
-    case replaceRecoveryKey(present: @MainActor (String) -> Void)
+    // Shows a new key that replaces nothing until the person confirms it, or the submitted
+    // key of a replacement that is still unanswered, which has no revision.
+    case prepareRecoveryKey(present: @MainActor (_ key: String, _ revision: Double?) -> Void)
+    // Publishes a new key only over the revision it was prepared at. Without one it only
+    // finishes the submitted replacement.
+    case replaceRecoveryKey(String, confirmedBy: String, preparedAt: Double?)
     case approve(request: String, code: String)
     case decline(request: String)
     case revoke(device: String)
@@ -364,12 +369,14 @@ extension SessionCoordinator {
       }
       try await vault.retryCleanup()
       switch command {
-      case .replaceRecoveryKey, .revoke:
+      case .prepareRecoveryKey, .revoke:
         guard !current.pendingDevice else { throw SessionFailure.unavailable }
         try await renewSignIn(current.provider)
         guard case .account(let active) = try vault.state(), active.account == account,
           !active.pendingDevice
         else { throw SessionFailure.invalidIdentity }
+      case .replaceRecoveryKey(let key, let entry, _):
+        guard vault.confirmsRecoveryKey(key, entry) else { throw SyncFailure.rejected }
       case .recover(let entry):
         guard vault.readsAsRecoveryKey(entry) else { throw SyncFailure.rejected }
         if current.provider == .apple {
@@ -396,7 +403,7 @@ extension SessionCoordinator {
         try await sync.synchronize(command)
       } catch SessionFailure.staleAuthentication {
         switch command {
-        case .confirmRevocation, .chooseSender: break
+        case .confirmRevocation, .chooseSender, .replaceRecoveryKey: break
         case .refresh where current.pendingDevice && current.provider == .apple: break
         default: throw SessionFailure.staleAuthentication
         }

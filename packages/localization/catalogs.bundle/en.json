@@ -694,6 +694,15 @@
     "fileName": "Unwired Mail Recovery Key.txt",
     "file": "Unwired Mail Recovery Key\n\n{{recoveryKey}}\n"
   },
+  "recoveryKeyReplacement": {
+    "detail": "It unlocks your mail if you lose all your devices.",
+    "replace": "Replace…",
+    "title": "Replace Recovery Key",
+    "proposal": "Save your new Recovery Key",
+    "prompt": "Write down this new Recovery Key and keep it safe. To confirm you saved it, enter its last four characters. Your previous Recovery Key stops working only then.",
+    "replaced": "The new Recovery Key you confirmed is now your Recovery Key; your previous one no longer works.",
+    "unconfirmed": "Replacing your Recovery Key could not be confirmed. Keep the new Recovery Key shown here and your previous one, and choose Try Again when you are online to finish."
+  },
   "recovery": {
     "title": "Use your Recovery Key",
     "description": "If none of your other devices is available, enter the Recovery Key you wrote down when you created your Unwired account. It is checked on this device and never sent to Unwired Mail.",

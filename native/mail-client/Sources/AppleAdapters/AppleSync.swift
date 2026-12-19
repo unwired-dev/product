@@ -13,13 +13,18 @@ extension AppleSession: PrivateSyncOperations {
       removalSubmitted: value.removalSubmitted)
   }
   public func initializeKeys() async throws -> Bool { try await run(vault.initializeKeys) }
-  public func confirmBackup(_ entry: String) async throws {
-    try await run { try await vault.confirmBackup(entry) }
+  public func confirmBackup(_ entry: String) throws { try read { try vault.confirmBackup(entry) } }
+  public func prepareRecoveryKey() async throws -> (key: String, revision: Double?) {
+    try await run(vault.prepareRecoveryKey)
   }
-  public func replaceRecoveryKey(present: @MainActor (String) -> Void) async throws {
-    let display = try await run(vault.replaceRecoveryKey)
-    try Task.checkCancellation()
-    present(display)
+  public func awaitsReplacement(_ key: String) throws -> Bool {
+    try read { try vault.awaitsReplacement(key) }
+  }
+  public func confirmsRecoveryKey(_ key: String, _ entry: String) -> Bool {
+    vault.confirmsRecoveryKey(key, entry)
+  }
+  public func replaceRecoveryKey(_ key: String, preparedAt revision: Double?) async throws {
+    try await run { try await vault.replaceRecoveryKey(key, preparedAt: revision) }
   }
   public func reenroll() async throws { try await run(vault.reenroll) }
   public func requestEnrollment() async throws { try await run(vault.requestEnrollment) }

@@ -13,14 +13,17 @@ import MailDomain
     defer { vault.finishSync() }
     try vault.beginSync()
     if case .confirmBackup(let entry) = command {
-      try await vault.confirmBackup(entry)
+      try vault.confirmBackup(entry)
       return
     }
     let state = try vault.trust()
     // Product Sign-In and device proof can recover the exact committed
     // wrapper. The vault forbids a write without the device encryption key.
-    if case .replaceRecoveryKey = command, !state.deviceKey, state.replacing {
-      return try await trust.perform(command)
+    if !state.deviceKey, state.replacing {
+      switch command {
+      case .prepareRecoveryKey, .replaceRecoveryKey: return try await trust.perform(command)
+      default: break
+      }
     }
     if case .confirmRevocation = command {
       guard !state.pending, state.deviceKey || state.removalSubmitted == true
