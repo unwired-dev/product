@@ -1706,8 +1706,9 @@ extension MailboxWorker {
         sending = nil
       } catch {
         sending = nil
-        // An interrupted change shows as stopped now, not at the next refresh.
-        if !windows.isEmpty { _ = await savedInbox() }
+        // An interrupted change shows as stopped now, not at the next refresh, even when the
+        // caller was cancelled.
+        if !windows.isEmpty { _ = await Task { await self.savedInbox() }.value }
         throw error
       }
     }
