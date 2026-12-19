@@ -1,9 +1,8 @@
 import MailDomain
 import MailEngine
-import Observation
 
 /// The new Recovery Key on the account page, from preparation until it is confirmed or dropped.
-@Observable public final class RecoveryKeyReplacementModel {
+public struct RecoveryKeyReplacement {
   public struct Key: Equatable {
     public let key: String
     /// The stored revision this key may replace, or nil if its request was already sent.
@@ -31,30 +30,33 @@ import Observation
   public init() {}
 
   /// Prepares a key when none is shown, otherwise sends the shown one if the entry confirms it.
-  public func command() -> SessionCoordinator.SyncCommand {
+  public mutating func command(
+    present: @escaping @MainActor (_ key: String, _ revision: Double?) -> Void
+  ) -> SessionCoordinator.SyncCommand {
     replaced = false
     shown?.mismatch = false
     prepared = nil
     sent = shown
     guard let shown else {
-      return .prepareRecoveryKey { [weak self] in self?.prepare($0, revision: $1) }
+      return .prepareRecoveryKey(present: present)
     }
     return .replaceRecoveryKey(
       shown.key, confirmedBy: entry, preparedAt: shown.unconfirmed ? nil : shown.revision)
   }
 
-  public func prepare(_ key: String, revision: Double?) {
+  public mutating func prepare(_ key: String, revision: Double?) {
     prepared = Key(key: key, revision: revision, unconfirmed: revision == nil)
   }
 
-  public func succeed(visible: Bool) {
+  public mutating func succeed(visible: Bool) {
     replaced = sent != nil
     shown = visible ? prepared : nil
-    prepared = nil
+    forget()
   }
 
   /// `awaiting` is whether the shown key was sent and is unanswered, or nil if that is unreadable.
-  public func fail(_ error: any Error, awaiting: Bool?, removalPrepared: Bool) -> Outcome {
+  public mutating func fail(_ error: any Error, awaiting: Bool?, removalPrepared: Bool) -> Outcome {
+    defer { forget() }
     guard let sent else {
       if case SessionFailure.cancelled = error { return .cancelled }
       return .failed
@@ -70,14 +72,27 @@ import Observation
     return .failed
   }
 
-  public func dismiss() { shown = nil }
+  public mutating func dismiss() { shown = nil }
 
-  public func reset() {
+  /// Leaves the page. An ambiguous late failure still brings a sent key back.
+  public mutating func leave() {
     shown = nil
     replaced = false
   }
 
-  private func keep(_ sent: Key, mismatch: Bool) -> Outcome {
+  /// The account is gone, so nothing in flight may come back either.
+  public mutating func reset() {
+    leave()
+    forget()
+  }
+
+  // The current Recovery Key must not outlive its request in memory.
+  private mutating func forget() {
+    prepared = nil
+    sent = nil
+  }
+
+  private mutating func keep(_ sent: Key, mismatch: Bool) -> Outcome {
     shown = Key(
       key: sent.key, revision: sent.revision, unconfirmed: sent.unconfirmed || !mismatch,
       mismatch: mismatch)

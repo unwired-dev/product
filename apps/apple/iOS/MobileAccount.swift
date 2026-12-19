@@ -184,7 +184,7 @@
   }
 
   private struct RecoveryKeyReplacementForm: View {
-    let replacement: RecoveryKeyReplacementModel.Key
+    let replacement: RecoveryKeyReplacement.Key
     @Binding var entry: String
     let regular: Bool
     let confirm: () -> Void
@@ -537,7 +537,7 @@
     @State private var supersededRemoval: String?
     @State private var removalEntry = ""
     @State private var proposal: (device: String, proposal: String, submitted: Bool)?
-    @State private var replacement = RecoveryKeyReplacementModel()
+    @State private var replacement = RecoveryKeyReplacement()
     private var regular: Bool { size == .regular && UIDevice.current.userInterfaceIdiom == .pad }
 
     var body: some View {
@@ -557,7 +557,7 @@
       .onChange(of: page) {
         if page != .account {
           selectedDevice = nil
-          replacement.reset()
+          replacement.leave()
         }
       }
       .onChange(of: selectedDevice) {
@@ -1507,7 +1507,7 @@
     }
 
     private func replacementForm(
-      _ shown: RecoveryKeyReplacementModel.Key, _ account: AccountSession
+      _ shown: RecoveryKeyReplacement.Key, _ account: AccountSession
     ) -> some View {
       RecoveryKeyReplacementForm(
         replacement: shown, entry: $replacement.entry, regular: regular
@@ -1524,7 +1524,7 @@
       #if REGISTRATION
         guard !busy, let window = anchor.window, let adapter = session.adapter else { return }
         busy = true
-        let command = replacement.command()
+        let command = replacement.command { replacement.prepare($0, revision: $1) }
         Task {
           defer { busy = false }
           do {
@@ -1534,10 +1534,18 @@
               }
               return try await coordinator.synchronize(command, for: account.account)
             }
-            guard sameAccount(result, state) else { retry(); return }
+            guard sameAccount(result, state) else {
+              replacement.reset()
+              retry()
+              return
+            }
             replacement.succeed(visible: page == .account)
           } catch {
-            guard sameAccount(try? adapter.state(), state) else { retry(); return }
+            guard sameAccount(try? adapter.state(), state) else {
+              replacement.reset()
+              retry()
+              return
+            }
             let removal = try? adapter.preparedRemoval(account: account.account)
             report(
               replacement.fail(
@@ -1548,7 +1556,7 @@
       #else
         // The pilot loses the first reply, so Try Again can finish the sample replacement.
         let entry = replacement.entry
-        _ = replacement.command()
+        _ = replacement.command { _, _ in }
         if let shown, entry.uppercased() != "4NYQ" || !shown.unconfirmed {
           let error: any Error =
             entry.uppercased() == "4NYQ" ? SessionFailure.offline : SyncFailure.rejected
@@ -1563,7 +1571,7 @@
       #endif
     }
 
-    private func report(_ outcome: RecoveryKeyReplacementModel.Outcome) {
+    private func report(_ outcome: RecoveryKeyReplacement.Outcome) {
       switch outcome {
       case .kept(let notice?): AccessibilityNotification.Announcement(text(notice)).post()
       case .kept, .cancelled: break
