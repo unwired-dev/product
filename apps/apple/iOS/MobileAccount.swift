@@ -1278,9 +1278,8 @@
 
     private func profiles(_ account: AccountSession) -> [(id: String, name: String)] {
       #if REGISTRATION
-        let others = (try? session.adapter?.profiles(account: account.account.id)) ?? []
         return [("default", text("profiles.primary"))]
-          + others.filter { $0.id != "default" }.map { ($0.id, $0.name) }
+          + session.mobile.profiles.filter { $0.id != "default" }.map { ($0.id, $0.name) }
       #else
         return [("default", "Personal"), ("work", "Work")]
       #endif

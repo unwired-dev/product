@@ -955,6 +955,19 @@ These frame sizes differ from the device on purpose. Here the system wins:
   for it, and the
   [native component rule](docs/agents/native-components.md#native-behavior-and-design)
   keeps the system menu; the owner approved this on 2026-12-12 ([#3986](https://github.com/unwired-dev/product/issues/3986)).
+- **Swift Mac Profile menu:** AppKit draws a menu item's subtitle in its own secondary
+  color, where the Profile menu frames (425:53291, 425:54665) draw Needs sign-in in
+  `status/warning`. NSMenuItem offers no subtitle color, so the words alone carry the warning.
+  The New Profile and Manage Profiles symbols keep the menu's own text color instead of
+  `text/secondary`, because AppKit does not recolor a tinted symbol on a highlighted row
+  ([#4380](https://github.com/unwired-dev/product/issues/4380)). The reader's More menu
+  (2550:235208, 2550:236050) keeps it for the same reason
+  ([#4381](https://github.com/unwired-dev/product/issues/4381)).
+- **Swift Mac Settings pop-ups:** the system pop-up draws its value in the regular weight
+  directly beside its up-down chevron, where the Settings frames (33:5246, 34:6366) draw
+  it in Medium, 12pt before the disc. SwiftUI's pop-up ignores both settings, and the
+  [native component rule](docs/agents/native-components.md#native-behavior-and-design)
+  keeps its own size ([#4380](https://github.com/unwired-dev/product/issues/4380)).
 - **Mac system menu items:** macOS adds its own items to the Window, View and Help
   menus, such as Fill, Move & Resize, Enter Full Screen and the Help search field,
   which the #4291 menu frames leave out. The

@@ -89,6 +89,8 @@ import PrivateInbox
   func run<T>(_ work: () async throws -> T) async throws -> T {
     do { return try await work() } catch SessionVault.WriteFailure.rotation {
       throw SyncFailure.rotationRequired
+    } catch SessionVault.WriteFailure.upgrade {
+      throw SyncFailure.upgradeRequired
     } catch SessionVault.WriteFailure.changed { throw SyncFailure.changed } catch SessionVault
       .WriteFailure.mismatch
     { throw SyncFailure.rejected } catch {

@@ -52,8 +52,23 @@ import Observation
           }
           let created = MacMail(
             refresh: refresh, connections: connections, identities: identities,
-            profiles: ["personal": "Personal", "work": "Work"].filter { profiles.contains($0.key) },
-            profileStyles: ["personal": ("person", nil), "work": ("laptop", nil)],
+            profiles: samples(
+              profiles,
+              // The frames' Work account waits for sign-in, which the synthetic Gmail cannot.
+              accounts: MacInboxFixture.seedsDrafts(for: scopes)
+                ? [
+                  .init(profile: "personal", provider: "mailProviders.gmail", needsSignIn: false),
+                  .init(
+                    profile: "personal", provider: "imap.providers.icloud", needsSignIn: false),
+                  .init(
+                    profile: "work", provider: "mailProviders.microsoft-graph", needsSignIn: true),
+                ]
+                : workers.map {
+                  .init(
+                    profile: $0.scope.profile ?? "personal",
+                    provider: "mailProviders." + $0.provider,
+                    needsSignIn: false)
+                }),
             startupProfile: "personal", places: storage.places, collections: storage)
           // The populated frames show two Saved Searches in Personal.
           if MacInboxFixture.seedsDrafts(for: scopes), let saved = created.collections["personal"],
@@ -102,6 +117,29 @@ import Observation
     mail = nil
   }
 
+  #if PILOT_TESTING
+    private func samples(_ ids: Set<String>, accounts: [MacProfiles.Account]) -> MacProfiles {
+      let all: [ProfileDetails] = [
+        ("personal", "Personal", nil, "person", false, nil),
+        ("work", "Work", nil, "laptop", false, nil),
+      ]
+      // The pilot has no Profile document, so its edits last until it quits.
+      return MacProfiles(
+        all.filter { ids.contains($0.id) }, accounts: accounts, catalog: UnwiredMac.shared.catalog
+      ) { [weak self] original, edited, _ in
+        guard let profiles = self?.mail?.profiles else { throw SyncFailure.changed }
+        var list = profiles.list
+        if let index = list.firstIndex(where: { $0.id == original?.id }) {
+          list[index] = edited
+        } else {
+          list.append(
+            (UUID().uuidString, edited.name, edited.color, edited.icon, false, nil))
+        }
+        self?.mail?.adopt(list, accounts: accounts)
+      }
+    }
+  #endif
+
   #if REGISTRATION
     private func update() {
       let session = ApplicationSession.shared
@@ -123,11 +161,22 @@ import Observation
         Task { try? await refresh.drafts.synchronize() }
         // Activation and reconnect both publish the refreshed session, including when workers are reused.
         let account = current.account
+        let list: [ProfileDetails] =
+          [("default", "", nil, nil, false, nil)] + (try adapter.profiles(account: account.id))
+        let identities = try? adapter.macWindows(account: account).identities
+        // Accounts that wait for sign-in have no worker.
+        let accounts = try current.mailboxes.map { mailbox in
+          let address = identities?.first { $0.id == mailbox.id }?.address
+          return MacProfiles.Account(
+            profile: try adapter.assignedProfile(mailbox.id),
+            provider: ApplicationSession.providerKey(mailbox, address: address ?? ""),
+            needsSignIn: mailbox.access == .authorizationRequired)
+        }
         if let mail, mail.refresh === refresh, mail.assistance === session.assistance {
           // A new Default Sending Identity keeps the workers, windows and Drafts. When it
           // cannot be read, drop only the default, because it may have been withdrawn.
           mail.identities =
-            (try? adapter.macWindows(account: account).identities)
+            identities
             ?? mail.identities.map {
               MacIdentity(
                 profile: $0.profile, id: $0.id, address: $0.address, available: $0.available,
@@ -137,15 +186,14 @@ import Observation
             guard let inbox = window.inbox else { continue }
             inbox.defaultSender = mail.defaultSender(inbox.profile)
           }
+          mail.adopt(list, accounts: accounts)
           mail.synchronizeCollections()
           return
         }
         let windows = try adapter.macWindows(account: account)
-        var profiles = ["default": session.catalog.text("profiles.primary")]
-        var styles = [String: (icon: String?, color: String?)]()
-        for profile in try adapter.profiles(account: account.id) {
-          profiles[profile.id] = profile.name
-          styles[profile.id] = (profile.icon, profile.color)
+        let profiles = MacProfiles(list, accounts: accounts, catalog: UnwiredMac.shared.catalog) {
+          [weak self] in
+          try await self?.save($0, $1, settling: $2, account: account, in: adapter)
         }
         let connections = try refresh.workers.map { worker in
           guard let profile = worker.scope.profile, profiles[profile] != nil else {
@@ -162,13 +210,36 @@ import Observation
         replaceMail(
           MacMail(
             refresh: refresh, connections: connections, identities: windows.identities,
-            profiles: profiles, profileStyles: styles, startupProfile: "default",
+            profiles: profiles, startupProfile: "default",
             places: windows.places,
             collections: try adapter.collections(account: account), assistance: session.assistance))
         refresh.drafts.adopt(unsaved)
         unsaved = []
         mail?.synchronizeCollections()
       } catch { replaceMail(nil) }
+    }
+
+    private func save(
+      _ original: ProfileDetails?, _ edited: ProfileDetails, settling: Set<String>,
+      account: MailboxScope.Account, in adapter: AppleSession
+    ) async throws {
+      let session = ApplicationSession.shared
+      // A refused edit also needs the current Profiles, so that trying again can succeed.
+      defer {
+        // Quitting during an edit keeps its mail closed.
+        if session.active {
+          update()
+          // Publishing can show that another device moved a mailbox, which needs a new runtime.
+          if mail == nil { session.reactivate() }
+        }
+      }
+      let store = PreferenceStore(adapter, account: account)
+      try await store.saveProfile(
+        editing: original, name: edited.name, color: edited.color, icon: edited.icon,
+        settling: settling)
+      if session.active { update() }
+      // An edit that cannot publish stays saved. The next activation publishes it.
+      do { try await store.publishProfiles() } catch { session.reporting.record(error) }
     }
 
     /// Text from composers that a registration change closed. Removing a mailbox leaves no
@@ -186,7 +257,8 @@ import Observation
   private(set) var version = 0
   enum Recovery { case idle, checking, pending }
   var recovery = Recovery.idle
-  let collections: [String: MailCollections]
+  private(set) var collections = [String: MailCollections]()
+  private let collectionOperations: any CollectionOperations
   #if PILOT_TESTING
     let loadedAt = Date.now
   #endif
@@ -194,8 +266,7 @@ import Observation
   fileprivate let assistance: AssistanceSettings?
   let connections: [InboxConnection]
   fileprivate(set) var identities: [MacIdentity]
-  let profiles: [String: String]
-  let profileStyles: [String: (icon: String?, color: String?)]
+  let profiles: MacProfiles
   private let fallback: String
   private var startupKey: String {
     "dev.unwired.preference.startup-profile:" + refresh.accountID
@@ -216,23 +287,32 @@ import Observation
 
   fileprivate init(
     refresh: RefreshCoordinator, connections: [InboxConnection], identities: [MacIdentity],
-    profiles: [String: String], profileStyles: [String: (icon: String?, color: String?)],
+    profiles: MacProfiles,
     startupProfile: String, places: MacWindowPlaces, collections: any CollectionOperations,
     assistance: AssistanceSettings? = nil
   ) {
-    self.collections = Dictionary(
-      uniqueKeysWithValues: profiles.keys.map { profile in
-        (profile, MailCollections(collections, profile: profile, workers: refresh.workers))
-      })
+    collectionOperations = collections
     self.refresh = refresh
     self.connections = connections
     self.identities = identities
     self.profiles = profiles
-    self.profileStyles = profileStyles
     fallback = startupProfile
     self.places = places
     self.assistance = assistance
     refresh.outgoingChanged = { [weak self] in self?.version += 1 }
+    openCollections()
+  }
+
+  private func openCollections() {
+    for profile in profiles.list where collections[profile.id] == nil {
+      collections[profile.id] = MailCollections(
+        collectionOperations, profile: profile.id, workers: refresh.workers)
+    }
+  }
+
+  fileprivate func adopt(_ list: [ProfileDetails], accounts: [MacProfiles.Account]) {
+    profiles.update(list, accounts: accounts)
+    openCollections()
   }
 
   func defaultSender(_ profile: String) -> MailboxScope.Connection.ID? {

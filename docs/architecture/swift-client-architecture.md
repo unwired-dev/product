@@ -246,7 +246,9 @@ a divergent edit keeps both choices locally. Resolving it requires the latest
 pair of choices, including for preview length. Only the chosen value and timestamp travel inside the encrypted
 record. A [Profile](../adr/profiles.md) name, color or icon can likewise conflict.
 Uncontested fields still publish. Resolving a conflict requires saving against the
-latest pair of choices. Hidden suggestions retain their timestamp rule. Sender and domain unblocks
+latest pair of choices. Choosing a Profile name, color or icon, also the same one again,
+settles only that field. Editing a Profile keeps open mail
+and Drafts valid; moving a mailbox or removing its Profile does not. Hidden suggestions retain their timestamp rule. Sender and domain unblocks
 win timestamp ties. Move receipts, counts and the Badge and sound switch stay local.
 
 Both Swift targets copy the [shared catalogs](../localization.md). The installation's
@@ -1164,9 +1166,31 @@ Command Palette or ⌘F closes the Draft first, with the same question as a mail
 The menus, Command Palette, More menu and Keyboard Shortcuts sheet list only
 supported commands. [#4379](https://github.com/unwired-dev/product/issues/4379),
 [#4380](https://github.com/unwired-dev/product/issues/4380),
-[#4381](https://github.com/unwired-dev/product/issues/4381) and
-[#4382](https://github.com/unwired-dev/product/issues/4382) track what the approved
+[#4382](https://github.com/unwired-dev/product/issues/4382),
+[#4436](https://github.com/unwired-dev/product/issues/4436) and
+[#4437](https://github.com/unwired-dev/product/issues/4437) track what the approved
 frames show beyond them in the composer, Settings, message commands, Drafts and Outbox.
+
+The reader's More menu is an `NSMenu`. Export as PDF… saves the page that Print… prints:
+the system save panel opens as a sheet, then the offscreen WebKit view writes a
+temporary PDF without loading anything, which then replaces the chosen file at once. A
+failed save shows one alert and leaves an existing file as it was. An export keeps the
+message it was asked for when another one opens. Move to Spam offers Undo like Archive,
+in the toast above the Search bar, or over the list while a Draft is docked, and in
+Edit ▸ Undo. The Command Palette's full list
+follows the frames and leaves it out, so only typing finds it. Message Zoom… shows the
+current level and opens a popover that runs the same zoom commands as the View menu,
+whose shortcuts also work while the popover has the focus. Any other menu command
+closes it first. Zoom In, Zoom Out and Actual
+Size are dimmed at 300%, 50% and 100% in all of them, and in the Command Palette, which
+leaves them out for plain text.
+
+The Profile menu is an `NSMenu` under the Profile Switcher, with each Profile's monogram,
+providers, unread count and sign-in state. Every Inbox window and Settings share one
+`MacProfiles`, so an edit shows in all of them. Edits run in turn, and each is saved in the
+vault before it is published. A failed publication keeps the edit for the next activation.
+The Default Profile has no record, so its name, color and icon cannot change. The pilot
+keeps its edits in memory until it quits.
 
 Expand and Return pass a saved revision
 to a new editor. A refused transfer leaves the source editable and Retry

@@ -89,7 +89,7 @@ public actor MailboxWorker {
   public nonisolated let scope: MailboxScope
   package nonisolated let hasGmailArchive: Bool
   /// The mail-core `mailProviders` catalog key.
-  package nonisolated let provider: String
+  public nonisolated let provider: String
   let mailbox: any MailboxStore
   let graph: GraphReader?
   let imap: IMAPReader?
@@ -314,6 +314,9 @@ public actor MailboxWorker {
     result.measure(state)
     return result
   }
+
+  /// Unread mail in the saved Inbox, or nil when it cannot be read.
+  public func unreadInbox() async -> Int? { await savedInbox().unread }
 
   func savedInbox() async -> (coverage: MailboxProjection.Coverage, unread: Int?) {
     do {

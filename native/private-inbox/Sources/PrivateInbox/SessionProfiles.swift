@@ -174,12 +174,23 @@ private struct ProfileState {
 
 extension SavedRegistration {
   // A sending preference changes new messages, never the ownership of open mail or Drafts.
+  // Neither does a Profile's name or style, so only what decides a mailbox's Profile remains.
   func accessProfiles() throws -> Data? {
     guard profiles != nil else { return nil }
     let profile = try ProfileState(profiles)
     var fields = profile.state
     fields["sending"] = nil
-    if profile.definitions.isEmpty { fields["profiles"] = nil }
+    let owned = Set(profile.owners.compactMap { $0["profile"] as? String })
+    let definitions = profile.definitions.compactMap { definition -> [String: Any]? in
+      let removing = definition["pendingRemoval"] != nil
+      let published = definition["version"] != nil
+      let named = definition["name"] != nil
+      guard let id = definition["id"] as? String,
+        owned.contains(id) || removing || (published && !named)
+      else { return nil }
+      return ["id": id, "removing": removing, "published": published, "named": named]
+    }
+    fields["profiles"] = definitions.isEmpty ? nil : definitions
     if profile.owners.isEmpty { fields["owners"] = nil }
     return fields.isEmpty
       ? nil : try JSONSerialization.data(withJSONObject: fields, options: .sortedKeys)
@@ -224,12 +235,18 @@ extension SessionVault {
     return try store.profile(of: mailbox, saved: saved)
   }
 
-  public func refreshProfiles() async throws {
+  /// Throws while an older client on another Trusted Device keeps Profiles unpublished.
+  public func requireProfileSupport() async throws {
     struct Fence: Decodable { let fenced: Bool }
+    try beginSync()
     let fence: Fence = try await result(
       .mutation, "productSync:declareMailProfileCapability",
       ["capabilityVersion": 1])
-    guard !fence.fenced else { throw RegistrationError.unavailable }
+    guard !fence.fenced else { throw WriteFailure.upgrade }
+  }
+
+  public func refreshProfiles() async throws {
+    try await requireProfileSupport()
     var readable = true
     for prefix in ["profile.", "mailbox-profile.", "profile-sending."] {
       try await pages(prefix) { rows in
@@ -401,12 +418,10 @@ extension SessionVault {
         let name = (fields["pending"] ?? fields["name"]) as? String
       else { return nil }
       let style = fields["pendingStyle"] as? ProfileState.Fields ?? fields
-      let competing =
-        fields["conflicts"] == nil
-        ? nil
-        : fields.filter { ["name", "color", "icon"].contains($0.key) }.compactMapValues {
-          $0 as? String
-        }
+      // An empty value means that the other device cleared the field.
+      let competing = (fields["conflicts"] as? [String]).map { conflicts in
+        Dictionary(uniqueKeysWithValues: conflicts.map { ($0, fields[$0] as? String ?? "") })
+      }
       return (
         id, name, style["color"] as? String, style["icon"] as? String,
         fields["pending"] != nil || fields["pendingStyle"] != nil || fields["sent"] != nil,
@@ -415,9 +430,10 @@ extension SessionVault {
     }
   }
 
+  /// Conflicts stay open except in the fields that `settling` names, which keep the given value.
   public func editProfile(
     account: String, id: String, name: String, color: String?, icon: String?,
-    creating: Bool
+    creating: Bool, settling: Set<String> = []
   ) throws {
     var state = try profileState(account)
     let index = state.definitions.firstIndex { $0["id"] as? String == id }
@@ -427,7 +443,8 @@ extension SessionVault {
     var fields = index.map { state.definitions[$0] } ?? ["id": id]
     guard fields["pendingRemoval"] == nil, fields["version"] == nil || fields["name"] != nil
     else { throw WriteFailure.changed }
-    fields["conflicts"] = nil
+    let open = (fields["conflicts"] as? [String] ?? []).filter { !settling.contains($0) }
+    fields["conflicts"] = open.isEmpty ? nil : open
     fields["pending"] = fields["name"] as? String == name ? nil : name
     if fields["version"] == nil {
       fields["pendingStyle"] = nil

@@ -1,5 +1,6 @@
 import AppKit
 import MailPresentation
+import SwiftUI
 import WebKit
 
 extension UnwiredMac: NSMenuItemValidation {
@@ -116,16 +117,100 @@ extension UnwiredMac: NSMenuItemValidation {
       item.preferredImageVisibility = .visible
     }
     item(.print, "native.print", "printer")
+    item(.exportPDF, "reading.exportPDF", "doc.richtext")
     menu.addItem(.separator())
     let unread = host.inbox?.selectedMessage?.unread == true
     item(
       .toggleRead, unread ? "message.markRead" : "message.markUnread",
       unread ? "envelope.open" : "envelope.badge", "u", [.command, .shift])
+    item(.spam, "contextMenu.spam", "xmark.bin")
     item(.moveTo, "commands.move", "folder", "v")
+    menu.addItem(.separator())
+    item(.messageZoom, "reading.zoomMenu", "plus.magnifyingglass")
+    if let zoom = host.inbox?.shownZoom, let row = menu.items.last {
+      // AppKit has no plain text in its shortcut column, so the level ends the widest title.
+      let font = NSFont.menuFont(ofSize: 0)
+      let level = catalog.text("reading.percent", values: ["value": String(zoom.percent)])
+      func width(_ text: String) -> CGFloat { text.size(withAttributes: [.font: font]).width }
+      let column = max(
+        menu.items.map { width($0.title) }.max() ?? 0, width(row.title) + 24 + width(level))
+      let style = NSMutableParagraphStyle()
+      style.tabStops = [NSTextTab(textAlignment: .right, location: column)]
+      row.setAccessibilityLabel(row.title + ", " + level)
+      row.attributedTitle = NSAttributedString(
+        string: row.title + "\t" + level, attributes: [.font: font, .paragraphStyle: style])
+    }
     menu.popUp(
       positioning: nil, at: NSPoint(x: frame.maxX - menu.size.width, y: frame.maxY + 9),
       in: host.window.contentView)
   }
+
+  /// The system menu under the Profile Switcher. The window's own Profile is checked.
+  func showProfileMenu(in host: DesktopWindow, below frame: CGRect) {
+    guard let mail = host.mail, let current = host.inbox?.profile else { return }
+    let profiles = mail.profiles
+    let menu = NSMenu()
+    menu.autoenablesItems = false
+    menu.minimumWidth = frame.width
+    let dark = host.window.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+    var items = [String: NSMenuItem]()
+    for profile in profiles.list {
+      let name = profiles.name(profile.id)
+      let item = menu.addItem(
+        withTitle: name, action: #selector(profileCommand(_:)), keyEquivalent: "")
+      item.target = self
+      item.attributedTitle = NSAttributedString(
+        string: name, attributes: [.font: NSFont.systemFont(ofSize: 13, weight: .semibold)])
+      item.representedObject = (host, profile.id)
+      item.state = profile.id == current ? .on : .off
+      item.subtitle = profiles.detail(profile.id, unread: 0)
+      let monogram = ImageRenderer(
+        content: MacProfileAvatar(name: name, icon: profile.icon, color: profile.color, size: 20)
+          .environment(\.colorScheme, dark ? .dark : .light))
+      monogram.scale = host.window.backingScaleFactor
+      item.image = monogram.nsImage
+      item.preferredImageVisibility = .visible
+      items[profile.id] = item
+    }
+    menu.addItem(.separator())
+    for (title, symbol, action) in [
+      ("profiles.new", "plus", #selector(newProfile(_:))),
+      ("profiles.manage", "gearshape", #selector(manageProfiles(_:))),
+    ] {
+      let item = menu.addItem(withTitle: catalog.text(title), action: action, keyEquivalent: "")
+      item.target = self
+      item.representedObject = host
+      item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+      item.preferredImageVisibility = .visible
+    }
+    // The counts arrive while the menu is open, so reading saved mail never delays it.
+    let counting = Task {
+      for (id, item) in items {
+        var unread = 0
+        for connection in mail.connections where mail.profile(connection) == id {
+          for worker in connection.workers { unread += await worker.unreadInbox() ?? 0 }
+        }
+        guard !Task.isCancelled else { return }
+        item.subtitle = profiles.detail(id, unread: unread)
+      }
+    }
+    // AppKit draws the menu 5pt above this point. The frame leaves 6pt below the switcher.
+    menu.popUp(
+      positioning: nil, at: NSPoint(x: frame.minX - 4, y: frame.maxY + 11),
+      in: host.window.contentView)
+    counting.cancel()
+  }
+
+  @objc private func profileCommand(_ item: NSMenuItem) {
+    guard let (host, id) = item.representedObject as? (DesktopWindow, String) else { return }
+    host.switchProfile(id)
+  }
+
+  @objc private func newProfile(_ item: NSMenuItem) {
+    (item.representedObject as? DesktopWindow)?.newProfile()
+  }
+
+  @objc private func manageProfiles(_ item: NSMenuItem) { showProfiles() }
 
   @objc private func moreCommand(_ item: NSMenuItem) {
     guard let (host, command) = item.representedObject as? (DesktopWindow, MacInbox.Command)
@@ -155,6 +240,9 @@ extension UnwiredMac: NSMenuItemValidation {
 
   @objc private func command(_ item: NSMenuItem) {
     guard validateMenuItem(item), let name = item.representedObject as? String else { return }
+    let key = key
+    // Any other command takes over from an open Message Zoom panel.
+    if !["zoomIn", "zoomOut", "actualSize"].contains(name) { key?.zooming = nil }
     switch name {
     case "newWindow": make(.inbox).show()
     case "showInbox": showInbox()

@@ -1,7 +1,7 @@
 import Foundation
 
 extension SessionVault {
-  public enum WriteFailure: Error { case rotation, changed, mismatch }
+  public enum WriteFailure: Error { case rotation, changed, mismatch, upgrade }
 
   func write<Value: Decodable>(_ path: String, _ arguments: [String: Any]) async throws -> Value {
     do {

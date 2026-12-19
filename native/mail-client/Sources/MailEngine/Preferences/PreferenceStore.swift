@@ -201,26 +201,34 @@ import MailDomain
 
   public func profiles() throws -> [ProfileDetails] { try vault.profiles(account: account) }
 
+  /// A field that another device also changed keeps its conflict unless `settling` names it.
   @discardableResult public func saveProfile(
-    editing original: ProfileDetails? = nil, name: String, color: String?, icon: String?
-  ) throws -> String {
+    editing original: ProfileDetails? = nil, name: String, color: String?, icon: String?,
+    settling: Set<String> = []
+  ) async throws -> String {
     let id = original?.id
     let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !name.isEmpty else { throw SyncFailure.rejected }
-    try vault.beginPreferences(account: account, profile: id ?? "default")
+    try await vault.acquirePreferences(account: account, profile: id ?? "default")
     defer { vault.endPreferences() }
     if let original {
       guard let current = try profiles().first(where: { $0.id == original.id }), current == original
       else { throw SyncFailure.changed }
+    } else {
+      // Any other failure leaves the new Profile saved here, to publish later.
+      do { try await vault.requireProfileSupport() } catch SyncFailure.upgradeRequired {
+        throw SyncFailure.upgradeRequired
+      } catch {}
     }
     let profile = id ?? UUID().uuidString.lowercased()
     try vault.editProfile(
-      account: account, profile: (profile, name, color, icon, true, nil), creating: id == nil)
+      account: account, profile: (profile, name, color, icon, true, nil), creating: id == nil,
+      settling: settling)
     return profile
   }
 
   public func publishProfiles() async throws {
-    try vault.beginPreferences(account: account, profile: "default")
+    try await vault.acquirePreferences(account: account, profile: "default")
     defer { vault.endPreferences() }
     try await vault.publishProfiles()
   }
