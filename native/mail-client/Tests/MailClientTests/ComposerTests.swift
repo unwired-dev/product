@@ -185,6 +185,12 @@ private let sender = Draft.Sender(
   #expect(linked.typingStyle(at: 10..<10).link == link.destination)
   #expect(try linked.linking(link, text: link.text, to: nil).text == linked.text)
   #expect(try linked.linking(link, text: link.text, to: nil).link(at: 10..<10) == nil)
+  for refused in ["", " ", "a\nb", "a\u{2028}b", "a\u{fffc}b", "\u{fffc}\u{301}"] {
+    #expect(!DraftLink.accepts(text: refused))
+    #expect(throws: DraftFailure.self) {
+      try body.linking(chosen, text: refused, to: "https://example.org/plan")
+    }
+  }
   #expect(DraftLink.destination(" mailto:ana@example.org ") == "mailto:ana@example.org")
   for unsafe in ["javascript:alert(1)", "example.org", "https://", "https:///x", "https://a b"] {
     #expect(DraftLink.destination(unsafe) == nil)

@@ -326,7 +326,7 @@
       return scheme == .dark ? colors.secondary : colors.primary
     }
     private var target: String? {
-      text.allSatisfy(\.isWhitespace) ? nil : DraftLink.destination(destination)
+      DraftLink.accepts(text: text) ? DraftLink.destination(destination) : nil
     }
 
     private func finish(_ text: String, _ destination: String?) {

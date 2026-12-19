@@ -6,6 +6,12 @@ package struct DraftLink: Equatable {
   package let range: Range<Int>
   package let text, destination: String
 
+  /// Whether a link can show this text: one line with no inline-image placeholder.
+  package static func accepts(text: String) -> Bool {
+    !text.allSatisfy(\.isWhitespace) && !text.contains(where: \.isNewline)
+      && !text.unicodeScalars.contains("\u{fffc}")
+  }
+
   /// A web, mail or telephone address. Web addresses need a host that every URL parser agrees on.
   package static func destination(_ input: String) -> String? {
     let href = input.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -170,7 +176,7 @@ extension Array where Element == Draft.Block {
   package func linking(_ link: DraftLink, text: String, to destination: String?) throws -> Self {
     let body = restyling(link.range) { $0.link = destination }
     if text == link.text { return body }
-    guard !text.isEmpty, !text.contains(where: \.isNewline) else { throw DraftFailure.invalid }
+    guard DraftLink.accepts(text: text) else { throw DraftFailure.invalid }
     var run = body.typingStyle(at: link.range)
     run.text = text
     var blocks = Draft.paragraphs(text)
