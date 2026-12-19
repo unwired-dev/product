@@ -1133,8 +1133,14 @@ same lock as deletion. The last editor retires only checkpoints it owns.
 Invalidate the model on account replacement.
 The [native control](../../native/mail-client/Sources/MailPresentation/BodyEditor.swift)
 accepts plain text. A pending input method composition or a missing control
-cannot acknowledge the body. On iPhone and iPad, typing `/` at the start of
-a block opens [Slash commands](../../native/mail-client/Sources/MailPresentation/SlashMenu.swift)
+cannot acknowledge the body. On the Mac it also draws the semantic document's
+marks, text styles, lists and links, which the
+[format bar](../../native/mail-client/Sources/MailPresentation/MacComposer.swift)
+changes through one undoable edit each. A mark chosen with no selection is the
+exception: it only sets the style of the next typed text. The text view never
+stores styles itself: every change goes to the Draft first. An empty line
+between two written lines draws as the gap between paragraphs. On iPhone and
+iPad, typing `/` at the start of a block opens [Slash commands](../../native/mail-client/Sources/MailPresentation/SlashMenu.swift)
 at the caret. The native text view keeps focus. A Basic Block choice removes
 the query and changes the block kind in one undoable edit. Attach File removes
 the query before opening the same file picker as the toolbar. Neither action
@@ -1182,7 +1188,9 @@ enqueueing. Draft commands use the window’s active editor.
 A docked composer covers the Search bar, which keeps its text. Search from the
 Command Palette or ⌘F closes the Draft first, with the same question as a mailbox change.
 The menus, Command Palette, More menu and Keyboard Shortcuts sheet list only
-supported commands. [#4379](https://github.com/unwired-dev/product/issues/4379),
+supported commands. [#4369](https://github.com/unwired-dev/product/issues/4369),
+[#4370](https://github.com/unwired-dev/product/issues/4370),
+[#4439](https://github.com/unwired-dev/product/issues/4439),
 [#4380](https://github.com/unwired-dev/product/issues/4380),
 [#4382](https://github.com/unwired-dev/product/issues/4382),
 [#4436](https://github.com/unwired-dev/product/issues/4436) and

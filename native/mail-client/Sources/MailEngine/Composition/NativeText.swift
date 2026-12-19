@@ -71,9 +71,18 @@ extension Array where Element == Draft.Block {
 
   /// A native text change replaces only the changed range. Keep semantic runs on either side.
   package func editing(_ input: String, replacing range: NSRange? = nil) throws -> Self {
+    guard let change = try change(to: input, replacing: range) else { return self }
+    return try replacing(change.range, with: Draft.paragraphs(change.inserted), mode: .typing).body
+  }
+
+  func change(to input: String, replacing range: NSRange?) throws -> (
+    range: Range<Int>, inserted: String
+  )? {
     let old = text
-    if old.utf8.elementsEqual(input.utf8) { return self }
-    guard supportsNativeEditing, !input.contains("\u{fffc}") else { throw DraftFailure.invalid }
+    if old.utf8.elementsEqual(input.utf8) { return nil }
+    guard supportsNativeEditing, !input.unicodeScalars.contains("\u{fffc}") else {
+      throw DraftFailure.invalid
+    }
     // Repeated characters make a text diff ambiguous. Trust the native edit only
     // when it accounts for the complete change, including any autocorrection.
     if let range, let removed = Range(range, in: old) {
@@ -83,10 +92,7 @@ extension Array where Element == Draft.Block {
         old[..<removed.lowerBound].utf8.elementsEqual(input[..<inserted.lowerBound].utf8),
         old[removed.upperBound...].utf8.elementsEqual(input[inserted.upperBound...].utf8)
       {
-        return try replacing(
-          range.location..<NSMaxRange(range), with: Draft.paragraphs(String(input[inserted])),
-          mode: .typing
-        ).body
+        return (range.location..<NSMaxRange(range), String(input[inserted]))
       }
     }
     let prefix = zip(old, input).prefix { $0.utf8.elementsEqual($1.utf8) }.count
@@ -96,9 +102,7 @@ extension Array where Element == Draft.Block {
       .count
     let start = old.prefix(prefix).utf16.count
     let end = start + before.dropLast(suffix).utf16.count
-    return try replacing(
-      start..<end, with: Draft.paragraphs(String(after.dropLast(suffix))), mode: .typing
-    ).body
+    return (start..<end, String(after.dropLast(suffix)))
   }
 
   func replacing(_ range: Range<Int>, with blocks: Self, mode: ReplacementMode = .template) throws
@@ -175,19 +179,7 @@ extension Array where Element == Draft.Block {
       replacement[0] = line
       replacement[replacement.count - 1].spans?.append(contentsOf: right)
       for index in Set([0, replacement.count - 1]) {
-        var merged = [Draft.Span]()
-        for span in replacement[index].spans ?? [] {
-          var style = span
-          if let previous = merged.last {
-            style.text = previous.text
-            if style == previous {
-              merged[merged.count - 1].text += span.text
-              continue
-            }
-          }
-          merged.append(span)
-        }
-        replacement[index].spans = merged
+        replacement[index].spans = merged(replacement[index].spans ?? [])
       }
     } else {
       if !left.isEmpty {
@@ -205,5 +197,22 @@ extension Array where Element == Draft.Block {
     var result = self
     result.replaceSubrange(first...last, with: replacement)
     return (result, caret)
+  }
+
+  /// Joins neighboring runs of one style.
+  func merged(_ spans: [Draft.Span]) -> [Draft.Span] {
+    var merged = [Draft.Span]()
+    for span in spans {
+      var style = span
+      if let previous = merged.last {
+        style.text = previous.text
+        if style == previous {
+          merged[merged.count - 1].text += span.text
+          continue
+        }
+      }
+      merged.append(span)
+    }
+    return merged
   }
 }
