@@ -789,6 +789,11 @@ double-click, Return or a click on its text opens the composer (owner decision o
 19 December 2026, [#4382](https://github.com/unwired-dev/product/issues/4382)). The
 message commands in the toolbar stay dimmed.
 
+A Draft from a verified alias sends like any other. Once the alias is no longer verified,
+the Draft needs attention and its composer blocks **Send** until the person chooses another
+address in **From**
+([#4395](https://github.com/unwired-dev/product/issues/4395)).
+
 ## Saving
 
 On Mac ([#1609](https://github.com/unwired-dev/product/issues/1609)), the composer

@@ -1707,18 +1707,27 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
     }
     let home = InboxConnection(address: "home@example.org", worker: Offline("home").worker()) {}
     let other = InboxConnection(address: "other@example.org", worker: Offline("other").worker()) {}
+    let senders = MacSenders(
+      connections: [home, other],
+      identities: [
+        MacIdentity(profile: "personal", id: "home", address: home.address),
+        MacIdentity(
+          profile: "personal", id: "other", address: other.address, chosen: other.address),
+      ])
     let inbox = try #require(
       MacInbox(
-        profile: "personal", connections: [home, other],
-        defaultSender: "other", outgoing: outgoing))
+        profile: "personal", connections: [home, other], senders: senders, outgoing: outgoing))
     inbox.choose(home.id)
-    #expect(inbox.sender == "home")
+    #expect(inbox.sender?.connection == "home")
     outgoing.folder = .outbox
     await outgoing.reload()
-    #expect(outgoing.folder == nil && inbox.sender == "other")
+    #expect(outgoing.folder == nil && inbox.sender?.connection == "other")
     // Another device can change the default while the window stays open.
-    inbox.defaultSender = "home"
-    #expect(inbox.sender == "home")
+    senders.update([
+      MacIdentity(profile: "personal", id: "home", address: home.address, chosen: home.address),
+      MacIdentity(profile: "personal", id: "other", address: other.address),
+    ])
+    #expect(inbox.sender?.connection == "home")
   }
 
   private struct NoTransfer: RemoteImages {
@@ -1760,8 +1769,16 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
     let inbox = try #require(
       MacInbox(
         profile: "personal", connections: [home, other],
-        sendable: ["home", "other"], defaultSender: "other",
-        profileAddresses: [home.address, other.address, "NEEDS-AUTH@example.org"]))
+        senders: MacSenders(
+          connections: [home, other],
+          identities: [
+            MacIdentity(profile: "personal", id: "home", address: home.address),
+            MacIdentity(
+              profile: "personal", id: "other", address: other.address, chosen: other.address),
+            MacIdentity(
+              profile: "personal", id: "locked", address: "NEEDS-AUTH@example.org",
+              available: false),
+          ])))
     let subscription = Task { await inbox.observe() }
     defer { subscription.cancel() }
     try await waitFor { inbox.model.snapshot?.coverage.count == 2 }
@@ -1771,7 +1788,7 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
       })
     inbox.model.select(row.id)
     try await waitFor { inbox.allows(.replyAll) }
-    #expect(inbox.sender == "other")
+    #expect(inbox.sender?.connection == "other")
     #expect(!inbox.allows(.toggleRead) && !inbox.allows(.moveTo))
     let (reply, reader) = try await inbox.response(.replyAll, selection: row.id) { NoTransfer() }
     await reader.close()
@@ -1791,12 +1808,167 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
     await inbox.refresh()
     #expect(refreshed == ["home", "other"])
     inbox.choose(home.id)
-    #expect(inbox.sender == "home")
+    #expect(inbox.sender?.connection == "home")
     let fallback = try #require(
-      MacInbox(profile: "personal", connections: [home, other], sendable: ["other"]))
-    #expect(fallback.sender == "other")
+      MacInbox(
+        profile: "personal", connections: [home, other],
+        senders: MacSenders(
+          connections: [home, other],
+          identities: [
+            MacIdentity(
+              profile: "personal", id: "home", address: home.address, available: false),
+            MacIdentity(profile: "personal", id: "other", address: other.address),
+          ])))
+    #expect(fallback.sender?.connection == "other")
     fallback.choose(home.id)
     #expect(fallback.sender == nil)
+  }
+
+  /// One Gmail mailbox whose account has the delivery fixture's aliases.
+  @MainActor private func aliasAccount(
+    _ vault: DeliveryFixture, chosen: String? = nil, previous: [String] = [], to: String = ""
+  ) -> (InboxConnection, MacSenders) {
+    vault.epoch = "1"
+    var mailbox = Offline("gmail", account: vault.accountID)
+    mailbox.cachedResponse = """
+      {"version":2,"id":"returned","headers":{"from":"oliver@example.org","to":"\(to)"},\
+      "attachments":[],"text":"plain","html":"<p>Invoice</p>"}
+      """
+    let connection = InboxConnection(address: vault.primaryAddress, worker: mailbox.worker()) {}
+    let senders = MacSenders(
+      connections: [connection],
+      identities: [
+        MacIdentity(
+          profile: "personal", id: "gmail", address: vault.primaryAddress, chosen: chosen,
+          previousAliases: previous),
+        MacIdentity(profile: "work", id: "work", address: "work@example.org"),
+      ],
+      outbox: vault.reopen())
+    return (connection, senders)
+  }
+
+  @Test @MainActor func macNewMessageUsesTheDefaultAliasAndFromListsVerifiedOnes() async throws {
+    let vault = DeliveryFixture()
+    vault.verifiedAliases = ["alias@example.org", "second@example.org"]
+    let (connection, senders) = aliasAccount(
+      vault, chosen: "alias@example.org", previous: ["alias@example.org", "withdrawn@example.org"])
+    let inbox = try #require(
+      MacInbox(profile: "personal", connections: [connection], senders: senders))
+    let alias = Draft.Sender(connection: "gmail", address: "alias@example.org")
+    #expect(inbox.sender == alias && senders.offered(in: "personal").contains(alias))
+    // A failed first read keeps the aliases this Mac remembers.
+    let remembered = senders.offered(in: "personal")
+    vault.aliasError = .unavailable
+    await senders.refresh()
+    #expect(remembered.count == 3 && senders.offered(in: "personal") == remembered)
+    vault.aliasError = nil
+    // A reply waits for the first read only, so a stalled network does not hold each one.
+    await senders.loaded(try #require(connection.id))
+    #expect(senders.offered(in: "personal") == remembered)
+    var changes = 0
+    senders.changed = { changes += 1 }
+    await senders.refresh()
+    #expect(
+      senders.offered(in: "personal").map(\.address)
+        == ["from@example.org", "alias@example.org", "second@example.org"])
+    #expect(senders.offered(in: "work").map(\.address) == ["work@example.org"])
+    // An unchanged answer does not disturb open windows, and a failed one keeps the list.
+    vault.aliasError = .unavailable
+    await senders.refresh()
+    #expect(changes == 1 && senders.offered(in: "personal").count == 3)
+    // A withdrawn default still starts the Draft, so no other address stands in for it.
+    (vault.aliasError, vault.verifiedAliases) = (nil, [])
+    await senders.refresh()
+    #expect(inbox.sender == alias && !senders.offered(in: "personal").contains(alias))
+    #expect(senders.recognized(in: "personal").contains(alias))
+    inbox.choose(connection.id)
+    #expect(inbox.sender?.address == "from@example.org")
+    inbox.choose(nil)
+    senders.update(nil)
+    #expect(inbox.sender?.address == "from@example.org")
+  }
+
+  @Test @MainActor func macFromDescribesEachAddress() throws {
+    let directory = URL(filePath: #filePath).deletingLastPathComponent()
+      .appending(path: "../../../../packages/localization/catalogs.bundle").standardizedFileURL
+    let defaults = try #require(UserDefaults(suiteName: UUID().uuidString))
+    let catalog = InterfaceCatalog(directory: directory, defaults: defaults, preferred: { ["en"] })
+    let (_, senders) = aliasAccount(
+      DeliveryFixture(), chosen: "from@example.org", previous: ["alias@example.org"])
+    #expect(
+      senders.offered(in: "personal").map { senders.detail($0, catalog: catalog) }
+        == ["Gmail · default for new messages", "Verified alias · sent through Gmail"])
+  }
+
+  @Test(.timeLimit(.minutes(1)), arguments: [Draft.Response.Kind.reply, .replyAll]) @MainActor
+  func macReplyUsesTheAliasTheMessageWasSentTo(kind: Draft.Response.Kind) async throws {
+    let vault = DeliveryFixture()
+    vault.verifiedAliases = ["alias@example.org"]
+    let (connection, senders) = aliasAccount(
+      vault, to: "guest@example.org, ALIAS@example.org, from@example.org, work@example.org")
+    let inbox = try #require(
+      MacInbox(profile: "personal", connections: [connection], senders: senders))
+    let watch = Task { await inbox.observe() }
+    defer { watch.cancel() }
+    try await waitFor { inbox.model.snapshot != nil }
+    let id = try #require(inbox.model.snapshot?.rows.first { $0.id.message == "returned" }?.id)
+    inbox.model.select(id)
+    try await waitFor { inbox.allows(.replyAll) }
+    // Offline at launch, nothing could read the aliases. The reply still waits for them.
+    vault.access = .cached
+    await senders.refresh()
+    vault.access = .verified
+    let (reply, reader) = try await inbox.response(kind, selection: id) { NoTransfer() }
+    await reader.close()
+    #expect(reply.connection == "gmail" && reply.from == "alias@example.org")
+    // Another Profile's address is a recipient like any other.
+    #expect(
+      reply.to.map(\.address)
+        == (kind == .reply
+          ? ["oliver@example.org"]
+          : ["oliver@example.org", "guest@example.org", "work@example.org"]))
+  }
+
+  @Test(.timeLimit(.minutes(1))) @MainActor
+  func macAliasDraftSendsUntilTheAliasIsWithdrawn() async throws {
+    let vault = DeliveryFixture()
+    vault.verifiedAliases = ["alias@example.org"]
+    let (_, senders) = aliasAccount(vault)
+    let outbox = vault.reopen()
+    let runtime = RefreshCoordinator(
+      outbox: outbox, workers: [], hold: { _ in false },
+      release: {}, route: { _ in nil }, reconcile: { _ in })
+    defer { runtime.retire() }
+    let outgoing = MacOutgoing(
+      profile: "personal", runtime: runtime, senders: senders, catalog: InterfaceCatalog()
+    ) { _ in }
+    var draft = try vault.draft()
+    draft.from = "alias@example.org"
+    let revision = try await outbox.repository.create(draft, profile: "personal")
+    try await outbox.repository.synchronize()
+    let composer = ComposerModel(
+      session: try await outbox.repository.open(id: draft.id, profile: "personal"), senders: []
+    ) { _ in }
+    defer { composer.tearDown() }
+    senders.changed = { composer.senders = senders.offered(in: "personal") }
+    await senders.refresh()
+    await outgoing.reload()
+    #expect(outgoing.draftBadge == 0 && composer.sendProblem == nil)
+
+    vault.verifiedAliases = []
+    await senders.refresh()
+    await outgoing.reload()
+    #expect(outgoing.draftBadge == 1 && composer.sendProblem == .sender)
+    await #expect(throws: DraftFailure.stale) {
+      _ = try await outbox.admit(revision, profile: "personal")
+    }
+
+    vault.verifiedAliases = ["alias@example.org"]
+    vault.time = try await outbox.admit(revision, profile: "personal").sendAt + 1
+    #expect(try await vault.run() == nil && vault.submissions.count == 1)
+    #expect(
+      vault.submissions.first?.segments.first?.text?.hasPrefix("From: alias@example.org\r\n")
+        == true)
   }
 
   @Test(.timeLimit(.minutes(1))) @MainActor func macSpamMovesTheOpenMessageAndUndoReturnsIt()
@@ -1895,7 +2067,7 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
     defer { subscriptions.forEach { $0.cancel() } }
     try await waitFor { restored.place != nil && other.place != nil && replaced.place != nil }
     #expect(restored.place == saved)
-    #expect(other.sender == "work" && other.model.selection == nil)
+    #expect(other.sender?.connection == "work" && other.model.selection == nil)
     #expect(replaced.model.selection == nil)
     watch.cancel()
     await watch.value
@@ -1925,7 +2097,7 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
       defer { watch.cancel() }
       try await waitFor { window.model.snapshot != nil }
       #expect(window.model.snapshot?.coverage.map(\.scope) == [other.worker.scope])
-      #expect(window.sender == "other")
+      #expect(window.sender?.connection == "other")
     }
     let scenes = lists.map {
       MobileScene(

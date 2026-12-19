@@ -15,7 +15,7 @@ import SwiftUI
   private var app: UnwiredMac { .shared }
   private var catalog: InterfaceCatalog { app.catalog }
   private weak var origin: DesktopWindow?
-  private var profile: String?
+  private(set) var profile: String?
   private var working = false
   private var closed = false
   private var preservingPlace = false
@@ -133,8 +133,9 @@ import SwiftUI
   func select(_ id: String, place: MacPlace? = nil) {
     guard let mail, mail === MacRuntime.shared.mail, mail.profiles[id] != nil else { return }
     let connections = mail.connections.filter { mail.profile($0) == id }
-    let identities = mail.identities.filter { $0.profile == id }
-    let outgoing = MacOutgoing(profile: id, runtime: mail.refresh, catalog: catalog) {
+    let outgoing = MacOutgoing(
+      profile: id, runtime: mail.refresh, senders: mail.senders, catalog: catalog
+    ) {
       [weak self, weak mail] draft in
       // Its own row must not ask about the Draft that is already open.
       guard let self, self.mail === mail, profile == id, !blocked else { return }
@@ -163,10 +164,8 @@ import SwiftUI
     }
     guard
       let next = MacInbox(
-        profile: id, connections: connections,
-        sendable: identities.filter(\.available).map(\.id),
-        defaultSender: mail.defaultSender(id),
-        profileAddresses: identities.map(\.address), outgoing: outgoing, restoring: place)
+        profile: id, connections: connections, senders: mail.senders, outgoing: outgoing,
+        restoring: place)
     else { return }
     next.profiles = mail.profiles
     #if PILOT_TESTING
@@ -314,14 +313,14 @@ import SwiftUI
 
   func newMessage() {
     guard kind == .inbox, !blocked else { return }
-    guard allows(.newMessage), let inbox, let connection = inbox.sender else {
+    guard allows(.newMessage), let inbox, let sender = inbox.sender else {
       pendingMessage = true
       return
     }
     pendingMessage = false
     Task {
       guard await finishDraft(), self.inbox === inbox else { return }
-      do { try await openDraft(.new(connection)) } catch { showFailure() }
+      do { try await openDraft(.new(sender.message())) } catch { showFailure() }
     }
   }
 
@@ -339,7 +338,7 @@ import SwiftUI
         working = false
         defer { Task { await reader.close() } }
         guard self.inbox === inbox, selected == inbox.selectedID else { return }
-        try await openDraft(.response(draft))
+        try await openDraft(.new(draft))
         guard let editor = composer, editor.draft.id == draft.id else { return }
         await editor.importForwardedFiles(draft.attachments ?? [], from: reader)
       } catch {

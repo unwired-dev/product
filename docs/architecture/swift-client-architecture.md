@@ -1264,7 +1264,7 @@ connection and message identity against local rows before restoring a selection.
 For a populated comparison, run the signed Mac pilot with
 `UNWIRED_MAC_DESIGN=1`. Its Personal Profile also has the frames' iCloud
 mailbox, an in-memory IMAP server whose Inbox and Family folders take moved
-messages. Set `UNWIRED_MAC_APPEARANCE=light` or
+messages, and the Gmail alias the From menu frames show. Set `UNWIRED_MAC_APPEARANCE=light` or
 `UNWIRED_MAC_APPEARANCE=dark` to change only the pilot’s appearance.
 Select Ana Kovač’s Lisbon message in Personal, open
 a second window and switch it to Work. For the palette’s No Selection state,
@@ -1364,6 +1364,15 @@ For Microsoft and SMTP, an authenticated pull replaces the manual proofs in
 the device Keychain, including withdrawals. After relaunch without Product
 Sign-In, the client can use those proofs only after a fresh trusted-device
 check for the same account and mailbox incarnation.
+
+On the Mac, the account's windows share one
+[MacSenders](../../native/mail-client/Sources/MailPresentation/MacSenders.swift). It
+reads each mailbox's aliases when the mail runtime starts and at each activation or
+reconnect, and applies the same rules to New Message, From, replies, forwards and the
+Draft warnings. A failed read keeps the last list. Until a read succeeds, From lists
+the aliases this Mac remembers. A reply waits only for the first read to end. From has no
+**Manage Sending Identities…** until Mac Settings lists them
+([#4430](https://github.com/unwired-dev/product/issues/4430)).
 
 The Outbox checks that a selected alias still belongs to the original
 mailbox when accepting a Draft, claiming it and handing it to the provider.

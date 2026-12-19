@@ -3,23 +3,6 @@
   import MailDomain
   import PrivateInbox
 
-  public struct MacIdentity {
-    public let profile, address: String
-    public let id: MailboxScope.Connection.ID
-    public let available, chosen: Bool
-
-    public init(
-      profile: String, id: MailboxScope.Connection.ID, address: String, available: Bool,
-      chosen: Bool
-    ) {
-      self.profile = profile
-      self.id = id
-      self.address = address
-      self.available = available
-      self.chosen = chosen
-    }
-  }
-
   extension AppleSession {
     public func macWindows(account: MailboxScope.Account) throws -> (
       places: MacWindowPlaces, identities: [MacIdentity], address: (MailboxScope) throws -> String
@@ -28,8 +11,7 @@
       let identities = try access.sendingIdentities().map {
         MacIdentity(
           profile: $0.profile, id: try Self.connection($0.id), address: $0.address,
-          available: $0.available,
-          chosen: $0.chosen)
+          available: $0.available, chosen: $0.chosen, previousAliases: $0.previousAliases)
       }
       return (
         MacWindowPlaces(open: access.windowPlaces, commit: access.saveWindowPlaces), identities,
