@@ -37,7 +37,9 @@ registration creates a new Product Account, the registration screen shows
 **Save your Recovery Key**. The key is 52 Crockford base32 characters in 13 groups
 of four. The copy explains that it is the only way to unlock encrypted product
 data if every trusted device is lost, and that it cannot be reset. Gmail
-authorization continues as before; the Recovery Key does not block it.
+authorization continues as before; the Recovery Key does not block it. The Swift
+client on iPhone and iPad asks for the key after the first mailbox instead, as
+described below.
 
 The key stays on screen, across relaunches, until the person enters its final
 group under **Last four characters** and chooses **Confirm Recovery Key**, which on
