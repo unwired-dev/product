@@ -433,19 +433,20 @@ private struct DesktopSettings: View {
             }
             Spacer()
             if profile.id == startup {
-              Text(catalog.text("profiles.startup")).foregroundStyle(colors.secondary)
+              Text(catalog.text("profiles.startup")).fontWeight(.medium)
+                .foregroundStyle(colors.secondary)
             }
-            Image(systemName: "chevron.right").font(.system(size: 10))
-              .foregroundStyle(colors.secondary).accessibilityHidden(true)
+            Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold))
+              .foregroundStyle(.tertiary).accessibilityHidden(true)
           }.frame(minHeight: 52)
         }
-        .buttonStyle(SettingsRowStyle(selected: profile.id == selected?.id))
+        .buttonStyle(SettingsRowStyle())
         .accessibilityLabel(name)
         .accessibilityValue(profile.id == startup ? catalog.text("profiles.startup") : "")
         .accessibilityHint(profiles.connections(profile.id))
         .accessibilityAddTraits(profile.id == selected?.id ? .isSelected : [])
       }
-      Button(catalog.text("profiles.add")) { host.newProfile() }
+      Button(catalog.text("profiles.add")) { host.newProfile() }.foregroundStyle(colors.ink)
         .buttonStyle(SettingsRowStyle()).disabled(profiles.saving)
     }
     if let selected {
@@ -624,7 +625,6 @@ private struct DesktopSettings: View {
 
 /// A row that acts when clicked. Its fill reaches the card's edges, past the rows' inset.
 private struct SettingsRowStyle: ButtonStyle {
-  var selected = false
   @Environment(\.colorScheme) private var scheme
   @Environment(\.isEnabled) private var enabled
 
@@ -633,10 +633,7 @@ private struct SettingsRowStyle: ButtonStyle {
     configuration.label.opacity(enabled ? 1 : 0.35)
       .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
       .background {
-        ZStack {
-          if selected { colors.selection }
-          if configuration.isPressed { colors.selection }
-        }.padding(.horizontal, -12)
+        if configuration.isPressed { colors.selection.padding(.horizontal, -12) }
       }
       .contentShape(Rectangle())
   }

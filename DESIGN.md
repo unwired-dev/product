@@ -960,6 +960,11 @@ These frame sizes differ from the device on purpose. Here the system wins:
   425:54665) draw Needs sign-in in `status/warning` and the Profile names semibold.
   NSMenuItem offers no subtitle color, so the words alone carry the warning
   ([#4380](https://github.com/unwired-dev/product/issues/4380)).
+- **Swift Mac Settings pop-ups:** the system pop-up draws its value in the regular weight
+  directly beside its up-down chevron, where the Settings frames (33:5246, 34:6366) draw
+  it in Medium, 12pt before the disc. SwiftUI's pop-up ignores both settings, and the
+  [native component rule](docs/agents/native-components.md#native-behavior-and-design)
+  keeps its own size ([#4380](https://github.com/unwired-dev/product/issues/4380)).
 - **Mac system menu items:** macOS adds its own items to the Window, View and Help
   menus, such as Fill, Move & Resize, Enter Full Screen and the Help search field,
   which the #4291 menu frames leave out. The
