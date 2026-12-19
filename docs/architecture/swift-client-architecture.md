@@ -878,8 +878,8 @@ measures the cost across both connections.
 
 For populated mobile fixtures, generate the testing project with
 `mise exec -- ruby apps/apple/create-project.rb --testing --mobile-fixtures=inbox`
-or replace `inbox` with `search`, `reading`, `invitation`, `series`, `meeting` or
-`ambiguous`. Build the same Debug simulator scheme.
+or replace `inbox` with `search`, `reading`, `invitation`, `series`, `meeting`,
+`ambiguous` or `move`. Build the same Debug simulator scheme.
 Each variant appends its name to the mock mobile bundle identifier.
 Start with a fresh install to reset the local dates and encrypted mailbox.
 The Inbox variant gives Personal two mailboxes with nine and three unread
@@ -896,6 +896,9 @@ meeting names the Gmail address alone. The reader formats the Lisbon time
 on the device. Choosing a response reports offline without queuing mail.
 The Series, Meeting and Ambiguous variants show that invitation as a weekly
 series, one meeting in a series, and an update that names no one meeting.
+The Move variant gives Personal the Mac design's Gmail mailbox, with Receipts
+and Travel, and its in-memory iCloud mailbox. Open Ana’s Lisbon message and
+choose Move to… in Commands to see both mailboxes' folders.
 No variant supplies registration, provider
 delivery or access to personal files.
 

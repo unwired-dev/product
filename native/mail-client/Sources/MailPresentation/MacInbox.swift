@@ -383,14 +383,7 @@
 
     /// A connection's heading: its provider and address.
     public func title(of scope: MailboxScope) -> String? {
-      guard
-        let connection = connections.dropFirst().first(where: { $0.workers.first?.scope == scope }),
-        let worker = connection.workers.first
-      else { return nil }
-      let provider = catalog.text(
-        connection.isICloud ? "invitation.providers.icloud" : "mailProviders." + worker.provider)
-      return catalog.text(
-        "mailboxes.connectionTitle", values: ["provider": provider, "address": connection.address])
+      connections.dropFirst().first { $0.workers.first?.scope == scope }?.title(catalog)
     }
 
     public func response(

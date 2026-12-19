@@ -9,10 +9,14 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
   nonisolated let scope: MailboxScope
   nonisolated let isIMAP = true
   nonisolated let imapChoices: [String: String]
-  init(choices: [String: String] = [:], profile: String = "personal", account: String = "a") {
+  init(
+    choices: [String: String] = [:], profile: String = "personal", account: String = "a",
+    connection: String = "imap"
+  ) {
     imapChoices = choices
     scope = MailboxScope(
-      account: account, connection: "imap", epoch: "original", generation: "session",
+      account: account, connection: .init(stringLiteral: connection), epoch: "original",
+      generation: "session",
       profile: profile)
   }
   private var document: String?
@@ -70,6 +74,14 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
   }
   func undeleteBeforeExpunge() { clearBeforeExpunge = true }
   func allowMoves() { acceptsMoves = true }
+  // While held, a MOVE signals `moving` and waits for the returned continuation.
+  private var moveGate: AsyncStream<Void>?
+  nonisolated let moving = AsyncStream.makeStream(of: Void.self)
+  func holdMoves() -> AsyncStream<Void>.Continuation {
+    let gate = AsyncStream.makeStream(of: Void.self)
+    moveGate = gate.stream
+    return gate.continuation
+  }
   func interruptRefresh() { failRefresh = true }
   func reset() { validity += 1 }
   func resetArchive() { archiveValidity += 1 }
@@ -238,9 +250,14 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
       }
       return try json(["flags": current])
     case .receipt: return try json([:])
-    case .move(let moving, let destination, _):
+    case .move(let source, let destination, _):
+      if let gate = moveGate {
+        moveGate = nil
+        moving.continuation.yield()
+        for await _ in gate { break }
+      }
       changes.append("move")
-      moved.append("\(moving) \(session.flatMap { selected[$0] } ?? "?") -> \(destination)")
+      moved.append("\(source) \(session.flatMap { selected[$0] } ?? "?") -> \(destination)")
       if cancelReply { withUnsafeCurrentTask { $0?.cancel() } }
       if acceptsMoves {
         uid += 1
@@ -298,6 +315,28 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
   let pass = try #require(saved.history?.first { $0.folder == "Filed" })
   #expect(pass.departed == nil)
   #expect(try await pass.page(0, from: store).first?.left == true)
+}
+
+// A move the server is still answering is not a stopped change, so the Inbox shows no failure.
+@Test func imapMoveInFlightIsNotBlocked() async throws {
+  let store = IMAPFixture()
+  await store.allowMoves()
+  let worker = MailboxWorker(mailbox: store, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  var updates = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await updates.next()?.rows.first)
+  _ = try await worker.archive(row, in: inbox)
+  let release = await store.holdMoves()
+  let drain = Task { try await worker.reconnect() }
+  var signals = store.moving.stream.makeAsyncIterator()
+  await signals.next()
+  #expect(try IMAPState.decode(await store.read().document).pending?.first?.blocked == true)
+  #expect(await !worker.savedInbox().coverage.blocked)
+  release.finish()
+  try await drain.value
+  #expect(await store.changes == ["move"])
+  #expect(await !worker.savedInbox().coverage.blocked)
 }
 
 @Test(arguments: [true, false]) func imapUndoRequiresConfirmedMapping(mapped: Bool) async throws {

@@ -2088,6 +2088,8 @@
     "moveOne": "Move 1 message",
     "chooseFolder": "Choose a folder",
     "currentFolder": "Current folder",
+    "chooseMailbox": "Choose a mailbox",
+    "currentMailbox": "Current mailbox",
     "search": "Search Mail",
     "favorites": "Edit Favorites",
     "inbox": "Inbox",

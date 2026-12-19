@@ -95,6 +95,8 @@ public actor MailboxWorker {
   let imap: IMAPReader?
   private var settled = Set<String>()
   private var blockedMove: (id: String, token: UUID)?
+  // The IMAP head whose provider change is being sent. Its saved attempt is not a stopped change.
+  private var sending: String?
   private var movedInto = Set<String>()
   private var watching = false
   public private(set) var searchLimited = false
@@ -306,7 +308,11 @@ public actor MailboxWorker {
     result.graph = state.isGraph
     result.pending =
       (state.imap?.pending?.count ?? state.pending?.count ?? 0) + (state.transfers?.count ?? 0)
-    result.blockedMove = state.transfers?.contains(where: \.isBlocked) == true
+    // The same heads `Snapshot.blocked` names: they wait for the person.
+    result.blocked =
+      state.transfers?.contains(where: \.isBlocked) == true
+      || state.imap?.pending?.first.map { $0.blocked && $0.id != sending } == true
+      || (state.imap == nil && state.pending?.first.map { $0.count >= 5 } == true)
     result.failedFolders = failedFolders
     result.paused = paused || gmailPause != nil
     result.refreshing = refreshing
@@ -1680,20 +1686,31 @@ extension MailboxWorker {
         }
         return
       }
-      let outcome: IMAPReader.Outcome
+      // Only a fresh send saves its attempt first. A head already stopped is only reconciled.
+      sending = head.blocked ? nil : head.id
       do {
-        outcome = try await imap.apply(head) {
-          try await self.changeIMAP { current in
-            guard current.pending?.first == head else { throw MailboxFailure.conflict }
-            current.pending?[0].attempts = 1
+        let outcome: IMAPReader.Outcome
+        do {
+          outcome = try await imap.apply(head) {
+            try await self.changeIMAP { current in
+              guard current.pending?.first == head else { throw MailboxFailure.conflict }
+              current.pending?[0].attempts = 1
+            }
           }
+        } catch is IMAPFailure {
+          outcome = try await imap.refusal(head)
         }
-      } catch is IMAPFailure {
-        outcome = try await imap.refusal(head)
+        // A definitive provider answer must reach the owner-checked commit
+        // even if the caller cancelled while waiting for it.
+        try await Task { try await self.settleIMAP(head, outcome) }.value
+        sending = nil
+      } catch {
+        sending = nil
+        // An interrupted change shows as stopped now, not at the next refresh, even when the
+        // caller was cancelled.
+        if !windows.isEmpty { _ = await Task { await self.savedInbox() }.value }
+        throw error
       }
-      // A definitive provider answer must reach the owner-checked commit
-      // even if the caller cancelled while waiting for it.
-      try await Task { try await self.settleIMAP(head, outcome) }.value
     }
   }
 
