@@ -1130,8 +1130,8 @@ extension PrivateInboxTests {
     func token(_ tenant: String?) -> String {
       let claims = tenant.map { #"{"tid":"\#($0)"}"# } ?? "{}"
       let payload = Data(claims.utf8).base64EncodedString()
-        .replacingOccurrences(of: "=", with: "").replacingOccurrences(of: "+", with: "-")
-        .replacingOccurrences(of: "/", with: "_")
+        .replacing("=", with: "").replacing("+", with: "-")
+        .replacing("/", with: "_")
       return "e30." + payload + ".signature"
     }
     func grant(_ access: String, _ scopes: [String]) throws -> ImportGrant {
