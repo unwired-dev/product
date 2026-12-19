@@ -241,9 +241,9 @@ private struct ComposeForm: View {
       }
     }
 
-    /// At the accessibility sizes the card's header has no room for a wrapped address, so From
-    /// scrolls with the fields. The card's menu keeps a one-line height, so the text sizes the
-    /// row and an invisible menu over it opens the choices.
+    /// At the accessibility sizes the card's header row has no room for a wrapped address, so
+    /// From takes a fixed row of its own beneath it (ADR 0057, #2882). The card's menu keeps a
+    /// one-line height, so the text sizes the row and an invisible menu over it opens the choices.
     private var cardFrom: some View {
       let colors = MailColors(scheme: scheme)
       return VStack(alignment: .leading) {
@@ -251,6 +251,7 @@ private struct ComposeForm: View {
         Text(draft.from.wrappable).foregroundStyle(colors.primary)
       }
       .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+      .padding(.horizontal, 24).padding(.vertical, 6)
       .accessibilityHidden(true)
       .overlay { senderMenu(card: true, cover: true).buttonStyle(.plain) }
     }
@@ -278,6 +279,10 @@ private struct ComposeForm: View {
         .padding(.leading, 24).padding(.trailing, 17)
         .padding(.top, 6).frame(minHeight: 64)
         colors.rule.frame(height: 1)
+        if typeSize.isAccessibilitySize {
+          cardFrom
+          colors.rule.frame(height: 1)
+        }
         HStack(spacing: 0) {
           Spacer()
           tools
@@ -285,6 +290,8 @@ private struct ComposeForm: View {
         .labelStyle(CardTool()).buttonStyle(.plain).padding(.horizontal, 17)
         .frame(minHeight: 44)
       }
+      // A short card (landscape, keyboard up) takes the space from the fields, which scroll.
+      .fixedSize(horizontal: false, vertical: typeSize.isAccessibilitySize)
     }
   #endif
 
@@ -311,14 +318,6 @@ private struct ComposeForm: View {
       Divider()
       ScrollView {
         VStack(alignment: .leading, spacing: 10) {
-          #if os(iOS)
-            if typeSize.isAccessibilitySize, let mobile, !mobile.compact,
-              placement == .card || placement == .full
-            {
-              cardFrom
-              Divider()
-            }
-          #endif
           if !draft.body.supportsNativeEditing {
             Text(label("unsupportedBody"))
           }
