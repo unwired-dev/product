@@ -666,7 +666,7 @@ form accessories, keyboards, status bar).
   36pt above the screen edge or keyboard. The card is a 1.15× Mac Sheet: 18.4pt
   corners, a 1.15pt `separator` stroke and a shadow 25.3pt down with 80.5pt blur
   at 22% black in both appearances. Expand covers the app window on iPad and moves the Draft into
-  its own New Message window on the Mac
+  its own New Message window on the Mac, where the Swift overlay calls it Open in Window
   ([38 · #1058](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=528-66002)).
   Compact
   layouts present the composer as a sheet. Order: body, attachments,

@@ -87,7 +87,7 @@
       HStack(spacing: 8) {
         title
         if model.canExpand {
-          MacBarButton(label("expand"), symbol: "arrow.up.left.and.arrow.down.right") {
+          MacBarButton(label("openInWindow"), symbol: "arrow.up.left.and.arrow.down.right") {
             perform(.expand)
           }
         }

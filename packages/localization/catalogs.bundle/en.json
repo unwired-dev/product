@@ -1716,6 +1716,7 @@
     "discardConfirm": "Discard this Draft? It is deleted from this device.",
     "showCcBcc": "Show Cc and Bcc",
     "expand": "Expand",
+    "openInWindow": "Open in Window",
     "collapse": "Collapse",
     "textStyle": "Text style",
     "actions": "Compose actions",
