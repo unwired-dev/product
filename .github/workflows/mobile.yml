@@ -114,12 +114,16 @@ jobs:
           restore-keys: |
             expo-native-build-v1-${{ runner.os }}-xcode27-${{ hashFiles('native/private-inbox/Package.resolved') }}-
             expo-native-build-v1-${{ runner.os }}-xcode27-
+      # The runner keys its probe cache by `xcodebuild -version`; key the restored cache the same way.
+      - name: Fingerprint Xcode
+        id: xcode
+        run: print "fingerprint=$(xcodebuild -version | shasum -a 256 | cut -c1-16)" >> "$GITHUB_OUTPUT"
       - name: Cache InboxProbe build
         id: probe-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/unwired-mail/probes
-          key: inbox-probe-v1-${{ runner.os }}-xcode27-${{ hashFiles('apps/mobile/native-tests/InboxTests.swift', 'apps/mobile/native-tests/create-project.rb') }}
+          key: inbox-probe-v1-${{ runner.os }}-xcode27-${{ steps.xcode.outputs.fingerprint }}-${{ hashFiles('apps/mobile/native-tests/InboxTests.swift', 'apps/mobile/native-tests/create-project.rb') }}
       - name: Check native toolchain
         run: |
           mkdir -p artifacts/expo-bootstrap
@@ -243,11 +247,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # The runner keys its probe cache by `xcodebuild -version`; key the restored cache the same way.
+      - name: Fingerprint Xcode
+        id: xcode
+        run: print "fingerprint=$(xcodebuild -version | shasum -a 256 | cut -c1-16)" >> "$GITHUB_OUTPUT"
       - name: Restore InboxProbe build
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/unwired-mail/probes
-          key: inbox-probe-v1-${{ runner.os }}-xcode27-${{ hashFiles('apps/mobile/native-tests/InboxTests.swift', 'apps/mobile/native-tests/create-project.rb') }}
+          key: inbox-probe-v1-${{ runner.os }}-xcode27-${{ steps.xcode.outputs.fingerprint }}-${{ hashFiles('apps/mobile/native-tests/InboxTests.swift', 'apps/mobile/native-tests/create-project.rb') }}
       - name: Check native toolchain
         run: |
           mkdir -p artifacts/expo-bootstrap
