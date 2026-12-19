@@ -313,7 +313,8 @@
             .buttonStyle(.plain).pointerStyle(.horizontalText)
             .accessibilityHint(catalog.text("outbox.editDraft"))
             .accessibilityLabel(
-              Text(paragraphs.isEmpty ? catalog.text("drafts.body") : paragraphs.joined(separator: "\n")))
+              paragraphs.isEmpty
+                ? catalog.text("drafts.body") : paragraphs.joined(separator: "\n"))
           } else {
             text.textSelection(.enabled)
           }

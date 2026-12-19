@@ -591,6 +591,10 @@ func resumeBeforeClaimOrHandoffSettles(duringClaim: Bool) async throws {
   vault.duringCheck = {
     retried = try await processor.retry(unknown, profile: "personal", acknowledgingUnknown: true)
       .entry.get()
+    // A second window that still shows the message answers the same question.
+    await #expect(throws: DraftFailure.unavailable) {
+      try await processor.retry(unknown, profile: "personal", acknowledgingUnknown: true)
+    }
     vault.evidence = [try #require(unknown.boundary)]
   }
   await processor.resume()

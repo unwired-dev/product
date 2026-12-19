@@ -203,7 +203,9 @@ import MailDomain
   {
     // The device that claimed a message may have sent it, and a known send must never repeat.
     guard [.failed, .unknown].contains(entry.state), entry.problem != .claimed,
-      confirmedAt(entry) == nil
+      confirmedAt(entry) == nil,
+      // Another window may have retried it already. That attempt keeps its link to the original.
+      replaced[entry.id]?.original.matches(entry) != true
     else { throw DraftFailure.unavailable }
     retries += 1
     defer { retries -= 1 }
@@ -345,6 +347,7 @@ import MailDomain
                 entry, with: nil,
                 receipt: SentReceipt(id: entry.id, message: sent.message, sentAt: sent.at))
             }
+            repository.scheduleSync()
           } else if let at = entry.unsubscribe?.sentAt {
             try await completeRequest(entry, at: at)
           } else if let known = answers[entry.id] {

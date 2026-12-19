@@ -12,7 +12,8 @@
     private let suite = UUID().uuidString
     private var runtime: RefreshCoordinator?
     var reminders = [Draft.ID: DraftReminder]()
-    var opened = [Draft](), refused = [Draft](), reasons = [any Error](), questions = [MacOutgoing.Question]()
+    var opened = [Draft](), refused = [Draft](), reasons = [any Error](),
+      questions = [MacOutgoing.Question]()
     var confirms = true
 
     func outgoing() throws -> MacOutgoing {
@@ -95,7 +96,8 @@
     #expect(outgoing.notificationsOff && outgoing.nextReminder == nine)
     let clock = outgoing.catalog.clock(midnight)
     // Another time zone sets when a reminder was due, not how late it is here.
-    #expect(try outgoing.line(#require(outgoing.reminders[ids[0]])) == "Reminder overdue · \(clock)")
+    #expect(
+      try outgoing.line(#require(outgoing.reminders[ids[0]])) == "Reminder overdue · \(clock)")
     let morning = outgoing.catalog.clock(nine, zone: zone)
     #expect(
       try outgoing.line(#require(outgoing.reminders[ids[1]]))
