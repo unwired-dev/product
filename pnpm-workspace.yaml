@@ -41,7 +41,7 @@ catalog:
   convex: ^1.51.1
   dependency-cruiser: ^18.9.1
   effect: 4.2.1
-  i18next: 27.2.11
+  i18next: 27.2.15
   jose: ^6.3.1
   react-i18next: 18.0.3
   fallow: ^3.55.0
