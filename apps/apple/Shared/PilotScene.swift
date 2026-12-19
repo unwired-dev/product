@@ -163,7 +163,7 @@ import SwiftUI
     private var restoration: Task<Void, Never>?
     private var activation: Task<Void, Never>?
     private var poller: Task<Void, Never>?
-    private var active = false
+    private(set) var active = false
     #if os(iOS)
       let mobile = MobileInstallation()
     #endif
@@ -188,6 +188,14 @@ import SwiftUI
     // A failed step stays due, so the next activation registers again.
     private func registerPush() async {
       do { try await adapter?.registerPush(token) } catch { reporting.record(error) }
+    }
+
+    /// The catalog key of a mailbox's provider. IMAP at an Apple address is iCloud Mail.
+    static func providerKey(_ mailbox: SessionMailbox?, address: String) -> String {
+      let domain = address.split(separator: "@").last?.lowercased() ?? ""
+      let icloud = mailbox?.consent == nil && ["icloud.com", "me.com", "mac.com"].contains(domain)
+      return icloud
+        ? "imap.providers.icloud" : "mailProviders." + (mailbox?.consent?.rawValue ?? "imap")
     }
 
     func stores(_ session: AccountSession, _ adapter: AppleSession) throws -> [AppleMailbox] {
@@ -273,6 +281,13 @@ import SwiftUI
         }
       }
       refreshForeground(restoring: true)
+    }
+
+    /// Replaces an activation that may already have prepared an outdated runtime.
+    func reactivate() {
+      activation?.cancel()
+      activation = nil
+      activate()
     }
 
     private func refreshForeground(restoring: Bool) {

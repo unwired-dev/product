@@ -87,13 +87,13 @@ import Foundation
       }
       let generations = Dictionary(
         uniqueKeysWithValues: identities.keys.map { ($0, store.mailboxGeneration($0)) })
-      let protected = store.presentedAttachments
+      let presented = store.presentedAttachments
       return try await store.draftWork { cache, owner in
         guard owner == account else { throw PrivateInboxError.mailboxInvalidated }
         try Task.checkCancellation()
         return try cache.downloads(
           owner: owner, connections: identities, generations: generations,
-          protected: protected, clearing: confirmed)
+          presented: presented, clearing: confirmed)
       }.1
     }
   }

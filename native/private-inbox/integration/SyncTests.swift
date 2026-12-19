@@ -24,6 +24,7 @@ import Testing
   var acknowledgements = Set<String>()
   var hideRotationOnce = false
   var loseProfileReply = false
+  var fenced = false
   var rejectReplacement = false
   var replacementStatus: Int?
   var recoveryRevision = 1.0
@@ -257,7 +258,7 @@ import Testing
         backend.backend.put(
           #require(request.identity), product,
           record.payloadIdentifier, record.encryptedPayload, args["expectedUpdatedAt"] as? Double))
-    case "productSync:declareMailProfileCapability": value = ["fenced": false]
+    case "productSync:declareMailProfileCapability": value = ["fenced": fenced]
     case "productSync:putEncryptedPayloadsAtomically":
       let writes = try #require(args["writes"] as? [[String: Any]])
       let rows = try writes.map(row)
@@ -1381,6 +1382,54 @@ extension PrivateInboxTests {
 }
 
 extension PrivateInboxTests {
+  @Test @MainActor func profileEditsKeepOpenMailUntilAMailboxMoves() async throws {
+    let fixture = SyncFixture()
+    defer { fixture.cleanup() }
+    let (store, adapter, engine) = fixture.device()
+    _ = try await engine.signIn(.google)
+    _ = try await engine.authorize(.gmail)
+    let local = try #require(adapter.localMailboxes().connections.first)
+    let mail = try AppleMailbox(
+      GmailMailboxAccess(
+        store: store, gate: RegistrationOperationGate(),
+        account: fixture.account, connection: local.id.rawValue))
+    let account = mail.scope.account
+    let drafts = try SessionVault(store).drafts(account: fixture.account)
+    let preferences = PreferenceStore(adapter, account: account)
+    // Another Trusted Device that cannot keep Profiles apart refuses the first one.
+    fixture.fenced = true
+    await #expect(throws: SyncFailure.upgradeRequired) {
+      try await preferences.saveProfile(name: "Work", color: nil, icon: nil)
+    }
+    #expect(try preferences.profiles().isEmpty)
+    fixture.fenced = false
+    func expectOpen() async throws {
+      #expect(try drafts.profile(local.id.rawValue) == "default")
+      _ = try await mail.request(.list(label: "INBOX", pageToken: nil))
+    }
+    let work = try await preferences.saveProfile(name: "Work", color: nil, icon: nil)
+    try await expectOpen()
+    try await preferences.publishProfiles()
+    try await expectOpen()
+    try await preferences.saveProfile(
+      editing: #require(preferences.profiles().first), name: "Office", color: "blue", icon: "star")
+    try await expectOpen()
+    try await preferences.publishProfiles()
+    try await expectOpen()
+    _ = try await engine.synchronize(
+      .move(mail.scope.connection, from: "default", to: work), for: account)
+    #expect(!drafts.isCurrent)
+    await #expect(throws: MailboxFailure.invalidated) {
+      try await mail.request(.list(label: "INBOX", pageToken: nil))
+    }
+    // The Profile that now owns the mailbox can be renamed without closing it either.
+    let moved = try SessionVault(store).drafts(account: fixture.account)
+    try await preferences.saveProfile(
+      editing: #require(preferences.profiles().first), name: "Studio", color: nil, icon: nil)
+    try await preferences.publishProfiles()
+    #expect(try moved.profile(local.id.rawValue) == work)
+  }
+
   @Test @MainActor func offlineSettingsKeepBothChoicesAndIsolateProfiles() async throws {
     let fixture = SyncFixture()
     let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
@@ -1415,7 +1464,7 @@ extension PrivateInboxTests {
     adapter.endCommand()
     #expect(try await waiting.value == PreferenceStore.QuietSchedule())
     fixture.backend.offline = true
-    let work = try a.saveProfile(name: " Work ", color: "green", icon: nil)
+    let work = try await a.saveProfile(name: " Work ", color: "green", icon: nil)
     defer { _ = try? a.badges(profile: work, setting: true) }
     #expect(try !a.badges(profile: work, setting: false))
     #expect(try a.badges(profile: "default"))
@@ -1445,7 +1494,8 @@ extension PrivateInboxTests {
     var definitions = try #require(draft["profiles"] as? [[String: Any]])
     definitions[0]["pendingStyle"] = ["color": "green"]
     try store.recordProfiles(draft.merging(["profiles": definitions]) { _, updated in updated })
-    try a.saveProfile(editing: #require(a.profiles().first), name: "Work", color: "blue", icon: nil)
+    try await a.saveProfile(
+      editing: #require(a.profiles().first), name: "Work", color: "blue", icon: nil)
     #expect(try a.profiles().first?.color == "blue")
     // The original write becomes visible only after the retry has refreshed.
     let created = try #require(
@@ -1457,32 +1507,44 @@ extension PrivateInboxTests {
     try await b.publishProfiles()
     let original = try #require(b.profiles().first)
     #expect(original.name == "Work" && original.color == "blue")
-    try a.saveProfile(
+    try await a.saveProfile(
       editing: #require(a.profiles().first), name: "Office", color: "red", icon: nil)
-    try b.saveProfile(editing: original, name: "Team", color: "blue", icon: "star")
+    try await b.saveProfile(editing: original, name: "Team", color: "blue", icon: "star")
     try await b.publishProfiles()
     try await a.publishProfiles()
     try await a.publishProfiles()
     let competing = try #require(a.profiles().first)
     #expect(competing.name == "Office" && competing.competing?["name"] == "Team")
     #expect(competing.color == "red" && competing.icon == "star")
+    // Another color leaves the contested name for its own choice, also after it publishes.
+    for color in ["teal", "red"] {
+      try await a.saveProfile(
+        editing: #require(a.profiles().first), name: "Office", color: color, icon: "star")
+      try await a.publishProfiles()
+      let restyled = try #require(a.profiles().first)
+      #expect(restyled.name == "Office" && restyled.color == color)
+      #expect(restyled.competing == ["name": "Team"])
+    }
     try await b.publishProfiles()
     let merged = try #require(b.profiles().first)
     #expect(merged.name == "Team" && merged.color == "red" && merged.icon == "star")
-    try b.saveProfile(editing: merged, name: "Work", color: merged.color, icon: merged.icon)
+    try await b.saveProfile(editing: merged, name: "Work", color: merged.color, icon: merged.icon)
     try await b.publishProfiles()
     try await a.publishProfiles()
     let reverted = try #require(a.profiles().first)
     #expect(reverted.name == "Office" && reverted.competing?["name"] == "Work")
-    try a.saveProfile(editing: reverted, name: "Office", color: reverted.color, icon: reverted.icon)
+    try await a.saveProfile(
+      editing: reverted, name: "Office", color: reverted.color, icon: reverted.icon,
+      settling: ["name"])
     try await a.publishProfiles()
     try await b.publishProfiles()
     #expect(try b.profiles().first?.name == "Office")
-    try a.saveProfile(editing: #require(a.profiles().first), name: "Away", color: nil, icon: nil)
+    try await a.saveProfile(
+      editing: #require(a.profiles().first), name: "Away", color: nil, icon: nil)
     fixture.loseProfileReply = true
     await #expect(throws: SessionFailure.offline) { try await a.publishProfiles() }
     fixture.loseProfileReply = false
-    try a.saveProfile(
+    try await a.saveProfile(
       editing: #require(a.profiles().first), name: "Office", color: "red", icon: "star")
     try await a.publishProfiles()
     try await b.publishProfiles()

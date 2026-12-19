@@ -30,6 +30,11 @@
         }
       }
       private(set) var sending: Sending?
+      /// The account's Profiles besides the Default Profile. Syncing a new name redraws Settings.
+      private(set) var profiles = [ProfileDetails]()
+      /// Kept while the device is locked, because an export continues after it.
+      private(set) var storage: StorageModel?
+      private var storageAccount: MailboxScope.Account?
       private var pins: MobilePins?
       private(set) var revision = 0
       private var waiting: [String: MailDestination] = [:]
@@ -49,6 +54,11 @@
         } else {
           recoveryKey = nil
         }
+        let listed =
+          if case .account(let current) = state {
+            (try? session.adapter?.profiles(account: current.account.id)) ?? []
+          } else { [ProfileDetails]() }
+        if !listed.elementsEqual(profiles, by: ==) { profiles = listed }
         if case .account(let current) = state, !current.pendingDevice,
           let refresh = session.refresh, refresh.workers.first?.scope.account == current.account
         {
@@ -60,6 +70,19 @@
           runtime = nil
           sending = nil
           pins = nil
+        }
+        if let state {
+          let account: MailboxScope.Account? =
+            if case .account(let current) = state, !current.pendingDevice { current.account } else {
+              nil
+            }
+          if account != storageAccount {
+            storage?.close()
+            storageAccount = account
+            storage = account.map {
+              StorageModel(service: AccountStorage(account: $0, session: session))
+            }
+          }
         }
         ready = true
       }
@@ -335,16 +358,10 @@
           let connections = try runtime.workers.map { worker in
             let identity = try adapter.identity(in: worker.scope)
             let mailbox = active.mailboxes.first { $0.id == worker.scope.connection.id }
-            let domain = identity.address.split(separator: "@").last?.lowercased() ?? ""
-            let icloud =
-              mailbox?.consent == nil && ["icloud.com", "me.com", "mac.com"].contains(domain)
-            let provider = session.catalog.text(
-              icloud
-                ? "imap.providers.icloud"
-                : "mailProviders." + (mailbox?.consent?.rawValue ?? "imap"))
             return InboxConnection(
               address: identity.address, worker: worker, canSend: identity.canSend,
-              providerLabel: provider, previousAliases: identity.previousAliases,
+              providerLabel: session.providerName(mailbox, address: identity.address),
+              previousAliases: identity.previousAliases,
               assistance: session.assistance
             ) {}
           }

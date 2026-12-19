@@ -45,7 +45,11 @@ public struct DeviceTrust: Sendable {
 }
 
 public enum EnrollmentCollection { case waiting, renew, stored }
-public enum SyncFailure: Error { case changed, rotationRequired, recoveryRequired, rejected }
+public enum SyncFailure: Error {
+  case changed, rotationRequired, recoveryRequired, rejected
+  /// Another Trusted Device runs a version that cannot keep Profiles apart.
+  case upgradeRequired
+}
 
 public typealias SyncConnection = (
   id: MailboxScope.Connection.ID, record: String, epoch: String?, published: Bool, fresh: Bool,

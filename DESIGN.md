@@ -886,8 +886,8 @@ Everywhere else the frames win over this document, as the
 These frame sizes differ from the device on purpose. Here the system wins:
 
 - **iPad Settings height:** frames whose Settings sidebar lists more rows than
-  the screen holds are drawn 912pt tall to show the whole list. On the device
-  the sidebar scrolls.
+  the screen holds are drawn 912pt tall, or 880pt for Storage & Export, to show
+  the whole list. On the device the sidebar scrolls.
 - **iPad type:** the iPad text styles use whole points, but the frames place Mac
   components such as Sidebar Item, Message Row, Settings Row, Category Chip and
   Sheet as 1.15× instances, whose text draws at 14.95pt, 12.65pt or 11.5pt. The
@@ -955,6 +955,17 @@ These frame sizes differ from the device on purpose. Here the system wins:
   for it, and the
   [native component rule](docs/agents/native-components.md#native-behavior-and-design)
   keeps the system menu; the owner approved this on 2026-12-12 ([#3986](https://github.com/unwired-dev/product/issues/3986)).
+- **Swift Mac Profile menu:** AppKit draws a menu item's subtitle in its own secondary
+  color, where the Profile menu frames (425:53291, 425:54665) draw Needs sign-in in
+  `status/warning`. NSMenuItem offers no subtitle color, so the words alone carry the warning.
+  The New Profile and Manage Profiles symbols keep the menu's own text color instead of
+  `text/secondary`, because AppKit does not recolor a tinted symbol on a highlighted row
+  ([#4380](https://github.com/unwired-dev/product/issues/4380)).
+- **Swift Mac Settings pop-ups:** the system pop-up draws its value in the regular weight
+  directly beside its up-down chevron, where the Settings frames (33:5246, 34:6366) draw
+  it in Medium, 12pt before the disc. SwiftUI's pop-up ignores both settings, and the
+  [native component rule](docs/agents/native-components.md#native-behavior-and-design)
+  keeps its own size ([#4380](https://github.com/unwired-dev/product/issues/4380)).
 - **Mac system menu items:** macOS adds its own items to the Window, View and Help
   menus, such as Fill, Move & Resize, Enter Full Screen and the Help search field,
   which the #4291 menu frames leave out. The
@@ -994,6 +1005,12 @@ These frame sizes differ from the device on purpose. Here the system wins:
   above each template row and hide the last one. The app's shared Settings
   group draws separators between the template rows instead (owner decision,
   2026-12-09, [#3739](https://github.com/unwired-dev/product/issues/3739)).
+- **Export Synced Data size:** the E1 frames (iPhone 3245:2439, iPad 3248:5763)
+  repeat the 4.1 GB of Downloaded Mail. An export holds message text only, so the
+  app shows the size of the saved message bodies without attachments. The
+  Mailboxes page and the failure alerts have no frame. The owner approved all
+  three on 2026-12-19
+  ([#4376](https://github.com/unwired-dev/product/issues/4376)).
 
 These frames show a decision the app has not built yet. The frame wins, and the
 app follows under the issue named:

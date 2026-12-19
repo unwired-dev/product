@@ -63,7 +63,11 @@
         .frame(width: 56, height: 56)
         .background(
           .white.opacity(regular ? 0.08 : 0.1), in: .rect(cornerRadius: regular ? 14 : 16))
-      StepTitle(text: catalog.text("privateSync.recovery-key.title"), regular: regular)
+      FilledText(
+        text: catalog.text("privateSync.recovery-key.title"),
+        style: regular ? .title2 : .largeTitle,
+        font: .systemFont(ofSize: regular ? 25 : 34, weight: regular ? .regular : .bold),
+        color: .white, isHeader: true)
       Text(text("detail")).font(bodyFont)
         .lineHeight(.multiple(factor: regular ? 18.0 / 15 : 22.0 / 17)).opacity(0.8)
         .fixedSize(horizontal: false, vertical: true)
@@ -171,27 +175,38 @@
   }
 
   /// Fills each line as the frames do. `Text` moves a word down rather than leave one alone.
-  private struct StepTitle: UIViewRepresentable {
+  struct FilledText: UIViewRepresentable {
     let text: String
-    let regular: Bool
+    let style: UIFont.TextStyle
+    let font: UIFont
+    var lineHeight: CGFloat?
+    let color: Color
+    var isHeader = false
 
     func makeUIView(context: Context) -> UILabel {
       let label = UILabel()
       label.numberOfLines = 0
-      label.lineBreakStrategy = []
-      label.textColor = .white
-      label.adjustsFontForContentSizeCategory = true
-      label.accessibilityTraits = .header
       return label
     }
 
     func updateUIView(_ label: UILabel, context: Context) {
-      label.text = text
-      label.font =
-        regular
-        ? UIFontMetrics(forTextStyle: .title2).scaledFont(for: .systemFont(ofSize: 25))
-        : UIFontMetrics(forTextStyle: .largeTitle)
-          .scaledFont(for: .systemFont(ofSize: 34, weight: .bold))
+      let metrics = UIFontMetrics(forTextStyle: style)
+      let traits = UITraitCollection(
+        preferredContentSizeCategory: .init(context.environment.dynamicTypeSize))
+      let font = metrics.scaledFont(for: font, compatibleWith: traits)
+      let paragraph = NSMutableParagraphStyle()
+      paragraph.lineBreakStrategy = []
+      var attributes: [NSAttributedString.Key: Any] = [
+        .font: font, .foregroundColor: UIColor(color), .paragraphStyle: paragraph,
+      ]
+      if let lineHeight {
+        let height = metrics.scaledValue(for: lineHeight, compatibleWith: traits)
+        paragraph.minimumLineHeight = height
+        paragraph.maximumLineHeight = height
+        attributes[.baselineOffset] = (height - font.lineHeight) / 2
+      }
+      label.attributedText = NSAttributedString(string: text, attributes: attributes)
+      label.accessibilityTraits = isHeader ? .header : .staticText
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: UILabel, context: Context) -> CGSize? {

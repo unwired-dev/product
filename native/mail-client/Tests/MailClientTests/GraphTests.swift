@@ -246,7 +246,7 @@
       return revision
     }
 
-    func save(name: String, bytes: Data, protecting: Set<String>) -> String {
+    func save(name: String, bytes: Data, message: String, protecting: Set<String>) -> String {
       self.bytes = bytes
       return name
     }

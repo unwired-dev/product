@@ -212,7 +212,9 @@ public actor MessageReader {
   public func download(at index: Int, protecting files: Set<String> = []) async throws -> String {
     guard let source = downloads?.store else { throw MailboxFailure.unavailable }
     let bytes = try await attachmentBytes(at: index)
-    let file = try await source.save(name: attachments[index].name, bytes: bytes, protecting: files)
+    let file = try await source.save(
+      name: attachments[index].name, bytes: bytes, message: context?.row.message.id ?? "",
+      protecting: files)
     do {
       try await requireCurrent()
       return file

@@ -132,7 +132,7 @@ public nonisolated struct MailColors {
   public var rule: Color { token(0xE5E5E5, 0x353535) }
   public var monogram: Color { token(0x15171B, 0x6A6E78) }
   public var warning: Color { token(0x9A5B00, 0xFFB340) }
-  func profile(_ name: String) -> Color {
+  public func profile(_ name: String) -> Color {
     switch name {
     case "blue": token(0x0A58CA, 0x3B6FD6)
     case "brown": token(0x7A5C3E, 0x8C6A4A)
