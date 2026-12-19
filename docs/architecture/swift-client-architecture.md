@@ -801,7 +801,8 @@ reconciliation. Permanent refusal is saved before restoring provider labels
 and projecting the remaining queue. After five attempts, only reconciliation
 or explicit Retry or Discard can release the head. Recovery uses its ID and
 retains the attempt history. The [replays](../../native/mail-client/Tests/MailClientTests/GmailTests.swift)
-exercise these engine commands without adding controls to the pilot UI.
+exercise these engine commands without adding controls to the pilot UI; the Mac
+controls follow in [#4451](https://github.com/unwired-dev/product/issues/4451).
 
 Expo and React Native macOS still use [the maintained store](../../packages/mail-core/src/inbox-store.ts)
 and its Gmail reader, history and action modules. Keep both paths and their
@@ -1261,7 +1262,9 @@ Archive. A view it cannot show opens All Inboxes without the selection. It check
 connection and message identity against local rows before restoring a selection.
 
 For a populated comparison, run the signed Mac pilot with
-`UNWIRED_MAC_DESIGN=1`. Set `UNWIRED_MAC_APPEARANCE=light` or
+`UNWIRED_MAC_DESIGN=1`. Its Personal Profile also has the frames' iCloud
+mailbox, an in-memory IMAP server whose Inbox and Family folders take moved
+messages. Set `UNWIRED_MAC_APPEARANCE=light` or
 `UNWIRED_MAC_APPEARANCE=dark` to change only the pilot’s appearance.
 Select Ana Kovač’s Lisbon message in Personal, open
 a second window and switch it to Work. For the palette’s No Selection state,

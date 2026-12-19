@@ -35,6 +35,8 @@ public actor SearchCoordinator {
   private var observer: AsyncStream<Update>.Continuation?
   private var refreshes = [UUID: CheckedContinuation<Void, Never>]()
   private let workers: [MailboxWorker]
+  // The Profile's other connections, which a move may target but this window never lists.
+  private let peers: [MailboxWorker]
   private nonisolated let account: MailboxScope.Account
   private let profile: String
   private var request = UUID()
@@ -45,7 +47,7 @@ public actor SearchCoordinator {
   public private(set) var selection = Set<MailboxProjection.ID>()
   private var receipts = [MailboxScope: MailboxWorker.Undo]()
   // The latest move into another connection, which Undo reverses instead of `receipts`.
-  private var moved: (scope: MailboxScope, id: UUID)?
+  private var moved: (scope: MailboxScope, id: UUID, target: MailboxWorker)?
   private var changing = false
   // A message opened outside the list, looked up again whenever its connection changes.
   private struct Holding: Equatable {
@@ -57,15 +59,21 @@ public actor SearchCoordinator {
   private var held = [MailboxProjection.Row]()
   private var holds = 0
 
-  public init(account: MailboxScope.Account, profile: String, workers: [MailboxWorker]) throws {
+  public init(
+    account: MailboxScope.Account, profile: String, workers: [MailboxWorker],
+    peers: [MailboxWorker] = []
+  ) throws {
     self.account = account
     self.profile = profile
-    self.workers = workers.filter {
-      $0.scope.account == account && $0.owner.profile == profile
-        && ($0.scope.profile ?? profile) == profile
+    func owned(_ worker: MailboxWorker) -> Bool {
+      worker.scope.account == account && worker.owner.profile == profile
+        && (worker.scope.profile ?? profile) == profile
     }
-    guard !profile.isEmpty,
-      Set(self.workers.map { $0.scope.connection.id }).count == self.workers.count
+    self.workers = workers.filter(owned)
+    let listed = Set(self.workers.map { $0.scope.connection.id })
+    self.peers = peers.filter { owned($0) && !listed.contains($0.scope.connection.id) }
+    let all = self.workers + self.peers
+    guard !profile.isEmpty, Set(all.map { $0.scope.connection.id }).count == all.count
     else { throw MailboxFailure.invalidated }
   }
 
@@ -321,7 +329,7 @@ public actor SearchCoordinator {
   public func moveTargets() async -> [MoveTarget] {
     guard let (row, source) = moving(), source.worker.readsSource else { return [] }
     var targets = [MoveTarget]()
-    for worker in workers where worker.scope != row.id.thread.scope && worker.takesCopies {
+    for worker in workers + peers where worker.scope != row.id.thread.scope && worker.takesCopies {
       targets += await worker.copyFolders().map { MoveTarget(scope: worker.scope, folder: $0) }
     }
     return targets
@@ -329,7 +337,7 @@ public actor SearchCoordinator {
 
   public func move(to target: MoveTarget) async throws -> Outcome {
     guard let (row, source) = moving(),
-      let worker = workers.first(where: { $0.scope == target.scope })
+      let worker = (workers + peers).first(where: { $0.scope == target.scope })
     else { throw MailboxFailure.invalidated }
     changing = true
     if observer == nil { request = UUID() }
@@ -340,7 +348,7 @@ public actor SearchCoordinator {
     do {
       let id = try await source.worker.transfer(
         row.source, in: source.inbox, to: worker, folder: target.folder)
-      if !closed { moved = (row.id.thread.scope, id) }
+      if !closed { moved = (row.id.thread.scope, id, worker) }
       release(row.id)
     } catch MailboxFailure.deviceRevoked {
       throw await revoke()
@@ -457,6 +465,11 @@ public actor SearchCoordinator {
       do { try await source.worker.undoTransfer(moved.id) } catch MailboxFailure.deviceRevoked {
         throw await revoke()
       }
+      // A peer this window doesn't refresh sends the copy to its Trash now. A failure waits in
+      // its queue for the next refresh.
+      do { try await moved.target.reconnect() } catch MailboxFailure.deviceRevoked {
+        throw await revoke()
+      } catch {}
       if self.moved?.id == moved.id { self.moved = nil }
       outcome.changed = 1
       return outcome
@@ -658,7 +671,7 @@ extension SearchCoordinator {
         if case .snapshot(let snapshot) = update, snapshot.rejected != nil,
           let source = sources[snapshot.revision.scope]
         {
-          current.spamRejected = await source.worker.takeSpamFailure(in: source.inbox)
+          current.refused = await source.worker.takeRefusal(in: source.inbox)
         }
         let ready = await canUndo()
         try check(token)
@@ -674,7 +687,7 @@ extension SearchCoordinator {
       try check(request)
       do {
         try await worker.reconnect()
-        if let source = sources[worker.scope], await worker.takeSpamFailure(in: source.inbox) {
+        if let source = sources[worker.scope], await worker.takeRefusal(in: source.inbox) {
           failures[worker.scope] = .unavailable
         }
         if let observer, sources[worker.scope] == nil {

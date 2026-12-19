@@ -84,10 +84,12 @@ extension MailboxWorker {
 
   // Selectable folders a moved message can go to, on a server whose Undo can move the copy to a
   // trustworthy Trash. Drafts, All Mail and Trash itself are left out.
-  func copyFolders() -> [String] {
-    guard let imap, let state = published?.imap, state.capabilities?.moves == true else {
-      return []
-    }
+  func copyFolders() async -> [String] {
+    guard let imap else { return [] }
+    // A connection no window has opened reads its saved folders.
+    var saved = published?.imap
+    if saved == nil { saved = try? await read(displayOnly: true).1.imap }
+    guard let state = saved, state.capabilities?.moves == true else { return [] }
     // A Trash chosen at setup counts as Trash even without its LIST attribute.
     let folders = state.folders.resolving(imap.transport.imapChoices)
     guard folders.unique("trash") != nil else { return [] }
@@ -97,8 +99,8 @@ extension MailboxWorker {
   }
 
   // Undo can still move a copy out of this folder into Trash.
-  func trashes(_ folder: String) -> Bool {
-    copyFolders().contains { $0.utf8.elementsEqual(folder.utf8) }
+  func trashes(_ folder: String) async -> Bool {
+    await copyFolders().contains { $0.utf8.elementsEqual(folder.utf8) }
   }
 
   func copyMark(_ folder: String) async throws -> Transfer.Mark {
@@ -189,15 +191,22 @@ extension MailboxWorker {
       account: target.scope.account.id, profile: owner.profile, folder: folder,
       connection: target.scope.connection.id, epoch: target.scope.connection.epoch)
     let id = UUID()
-    try await update(expectedRevision: row.searchRevision) { state in
-      // Search and history rows of a message still in the Inbox resolve as well as cached ones.
-      guard let message = row.current(in: state),
-        message.inView("INBOX"), !message.isDraft,
-        state.pending?.contains(where: { $0.message.id == message.id }) != true
-      else { throw MailboxFailure.invalidated }
-      let item = Transfer(id: id, owner: owner, message: message, destination: destination)
-      guard item.valid else { throw MailboxFailure.invalidated }
-      state.transfers = (state.transfers ?? []) + [item]
+    // A refusal reaches the window that asked, even after the move returned.
+    refusalOrigins[id] = inbox.id
+    do {
+      try await update(expectedRevision: row.searchRevision) { state in
+        // Search and history rows of a message still in the Inbox resolve as well as cached ones.
+        guard let message = row.current(in: state),
+          message.inView("INBOX"), !message.isDraft,
+          state.pending?.contains(where: { $0.message.id == message.id }) != true
+        else { throw MailboxFailure.invalidated }
+        let item = Transfer(id: id, owner: owner, message: message, destination: destination)
+        guard item.valid else { throw MailboxFailure.invalidated }
+        state.transfers = (state.transfers ?? []) + [item]
+      }
+    } catch {
+      refusalOrigins[id] = nil
+      throw error
     }
     return id
   }
@@ -216,11 +225,13 @@ extension MailboxWorker {
 
   func undoTransfer(_ id: UUID) async throws {
     guard let done = moved[id] else {
-      return try await update { state in
+      try await update { state in
         guard let index = state.transfers?.firstIndex(where: { $0.id == id && $0.mark == nil })
         else { throw MailboxFailure.invalidated }
         state.transfers?.remove(at: index)
       }
+      refusalOrigins[id] = nil
+      return
     }
     let transfer = done.transfer
     guard let target = TransferPeers.shared.worker(transfer.destination),
@@ -255,6 +266,7 @@ extension MailboxWorker {
       case .discard: state.transfers?.remove(at: index)
       }
     }
+    if action == .discard { refusalOrigins[id] = nil }
     return true
   }
 
@@ -347,6 +359,7 @@ extension MailboxWorker {
         ]
     }
     moved[item.id] = (item, uid)
+    refusalOrigins[item.id] = nil
   }
 
   // Exactly one Message-ID that an IMAP search can carry; otherwise no copy can be proven ours.

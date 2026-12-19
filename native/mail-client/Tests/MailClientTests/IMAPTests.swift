@@ -49,6 +49,8 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
   func interruptSegment() { failSegment = true }
   func refuseDeletion(_ value: Bool) { rejectDeletion = value }
   private(set) var changes = [String]()
+  // Each MOVE as "<uid> <from> -> <to>".
+  private(set) var moved = [String]()
   // Messages moved in from another connection, and the UIDs each Message-ID has here.
   typealias Appended = (folder: String, bytes: Data, flags: [IMAPRequest.Flag], date: Date?)
   private(set) var appended = [Appended]()
@@ -236,8 +238,9 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
       }
       return try json(["flags": current])
     case .receipt: return try json([:])
-    case .move(_, let destination, _):
+    case .move(let moving, let destination, _):
       changes.append("move")
+      moved.append("\(moving) \(session.flatMap { selected[$0] } ?? "?") -> \(destination)")
       if cancelReply { withUnsafeCurrentTask { $0?.cancel() } }
       if acceptsMoves {
         uid += 1
@@ -374,7 +377,7 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
   await store.setFlags(["\\Draft"])
   try await worker.reconnect()
   #expect(await store.changes == ["move"])
-  #expect(await worker.takeSpamFailure(in: inbox))
+  #expect(await worker.takeRefusal(in: inbox))
   await worker.close(inbox)
 }
 

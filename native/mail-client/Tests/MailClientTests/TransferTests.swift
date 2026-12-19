@@ -122,6 +122,39 @@ private func firstRow(_ worker: MailboxWorker) async throws -> (
   #expect(!(await window.canUndo()))
 }
 
+// A window listing only the Gmail mailbox offers the saved folders of a connection no window has
+// opened, and a refused move reaches that window.
+@Test func mailboxWindowOffersPeerFoldersAndReportsRefusal() async throws {
+  let (gmail, source, icloud, _) = try await connections()
+  await gmail.supplyRaw("1", Data("From: pat@example.org\r\n\r\nbody\r\n".utf8))
+  let peer = MailboxWorker(mailbox: icloud, profile: "personal")
+  let window = try SearchCoordinator(
+    account: source.scope.account, profile: "personal", workers: [source], peers: [peer])
+  let rows = try await window.project(.inboxes).rows
+  #expect(rows.allSatisfy { $0.id.thread.scope == source.scope })
+  try await window.select([try #require(rows.first).id])
+  let targets = await window.moveTargets()
+  #expect(Set(targets.map(\.folder)) == ["INBOX", "Saved", "Filed"])
+  _ = try await window.move(to: try #require(targets.first { $0.folder == "Saved" }))
+  #expect(try await window.reconnect()[source.scope] == .unavailable)
+  #expect(await icloud.appended.isEmpty)
+  #expect(await gmail.state("1").contains("INBOX"))
+}
+
+// Undo in a window that does not list the destination still trashes the copy at once.
+@Test func mailboxWindowUndoTrashesThePeerCopy() async throws {
+  let (gmail, source, icloud, target) = try await connections()
+  let window = try SearchCoordinator(
+    account: source.scope.account, profile: "personal", workers: [source], peers: [target])
+  try await window.select([try #require(try await window.project(.inboxes).rows.first).id])
+  let targets = await window.moveTargets()
+  _ = try await window.move(to: try #require(targets.first { $0.folder == "Saved" }))
+  _ = try await window.reconnect()
+  #expect(await gmail.state("1").contains("TRASH"))
+  #expect(try await window.undo().changed == 1)
+  #expect(await icloud.moved == ["4 Saved -> Bin"])
+}
+
 // A renumbered destination folder cannot prove the lost APPEND's outcome: the move stops for the
 // person, the source stays, and discarding it returns the message.
 @Test func renumberedDestinationStopsTheMoveUntilDiscarded() async throws {
@@ -134,9 +167,11 @@ private func firstRow(_ worker: MailboxWorker) async throws -> (
   try await source.reconnect()
   let blocked = try await source.read().1.transfers?.first
   #expect(blocked?.id == id && blocked?.isBlocked == true)
+  #expect(await source.savedInbox().coverage.blockedMove)
   #expect(await icloud.appended.count == 1)
   #expect(await gmail.state("1").contains("INBOX"))
   try await source.recover(id, .discard)
+  #expect(await !source.savedInbox().coverage.blockedMove)
   #expect(try await source.read().1.transfers?.isEmpty == true)
   #expect(try await source.read().1.projected.contains { $0.id == "1" })
 }

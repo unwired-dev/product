@@ -64,7 +64,6 @@
         guard let worker = connection.workers.first else { return nil }
         let mailbox = worker.scope
         let id = mailbox.connection.id
-        let provider = catalog.text("mailProviders." + worker.provider)
         let name = connection.address
         var rows = [
           SidebarRow(
@@ -86,8 +85,7 @@
         }
         return (
           "mailbox:" + id.rawValue,
-          catalog.text(
-            "mailboxes.connectionTitle", values: ["provider": provider, "address": name]),
+          title(of: mailbox) ?? name,
           rows.map { $0.labeled(label($0.title)) }
         )
       }

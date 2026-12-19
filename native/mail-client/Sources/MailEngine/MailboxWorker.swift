@@ -211,9 +211,11 @@ public actor MailboxWorker {
     let report: (@Sendable () -> Void)?
   }
   private var spamOrigins = [UUID: SpamOrigin]()
-  private var spamFailures = Set<UUID>()
+  private var refusals = Set<UUID>()
+  // The subscription that queued each cross-provider move, by the move's ID.
+  var refusalOrigins = [UUID: UUID]()
 
-  func takeSpamFailure(in inbox: Inbox) -> Bool { spamFailures.remove(inbox.id) != nil }
+  func takeRefusal(in inbox: Inbox) -> Bool { refusals.remove(inbox.id) != nil }
 
   var rejected: UUID? {
     didSet {
@@ -222,8 +224,12 @@ public actor MailboxWorker {
           if let report = origin.report {
             report()
           } else if windows[origin.subscription] != nil {
-            spamFailures.insert(origin.subscription)
+            refusals.insert(origin.subscription)
           }
+        }
+        // A window that has since closed hands the refusal to the ones open now.
+        if let origin = refusalOrigins.removeValue(forKey: rejected) {
+          refusals.formUnion(windows[origin] != nil ? [origin] : Set(windows.keys))
         }
         undoable = undoable.filter { !$0.value.items.contains { $0.id == rejected } }
       }
@@ -300,6 +306,7 @@ public actor MailboxWorker {
     result.graph = state.isGraph
     result.pending =
       (state.imap?.pending?.count ?? state.pending?.count ?? 0) + (state.transfers?.count ?? 0)
+    result.blockedMove = state.transfers?.contains(where: \.isBlocked) == true
     result.failedFolders = failedFolders
     result.paused = paused || gmailPause != nil
     result.refreshing = refreshing
@@ -363,7 +370,7 @@ public actor MailboxWorker {
   public func close(_ inbox: Inbox) { close(inbox.id) }
 
   private func close(_ id: UUID) {
-    spamFailures.remove(id)
+    refusals.remove(id)
     bodyObservers[id] = nil
     windows.removeValue(forKey: id)?.finish()
     searches[id] = nil

@@ -98,6 +98,20 @@ struct CommandPanel: View {
             host.run(.archive)
           })
       }
+      // Then each other connection of the Profile that takes a copy, under its own heading.
+      for destination in inbox.moveTargets(for: target) {
+        let isInbox = destination.folder.uppercased() == "INBOX"
+        let title = isInbox ? current : destination.folder
+        guard matches(title), let heading = inbox.title(of: destination.scope) else { continue }
+        rows.append(
+          Entry(
+            id: "copy:" + destination.scope.connection.id.rawValue + "/" + destination.folder,
+            section: heading, title: title, hint: "", symbol: isInbox ? "tray" : "folder"
+          ) {
+            guard host.inbox === inbox else { return }
+            inbox.move(to: destination, selection: target)
+          })
+      }
       return rows
     }
 
@@ -364,6 +378,15 @@ struct CommandPanel: View {
     // A background edit can make Send available. Only user input may retarget Return.
     .onChange(of: search, initial: true) { selected = rows.first { !$0.disabled }?.id }
     .onChange(of: moving) { selected = rows.first { !$0.disabled }?.id }
+    // Folders that arrive after typing highlight the first one, but never retarget a valid choice.
+    .onChange(of: host.moveSelection.map { host.inbox?.moveTargets(for: $0) ?? [] }) {
+      if !rows.contains(where: { $0.id == selected && !$0.disabled }) {
+        selected = rows.first { !$0.disabled }?.id
+      }
+    }
+    .task(id: host.moveSelection) {
+      if let selection = host.moveSelection { await host.inbox?.loadMoveTargets(for: selection) }
+    }
     .onChange(of: host.inbox?.selectedID) { moved = true }
     .onChange(of: host.inbox.map(ObjectIdentifier.init)) { stale = true }
     .onChange(of: host.composer.map(ObjectIdentifier.init)) { stale = true }
