@@ -120,15 +120,14 @@
       let task = Task {
         let answer = try? await outbox.aliases(in: scope)
         reading[id] = nil
+        // A failed read keeps the list, and the next reply reads again.
+        guard let answer else { return }
         let before = (aliases[id], known[id])
-        // A failed read keeps the list, as on iPhone and iPad.
-        aliases[id] = answer?.current ?? aliases[id] ?? []
-        if let answer {
-          var seen = Set<String>()
-          let earlier = identities.first { $0.id == id }.map(remembered) ?? []
-          known[id] = (answer.current + answer.known + earlier).filter {
-            seen.insert($0.address.lowercased()).inserted
-          }
+        aliases[id] = answer.current
+        var seen = Set<String>()
+        let earlier = identities.first { $0.id == id }.map(remembered) ?? []
+        known[id] = (answer.current + answer.known + earlier).filter {
+          seen.insert($0.address.lowercased()).inserted
         }
         if before != (aliases[id], known[id]) { changed() }
       }

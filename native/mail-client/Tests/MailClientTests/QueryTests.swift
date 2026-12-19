@@ -1856,6 +1856,12 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
       MacInbox(profile: "personal", connections: [connection], senders: senders))
     let alias = Draft.Sender(connection: "gmail", address: "alias@example.org")
     #expect(inbox.sender == alias && senders.offered(in: "personal").contains(alias))
+    // A failed first read keeps the aliases this Mac remembers.
+    let remembered = senders.offered(in: "personal")
+    vault.aliasError = .unavailable
+    await senders.refresh()
+    #expect(remembered.count == 3 && senders.offered(in: "personal") == remembered)
+    vault.aliasError = nil
     var changes = 0
     senders.changed = { changes += 1 }
     await senders.refresh()
