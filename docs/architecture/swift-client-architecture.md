@@ -1292,13 +1292,15 @@ because it is older than the first page or has left the Inbox,
 [`SearchCoordinator.hold`](../../native/mail-client/Sources/MailEngine/Queries/SearchCoordinator.swift)
 looks it up by ID, or a Thread's newest message, in that connection's saved
 mail across every folder, as Pins reads it, and a settled IMAP move made on
-this device follows the message to its new UID. A Thread link opens the
+this device follows the message, and a Thread its UID names, to its new UID. A Thread link opens the
 Thread's newest saved message and then keeps that message. The window publishes the result
 beside the list rather than in it, so the Inbox loads no further pages, and
 looks it up again whenever that connection changes, so the reader and its
 actions follow the message's current folder. Archive, Delete, Spam and Move
 close it as they close a listed message. Selecting another message, or a
-message that is gone, ends the hold. Mail this device has not saved, such as an IMAP message moved by
+message that is gone, ends the hold, and protected storage that becomes
+unreadable withdraws it with the list. Navigating while the lookup runs keeps
+the newer place. Mail this device has not saved, such as an IMAP message moved by
 another client ([#4447](https://github.com/unwired-dev/product/issues/4447)),
 still shows **Couldn’t open mail**. A link's `folder` is only a
 locator and may name any folder.

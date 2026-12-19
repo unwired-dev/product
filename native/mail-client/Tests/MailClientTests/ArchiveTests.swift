@@ -775,6 +775,13 @@
       try await waitUntil { inbox.selected?.message.id == id || scene.failure }
     }
 
+    // Returning to the Inbox while the lookup runs keeps the Inbox.
+    scene.receive(.message(account: "account", connection: connection, epoch: "1", message: "1"))
+    scene.navigate(.inbox)
+    try await waitUntil { inbox.snapshot?.held.isEmpty == false }
+    try await Task.sleep(for: .milliseconds(100))
+    #expect(inbox.selection == nil && !scene.failure)
+
     try await receive(
       .message(account: "account", connection: connection, epoch: "1", message: "1"), "1")
     #expect(!scene.failure && inbox.canArchive && inbox.snapshot?.rows.count == listed.count)
@@ -786,11 +793,21 @@
     let link = "unwired-mail://thread/300?mailbox=\(connection.rawValue)&folder=Archive"
     try await receive(.link(try #require(URL(string: link))), "300")
     let archived = try #require(inbox.selected)
+    try await waitUntil { inbox.body != nil }
     #expect(!inbox.canArchive && inbox.canMarkRead(archived))
     #expect(inbox.snapshot?.canTrash(archived) == true)
     inbox.change(.toggleRead, archived.id)
     try await waitUntil { inbox.selected?.message.unread == false }
     #expect(await !store.state("300").contains("UNREAD"))
+
+    // Protected storage that becomes unreadable withdraws the open message with the list.
+    await store.lock(true)
+    _ = await worker.unreadInbox()
+    try await waitUntil { inbox.selection == nil && inbox.body == nil }
+    #expect(inbox.snapshot?.held.isEmpty == true)
+    await store.lock(false)
+    _ = await worker.unreadInbox()
+    try await waitUntil { inbox.snapshot?.rows.count == listed.count }
 
     try await receive(
       .message(account: "account", connection: connection, epoch: "1", message: "missing"), "")

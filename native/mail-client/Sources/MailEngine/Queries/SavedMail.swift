@@ -112,13 +112,14 @@ extension MailboxWorker {
 
   /// The saved message with this ID, or the newest saved message of this Thread, in any folder.
   func located(_ id: String, thread: Bool, in inbox: Inbox) async throws -> MailboxProjection.Row? {
-    // A move made here gives an IMAP message a new UID in its new folder.
+    // A move made here gives an IMAP message a new UID in its new folder, and a new Thread when
+    // the message had only its UID to name its Thread.
     var ids: Set = [id]
     for relocation in published?.imap?.relocations ?? [] where ids.contains(relocation.from) {
       if let target = relocation.to { ids.insert(target) }
     }
     let found = try await saved(.pins, in: inbox, query: nil, pins: []) {
-      thread ? ($0.thread?.rawValue ?? $0.id) == id && !$0.isDraft : ids.contains($0.id)
+      thread ? ids.contains($0.thread?.rawValue ?? $0.id) && !$0.isDraft : ids.contains($0.id)
     }
     return found.rows.min(by: MailboxProjection.Row.newer)
   }

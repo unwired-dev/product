@@ -186,13 +186,14 @@ import Observation
     failed = false
   }
 
-  /// Opens a message the list does not show from its connection's saved mail, unless another
-  /// message opened meanwhile. Returns whether the saved mail has it.
-  func reveal(_ id: String, thread: Bool, in scope: MailboxScope) async -> Bool {
+  /// Opens a message the list does not show from its connection's saved mail, unless the
+  /// selection changed since `selections` read `since`, as when the person opened or left a
+  /// message meanwhile. Returns whether the saved mail has it.
+  func reveal(_ id: String, thread: Bool, in scope: MailboxScope, since: Int) async -> Bool {
     guard let window, let found = await window.hold(id, thread: thread, in: scope) else {
       return false
     }
-    if self.window === window && selection == nil {
+    if self.window === window && selections == since {
       select(found)
     } else if selection != found {
       await window.release(found)
@@ -200,7 +201,11 @@ import Observation
     return true
   }
 
+  /// Counts selections, including clearing one, so a pending reveal yields to newer navigation.
+  @ObservationIgnored private(set) var selections = 0
+
   func select(_ id: MailboxProjection.ID?) {
+    selections += 1
     // A held message may since have joined the list. Releasing a message not held does nothing.
     if let window, let previous = selection, previous != id {
       Task { await window.release(previous) }

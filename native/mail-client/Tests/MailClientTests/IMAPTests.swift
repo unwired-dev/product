@@ -82,6 +82,9 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
   func loseSegments() { files.removeAll() }
   func reportNext(_ uid: Int) { next = uid }
   func closes() -> Int { closed }
+  // Without Message-ID and References, a message's UID also names its Thread.
+  private var threadHeaders = true
+  func omitThreadHeaders() { threadHeaders = false }
 
   func read() -> MailboxDocument {
     defer { interruptRead = false }
@@ -129,13 +132,15 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
     func json(_ value: [String: Any]) throws -> Data {
       try JSONSerialization.data(withJSONObject: value)
     }
-    let row: [String: Any] = [
+    var row: [String: Any] = [
       "uid": uid, "flags": flags, "received": 2000,
-      "references": ["<bad..id@invalid>", "<root+tag=42@[127.0.0.1]>"],
-      "messageId": "<reply@example.org>",
       "sender": "Pat", "address": "pat@example.org",
       "subject": "status", "recipients": ["sam@example.org"],
     ]
+    if threadHeaders {
+      row["references"] = ["<bad..id@invalid>", "<root+tag=42@[127.0.0.1]>"]
+      row["messageId"] = "<reply@example.org>"
+    }
     switch request {
     case .open: return try json(["session": UUID().uuidString])
     case .capabilities: return try json(["capabilities": [mode, "idle"]])

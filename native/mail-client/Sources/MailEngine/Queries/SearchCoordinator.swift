@@ -612,6 +612,12 @@ extension SearchCoordinator {
           reload = usesSnapshot ? [] : [scope]
         case .snapshot(let snapshot):
           let scope = snapshot.revision.scope
+          if snapshot.coverage.failure != nil, holding?.scope == scope {
+            // Protected storage can become unreadable without a new revision. Withdraw the held
+            // message as the list withdraws its rows.
+            holding = nil
+            held = []
+          }
           // A held message read from this revision is still current.
           if held.first?.source.searchRevision != snapshot.revision.number { changed = scope }
           if snapshot.coverage.failure == .deviceRevoked { throw await revoke() }

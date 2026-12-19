@@ -477,10 +477,10 @@ struct InboxFilter: Equatable {
       guard row == nil else { return }
       // Older or moved mail is not listed. Look it up in the connection's saved mail.
       revealing += 1
-      let attempt = revealing, inbox = inbox
+      let attempt = revealing, inbox = inbox, since = inbox.selections
       Task {
         let found = await inbox.reveal(
-          requested.id, thread: requested.thread, in: connection.worker.scope)
+          requested.id, thread: requested.thread, in: connection.worker.scope, since: since)
         if !found, attempt == revealing, inbox === self.inbox, !retired { failure = true }
       }
     } else if let restored {
