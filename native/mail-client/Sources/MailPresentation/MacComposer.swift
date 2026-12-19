@@ -461,7 +461,7 @@
             }
             .padding(.bottom, 12)
           }
-          MacFieldRow(title: label("subject")) {
+          MacFieldRow(title: label("subject"), catalog: catalog) {
             TextField(
               label("subject"),
               text: Binding(
@@ -497,6 +497,7 @@
   /// A rule, then a label in the right-aligned column beside its value.
   private struct MacFieldRow<Content: View>: View {
     let title: String
+    let catalog: InterfaceCatalog
     @ViewBuilder let content: Content
     @Environment(\.colorScheme) private var scheme
 
@@ -505,8 +506,8 @@
       VStack(spacing: 0) {
         colors.separator.frame(height: 1)
         HStack(alignment: .top, spacing: 8) {
-          Text(verbatim: title + ":").foregroundStyle(colors.secondary).lineLimit(1)
-            .minimumScaleFactor(0.8)
+          Text(catalog.text("drafts.fieldLabel", values: ["field": title]))
+            .foregroundStyle(colors.secondary).lineLimit(1).minimumScaleFactor(0.8)
             .frame(width: 64, height: 35, alignment: .trailing).accessibilityHidden(true)
           content.frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -542,7 +543,7 @@
     var body: some View {
       let colors = MailColors(scheme: scheme)
       let name = label("fields." + role.rawValue.lowercased())
-      MacFieldRow(title: name) {
+      MacFieldRow(title: name, catalog: catalog) {
         VStack(alignment: .leading, spacing: 0) {
           HStack(spacing: 8) {
             MacFlow(spacing: 8, lineSpacing: 8, fillsLast: true) {

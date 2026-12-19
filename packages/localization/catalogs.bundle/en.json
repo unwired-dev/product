@@ -1565,6 +1565,7 @@
     "cannotSendShortened": "{{from}}, address shortened, cannot send",
     "sendFrom": "Send from {{address}}",
     "sendFromShortened": "Send from {{address}}, address shortened",
+    "fieldLabel": "{{field}}:",
     "recipientLabel": "{{field}}: {{recipient}}",
     "namedAddress": "{{name}} <{{address}}>",
     "removeRecipient": "Removes this recipient",
