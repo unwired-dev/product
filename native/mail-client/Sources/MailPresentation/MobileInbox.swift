@@ -56,7 +56,8 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
     @SceneStorage("unifiedProfile") private var unifiedProfile: String?
     @SceneStorage("reader") private var reader: String?
     private struct Recovery: Identifiable {
-      let id, profile: String
+      let id: Draft.ID
+      let profile: String
     }
     @State private var recovery: Recovery?
     @State private var started = false
@@ -104,7 +105,8 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
           Button {
             scene.navigate(.search)
           } label: {
-            Label("Search", systemImage: "magnifyingglass").labelStyle(.iconOnly)
+            Label(scene.catalog.text("search.title"), systemImage: "magnifyingglass")
+              .labelStyle(.iconOnly)
               .foregroundStyle(colors.primary)
               .frame(width: diameter, height: diameter).glassEffect(
                 .regular.tint(colors.glassTint), in: Circle())
@@ -116,7 +118,9 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
             )
             .accessibilityHidden(true)
             TextField(
-              "Search", text: $scene.query, prompt: Text("Search").foregroundStyle(colors.secondary)
+              scene.catalog.text("search.placeholder"), text: $scene.query,
+              prompt: Text(scene.catalog.text("search.placeholder")).foregroundStyle(
+                colors.secondary)
             )
             .font(compact ? .body : .subheadline)
             .foregroundStyle(colors.primary)
@@ -165,16 +169,16 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
     private var mailboxWindow: some View {
       MailWindow(
         model: scene.inbox, connections: scene.connections,
-        connection: Binding(get: { scene.index }, set: scene.choose), render: render,
-        settings: account
+        connection: Binding(get: { scene.index }, set: scene.choose), catalog: scene.catalog,
+        render: render, settings: account
       )
       .id(ObjectIdentifier(scene.inbox))
       .allowsHitTesting(!scene.palette)
       .safeAreaInset(edge: .bottom) {
         if let entry = scene.undo {
           HStack {
-            Text("Sending…")
-            Button("Undo") { scene.undoSend(entry) }.frame(minHeight: 44)
+            Text(scene.catalog.text("outbox.state.sending"))
+            Button(scene.catalog.text("native.undo")) { scene.undoSend(entry) }.frame(minHeight: 44)
           }.padding(.horizontal, 18).glassEffect()
             .task(id: entry.id) {
               let remaining = entry.sendAt / 1000 - Date.now.timeIntervalSince1970
@@ -262,7 +266,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
           isPresented: Binding(
             get: { scene.pinError != nil }, set: { if !$0 { scene.pinError = nil } })
         ) {
-          Button("OK") {}
+          Button(scene.catalog.text("common.ok")) {}
         }
         // The card's keyboard must not move the window behind it, but Search rises above its own.
         .ignoresSafeArea(
@@ -298,7 +302,9 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
               scene.answerRecovery(id: offer.id, profile: offer.profile, restore: false)
             })
         }
-        .alert("Couldn’t open mail", isPresented: $scene.failure) { Button("OK") {} }
+        .alert(scene.catalog.text("message.openFailed"), isPresented: $scene.failure) {
+          Button(scene.catalog.text("common.ok")) {}
+        }
         .commandsOverlay(scene, sheet: false)
         .environment(scene)
     }
@@ -314,15 +320,17 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
       NavigationStack {
         List {
           ForEach(saved, id: \.id) { draft in
-            Button(draft.subject.isEmpty ? "New Message" : draft.subject) {
+            Button(
+              draft.subject.isEmpty ? scene.catalog.text("drafts.newMessage") : draft.subject
+            ) {
               dismiss()
               scene.open(id: draft.id)
             }
           }
-          if failed { Text("Couldn’t load Drafts") }
+          if failed { Text(scene.catalog.text("drafts.loadFailed")) }
         }
-        .navigationTitle("Drafts")
-        .toolbar { Button("Done") { dismiss() } }
+        .navigationTitle(scene.catalog.text("drafts.heading"))
+        .toolbar { Button(scene.catalog.text("common.done")) { dismiss() } }
         .task {
           let profile = scene.connection.profile
           do {
@@ -344,7 +352,9 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
       Button {
         scene.open()
       } label: {
-        let label = Label("New Message", systemImage: "square.and.pencil").labelStyle(.iconOnly)
+        let label = Label(
+          scene.catalog.text("drafts.newMessage"), systemImage: "square.and.pencil"
+        ).labelStyle(.iconOnly)
         if let diameter {
           label.frame(width: diameter, height: diameter)
             .glassEffect(.regular.tint(MailColors(scheme: scheme).glassTint), in: Circle())
@@ -417,10 +427,10 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
         HStack(spacing: 10) {
           Image(systemName: "command").accessibilityHidden(true).font(.footnote)
           if compactReader || !scene.compact {
-            Text("Commands").lineLimit(1)
+            Text(scene.catalog.text("commands.open")).lineLimit(1)
             Spacer(minLength: 0)
           }
-          if !composer { KeyCap("⌘K") }
+          if !composer { KeyCap(scene.catalog.text("commands.shortcut")) }
         }
         .font(.subheadline).foregroundStyle(colors.secondary)
         .padding(.leading, composer ? 13 : 14).padding(.trailing, 8)
@@ -436,7 +446,8 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
         }
         .frame(minHeight: 44).contentShape(Rectangle())
       }
-      .buttonStyle(.plain).accessibilityLabel("Open Command Palette")
+      .buttonStyle(.plain)
+      .accessibilityLabel(scene.catalog.text("commands.openPalette"))
     }
   }
 
@@ -453,7 +464,11 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
             }
           }
         )
-        .accessibilityAction(named: "Open Command Palette") { scene?.palette = true }
+        .accessibilityActions {
+          if let scene {
+            Button(scene.catalog.text("commands.openPalette")) { scene.palette = true }
+          }
+        }
         .padding(.vertical, -inset)
     }
 
@@ -464,8 +479,9 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
         .accessibilityHidden(scene.palette && active)
         .background {
           if active && !scene.palette && !scene.editingFilters {
-            Button("Commands") { scene.palette = true }.keyboardShortcut("k").hiddenShortcut()
-            Button("Search Mail") { scene.navigate(.search) }
+            Button(scene.catalog.text("commands.open")) { scene.palette = true }
+              .keyboardShortcut("k").hiddenShortcut()
+            Button(scene.catalog.text("commands.search")) { scene.navigate(.search) }
               .keyboardShortcut("f").hiddenShortcut()
           }
         }
@@ -517,6 +533,9 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
 
     private var commands: [Command] {
       var rows = [Command]()
+      func text(_ key: String) -> String { scene.catalog.text(key) }
+      let app = text("commands.app")
+      let go = text("commands.navigation")
       func add(
         _ group: String, _ title: String, _ symbol: String, _ shortcut: String? = nil,
         enabled: Bool = true, run: @escaping () -> Void
@@ -530,24 +549,30 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
         let current = target != nil && inbox.selection == target
         let group =
           current
-          ? "Selected Message · " + (inbox.selected?.message.subject ?? "") : "Selected Message"
+          ? scene.catalog.text(
+            "commands.selectionWith", values: ["subject": inbox.selected?.message.subject ?? ""])
+          : scene.catalog.text("commands.selection")
         let ready = current && scene.canRespond
-        add(group, "Reply", "arrowshape.turn.up.left", "R", enabled: ready) {
+        add(group, text("message.reply"), "arrowshape.turn.up.left", "R", enabled: ready) {
           scene.respond(.reply)
         }
         if ready {
-          add(group, "Reply All", "arrowshape.turn.up.left.2", "⇧R") { scene.respond(.replyAll) }
+          add(group, text("message.replyAll"), "arrowshape.turn.up.left.2", "⇧R") {
+            scene.respond(.replyAll)
+          }
         }
-        add(group, "Forward", "arrowshape.turn.up.right", "F", enabled: ready) {
+        add(group, text("message.forward"), "arrowshape.turn.up.right", "F", enabled: ready) {
           scene.respond(.forward)
         }
-        add(group, "Archive", "archivebox", "E", enabled: current && inbox.canArchive) {
+        add(
+          group, text("native.archive"), "archivebox", "E", enabled: current && inbox.canArchive
+        ) {
           inbox.archive()
         }
         if current, let target, !inbox.readOnly, let row = inbox.selected,
           inbox.snapshot?.canTrash(row) == true
         {
-          add(group, "Delete", "trash", "⌫", enabled: !inbox.saving) {
+          add(group, text("native.delete"), "trash", "⌫", enabled: !inbox.saving) {
             inbox.change(.trash, target)
           }
         }
@@ -567,7 +592,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
         if current, let target, !inbox.readOnly, let row = inbox.selected, inbox.canMarkRead(row) {
           let unread = row.message.unread
           add(
-            group, unread ? "Mark as Read" : "Mark as Unread",
+            group, text(unread ? "message.markRead" : "message.markUnread"),
             unread ? "envelope" : "envelope.badge", "⇧⌘U"
           ) {
             inbox.change(.toggleRead, target)
@@ -576,19 +601,19 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
         let coveringReader =
           current && scene.compact && UIDevice.current.userInterfaceIdiom == .phone
         add(
-          "App", "New Message", "square.and.pencil", "⌘N",
+          app, text("native.newMessage"), "square.and.pencil", "⌘N",
           enabled: scene.newMessageSender != nil && !scene.opening
             && (!scene.searching || coveringReader)
         ) { scene.open() }
       }
-      add("App", "Search Mail", "magnifyingglass", "⌘F") {
+      add(app, text("commands.search"), "magnifyingglass", "⌘F") {
         scene.navigate(.search)
       }
-      add("Go To", "Inbox", "tray") { scene.navigate(.inbox) }
-      add("Go To", scene.catalog.text("inbox.allInboxes"), "tray.2") { scene.navigate(.allInboxes) }
-      add("Go To", "Drafts", "doc") { scene.navigate(.drafts) }
+      add(go, text("commands.inbox"), "tray") { scene.navigate(.inbox) }
+      add(go, text("inbox.allInboxes"), "tray.2") { scene.navigate(.allInboxes) }
+      add(go, text("drafts.heading"), "doc") { scene.navigate(.drafts) }
       if scene.hasSettings && !scene.account {
-        add("Go To", scene.catalog.text("settings.title"), "gearshape") { scene.navigate(.account) }
+        add(go, text("settings.title"), "gearshape") { scene.navigate(.account) }
       }
       return rows.filter { commandMatches(query, title: $0.title, keywords: $0.keywords) }
     }
@@ -609,8 +634,8 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
         )
         .padding(.trailing, scene.compact || composer ? 0 : 10)
         TextField(
-          "Type a command", text: $query,
-          prompt: Text("Type a command").foregroundStyle(colors.secondary)
+          scene.catalog.text("commands.placeholder"), text: $query,
+          prompt: Text(scene.catalog.text("commands.placeholder")).foregroundStyle(colors.secondary)
         )
         .focused($focused)
         .autocorrectionDisabled().textInputAutocapitalization(.never)
@@ -621,9 +646,10 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
           Button {
             scene.palette = false
           } label: {
-            KeyCap("esc").foregroundStyle(colors.secondary)
+            KeyCap(scene.catalog.text("commands.keys.escape")).foregroundStyle(colors.secondary)
               .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
-          }.buttonStyle(.plain).accessibilityLabel("Close").keyboardShortcut(.cancelAction)
+          }.buttonStyle(.plain).accessibilityLabel(scene.catalog.text("commands.keys.close"))
+            .keyboardShortcut(.cancelAction)
         }
       }
       .font(scene.compact ? .body : .subheadline)
@@ -638,7 +664,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
       return ScrollViewReader { reader in
         ScrollView {
           VStack(spacing: 0) {
-            if rows.isEmpty { Text("No Commands Found").padding() }
+            if rows.isEmpty { Text(scene.catalog.text("commands.noneFound")).padding() }
             ForEach(rows.indices, id: \.self) { i in
               let row = rows[i]
               if i == 0 || rows[i - 1].group != row.group {
@@ -667,10 +693,10 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
                   Spacer()
                   if row.action == nil {
                     Text(
-                      row.group == "App"
-                        ? "Not available"
-                        : scene.catalog.text(
-                          target == nil ? "commands.selectConversation" : "commands.unavailable")
+                      scene.catalog.text(
+                        row.group == scene.catalog.text("commands.app")
+                          ? "commands.notAvailable"
+                          : target == nil ? "commands.selectConversation" : "commands.unavailable")
                     )
                     .font(.caption)
                   } else if !compact, let shortcut = row.shortcut {
@@ -704,8 +730,10 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
         if scene.compact {
           HStack(spacing: 12) {
             field(rows).background(colors.commandField, in: Capsule())
-            Button("Cancel") { scene.palette = false }.keyboardShortcut(.cancelAction)
-              .foregroundStyle(colors.ink).frame(minHeight: 44)
+            Button(scene.catalog.text("common.cancel")) { scene.palette = false }.keyboardShortcut(
+              .cancelAction
+            )
+            .foregroundStyle(colors.ink).frame(minHeight: 44)
           }.padding(.leading, 16).padding(.trailing, 12).padding(.vertical, 4)
         }
         results(rows)
@@ -715,12 +743,12 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
         } else {
           colors.rule.frame(height: 1).padding(.horizontal, 18)
           HStack(spacing: 6) {
-            KeyCap("↑↓")
-            Text("Select").padding(.trailing, 12)
-            KeyCap("return")
-            Text("Run").padding(.trailing, 12)
-            KeyCap("esc")
-            Text("Close")
+            KeyCap(scene.catalog.text("commands.keys.arrows"))
+            Text(scene.catalog.text("commands.keys.select")).padding(.trailing, 12)
+            KeyCap(scene.catalog.text("commands.keys.return"))
+            Text(scene.catalog.text("commands.keys.run")).padding(.trailing, 12)
+            KeyCap(scene.catalog.text("commands.keys.escape"))
+            Text(scene.catalog.text("commands.keys.close"))
             Spacer()
           }.font(.caption).foregroundStyle(colors.secondary).padding(.horizontal, 20).padding(
             .top, 6
@@ -785,7 +813,8 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
         return .handled
       }
       .background {
-        Button("Cancel") { scene.palette = false }.keyboardShortcut(".").hiddenShortcut()
+        Button(scene.catalog.text("common.cancel")) { scene.palette = false }.keyboardShortcut(".")
+          .hiddenShortcut()
       }
     }
   }

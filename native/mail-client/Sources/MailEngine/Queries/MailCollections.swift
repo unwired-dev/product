@@ -12,14 +12,17 @@ private struct StoredView: Codable, Equatable {
     case .inboxes: break
     case .pins: pins = true
     case .unified(let role): unified = role
-    case .folder(let connection, let name): mailbox = connection; folder = name
+    case .folder(let connection, let name): mailbox = connection.rawValue; folder = name
     }
   }
 
   var view: MailView? {
     if let mailbox {
-      guard !mailbox.isEmpty, folder != "", unified == nil, pins != true else { return nil }
-      return .folder(connection: mailbox, name: folder ?? "INBOX")
+      guard let connection = MailboxScope.Connection.ID(rawValue: mailbox), folder != "",
+        unified == nil,
+        pins != true
+      else { return nil }
+      return .folder(connection: connection, name: folder ?? "INBOX")
     }
     guard folder == nil else { return nil }
     if let unified { return pins == true ? nil : .unified(unified) }
@@ -110,14 +113,22 @@ private struct Searches: Codable {
 }
 
 private struct Pins: Codable {
-  struct Pin: Codable { let connection, thread: String; let pinnedAt: Double }
-  struct Removal: Codable { let connection, thread: String; let unpinnedAt: Double }
+  struct Pin: Codable {
+    let connection: MailboxScope.Connection.ID
+    let thread: String
+    let pinnedAt: Double
+  }
+  struct Removal: Codable {
+    let connection: MailboxScope.Connection.ID
+    let thread: String
+    let unpinnedAt: Double
+  }
   struct Change: Codable, Equatable { let thread: String; let pinned: Bool; let at: Double }
-  struct Record: Codable { let connection: String; let changes: [Change] }
+  struct Record: Codable { let connection: MailboxScope.Connection.ID; let changes: [Change] }
   var pins = [Pin]()
   var unpinned: [Removal]?
 
-  func changes(_ connection: String) -> [Change] {
+  func changes(_ connection: MailboxScope.Connection.ID) -> [Change] {
     pins.filter { $0.connection == connection }.map {
       Change(thread: $0.thread, pinned: true, at: $0.pinnedAt)
     }
@@ -126,7 +137,7 @@ private struct Pins: Codable {
       }
   }
 
-  mutating func merge(_ connection: String, _ changes: [Change]) {
+  mutating func merge(_ connection: MailboxScope.Connection.ID, _ changes: [Change]) {
     var latest = [String: Change]()
     for change in self.changes(connection) + changes {
       if let old = latest[change.thread], old.at > change.at || old.at == change.at && !old.pinned {
@@ -328,12 +339,12 @@ extension MailCollections {
 
   package func synchronizePins() async throws {
     let known = Set(scopes.map(\.connection.id))
-    let pull = try await vault.pull(.pins, known: Array(known))
+    let pull = try await vault.pull(.pins, known: known.map(\.rawValue))
     let updates = try await mergePins(known: known, pull: pull)
     var conflict = false
     for (record, prior) in updates {
       let saved = try await vault.push(
-        .pins, id: record.connection, version: (prior?.version ?? 0) + 1,
+        .pins, id: record.connection.rawValue, version: (prior?.version ?? 0) + 1,
         content: encoded(record), expected: prior?.updatedAt)
       if saved == nil { conflict = true }
     }
@@ -341,7 +352,8 @@ extension MailCollections {
   }
 
   private func mergePins(
-    known: Set<String>, pull: (records: [CollectionRecord], unreadable: [String])
+    known: Set<MailboxScope.Connection.ID>,
+    pull: (records: [CollectionRecord], unreadable: [String])
   ) async throws
     -> [(Pins.Record, CollectionRecord?)]
   {
@@ -352,8 +364,8 @@ extension MailCollections {
     var doc = try stored.document.map { try decode(Pins.self, $0) } ?? Pins()
     var changed = false
     var updates = [(Pins.Record, CollectionRecord?)]()
-    for id in known.subtracting(pull.unreadable) {
-      let row = pull.records.first { $0.id == id }
+    for id in known where !pull.unreadable.contains(id.rawValue) {
+      let row = pull.records.first { $0.id == id.rawValue }
       var remote = [Pins.Change]()
       if let row {
         guard row.version > 0, row.version < Int.max, let text = row.content,

@@ -54,7 +54,22 @@
     "rowLabel_pinned": "{{row}}. Pinned",
     "rowLabel_pinned_mailbox": "{{row}}. Pinned. In {{mailbox}}",
     "rowLabel_pinned_status": "{{row}}. Pinned. {{status}}",
-    "rowLabel_pinned_mailbox_status": "{{row}}. Pinned. In {{mailbox}}. {{status}}"
+    "rowLabel_pinned_mailbox_status": "{{row}}. Pinned. In {{mailbox}}. {{status}}",
+    "attachment": "Attachment",
+    "readOnly": "Read only until refreshed",
+    "updateFailed": "Couldn’t update Inbox",
+    "pending_one": "{{count}} waiting to sync",
+    "pending_other": "{{count}} waiting to sync",
+    "changed": {
+      "archive": "Archived",
+      "trash": "Moved to Trash",
+      "spam": "Moved to Spam",
+      "move": "Moved",
+      "toggleRead": "Read Status Changed"
+    },
+    "spokenRow": "{{sender}}, {{subject}}",
+    "spokenRow_unread": "Unread, {{sender}}, {{subject}}",
+    "spokenRow_detail": "{{row}}, {{detail}}"
   },
   "common": {
     "retry": "Try Again",
@@ -106,7 +121,10 @@
     "notNow": "Not Now",
     "thankAndReplyMove": "Moves {{introducer}} to Bcc",
     "closeResponses": "Close",
-    "respondFailed": "The reply or forward didn’t open. Choose Reply or Forward again."
+    "respondFailed": "The reply or forward didn’t open. Choose Reply or Forward again.",
+    "recipientsMailbox": "{{recipients}} · {{mailbox}}",
+    "openFailed": "Couldn’t open mail",
+    "actionFailed": "Couldn’t complete the action"
   },
   "appearance": {
     "title": "Appearance",
@@ -349,7 +367,8 @@
     "signInWith": "Sign in with {{provider}}",
     "signInAgain": "Sign In Again with {{provider}}",
     "signInInstead": "Sign In with {{provider}} Instead",
-    "chooseMailbox": "Choose Another Google Mailbox"
+    "chooseMailbox": "Choose Another Google Mailbox",
+    "linkNeedsMailbox": "Connect a mailbox, then open the link again."
   },
   "settings": {
     "back": "Back",
@@ -422,7 +441,8 @@
     "cancel": "Cancel",
     "sign-out": "Sign-out could not be confirmed. Retry sign-out when you are online to finish removing this device and its local account data. Save and confirm any Recovery Key shown before signing out.",
     "deletion-refused": "Your Unwired account was not deleted, and nothing was removed. Try again and sign in with the Apple or Google account that opens it.",
-    "deletion": "Deletion could not be confirmed. Your Unwired account may already be deleted. Retry deletion when you are online to confirm it and finish removing local account data."
+    "deletion": "Deletion could not be confirmed. Your Unwired account may already be deleted. Retry deletion when you are online to confirm it and finish removing local account data.",
+    "mailboxesSeparate": "Accounts are managed separately in Email Accounts."
   },
   "mailboxes": {
     "sending": "Sending",
@@ -554,6 +574,30 @@
       }
     }
   },
+  "aliasVerification": {
+    "row": "Verify a Manual Alias",
+    "open": "Verify…",
+    "title": "Verify Alias",
+    "intro": "Unwired Mail sends a message from this address to itself, with a code to enter here.",
+    "address": "Address",
+    "sendWith": "Send With",
+    "send": "Send Code",
+    "hint": "Use an address this account is allowed to send from. The message goes from the address to itself, so it arrives wherever that address delivers.",
+    "privacy_iphone": "The code is made on this iPhone and is never sent to Unwired.",
+    "privacy_ipad": "The code is made on this iPad and is never sent to Unwired.",
+    "sending": "Sending from {{address}} to itself…",
+    "enterCode": "Enter the code from the message sent to {{address}}.",
+    "sent": "Sent. Look for “Unwired Mail verification code” in the mailbox that receives {{address}}.",
+    "code": "Code",
+    "verify": "Verify",
+    "mismatch": "That code doesn’t match. Enter the code from the latest message.",
+    "expired": "That code no longer works. Choose Send Again to get a new one.",
+    "exhausted": "That’s too many wrong codes. Choose Send Again to get a new one.",
+    "notSent": "The message wasn’t sent. Check the address and your connection, then try again.",
+    "notSaved": "We couldn’t confirm that the alias was saved. Check your connection, then choose Verify again.",
+    "resendPrompt": "No message?",
+    "resend": "Send Again"
+  },
   "remoteContent": {
     "title": "Remote Content",
     "description": "Loading remote images shows the sender your device’s IP address and when you opened a message. Known tracking pixels are never loaded. These choices apply to this device only.",
@@ -673,6 +717,15 @@
     "saveFailed": "Saving your Recovery Key didn’t finish. Choose Save to Files to try again.",
     "fileName": "Unwired Mail Recovery Key.txt",
     "file": "Unwired Mail Recovery Key\n\n{{recoveryKey}}\n"
+  },
+  "recoveryKeyReplacement": {
+    "detail": "It unlocks your mail if you lose all your devices.",
+    "replace": "Replace…",
+    "title": "Replace Recovery Key",
+    "proposal": "Save your new Recovery Key",
+    "prompt": "Write down this new Recovery Key and keep it safe. To confirm you saved it, enter its last four characters. Your previous Recovery Key stops working only then.",
+    "replaced": "The new Recovery Key you confirmed is now your Recovery Key; your previous one no longer works.",
+    "unconfirmed": "Replacing your Recovery Key could not be confirmed. Keep the new Recovery Key shown here and your previous one, and choose Try Again when you are online to finish."
   },
   "recovery": {
     "title": "Use your Recovery Key",
@@ -1739,7 +1792,9 @@
       "unreadable": "Your signature couldn’t be read, so it wasn’t added.",
       "retryLabel": "Try Again to add your signature",
       "changed": "Signature changed to the one for {{address}}."
-    }
+    },
+    "loadFailed": "Couldn’t load Drafts",
+    "unsupportedBody": "This message contains a table or inline image. Open it in the full editor to edit or send it."
   },
   "outbox": {
     "heading": "Outbox",
@@ -1966,7 +2021,9 @@
       "spamMailbox": "spam mailbox junk",
       "trashMailbox": "trash mailbox deleted bin",
       "account": "settings preferences profile mailboxes"
-    }
+    },
+    "noneFound": "No Commands Found",
+    "notAvailable": "Not available"
   },
   "onboarding": {
     "restoring": "Opening your mail…",
@@ -1986,7 +2043,9 @@
     "signIn": {
       "title": "Sign in to Unwired Mail",
       "description": "Use the account you already use on your other devices.",
-      "finePrint": "Signing in starts end-to-end encrypted sync setup. A new Unwired account creates its Recovery Key on this device."
+      "finePrint": "Signing in starts end-to-end encrypted sync setup. A new Unwired account creates its Recovery Key on this device.",
+      "heading": "Sign in to Unwired",
+      "continueWith": "Continue with {{provider}}"
     },
     "back": "Back",
     "providers": {
@@ -2161,7 +2220,12 @@
     "replyUnsaved": "Your text couldn’t be saved. Open the Draft to try again.",
     "replyLost": "Your text couldn’t be saved. Open the message to reply again.",
     "undo": "Undo",
-    "openDraft": "Open Draft"
+    "openDraft": "Open Draft",
+    "firstMailbox": {
+      "title": "Notify me about new mail?",
+      "detail": "Turn on notifications for your first mailbox. You can change this in Settings.",
+      "allow": "Allow"
+    }
   },
   "profiles": {
     "primary": "Primary Profile",
@@ -2243,7 +2307,10 @@
       "emptyMailboxesDetail": "Move a mailbox here from its current Profile.",
       "duplicateFooter": "Copies the name, color and icon into a new Profile. Mailboxes, sign-ins, mail and Drafts are not copied.",
       "removeFooter": "Removing a Profile also removes its mailboxes from Unwired Mail on all your devices, after you confirm. Their mail stays with the provider."
-    }
+    },
+    "title": "Profile",
+    "mailProfile": "Mail Profile",
+    "sample": "Personal"
   },
   "blockedSenders": {
     "block": "Block Sender…",
@@ -2326,7 +2393,14 @@
     "receiveOnlyDetail": "{{sender}} unsubscribes by email, but {{address}} has no outgoing server, so Unwired can’t send it. It won’t use another address.",
     "mailboxSettings": "Mailbox Settings…",
     "listCount_one": "{{count}} message in this Inbox in the last 30 days.",
-    "listCount_other": "{{count}} messages in this Inbox in the last 30 days."
+    "listCount_other": "{{count}} messages in this Inbox in the last 30 days.",
+    "question": "Unsubscribe?",
+    "requestLink": "Send a request to {{host}}?",
+    "requestMail": "Email {{to}} from {{address}}?",
+    "requestSent": "Request sent",
+    "requestWaiting": "Request in Outbox",
+    "requestUncertain": "Couldn’t confirm the request",
+    "requestFailed": "Couldn’t unsubscribe"
   },
   "pins": {
     "listFailed": "Pins couldn’t be read on this device. They’re read again when your mail next updates.",

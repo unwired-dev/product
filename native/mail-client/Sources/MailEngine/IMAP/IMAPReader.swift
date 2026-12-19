@@ -6,7 +6,7 @@ struct IMAPReader: Sendable {
 
   struct Session: Sendable {
     let transport: any IMAPTransport
-    let id: String
+    let id: IMAPSession.ID
 
     func read<T: Decodable>(_ request: IMAPRequest) async throws -> T {
       try Task.checkCancellation()
@@ -38,8 +38,8 @@ struct IMAPReader: Sendable {
     _ work: (Session) async throws -> T
   ) async throws -> T {
     try Task.checkCancellation()
-    let opened = try await transport.imap(.open, session: "")
-    guard let id = (try? JSONDecoder().decode(Opened.self, from: opened))?.session, !id.isEmpty
+    let opened = try await transport.imap(.open, session: nil)
+    guard let id = (try? JSONDecoder().decode(Opened.self, from: opened))?.session
     else { throw MailboxFailure.unavailable }
     do {
       let value = try await work(Session(transport: transport, id: id))
@@ -51,7 +51,7 @@ struct IMAPReader: Sendable {
     }
   }
 
-  private struct Opened: Decodable { let session: String }
+  private struct Opened: Decodable { let session: IMAPSession.ID }
   struct Listing {
     struct Response: Decodable {
       struct Item: Decodable {
@@ -287,7 +287,7 @@ struct IMAPReader: Sendable {
           if key == "from" { fields.append((key, value)); continue }
           if key == "has", value.lowercased() == "attachment" { attachment = true; continue }
           if key == "after" || key == "before" {
-            let day = value.replacingOccurrences(of: "/", with: "-")
+            let day = value.replacing("/", with: "-")
             let format = Date.ISO8601FormatStyle().year().month().day()
             if let year = Int(day.prefix(4)), (1900...2500).contains(year),
               let date = try? format.parse(day), format.format(date) == day

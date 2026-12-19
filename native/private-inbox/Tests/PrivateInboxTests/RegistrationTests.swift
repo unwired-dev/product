@@ -150,9 +150,9 @@ extension PrivateInboxTests {
       claims.merge(changed) { _, new in new }
       let bytes = try JSONSerialization.data(withJSONObject: claims)
       return "header."
-        + bytes.base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(
-          of: "/", with: "_"
-        ).replacingOccurrences(of: "=", with: "") + ".signature"
+        + bytes.base64EncodedString().replacing("+", with: "-").replacing(
+          "/", with: "_"
+        ).replacing("=", with: "") + ".signature"
     }
     try IdentityTokenClaims.validate(
       token(), issuers: IdentityTokenClaims.google, audience: "native-client", subject: "subject",
@@ -208,7 +208,7 @@ extension PrivateInboxTests {
   func savedSignInSurvivesInterruptionAndNeverReplacesACommittedAccountOrInbox() async throws {
     let service = "dev.unwired.registration.tests.\(UUID().uuidString)"
     let keys = DeviceKeychain(service: service)
-    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer {
       try? keys.remove("registration")
       try? DeviceKeychain(service: service + ".database").remove("encryption-key")
@@ -216,7 +216,7 @@ extension PrivateInboxTests {
     }
     let inbox = PrivateInboxStore(directory: directory, service: service)
     _ = try inbox.open(seed: seed)
-    let ciphertext = try Data(contentsOf: directory.appendingPathComponent("inbox.enc"))
+    let ciphertext = try Data(contentsOf: directory.appending(path: "inbox.enc"))
     let provider = SyntheticGoogleRegistrationProvider()
     var online = false
     let store = RegistrationStore(
@@ -255,7 +255,7 @@ extension PrivateInboxTests {
       keys: keys, deployment: "https://synthetic.example.invalid", clientID: "rotated-client",
       provider: provider, connect: { _, _, _ in throw RegistrationError.unavailable })
     #expect(try rotated.registration() == nil)
-    #expect(try Data(contentsOf: directory.appendingPathComponent("inbox.enc")) == ciphertext)
+    #expect(try Data(contentsOf: directory.appending(path: "inbox.enc")) == ciphertext)
   }
 
   @Test @MainActor func registrationProjectionCarriesNoCredentialTokenOrProviderSubject()

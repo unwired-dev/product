@@ -9,8 +9,8 @@ extension InboxMessage {
   }
   var time: String { received?.formatted(date: .omitted, time: .shortened) ?? "" }
   #if os(macOS)
-    func readerTime(_ catalog: InterfaceCatalog?) -> String {
-      guard let catalog, let received else { return time }
+    func readerTime(_ catalog: InterfaceCatalog) -> String {
+      guard let received else { return time }
       let locale = catalog.locale
       let calendar = catalog.override == nil ? Calendar.current : locale.calendar
       let style = Date.FormatStyle(locale: locale, calendar: calendar)
@@ -29,25 +29,26 @@ extension InboxMessage {
         "message.dated", values: ["date": received.formatted(date), "time": clock])
     }
 
-    var listTime: String {
+    func listTime(_ catalog: InterfaceCatalog) -> String {
       guard let received, !Calendar.current.isDateInToday(received) else { return time }
-      if Calendar.current.isDateInYesterday(received) { return day }
-      return received.formatted(.dateTime.weekday(.wide))
+      if Calendar.current.isDateInYesterday(received) { return day(catalog) }
+      return received.formatted(.dateTime.weekday(.wide).locale(catalog.locale))
     }
   #endif
 
-  var day: String {
+  func day(_ catalog: InterfaceCatalog) -> String {
     guard let received else { return "" }
-    if Calendar.current.isDateInToday(received) { return "Today" }
-    if Calendar.current.isDateInYesterday(received) { return "Yesterday" }
+    if Calendar.current.isDateInToday(received) { return catalog.text("inbox.today") }
+    if Calendar.current.isDateInYesterday(received) { return catalog.text("inbox.yesterday") }
     #if os(macOS)
       if let previous = Calendar.current.date(byAdding: .weekOfYear, value: -1, to: .now),
         Calendar.current.isDate(received, equalTo: previous, toGranularity: .weekOfYear)
       {
-        return "Last Week"
+        return catalog.text("inbox.lastWeek")
       }
     #endif
-    return received.formatted(date: .abbreviated, time: .omitted)
+    return received.formatted(
+      Date.FormatStyle(date: .abbreviated, time: .omitted, locale: catalog.locale))
   }
 
   /// The first letters of the sender's first two names.
@@ -89,6 +90,16 @@ extension InterfaceCatalog {
     default: style = style.month(.abbreviated).day()
     }
     return (date.formatted(style), spoken)
+  }
+
+  func rowLabel(_ message: InboxMessage) -> String {
+    text(
+      message.unread ? "inbox.spokenRow_unread" : "inbox.spokenRow",
+      values: ["sender": message.sender, "subject": message.subject])
+  }
+
+  func rowLabel(_ row: String, adding detail: String) -> String {
+    text("inbox.spokenRow_detail", values: ["row": row, "detail": detail])
   }
 }
 
@@ -184,7 +195,7 @@ public struct InboxConnection {
   }
 
   public init(readOnlyInboxes: [InboxConnection]) {
-    address = "All Inboxes"
+    address = ""
     providerLabel = nil
     previousAliases = []
     canSend = false
@@ -195,12 +206,17 @@ public struct InboxConnection {
     assistance = readOnlyInboxes.allSatisfy { $0.assistance === shared } ? shared : nil
     reconnect = {}
   }
+
+  func name(_ catalog: InterfaceCatalog) -> String {
+    readOnly ? catalog.text("inbox.allInboxes") : address
+  }
 }
 
 struct MailWindow<Document: View, Settings: View>: View {
   let model: InboxModel
   let connections: [InboxConnection]
   @Binding var connection: Int
+  let catalog: InterfaceCatalog
   let render: (ReaderBody.Rich, Binding<Bool>) -> Document
   let settings: () -> Settings
   #if os(iOS)
@@ -227,6 +243,7 @@ struct MailWindow<Document: View, Settings: View>: View {
 
   init(
     model: InboxModel, connections: [InboxConnection], connection: Binding<Int>,
+    catalog: InterfaceCatalog,
     render: @escaping (ReaderBody.Rich, Binding<Bool>) -> Document,
     settings: @escaping () -> Settings
   ) {
@@ -234,6 +251,7 @@ struct MailWindow<Document: View, Settings: View>: View {
     self.model = model
     self.connections = connections
     _connection = connection
+    self.catalog = catalog
     self.render = render
   }
 
@@ -244,7 +262,7 @@ struct MailWindow<Document: View, Settings: View>: View {
     ) where Settings == EmptyView {
       self.init(
         model: desktop.model, connections: desktop.connections, connection: connection,
-        render: render, settings: { EmptyView() })
+        catalog: desktop.catalog, render: render, settings: { EmptyView() })
       self.desktop = desktop
     }
   #endif
@@ -254,7 +272,7 @@ struct MailWindow<Document: View, Settings: View>: View {
       if compact {
         NavigationStack {
           list()
-            .navigationTitle("Inbox")
+            .navigationTitle(catalog.text("inbox.title"))
             #if os(iOS)
               .toolbarVisibility(
                 mobile?.searching == true && UIDevice.current.userInterfaceIdiom == .phone
@@ -271,7 +289,8 @@ struct MailWindow<Document: View, Settings: View>: View {
                     CommandInput(scene: mobile)
                   } else {
                     VStack(spacing: 0) {
-                      Text("Inbox").font(.headline).foregroundStyle(colors.primary)
+                      Text(catalog.text("inbox.title")).font(.headline)
+                        .foregroundStyle(colors.primary)
                       Text(subtitle).font(.caption).foregroundStyle(colors.secondary)
                     }
                     .lineLimit(1).frame(maxWidth: .infinity)
@@ -368,12 +387,14 @@ struct MailWindow<Document: View, Settings: View>: View {
                   .frame(width: diameter, height: diameter)
                   .background(colors.monogram, in: Circle())
                   .accessibilityHidden(true)
-                Text(mobile?.hasAccount == true ? "Profile" : "Personal").fontWeight(.semibold)
+                Text(
+                  catalog.text(mobile?.hasAccount == true ? "profiles.title" : "profiles.sample")
+                ).fontWeight(.semibold)
               }
               .padding(.leading, 8)
               .frame(minHeight: 32 * scale)
               .padding(.top, scale == 1 ? 4 : 10)
-              let section = scale == 1 ? "Gmail" : "Mailboxes"
+              let section = catalog.text("mailboxes.title")
               Text(section).font(scale == 1 ? .subheadline : .footnote)
                 .fontWeight(.semibold).foregroundStyle(colors.secondary)
                 .padding(.leading, 8).padding(.top, 14).padding(.bottom, 4)
@@ -396,7 +417,7 @@ struct MailWindow<Document: View, Settings: View>: View {
                 } label: {
                   HStack {
                     Image(systemName: "tray").foregroundStyle(colors.ink).accessibilityHidden(true)
-                    Text(connections[index].address).fontWeight(active ? .semibold : .regular)
+                    Text(connections[index].name(catalog)).fontWeight(active ? .semibold : .regular)
                   }
                   .padding(.horizontal, 8)
                   .frame(maxWidth: .infinity, minHeight: scale == 1 ? 28 : 44, alignment: .leading)
@@ -496,7 +517,7 @@ struct MailWindow<Document: View, Settings: View>: View {
   #if os(iOS)
     @ViewBuilder private var mobileMenu: some View {
       if let mobile {
-        Button("Drafts", systemImage: "doc") { mobile.navigate(.drafts) }
+        Button(catalog.text("drafts.heading"), systemImage: "doc") { mobile.navigate(.drafts) }
           .frame(minHeight: 44)
         if mobile.hasSettings {
           Button(mobile.catalog.text("settings.title"), systemImage: "gearshape") {
@@ -509,22 +530,22 @@ struct MailWindow<Document: View, Settings: View>: View {
   #endif
 
   private var accounts: some View {
-    Menu("Mailboxes", systemImage: "tray") {
+    Menu(catalog.text("mailboxes.title"), systemImage: "tray") {
       #if os(iOS)
         mobileMenu
         let selection = Binding<Int?>(
           get: { mobile?.allInboxes == true ? nil : connection },
           set: { if let index = $0 { connection = index } else { mobile?.navigate(.allInboxes) } })
-        Picker("Inbox", selection: selection) {
+        Picker(catalog.text("inbox.title"), selection: selection) {
           if let mobile { Text(mobile.catalog.text("inbox.allInboxes")).tag(nil as Int?) }
           ForEach(connections.indices, id: \.self) { index in
             Text(connections[index].address).tag(Optional(index))
           }
         }
       #else
-        Picker("Inbox", selection: $connection) {
+        Picker(catalog.text("inbox.title"), selection: $connection) {
           ForEach(connections.indices, id: \.self) { index in
-            Text(connections[index].address).tag(index)
+            Text(connections[index].name(catalog)).tag(index)
           }
         }
       #endif
@@ -534,23 +555,20 @@ struct MailWindow<Document: View, Settings: View>: View {
   @ViewBuilder private func detail(narrow: Bool = false) -> some View {
     if let message = model.selected?.message {
       #if os(macOS)
-        let timestamp = message.readerTime(desktop?.outgoing?.catalog)
+        let timestamp = message.readerTime(catalog)
       #else
         let timestamp = message.time
       #endif
       Reader(
         render: render, model: model, message: message, compact: compact, narrow: narrow,
-        timestamp: timestamp
+        timestamp: timestamp, catalog: catalog
       )
-      #if os(macOS)
-        .environment(\.catalog, desktop?.outgoing?.catalog)
-      #endif
       .id(model.selection)
     } else {
       #if os(macOS)
-        MacNoThread(colors: colors)
+        MacNoThread(colors: colors, catalog: catalog)
       #else
-        Text("No Thread Selected").font(scale == 1 ? .title3 : .body).foregroundStyle(
+        Text(catalog.text("message.empty")).font(scale == 1 ? .title3 : .body).foregroundStyle(
           colors.secondary
         )
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -560,11 +578,10 @@ struct MailWindow<Document: View, Settings: View>: View {
   }
 
   private var subtitle: String {
+    let unread = catalog.text("inbox.unread", count: model.unread)
     #if os(macOS)
-      if let desktop, let catalog = desktop.outgoing?.catalog {
-        let unread =
-          model.unread == 0
-          ? catalog.text("inbox.noUnread") : catalog.text("inbox.unread", count: model.unread)
+      if let desktop, desktop.outgoing != nil {
+        let unread = model.unread == 0 ? catalog.text("inbox.noUnread") : unread
         if let updated = desktop.updatedAt,
           Date.now.timeIntervalSince(updated) < 60 && !model.readOnly
         {
@@ -575,13 +592,16 @@ struct MailWindow<Document: View, Settings: View>: View {
         return unread
       }
     #else
-      if let mobile, mobile.allInboxes {
+      if mobile?.allInboxes == true {
         return compact
-          ? "\(mobile.catalog.text("inbox.allInboxes")) · \(model.unread) unread"
-          : "\(model.unread) unread"
+          ? catalog.text(
+            "inbox.subtitleLabel",
+            values: ["scope": catalog.text("inbox.allInboxes"), "status": unread]) : unread
       }
     #endif
-    return "\(connections[connection].address) · \(model.unread) unread"
+    return catalog.text(
+      "inbox.subtitleLabel",
+      values: ["scope": connections[connection].name(catalog), "status": unread])
   }
 
   @ViewBuilder private func list(narrow: Bool = false) -> some View {
@@ -601,8 +621,10 @@ struct MailWindow<Document: View, Settings: View>: View {
             CommandInput(scene: mobile)
             if !narrow {
               Spacer(minLength: 0)
-              Button("Refresh", systemImage: "arrow.clockwise") { Task { await refresh() } }
-                .labelStyle(.iconOnly).buttonStyle(.glass)
+              Button(catalog.text("native.refresh"), systemImage: "arrow.clockwise") {
+                Task { await refresh() }
+              }
+              .labelStyle(.iconOnly).buttonStyle(.glass)
             }
           }
           .padding(.horizontal, 14 * scale).padding(.top, narrow ? 8 : 14)
@@ -671,23 +693,20 @@ struct MailWindow<Document: View, Settings: View>: View {
         VStack(alignment: compact ? .center : .leading, spacing: 1) {
           if !compact && !searching {
             #if os(iOS)
-              Text(
-                mobile.map { $0.catalog.text($0.allInboxes ? "inbox.allInboxes" : "inbox.title") }
-                  ?? "Inbox"
-              )
-              .font(.headline).frame(minHeight: 23).padding(.top, narrow ? 0 : 7)
+              Text(catalog.text(mobile?.allInboxes == true ? "inbox.allInboxes" : "inbox.title"))
+                .font(.headline).frame(minHeight: 23).padding(.top, narrow ? 0 : 7)
             #endif
             Text(subtitle).font(scale == 1 ? .subheadline : .footnote).foregroundStyle(
               colors.secondary)
           }
           if model.readOnly && !snapshot.coverage.isEmpty {
-            Text("Read only until refreshed").font(.caption)
+            Text(catalog.text("inbox.readOnly")).font(.caption)
           }
           if model.actionFailed {
-            Text("Couldn’t update Inbox").font(.caption)
+            Text(catalog.text("inbox.updateFailed")).font(.caption)
             #if os(iOS)
               if searching {
-                Button("Try Again") {
+                Button(catalog.text("common.retry")) {
                   model.acknowledgeFailure()
                   attempt += 1
                 }.frame(minHeight: 44)
@@ -695,7 +714,7 @@ struct MailWindow<Document: View, Settings: View>: View {
             #endif
           }
           if snapshot.pending > 0 {
-            Text("\(snapshot.pending) waiting to sync").font(.caption)
+            Text(catalog.text("inbox.pending", count: snapshot.pending)).font(.caption)
           }
         }
         .frame(maxWidth: .infinity, alignment: compact ? .center : .leading)
@@ -747,10 +766,11 @@ struct MailWindow<Document: View, Settings: View>: View {
                 }
               #endif
               ForEach(rows.enumerated(), id: \.element.id) { index, row in
-                let day = row.message.day
+                let day = row.message.day(catalog)
                 let marks = InboxDayMarks(
-                  day: day, previous: index == 0 ? nil : rows[index - 1].message.day,
-                  next: rows.indices.contains(index + 1) ? rows[index + 1].message.day : nil,
+                  day: day, previous: index == 0 ? nil : rows[index - 1].message.day(catalog),
+                  next: rows.indices.contains(index + 1)
+                    ? rows[index + 1].message.day(catalog) : nil,
                   showDays: showDays, searching: searching)
                 if marks.day {
                   HStack(spacing: 10) {
@@ -801,13 +821,14 @@ struct MailWindow<Document: View, Settings: View>: View {
           if model.canUndo {
             HStack(spacing: 16) {
               switch model.lastChange {
-              case .archive: Label("Archived", systemImage: "archivebox")
-              case .trash: Label("Moved to Trash", systemImage: "trash")
-              case .spam: Label("Moved to Spam", systemImage: "xmark.bin")
-              case .move: Label("Moved", systemImage: "folder")
-              case .toggleRead: Label("Read Status Changed", systemImage: "envelope")
+              case .archive: Label(catalog.text("inbox.changed.archive"), systemImage: "archivebox")
+              case .trash: Label(catalog.text("inbox.changed.trash"), systemImage: "trash")
+              case .spam: Label(catalog.text("inbox.changed.spam"), systemImage: "xmark.bin")
+              case .move: Label(catalog.text("inbox.changed.move"), systemImage: "folder")
+              case .toggleRead:
+                Label(catalog.text("inbox.changed.toggleRead"), systemImage: "envelope")
               }
-              Button("Undo") { model.restore() }.keyboardShortcut("z")
+              Button(catalog.text("native.undo")) { model.restore() }.keyboardShortcut("z")
                 #if os(iOS)
                   .disabled(mobile?.palette == true || mobile?.composer != nil)
                 #endif
@@ -822,14 +843,15 @@ struct MailWindow<Document: View, Settings: View>: View {
       .toolbar {
         #if os(macOS)
           ToolbarItem(placement: .navigation) {
-            Text(desktop?.title ?? "Inbox").font(.title3.weight(.semibold)).lineLimit(1)
+            Text(desktop?.title ?? catalog.text("inbox.title"))
+              .font(.title3.weight(.semibold)).lineLimit(1)
               .padding(.leading, 9).padding(.top, 10)
           }
           .sharedBackgroundVisibility(.hidden)
         #else
           // The Mac frames have no Refresh button: View ▸ Refresh (⌘R) refreshes.
           ToolbarItem {
-            Button("Refresh", systemImage: "arrow.clockwise") {
+            Button(catalog.text("native.refresh"), systemImage: "arrow.clockwise") {
               Task { await refresh() }
             }
           }
@@ -837,9 +859,9 @@ struct MailWindow<Document: View, Settings: View>: View {
       }
     } else if model.unavailable {
       ContentUnavailableView {
-        Label("Inbox Unavailable", systemImage: "lock")
+        Label(catalog.text("native.inboxUnavailable"), systemImage: "lock")
       } actions: {
-        Button("Try Again") { attempt += 1 }
+        Button(catalog.text("common.retry")) { attempt += 1 }
       }
     } else {
       ProgressView()
@@ -876,29 +898,32 @@ struct MailWindow<Document: View, Settings: View>: View {
     let selected = !compact && model.selection == row.id
     let dot: CGFloat = compact ? 9 : 8 * scale
     let rowHeight: CGFloat = scale > 1 && !selected && separator ? 69 : 68
-    var label = (message.unread ? "Unread, " : "") + message.sender + ", " + message.subject
+    var label = catalog.rowLabel(message)
     #if os(iOS)
       if mobile?.searching == true && UIDevice.current.userInterfaceIdiom == .phone {
         strongSender = true
       }
-      let stamp = message.received.flatMap { mobile?.catalog.rowDate($0, now: today) }
+      let stamp = mobile == nil ? nil : message.received.map { catalog.rowDate($0, now: today) }
       let time = stamp?.visible ?? message.time
-      if let stamp { label += ", " + stamp.spoken }
+      if let stamp { label = catalog.rowLabel(label, adding: stamp.spoken) }
       let mailbox = mobile?.mailboxLabel(for: row.id)
-      if let mailbox { label += ", " + mailbox }
+      if let mailbox { label = catalog.rowLabel(label, adding: mailbox) }
       let pinned = mobile?.pins.state(row) == true
-      if pinned, let mobile {
-        label = mobile.catalog.text("inbox.rowLabel_pinned", values: ["row": label])
+      if pinned {
+        label = catalog.text("inbox.rowLabel_pinned", values: ["row": label])
       }
       if let mobile, mobile.searching, let saved = row.savedBody {
-        label += ", " + mobile.catalog.text(saved ? "search.saved" : "search.download")
+        label = catalog.rowLabel(
+          label, adding: catalog.text(saved ? "search.saved" : "search.download"))
       }
     #else
       strongSender = message.unread
-      let time = message.listTime
+      let time = message.listTime(catalog)
       let pinned = desktop?.isPinned(row) == true
-      if message.attachment == true { label += ", Attachment" }
-      if pinned, let catalog = desktop?.outgoing?.catalog {
+      if message.attachment == true {
+        label = catalog.rowLabel(label, adding: catalog.text("inbox.attachment"))
+      }
+      if pinned {
         label = catalog.text("inbox.rowLabel_pinned", values: ["row": label])
       }
     #endif
@@ -985,7 +1010,9 @@ struct MailWindow<Document: View, Settings: View>: View {
     .accessibilityAddTraits(selected ? .isSelected : [])
     #if os(iOS)
       .contextMenu {
-        Button("Open", systemImage: "envelope.open") { model.select(row.id) }
+        Button(catalog.text("attachment.open"), systemImage: "envelope.open") {
+          model.select(row.id)
+        }
         if let mobile, let pinned = mobile.pins.state(row) {
           Button(
             mobile.catalog.text(pinned ? "contextMenu.unpin" : "contextMenu.pin"),
@@ -994,21 +1021,26 @@ struct MailWindow<Document: View, Settings: View>: View {
         }
         if !model.readOnly {
           if model.canMarkRead(row) {
-            Button(message.unread ? "Mark as Read" : "Mark as Unread", systemImage: "envelope") {
+            Button(
+              catalog.text(message.unread ? "message.markRead" : "message.markUnread"),
+              systemImage: "envelope"
+            ) {
               model.change(.toggleRead, row.id)
             }
           }
           if model.snapshot?.canTrash(row) == true {
-            Button("Delete", systemImage: "trash", role: .destructive) {
+            Button(catalog.text("native.delete"), systemImage: "trash", role: .destructive) {
               model.change(.trash, row.id)
             }
           }
           if model.snapshot?.canArchive(row) == true {
-            Button("Archive", systemImage: "archivebox") { model.change(.archive, row.id) }
+            Button(catalog.text("native.archive"), systemImage: "archivebox") {
+              model.change(.archive, row.id)
+            }
           }
         }
       }
-      .accessibilityAction(named: "Open Command Palette") { mobile?.palette = true }
+      .accessibilityAction(named: catalog.text("commands.openPalette")) { mobile?.palette = true }
       .accessibilityActions {
         if let mobile, mobile.composer == nil, model.canSpam(row) {
           Button(mobile.catalog.text("contextMenu.spam")) { model.change(.spam, row.id) }

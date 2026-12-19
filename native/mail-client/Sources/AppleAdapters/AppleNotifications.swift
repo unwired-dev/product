@@ -45,10 +45,10 @@ extension AppleSession: NotificationOperations {
     return try await run {
       let access = try vault.drafts(account: scope.account.id)
       let choice = try await access.notificationChoice(
-        connection: scope.connection.id, epoch: epoch,
+        connection: scope.connection.id.rawValue, epoch: epoch,
         generation: scope.generation, profile: profile, change: change)
       let address = try access.receivingAddress(
-        connection: scope.connection.id,
+        connection: scope.connection.id.rawValue,
         generation: scope.generation, epoch: epoch)
       return (address, choice.enabled, choice.version)
     }
@@ -74,7 +74,7 @@ extension AppleSession: NotificationOperations {
       withIdentifiers: delivered.map(\.request.identifier).filter { $0.hasPrefix(prefix) })
   }
 
-  public static func withdrawNotifications(_ connection: String?) {
+  public static func withdrawNotifications(_ connection: MailboxScope.Connection.ID?) {
     let center = UNUserNotificationCenter.current()
     guard let connection else {
       center.removeAllPendingNotificationRequests()
@@ -86,12 +86,12 @@ extension AppleSession: NotificationOperations {
       let pending = await center.pendingNotificationRequests()
       center.removePendingNotificationRequests(
         withIdentifiers: pending.filter {
-          $0.content.userInfo["connection"] as? String == connection
+          $0.content.userInfo["connection"] as? String == connection.rawValue
         }.map(\.identifier))
       let delivered = await center.deliveredNotifications()
       center.removeDeliveredNotifications(
         withIdentifiers: delivered.filter {
-          $0.request.content.userInfo["connection"] as? String == connection
+          $0.request.content.userInfo["connection"] as? String == connection.rawValue
         }.map(\.request.identifier))
     }
   }
@@ -101,7 +101,7 @@ extension AppleSession: NotificationOperations {
     alerts: (NotificationRules) -> MailBatch?
   ) async throws {
     guard let epoch = scope.connection.epoch, let profile = scope.profile else { return }
-    let connection = scope.connection.id
+    let connection = scope.connection.id.rawValue
     let account = scope.account.id
     try await notify {
       let access = try vault.drafts(account: account)
@@ -235,7 +235,7 @@ extension AppleSession: NotificationOperations {
           content.body = alert.body
           content.sound = .default
           content.threadIdentifier = alert.profile
-          content.userInfo = ["account": account, "draft": alert.draft]
+          content.userInfo = ["account": account, "draft": alert.draft.rawValue]
           do {
             try await center.add(
               UNNotificationRequest(

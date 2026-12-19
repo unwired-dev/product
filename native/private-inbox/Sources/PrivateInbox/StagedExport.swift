@@ -33,10 +33,10 @@ import Foundation
 func stageExport(_ data: Data, named name: String, under root: URL) throws -> URL {
   let safe = name.components(separatedBy: CharacterSet(charactersIn: "/:")).joined(separator: "-")
   guard !["", ".", ".."].contains(safe) else { throw CocoaError(.fileWriteInvalidFileName) }
-  let folder = root.appendingPathComponent(UUID().uuidString, isDirectory: true)
+  let folder = root.appending(path: UUID().uuidString, directoryHint: .isDirectory)
   try FileManager.default.createDirectory(
     at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-  let file = folder.appendingPathComponent(safe)
+  let file = folder.appending(path: safe)
   do {
     // Created 0600 and empty, so the contents are never readable by anyone else.
     let descriptor = open(file.path, O_WRONLY | O_CREAT | O_EXCL, 0o600)

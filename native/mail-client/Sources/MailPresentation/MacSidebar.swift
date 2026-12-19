@@ -13,17 +13,6 @@
       }
     }
 
-    /// English, for a window without a catalog.
-    var fallback: String {
-      switch self {
-      case .sent: "Sent"
-      case .archive: "Archive"
-      case .all: "All Mail"
-      case .spam: "Spam"
-      case .trash: "Trash"
-      }
-    }
-
     var symbol: String {
       switch self {
       case .sent: "paperplane"
@@ -36,26 +25,22 @@
   }
 
   extension MacInbox {
-    private func text(_ key: String, _ fallback: String) -> String {
-      outgoing?.catalog.text(key) ?? fallback
-    }
-
     private func address(_ index: Int) -> String { connections[index].address }
 
     private func folderName(_ index: Int, _ folder: String) -> String {
-      if folder == "ARCHIVED" { return text("mailboxes.archive", "Archive") }
-      let id = connections[index].workers.first?.scope.connection.id ?? ""
-      return folders[id]?.first { $0.id == folder }?.name ?? folder
+      if folder == "ARCHIVED" { return catalog.text("mailboxes.archive") }
+      let id = connections[index].workers.first?.scope.connection.id
+      return id.flatMap { folders[$0] }?.first { $0.id == folder }?.name ?? folder
     }
 
     /// The list's title for the window's destination.
     var title: String {
       switch destination {
-      case .allInboxes: text("inbox.allInboxes", "All Inboxes")
-      case .pins: text("mailboxes.pins", "Pins")
-      case .unified(let role): text(role.titleKey, role.fallback)
+      case .allInboxes: catalog.text("inbox.allInboxes")
+      case .pins: catalog.text("mailboxes.pins")
+      case .unified(let role): catalog.text(role.titleKey)
       case .mailbox(let index, let folder):
-        folder.map { folderName(index, $0) } ?? text("inbox.title", "Inbox")
+        folder.map { folderName(index, $0) } ?? catalog.text("inbox.title")
       case .search(let saved): saved.name
       }
     }
@@ -80,12 +65,12 @@
       connections.indices.dropFirst().compactMap { index in
         guard let worker = connections[index].workers.first else { return nil }
         let id = worker.scope.connection.id
-        let provider = text("mailProviders." + worker.provider, "")
+        let provider = catalog.text("mailProviders." + worker.provider)
         let name = address(index)
         var rows = [
           SidebarRow(
             destination: .mailbox(index, folder: nil), symbol: "tray",
-            title: text("inbox.title", "Inbox"), count: unread[id] ?? 0)
+            title: catalog.text("inbox.title"), count: unread[id] ?? 0)
         ]
         rows += (folders[id] ?? []).map {
           SidebarRow(destination: .mailbox(index, folder: $0.id), symbol: "folder", title: $0.name)
@@ -94,14 +79,13 @@
           rows.append(
             SidebarRow(
               destination: .mailbox(index, folder: "ARCHIVED"), symbol: "archivebox",
-              title: text("mailboxes.archive", "Archive")))
+              title: catalog.text("mailboxes.archive")))
         }
         let label = { (row: String) in
-          self.outgoing?.catalog.text(
-            "inbox.rowLabel_mailbox", values: ["row": row, "mailbox": name]) ?? row
+          self.catalog.text("inbox.rowLabel_mailbox", values: ["row": row, "mailbox": name])
         }
         return (
-          "mailbox:" + id, provider.isEmpty ? name : provider + " · " + name,
+          "mailbox:" + id.rawValue, provider + " · " + name,
           rows.map { $0.labeled(label($0.title)) }
         )
       }
@@ -128,27 +112,27 @@
     let inbox: MacInbox
     let colors: MailColors
 
-    private var catalog: InterfaceCatalog? { inbox.outgoing?.catalog }
+    private var catalog: InterfaceCatalog { inbox.catalog }
 
     var body: some View {
       ScrollView {
         VStack(alignment: .leading, spacing: 0) {
           inbox.profileMenu(colors: colors).padding(.bottom, 4)
-          section("favorites", catalog?.text("mailboxes.favorites") ?? "Favorites") {
+          section("favorites", catalog.text("mailboxes.favorites")) {
             row(
               SidebarRow(
                 destination: .allInboxes, symbol: "tray.2",
-                title: catalog?.text("inbox.allInboxes") ?? "All Inboxes",
+                title: catalog.text("inbox.allInboxes"),
                 count: inbox.inboxUnread))
             row(
               SidebarRow(
                 destination: .pins, symbol: "pin",
-                title: catalog?.text("mailboxes.pins") ?? "Pins"))
+                title: catalog.text("mailboxes.pins")))
             ForEach([MailView.Role.sent, .archive, .all, .spam, .trash], id: \.self) { role in
               row(
                 SidebarRow(
                   destination: .unified(role), symbol: role.symbol,
-                  title: catalog?.text(role.titleKey) ?? role.fallback))
+                  title: catalog.text(role.titleKey)))
             }
           }
           ForEach(inbox.mailboxSections(), id: \.key) { mailbox in
@@ -157,7 +141,7 @@
             }
           }
           if !inbox.searches.isEmpty {
-            section("saved-searches", catalog?.text("savedSearches.heading") ?? "Saved Searches") {
+            section("saved-searches", catalog.text("savedSearches.heading")) {
               ForEach(inbox.searches, id: \.id) { search in
                 row(
                   SidebarRow(
@@ -191,7 +175,7 @@
       .buttonStyle(.plain)
       // A button, so VoiceOver lists the disclosure with the controls.
       .accessibilityLabel(title)
-      .accessibilityValue(collapsed ? catalog?.text("mailboxes.collapsed") ?? "Collapsed" : "")
+      .accessibilityValue(collapsed ? catalog.text("mailboxes.collapsed") : "")
       if !collapsed { rows() }
     }
 
@@ -206,8 +190,10 @@
           Text(row.title).fontWeight(active ? .semibold : .regular).lineLimit(1)
           Spacer(minLength: 0)
           if row.count > 0 {
-            Text(row.count.formatted()).foregroundStyle(colors.secondary)
-              .accessibilityHidden(true)
+            Text(row.count.formatted(.number.locale(catalog.locale))).foregroundStyle(
+              colors.secondary
+            )
+            .accessibilityHidden(true)
           }
         }
         .padding(.horizontal, 8)
@@ -218,7 +204,7 @@
       .buttonStyle(.plain)
       .accessibilityLabel(row.label ?? row.title)
       .accessibilityValue(
-        row.count > 0 ? catalog?.text("mailboxes.unread", count: row.count) ?? "" : ""
+        row.count > 0 ? catalog.text("mailboxes.unread", count: row.count) : ""
       )
       .accessibilityAddTraits(active ? .isSelected : [])
     }

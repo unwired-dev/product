@@ -51,7 +51,8 @@ public enum MobileMailbox: String, Sendable {
     -> any GmailTransport
   {
     let scope = MailboxScope(
-      account: account, connection: rawValue, epoch: "1", generation: UUID().uuidString)
+      account: account, connection: .init(stringLiteral: rawValue), epoch: "1",
+      generation: UUID().uuidString)
     return try ArchiveTranscript(
       scope: scope, target: "132", replies: [],
       file: directory.appending(path: rawValue + ".json"), unread: unread)

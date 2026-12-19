@@ -23,7 +23,7 @@ import UniformTypeIdentifiers
   private var retryHandoff: Handoff?
   private let expand: ((DraftRevision) async throws -> Void)?
   private let opening: Placement
-  private let openedID: String
+  private let openedID: Draft.ID
   var expanded = false
   var picking = false
   #if os(iOS)

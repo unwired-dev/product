@@ -336,10 +336,7 @@ extension GmailMailboxAccess {
         let message = try? JSONDecoder().decode(Message.self, from: Data(text.utf8)),
         message.id == id, message.raw.utf8.count <= 4 * ((40 * 1024 * 1024 + 2) / 3)
       else { throw PrivateInboxError.unavailable }
-      var base64 = message.raw.replacingOccurrences(of: "-", with: "+").replacingOccurrences(
-        of: "_", with: "/")
-      while !base64.utf8.count.isMultiple(of: 4) { base64 += "=" }
-      guard let bytes = Data(base64Encoded: base64), bytes.count <= 40 * 1024 * 1024 else {
+      guard let bytes = Data(base64URLEncoded: message.raw), bytes.count <= 40 * 1024 * 1024 else {
         throw PrivateInboxError.unavailable
       }
       return bytes

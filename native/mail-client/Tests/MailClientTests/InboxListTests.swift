@@ -22,7 +22,7 @@ import Testing
 @Test @MainActor func readerInitialsComeFromTheFirstTwoNames() {
   func message(from sender: String) -> InboxMessage {
     InboxMessage(
-      id: "1", threadId: "1", sender: sender, address: "sender@example.org", subject: "",
+      id: "1", thread: "1", sender: sender, address: "sender@example.org", subject: "",
       preview: "", receivedAt: "2026-10-10T12:00:00Z", labels: [], recipients: nil,
       attachment: nil, list: nil)
   }

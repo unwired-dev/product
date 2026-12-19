@@ -3,7 +3,7 @@ import Foundation
 import MailDomain
 import MailEngine
 import MailScenarios
-import MailPresentation
+@testable import MailPresentation
 import Testing
 
 @testable import PrivateInbox
@@ -13,7 +13,7 @@ import Testing
     @Test @MainActor func emptyPilotKeepsWorkDraftAndCheckpointOutOfPersonal() async throws {
       final class PilotVault: DraftFixture {
         var active = MacInboxFixture.allCases.map(\.scope)
-        override func profile(_ connection: String) throws -> String {
+        override func profile(_ connection: MailboxScope.Connection.ID) throws -> String {
           try MacPilotDrafts.profile(connection, in: MacInboxFixture.draftScopes(for: active))
         }
       }
@@ -84,6 +84,22 @@ import Testing
     #expect(
       english.text("inbox.row", values: ["sender": "{{subject}}", "subject": "Hello"])
         == "{{subject}}. Hello")
+    #expect(english.text("message.count", count: 1) == "1 Message")
+    var message = InboxMessage(
+      id: "1", thread: "1", sender: "Ann", address: "ann@example.org", subject: "Hello",
+      preview: "", receivedAt: Date.now.ISO8601Format(), labels: [], recipients: nil,
+      attachment: nil, list: nil)
+    let row = english.rowLabel(message)
+    #expect(row == "Ann, Hello")
+    #expect(english.rowLabel(row, adding: "Saved") == row + ", Saved")
+    message.unread = true
+    #expect(english.rowLabel(message) == "Unread, Ann, Hello")
+    #expect(message.day(english) == "Today")
+    #expect(InboxConnection(readOnlyInboxes: []).name(english) == "All Inboxes")
+    // The override also fixes the number format, which otherwise follows the host's region.
+    english.override = "en"
+    #expect(english.text("inbox.unread", count: 1234) == "1,234 unread")
+    english.override = nil
     try FileManager.default.createDirectory(at: fixture, withIntermediateDirectories: false)
     for name in ["languages", "de", "en"] {
       let parent = name == "en" ? shipped : source.appending(path: "src/testing")

@@ -102,8 +102,8 @@ private final class ReportingBlockedProtocol: URLProtocol, @unchecked Sendable {
     let identifier = bundle.bundleIdentifier ?? "dev.unwired.mail"
     let directory = FileManager.default.urls(
       for: .applicationSupportDirectory, in: .userDomainMask)[0]
-      .appendingPathComponent(identifier).appendingPathComponent(
-        "ErrorReporting", isDirectory: true)
+      .appending(path: identifier).appending(
+        path: "ErrorReporting", directoryHint: .isDirectory)
     let base = (bundle.object(forInfoDictionaryKey: "UnwiredConvexURL") as? String)
       .flatMap(URL.init(string:)).flatMap { ConvexURL.site($0, path: "/") }
     let qualification =
@@ -116,8 +116,9 @@ private final class ReportingBlockedProtocol: URLProtocol, @unchecked Sendable {
     #endif
     let configured = bundle.object(forInfoDictionaryKey: "UnwiredErrorReportingChannel") as? String
     let channel =
-      ["production", "testflight", "qualification"].contains(configured ?? "")
-      ? configured! : "production"
+      configured.flatMap {
+        ["production", "testflight", "qualification"].contains($0) ? $0 : nil
+      } ?? "production"
     #if os(iOS)
       let platform = "ios"
     #else
@@ -139,6 +140,6 @@ private final class ReportingBlockedProtocol: URLProtocol, @unchecked Sendable {
           "\(ProcessInfo.processInfo.operatingSystemVersion.majorVersion).\(ProcessInfo.processInfo.operatingSystemVersion.minorVersion).\(ProcessInfo.processInfo.operatingSystemVersion.patchVersion)",
         channel: channel),
       collector: SentryReportingCollector(
-        cache: directory.appendingPathComponent("collector", isDirectory: true)))
+        cache: directory.appending(path: "collector", directoryHint: .isDirectory)))
   }()
 }

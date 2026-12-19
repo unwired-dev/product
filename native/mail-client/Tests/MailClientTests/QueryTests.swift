@@ -13,7 +13,8 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   var cachedResponse: String?
 
   init(
-    _ connection: String, account: String = "test", profile: String = "personal",
+    _ connection: MailboxScope.Connection.ID, account: String = "test",
+    profile: String = "personal",
     failure: MailboxFailure? = nil
   ) {
     self.failure = failure
@@ -27,7 +28,7 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
 
   private func row(_ id: String) -> InboxMessage {
     InboxMessage(
-      id: id, threadId: "shared", sender: "Óliver", address: "oliver@example.org",
+      id: id, thread: "shared", sender: "Óliver", address: "oliver@example.org",
       subject: "Café \(id)", preview: "", receivedAt: "2026-10-10T12:00:00.123Z",
       labels: ["INBOX", "UNREAD"], recipients: nil, attachment: true, list: nil)
   }
@@ -141,7 +142,7 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   let results = try #require(search.snapshot)
   #expect(results.nextPage == nil && results.syncStatus == .attention(count: 2))
   #expect(
-    results.rows.map { $0.id.thread.scope.connection.id + "/" + $0.id.message } == [
+    results.rows.map { $0.id.thread.scope.connection.id.rawValue + "/" + $0.id.message } == [
       "z/new", "z/old", "z/older", "z/returned", "a/new", "a/old", "a/older", "a/returned",
     ])
   #expect(list.snapshot?.rows.count == 4)
@@ -958,7 +959,7 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
   await gmail.change(["2"], to: ["SENT"], event: "labelsAdded")
   func message(_ id: String, _ label: String) -> InboxMessage {
     InboxMessage(
-      id: id, threadId: "conversation", sender: "Pat", address: "pat@example.org",
+      id: id, thread: "conversation", sender: "Pat", address: "pat@example.org",
       subject: "Letter \(id)", preview: "", receivedAt: "2026-10-10T12:00:00.123Z",
       labels: [label], recipients: nil, attachment: false, list: nil)
   }
@@ -986,7 +987,7 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
   let gmail = Gmail(count: 1)
   func message(_ id: String, _ labels: [String]) -> InboxMessage {
     InboxMessage(
-      id: id, threadId: "conversation", sender: "Pat", address: "pat@example.org",
+      id: id, thread: "conversation", sender: "Pat", address: "pat@example.org",
       subject: "Letter \(id)", preview: "", receivedAt: "2026-10-10T12:00:00.123Z",
       labels: labels, recipients: nil, attachment: false, list: nil)
   }
@@ -1096,7 +1097,7 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
     var state = try InboxState.decode(base.document, owner: owner, graph: true)
     let first = try #require(state.messages.first)
     let legacy = InboxMessage(
-      id: "legacy", threadId: first.threadId, sender: first.sender, address: first.address,
+      id: "legacy", thread: first.thread, sender: first.sender, address: first.address,
       subject: "Unsent", preview: "", receivedAt: first.receivedAt, labels: ["SENT"],
       recipients: [], attachment: nil, list: nil)
     state.views = [.init(label: "SENT", messages: [legacy])]
@@ -1177,7 +1178,7 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
     let store = try Outlook()
     let worker = MailboxWorker(mailbox: store, profile: "personal")
     let stale = InboxMessage(
-      id: "gone", threadId: "trip", sender: "Pat", address: "pat@example.org",
+      id: "gone", thread: "trip", sender: "Pat", address: "pat@example.org",
       subject: "Trip", preview: "", receivedAt: "2026-10-10T12:00:00Z", labels: ["INBOX"],
       recipients: nil, attachment: nil, list: nil)
     let history = GmailHistory(
@@ -1276,7 +1277,9 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
 @Test @MainActor func mobilePinsKeepMatchingThreadKeysSeparateAcrossMailboxes() async throws {
   let first = Offline("one"), second = Offline("two")
   let workers = [first.worker(), second.worker()]
-  let mailboxes = workers.map { InboxConnection(address: $0.scope.connection.id, worker: $0) {} }
+  let mailboxes = workers.map {
+    InboxConnection(address: $0.scope.connection.id.rawValue, worker: $0) {}
+  }
   let window = try SearchCoordinator(
     account: first.scope.account, profile: "personal", workers: workers)
   let rows = try await window.project(.inboxes).rows
@@ -1316,12 +1319,39 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
   #expect(Set(vault.records[.pins, default: []].map(\.id)) == ["one", "two"])
 }
 
+@Test @MainActor func pinsKeepTheirStoredAndSyncedFormat() async throws {
+  func json(_ text: String?) throws -> NSObject? {
+    try JSONSerialization.jsonObject(with: Data(#require(text).utf8)) as? NSObject
+  }
+  let mailbox = Offline("one")
+  let vault = Collections(mailbox.scope)
+  let stored = #"""
+    {"pins":[{"connection":"one","thread":"a","pinnedAt":2}],
+    "unpinned":[{"connection":"one","thread":"b","unpinnedAt":3}]}
+    """#
+  vault.files[.pins] = (1, stored)
+  try await MailCollections(vault, profile: "personal", workers: [mailbox.worker()])
+    .synchronizePins()
+  #expect(try json(vault.files[.pins]?.document) == json(stored))
+  let pushed = try #require(vault.records[.pins]?.first)
+  #expect(pushed.id == "one")
+  #expect(
+    try json(pushed.content)
+      == json(
+        #"""
+        {"connection":"one","changes":[{"thread":"a","pinned":true,"at":2},
+        {"thread":"b","pinned":false,"at":3}]}
+        """#))
+}
+
 @Test(.timeLimit(.minutes(1))) @MainActor func mobilePinsRetryOfflineProfilesAndEditsDuringPush()
   async throws
 {
   let first = Offline("one"), second = Offline("two", profile: "work")
   let workers = [first.worker(), second.worker()]
-  let mailboxes = workers.map { InboxConnection(address: $0.scope.connection.id, worker: $0) {} }
+  let mailboxes = workers.map {
+    InboxConnection(address: $0.scope.connection.id.rawValue, worker: $0) {}
+  }
   let personal = try SearchCoordinator(
     account: first.scope.account, profile: "personal", workers: workers)
   let work = try SearchCoordinator(account: first.scope.account, profile: "work", workers: workers)
@@ -1510,7 +1540,7 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
 
   @Test @MainActor func macDraftBadgeCountsOnlyOfflineOrActionableDrafts() async throws {
     let vault = DeliveryFixture()
-    var deadlines = [String: Int]()
+    var deadlines = [Draft.ID: Int]()
     let runtime = RefreshCoordinator(
       outbox: vault.reopen(), workers: [], hold: { _ in false },
       release: {}, route: { _ in nil }, reconcile: { _ in },
@@ -1649,7 +1679,7 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
     func header(_ days: Int) throws -> String {
       let at = try #require(calendar.date(byAdding: .day, value: days, to: week.start))
       return InboxMessage(
-        id: "m", threadId: "t", sender: "", address: "", subject: "", preview: "",
+        id: "m", thread: "t", sender: "", address: "", subject: "", preview: "",
         receivedAt: at.ISO8601Format(), labels: [], recipients: nil, attachment: nil, list: nil
       ).readerTime(catalog)
     }

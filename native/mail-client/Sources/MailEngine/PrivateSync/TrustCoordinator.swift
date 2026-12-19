@@ -51,12 +51,18 @@ import MailDomain
       guard try !vault.trust().backupRequired else { throw SessionFailure.backupRequired }
       try await vault.answer(id, code: code)
     case .decline(let id): try await vault.answer(id, code: nil)
-    case .replaceRecoveryKey(let present):
+    case .prepareRecoveryKey, .replaceRecoveryKey:
       let state = try vault.trust()
       guard state.removalSubmitted == nil, !state.backupRequired || state.replacing else {
         throw SessionFailure.backupRequired
       }
-      try await vault.replaceRecoveryKey(present: present)
+      if case .prepareRecoveryKey(let present) = command {
+        let replacement = try await vault.prepareRecoveryKey()
+        present(replacement.key, replacement.revision)
+      }
+      if case .replaceRecoveryKey(let key, _, let revision) = command {
+        try await vault.replaceRecoveryKey(key, preparedAt: revision)
+      }
     case .revoke(let device):
       let state = try vault.trust()
       guard !state.backupRequired, state.removalSubmitted == nil else {

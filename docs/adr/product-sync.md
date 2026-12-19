@@ -13,6 +13,14 @@
 > and adoption acknowledgements do not gate commitment. Other recovery-publication,
 > privacy, conflict and key-custody requirements remain in force.
 
+> **Amendment — 2026-12-18 ([#4374](https://github.com/unwired-dev/product/issues/4374)):**
+> in the Swift client, the person confirms a replacement Recovery Key before it is saved
+> or published, where the text below publishes first and asks for acknowledgement after.
+> Leaving before confirmation changes nothing, and a new key never replaces one stored
+> after it was shown. A confirmed key is saved before the
+> compare-and-set. While its request is unanswered, the same key is shown again and only
+> the same wrapper is retried. A superseded key is never shown or retried.
+
 > [ADR 0077](0077-remove-friction-that-privacy-does-not-require.md) adds an optional second recovery path: a copy of the Recovery Key in iCloud
 > Keychain that the person chooses when setting up recovery and that never reaches
 > the backend. Activating a Device Revocation deletes the copy. Backend-blind key custody and

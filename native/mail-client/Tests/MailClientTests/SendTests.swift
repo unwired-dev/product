@@ -63,7 +63,8 @@ import Testing
   }
 
   func append(
-    _ message: FrozenMessage, folder: String, session: String, from mailbox: DeliveryMailbox,
+    _ message: FrozenMessage, folder: String, session: IMAPSession.ID,
+    from mailbox: DeliveryMailbox,
     permitted: @escaping @MainActor () -> Bool
   ) async throws {
     #expect(permitted() && folder == "Filed")
@@ -90,7 +91,7 @@ import Testing
   var removed = false
   var receiveOnly = false
   var verifications = 0
-  var claims = [String]()
+  var claims = [Draft.ID]()
   var claimedElsewhere = false
   var afterClaim: (() throws -> Void)?
   var onRequest: (() -> Void)?
@@ -104,7 +105,7 @@ import Testing
   var lostWrite = false
   var beforePush: (() async throws -> Void)?
 
-  override func push(id: String, version: Int, draft: String?, expected: Double?) async throws
+  override func push(id: Draft.ID, version: Int, draft: String?, expected: Double?) async throws
     -> Double?
   {
     let hook = beforePush
@@ -127,7 +128,7 @@ import Testing
   }
 
   var primaryAddress = "from@example.org"
-  func sender(_ connection: String) throws -> DeliveryMailbox? {
+  func sender(_ connection: MailboxScope.Connection.ID) throws -> DeliveryMailbox? {
     guard !removed, !receiveOnly else { return nil }
     return DeliveryMailbox(
       connection: connection, address: primaryAddress, epoch: epoch,
@@ -136,7 +137,10 @@ import Testing
 
   var verifiedAliases = [String]()
   var aliasError: MailboxFailure?
+  var onAliases: (() -> Void)?
   func aliases(_ mailbox: DeliveryMailbox) async throws -> [String] {
+    let verifiedAliases = verifiedAliases
+    onAliases?()
     if let aliasError { throw aliasError }
     return verifiedAliases
   }
@@ -146,7 +150,7 @@ import Testing
 
   func verify(_ mailbox: DeliveryMailbox) async throws { verifications += 1 }
 
-  func claim(_ id: String, from mailbox: DeliveryMailbox) async throws -> Bool {
+  func claim(_ id: Draft.ID, from mailbox: DeliveryMailbox) async throws -> Bool {
     claims.append(id)
     try afterClaim?()
     return !claimedElsewhere
@@ -210,7 +214,8 @@ import Testing
   }
 
   func draft() throws -> Draft {
-    var draft = Draft(connection: provider.rawValue, from: "from@example.org", updatedAt: 1)
+    var draft = Draft(
+      connection: .init(stringLiteral: provider.rawValue), from: "from@example.org", updatedAt: 1)
     draft.to = try JSONDecoder().decode(
       [Draft.Recipient].self, from: Data(#"[{"address":"to@example.org"}]"#.utf8))
     return draft
@@ -592,7 +597,7 @@ func resumeBeforeClaimOrHandoffSettles(duringClaim: Bool) async throws {
   #expect(bodies.first == "1. first\r\n2. second")
   #expect(bodies.last?.contains("<body><ol><li>first</li><li>second</li></ol>") == true)
   draft.subject = "=?UTF-8?B?SGVsbG8=?="
-  draft.id = UUID().uuidString.lowercased()
+  draft.id = .unique()
   let literal = try await vault.admit(draft)
   let encoded = Data(draft.subject.utf8).base64EncodedString()
   #expect(literal.message.segments.first?.text?.contains("Subject: =?UTF-8?B?\(encoded)?=") == true)
@@ -1169,7 +1174,7 @@ func graphEditDiscardsOnlyKnownUnsentPreparation(uncertain: Bool) async throws {
   }
   unreadable()
   let locked = Task { await runtime.resumeDelivery(foreground: false) }
-  while expire == nil { await Task.yield() }
+  try await waitUntil { expire != nil }
   expire?()
   #expect(await !locked.value)
   #expect(vault.submissions.isEmpty && expire == nil)
@@ -1249,7 +1254,7 @@ func graphEditDiscardsOnlyKnownUnsentPreparation(uncertain: Bool) async throws {
   let cancelled = runtime(retryDelay: .seconds(600))
   vault.beforeRead = { throw MailboxFailure.locked }
   let background = Task { await cancelled.resumeDelivery(foreground: false) }
-  while vault.beforeRead != nil { await Task.yield() }
+  try await waitUntil { vault.beforeRead == nil }
   background.cancel()
   #expect(await !background.value)
   #expect(releases == 1 && vault.submissions.isEmpty)
@@ -1263,9 +1268,40 @@ func graphEditDiscardsOnlyKnownUnsentPreparation(uncertain: Bool) async throws {
     vault.beforeRead = { throw MailboxFailure.locked }; throw MailboxFailure.locked
   }
   let waiting = Task { await opened.resumeDelivery(foreground: false) }
-  while vault.beforeRead == nil { await Task.yield() }
-  while vault.beforeRead != nil { await Task.yield() }
+  try await waitUntil { vault.beforeRead != nil }
+  try await waitUntil { vault.beforeRead == nil }
   await opened.resumeDelivery(foreground: true)
   #expect(await waiting.value)
   #expect(vault.submissions == [entry.message] && releases == 2)
+}
+
+@Test(.timeLimit(.minutes(1))) @MainActor
+func verifiedAliasReachesSendingIdentitiesAndFromAndOutlivesOtherReads() async throws {
+  let vault = DeliveryFixture()
+  vault.provider = .imap
+  vault.verifiedAliases = ["first@example.org"]
+  let worker = MailboxWorker(mailbox: vault.server, profile: "personal")
+  let scene = MobileScene(
+    connections: [InboxConnection(address: "from@example.org", worker: worker) {}],
+    drafts: DraftRepository(vault), outbox: vault.reopen(), catalog: InterfaceCatalog())
+  scene.open()
+  try await waitUntil { scene.composer != nil }
+  let composer = try #require(scene.composer)
+  func listed() -> [String] { scene.sendingConnections.flatMap(\.aliases).map(\.address) }
+
+  // The alias is verified while an earlier read is on its way back without it.
+  let added = Draft.Sender(connection: worker.scope.connection.id, address: "second@example.org")
+  vault.onAliases = {
+    vault.onAliases = nil
+    vault.verifiedAliases.append(added.address)
+    scene.add(added, in: worker.scope)
+    #expect(listed() == [added.address] && composer.senders.contains(added))
+  }
+  await scene.refreshSenders()
+  #expect(listed() == ["first@example.org", added.address])
+  #expect(composer.senders.map(\.address) == ["from@example.org"] + listed())
+
+  vault.aliasError = .unavailable
+  await scene.refreshSenders()
+  #expect(listed() == ["first@example.org", added.address])
 }

@@ -42,7 +42,7 @@ func gmailSelectsOnlySanitizedInlineImages(failure: String) async throws {
     ]}}
     """
   await store.supplyMessage(
-    message.replacingOccurrences(of: #""data":"\#(png)""#, with: #""attachmentId":"\#(failure)""#))
+    message.replacing(#""data":"\#(png)""#, with: #""attachmentId":"\#(failure)""#))
   for offline in [false, true] {
     let rich = try await open(offline: offline)
     #expect(rich.inlineImages.isEmpty && rich.document.contains("Hi"))
@@ -111,8 +111,8 @@ func gmailStopsOptionalReadsAndKeepsText(failure: String) async throws {
   }
   #expect(await store.bodyRequests == 1)
   await store.supplyMessage(
-    message.replacingOccurrences(
-      of: #""invite.ics""#,
+    message.replacing(
+      #""invite.ics""#,
       with: #""invite.ics","body":{"size":3,"data":"YWJj"}"#))
   for offline in [false, true] {
     await store.useCache(offline)
@@ -140,11 +140,11 @@ func gmailStopsOptionalReadsAndKeepsText(failure: String) async throws {
   let reader = try await worker.presentation(row, in: inbox) { Transfer() }
   let plan = reader.forwardedFile(try #require(reader.attachments.first))
   let invite = reader.forwardedFile(try #require(reader.attachments.last))
-  let partial = message.replacingOccurrences(of: #","body":{"size":2,"data":"aGk"}"#, with: "")
+  let partial = message.replacing(#","body":{"size":2,"data":"aGk"}"#, with: "")
   await store.supplyMessage(partial)
   #expect(try await plan() == Data("abc".utf8))
   await #expect(throws: MailboxFailure.unavailable) { try await invite() }
-  await store.supplyMessage(partial.replacingOccurrences(of: "plan.pdf", with: "changed.pdf"))
+  await store.supplyMessage(partial.replacing("plan.pdf", with: "changed.pdf"))
   await #expect(throws: MailboxFailure.unavailable) { try await plan() }
 }
 
@@ -505,7 +505,7 @@ private actor Transfer: RemoteImages {
   }
   #expect(!exported)
   #expect(await source.saved == nil)
-  let other = sourceText.replacingOccurrences(of: "me.bin", with: "else.bin")
+  let other = sourceText.replacing("me.bin", with: "else.bin")
   await source.replace(try MIMEInput(message: id, bytes: Data(other.utf8)))
   await #expect(throws: (any Error).self) { _ = try await reader.download(at: 0) }
   #expect(await source.saved == nil)

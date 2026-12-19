@@ -32,7 +32,7 @@ struct ReportingCause: Codable, Sendable {
   var message: String?
   var valid: Bool {
     ReportingReport.names.contains(name)
-      && (message == nil || ReportingReport.messages.contains(message!))
+      && (message.map(ReportingReport.messages.contains) ?? true)
   }
 }
 
@@ -44,10 +44,8 @@ struct ReportingBreadcrumb: Codable, Sendable {
   var valid: Bool {
     ["app", "send", "sync", "sign-in", "account", "draft", "reader", "settings"].contains(operation)
       && ["open", "start", "complete", "failed", "retry"].contains(stage)
-      && (elapsedMs == nil
-        || (elapsedMs!.isFinite && elapsedMs!.rounded(.down) == elapsedMs! && elapsedMs! >= 0
-          && elapsedMs! <= 86_400_000))
-      && (status == nil || (100...599).contains(status!))
+      && (elapsedMs.map { $0.rounded(.down) == $0 && (0...86_400_000).contains($0) } ?? true)
+      && (status.map((100...599).contains) ?? true)
   }
 }
 

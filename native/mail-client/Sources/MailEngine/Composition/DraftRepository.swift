@@ -26,7 +26,7 @@ struct Recovery: Codable {
   private weak var processor: OutboxProcessor?
   var committed: ((Int, DraftDocument, Bool) -> Void)?
   var syncWarningsChanged: (() -> Void)?
-  var syncWarnings = Set<String>() {
+  var syncWarnings = Set<Draft.ID>() {
     didSet { if syncWarnings != oldValue { syncWarningsChanged?() } }
   }
   private let automaticSync: Bool
@@ -40,10 +40,10 @@ struct Recovery: Codable {
     return processor
   }
 
-  private var previous: [String: Recovery]?
+  private var previous: [Draft.ID: Recovery]?
   private var adopting: Task<Void, Never>?
   private var editors = [WeakEditor]()
-  private var readers = [String: PendingReads]()
+  private var readers = [Draft.ID: PendingReads]()
   var scheduled: Task<Void, Never>?
   var synchronizing: Task<Void, Error>?
   var requested = false
@@ -57,7 +57,7 @@ struct Recovery: Codable {
     var assets = Set<String>()
   }
 
-  private func finishRead(_ id: String) {
+  private func finishRead(_ id: Draft.ID) {
     readers[id]?.count -= 1
     if readers[id]?.count == 0 { readers[id] = nil }
   }
@@ -176,9 +176,9 @@ struct Recovery: Codable {
     if previous == nil { previous = records }
   }
 
-  private func records() async throws -> [String: Recovery] {
+  private func records() async throws -> [Draft.ID: Recovery] {
     let entries = try await vault.recoveries()
-    var records = [String: Recovery]()
+    var records = [Draft.ID: Recovery]()
     for entry in entries {
       let data = Data(entry.document.utf8)
       let recovery =
@@ -231,7 +231,7 @@ struct Recovery: Codable {
     } ?? []
   }
 
-  public func open(id: String, profile: String, restoring: Bool = false) async throws
+  public func open(id: Draft.ID, profile: String, restoring: Bool = false) async throws
     -> DraftSession
   {
     try await loadRecovery()
@@ -338,7 +338,7 @@ struct Recovery: Codable {
     return try await record(edit, base: base)
   }
 
-  func otherEditor(of id: String, besides editor: DraftSession, holding correction: Draft? = nil)
+  func otherEditor(of id: Draft.ID, besides editor: DraftSession, holding correction: Draft? = nil)
     -> DraftSession?
   {
     editors.lazy.compactMap(\.value).first {
@@ -347,7 +347,7 @@ struct Recovery: Codable {
     }
   }
 
-  public func discardRecovery(id: String, profile: String) async throws {
+  public func discardRecovery(id: Draft.ID, profile: String) async throws {
     guard try await recovered(profile: profile).contains(where: { $0.id == id }) else {
       throw DraftFailure.stale
     }

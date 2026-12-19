@@ -105,6 +105,7 @@
     #if REGISTRATION
       @State private var unavailable = false
       private let session = ApplicationSession.shared
+      private var catalog: InterfaceCatalog { session.catalog }
       private var installation: MobileInstallation { session.mobile }
       @State private var identifier: String?
       @State private var anchor = WindowIdentity.Probe()
@@ -121,6 +122,7 @@
         func image(_ url: URL) async throws(MailboxFailure) -> Data? { nil }
       }
 
+      private let catalog = InterfaceCatalog()
       private static let store = ScenarioDrafts()
       private static let drafts = DraftRepository(store)
       private static let pins = MobilePins()
@@ -173,7 +175,7 @@
           }
           .id(ObjectIdentifier(scene))
         } else if unavailable {
-          MobileRetry(title: "Inbox Unavailable", symbol: "lock") {
+          MobileRetry(title: catalog.text("native.inboxUnavailable"), symbol: "lock") {
             unavailable = false
             #if REGISTRATION
               load()
@@ -209,19 +211,19 @@
       }
       .onChange(of: scene.map(ObjectIdentifier.init)) { route() }
       .alert(
-        "Notify me about new mail?",
+        catalog.text("notifications.firstMailbox.title"),
         isPresented: Binding(
           get: { offer != nil && scene != nil && unlocked }, set: { if !$0 { offer = nil } }
         ), presenting: offer
       ) { scope in
-        Button("Not Now", role: .cancel) {}
-        Button("Allow") {
+        Button(catalog.text("message.notNow"), role: .cancel) {}
+        Button(catalog.text("notifications.firstMailbox.allow")) {
           #if REGISTRATION
             Task { await enableNotifications(scope) }
           #endif
         }
       } message: { _ in
-        Text("Turn on notifications for your first mailbox. You can change this in Settings.")
+        Text(catalog.text("notifications.firstMailbox.detail"))
       }
       #if REGISTRATION
         .background(WindowIdentity(identifier: $identifier, view: anchor))
@@ -233,10 +235,11 @@
           scene?.updateDefaults(sending?.values ?? [:], revisions: sending?.revisions)
         }
         .onChange(of: installation.ready) { route() }
-        .alert(session.catalog.text("notifications.changeFailed"), isPresented: $notificationFailed)
-        { Button("OK") {} }
-        .alert("Connect a mailbox, then open the link again.", isPresented: $repeatLink) {
-          Button("OK") {}
+        .alert(catalog.text("notifications.changeFailed"), isPresented: $notificationFailed) {
+          Button(catalog.text("common.ok")) {}
+        }
+        .alert(catalog.text("registration.linkNeedsMailbox"), isPresented: $repeatLink) {
+          Button(catalog.text("common.ok")) {}
         }
       #endif
     }
@@ -321,7 +324,7 @@
             guard !mailboxes.isEmpty else { throw MailboxFailure.unavailable }
             let offline: @Sendable () -> any RemoteImages = { OfflineImages() }
             scene = MobileScene(
-              connections: mailboxes, drafts: Self.drafts, outbox: nil, catalog: InterfaceCatalog(),
+              connections: mailboxes, drafts: Self.drafts, outbox: nil, catalog: catalog,
               pins: Self.pins, settings: Self.mode != nil, savePDF: saveMessagePDF,
               transfer: Self.mode == nil ? nil : offline)
             if Self.mode == "settings" { scene?.account = true }

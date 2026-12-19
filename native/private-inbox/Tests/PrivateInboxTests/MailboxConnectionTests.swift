@@ -8,7 +8,7 @@ extension PrivateInboxTests {
   // it again repairs it, a refused grant stays with its own connection, and removal takes only it.
   @Test @MainActor func mailboxConnectionsStayDeduplicatedAndIsolated() async throws {
     let service = "dev.unwired.registration.tests.\(UUID().uuidString)"
-    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     let keys = DeviceKeychain(service: service)
     defer {
       try? keys.remove("registration")
@@ -94,7 +94,7 @@ extension PrivateInboxTests {
     #expect(try store.load()?.connections.map(\.receipt.subject) == ["synthetic-product-subject"])
     #expect(
       !FileManager.default.fileExists(
-        atPath: directory.appendingPathComponent("mailboxes/\(second)").path))
+        atPath: directory.appending(path: "mailboxes/\(second)").path))
     #expect(try await store.openMailbox(first)["document"] as? String == "first")
     await #expect(throws: RegistrationError.unavailable) {
       try await store.flowRemoveMailbox(second)
@@ -114,7 +114,7 @@ extension PrivateInboxTests {
   // its saved mail, bodies and pending changes survive the upgrade.
   @Test @MainActor func aSingleMailboxRecordAndItsCacheBecomeOneConnection() async throws {
     let service = "dev.unwired.registration.tests.\(UUID().uuidString)"
-    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     let keys = DeviceKeychain(service: service)
     defer {
       try? keys.remove("registration")
@@ -146,13 +146,13 @@ extension PrivateInboxTests {
     saved.mailbox = connection.receipt
     saved.mailboxCredential = connection.credential
     try writer.save(saved)
-    let folder = directory.appendingPathComponent("mailboxes/\(id)")
+    let folder = directory.appending(path: "mailboxes/\(id)")
     try FileManager.default.moveItem(
-      at: folder.appendingPathComponent("mailbox.enc"),
-      to: directory.appendingPathComponent("mailbox.enc"))
+      at: folder.appending(path: "mailbox.enc"),
+      to: directory.appending(path: "mailbox.enc"))
     try FileManager.default.moveItem(
-      at: folder.appendingPathComponent("bodies"), to: directory.appendingPathComponent("bodies"))
-    try FileManager.default.removeItem(at: directory.appendingPathComponent("mailboxes"))
+      at: folder.appending(path: "bodies"), to: directory.appending(path: "bodies"))
+    try FileManager.default.removeItem(at: directory.appending(path: "mailboxes"))
 
     let relaunched = store()
     #expect(try relaunched.load()?.connections.map(\.id) == [id])
@@ -165,7 +165,7 @@ extension PrivateInboxTests {
     #expect(
       try await relaunched.openMailbox(id)["document"] as? String == "saved with a pending change")
     #expect(
-      !FileManager.default.fileExists(atPath: directory.appendingPathComponent("mailbox.enc").path))
+      !FileManager.default.fileExists(atPath: directory.appending(path: "mailbox.enc").path))
     #expect(
       try await relaunched.openMessageBody(
         connection: id, address: "same@example.invalid", generation: relaunched.generation(subject),
@@ -174,21 +174,21 @@ extension PrivateInboxTests {
     // Removal before opening the legacy cache still removes its private data without touching
     // another connection. The ownership marker survived conversion of the registration record.
     try FileManager.default.moveItem(
-      at: folder.appendingPathComponent("mailbox.enc"),
-      to: directory.appendingPathComponent("mailbox.enc"))
+      at: folder.appending(path: "mailbox.enc"),
+      to: directory.appending(path: "mailbox.enc"))
     try FileManager.default.moveItem(
-      at: folder.appendingPathComponent("bodies"), to: directory.appendingPathComponent("bodies"))
+      at: folder.appending(path: "bodies"), to: directory.appending(path: "bodies"))
     google.subject = "synthetic-other-mailbox"
     google.address = "other@example.invalid"
     _ = try await relaunched.authorizeGmail(chooseAccount: true)
     _ = try await relaunched.flowRemoveMailbox(MailboxConnection.id(subject: google.subject))
     #expect(
-      FileManager.default.fileExists(atPath: directory.appendingPathComponent("mailbox.enc").path))
+      FileManager.default.fileExists(atPath: directory.appending(path: "mailbox.enc").path))
     _ = try await relaunched.flowRemoveMailbox(id)
     #expect(
-      !FileManager.default.fileExists(atPath: directory.appendingPathComponent("mailbox.enc").path))
+      !FileManager.default.fileExists(atPath: directory.appending(path: "mailbox.enc").path))
     #expect(
-      !FileManager.default.fileExists(atPath: directory.appendingPathComponent("bodies").path))
+      !FileManager.default.fileExists(atPath: directory.appending(path: "bodies").path))
     google.subject = subject
     google.address = "same@example.invalid"
     _ = try await relaunched.authorizeGmail()
@@ -209,7 +209,7 @@ extension PrivateInboxTests {
   @Test @MainActor func removedConnectionsStayClosedWhileCacheCleanupRetries() async throws {
     let service = "dev.unwired.product-sync.tests.\(UUID().uuidString)"
     let keys = DeviceKeychain(service: service)
-    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     let account = "account-synthetic-product-subject"
     defer {
       try? keys.remove("registration")
@@ -240,7 +240,7 @@ extension PrivateInboxTests {
       connection: id, address: "same@example.invalid", expectedRevision: 0,
       document: "private cached mail", generation: writer.generation(subject))
     // A directory at the lock-file path makes opening it for read/write fail deterministically.
-    let lock = directory.appendingPathComponent("store.lock")
+    let lock = directory.appending(path: "store.lock")
     try FileManager.default.removeItem(at: lock)
     try FileManager.default.createDirectory(at: lock, withIntermediateDirectories: false)
     // Another device removed it: synchronization purges the connection here.
@@ -252,7 +252,7 @@ extension PrivateInboxTests {
     #expect(try writer.load()?.mailboxCacheRemovals == [id])
     #expect(
       FileManager.default.fileExists(
-        atPath: directory.appendingPathComponent("mailboxes/\(id)").path))
+        atPath: directory.appending(path: "mailboxes/\(id)").path))
     await #expect(throws: RegistrationError.gmailUnavailable) {
       _ = try await writer.openMailbox(id)
     }
@@ -263,14 +263,14 @@ extension PrivateInboxTests {
     #expect(try writer.load()?.mailboxCacheRemovals == nil)
     #expect(
       !FileManager.default.fileExists(
-        atPath: directory.appendingPathComponent("mailboxes/\(id)").path))
+        atPath: directory.appending(path: "mailboxes/\(id)").path))
   }
 
   // Saved listings a push wake opens share one revocation query; each connection's failure stays
   // its own, and a revoked device opens none.
   @Test @MainActor func savedMailboxesOpenBehindOneRevocationQuery() async throws {
     let service = "dev.unwired.registration.tests.\(UUID().uuidString)"
-    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     let keys = DeviceKeychain(service: service)
     defer {
       try? keys.remove("registration")
@@ -336,7 +336,7 @@ extension PrivateInboxTests {
   // concurrent additions on the compare-and-set winner" in packages/mail-core/test/product-sync.test.ts.
   @Test func legacyBodiesCountTowardTheDeviceWideLimit() throws {
     let service = "dev.unwired.private-inbox.tests.\(UUID().uuidString)"
-    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer {
       try? DeviceKeychain(service: service + ".database").remove("encryption-key")
       try? FileManager.default.removeItem(at: directory)
@@ -355,15 +355,15 @@ extension PrivateInboxTests {
         id: "old", document: text, tier: .opened, protectedIds: []))
     // The legacy layout kept bodies at the root, outside every connection's directory.
     try FileManager.default.moveItem(
-      at: directory.appendingPathComponent("mailboxes/\(legacy)/bodies"),
-      to: directory.appendingPathComponent("bodies"))
+      at: directory.appending(path: "mailboxes/\(legacy)/bodies"),
+      to: directory.appending(path: "bodies"))
     #expect(
       try cache.commitMessageBody(
         connection: current, address: "current@example.invalid",
         subject: "synthetic-current-mailbox", id: "new", document: text, tier: .opened,
         protectedIds: ["new"]))
     let remaining = try FileManager.default.subpathsOfDirectory(atPath: directory.path)
-      .map { directory.appendingPathComponent($0) }
+      .map { directory.appending(path: $0) }
       .filter { $0.path.contains("/bodies/") }
     #expect(remaining.count == 1)
     #expect(try remaining.reduce(0) { $0 + (try Data(contentsOf: $1).count) } <= 200)
@@ -371,8 +371,8 @@ extension PrivateInboxTests {
     // Eviction leaves the legacy metadata (and its pending actions) adoptable. Moving the root
     // bodies folder cannot double-count it, and connection membership scans stay scoped.
     try FileManager.default.moveItem(
-      at: directory.appendingPathComponent("mailboxes/\(legacy)/mailbox.enc"),
-      to: directory.appendingPathComponent("mailbox.enc"))
+      at: directory.appending(path: "mailboxes/\(legacy)/mailbox.enc"),
+      to: directory.appending(path: "mailbox.enc"))
     #expect(
       try cache.listMessageBodies(
         connection: legacy, address: "legacy@example.invalid", subject: "synthetic-legacy-mailbox",
@@ -386,7 +386,7 @@ extension PrivateInboxTests {
     #expect(legacyCache["revision"] as? Int == 1)
     #expect(legacyCache["document"] as? String == "{}")
     #expect(
-      !FileManager.default.fileExists(atPath: directory.appendingPathComponent("bodies").path))
+      !FileManager.default.fileExists(atPath: directory.appending(path: "bodies").path))
     #expect(
       try cache.openMessageBody(
         connection: current, address: "current@example.invalid",
@@ -408,7 +408,7 @@ extension PrivateInboxTests {
   // on the legacy epoch and fences later incarnations" in packages/mail-core/test/product-sync.test.ts.
   @Test func legacyAdoptionKeepsBodiesSavedBesideTheConnection() throws {
     let service = "dev.unwired.private-inbox.tests.\(UUID().uuidString)"
-    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer {
       try? DeviceKeychain(service: service + ".database").remove("encryption-key")
       try? FileManager.default.removeItem(at: directory)
@@ -432,12 +432,12 @@ extension PrivateInboxTests {
           connection: id, address: "legacy@example.invalid", subject: "synthetic-legacy-mailbox",
           id: message, document: "old collision", tier: legacyTier, protectedIds: []))
     }
-    let folder = directory.appendingPathComponent("mailboxes/\(id)")
+    let folder = directory.appending(path: "mailboxes/\(id)")
     try FileManager.default.moveItem(
-      at: folder.appendingPathComponent("mailbox.enc"),
-      to: directory.appendingPathComponent("mailbox.enc"))
+      at: folder.appending(path: "mailbox.enc"),
+      to: directory.appending(path: "mailbox.enc"))
     try FileManager.default.moveItem(
-      at: folder.appendingPathComponent("bodies"), to: directory.appendingPathComponent("bodies"))
+      at: folder.appending(path: "bodies"), to: directory.appending(path: "bodies"))
     _ = try cache.commitMessageBody(
       connection: id, address: "legacy@example.invalid", subject: "synthetic-legacy-mailbox",
       id: "new", document: "new body", tier: .opened, protectedIds: [])
@@ -452,7 +452,7 @@ extension PrivateInboxTests {
         connection: id, address: "legacy@example.invalid",
         subject: "synthetic-legacy-mailbox")["document"] as? String == "legacy document")
     #expect(
-      !FileManager.default.fileExists(atPath: directory.appendingPathComponent("bodies").path))
+      !FileManager.default.fileExists(atPath: directory.appending(path: "bodies").path))
     for (message, body) in [("old", "legacy body"), ("new", "new body")] {
       #expect(
         try cache.openMessageBody(
@@ -467,7 +467,7 @@ extension PrivateInboxTests {
     }
     #expect(
       try FileManager.default.contentsOfDirectory(
-        at: folder.appendingPathComponent("bodies"), includingPropertiesForKeys: nil
+        at: folder.appending(path: "bodies"), includingPropertiesForKeys: nil
       ).count == 5)
   }
 }

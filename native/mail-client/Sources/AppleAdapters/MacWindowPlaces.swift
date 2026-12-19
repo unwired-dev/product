@@ -4,10 +4,14 @@
   import PrivateInbox
 
   public struct MacIdentity {
-    public let profile, id, address: String
+    public let profile, address: String
+    public let id: MailboxScope.Connection.ID
     public let available, chosen: Bool
 
-    public init(profile: String, id: String, address: String, available: Bool, chosen: Bool) {
+    public init(
+      profile: String, id: MailboxScope.Connection.ID, address: String, available: Bool,
+      chosen: Bool
+    ) {
       self.profile = profile
       self.id = id
       self.address = address
@@ -23,16 +27,18 @@
       let access = try read { try vault.drafts(account: account.id) }
       let identities = try access.sendingIdentities().map {
         MacIdentity(
-          profile: $0.profile, id: $0.id, address: $0.address, available: $0.available,
+          profile: $0.profile, id: try Self.connection($0.id), address: $0.address,
+          available: $0.available,
           chosen: $0.chosen)
       }
       return (
         MacWindowPlaces(open: access.windowPlaces, commit: access.saveWindowPlaces), identities,
         { scope in
-          guard scope.account == account, try access.profile(scope.connection.id) == scope.profile
+          guard scope.account == account,
+            try access.profile(scope.connection.id.rawValue) == scope.profile
           else { throw MailboxFailure.invalidated }
           return try access.receivingAddress(
-            connection: scope.connection.id,
+            connection: scope.connection.id.rawValue,
             generation: scope.generation, epoch: scope.connection.epoch)
         }
       )

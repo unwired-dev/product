@@ -30,10 +30,9 @@ extension Draft {
   }
 
   public static func paragraphs(_ text: String) -> [Block] {
-    text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
-      .components(separatedBy: "\n").map {
-        Block(kind: .paragraph, spans: $0.isEmpty ? [] : [Span(text: $0)])
-      }
+    text.split(omittingEmptySubsequences: false) { ["\n", "\r", "\r\n"].contains($0) }.map {
+      Block(kind: .paragraph, spans: $0.isEmpty ? [] : [Span(text: String($0))])
+    }
   }
 }
 
@@ -45,7 +44,8 @@ extension Draft.Recipient {
 
 extension Draft.Response {
   package init(
-    _ kind: Kind, message: String, connection: String, thread: String?,
+    _ kind: Kind, message: String, connection: MailboxScope.Connection.ID,
+    thread: ProviderThread.ID?,
     inReplyTo: String?, references: [String]
   ) {
     self.init(

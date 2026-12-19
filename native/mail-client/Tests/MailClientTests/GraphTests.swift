@@ -31,7 +31,9 @@
     {
       self.scope =
         scope
-        ?? MailboxScope(account: "test", connection: UUID().uuidString, epoch: "1", generation: "1")
+        ?? MailboxScope(
+          account: "test", connection: .init(stringLiteral: UUID().uuidString), epoch: "1",
+          generation: "1")
       provider.executableURL = URL(filePath: "/usr/bin/env")
       provider.currentDirectoryURL =
         URL(filePath: #filePath).deletingLastPathComponent()

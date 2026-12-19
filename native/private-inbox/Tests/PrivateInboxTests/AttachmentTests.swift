@@ -10,8 +10,8 @@ extension PrivateInboxTests {
   // the connection, the account or the process.
   @Test @MainActor func downloadedAttachmentsStayWithTheirConnection() async throws {
     let service = "dev.unwired.registration.tests.\(UUID().uuidString)"
-    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    let attachments = directory.appendingPathComponent("temporary")
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    let attachments = directory.appending(path: "temporary")
     let keys = DeviceKeychain(service: service)
     defer {
       try? keys.remove("registration")
@@ -29,8 +29,8 @@ extension PrivateInboxTests {
     _ = try await store.authorizeGmail()
     let generation = store.generation(google.subject)
     let bytes = Data("%PDF-1.7 synthetic".utf8)
-    let data = bytes.base64EncodedString().replacingOccurrences(of: "=", with: "")
-      .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
+    let data = bytes.base64EncodedString().replacing("=", with: "")
+      .replacing("+", with: "-").replacing("/", with: "_")
 
     func save(_ name: String, _ data: String, size: Int) async throws -> String {
       let reply = try await store.saveAttachment(
@@ -47,6 +47,8 @@ extension PrivateInboxTests {
     #expect(try Data(contentsOf: url) == bytes)
     #expect(PrivateInboxStore.attachmentName("../x") == "attachment")
     #expect(PrivateInboxStore.attachmentName("a/b:c.txt") == "a_b_c.txt")
+    // A separator stays one when a combining mark or joiner follows it.
+    #expect(PrivateInboxStore.attachmentName("a/\u{301}b:\u{200d}c") == "a_\u{301}b_\u{200d}c")
 
     // Bytes that do not decode to the declared size are refused and nothing is written.
     await #expect(throws: PrivateInboxError.unavailable) {
@@ -57,7 +59,7 @@ extension PrivateInboxTests {
     }
     #expect(
       try FileManager.default.contentsOfDirectory(
-        at: attachments.appendingPathComponent(first), includingPropertiesForKeys: nil
+        at: attachments.appending(path: first), includingPropertiesForKeys: nil
       ).map(\.lastPathComponent) == [file])
 
     // Another generation or address neither saves nor presents files; only the opaque name of
@@ -86,7 +88,7 @@ extension PrivateInboxTests {
     // Removing the connection, the account's caches or a relaunch clears the files.
     _ = try await save("one.pdf", data, size: bytes.count)
     try cache.removeMailbox(connection: first)
-    #expect(!FileManager.default.fileExists(atPath: attachments.appendingPathComponent(first).path))
+    #expect(!FileManager.default.fileExists(atPath: attachments.appending(path: first).path))
     _ = try await save("two.pdf", data, size: bytes.count)
     try cache.removeMailboxes()
     #expect(!FileManager.default.fileExists(atPath: attachments.path))
@@ -114,7 +116,7 @@ extension PrivateInboxTests {
     #expect(try bounded.attachmentFile(connection: other, file: newer) != nil)
     #expect(
       try FileManager.default.contentsOfDirectory(
-        at: attachments.appendingPathComponent(first), includingPropertiesForKeys: nil
+        at: attachments.appending(path: first), includingPropertiesForKeys: nil
       ).isEmpty)
     let afterPresentation = try bounded.saveAttachment(
       connection: first, name: "after.pdf", data: data, size: bytes.count)
@@ -146,10 +148,10 @@ extension PrivateInboxTests {
     }
 
     // A cache deletion failure still attempts the independent plaintext attachment cleanup.
-    let mailboxRoot = directory.appendingPathComponent("mailboxes")
-    let mailboxFolder = mailboxRoot.appendingPathComponent(other)
+    let mailboxRoot = directory.appending(path: "mailboxes")
+    let mailboxFolder = mailboxRoot.appending(path: other)
     try FileManager.default.createDirectory(at: mailboxFolder, withIntermediateDirectories: true)
-    try Data([1]).write(to: mailboxFolder.appendingPathComponent("mailbox.enc"))
+    try Data([1]).write(to: mailboxFolder.appending(path: "mailbox.enc"))
     try FileManager.default.setAttributes(
       [.posixPermissions: 0o500], ofItemAtPath: mailboxRoot.path)
     defer {
@@ -157,12 +159,12 @@ extension PrivateInboxTests {
         [.posixPermissions: 0o700], ofItemAtPath: mailboxRoot.path)
     }
     #expect(throws: (any Error).self) { try bounded.removeMailbox(connection: other) }
-    #expect(!FileManager.default.fileExists(atPath: attachments.appendingPathComponent(other).path))
+    #expect(!FileManager.default.fileExists(atPath: attachments.appending(path: other).path))
     try FileManager.default.setAttributes(
       [.posixPermissions: 0o700], ofItemAtPath: mailboxRoot.path)
 
     // A device that locks after the write rejects completion and removes its unacknowledged file.
-    let lockedFiles = directory.appendingPathComponent("locked-after-write")
+    let lockedFiles = directory.appending(path: "locked-after-write")
     let lockingCache = PrivateInboxStore(
       directory: directory, service: service, attachments: lockedFiles,
       protectedDataAvailable: { !FileManager.default.fileExists(atPath: lockedFiles.path) })
@@ -177,7 +179,7 @@ extension PrivateInboxTests {
     }
     #expect(
       try FileManager.default.contentsOfDirectory(
-        at: lockedFiles.appendingPathComponent(first), includingPropertiesForKeys: nil
+        at: lockedFiles.appending(path: first), includingPropertiesForKeys: nil
       ).isEmpty)
   }
 }

@@ -43,7 +43,7 @@ struct StagedExportTests {
   // under a name that cannot reach outside that folder.
   @Test func stagesOwnerOnlyUnderASanitizedName() throws {
     let root = FileManager.default.temporaryDirectory
-      .appendingPathComponent(UUID().uuidString).appendingPathComponent("RecoveryKeyExports")
+      .appending(path: UUID().uuidString).appending(path: "RecoveryKeyExports")
     defer { try? FileManager.default.removeItem(at: root.deletingLastPathComponent()) }
 
     let file = try stageExport(Data("key".utf8), named: "../Recovery: Key.txt", under: root)
@@ -61,7 +61,7 @@ struct StagedExportTests {
 
   @Test(arguments: ["", ".", ".."])
   func refusesANameThatIsNoFile(name: String) throws {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }
 
     #expect(throws: CocoaError.self) {
@@ -72,7 +72,7 @@ struct StagedExportTests {
 
   // A write that fails after the staging folder exists leaves no folder behind.
   @Test func removesItsFolderWhenTheWriteFails() throws {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }
 
     #expect(throws: (any Error).self) {

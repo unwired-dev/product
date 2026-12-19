@@ -18,7 +18,10 @@ public protocol MailExportDestination: Sendable {
 
 /// The cached provider row shared with the maintained v1 mailbox document.
 public struct InboxMessage: Codable, Equatable, Sendable {
-  public let id, threadId, sender, address, subject, preview, receivedAt: String
+  public let id: String
+  // The maintained client can store a row without a Thread as an empty string.
+  private let threadId: String
+  public let sender, address, subject, preview, receivedAt: String
   public var unread: Bool
   public var labels: [String]
   public package(set) var recipients: [String]?
@@ -28,12 +31,12 @@ public struct InboxMessage: Codable, Equatable, Sendable {
   public var left: Bool?
 
   package init(
-    id: String, threadId: String, sender: String, address: String, subject: String,
+    id: String, thread: ProviderThread.ID?, sender: String, address: String, subject: String,
     preview: String, receivedAt: String, labels: [String], recipients: [String]?,
     attachment: Bool?, list: String?, draft: Bool? = nil, sentAt: String? = nil
   ) {
     self.id = id
-    self.threadId = threadId
+    threadId = thread?.rawValue ?? ""
     self.sender = sender
     self.address = address
     self.subject = subject
@@ -47,6 +50,8 @@ public struct InboxMessage: Codable, Equatable, Sendable {
     self.draft = draft
     self.sentAt = sentAt
   }
+
+  public var thread: ProviderThread.ID? { .init(rawValue: threadId) }
 
   package func identifies(_ other: InboxMessage) -> Bool {
     id == other.id && threadId == other.threadId && receivedAt == other.receivedAt

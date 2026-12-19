@@ -70,7 +70,7 @@ import Testing
   let sink = NotificationFixture()
   let policy = sink.policy(DraftFixture())
   let row = InboxMessage(
-    id: "m", threadId: "t", sender: "", address: "from@example.org",
+    id: "m", thread: "t", sender: "", address: "from@example.org",
     subject: "private", preview: "", receivedAt: "", labels: ["INBOX", "UNREAD"],
     recipients: nil, attachment: nil, list: nil)
   var read = row, archived = row
@@ -114,7 +114,8 @@ import Testing
   }
   let rows = ["one", "two"].map { id in
     InboxMessage(
-      id: id, threadId: id, sender: "", address: "from@example.org", subject: "", preview: "",
+      id: id, thread: .init(stringLiteral: id), sender: "", address: "from@example.org",
+      subject: "", preview: "",
       receivedAt: "", labels: ["INBOX", "UNREAD"], recipients: nil, attachment: nil, list: nil)
   }
   await policy.arrived(rows, in: sink.scope)
@@ -126,7 +127,8 @@ import Testing
   let policy = sink.policy(DraftFixture())
   let rows = ["one", "two", "three"].map { id in
     InboxMessage(
-      id: id, threadId: id, sender: "", address: "from@example.org", subject: "", preview: "",
+      id: id, thread: .init(stringLiteral: id), sender: "", address: "from@example.org",
+      subject: "", preview: "",
       receivedAt: "", labels: ["INBOX", "UNREAD"], recipients: nil, attachment: nil, list: nil)
   }
   sink.refuses = ["one"]
@@ -186,7 +188,7 @@ import Testing
   let sink = NotificationFixture()
   let policy = sink.policy(DraftFixture())
   let row = InboxMessage(
-    id: "m", threadId: "t", sender: "", address: "from@example.org",
+    id: "m", thread: "t", sender: "", address: "from@example.org",
     subject: "private", preview: "", receivedAt: "", labels: ["INBOX", "UNREAD"],
     recipients: nil, attachment: nil, list: nil)
   let quiet = #"{"profile":"personal","fields":{"quietUntil":{"value":8640000000000000,"at":1}}}"#
@@ -195,13 +197,13 @@ import Testing
   await policy.arrived([row], in: sink.scope)
   sink.rules = (true, nil, quiet)
   await policy.arrived([row], in: sink.scope)
-  let indefinite = quiet.replacingOccurrences(of: "8640000000000000", with: "null")
+  let indefinite = quiet.replacing("8640000000000000", with: "null")
   let schedule =
     #"{"profile":"personal","fields":{"quietEnabled":{"value":true,"at":1},"quietStart":{"value":420,"at":1}}}"#
-  let conflicted = schedule.replacingOccurrences(
-    of: #""value":true"#,
+  let conflicted = schedule.replacing(
+    #""value":true"#,
     with: #""value":false,"conflict":{"value":true,"at":2}"#)
-  let invalid = schedule.replacingOccurrences(of: "420", with: "1440")
+  let invalid = schedule.replacing("420", with: "1440")
   for value in [indefinite, schedule, conflicted, invalid] {
     sink.rules = (true, nil, value)
     await policy.arrived([row], in: sink.scope)
@@ -211,10 +213,10 @@ import Testing
   #expect(sink.mail.isEmpty)
   await policy.reconcile(unread: [(sink.scope, 2)])
   #expect(sink.counts == [2])
-  sink.rules = (true, local.replacingOccurrences(of: "personal", with: "work"), nil)
+  sink.rules = (true, local.replacing("personal", with: "work"), nil)
   await policy.arrived([row], in: sink.scope)
   #expect(sink.mail.count == 1)
-  sink.rules = (true, nil, quiet.replacingOccurrences(of: "8640000000000000", with: "1"))
+  sink.rules = (true, nil, quiet.replacing("8640000000000000", with: "1"))
   await policy.arrived([row], in: sink.scope)
   #expect(sink.mail.count == 2)
 }

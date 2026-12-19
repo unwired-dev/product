@@ -15,7 +15,7 @@ struct PrivateInboxTests {
 
   @Test func encryptedRelaunchMissingKeyAndTampering() throws {
     let service = "dev.unwired.private-inbox.tests.\(UUID().uuidString)"
-    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     let keys = DeviceKeychain(service: service + ".database")
     defer {
       try? keys.remove("encryption-key")
@@ -29,7 +29,7 @@ struct PrivateInboxTests {
       InboxSnapshot.self, from: Data(reopened.open(seed: "[]").utf8))
     #expect(snapshot.messages.first?.unread == false)
     #expect(snapshot.messages.count == 2)
-    let path = directory.appendingPathComponent("inbox.enc")
+    let path = directory.appending(path: "inbox.enc")
     let ciphertext = try Data(contentsOf: path)
     for plaintext in [
       "Synthetic Sender", "fixture@example.com", "Private fixture subject", "Secret fixture body",
@@ -72,7 +72,7 @@ struct PrivateInboxTests {
   // a first one, so a reread shows the unchanged document the failed commit reports (#3885).
   @Test func failedSyncAfterReplaceKeepsThePreviousDocument() throws {
     let service = "dev.unwired.private-inbox.tests.\(UUID().uuidString)"
-    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     let keys = DeviceKeychain(service: service + ".database")
     defer {
       try? keys.remove("encryption-key")
@@ -80,7 +80,7 @@ struct PrivateInboxTests {
     }
     // The path whose next sync fails: the file on the first commit, the folder on the update.
     let failing = Mutex<URL?>(nil)
-    let file = directory.appendingPathComponent("saved-searches.enc")
+    let file = directory.appending(path: "saved-searches.enc")
     let store = PrivateInboxStore(
       directory: directory, service: service, protectedDataAvailable: { true },
       sync: { url in
@@ -108,7 +108,7 @@ struct PrivateInboxTests {
 
   @Test func protectedDataLockPreservesStorageAndRetriesAfterUnlock() throws {
     let service = "dev.unwired.private-inbox.tests.\(UUID().uuidString)"
-    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     let keys = DeviceKeychain(service: service + ".database")
     defer {
       try? keys.remove("encryption-key")
@@ -123,7 +123,7 @@ struct PrivateInboxTests {
     protectedData.available = true
     _ = try store.open(seed: seed)
     _ = try store.setUnread(id: "first", unread: false)
-    let file = directory.appendingPathComponent("inbox.enc")
+    let file = directory.appending(path: "inbox.enc")
     let ciphertext = try Data(contentsOf: file)
     let key = try keys.read("encryption-key")
     protectedData.available = false
@@ -143,7 +143,7 @@ struct PrivateInboxTests {
 
   @Test func credentialRemovalPreservesTheDatabase() throws {
     let service = "dev.unwired.private-inbox.tests.\(UUID().uuidString)"
-    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     let keys = DeviceKeychain(service: service + ".database")
     let credential = SyntheticCredential(service: service)
     defer {
@@ -167,7 +167,7 @@ struct PrivateInboxTests {
 
   @Test func competingStoreInstancesPreserveCompletedChanges() async throws {
     let service = "dev.unwired.private-inbox.tests.\(UUID().uuidString)"
-    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer {
       try? DeviceKeychain(service: service + ".database").remove("encryption-key")
       try? FileManager.default.removeItem(at: directory)

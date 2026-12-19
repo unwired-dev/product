@@ -59,7 +59,7 @@ struct InvitationTime {
     }
     func place(_ id: String) -> String {
       guard !id.hasPrefix("Etc/"), let city = id.split(separator: "/").last else { return id }
-      return city.replacingOccurrences(of: "_", with: " ")
+      return String(city).replacing("_", with: " ")
     }
     let other = Date.FormatStyle(locale: catalog.locale, timeZone: remote)
     let sameDay = [first, last ?? first].allSatisfy {

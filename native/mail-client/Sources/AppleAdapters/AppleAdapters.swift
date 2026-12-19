@@ -16,13 +16,16 @@ public struct AppleMailbox: GmailHistoryStore, GmailTransport, GraphTransport {
   public let isIMAP: Bool
   public let imapChoices: [String: String]
 
-  @MainActor public init(_ access: GmailMailboxAccess) {
+  @MainActor public init(_ access: GmailMailboxAccess) throws(MailboxFailure) {
+    guard let connection = MailboxScope.Connection.ID(rawValue: access.connection) else {
+      throw .unavailable
+    }
     self.access = access
     isMicrosoft = access.isMicrosoft
     isIMAP = access.isIMAP
     imapChoices = access.imapChoices
     scope = MailboxScope(
-      account: access.account, connection: access.connection, epoch: access.epoch,
+      account: access.account, connection: connection, epoch: access.epoch,
       generation: access.generation, profile: access.profile)
   }
 
@@ -198,9 +201,11 @@ extension AppleMailbox: WritableBodyStore {
 }
 
 extension AppleMailbox: IMAPTransport {
-  public func closeIMAP(_ session: String) async { await access.closeIMAP(session) }
+  public func closeIMAP(_ session: IMAPSession.ID) async {
+    await access.closeIMAP(session.rawValue)
+  }
 
-  public func imap(_ request: IMAPRequest, session: String) async throws -> Data {
+  public func imap(_ request: IMAPRequest, session: IMAPSession.ID?) async throws -> Data {
     let operation: GmailMailboxAccess.IMAPRequest =
       switch request {
       case .open: .open
@@ -225,7 +230,9 @@ extension AppleMailbox: IMAPTransport {
       case .append(let folder, let message, let flags, let date):
         .append(folder, message, flags.map(\.rawValue), date)
       }
-    do { return try await access.imap(operation, session: session) } catch GmailMailboxAccess
+    do {
+      return try await access.imap(operation, session: session?.rawValue ?? "")
+    } catch GmailMailboxAccess
       .IMAPFailure.missingFolder
     { throw IMAPFailure.missingFolder } catch GmailMailboxAccess.IMAPFailure.rejected {
       throw IMAPFailure.rejected
@@ -235,6 +242,6 @@ extension AppleMailbox: IMAPTransport {
 
 extension AppleMailbox: IMAPBodyStore {
   @MainActor public func source() async throws -> any MessageSource {
-    do { return AppleMessageSource(try access.imapSource()) } catch { throw failure(error) }
+    do { return try AppleMessageSource(access.imapSource()) } catch { throw failure(error) }
   }
 }

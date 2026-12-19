@@ -77,7 +77,7 @@ extension MailboxWorker {
     for row in candidates.values {
       let message = row.message
       if view == .pins {
-        let key = byConversation && !message.threadId.isEmpty ? message.threadId : row.pinKey
+        let key = (byConversation ? message.thread?.rawValue : nil) ?? row.pinKey
         guard pins.contains(key), !message.isDraft else { continue }
       }
       var available: Bool?

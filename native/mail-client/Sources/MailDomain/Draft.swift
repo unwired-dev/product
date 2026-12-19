@@ -11,7 +11,7 @@ public struct DraftAsset: Codable, Equatable, Sendable {
   public var notDownloaded: Bool?
 
   public init(name: String, type: String) {
-    id = UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "")
+    id = UUID().uuidString.lowercased().replacing("-", with: "")
     self.name = name
     self.type = type
     state = .importing
@@ -41,7 +41,10 @@ public struct Draft: Codable, Equatable, Sendable {
     public var to, cc, bcc: String?
   }
   public struct Response: Codable, Equatable, Sendable {
-    public struct Thread: Codable, Equatable, Sendable { public let connection, id: String }
+    public struct Thread: Codable, Equatable, Sendable {
+      public let connection: MailboxScope.Connection.ID
+      public let id: ProviderThread.ID
+    }
     public enum Kind: String, Codable, Sendable { case reply, replyAll, forward }
     public let kind: Kind
     public let message: String
@@ -52,8 +55,7 @@ public struct Draft: Codable, Equatable, Sendable {
     var valid: Bool {
       guard !message.isEmpty else { return false }
       if kind == .forward { return thread == nil && inReplyTo == nil && references == nil }
-      return thread?.id != "" && thread?.connection != "" && inReplyTo != ""
-        && references?.contains("") == false
+      return inReplyTo != "" && references?.contains("") == false
     }
   }
 
@@ -130,8 +132,10 @@ public struct Draft: Codable, Equatable, Sendable {
   }
 
   public enum SignatureEdit: String, Codable, Sendable { case unedited, edited, kept }
-  public package(set) var id: String
-  public var connection, from: String
+  public typealias ID = Identifier<Draft>
+  public package(set) var id: ID
+  public var connection: MailboxScope.Connection.ID
+  public var from: String
   public var to, cc, bcc: [Recipient]
   public var copies: Bool?
   public var entries: Entries?
@@ -144,8 +148,8 @@ public struct Draft: Codable, Equatable, Sendable {
   public var signatureEdit: SignatureEdit?
   public var updatedAt: Double
 
-  public init(connection: String, from: String, updatedAt: Double) {
-    id = UUID().uuidString.lowercased()
+  public init(connection: MailboxScope.Connection.ID, from: String, updatedAt: Double) {
+    id = .unique()
     self.connection = connection
     self.from = from
     self.updatedAt = updatedAt
@@ -161,7 +165,7 @@ public struct Draft: Codable, Equatable, Sendable {
   }
 
   package func validate() throws {
-    guard !id.isEmpty, !connection.isEmpty, !from.isEmpty, updatedAt.isFinite,
+    guard !from.isEmpty, updatedAt.isFinite,
       (to + cc + bcc).allSatisfy({ !$0.address.isEmpty && $0.name != "" }),
       entries?.to != "", entries?.cc != "", entries?.bcc != "", copies != false, conflict != false,
       response?.valid != false, attachments?.allSatisfy(\.valid) != false,

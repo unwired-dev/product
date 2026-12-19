@@ -59,7 +59,7 @@
     }
 
     struct Scenario: Decodable {
-      let connection: String
+      let connection: MailboxScope.Connection.ID
       let replies: [ArchiveTranscript.Reply]
       let steps: [Step]
     }
@@ -160,10 +160,10 @@
         if expectedRevision.number == 0 {
           page = unread(latest)
         } else if latest.contains(#""messages":[]"#) {
-          page = latest.replacingOccurrences(
-            of: #""messages":[]"#, with: #""messages":[\#(unread(message("132")))]"#)
+          page = latest.replacing(
+            #""messages":[]"#, with: #""messages":[\#(unread(message("132")))]"#)
         } else {
-          page = latest.replacingOccurrences(of: #""historyId":"2""#, with: #""historyId":"3""#)
+          page = latest.replacing(#""historyId":"2""#, with: #""historyId":"3""#)
         }
         _ = try commit(document: page, expectedRevision: expectedRevision)
         throw .conflict
@@ -195,7 +195,7 @@
           body: """
             {"historyId":"\(next)","history":[{"id":"\(next)","labelsAdded":[{"message":{"id":"132"}}]}]}
             """)
-      case .metadata(let id) where id.threadId.isEmpty:
+      case .metadata(let id) where id.threadId == nil:
         let labels = await provider.inInbox ? #"["INBOX","UNREAD"]"# : "[]"
         return GmailReply(
           status: 200,
@@ -209,14 +209,14 @@
       guard restoreUnread, case .modify(_, ["INBOX"], []) = request else { return reply }
       return GmailReply(
         status: reply.status,
-        body: reply.body.replacingOccurrences(
-          of: #"["INBOX"]"#, with: #"["INBOX","UNREAD","STARRED"]"#))
+        body: reply.body.replacing(
+          #"["INBOX"]"#, with: #"["INBOX","UNREAD","STARRED"]"#))
     }
   }
 
   private func unread(_ document: String) -> String {
-    document.replacingOccurrences(of: #""unread":false"#, with: #""unread":true"#)
-      .replacingOccurrences(of: #"["INBOX"]"#, with: #"["INBOX","UNREAD"]"#)
+    document.replacing(#""unread":false"#, with: #""unread":true"#)
+      .replacing(#"["INBOX"]"#, with: #"["INBOX","UNREAD"]"#)
   }
 
   private func message(_ id: String) -> String {
@@ -236,9 +236,9 @@
     try JSONEncoder().encode(file).write(to: url)
   }
 
-  private func scope(_ connection: String, account: String = "test", epoch: String = "1")
-    -> MailboxScope
-  {
+  private func scope(
+    _ connection: MailboxScope.Connection.ID, account: String = "test", epoch: String = "1"
+  ) -> MailboxScope {
     MailboxScope(
       account: account, connection: connection, epoch: epoch, generation: UUID().uuidString)
   }
@@ -305,7 +305,7 @@
     try JSONEncoder().encode(Mailbox.File(revision: 0, document: source.document)).write(to: url)
     let fixture: MobileMailbox = otherMailbox ? .icloud : .gmail
     let vault = ScenarioDrafts()
-    let owner = scope(fixture.rawValue, account: vault.accountID)
+    let owner = scope(.init(stringLiteral: fixture.rawValue), account: vault.accountID)
     let provider = ArchiveTranscript(scope: owner, target: "132", replies: [])
     let mailbox = Mailbox(scope: owner, provider: provider, url: url)
     await mailbox.cacheBodies(source.bodies)
@@ -324,12 +324,10 @@
     let inbox = scene.inbox
     let observing = Task { await inbox.observe(profile: "personal") }
     defer { observing.cancel() }
-    while inbox.snapshot == nil { try await Task.sleep(for: .milliseconds(5)) }
+    try await waitUntil { inbox.snapshot != nil }
     let row = try #require(inbox.snapshot?.rows.first { $0.message.id == "roadmap" })
     inbox.select(row.id)
-    while inbox.presentation == nil && !inbox.readerFailed {
-      try await Task.sleep(for: .milliseconds(5))
-    }
+    try await waitUntil { inbox.presentation != nil || inbox.readerFailed }
     let reader = try #require(inbox.presentation)
     let event = try #require(reader.invitation)
     #expect(
@@ -374,12 +372,10 @@
     let a = Task { await first.observe(profile: "personal") }
     let b = Task { await second.observe(profile: "personal") }
     defer { a.cancel(); b.cancel() }
-    while first.snapshot == nil || second.snapshot == nil {
-      try await Task.sleep(for: .milliseconds(5))
-    }
+    try await waitUntil { first.snapshot != nil && second.snapshot != nil }
     first.select(first.snapshot?.rows.first { $0.message.id == "132" }?.id)
     second.select(second.snapshot?.rows.first { $0.message.id == "m1" }?.id)
-    while first.body == nil || second.body == nil { try await Task.sleep(for: .milliseconds(5)) }
+    try await waitUntil { first.body != nil && second.body != nil }
     #expect(first.body?.plainText == "Letter 132")
     #expect(second.body?.rich?.document.contains("Letter m1") == true)
     #expect(second.body?.rich?.document.contains("hidden") == false)
@@ -392,8 +388,8 @@
     let observing = try await worker.open(profile: "personal")
     let stale = try #require(try await snapshot(observing).rows.first { $0.message.id == "132" })
     first.archive()
-    while first.saving || first.snapshot?.pending != 1 || second.snapshot?.pending != 1 {
-      try await Task.sleep(for: .milliseconds(5))
+    try await waitUntil {
+      !first.saving && first.snapshot?.pending == 1 && second.snapshot?.pending == 1
     }
     #expect(first.selection == nil && first.body == nil)
     #expect(second.selection?.message == "m1" && !second.canUndo)
@@ -496,7 +492,7 @@
     let inbox = scene.inbox
     let observing = Task { await inbox.observe(profile: "personal") }
     defer { observing.cancel() }
-    while inbox.snapshot == nil { try await Task.sleep(for: .milliseconds(5)) }
+    try await waitUntil { inbox.snapshot != nil }
     let rows = try #require(inbox.snapshot).rows
     #expect(rows.count == 1)
     scene.applyFilter(InboxFilter())
@@ -506,14 +502,14 @@
     #expect(scene.visibleRows(rows, now: .now).isEmpty)
     let search = Task { await inbox.observe(profile: "personal", query: scene.query) }
     defer { search.cancel() }
-    while inbox.loadedQuery != scene.query { try await Task.sleep(for: .milliseconds(5)) }
+    try await waitUntil { inbox.loadedQuery == scene.query }
     let results = try #require(inbox.snapshot).rows
     #expect(scene.visibleRows(results, now: .now).count == 1)
     scene.query = ""
     #expect(scene.visibleRows(results, now: .now).isEmpty)
     let restored = Task { await inbox.observe(profile: "personal") }
     defer { restored.cancel() }
-    while inbox.loadedQuery != "" { try await Task.sleep(for: .milliseconds(5)) }
+    try await waitUntil { inbox.loadedQuery == "" }
     #expect(!scene.showsCurrentResults)
     scene.searching = false
     #expect(
@@ -530,7 +526,7 @@
     let connections = ["first", "second", "work", "other"].map { id in
       let profile = id == "work" ? "work" : "personal"
       let owner = MailboxScope(
-        account: id == "other" ? "other" : "test", connection: id,
+        account: id == "other" ? "other" : "test", connection: .init(stringLiteral: id),
         epoch: "1", generation: "g", profile: profile)
       let provider = ArchiveTranscript(scope: owner, target: "132", replies: [])
       let mailbox = Mailbox(scope: owner, provider: provider, url: url)
@@ -555,7 +551,7 @@
     let combined = scene.inbox
     let observing = Task { await combined.observe(profile: "personal") }
     defer { observing.cancel() }
-    while combined.snapshot == nil { try await Task.sleep(for: .milliseconds(5)) }
+    try await waitUntil { combined.snapshot != nil }
     scene.loaded()
     #expect(scene.readerMailbox?.address == "second@example.org")
     #expect(scene.newMessageSender == connections[0].sender)
@@ -595,7 +591,7 @@
     let connections = ["z", "a", "work", "other"].map { id in
       let profile = id == "work" ? "work" : "personal"
       let owner = MailboxScope(
-        account: id == "other" ? "other" : "test", connection: id,
+        account: id == "other" ? "other" : "test", connection: .init(stringLiteral: id),
         epoch: "1", generation: "g", profile: profile)
       let provider = ArchiveTranscript(scope: owner, target: "132", replies: [])
       let mailbox = Mailbox(scope: owner, provider: provider, url: url)
@@ -615,7 +611,7 @@
     scene.navigate(.allInboxes)
     let combined = scene.inbox
     let reading = Task { await combined.observe(profile: "personal") }
-    while combined.snapshot == nil { try await Task.sleep(for: .milliseconds(5)) }
+    try await waitUntil { combined.snapshot != nil }
     #expect(combined.snapshot?.rows.map { $0.id.thread.scope.connection.id } == ["z", "a"])
     reading.cancel()
     await reading.value
@@ -626,7 +622,7 @@
     let results = scene.inbox
     let observing = Task { await results.observe(profile: "personal", query: scene.query) }
     defer { observing.cancel() }
-    while results.snapshot == nil { try await Task.sleep(for: .milliseconds(5)) }
+    try await waitUntil { results.snapshot != nil }
     let rows = try #require(results.snapshot).rows
     #expect(rows.map { $0.id.thread.scope.connection.id } == ["z", "a"])
     if receiveOnly {
@@ -635,7 +631,7 @@
       scene.compact = true
       #expect(scene.newMessageSender == blocked)
       scene.open()
-      while scene.opening { try await Task.sleep(for: .milliseconds(5)) }
+      try await waitUntil { !scene.opening }
       let editor = try #require(scene.composer)
       #expect(editor.draft.from == blocked.address && editor.draft.connection == blocked.connection)
       editor.enter("recipient@example.org", in: .to, finish: true)
@@ -653,12 +649,10 @@
     results.select(rows.last?.id)
     #expect(scene.newMessageSender?.connection == "a")
     #expect(scene.mailboxLabel(for: try #require(results.selection)) == "In a@example.org")
-    while results.body == nil && !results.readerFailed {
-      try await Task.sleep(for: .milliseconds(5))
-    }
+    try await waitUntil { results.body != nil || results.readerFailed }
     try #require(scene.canRespond)
     scene.respond(.reply)
-    while scene.opening { try await Task.sleep(for: .milliseconds(5)) }
+    try await waitUntil { !scene.opening }
     #expect(scene.composer?.draft.from == "a@example.org")
     #expect(scene.composer?.draft.connection == "a")
     scene.searching = false
@@ -674,7 +668,7 @@
     defer { try? FileManager.default.removeItem(at: url) }
     try seed(url, target: "132", count: 2)
     let connections = ["first", "second"].map { id in
-      let owner = scope(id, account: "account")
+      let owner = scope(.init(stringLiteral: id), account: "account")
       let provider = ArchiveTranscript(scope: owner, target: "132", replies: [])
       let mailbox = Mailbox(scope: owner, provider: provider, url: url)
       return InboxConnection(
@@ -696,7 +690,7 @@
     let live = scene.inbox
     let task = Task { await live.observe(profile: "personal") }
     defer { task.cancel() }
-    while live.snapshot == nil { try await Task.sleep(for: .milliseconds(5)) }
+    try await waitUntil { live.snapshot != nil }
     scene.loaded()
     #expect(live.selection?.message == "132" && other.inbox.selection == nil)
     other.restore(mailbox: scene.connection.bookmark(), message: scene.connection.bookmark("132"))
@@ -711,7 +705,7 @@
     #expect(live.selection?.message == "m1")
     scene.failure = false
     scene.open()
-    while scene.opening { try await Task.sleep(for: .milliseconds(5)) }
+    try await waitUntil { !scene.opening }
     let editor = try #require(scene.composer)
     editor.editor.mount()
     editor.editor.view.string = "Last input"
@@ -723,7 +717,7 @@
     editor.editor.mount()
     editor.editor.view.string = "Last input after unlock"
     scene.choose(0)
-    while !editor.question { try await Task.sleep(for: .milliseconds(5)) }
+    try await waitUntil { editor.question }
     editor.keepEditing()
     #expect(editor.draft.body.text == "Last input after unlock" && scene.composer === editor)
     await editor.perform(.save)
@@ -744,7 +738,7 @@
     relaunched.answerRecovery(id: id, profile: "work", restore: false)
     #expect(await relaunched.recovery(in: "personal")?.id == id)
     relaunched.answerRecovery(id: id, profile: "personal", restore: false)
-    while relaunched.opening { try await Task.sleep(for: .milliseconds(5)) }
+    try await waitUntil { !relaunched.opening }
     #expect(await relaunched.recovery(in: "personal") == nil)
     #expect(try await relaunched.drafts.list(profile: "personal").first?.draft == editor.draft)
   }
@@ -753,7 +747,8 @@
     let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     let connections = ["default", "work"].map { profile in
       let owner = MailboxScope(
-        account: "account", connection: profile, epoch: "1", generation: "g", profile: profile)
+        account: "account", connection: .init(stringLiteral: profile), epoch: "1", generation: "g",
+        profile: profile)
       let provider = ArchiveTranscript(scope: owner, target: "132", replies: [])
       let mailbox = Mailbox(scope: owner, provider: provider, url: url)
       return InboxConnection(
@@ -809,16 +804,16 @@
     let session = try #require(model.assistance)
     let observing = Task { await model.observe(profile: "personal") }
     defer { observing.cancel() }
-    while model.snapshot == nil { try await Task.sleep(for: .milliseconds(5)) }
+    try await waitUntil { model.snapshot != nil }
     model.select(model.snapshot?.rows.first { $0.message.id == "132" }?.id)
-    while model.body == nil { try await Task.sleep(for: .milliseconds(5)) }
+    try await waitUntil { model.body != nil }
     #expect(fixture.inputs.isEmpty)
     model.assist(message: "132")
     let old = session.task
-    while fixture.pending == nil { try await Task.sleep(for: .milliseconds(5)) }
+    try await waitUntil { fixture.pending != nil }
     model.select(model.snapshot?.rows.first { $0.message.id == "m1" }?.id)
     #expect(session.state == .idle)
-    while model.body == nil { try await Task.sleep(for: .milliseconds(5)) }
+    try await waitUntil { model.body != nil }
     model.assist(message: "m1", translateTo: "de")
     await session.task?.value
     fixture.resume()
@@ -885,7 +880,7 @@
     for name in ["one", "two"] {
       let url = directory.appending(path: name)
       try JSONEncoder().encode(Mailbox.File(revision: 0, document: seed.document)).write(to: url)
-      let owner = scope(name)
+      let owner = scope(.init(stringLiteral: name))
       let provider = ArchiveTranscript(scope: owner, target: "132", replies: [.ok])
       let mailbox = Mailbox(scope: owner, provider: provider, url: url)
       let worker = MailboxWorker(mailbox: mailbox, profile: "personal")
@@ -901,7 +896,7 @@
     #expect(!inbox.allows(.goToArchive))
     let watch = Task { await inbox.observe() }
     defer { watch.cancel() }
-    while inbox.model.snapshot == nil { try await Task.sleep(for: .milliseconds(5)) }
+    try await waitUntil { inbox.model.snapshot != nil }
     let id = try #require(
       inbox.model.snapshot?.rows.first { $0.id.thread.scope.connection.id == "two" }?.id)
     inbox.model.select(id)
@@ -911,7 +906,7 @@
     #expect(inbox.showingArchive && inbox.selectedID == nil)
     let archive = Task { await inbox.observe() }
     defer { archive.cancel() }
-    while inbox.place == nil { try await Task.sleep(for: .milliseconds(5)) }
+    try await waitUntil { inbox.place != nil }
     let rows = try #require(inbox.model.snapshot?.rows)
     #expect(rows.map(\.message.id) == ["132"])
     let archived = try #require(rows.first?.id)
@@ -924,7 +919,7 @@
       MacInbox(profile: "personal", connections: accounts, restoring: place))
     let reopened = Task { await restored.observe() }
     defer { reopened.cancel() }
-    while restored.model.snapshot == nil { try await Task.sleep(for: .milliseconds(5)) }
+    try await waitUntil { restored.model.snapshot != nil }
     #expect(restored.showingArchive && restored.selectedID == archived)
     restored.choose(2)
     #expect(!restored.showingArchive)
@@ -943,7 +938,7 @@
     for name in ["one", "two"] {
       let url = directory.appending(path: name)
       try JSONEncoder().encode(Mailbox.File(revision: 0, document: seed.document)).write(to: url)
-      let owner = scope(name)
+      let owner = scope(.init(stringLiteral: name))
       let provider = ArchiveTranscript(scope: owner, target: "132", replies: [.ok])
       let mailbox = Mailbox(scope: owner, provider: provider, url: url)
       let worker = MailboxWorker(mailbox: mailbox, profile: "personal")
@@ -960,20 +955,21 @@
 
     let inbox = try #require(MacInbox(profile: "personal", connections: accounts))
     let watch = Task { await inbox.observe() }
-    while inbox.model.snapshot == nil { try await Task.sleep(for: .milliseconds(5)) }
+    try await waitUntil { inbox.model.snapshot != nil }
     watch.cancel()
     let rows = try #require(inbox.model.snapshot?.rows)
-    for name in ["one", "two"] {
+    for name: MailboxScope.Connection.ID in ["one", "two"] {
       let unread = rows.count { $0.id.thread.scope.connection.id == name && $0.message.unread }
       #expect(inbox.unread[name] == unread)
     }
 
     // Archive is a Favorites view over every mailbox: only the second archived 132.
     inbox.go(.unified(.archive))
-    #expect(inbox.title == "Archive" && inbox.selectedID == nil)
+    // This window has no catalog directory, so its title is the catalog key.
+    #expect(inbox.title == "mailboxes.archive" && inbox.selectedID == nil)
     let archive = Task { await inbox.observe() }
     defer { archive.cancel() }
-    while inbox.place == nil { try await Task.sleep(for: .milliseconds(5)) }
+    try await waitUntil { inbox.place != nil }
     let archived = try #require(inbox.model.snapshot?.rows.first { $0.message.id == "132" }?.id)
     #expect(archived.thread.scope.connection.id == "two")
     inbox.model.select(archived)
@@ -990,7 +986,7 @@
     #expect(restored.destination == .unified(.archive))
     let reopened = Task { await restored.observe() }
     defer { reopened.cancel() }
-    while restored.selectedID == nil { try await Task.sleep(for: .milliseconds(5)) }
+    try await waitUntil { restored.selectedID != nil }
     #expect(restored.selectedID == archived)
     restored.run(.allInboxes)
     #expect(restored.destination == .allInboxes && restored.selectedID == nil)
@@ -1010,7 +1006,7 @@
       ))
     let sharedWatch = Task { await shared.observe() }
     defer { sharedWatch.cancel() }
-    while shared.selectedID == nil { try await Task.sleep(for: .milliseconds(5)) }
+    try await waitUntil { shared.selectedID != nil }
     #expect(shared.selectedID == archived)
     // A view this window cannot show opens All Inboxes without the selection.
     let unknown = try #require(
@@ -1019,7 +1015,7 @@
       ))
     let unknownWatch = Task { await unknown.observe() }
     defer { unknownWatch.cancel() }
-    while unknown.place == nil { try await Task.sleep(for: .milliseconds(5)) }
+    try await waitUntil { unknown.place != nil }
     #expect(unknown.destination == .allInboxes && unknown.place?.selected == nil)
     // A label the provider removed shows, and is saved as, its mailbox's Inbox.
     let removed = try #require(
@@ -1029,7 +1025,7 @@
     #expect(removed.destination == .mailbox(1, folder: "Label_Removed"))
     let removedWatch = Task { await removed.observe() }
     defer { removedWatch.cancel() }
-    while removed.place == nil { try await Task.sleep(for: .milliseconds(5)) }
+    try await waitUntil { removed.place != nil }
     #expect(removed.destination == .mailbox(1, folder: nil) && removed.place?.view.folder == nil)
 
     // A restored Pins window whose Pins cannot be read offers Try Again.
@@ -1044,7 +1040,7 @@
     vault.fails = false
     let retry = Task { await pinsWindow.observe() }
     defer { retry.cancel() }
-    while pinsWindow.model.snapshot == nil { try await Task.sleep(for: .milliseconds(5)) }
+    try await waitUntil { pinsWindow.model.snapshot != nil }
     #expect(pinsWindow.model.snapshot?.rows.isEmpty == true)
   }
 
@@ -1113,7 +1109,7 @@
     var replay: [Observation] = []
     var recoveredOfflineArchive = false
     var reconciledLostUndo = false
-    var pendingRestart: (connection: String, state: Observation)?
+    var pendingRestart: (connection: MailboxScope.Connection.ID, state: Observation)?
 
     for scenario in trace.cases {
       let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)

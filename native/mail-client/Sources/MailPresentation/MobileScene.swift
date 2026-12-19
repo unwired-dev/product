@@ -6,16 +6,19 @@ import Observation
 
 /// Notification payloads are locators, never authority to read a mailbox or send mail.
 nonisolated public enum MailDestination: Equatable, Sendable {
-  case message(account: String, connection: String, epoch: String, message: String)
-  case reminder(account: String, draft: String)
+  case message(
+    account: String, connection: MailboxScope.Connection.ID, epoch: String, message: String)
+  case reminder(account: String, draft: Draft.ID)
   case link(URL)
 
   public init?(notification: [AnyHashable: Any]) {
     guard let account = notification["account"] as? String, !account.isEmpty else { return nil }
-    if let draft = notification["draft"] as? String, !draft.isEmpty {
+    if let draft = (notification["draft"] as? String).flatMap(Draft.ID.init) {
       self = .reminder(account: account, draft: draft)
     } else {
-      guard let connection = notification["connection"] as? String, !connection.isEmpty,
+      guard
+        let connection = (notification["connection"] as? String).flatMap(
+          MailboxScope.Connection.ID.init),
         let epoch = notification["epoch"] as? String, !epoch.isEmpty,
         let message = notification["message"] as? String, !message.isEmpty
       else { return nil }
@@ -25,7 +28,7 @@ nonisolated public enum MailDestination: Equatable, Sendable {
 }
 
 extension Draft.Sender {
-  var choiceID: [String] { [connection, address] }
+  var choiceID: [String] { [connection.rawValue, address] }
 
   // Same allow-list as mail-core's withMailLink. A link cannot choose From or a reply thread.
   func message(link: URL) throws -> Draft {
@@ -43,7 +46,7 @@ extension Draft.Sender {
     }
     draft.subject = values("subject").first?.replacing(#/\R+/#, with: " ") ?? ""
     draft.body = Draft.paragraphs(
-      (values("body").first ?? "").replacingOccurrences(of: "\u{fffc}", with: ""))
+      (values("body").first ?? "").replacing(scalar: "\u{fffc}", with: ""))
     return draft
   }
 }
@@ -56,7 +59,9 @@ extension InboxConnection {
   // Scene restoration lives outside the vault. Never write an address, query or mail identifier there.
   func bookmark(_ message: String? = nil) -> String {
     let scope = worker.scope
-    return digest([scope.account.id, profile, scope.connection.id, scope.connection.epoch, message])
+    return digest([
+      scope.account.id, profile, scope.connection.id.rawValue, scope.connection.epoch, message,
+    ])
   }
 
   var profileBookmark: String { digest([worker.scope.account.id, profile]) }
@@ -185,6 +190,7 @@ struct InboxFilter: Equatable {
   public var senderRevision: String? { senderRevisions?[activeProfile] }
   private var aliases: [MailboxScope: [Draft.Sender]] = [:]
   private var knownAliases: [MailboxScope: [Draft.Sender]] = [:]
+  private var aliasRevision = 0
   let outbox: OutboxProcessor?
   private(set) var index = 0
   private(set) var inbox: InboxModel
@@ -295,7 +301,7 @@ struct InboxFilter: Equatable {
     if let profile = try? preferences?.profiles().first(where: { $0.id == activeProfile }) {
       return profile.name
     }
-    return hasAccount ? catalog.text("profiles.primary") : "Personal"
+    return catalog.text(hasAccount ? "profiles.primary" : "profiles.sample")
   }
 
   public func senderDescription(_ sender: Draft.Sender) -> String {
@@ -316,14 +322,30 @@ struct InboxFilter: Equatable {
     profileMailboxes.filter(\.canSend).flatMap { [$0.sender] + (aliases[$0.worker.scope] ?? []) }
   }
 
+  /// Lists a verified alias at once, in Sending Identities and in From.
+  public func add(_ alias: Draft.Sender, in scope: MailboxScope) {
+    guard !retired else { return }
+    aliasRevision += 1
+    func adding(_ list: [Draft.Sender]?) -> [Draft.Sender] {
+      (list ?? []).filter { $0.address.lowercased() != alias.address.lowercased() } + [alias]
+    }
+    aliases[scope] = adding(aliases[scope]).sorted { $0.address < $1.address }
+    knownAliases[scope] = adding(knownAliases[scope])
+    composer?.senders = senders
+  }
+
   public func refreshSenders() async {
     guard let outbox else { return }
     let profile = connection.profileBookmark
     for mailbox in profileMailboxes where mailbox.canSend {
       let scope = mailbox.worker.scope
+      let revision = aliasRevision
       let choices = try? await outbox.aliases(in: scope)
       guard !retired, !Task.isCancelled, profile == connection.profileBookmark else { return }
-      aliases[scope] = choices?.current ?? []
+      // This answer may predate an alias verified while it was read.
+      guard revision == aliasRevision else { return await refreshSenders() }
+      // A failed read keeps the list: the Outbox checks the alias again before each send.
+      aliases[scope] = choices?.current ?? aliases[scope] ?? []
       if let choices {
         var seen = Set<String>()
         let earlier = knownAliases[scope] ?? []
@@ -615,7 +637,8 @@ struct InboxFilter: Equatable {
       ["message", "thread"].contains(kind),
       path.count == 1, let id = path[0].removingPercentEncoding, !id.isEmpty,
       Set(items.map(\.name)).count == items.count,
-      let mailbox = items.first(where: { $0.name == "mailbox" })?.value,
+      let mailbox = items.first(where: { $0.name == "mailbox" })?.value
+        .flatMap(MailboxScope.Connection.ID.init),
       items.allSatisfy({
         $0.name == "mailbox" || ($0.name == "profileId" && $0.value == profile)
           || ($0.name == "folder" && $0.value == "INBOX")
@@ -664,7 +687,7 @@ struct InboxFilter: Equatable {
     }
     let sender = mailbox.sender.receiving(headers, among: identities)
     let draft = sender.response(
-      kind, message: message.id, thread: message.threadId,
+      kind, message: message.id, thread: message.thread,
       subject: message.subject, headers: headers, received: message.receivedAt,
       readable: body.plainText,
       identities: identities.map(\.address), files: reader?.attachments ?? [])
@@ -688,7 +711,7 @@ struct InboxFilter: Equatable {
     } catch { return nil }
   }
 
-  func answerRecovery(id: String, profile: String, restore: Bool) {
+  func answerRecovery(id: Draft.ID, profile: String, restore: Bool) {
     guard recoveryProfile == profile else { return }
     if restore { open(id: id, recovering: true); return }
     opening = true
@@ -700,7 +723,7 @@ struct InboxFilter: Equatable {
   }
 
   func open(
-    new: Draft? = nil, id: String? = nil, recovering: Bool = false, reminder: Bool = false,
+    new: Draft? = nil, id: Draft.ID? = nil, recovering: Bool = false, reminder: Bool = false,
     forwarding: [@Sendable () async throws -> Data]? = nil
   ) {
     guard !retired, !opening, composer == nil else { return }

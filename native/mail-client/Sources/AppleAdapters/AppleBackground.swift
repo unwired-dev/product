@@ -2,7 +2,9 @@ import Foundation
 import MailDomain
 
 extension AppleSession {
-  public func pushRoute(_ hint: String) -> String? { try? vault.pushRoute(hint) }
+  public func pushRoute(_ hint: String) -> MailboxScope.Connection.ID? {
+    (try? vault.pushRoute(hint)).flatMap(MailboxScope.Connection.ID.init)
+  }
 
   public func registerPush(_ token: Data?) async throws {
     guard let topic = Bundle.main.object(forInfoDictionaryKey: "UnwiredGmailTopic") as? String

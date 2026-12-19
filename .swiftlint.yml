@@ -86,6 +86,16 @@ custom_rules:
     regex: '\bTask\.sleep\(nanoseconds:'
     excluded_match_kinds: [comment, doccomment, string]
     message: Use Task.sleep(for:).
+  string_replacing:
+    regex: '\breplacingOccurrences\b'
+    excluded: native/private-inbox/bridge/
+    excluded_match_kinds: [comment, doccomment, string]
+    message: Use replacing(_:with:), or replacing(scalar:with:) where the result must not contain the text.
+  url_appending:
+    regex: '\bappendingPathComponent\b'
+    excluded: native/private-inbox/bridge/
+    excluded_match_kinds: [comment, doccomment, string]
+    message: Use appending(path:).
   foreground_style:
     regex: '\.foregroundColor\('
     excluded_match_kinds: [comment, doccomment, string]
@@ -106,3 +116,9 @@ custom_rules:
     regex: '\bUIScreen\.main\b'
     excluded_match_kinds: [comment, doccomment, string]
     message: Measure the container with containerRelativeFrame, onGeometryChange or visualEffect.
+  interface_catalog_text:
+    # A literal, or a ternary that picks one, as the visible or spoken text. Empty labels stay allowed.
+    regex: '(\b(Text|Button|Label|Menu|Picker|Toggle|TextField|SecureField|Section|LabeledContent|ContentUnavailableView|ProgressView|Link|DisclosureGroup|Tab|KeyCap)\(\s*|\.(accessibility(Label|Value|Hint)|navigationTitle|help|alert|confirmationDialog|setAccessibilityLabel)\(\s*|\.accessibilityAction\(\s*named:\s*|\.accessibilityLabel\s*=\s*)(verbatim:\s*)?([^(),"{}]*\?\s*([^()"{},]*:\s*)?)?"(?!"(?!"))'
+    included: native/mail-client/Sources/MailPresentation/
+    excluded_match_kinds: [comment, doccomment]
+    message: Use InterfaceCatalog for visible and spoken text.

@@ -1193,7 +1193,7 @@ public actor MailboxWorker {
 // the worker that owns the vault handle, even across a generation change.
 actor BodyReads {
   static let shared = BodyReads()
-  private var active = [String: [String: Int]]()
+  private var active = [String: [MailboxScope.Connection.ID: Int]]()
   private var interactive = [String: Int]()
   private var waiting = [String: [CheckedContinuation<Void, Never>]]()
 
@@ -1263,7 +1263,7 @@ actor ReadScheduler {
   }
   enum BodyKey: Hashable {
     case cache(String, readOnly: Bool)
-    case gmail(id: String, thread: String, receivedAt: String)
+    case gmail(id: String, thread: ProviderThread.ID?, receivedAt: String)
   }
   private var bodies = [BodyKey: BodyLoad]()
 

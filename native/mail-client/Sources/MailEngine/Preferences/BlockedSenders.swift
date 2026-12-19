@@ -49,7 +49,8 @@ struct BlockedSenders {
   }
 
   private struct Receipt: Codable {
-    let connection, address, receivedAt: String
+    let connection: MailboxScope.Connection.ID
+    let address, receivedAt: String
   }
 
   private struct Document: Codable {
