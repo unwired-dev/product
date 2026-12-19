@@ -815,6 +815,15 @@
     try await receive(
       .message(account: "other", connection: connection, epoch: "1", message: "300"), "")
     #expect(scene.failure && inbox.selection == nil)
+    // A listed message that arrives while a missing one is looked up opens without the alert.
+    let newest = try #require(listed.first)
+    scene.failure = false
+    scene.receive(
+      .message(account: "account", connection: connection, epoch: "1", message: "absent"))
+    scene.receive(
+      .message(account: "account", connection: connection, epoch: "1", message: newest.id.message))
+    try await Task.sleep(for: .milliseconds(200))
+    #expect(inbox.selection == newest.id && !scene.failure)
     #expect(inbox.snapshot?.rows.map(\.id) == listed.map(\.id))
     scene.retire()
   }

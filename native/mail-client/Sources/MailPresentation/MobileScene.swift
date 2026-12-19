@@ -377,7 +377,6 @@ struct InboxFilter: Equatable {
   private var retired = false
   private var pending: Route?
   private var requested: (id: String, thread: Bool)?
-  private var revealing = 0
   private var restored: String?
 
   public init(
@@ -475,13 +474,13 @@ struct InboxFilter: Equatable {
       inbox.select(row?.id)
       failure = false
       guard row == nil else { return }
-      // Older or moved mail is not listed. Look it up in the connection's saved mail.
-      revealing += 1
-      let attempt = revealing, inbox = inbox, since = inbox.selections
+      // Older or moved mail is not listed. Look it up in the connection's saved mail. Any later
+      // selection, as by another destination, navigation or retirement, supersedes the lookup.
+      let inbox = inbox, since = inbox.selections
       Task {
         let found = await inbox.reveal(
           requested.id, thread: requested.thread, in: connection.worker.scope, since: since)
-        if !found, attempt == revealing, inbox === self.inbox, !retired { failure = true }
+        if !found, inbox.selections == since, inbox === self.inbox, !retired { failure = true }
       }
     } else if let restored {
       self.restored = nil
