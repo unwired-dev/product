@@ -1536,6 +1536,7 @@
     ) {
       let entry = replacementEntry
       replaced = false
+      replacement?.mismatch = false
       #if REGISTRATION
         guard !busy, let window = anchor.window, let adapter = session.adapter else { return }
         busy = true
@@ -1568,7 +1569,10 @@
             case (let shown?, SyncFailure.rejected): show(shown, mismatch: true)
             case (let shown?, _):
               let pending = try? adapter.replacementKey()
-              if pending.map({ $0.submitted && $0.key == shown.key }) ?? true {
+              // A failed read may hide a sent key, unless a prepared removal is what blocks it.
+              if pending.map({ $0.submitted && $0.key == shown.key })
+                ?? ((try? adapter.preparedRemoval(account: account.account)) == nil)
+              {
                 show(shown, mismatch: false)
               } else if case SessionFailure.cancelled = error {
                 return
