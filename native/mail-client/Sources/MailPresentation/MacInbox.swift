@@ -72,13 +72,17 @@
     let inbox: MacInbox
     let colors: MailColors
     @State private var frame = CGRect.zero
+    @State private var open = false
 
     var body: some View {
       let catalog = inbox.catalog
       let details = inbox.profiles?[inbox.profile]
       let name = inbox.profiles?.name(inbox.profile) ?? inbox.profile
       Button {
+        // Returns when the menu closes.
+        open = true
         inbox.showProfiles(frame)
+        open = false
       } label: {
         HStack(spacing: 8) {
           MacProfileAvatar(name: name, icon: details?.icon, color: details?.color, size: 22)
@@ -87,10 +91,9 @@
           Image(systemName: "chevron.down").font(.system(size: 10))
             .foregroundStyle(colors.secondary).accessibilityHidden(true)
         }.padding(.horizontal, 8).frame(height: 28)
-          .background(colors.quiet, in: .rect(cornerRadius: 6))
           .contentShape(Rectangle())
       }
-      .buttonStyle(SwitcherStyle())
+      .buttonStyle(SwitcherStyle(open: open, colors: colors))
       .onGeometryChange(for: CGRect.self) {
         $0.frame(in: .global)
       } action: {
@@ -109,9 +112,13 @@
 
   /// Keeps the label's color while its menu is open and deepens the fill instead.
   private struct SwitcherStyle: ButtonStyle {
+    let open: Bool
+    let colors: MailColors
+
     func makeBody(configuration: Configuration) -> some View {
       configuration.label.background(
-        Color.primary.opacity(configuration.isPressed ? 0.06 : 0), in: .rect(cornerRadius: 6))
+        open || configuration.isPressed ? colors.selection : colors.quiet,
+        in: .rect(cornerRadius: 6))
     }
   }
 

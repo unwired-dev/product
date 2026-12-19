@@ -142,6 +142,8 @@ extension UnwiredMac: NSMenuItemValidation {
       let item = menu.addItem(
         withTitle: name, action: #selector(profileCommand(_:)), keyEquivalent: "")
       item.target = self
+      item.attributedTitle = NSAttributedString(
+        string: name, attributes: [.font: NSFont.systemFont(ofSize: 13, weight: .semibold)])
       item.representedObject = (host, profile.id)
       item.state = profile.id == current ? .on : .off
       item.subtitle = profiles.detail(profile.id, unread: 0)
@@ -154,6 +156,7 @@ extension UnwiredMac: NSMenuItemValidation {
       items[profile.id] = item
     }
     menu.addItem(.separator())
+    let symbolColor = NSColor(MailColors(scheme: dark ? .dark : .light).secondary)
     for (title, symbol, action) in [
       ("profiles.new", "plus", #selector(newProfile(_:))),
       ("profiles.manage", "gearshape", #selector(manageProfiles(_:))),
@@ -161,7 +164,8 @@ extension UnwiredMac: NSMenuItemValidation {
       let item = menu.addItem(withTitle: catalog.text(title), action: action, keyEquivalent: "")
       item.target = self
       item.representedObject = host
-      item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+      item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
+        .withSymbolConfiguration(.init(paletteColors: [symbolColor]))
       item.preferredImageVisibility = .visible
     }
     // The counts arrive while the menu is open, so reading saved mail never delays it.
@@ -175,8 +179,9 @@ extension UnwiredMac: NSMenuItemValidation {
         item.subtitle = profiles.detail(id, unread: unread)
       }
     }
+    // AppKit draws the menu 5pt above this point. The frame leaves 6pt below the switcher.
     menu.popUp(
-      positioning: nil, at: NSPoint(x: frame.minX, y: frame.maxY + 6),
+      positioning: nil, at: NSPoint(x: frame.minX - 4, y: frame.maxY + 11),
       in: host.window.contentView)
     counting.cancel()
   }

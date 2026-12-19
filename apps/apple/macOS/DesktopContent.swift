@@ -432,12 +432,14 @@ private struct DesktopSettings: View {
                 .foregroundStyle(colors.secondary)
             }
             Spacer()
-            if profile.id == startup {
-              Text(catalog.text("profiles.startup")).fontWeight(.medium)
-                .foregroundStyle(colors.secondary)
+            HStack(spacing: 8) {
+              if profile.id == startup {
+                Text(catalog.text("profiles.startup")).fontWeight(.medium)
+                  .foregroundStyle(colors.secondary)
+              }
+              Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold))
+                .frame(width: 8).foregroundStyle(.tertiary).accessibilityHidden(true)
             }
-            Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold))
-              .foregroundStyle(.tertiary).accessibilityHidden(true)
           }.frame(minHeight: 52)
         }
         .buttonStyle(SettingsRowStyle())
