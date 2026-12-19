@@ -183,6 +183,8 @@ final class UnwiredMac: NSObject, NSApplicationDelegate, NSWindowRestoration {
         record(event.type == .leftMouseUp ? "mouse-up" : "mouse-down", event.timestamp * 1000)
         return event
       }
+      // The pilot's stall probe times the main actor from outside it, so it must inherit nothing
+      // from the main actor: a stalled main actor would otherwise also stop the probe's clock.
       Task.detached {
         while !Task.isCancelled {
           let start = now()

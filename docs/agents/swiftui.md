@@ -15,6 +15,10 @@ write it.
   reads state and sends commands.
 - **Changes:** react with `onChange(of:initial:_:)` in its two-value or
   no-value form.
+- **Lists:** a `ForEach` identifies each row by a property of its element, such
+  as an `Identifiable` ID, never by its position, and a selection stores that
+  ID. Otherwise a reorder, insertion or removal moves state, focus and
+  animation to another row.
 - **Text:** user-visible text comes from the shared catalogs through
   `InterfaceCatalog` ([localization](../localization.md)). Message content is
   never a key. SwiftLint's `interface_catalog_text` rejects literals passed
