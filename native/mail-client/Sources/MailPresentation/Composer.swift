@@ -224,6 +224,7 @@ extension ComposerModel.Problem {
     case .address: label("sendRefused.addresses")
     case .attachment: label("sendRefused.assets")
     case .sender: label("sendRefused.sender")
+    case .sentFolder: label("sendRefused.sent-folder")
     case .editor: label("save.failed")
     case .save(.discard): label("discardBlocked")
     case .moved: label("sendRefused.conflict")

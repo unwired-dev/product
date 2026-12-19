@@ -145,13 +145,13 @@ import SwiftUI
         do { try await self.openDraft(.existing(draft)) } catch { self.showFailure() }
       }
     }
-    outgoing.openRefused = { [weak self, weak mail] draft in
+    outgoing.openRefused = { [weak self, weak mail] draft, reason in
       guard let self, self.mail === mail, profile == id else { return }
       Task {
         guard await self.finishDraft(), self.profile == id, self.mail === mail else { return }
         do {
           try await self.openDraft(.existing(draft))
-          self.composer?.explainRefusedSend()
+          self.composer?.explainRefusedSend(reason)
         } catch { self.showFailure() }
       }
     }
@@ -436,7 +436,7 @@ import SwiftUI
   }
 
   private func confirm(_ question: MacOutgoing.Question) async -> Bool {
-    guard !blocked else { return false }
+    guard !blocked, let mail, let inbox else { return false }
     let alert = NSAlert()
     alert.messageText = question.title
     alert.informativeText = question.detail
@@ -446,7 +446,9 @@ import SwiftUI
     action.hasDestructiveAction = question.destructive
     alert.addButton(withTitle: catalog.text("common.cancel")).keyEquivalent = "\u{1b}"
     let answer = await alert.beginSheetModal(for: window)
-    return answer == .alertFirstButtonReturn && !closed && mail === MacRuntime.shared.mail
+    // The account may have connected again while the question was open.
+    return answer == .alertFirstButtonReturn && !closed && self.inbox === inbox
+      && self.mail === mail && mail === MacRuntime.shared.mail
   }
 
   private func returnDestination(_ profile: String) -> DesktopWindow? {

@@ -306,10 +306,14 @@
             Button {
               model.open(draft)
             } label: {
-              text.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+              // A Draft without text still needs somewhere to click.
+              text.frame(maxWidth: .infinity, minHeight: 22, alignment: .topLeading)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain).pointerStyle(.horizontalText)
             .accessibilityHint(catalog.text("outbox.editDraft"))
+            .accessibilityLabel(
+              Text(paragraphs.isEmpty ? catalog.text("drafts.body") : paragraphs.joined(separator: "\n")))
           } else {
             text.textSelection(.enabled)
           }
@@ -320,10 +324,13 @@
       .foregroundStyle(colors.primary)
     }
 
+    // An empty block is a gap between paragraphs, as in the composer.
+    private var paragraphs: [String] {
+      draft.body.map(MacOutgoing.text).split(separator: "").map { $0.joined(separator: "\n") }
+    }
+
     private var text: some View {
-      // An empty block is a gap between paragraphs, as in the composer.
-      let paragraphs = draft.body.map(MacOutgoing.text).split(separator: "")
-        .map { $0.joined(separator: "\n") }
+      let paragraphs = paragraphs
       return VStack(alignment: .leading, spacing: 18) {
         ForEach(paragraphs.indices, id: \.self) { Text(paragraphs[$0]) }
       }.font(.title3).lineSpacing(4).multilineTextAlignment(.leading)

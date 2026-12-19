@@ -12,7 +12,7 @@
     private let suite = UUID().uuidString
     private var runtime: RefreshCoordinator?
     var reminders = [Draft.ID: DraftReminder]()
-    var opened = [Draft](), refused = [Draft](), questions = [MacOutgoing.Question]()
+    var opened = [Draft](), refused = [Draft](), reasons = [any Error](), questions = [MacOutgoing.Question]()
     var confirms = true
 
     func outgoing() throws -> MacOutgoing {
@@ -29,12 +29,21 @@
       let outgoing = MacOutgoing(profile: "personal", runtime: runtime, catalog: catalog) {
         self.opened.append($0)
       }
-      outgoing.openRefused = { self.refused.append($0) }
+      outgoing.openRefused = {
+        self.refused.append($0)
+        self.reasons.append($1)
+      }
       outgoing.confirm = {
         self.questions.append($0)
         return self.confirms
       }
       return outgoing
+    }
+
+    /// A second window over the same account.
+    func another(_ outgoing: MacOutgoing) -> MacOutgoing {
+      MacOutgoing(
+        profile: "personal", runtime: runtime!, catalog: outgoing.catalog, open: { _ in })
     }
 
     /// Sends one message into `answer` and shows the Outbox.
@@ -161,6 +170,7 @@
     await outgoing.perform(.retry, on: entry)
     #expect(outgoing.entries.isEmpty && outgoing.drafts.count == 1)
     #expect(window.refused == outgoing.drafts && window.opened.isEmpty)
+    #expect(window.reasons.map { $0 as? DeliveryFailure } == [.authorization])
     #expect(window.vault.submissions.count == 1)
   }
 
@@ -175,6 +185,32 @@
       try await window.vault.reopen().retry(entry, profile: "personal")
     }
     #expect(outgoing.entries == [entry] && window.vault.submissions.isEmpty)
+    window.confirms = false
+    await outgoing.perform(.delete, on: entry)
+    #expect(
+      window.questions.map(\.detail) == [
+        "Gmail may already have sent this message. Deleting it here doesn’t take it back."
+      ])
+  }
+
+  @Test @MainActor func macTryAgainLeavesOtherSelectionsAndWindowsInPlace() async throws {
+    let window = Window()
+    defer { window.close() }
+    let (outgoing, entry) = try await window.outbox(.tooLarge)
+    let other = window.another(outgoing)
+    other.folder = .outbox
+    await other.reload()
+    window.vault.primaryAddress = "primary@example.org"
+    window.vault.verifiedAliases = ["from@example.org"]
+    window.vault.onAliases = {
+      await other.reload()
+      #expect(other.entries.isEmpty && other.folder == .outbox)
+      outgoing.folder = .drafts
+      outgoing.selection = "another-draft"
+    }
+    await outgoing.perform(.retry, on: entry)
+    #expect(outgoing.entries.map(\.state) == [.waiting])
+    #expect(outgoing.folder == .drafts && outgoing.selection == "another-draft")
   }
 
   @Test(arguments: [false, true]) @MainActor func macDeleteRemovesAnUnsentMessageOnceConfirmed(

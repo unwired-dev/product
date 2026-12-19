@@ -10,6 +10,7 @@ import UniformTypeIdentifiers
   public enum Action { case close, discard, save, send, expand }
   enum Problem: Equatable {
     case recipient, missing, address, attachment, sender, save(Action), editor, send, moved
+    case sentFolder
   }
 
   let session: DraftSession
@@ -83,7 +84,9 @@ import UniformTypeIdentifiers
     }
 
     /// Says why Try Again could not send the Draft that this composer opened.
-    public func explainRefusedSend() { problem = sendProblem ?? .send }
+    public func explainRefusedSend(_ reason: any Error) {
+      problem = sendProblem ?? (reason as? DeliveryFailure == .sentFolder ? .sentFolder : .send)
+    }
 
     public var commands: (() -> Void)?
     public enum Command: CaseIterable { case send, attach, copies, discard }

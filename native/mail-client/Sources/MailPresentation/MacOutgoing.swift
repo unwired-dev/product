@@ -18,7 +18,7 @@
     let catalog: InterfaceCatalog
     let open: (Draft) -> Void
     /// Opens a Draft that Try Again returned and Send then refused.
-    public var openRefused: (Draft) -> Void = { _ in }
+    public var openRefused: (Draft, any Error) -> Void = { _, _ in }
     public var confirm: (Question) async -> Bool = { _ in false }
     public var openNotificationSettings: () -> Void = {}
     private(set) var drafts = [Draft]()
@@ -75,8 +75,7 @@
         notificationsOff = !allowed
         entries = pending
         if let refused, !pending.contains(refused.entry) { self.refused = nil }
-        // Try Again takes a message out for a moment before its new attempt joins the Outbox.
-        if pending.isEmpty && folder == .outbox && working.isEmpty {
+        if pending.isEmpty && folder == .outbox && !runtime.outbox.retrying {
           folder = nil
           outboxEmptied?()
         }
@@ -130,7 +129,15 @@
         case .retry:
           let (draft, next) = try await runtime.outbox.retry(
             entry, profile: profile, acknowledgingUnknown: uncertain)
-          if let next { selection = next.id } else { openRefused(draft) }
+          switch next {
+          case .success(let next):
+            // The person may have moved on while Send checked the message.
+            if folder == .outbox, selection == entry.id { selection = next.id }
+          case .failure(let reason):
+            openRefused(draft, reason)
+            // Another window that shows an empty Outbox was waiting for this attempt.
+            runtime.outgoingChanged?()
+          }
         case .delete:
           try await runtime.outbox.delete(
             entry, profile: profile, acknowledgingUnknown: uncertain)
@@ -143,8 +150,10 @@
     private func question(_ action: Action, _ entry: OutboxEntry) -> Question? {
       guard entry.state == .unknown else {
         guard action == .delete else { return nil }
+        // The device that claimed this message may have sent it.
+        let detail = entry.problem == .claimed ? "unknown.deleting" + suffix(entry) : "deleteDetail"
         return Question(
-          title: catalog.text("outbox.deleteTitle"), detail: catalog.text("outbox.deleteDetail"),
+          title: catalog.text("outbox.deleteTitle"), detail: catalog.text("outbox." + detail),
           action: catalog.text("outbox.delete"), destructive: true)
       }
       let (detail, label) =
