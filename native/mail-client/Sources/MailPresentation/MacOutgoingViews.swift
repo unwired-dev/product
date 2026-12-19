@@ -321,10 +321,11 @@
     }
 
     private var text: some View {
-      VStack(alignment: .leading, spacing: 17) {
-        ForEach(draft.body.indices, id: \.self) { index in
-          Text(MacOutgoing.text(draft.body[index]))
-        }
+      // An empty block is a gap between paragraphs, as in the composer.
+      let paragraphs = draft.body.map(MacOutgoing.text).split(separator: "")
+        .map { $0.joined(separator: "\n") }
+      return VStack(alignment: .leading, spacing: 18) {
+        ForEach(paragraphs.indices, id: \.self) { Text(paragraphs[$0]) }
       }.font(.title3).lineSpacing(4).multilineTextAlignment(.leading)
     }
 
