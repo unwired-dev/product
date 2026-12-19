@@ -260,8 +260,10 @@ private struct ComposeForm: View {
       let colors = MailColors(scheme: scheme)
       return VStack(spacing: 0) {
         HStack(spacing: 11.5) {
+          // At the accessibility sizes the glass circle outgrows 40×44, so the row grows with it.
           close.labelStyle(.iconOnly).buttonBorderShape(.circle).controlSize(.large).frame(
-            width: 40, height: 44)
+            width: typeSize.isAccessibilitySize ? nil : 40,
+            height: typeSize.isAccessibilitySize ? nil : 44)
           Text(title).fontWeight(.semibold).foregroundStyle(colors.primary).lineLimit(1)
             .frame(maxWidth: .infinity)
           CommandInput(scene: scene, composer: true).frame(width: 200)
