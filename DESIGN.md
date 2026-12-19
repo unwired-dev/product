@@ -840,6 +840,10 @@ form accessories, keyboards, status bar).
   `status/destructive` error, not an alert
   ([iPhone](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3213-404),
   [iPad](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3214-842)).
+- **Verify Alias on iPhone and iPad:** the sheet first asks for the address, then for
+  the code. Each failure is an inline `status/destructive` message under the fields
+  ([iPhone](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3242-1845),
+  [iPad](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3246-5521)).
 - **Icons:** SF Symbols only, regular weight, tinted with a color token. The
   approved compose Writing tools control uses `sparkles`; other controls never use
   sparkle or "AI" iconography. A provider tile in Add a Mailbox shows an SF

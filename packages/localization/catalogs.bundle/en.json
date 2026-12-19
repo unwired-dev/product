@@ -574,6 +574,30 @@
       }
     }
   },
+  "aliasVerification": {
+    "row": "Verify a Manual Alias",
+    "open": "Verify…",
+    "title": "Verify Alias",
+    "intro": "Unwired Mail sends a message from this address to itself, with a code to enter here.",
+    "address": "Address",
+    "sendWith": "Send With",
+    "send": "Send Code",
+    "hint": "Use an address this account is allowed to send from. The message goes from the address to itself, so it arrives wherever that address delivers.",
+    "privacy_iphone": "The code is made on this iPhone and is never sent to Unwired.",
+    "privacy_ipad": "The code is made on this iPad and is never sent to Unwired.",
+    "sending": "Sending from {{address}} to itself…",
+    "enterCode": "Enter the code from the message sent to {{address}}.",
+    "sent": "Sent. Look for “Unwired Mail verification code” in the mailbox that receives {{address}}.",
+    "code": "Code",
+    "verify": "Verify",
+    "mismatch": "That code doesn’t match. Enter the code from the latest message.",
+    "expired": "That code no longer works. Choose Send Again to get a new one.",
+    "exhausted": "That’s too many wrong codes. Choose Send Again to get a new one.",
+    "notSent": "The message wasn’t sent. Check the address and your connection, then try again.",
+    "notSaved": "The alias wasn’t saved. Check your connection, then choose Verify again.",
+    "resendPrompt": "No message?",
+    "resend": "Send Again"
+  },
   "remoteContent": {
     "title": "Remote Content",
     "description": "Loading remote images shows the sender your device’s IP address and when you opened a message. Known tracking pixels are never loaded. These choices apply to this device only.",

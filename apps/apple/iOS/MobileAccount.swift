@@ -6,6 +6,9 @@
   import MailPresentation
   import SwiftUI
   import UserNotifications
+  #if PILOT_TESTING
+    import MailScenarios
+  #endif
 
   #if REGISTRATION
     private var catalog: InterfaceCatalog { ApplicationSession.shared.catalog }
@@ -46,6 +49,21 @@
         )
         .opacity(configuration.isPressed ? 0.6 : 1)
         .padding(.vertical, reach).contentShape(.rect).padding(.vertical, -reach)
+    }
+  }
+
+  // The iPad frames fade a disabled default button, where the system turns it grey.
+  private struct AccentButton: ButtonStyle {
+    let colors: AccountColors
+    @Environment(\.isEnabled) private var enabled
+
+    func makeBody(configuration: Configuration) -> some View {
+      configuration.label
+        .padding(.horizontal, 14).frame(minHeight: 32)
+        .background(colors.accent, in: .rect(cornerRadius: 8))
+        .compositingGroup()
+        .opacity(enabled ? (configuration.isPressed ? 0.6 : 1) : 0.4)
+        .padding(.vertical, 6).contentShape(.rect).padding(.vertical, -6)
     }
   }
 
@@ -538,6 +556,7 @@
     @State private var removalEntry = ""
     @State private var proposal: (device: String, proposal: String, submitted: Bool)?
     @State private var replacement = RecoveryKeyReplacement()
+    @State private var verification: AliasVerificationModel?
     private var regular: Bool { size == .regular && UIDevice.current.userInterfaceIdiom == .pad }
 
     var body: some View {
@@ -549,6 +568,12 @@
         IMAPSetupSheet(
           icloud: provider == .icloud, regular: regular, busy: busy, failure: imapFailure
         ) { connectIMAP($0) }
+      }
+      .sheet(item: $verification) { model in
+        AliasVerificationSheet(model: model, regular: regular).onDisappear {
+          model.close()
+          Task { if await model.settled() { await scene?.refreshSenders() } }
+        }
       }
       .interactiveDismissDisabled(busy)
       .onChange(of: phase) {
@@ -578,6 +603,7 @@
         supersededRemoval = nil
         proposal = nil
         replacement.reset()
+        verification = nil
         page = nil
       }
     }
@@ -1787,7 +1813,7 @@
           }
         #endif
       }
-      if let scene { sendingSettings(scene, account) }
+      if let scene { Observed { sendingSettings(scene, account) } }
     }
 
     @ViewBuilder private func sendingSettings(_ scene: MobileScene, _ account: AccountSession)
@@ -1838,8 +1864,9 @@
       let aliases = choices.flatMap { choice in
         choice.aliases.map { (sender: $0, primary: choice.sender.address) }
       }
+      let connections = AliasVerificationModel.connections(choices, mailboxes: account.mailboxes)
       VStack(alignment: .leading, spacing: 10) {
-        if !aliases.isEmpty {
+        if !aliases.isEmpty || !connections.isEmpty {
           group(text("mailboxes.identities")) {
             ForEach(aliases.indices, id: \.self) { index in
               if index != 0 { Divider() }
@@ -1851,10 +1878,40 @@
                 Text(text("mailboxes.verified")).foregroundStyle(colors.secondary)
               }
             }
+            if !connections.isEmpty {
+              if !aliases.isEmpty { Divider() }
+              HStack {
+                Text(text("aliasVerification.row"))
+                Spacer(minLength: 0)
+                quiet(text("aliasVerification.open")) {
+                  verifyAlias(with: connections, scene, account)
+                }
+              }.frame(minHeight: regular ? 55 : 62)
+            }
           }
         }
         Text(text("mailboxes.allowSending")).font(regular ? .footnote : .subheadline)
           .foregroundStyle(colors.secondary).padding(.horizontal, regular ? 14 : 16)
+      }
+    }
+
+    private func verifyAlias(
+      with connections: [AliasVerificationModel.Connection], _ scene: MobileScene,
+      _ account: AccountSession
+    ) {
+      #if REGISTRATION
+        guard let adapter = session.adapter else { return }
+        let service = AccountAliases(adapter: adapter) { [session, anchor] in
+          guard let window = anchor.window else { throw SessionFailure.unavailable }
+          _ = try await session.perform(in: window) {
+            try await $0.renewSignIn(for: account.account)
+          }
+        }
+      #else
+        let service = ScenarioAliases()
+      #endif
+      verification = AliasVerificationModel(connections: connections, service: service) {
+        scene.add($0, in: $1)
       }
     }
 
@@ -2083,8 +2140,6 @@
     let failure: String?
     let connect: (IMAPForm) -> Void
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.colorScheme) private var scheme
-    @State private var height: CGFloat = 590
     @State private var form: IMAPForm
     @State private var separate = false
     private let colors = AccountColors()
@@ -2105,167 +2160,117 @@
     private var ownSender: Bool { separate || !form.servers.smtpUsername.isEmpty }
 
     var body: some View {
-      NavigationStack {
-        ScrollView {
-          VStack(alignment: .leading, spacing: 14) {
-            if regular {
-              Text(title).font(.headline)
-                .accessibilityAddTraits(.isHeader)
+      FormSheet(title: title, regular: regular, busy: busy) {
+        Text(
+          icloud
+            ? text("imap.appPassword", ["provider": title]) : text("imap.enterSettings")
+        ).font(.subheadline).foregroundStyle(colors.secondary)
+          .padding(.horizontal, regular ? 0 : 8)
+        group(nil) {
+          row("imap.emailAddress") {
+            TextField(
+              "", text: Binding(get: { form.address }, set: { form.enter(address: $0) })
+            ).keyboardType(.emailAddress).textContentType(.emailAddress)
+              .accessibilityLabel(text("imap.emailAddress"))
+          }
+          divider
+          row("imap.password") {
+            SecureField("", text: $form.password).textContentType(.password)
+              .accessibilityLabel(text("imap.password"))
+          }
+        }
+        if !icloud {
+          group("imap.incoming") {
+            server(\.host, \.port, label: "imap.host", port: "imap.port")
+            divider
+            row("imap.usernameLabel") {
+              TextField("", text: field(\.username), prompt: Text(form.address))
+                .textContentType(.username).accessibilityLabel(text("imap.username"))
             }
-            Text(
-              icloud
-                ? text("imap.appPassword", ["provider": title]) : text("imap.enterSettings")
-            ).font(.subheadline).foregroundStyle(colors.secondary)
-              .padding(.horizontal, regular ? 0 : 8)
-            group(nil) {
-              row("imap.emailAddress") {
+            divider
+            row("imap.securityLabel") {
+              Text(text("imap.security.tls")).accessibilityLabel(text("imap.securityLabel"))
+                .accessibilityValue(text("imap.security.tls"))
+            }
+          }
+          group("imap.outgoing") {
+            server(\.smtpHost, \.smtpPort, label: "imap.smtpHost", port: "imap.smtpPort")
+            divider
+            row("imap.securityLabel", boxed: false) {
+              menu(
+                text("imap.smtpSecurity"),
+                value: text(form.startTLS ? "imap.security.starttls" : "imap.security.tls"),
+                Binding(
+                  get: { form.startTLS },
+                  set: {
+                    form.edit(\.startTLS, $0)
+                  })
+              ) {
+                Text(text("imap.security.tls")).tag(false)
+                Text(text("imap.security.starttls")).tag(true)
+              }
+            }
+            divider
+            row("imap.usernameLabel", boxed: false) {
+              menu(
+                text("imap.outgoing") + ", " + text("imap.usernameLabel"),
+                value: text(ownSender ? "imap.otherUsername" : "imap.sameAsIncoming"),
+                Binding(
+                  get: { ownSender },
+                  set: {
+                    separate = $0
+                    if !$0 {
+                      form.edit(\.smtpUsername, "")
+                      form.smtpPassword = ""
+                    }
+                  })
+              ) {
+                Text(text("imap.sameAsIncoming")).tag(false)
+                Text(text("imap.otherUsername")).tag(true)
+              }
+            }
+            if ownSender {
+              divider
+              row("imap.usernameLabel") {
                 TextField(
-                  "", text: Binding(get: { form.address }, set: { form.enter(address: $0) })
-                ).keyboardType(.emailAddress).textContentType(.emailAddress)
-                  .accessibilityLabel(text("imap.emailAddress"))
+                  "",
+                  text: Binding(
+                    get: { form.servers.smtpUsername },
+                    set: {
+                      // Keep this row while its text is cleared to type another name.
+                      separate = true
+                      form.edit(\.smtpUsername, $0)
+                    }), prompt: Text(text("imap.sameAsIncoming"))
+                ).textContentType(.username).accessibilityLabel(text("imap.smtpUsername"))
               }
               divider
               row("imap.password") {
-                SecureField("", text: $form.password).textContentType(.password)
-                  .accessibilityLabel(text("imap.password"))
+                SecureField(
+                  "", text: $form.smtpPassword, prompt: Text(text("imap.sameAsIncoming"))
+                ).textContentType(.password).accessibilityLabel(text("imap.smtpPassword"))
               }
             }
-            if !icloud {
-              group("imap.incoming") {
-                server(\.host, \.port, label: "imap.host", port: "imap.port")
-                divider
-                row("imap.usernameLabel") {
-                  TextField("", text: field(\.username), prompt: Text(form.address))
-                    .textContentType(.username).accessibilityLabel(text("imap.username"))
-                }
-                divider
-                row("imap.securityLabel") {
-                  Text(text("imap.security.tls")).accessibilityLabel(text("imap.securityLabel"))
-                    .accessibilityValue(text("imap.security.tls"))
-                }
-              }
-              group("imap.outgoing") {
-                server(\.smtpHost, \.smtpPort, label: "imap.smtpHost", port: "imap.smtpPort")
-                divider
-                row("imap.securityLabel", boxed: false) {
-                  menu(
-                    text("imap.smtpSecurity"),
-                    value: text(form.startTLS ? "imap.security.starttls" : "imap.security.tls"),
-                    Binding(
-                      get: { form.startTLS },
-                      set: {
-                        form.edit(\.startTLS, $0)
-                      })
-                  ) {
-                    Text(text("imap.security.tls")).tag(false)
-                    Text(text("imap.security.starttls")).tag(true)
-                  }
-                }
-                divider
-                row("imap.usernameLabel", boxed: false) {
-                  menu(
-                    text("imap.outgoing") + ", " + text("imap.usernameLabel"),
-                    value: text(ownSender ? "imap.otherUsername" : "imap.sameAsIncoming"),
-                    Binding(
-                      get: { ownSender },
-                      set: {
-                        separate = $0
-                        if !$0 {
-                          form.edit(\.smtpUsername, "")
-                          form.smtpPassword = ""
-                        }
-                      })
-                  ) {
-                    Text(text("imap.sameAsIncoming")).tag(false)
-                    Text(text("imap.otherUsername")).tag(true)
-                  }
-                }
-                if ownSender {
-                  divider
-                  row("imap.usernameLabel") {
-                    TextField(
-                      "",
-                      text: Binding(
-                        get: { form.servers.smtpUsername },
-                        set: {
-                          // Keep this row while its text is cleared to type another name.
-                          separate = true
-                          form.edit(\.smtpUsername, $0)
-                        }), prompt: Text(text("imap.sameAsIncoming"))
-                    ).textContentType(.username).accessibilityLabel(text("imap.smtpUsername"))
-                  }
-                  divider
-                  row("imap.password") {
-                    SecureField(
-                      "", text: $form.smtpPassword, prompt: Text(text("imap.sameAsIncoming"))
-                    ).textContentType(.password).accessibilityLabel(text("imap.smtpPassword"))
-                  }
-                }
-              }
-            }
-            if !icloud, let domain = form.foundDomain {
-              Label(
-                text("imap.found", ["domain": domain]),
-                systemImage: regular ? "checkmark" : "checkmark.circle.fill"
-              ).font(.footnote).foregroundStyle(colors.secondary)
-                .padding(.horizontal, regular ? 12 : 16).padding(.vertical, regular ? 9 : 0)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(regular ? colors.quiet : .clear, in: .rect(cornerRadius: 10))
-            }
-            if let failure {
-              Text(failure).font(.footnote).foregroundStyle(colors.destructive)
-                .padding(.horizontal, regular ? 0 : 16)
-                .onAppear { AccessibilityNotification.Announcement(failure).post() }
-            }
-            if regular {
-              ViewThatFits(in: .horizontal) {
-                HStack(spacing: 10) { actions }
-                VStack(alignment: .leading, spacing: 12) { actions }
-              }.buttonBorderShape(.roundedRectangle(radius: 8)).padding(.top, 6)
-            }
-          }
-          .font(regular ? .subheadline : .body).foregroundStyle(colors.primary)
-          .autocorrectionDisabled().textInputAutocapitalization(.never)
-          .padding(.horizontal, regular ? 28 : 16).padding(.top, regular ? 28 : 14)
-          // The iPad sheet adds its own safe area below the buttons.
-          .padding(.bottom, regular ? 8 : 14)
-          .onGeometryChange(for: CGFloat.self) {
-            $0.size.height
-          } action: {
-            height = $0
           }
         }
-        .scrollBounceBehavior(.basedOnSize).scrollDismissesKeyboard(.immediately)
-        .disabled(busy).background(regular ? .clear : colors.content)
-        .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
-        .toolbarVisibility(regular ? .hidden : .automatic, for: .navigationBar)
-        .toolbar {
-          ToolbarItem(placement: .principal) {
-            Text(title).font(.headline).foregroundStyle(colors.primary)
-              .accessibilityAddTraits(.isHeader)
-          }
-          ToolbarItem(placement: .topBarLeading) {
-            Button(text("onboarding.back"), systemImage: "chevron.left") { dismiss() }
-              .disabled(busy)
-          }
-          ToolbarItem(placement: .topBarTrailing) {
-            signIn.buttonStyle(.glassProminent)
-          }
+        if !icloud, let domain = form.foundDomain {
+          Label(
+            text("imap.found", ["domain": domain]),
+            systemImage: regular ? "checkmark" : "checkmark.circle.fill"
+          ).font(.footnote).foregroundStyle(colors.secondary)
+            .padding(.horizontal, regular ? 12 : 16).padding(.vertical, regular ? 9 : 0)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(regular ? colors.quiet : .clear, in: .rect(cornerRadius: 10))
         }
-      }
-      // A scroll view has no ideal height, so the fitted sheet takes the form's.
-      .frame(idealHeight: height)
-      .tint(colors.ink).interactiveDismissDisabled(busy).privacySensitive()
-      .presentationDragIndicator(regular ? .hidden : .visible)
-      .presentationSizing(.form.fitted(horizontal: false, vertical: true))
-      .presentationBackground {
-        if regular {
-          // The frame's glass shows the dimmed page through it. The sheet's own glass does not.
-          Color.clear.glassEffect(.regular.tint(colors.glassTint), in: .rect)
-            .overlay(.black.opacity(scheme == .light ? 0.055 : 0))
-        } else {
-          colors.content
+        if let failure {
+          Text(failure).font(.footnote).foregroundStyle(colors.destructive)
+            .padding(.horizontal, regular ? 0 : 16)
+            .onAppear { AccessibilityNotification.Announcement(failure).post() }
         }
+      } extra: {
+        Button(text("onboarding.back")) { dismiss() }
+          .buttonStyle(QuietButton(colors: colors, regular: true))
+      } confirm: {
+        signIn
       }
       .task(id: form.lookup == nil ? nil : form.address) {
         guard form.lookup != nil else { return }
@@ -2303,15 +2308,6 @@
       }
     }
 
-    @ViewBuilder private var actions: some View {
-      Button(text("onboarding.back")) { dismiss() }
-        .buttonStyle(QuietButton(colors: colors, regular: true))
-      Spacer(minLength: 0)
-      Button(text("common.cancel")) { dismiss() }
-        .buttonStyle(QuietButton(colors: colors, regular: true))
-      signIn.buttonStyle(.borderedProminent)
-    }
-
     private func field(_ path: WritableKeyPath<IMAPForm.Servers, String>) -> Binding<String> {
       Binding(get: { form.servers[keyPath: path] }, set: { form.edit(path, $0) })
     }
@@ -2323,7 +2319,7 @@
         if let title {
           Text(text(title)).font(.footnote.weight(regular ? .semibold : .regular))
             .foregroundStyle(colors.secondary)
-            .padding(.leading, regular ? Self.labels + 12 : 16)
+            .padding(.leading, regular ? formLabels + 12 : 16)
             .accessibilityAddTraits(.isHeader)
         }
         VStack(spacing: 0, content: content)
@@ -2331,28 +2327,18 @@
       }
     }
 
-    // The iPad form's label column.
-    private static let labels: CGFloat = 149
-
     private func row<Content: View>(
       _ title: String, boxed: Bool = true, @ViewBuilder content: () -> Content
     ) -> some View {
-      // The server row boxes its two fields itself, and a menu’s box is part of its target.
-      let content = Group {
-        if boxed { Boxed(shown: regular, content: content()) } else { content() }
-      }
-      return ViewThatFits(in: .horizontal) {
-        HStack(spacing: 12) {
-          Text(text(title)).fixedSize()
-            .frame(minWidth: regular ? Self.labels : 124, alignment: regular ? .trailing : .leading)
-            .accessibilityHidden(true)
-          content.frame(minWidth: 150, idealWidth: 150, maxWidth: .infinity, alignment: .leading)
-        }
-        VStack(alignment: .leading, spacing: 4) {
-          Text(text(title)).accessibilityHidden(true)
-          content.frame(maxWidth: .infinity, alignment: .leading)
-        }.padding(.vertical, 8)
-      }.padding(.horizontal, regular ? 0 : 16).frame(minHeight: regular ? 44 : 48)
+      FormRow(title: text(title), regular: regular, boxed: boxed, content: content)
+    }
+
+    private func menu<Content: View>(
+      _ title: String, value: String, _ selection: Binding<Bool>,
+      @ViewBuilder content: () -> Content
+    ) -> some View {
+      FormMenu(
+        title: title, value: value, regular: regular, selection: selection, content: content)
     }
 
     private func server(
@@ -2362,12 +2348,12 @@
       row("imap.server", boxed: false) {
         // The iPhone port field reaches the divider to keep a 44 pt target.
         HStack(spacing: regular ? 12 : 0) {
-          Boxed(
+          FormBox(
             shown: regular,
             content: TextField("", text: field(host)).keyboardType(.URL)
               .accessibilityLabel(text(label)))
           if !regular { Divider().frame(height: 22) }
-          Boxed(
+          FormBox(
             shown: regular,
             content: TextField("", text: field(port)).keyboardType(.numberPad)
               .multilineTextAlignment(regular ? .leading : .trailing)
@@ -2378,13 +2364,145 @@
         }
       }
     }
+  }
 
-    private func menu<Content: View>(
-      _ title: String, value: String, _ selection: Binding<Bool>,
-      @ViewBuilder content: () -> Content
-    ) -> some View {
+  // A page pushed on iPhone is built in its destination's closure, which does not redraw when a
+  // model it read changes. A view of its own does.
+  private struct Observed<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+    var body: some View { content() }
+  }
+
+  // The sheet of a short form: a bar on iPhone, a title and a row of buttons on iPad.
+  private struct FormSheet<Content: View, Extra: View, Confirm: View>: View {
+    let title: String
+    let regular: Bool
+    var busy = false
+    @ViewBuilder let content: Content
+    // The iPad row's leading button.
+    @ViewBuilder let extra: Extra
+    @ViewBuilder let confirm: Confirm
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var scheme
+    @State private var height: CGFloat = 590
+    private let colors = AccountColors()
+
+    var body: some View {
+      NavigationStack {
+        ScrollView {
+          VStack(alignment: .leading, spacing: 14) {
+            if regular {
+              Text(title).font(.headline)
+                .accessibilityAddTraits(.isHeader)
+            }
+            content
+            if regular {
+              ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) { actions }
+                VStack(alignment: .leading, spacing: 12) { actions }
+              }.buttonBorderShape(.roundedRectangle(radius: 8)).padding(.top, 6)
+            }
+          }
+          .font(regular ? .subheadline : .body).foregroundStyle(colors.primary)
+          .autocorrectionDisabled().textInputAutocapitalization(.never)
+          .padding(.horizontal, regular ? 28 : 16).padding(.top, regular ? 28 : 14)
+          // The iPad sheet adds its own safe area below the buttons.
+          .padding(.bottom, regular ? 8 : 14)
+          .onGeometryChange(for: CGFloat.self) {
+            $0.size.height
+          } action: {
+            height = $0
+          }
+        }
+        .scrollBounceBehavior(.basedOnSize).scrollDismissesKeyboard(.immediately)
+        .disabled(busy).background(regular ? .clear : colors.content)
+        .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
+        .toolbarVisibility(regular ? .hidden : .automatic, for: .navigationBar)
+        .toolbar {
+          ToolbarItem(placement: .principal) {
+            Text(title).font(.headline).foregroundStyle(colors.primary)
+              .accessibilityAddTraits(.isHeader)
+          }
+          ToolbarItem(placement: .topBarLeading) {
+            Button(text("onboarding.back"), systemImage: "chevron.left") { dismiss() }
+              .disabled(busy)
+          }
+          ToolbarItem(placement: .topBarTrailing) {
+            confirm.buttonStyle(.glassProminent)
+          }
+        }
+      }
+      // A scroll view has no ideal height, so the fitted sheet takes the form's.
+      .frame(idealHeight: height)
+      .tint(colors.ink).interactiveDismissDisabled(busy).privacySensitive()
+      .presentationDragIndicator(regular ? .hidden : .visible)
+      .presentationSizing(.form.fitted(horizontal: false, vertical: true))
+      .presentationBackground {
+        if regular {
+          // The frame's glass shows the dimmed page through it. The sheet's own glass does not.
+          Color.clear.glassEffect(.regular.tint(colors.glassTint), in: .rect)
+            .overlay(.black.opacity(scheme == .light ? 0.055 : 0))
+        } else {
+          colors.content
+        }
+      }
+    }
+
+    @ViewBuilder private var actions: some View {
+      extra
+      Spacer(minLength: 0)
+      Button(text("common.cancel")) { dismiss() }
+        .buttonStyle(QuietButton(colors: colors, regular: true))
+      confirm.buttonStyle(.borderedProminent)
+    }
+  }
+
+  // The iPad form's label column.
+  private let formLabels: CGFloat = 149
+
+  private struct FormRow<Content: View>: View {
+    let title: String
+    let regular: Bool
+    // The server row boxes its two fields itself, and a menu’s box is part of its target.
+    var boxed = true
+    var invalid = false
+    var focuses = false
+    @ViewBuilder let content: Content
+
+    var body: some View {
+      let content = Group {
+        if boxed {
+          FormBox(shown: regular, invalid: invalid, focuses: focuses, content: content)
+        } else {
+          content
+        }
+      }
+      ViewThatFits(in: .horizontal) {
+        HStack(spacing: 12) {
+          Text(title).fixedSize()
+            .frame(minWidth: regular ? formLabels : 124, alignment: regular ? .trailing : .leading)
+            .accessibilityHidden(true)
+          content.frame(minWidth: 150, idealWidth: 150, maxWidth: .infinity, alignment: .leading)
+        }
+        VStack(alignment: .leading, spacing: 4) {
+          Text(title).accessibilityHidden(true)
+          content.frame(maxWidth: .infinity, alignment: .leading)
+        }.padding(.vertical, 8)
+      }.padding(.horizontal, regular ? 0 : 16).frame(minHeight: regular ? 44 : 48)
+    }
+  }
+
+  private struct FormMenu<Value: Hashable, Content: View>: View {
+    let title: String
+    let value: String
+    let regular: Bool
+    let selection: Binding<Value>
+    @ViewBuilder let content: Content
+    private let colors = AccountColors()
+
+    var body: some View {
       Menu {
-        Picker(title, selection: selection, content: content)
+        Picker(title, selection: selection) { content }
       } label: {
         HStack {
           Text(value).multilineTextAlignment(.leading)
@@ -2403,32 +2521,187 @@
       }
       .tint(colors.primary).accessibilityLabel(title).accessibilityValue(value)
     }
+  }
 
-    // An iPad field's box, with the focus ring the form draws.
-    private struct Boxed<Content: View>: View {
-      let shown: Bool
-      let content: Content
-      @FocusState private var focused: Bool
+  // An iPad field's box, with the focus ring the form draws.
+  private struct FormBox<Content: View>: View {
+    let shown: Bool
+    var invalid = false
+    // Focused when it appears, on iPad.
+    var focuses = false
+    let content: Content
+    @FocusState private var focused: Bool
 
-      var body: some View {
-        let colors = AccountColors()
-        if shown {
-          // The tap only widens the field’s target to 44pt; the field keeps its own trait.
-          // swiftlint:disable:next accessibility_trait_for_button
-          content.focused($focused).padding(.horizontal, 10)
-            .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
-            .background(colors.content, in: .rect(cornerRadius: 8))
-            .overlay {
-              RoundedRectangle(cornerRadius: 8)
-                .strokeBorder(focused ? colors.accent : colors.rule, lineWidth: focused ? 2 : 0.5)
-            }
-            .frame(minHeight: 44).contentShape(Rectangle()).onTapGesture { focused = true }
-        } else {
-          // The tap only widens the field’s target to 44pt; the field keeps its own trait.
-          // swiftlint:disable:next accessibility_trait_for_button
-          content.focused($focused).frame(minHeight: 44)
-            .contentShape(Rectangle()).onTapGesture { focused = true }
+    var body: some View {
+      let colors = AccountColors()
+      if shown {
+        // The tap only widens the field’s target to 44pt; the field keeps its own trait.
+        // swiftlint:disable:next accessibility_trait_for_button
+        content.focused($focused).padding(.horizontal, 10)
+          .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+          .background(colors.content, in: .rect(cornerRadius: 8))
+          .overlay {
+            RoundedRectangle(cornerRadius: 8)
+              .strokeBorder(
+                invalid ? colors.destructive : focused ? colors.accent : colors.rule,
+                lineWidth: invalid || focused ? 2 : 0.5)
+          }
+          .frame(minHeight: 44).contentShape(Rectangle()).onTapGesture { focused = true }
+          .onAppear { if focuses { focused = true } }
+      } else {
+        // The tap only widens the field’s target to 44pt; the field keeps its own trait.
+        // swiftlint:disable:next accessibility_trait_for_button
+        content.focused($focused).frame(minHeight: 44)
+          .contentShape(Rectangle()).onTapGesture { focused = true }
+      }
+    }
+  }
+
+  #if REGISTRATION
+    private struct AccountAliases: AliasVerifying {
+      let adapter: AppleSession
+      let renew: () async throws -> Void
+
+      func send(to alias: String, in scope: MailboxScope) async throws -> any AliasCode {
+        try await adapter.verifyAlias(alias, in: scope)
+      }
+      func renewSignIn() async throws { try await renew() }
+    }
+  #endif
+
+  private struct AliasVerificationSheet: View {
+    @Bindable var model: AliasVerificationModel
+    let regular: Bool
+    @Environment(\.dismiss) private var dismiss
+    private let colors = AccountColors()
+
+    private var status: String? { model.status.map { text($0, ["address": model.alias]) } }
+
+    var body: some View {
+      FormSheet(title: text("aliasVerification.title"), regular: regular) {
+        Text(
+          text(
+            model.sent ? "aliasVerification.enterCode" : "aliasVerification.intro",
+            ["address": model.alias])
+        ).font(.subheadline).foregroundStyle(colors.secondary)
+          .padding(.horizontal, regular ? 0 : 8)
+        VStack(spacing: 0) {
+          address
+          if !regular { Divider().padding(.leading, 16) }
+          if model.sent { code } else { connection }
+        }.background(regular ? .clear : colors.quiet, in: .rect(cornerRadius: 22))
+        if let status { note(status) }
+        VStack(alignment: .leading, spacing: regular ? 14 : 8) {
+          if !model.sent { Text(text("aliasVerification.hint")) }
+          Text(text("aliasVerification.privacy_" + device))
         }
+        .font(.footnote).lineHeight(regular ? nil : .multiple(factor: 18 / 13))
+        .foregroundStyle(colors.secondary).padding(.horizontal, regular ? 0 : 16)
+        if model.sent, !regular {
+          HStack {
+            Text(text("aliasVerification.resendPrompt"))
+            Spacer(minLength: 8)
+            resend
+          }
+          .padding(.horizontal, 16).frame(minHeight: 62)
+          .background(colors.quiet, in: .rect(cornerRadius: 22))
+        }
+      } extra: {
+        if model.sent { resend }
+      } confirm: {
+        confirm
+      }
+      .onChange(of: model.finished) { dismiss() }
+      .onChange(of: status) {
+        if let status { AccessibilityNotification.Announcement(status).post() }
+      }
+    }
+
+    private var device: String {
+      UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone"
+    }
+
+    private var address: some View {
+      FormRow(title: text("aliasVerification.address"), regular: regular) {
+        if model.step == .address {
+          TextField("", text: $model.address).keyboardType(.emailAddress)
+            .textContentType(.emailAddress).submitLabel(.send).onSubmit(model.send)
+            .accessibilityLabel(text("aliasVerification.address"))
+        } else {
+          Text(model.alias).lineLimit(1).truncationMode(.middle)
+            .accessibilityLabel(text("aliasVerification.address"))
+            .accessibilityValue(model.alias)
+        }
+      }
+    }
+
+    private var connection: some View {
+      FormRow(title: text("aliasVerification.sendWith"), regular: regular, boxed: false) {
+        FormMenu(
+          title: text("aliasVerification.sendWith"),
+          value: model.connection.map { regular ? name($0) : $0.provider } ?? "",
+          regular: regular, selection: $model.scope
+        ) {
+          ForEach(model.connections, id: \.scope) { Text(name($0)).tag($0.scope) }
+        }.disabled(model.busy)
+      }
+    }
+
+    private func name(_ connection: AliasVerificationModel.Connection) -> String {
+      connection.provider + " · " + connection.address
+    }
+
+    private var code: some View {
+      FormRow(
+        title: text("aliasVerification.code"), regular: regular, invalid: model.rejected,
+        focuses: true
+      ) {
+        // The iPad number pad floats over the sheet and takes the first tap on Verify.
+        TextField("", text: $model.entry)
+          .keyboardType(regular ? .numbersAndPunctuation : .numberPad)
+          .textContentType(.oneTimeCode).onSubmit(model.verify).disabled(!model.canVerify)
+          .accessibilityLabel(text("aliasVerification.code"))
+      }
+    }
+
+    private func note(_ status: String) -> some View {
+      let failed = model.failure != nil
+      return HStack(alignment: .firstTextBaseline, spacing: 8) {
+        if model.step == .sending {
+          ProgressView().controlSize(.small).frame(width: regular ? 16 : 18)
+            .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 3 }
+            .accessibilityHidden(true)
+        } else if !regular {
+          Image(systemName: failed ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+            .frame(width: 18).foregroundStyle(failed ? colors.destructive : colors.ink)
+            .accessibilityHidden(true)
+        }
+        Text(status).lineHeight(regular ? nil : .multiple(factor: 18 / 13))
+          .fixedSize(horizontal: false, vertical: true)
+      }
+      .font(.footnote).foregroundStyle(failed ? colors.destructive : colors.secondary)
+      .padding(.horizontal, regular ? 0 : 16)
+    }
+
+    private var resend: some View {
+      Button(text("aliasVerification.resend"), action: model.send)
+        .buttonStyle(QuietButton(colors: colors, regular: regular)).disabled(!model.canSend)
+    }
+
+    @ViewBuilder private var confirm: some View {
+      if model.step == .verifying {
+        ProgressView().accessibilityLabel(text("aliasVerification.verify"))
+      } else {
+        let enabled = model.sent ? model.canVerify : model.canSend
+        let button = Button {
+          if model.sent { model.verify() } else { model.send() }
+        } label: {
+          // The system otherwise picks a dark label on the accent.
+          Text(text(model.sent ? "aliasVerification.verify" : "aliasVerification.send"))
+            .fontWeight(.semibold)
+            .foregroundStyle(enabled || regular ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+        }.tint(colors.accent).disabled(!enabled)
+        if regular { button.buttonStyle(AccentButton(colors: colors)) } else { button }
       }
     }
   }

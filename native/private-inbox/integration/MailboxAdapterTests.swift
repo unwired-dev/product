@@ -446,7 +446,11 @@ extension PrivateInboxTests {
     try await adapter.verifyAlias(alias, in: scope)
   }
   google.tokenExpiresAt = expires
-  store.session = identity
+  guard case .account(let renewed) = try await session.renewSignIn(for: account) else {
+    Issue.record("Missing account")
+    return
+  }
+  #expect(renewed.account == account && store.session?.subject == identity?.subject)
   for bad in [primary, "a@b.invalid\r\nBcc: other@example.invalid"] {
     await #expect(throws: SessionFailure.self) { try await adapter.verifyAlias(bad, in: scope) }
   }
@@ -467,14 +471,18 @@ extension PrivateInboxTests {
   let code = try latestCode()
   #expect(submitted().count == 3)
   #expect(smtp.submissions().allSatisfy { $0.from == alias && $0.to == [alias] })
-  await #expect(throws: SessionFailure.self) { try await first.verify(stale) }
+  let replaced = try await first.verify(stale)
   let mismatch = try await second.verify("wrong")
-  #expect(!mismatch)
+  #expect(replaced == .expired && mismatch == .mismatch)
   let unverified = try await adapter.manualAliases(in: scope)
   #expect(unverified.isEmpty)
-  let verified = try await second.verify(code)
-  #expect(verified)
+  // The reply to the save is lost, and the same code finishes it.
+  fixture.backend.afterPut = { throw URLError(.timedOut) }
   await #expect(throws: SessionFailure.self) { try await second.verify(code) }
+  fixture.backend.afterPut = nil
+  let verified = try await second.verify(code)
+  let reused = try await second.verify(code)
+  #expect(verified == .verified && reused == .expired)
   let aliases = try await adapter.manualAliases(in: scope)
   #expect(aliases == [alias])
   let rows = fixture.backend.records[account.id, default: [:]].filter {
@@ -509,7 +517,22 @@ extension PrivateInboxTests {
   let cancelled = try await adapter.verifyAlias(alias, in: scope)
   cancelled.cancel()
   let cancelledCode = try latestCode()
-  await #expect(throws: SessionFailure.self) { try await cancelled.verify(cancelledCode) }
+  let afterCancel = try await cancelled.verify(cancelledCode)
+  #expect(afterCancel == .expired)
+  let guessed = try await adapter.verifyAlias("guess@example.invalid", in: scope)
+  let guessedCode = try latestCode(for: "guess@example.invalid")
+  var guesses = [AliasOutcome]()
+  for _ in 1...5 { guesses.append(try await guessed.verify("wrong")) }
+  #expect(guesses == [.mismatch, .mismatch, .mismatch, .mismatch, .exhausted])
+  let afterGuesses = try await guessed.verify(guessedCode)
+  #expect(afterGuesses == .exhausted)
+  let late = try await SessionVault(store).drafts(account: account.id).startVerification(
+    connection: connection.rawValue,
+    generation: store.mailboxGeneration(connection.rawValue).uuidString,
+    alias: "late@example.invalid")
+  late.deadline = .now
+  let expired = try await late.verify(latestCode(for: "late@example.invalid"))
+  #expect(expired == .expired)
   status = 403
   smtp.failure = SmtpFailure.rejected
   await #expect(throws: SessionFailure.self) { try await adapter.verifyAlias(alias, in: scope) }

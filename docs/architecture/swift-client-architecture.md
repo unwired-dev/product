@@ -1240,6 +1240,16 @@ and five attempts. Sending another code on the same connection
 invalidates the old one. Only the verified address and mailbox binding
 enter encrypted Product Sync. The verification message bypasses Drafts
 and the Outbox so it cannot be retried on another device.
+A save that fails or gets no reply keeps the code, so the same entry can
+finish it.
+
+On iPhone and iPad, **Verify…** under Sending Identities opens that check. Send
+With lists the active Profile's connections that are signed in and are not Gmail;
+the row is hidden without one.
+[AliasVerificationModel](../../native/mail-client/Sources/MailPresentation/AliasVerificationModel.swift)
+holds the sheet's steps and failures. It renews an expired Product Sign-In once for
+the message and once for the save. Closing the sheet cancels the code. If a save
+got no reply, the app then reads the aliases again.
 
 On iPhone and iPad, From groups the active Profile's sending addresses
 by mailbox and shows the provider and default. Manage Sending Identities
@@ -1280,14 +1290,13 @@ Privacy & Data holds the on-device assistance controls. On iPhone and iPad,
 Account & Devices replaces the Recovery Key.
 [RecoveryKeyReplacement](../../native/mail-client/Sources/MailPresentation/RecoveryKeyReplacement.swift)
 decides whether a failed request keeps or drops the key on screen. The services for
-alias verification and Storage & Export have no screens yet.
-[#4375](https://github.com/unwired-dev/product/issues/4375) and
-[#4376](https://github.com/unwired-dev/product/issues/4376) add them.
+Storage & Export have no screens yet;
+[#4376](https://github.com/unwired-dev/product/issues/4376) adds them.
 [#4377](https://github.com/unwired-dev/product/issues/4377) adds the composer's
 assistance results, [#4378](https://github.com/unwired-dev/product/issues/4378) the
 pending and conflicting Quiet states, and
 [#4373](https://github.com/unwired-dev/product/issues/4373) the Signatures, Templates
-and Appearance destinations. All five block the
+and Appearance destinations. All four block the
 [cutover](https://github.com/unwired-dev/product/issues/4294). While a device is pending,
 the approval code is available only in the active scene. Leaving the scene
 clears the Recovery Key entry. Sign In keeps the native Back control when

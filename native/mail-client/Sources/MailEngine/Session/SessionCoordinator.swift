@@ -360,6 +360,20 @@ extension SessionCoordinator {
     try await vault.establish(replacing: false)
   }
 
+  /// Renews an expired Product Sign-In for work that runs outside a command, such as an alias code.
+  public func renewSignIn(for account: MailboxScope.Account) async throws -> SessionState {
+    try await perform { state in
+      guard case .account(let current) = state, current.account == account, !current.pendingDevice
+      else { throw SessionFailure.invalidIdentity }
+      if current.provider == .google {
+        try await reconfirm(.google)
+      } else {
+        try await renewSignIn(current.provider)
+      }
+      return try vault.state()
+    }
+  }
+
   public func synchronize(_ command: SyncCommand = .refresh, for account: MailboxScope.Account)
     async throws -> SessionState
   {

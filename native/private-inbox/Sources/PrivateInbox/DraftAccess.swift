@@ -476,12 +476,13 @@ extension DraftAccess {
 // synchronized Draft, an Outbox entry, or a retryable submission.
 extension DraftAccess {
   @MainActor public final class AliasChallenge {
+    public enum Outcome { case verified, mismatch, expired, exhausted }
     fileprivate let token = UUID()
     private let access: DraftAccess
     private let connection, generation, alias: String
     private var code: String?
     private var attempts = 0
-    private let deadline = ContinuousClock.now.advanced(by: .seconds(600))
+    var deadline = ContinuousClock.now.advanced(by: .seconds(600))
 
     fileprivate init(access: DraftAccess, connection: String, generation: String, alias: String) {
       self.access = access
@@ -540,19 +541,28 @@ extension DraftAccess {
       }
     }
 
-    public func verify(_ input: String) async throws -> Bool {
-      guard let code, ContinuousClock.now < deadline, attempts < 5 else {
+    public func verify(_ input: String) async throws -> Outcome {
+      guard attempts < 5 else { return .exhausted }
+      guard let code, access.store.aliasChallenges[connection] == token,
+        ContinuousClock.now < deadline
+      else {
         cancel()
-        throw PrivateInboxError.mailboxInvalidated
+        return .expired
       }
       _ = try current()
-      attempts += 1
-      guard input == code else { return false }
-      self.code = nil
-      defer { cancel() }
+      guard input == code else {
+        attempts += 1
+        guard attempts < 5 else {
+          cancel()
+          return .exhausted
+        }
+        return .mismatch
+      }
+      // A publication that failed or got no answer keeps the code, so the same entry can finish it.
       try await access.publishAlias(
         alias, connection: connection, generation: generation, token: token)
-      return true
+      cancel()
+      return .verified
     }
 
     public func cancel() {
