@@ -185,7 +185,9 @@ prompt. The [existing protocol](private-product-sync.md) and Convex routes are u
   A later sign-in requests admission. Only a sealed approval or Recovery Key
   proof can supply missing keys. PrivateInbox saves the ring before admission
   or rotation acknowledgement. A submitted removal survives a lost reply.
-  Recovery Key replacement requires fresh Product Sign-In. PrivateInbox
+  Recovery Key replacement requires fresh Product Sign-In, then shows a new
+  key that is neither saved nor sent, so leaving changes nothing. The previous
+  key works until the final group of the new one is entered. PrivateInbox then
   saves the proposed key, wrapper and expected revision in the device-only
   Keychain before submitting the wrapped existing ring and verifier. After a
   lost response, seeing the old revision still leaves the proposal pending.
@@ -193,9 +195,8 @@ prompt. The [existing protocol](private-product-sync.md) and Convex routes are u
   write. An older proposal without a revision can resume against its
   original confirmed wrapper only. A device missing its encryption key
   can recover an exact winner after fresh sign-in and device proof, but
-  cannot publish a replacement.
-  Confirmation checks the final group and re-reads
-  the authoritative wrapper before retiring the proposal.
+  cannot publish a replacement. Until the request is settled, the same key is
+  shown again and no new one is generated.
   The Trusted Devices list takes membership and registration dates from
   the roster. Only [sealed device reports](../adr/devices.md#adr-0079-report-a-trusted-devices-kind-and-last-activity-in-sealed-records)
   supply another device’s kind and last activity. Each device refreshes
@@ -1273,16 +1274,16 @@ remote choices and conflicts even if publishing local edits fails.
 A mail wake, including an IMAP IDLE change, refreshes
 the preferences of Profiles with reminders owned by this device before
 reconciling their alerts. New mail checks quiet hours again at each alert.
-Privacy & Data holds the on-device assistance controls. The services for
-Recovery Key replacement, alias verification and Storage & Export have no
-screens yet. [#4374](https://github.com/unwired-dev/product/issues/4374),
+Privacy & Data holds the on-device assistance controls. On iPhone and iPad,
+Account & Devices replaces the Recovery Key. The services for
+alias verification and Storage & Export have no screens yet.
 [#4375](https://github.com/unwired-dev/product/issues/4375) and
 [#4376](https://github.com/unwired-dev/product/issues/4376) add them.
 [#4377](https://github.com/unwired-dev/product/issues/4377) adds the composer's
 assistance results, [#4378](https://github.com/unwired-dev/product/issues/4378) the
 pending and conflicting Quiet states, and
 [#4373](https://github.com/unwired-dev/product/issues/4373) the Signatures, Templates
-and Appearance destinations. All six block the
+and Appearance destinations. All five block the
 [cutover](https://github.com/unwired-dev/product/issues/4294). While a device is pending,
 the approval code is available only in the active scene. Leaving the scene
 clears the Recovery Key entry. Sign In keeps the native Back control when

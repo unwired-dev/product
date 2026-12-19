@@ -61,8 +61,10 @@ public typealias SyncedDescriptor = (
   func finishSync()
   func trust() throws -> DeviceTrust
   func initializeKeys() async throws -> Bool
-  func confirmBackup(_ entry: String) async throws
-  func replaceRecoveryKey(present: @MainActor (String) -> Void) async throws
+  func confirmBackup(_ entry: String) throws
+  func replacementKey() throws -> (key: String, submitted: Bool)
+  func confirmsRecoveryKey(_ key: String, _ entry: String) -> Bool
+  func replaceRecoveryKey(_ key: String) async throws
   func reenroll() async throws
   func requestEnrollment() async throws
   func collectEnrollment() async throws -> EnrollmentCollection
