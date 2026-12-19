@@ -594,7 +594,7 @@
     "expired": "That code no longer works. Choose Send Again to get a new one.",
     "exhausted": "That’s too many wrong codes. Choose Send Again to get a new one.",
     "notSent": "The message wasn’t sent. Check the address and your connection, then try again.",
-    "notSaved": "The alias wasn’t saved. Check your connection, then choose Verify again.",
+    "notSaved": "We couldn’t confirm that the alias was saved. Check your connection, then choose Verify again.",
     "resendPrompt": "No message?",
     "resend": "Send Again"
   },
