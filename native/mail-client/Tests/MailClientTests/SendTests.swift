@@ -137,7 +137,10 @@ import Testing
 
   var verifiedAliases = [String]()
   var aliasError: MailboxFailure?
+  var onAliases: (() -> Void)?
   func aliases(_ mailbox: DeliveryMailbox) async throws -> [String] {
+    let verifiedAliases = verifiedAliases
+    onAliases?()
     if let aliasError { throw aliasError }
     return verifiedAliases
   }
@@ -1270,4 +1273,35 @@ func graphEditDiscardsOnlyKnownUnsentPreparation(uncertain: Bool) async throws {
   await opened.resumeDelivery(foreground: true)
   #expect(await waiting.value)
   #expect(vault.submissions == [entry.message] && releases == 2)
+}
+
+@Test(.timeLimit(.minutes(1))) @MainActor
+func verifiedAliasReachesSendingIdentitiesAndFromAndOutlivesOtherReads() async throws {
+  let vault = DeliveryFixture()
+  vault.provider = .imap
+  vault.verifiedAliases = ["first@example.org"]
+  let worker = MailboxWorker(mailbox: vault.server, profile: "personal")
+  let scene = MobileScene(
+    connections: [InboxConnection(address: "from@example.org", worker: worker) {}],
+    drafts: DraftRepository(vault), outbox: vault.reopen(), catalog: InterfaceCatalog())
+  scene.open()
+  try await waitUntil { scene.composer != nil }
+  let composer = try #require(scene.composer)
+  func listed() -> [String] { scene.sendingConnections.flatMap(\.aliases).map(\.address) }
+
+  // The alias is verified while an earlier read is on its way back without it.
+  let added = Draft.Sender(connection: worker.scope.connection.id, address: "second@example.org")
+  vault.onAliases = {
+    vault.onAliases = nil
+    vault.verifiedAliases.append(added.address)
+    scene.add(added, in: worker.scope)
+    #expect(listed() == [added.address] && composer.senders.contains(added))
+  }
+  await scene.refreshSenders()
+  #expect(listed() == ["first@example.org", added.address])
+  #expect(composer.senders.map(\.address) == ["from@example.org"] + listed())
+
+  vault.aliasError = .unavailable
+  await scene.refreshSenders()
+  #expect(listed() == ["first@example.org", added.address])
 }

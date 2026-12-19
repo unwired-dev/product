@@ -344,8 +344,9 @@ struct InboxFilter: Equatable {
       guard !retired, !Task.isCancelled, profile == connection.profileBookmark else { return }
       // This answer may predate an alias verified while it was read.
       guard revision == aliasRevision else { return await refreshSenders() }
-      aliases[scope] = choices?.current ?? []
+      // A failed read keeps the list: the Outbox checks the alias again before each send.
       if let choices {
+        aliases[scope] = choices.current
         var seen = Set<String>()
         let earlier = knownAliases[scope] ?? []
         knownAliases[scope] = (choices.current + choices.known + earlier).filter {

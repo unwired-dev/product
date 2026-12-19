@@ -2613,7 +2613,9 @@
       }
       .onChange(of: model.finished) { dismiss() }
       .onChange(of: status) {
-        if let status { AccessibilityNotification.Announcement(status).post() }
+        // Verify clears an error, which brings back "Sent", but no message went out.
+        guard let status, model.step != .verifying else { return }
+        AccessibilityNotification.Announcement(status).post()
       }
     }
 
