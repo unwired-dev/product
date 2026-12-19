@@ -111,7 +111,7 @@ if (command === 'node') {
   });
 }
 
-test('private Inbox runner forwards external DerivedData and SwiftPM checkouts to both xcodebuild steps and preserves the cache', (t) => {
+test('private Inbox runner forwards external SwiftPM checkouts to both xcodebuild steps while keeping DerivedData ephemeral', (t) => {
   mkdirSync(path.join(root, 'scratchpad'), { recursive: true });
   const directory = mkdtempSync(
     path.join(root, 'scratchpad/private-inbox-runner-'),
@@ -132,18 +132,11 @@ test('private Inbox runner forwards external DerivedData and SwiftPM checkouts t
   const integration = path.join(directory, 'native/private-inbox/integration');
   const bin = path.join(directory, 'bin');
   const home = path.join(directory, 'home');
-  const externalDerived = path.join(directory, 'cached-derived');
   const sourcePackages = path.join(directory, 'source-packages');
-  for (const entry of [
-    integration,
-    bin,
-    home,
-    externalDerived,
-    sourcePackages,
-  ]) {
+  for (const entry of [integration, bin, home, sourcePackages]) {
     mkdirSync(entry, { recursive: true });
   }
-  writeFileSync(path.join(externalDerived, 'keep'), 'cached');
+  writeFileSync(path.join(sourcePackages, 'keep'), 'cached');
   cpSync(
     path.join(root, 'native/private-inbox/integration/test.zsh'),
     path.join(integration, 'test.zsh'),
@@ -158,6 +151,13 @@ if (command === 'df') console.log('Filesystem Blocks Used Available Capacity Mou
 if (command === 'xcrun' && args[1] === 'create') console.log('owned-' + Date.now());
 if (command === 'xcodebuild') {
   fs.appendFileSync(path.join(base, 'xcodebuild-calls'), args.join(' ') + '\\n');
+  const ddIndex = args.indexOf('-derivedDataPath');
+  if (ddIndex !== -1) {
+    const dd = args[ddIndex + 1];
+    fs.mkdirSync(dd, { recursive: true });
+    fs.writeFileSync(path.join(dd, 'marker'), 'ephemeral');
+    fs.appendFileSync(path.join(base, 'derived-paths'), dd + '\\n');
+  }
   if (args.includes('test-without-building')) {
     console.log('Test run with 55 tests in 4 suites passed after 1 second.');
   }
@@ -190,7 +190,6 @@ if (command === 'node') {
         ZDOTDIR: home,
         PATH: `${bin}:${process.env.PATH}`,
         RUBY: path.join(bin, 'ruby'),
-        UNWIRED_STORAGE_DERIVED_DATA: externalDerived,
         UNWIRED_SWIFT_SOURCE_PACKAGES: sourcePackages,
       },
       encoding: 'utf8',
@@ -204,11 +203,26 @@ if (command === 'node') {
     .split('\n');
   assert.equal(calls.length, 2);
   for (const call of calls) {
-    assert.ok(call.includes(`-derivedDataPath ${externalDerived}`), call);
     assert.ok(
       call.includes(`-clonedSourcePackagesDirPath ${sourcePackages}`),
       call,
     );
   }
-  assert.equal(existsSync(path.join(externalDerived, 'keep')), true);
+  const derivedPaths = readFileSync(
+    path.join(directory, 'derived-paths'),
+    'utf8',
+  )
+    .trim()
+    .split('\n');
+  assert.equal(derivedPaths.length, 2);
+  assert.equal(derivedPaths[0], derivedPaths[1]);
+  assert.ok(
+    derivedPaths[0].startsWith(
+      path.join(directory, 'artifacts/private-inbox/integration.'),
+    ),
+    derivedPaths[0],
+  );
+  assert.ok(derivedPaths[0].endsWith('/DerivedData'), derivedPaths[0]);
+  assert.equal(existsSync(derivedPaths[0]), false);
+  assert.equal(existsSync(path.join(sourcePackages, 'keep')), true);
 });

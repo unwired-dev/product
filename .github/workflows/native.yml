@@ -163,13 +163,6 @@ jobs:
           key: swift-packages-v1-${{ runner.os }}-xcode27-${{ hashFiles('native/private-inbox/Package.resolved') }}
           restore-keys: |
             swift-packages-v1-${{ runner.os }}-xcode27-
-      - name: Cache storage probe DerivedData
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/Library/Caches/unwired-storage-probe/DerivedData
-          key: swift-storage-probe-v1-${{ runner.os }}-xcode27-${{ hashFiles('native/private-inbox/Package.resolved') }}
-          restore-keys: |
-            swift-storage-probe-v1-${{ runner.os }}-xcode27-
       - name: Check native toolchain
         run: |
           xcodebuild -version
@@ -181,11 +174,10 @@ jobs:
       - name: Check storage runner failure handling
         run: node --test scripts/private-inbox-runner.test.mjs scripts/native-build-lock.test.mjs
       - name: Verify native encryption and credential removal
-        # Cold builds compile SwiftMail and its NIO packages; cached DerivedData skips unchanged packages.
+        # Reuse cached SwiftPM checkouts while keeping the generated probe project and DerivedData
+        # ephemeral so regenerated PBX UUIDs and per-run ephemeral IMAP/SMTP ports never collide.
         timeout-minutes: 40
         run: |
-          UNWIRED_STORAGE_PROJECT_DIR="$PWD/artifacts/private-inbox/project" \
-          UNWIRED_STORAGE_DERIVED_DATA="$HOME/Library/Caches/unwired-storage-probe/DerivedData" \
           UNWIRED_SWIFT_SOURCE_PACKAGES="$HOME/Library/Caches/unwired-swift-packages" \
           zsh native/private-inbox/integration/test.zsh ios
       - name: Upload native test evidence

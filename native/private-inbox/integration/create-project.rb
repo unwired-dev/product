@@ -3,9 +3,7 @@ require 'fileutils'
 
 platform = ARGV.fetch(0) == 'macos' ? :osx : :ios
 root = File.expand_path('..', __dir__)
-output = File.expand_path(
-  ENV['UNWIRED_STORAGE_PROJECT_DIR'].to_s.empty? ? ENV.fetch('UNWIRED_STORAGE_PROBE') : ENV.fetch('UNWIRED_STORAGE_PROJECT_DIR')
-)
+output = File.expand_path(ENV.fetch('UNWIRED_STORAGE_PROBE'))
 FileUtils.mkdir_p(output)
 Dir.chdir(output)
 project = Xcodeproj::Project.new('StorageProbe.xcodeproj')
