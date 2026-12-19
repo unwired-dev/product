@@ -260,9 +260,12 @@
 
     @ViewBuilder private var actions: some View {
       let confirmation = Button(
-        text(replacement.unconfirmed ? "common.retry" : "recoveryKeyConfirmation.confirm"),
-        action: confirm
-      )
+        text(replacement.unconfirmed ? "common.retry" : "recoveryKeyConfirmation.confirm")
+      ) {
+        // The keyboard would cover the answer and Try Again.
+        focused = false
+        confirm()
+      }
       .buttonStyle(ReplacementButton(prominent: true, regular: regular))
       .disabled(entry.isEmpty)
       let cancellation = Button(text("common.cancel"), role: .cancel, action: cancel)
