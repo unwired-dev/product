@@ -3,12 +3,17 @@ import MailDomain
 import PrivateInbox
 
 extension AppleSession {
-  @MainActor public struct AliasVerification {
+  @MainActor public struct AliasVerification: AliasCode {
     fileprivate let challenge: DraftAccess.AliasChallenge
     fileprivate let session: AppleSession
 
-    public func verify(_ code: String) async throws -> Bool {
-      try await session.run { try await challenge.verify(code) }
+    public func verify(_ code: String) async throws -> AliasOutcome {
+      switch try await session.run({ try await challenge.verify(code) }) {
+      case .verified: .verified
+      case .mismatch: .mismatch
+      case .expired: .expired
+      case .exhausted: .exhausted
+      }
     }
 
     public func cancel() { challenge.cancel() }

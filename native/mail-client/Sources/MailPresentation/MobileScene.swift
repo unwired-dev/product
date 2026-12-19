@@ -190,6 +190,7 @@ struct InboxFilter: Equatable {
   public var senderRevision: String? { senderRevisions?[activeProfile] }
   private var aliases: [MailboxScope: [Draft.Sender]] = [:]
   private var knownAliases: [MailboxScope: [Draft.Sender]] = [:]
+  private var aliasRevision = 0
   let outbox: OutboxProcessor?
   private(set) var index = 0
   private(set) var inbox: InboxModel
@@ -321,14 +322,30 @@ struct InboxFilter: Equatable {
     profileMailboxes.filter(\.canSend).flatMap { [$0.sender] + (aliases[$0.worker.scope] ?? []) }
   }
 
+  /// Lists a verified alias at once, in Sending Identities and in From.
+  public func add(_ alias: Draft.Sender, in scope: MailboxScope) {
+    guard !retired else { return }
+    aliasRevision += 1
+    func adding(_ list: [Draft.Sender]?) -> [Draft.Sender] {
+      (list ?? []).filter { $0.address.lowercased() != alias.address.lowercased() } + [alias]
+    }
+    aliases[scope] = adding(aliases[scope]).sorted { $0.address < $1.address }
+    knownAliases[scope] = adding(knownAliases[scope])
+    composer?.senders = senders
+  }
+
   public func refreshSenders() async {
     guard let outbox else { return }
     let profile = connection.profileBookmark
     for mailbox in profileMailboxes where mailbox.canSend {
       let scope = mailbox.worker.scope
+      let revision = aliasRevision
       let choices = try? await outbox.aliases(in: scope)
       guard !retired, !Task.isCancelled, profile == connection.profileBookmark else { return }
-      aliases[scope] = choices?.current ?? []
+      // This answer may predate an alias verified while it was read.
+      guard revision == aliasRevision else { return await refreshSenders() }
+      // A failed read keeps the list: the Outbox checks the alias again before each send.
+      aliases[scope] = choices?.current ?? aliases[scope] ?? []
       if let choices {
         var seen = Set<String>()
         let earlier = knownAliases[scope] ?? []
