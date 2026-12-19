@@ -227,8 +227,9 @@ public actor MailboxWorker {
             refusals.insert(origin.subscription)
           }
         }
-        if let origin = refusalOrigins.removeValue(forKey: rejected), windows[origin] != nil {
-          refusals.insert(origin)
+        // A window that has since closed hands the refusal to the ones open now.
+        if let origin = refusalOrigins.removeValue(forKey: rejected) {
+          refusals.formUnion(windows[origin] != nil ? [origin] : Set(windows.keys))
         }
         undoable = undoable.filter { !$0.value.items.contains { $0.id == rejected } }
       }
