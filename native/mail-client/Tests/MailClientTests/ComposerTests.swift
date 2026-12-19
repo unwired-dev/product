@@ -649,12 +649,15 @@ private let sender = Draft.Sender(
   @Test @MainActor func macBodyReturnsToTheTextSizeWhenDisplayOptionsChange() async throws {
     let model = try await openComposer(DraftFixture())
     let body = model.editor.view
+    let font = try #require(body.font)
     // The frames' 15pt at the default text size.
-    #expect(body.font?.pointSize == 15)
-    body.font = .systemFont(ofSize: 20)
+    if NSFont.preferredFont(forTextStyle: .body).pointSize == NSFont.systemFontSize {
+      #expect(font.pointSize == 15)
+    }
+    body.font = .systemFont(ofSize: font.pointSize + 5)
     NSWorkspace.shared.notificationCenter.post(
       name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
-    #expect(body.font?.pointSize == 15)
+    #expect(body.font == font)
   }
 
   @Test @MainActor func nativeUndoAndPlainPasteStayWithTheFocusedComposer() async throws {
