@@ -113,7 +113,9 @@ public struct MailboxProjection: Sendable {
   package internal(set) var nextPage: Page?
   package internal(set) var spamRejected = false
   public var unread: Int { rows.count { $0.message.unread } }
-  package func row(_ id: ID) -> Row? { (rows + held).first { $0.id == id } }
+  package func row(_ id: ID) -> Row? {
+    rows.first { $0.id == id } ?? held.first { $0.id == id }
+  }
   public var threads: [ThreadID: [Row]] { Dictionary(grouping: rows + online, by: \.id.thread) }
 }
 

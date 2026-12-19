@@ -192,14 +192,17 @@ import Observation
     guard let window, let found = await window.hold(id, thread: thread, in: scope) else {
       return false
     }
-    if self.window === window && selection == nil { select(found) }
+    if self.window === window && selection == nil {
+      select(found)
+    } else {
+      await window.release(found)
+    }
     return true
   }
 
   func select(_ id: MailboxProjection.ID?) {
-    if let window, let previous = selection, previous != id,
-      snapshot?.held.contains(where: { $0.id == previous }) == true
-    {
+    // A held message may since have joined the list. Releasing a message not held does nothing.
+    if let window, let previous = selection, previous != id {
       Task { await window.release(previous) }
     }
     if let window, let query = loadedQuery, !query.isEmpty,

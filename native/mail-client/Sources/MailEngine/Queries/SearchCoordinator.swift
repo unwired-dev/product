@@ -55,6 +55,7 @@ public actor SearchCoordinator {
   }
   private var holding: Holding?
   private var held = [MailboxProjection.Row]()
+  private var holds = 0
 
   public init(account: MailboxScope.Account, profile: String, workers: [MailboxWorker]) throws {
     self.account = account
@@ -503,11 +504,12 @@ extension SearchCoordinator {
     -> MailboxProjection.ID?
   {
     guard observer != nil, sources[scope] != nil else { return nil }
-    let request = Holding(scope: scope, id: id, thread: thread)
-    holding = request
+    holds += 1
+    let attempt = holds
+    holding = Holding(scope: scope, id: id, thread: thread)
     held = []
     await settleActions(in: scope)
-    return holding == request ? held.first?.id : nil
+    return holds == attempt ? held.first?.id : nil
   }
 
   /// Ends the hold when that message is no longer open.
@@ -525,7 +527,11 @@ extension SearchCoordinator {
         let row = try await source.worker.located(
           request.id, thread: request.thread, in: source.inbox)
         try check(token)
-        if holding == request { held = row.map { [$0] } ?? [] }
+        guard holding == request else { return }
+        held = row.map { [$0] } ?? []
+        // Keep the message that opened, even when its Thread gains a newer one. A message
+        // that is gone ends the hold.
+        holding = row.map { Holding(scope: request.scope, id: $0.message.id, thread: false) }
         return
       } catch MailboxFailure.conflict where attempt == 0 {
         continue
