@@ -3,19 +3,58 @@ import MailEngine
 import SwiftUI
 import UniformTypeIdentifiers
 
+#if os(macOS)
+  import AppKit
+#else
+  import UIKit
+#endif
+
+#if os(macOS)
+  public typealias ComposerTextView = NSTextView
+#else
+  public typealias ComposerTextView = UITextView
+#endif
+
 extension View {
-  /// Install once on the window, outside branches that change with the size class.
-  public func composer(
-    _ model: Binding<ComposerModel?>, readerWidth: CGFloat, catalog: InterfaceCatalog
+  /// Install once on the window, outside branches that change with the size class. The app target
+  /// supplies the platform presenters: `focus` makes the body's text view the first responder, and
+  /// `sheetGuard` returns a view that sits in a presented sheet and calls `close` when a downward
+  /// swipe tries to dismiss it.
+  public func composer<Guard: View>(
+    _ model: Binding<ComposerModel?>, readerWidth: CGFloat, catalog: InterfaceCatalog,
+    focus: @escaping (ComposerTextView) -> Void,
+    sheetGuard: @escaping (_ close: @escaping () -> Void) -> Guard
   ) -> some View {
-    modifier(ComposerHost(model: model, readerWidth: readerWidth, catalog: catalog))
+    modifier(
+      ComposerHost(
+        model: model, readerWidth: readerWidth, catalog: catalog, focus: focus,
+        sheetGuard: sheetGuard))
   }
+
+  #if os(macOS)
+    /// The Mac presents no composer as a sheet, so it needs no guard.
+    public func composer(
+      _ model: Binding<ComposerModel?>, readerWidth: CGFloat, catalog: InterfaceCatalog,
+      focus: @escaping (ComposerTextView) -> Void
+    ) -> some View {
+      composer(model, readerWidth: readerWidth, catalog: catalog, focus: focus) { _ in EmptyView() }
+    }
+  #endif
 }
 
-private struct ComposerHost: ViewModifier {
+/// The space the composer overlay fills, and the window's top inset above it.
+nonisolated private struct ComposerArea: Equatable {
+  var size = CGSize.zero
+  var top: CGFloat = 0
+}
+
+private struct ComposerHost<Guard: View>: ViewModifier {
   @Binding var model: ComposerModel?
   let readerWidth: CGFloat
   let catalog: InterfaceCatalog
+  let focus: (ComposerTextView) -> Void
+  let sheetGuard: (@escaping () -> Void) -> Guard
+  @State private var area = ComposerArea()
   @Environment(\.colorScheme) private var scheme
   #if os(iOS)
     @Environment(\.horizontalSizeClass) private var size
@@ -25,32 +64,31 @@ private struct ComposerHost: ViewModifier {
   #endif
 
   func body(content: Content) -> some View {
-    content.overlay {
+    // Measured before a composer opens, so that a dock never lays out at zero size.
+    content.onGeometryChange(for: ComposerArea.self) {
+      ComposerArea(size: $0.size, top: $0.safeAreaInsets.top)
+    } action: {
+      area = $0
+    }
+    .overlay {
       if let model, !model.sheet {
-        GeometryReader { bounds in
-          let placement = model.placement(compact: compact)
-          let dock = placement == .dock
-          let card = placement == .card
-          let height = bounds.size.height
-          #if os(macOS)
-            // 70% of the whole window, which continues under the toolbar.
-            let window = height + bounds.safeAreaInsets.top
-            let dockHeight = min(height, min(720, max(420, window * 0.7)))
-          #else
-            let dockHeight = min(720, height * 2 / 3)
-          #endif
-          if card {
-            #if os(iOS)
-              Color.black.opacity(scheme == .dark ? 0.4 : 0.22).ignoresSafeArea()
-                .allowsHitTesting(false)
-            #else
-              Color.black.opacity(0.22).allowsHitTesting(false)
-            #endif
-          }
-          ComposeForm(model: model, catalog: catalog, placement: placement)
+        let colors = MailColors(scheme: scheme)
+        let placement = model.placement(compact: compact)
+        let dock = placement == .dock
+        let card = placement == .card
+        #if os(macOS)
+          // 70% of the whole window, which continues under the toolbar.
+          let window = area.size.height + area.top
+          let dockHeight = min(area.size.height, min(720, max(420, window * 0.7)))
+        #else
+          let dockHeight = min(720, area.size.height * 2 / 3)
+        #endif
+        ZStack {
+          if card { colors.scrim.ignoresSafeArea().allowsHitTesting(false) }
+          ComposeForm(model: model, catalog: catalog, placement: placement, focus: focus)
             .id(model.id)
             .frame(
-              width: dock ? min(readerWidth, bounds.size.width) : nil,
+              width: dock ? min(readerWidth, area.size.width) : nil,
               height: dock ? dockHeight : nil
             )
             .frame(maxWidth: card ? 874 : nil)
@@ -59,17 +97,17 @@ private struct ComposerHost: ViewModifier {
               .overlay {
                 if card {
                   RoundedRectangle(cornerRadius: 18.4)
-                  .strokeBorder(MailColors(scheme: scheme).rule, lineWidth: 1.15)
+                  .strokeBorder(colors.rule, lineWidth: 1.15)
                   .allowsHitTesting(false)
                 }
               }
             #endif
-            .shadow(color: .black.opacity(card ? 0.22 : 0), radius: 80.5, y: 25.3)
+            .shadow(color: colors.cardShadow.opacity(card ? 1 : 0), radius: 80.5, y: 25.3)
             #if os(macOS)
               .overlay(alignment: .top) {
-                MailColors(scheme: scheme).rule.frame(height: dock ? 1 : 0)
+                colors.rule.frame(height: dock ? 1 : 0)
               }
-              .shadow(color: .black.opacity(dock ? 0.08 : 0), radius: 5, y: -2)
+              .shadow(color: colors.dockShadow.opacity(dock ? 1 : 0), radius: 5, y: -2)
             #endif
             .padding(.top, card ? 30 : 0).padding(.bottom, card ? 36 : 0)
             .frame(
@@ -77,17 +115,15 @@ private struct ComposerHost: ViewModifier {
             )
         }
         #if os(iOS)
-          .ignoresSafeArea(
-            .container, edges: model.placement(compact: compact) == .card ? .bottom : [])
+          .ignoresSafeArea(.container, edges: card ? .bottom : [])
         #endif
       }
     }
     .sheet(item: Binding(get: { model?.sheet == true ? model : nil }, set: { _ in })) { item in
-      ComposeForm(model: item, catalog: catalog, placement: .sheet)
+      ComposeForm(model: item, catalog: catalog, placement: .sheet, focus: focus)
         .interactiveDismissDisabled()
-        #if os(iOS)
-          .background(SheetGuard(model: item))
-        #endif
+        // Downward swipes must pass the same final-edit check as the Close button.
+        .background(sheetGuard { [weak item] in Task { await item?.perform(.close) } })
     }
     .onChange(of: model?.closed) { if model?.closed == true { model = nil } }
   }
@@ -101,38 +137,13 @@ private struct ComposerHost: ViewModifier {
       if sheet, let scene { content.commandsOverlay(scene, sheet: true) } else { content }
     }
   }
-
-  // Downward swipes must pass the same final-edit check as the Close button.
-  private struct SheetGuard: UIViewControllerRepresentable {
-    let model: ComposerModel
-
-    final class GuardController: UIViewController, UIAdaptivePresentationControllerDelegate {
-      weak var model: ComposerModel?
-      override func viewDidAppear(_ animated: Bool) {
-        super.viewDidAppear(animated)
-        parent?.presentationController?.delegate = self
-      }
-      func presentationControllerShouldDismiss(_ controller: UIPresentationController) -> Bool {
-        false
-      }
-      func presentationControllerDidAttemptToDismiss(_ controller: UIPresentationController) {
-        Task { await model?.perform(.close) }
-      }
-    }
-
-    func makeUIViewController(context: Context) -> GuardController {
-      let controller = GuardController()
-      controller.model = model
-      return controller
-    }
-    func updateUIViewController(_ controller: GuardController, context: Context) {}
-  }
 #endif
 
 private struct ComposeForm: View {
   @Bindable var model: ComposerModel
   let catalog: InterfaceCatalog
   let placement: ComposerModel.Placement
+  let focus: (ComposerTextView) -> Void
   #if os(iOS)
     @Environment(MobileScene.self) private var mobile: MobileScene?
   #endif
@@ -140,16 +151,7 @@ private struct ComposeForm: View {
   @FocusState private var field: Draft.Field?
   @State private var quoted = false
   private var draft: Draft { model.draft }
-  private var missing: Bool {
-    draft.to.isEmpty && draft.cc.isEmpty && draft.bcc.isEmpty && draft.entries == nil
-  }
-  private var title: String {
-    #if os(iOS)
-      if let response = draft.response { return catalog.text("message." + response.kind.rawValue) }
-      if placement == .card || placement == .full { return label("newMessage") }
-    #endif
-    return draft.subject.isEmpty ? label("newMessage") : draft.subject
-  }
+  private var title: String { model.title(in: placement, catalog: catalog) }
   private func label(_ name: String) -> String { catalog.text("drafts." + name) }
   private func perform(_ action: ComposerModel.Action) { Task { await model.perform(action) } }
 
@@ -200,7 +202,7 @@ private struct ComposeForm: View {
   private var standardHeader: some View {
     HStack {
       if placement != .window { close }
-      Text(placement == .window ? label("newMessage") : title).font(.headline).lineLimit(1)
+      Text(title).font(.headline).lineLimit(1)
       Spacer()
       #if os(macOS)
         if placement == .window, let commands = model.commands {
@@ -237,7 +239,7 @@ private struct ComposeForm: View {
           CommandInput(scene: scene, composer: true).frame(width: 200)
           senderMenu(card: true).buttonStyle(.plain).frame(maxWidth: 247.7).layoutPriority(1)
           sendButton {
-            Text(label("send")).fontWeight(.semibold).foregroundStyle(.white)
+            Text(label("send")).fontWeight(.semibold).foregroundStyle(colors.accentOnFill)
               .frame(minWidth: 65.6, minHeight: 32.2)
               .background(colors.accent, in: .rect(cornerRadius: 6))
               .frame(minHeight: 44).contentShape(Rectangle())
@@ -363,7 +365,7 @@ private struct ComposeForm: View {
           ForEach(Draft.Field.allCases, id: \.self) { role in
             if role == .to || model.copies { recipients(role) }
           }
-          if missing { Text(label("recipient.required")).foregroundStyle(.secondary) }
+          if model.needsRecipient { Text(label("recipient.required")).foregroundStyle(.secondary) }
         }
         .textFieldStyle(.plain)
         .padding(.horizontal, 20).padding(.vertical, 12)
@@ -396,14 +398,12 @@ private struct ComposeForm: View {
     #endif
     .onAppear {
       #if os(macOS)
-        if missing {
+        if model.needsRecipient {
           field = .to
-        } else {
-          model.editor.view.window?.makeFirstResponder(model.editor.view)
+          return
         }
-      #else
-        model.editor.view.becomeFirstResponder()
       #endif
+      focus(model.editor.view)
     }
     .onChange(of: field) { previous, _ in
       if let previous { model.enter(draft[entry: previous], in: previous, finish: true) }
@@ -422,29 +422,13 @@ private struct ComposeForm: View {
     }
     #if os(macOS)
       .dropDestination(for: URL.self) { urls, _ in
-        guard !urls.isEmpty, urls.count <= 20, urls.allSatisfy(\.isFileURL),
-          !model.busy, !model.question
-        else { return false }
-        attach(urls)
+        guard model.accepts(dropped: urls) else { return false }
+        Task { await model.attach(urls) }
         return true
       }
     #endif
     .fileImporter(isPresented: $model.picking, allowedContentTypes: [.data]) { result in
-      guard case .success(let url) = result else { return }
-      attach([url])
-    }
-  }
-
-  private func attach(_ urls: [URL]) {
-    Task {
-      for url in urls {
-        let type =
-          UTType(filenameExtension: url.pathExtension)?.preferredMIMEType
-          ?? "application/octet-stream"
-        await model.attach(DraftAsset(name: url.lastPathComponent, type: type)) {
-          try await model.session.pickedBytes(url)
-        }
-      }
+      Task { await model.imported(result) }
     }
   }
 

@@ -18,6 +18,7 @@ import Testing
   var stale = false
   var retained: [String] = []
   var beforeRead: (() async throws -> Void)?
+  var picked: Data?
   var beforePull: (() async throws -> Void)?
   var beforeCommit: (() async throws -> Void)?
   var unreadable: [Draft.ID] = []
@@ -110,7 +111,10 @@ import Testing
     }
     return bytes
   }
-  func pickedBytes(_ url: URL) async throws -> Data { throw DraftFailure.unavailable }
+  func pickedBytes(_ url: URL) async throws -> Data {
+    guard let picked else { throw DraftFailure.unavailable }
+    return picked
+  }
   func store(id: String, bytes: Data) async throws -> String {
     guard stored[id] == nil else { throw DraftFailure.stale }
     stored[id] = bytes

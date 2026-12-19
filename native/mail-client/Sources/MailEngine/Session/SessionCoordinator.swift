@@ -377,7 +377,9 @@ extension SessionCoordinator {
   public func synchronize(_ command: SyncCommand = .refresh, for account: MailboxScope.Account)
     async throws -> SessionState
   {
-    try await perform { state in
+    // Confirming opens no prompt, so it waits for a running mailbox request instead of failing.
+    let waits = if case .confirmBackup = command { true } else { false }
+    return try await perform(restoring: waits) { state in
       guard case .account(let current) = state, current.account == account else {
         throw SessionFailure.invalidIdentity
       }

@@ -9,6 +9,12 @@ import PrivateInbox
   try await withMessagePDF(bytes, subject: subject, present: present)
 }
 
+@MainActor public func saveRecoveryKey(
+  _ contents: String, named name: String, present: @MainActor (URL) async throws -> Bool
+) async throws -> Bool {
+  try await withRecoveryKeyFile(contents, named: name, present: present)
+}
+
 public struct AppleMailbox: GmailHistoryStore, GmailTransport, GraphTransport {
   private let access: GmailMailboxAccess
   public let scope: MailboxScope

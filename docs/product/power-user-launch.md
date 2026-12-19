@@ -194,6 +194,8 @@ Launch requirements:
   offers to restore them ([#1989](https://github.com/unwired-dev/product/issues/1989)).
 - First run lands on the Inbox. The Recovery Key is asked for later, and the
   person may keep a copy in iCloud Keychain, which a Device Revocation deletes ([#1990](https://github.com/unwired-dev/product/issues/1990)).
+  Amended on 2026-12-19 ([#4420](https://github.com/unwired-dev/product/issues/4420)):
+  the Swift client on iPhone and iPad asks for the first Recovery Key before the Inbox.
 - Setup offers new-mail notifications once ([#1991](https://github.com/unwired-dev/product/issues/1991)).
 - Opening a message marks it read, with a preference for when ([#1992](https://github.com/unwired-dev/product/issues/1992)).
 - On the Mac, Command-N starts a new message, Command-P prints, Command-K opens

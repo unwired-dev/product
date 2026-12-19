@@ -13,7 +13,11 @@ extension AppleSession: PrivateSyncOperations {
       removalSubmitted: value.removalSubmitted)
   }
   public func initializeKeys() async throws -> Bool { try await run(vault.initializeKeys) }
-  public func confirmBackup(_ entry: String) throws { try read { try vault.confirmBackup(entry) } }
+  public func confirmBackup(_ entry: String) throws {
+    do { try vault.confirmBackup(entry) } catch RegistrationError.recoveryKeyMismatch {
+      throw SyncFailure.rejected
+    } catch { throw Self.sessionFailure(error) }
+  }
   public func prepareRecoveryKey() async throws -> (key: String, revision: Double?) {
     try await run(vault.prepareRecoveryKey)
   }
@@ -143,6 +147,11 @@ extension AppleSession: PrivateSyncOperations {
     enrollment: String?, recovery: String?
   ) {
     try read { try vault.backupPrompt(account: account.id) }
+  }
+  /// The account's first Recovery Key until it is confirmed. A prepared removal's key is not one.
+  public func firstRecoveryKey(account: MailboxScope.Account) throws -> String? {
+    guard try preparedRemoval(account: account) == nil else { return nil }
+    return try backupPrompt(account: account).recovery
   }
 }
 
