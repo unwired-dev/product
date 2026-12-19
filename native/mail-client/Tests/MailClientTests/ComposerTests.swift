@@ -147,6 +147,66 @@ private let sender = Draft.Sender(
   #expect(edit.first?.spans?.first?.marks == [.bold] && edit.text == "Hi Mara!\n👋")
 }
 
+@Test func formattingChangesOnlyTheSelectedTextAndBlocks() throws {
+  var body = Draft.paragraphs("One two\nThree")
+  body = body.toggling(.bold, in: 4..<10)
+  #expect(body[0].spans?.map(\.marks) == [nil, [.bold]])
+  #expect(body[1].spans?.map(\.text) == ["Th", "ree"])
+  #expect(body.marks(in: 4..<10) == [.bold] && body.marks(in: 3..<10).isEmpty)
+  #expect(body.toggling(.bold, in: 4..<10) == Draft.paragraphs("One two\nThree"))
+  let list = body.toggling(.numbered, in: 0..<9)
+  #expect(list.map(\.kind) == [.numbered, .numbered] && list.listNumbers == [1, 2])
+  #expect(list.toggling(.numbered, in: 0..<9) == body)
+  // A block that starts where the selection ends is not selected.
+  let title = Draft.paragraphs("A\nTitle")
+  #expect(title.toggling(.bulleted, in: 0..<2).map(\.kind) == [.bulleted, .paragraph])
+  #expect(title.toggling(.bulleted, in: 2..<2).map(\.kind) == [.paragraph, .bulleted])
+  #expect(title.toggling(.bulleted, in: 0..<3).map(\.kind) == [.bulleted, .bulleted])
+  // The style before the caret continues, and a new line keeps the list but not a heading.
+  let typed = try list.typing(
+    "One two!\n\nThree", replacing: nil, style: list.typingStyle(at: 7..<7))
+  #expect(typed.map(\.kind) == [.numbered, .numbered, .numbered])
+  #expect(typed[0].spans?.last?.text == "two!" && typed[0].spans?.last?.marks == [.bold])
+  let heading = Draft.paragraphs("Title").toggling(.heading1, in: 0..<0)
+  let after = try heading.typing(
+    "Title\n", replacing: NSRange(location: 5, length: 0), style: Draft.Span(""))
+  #expect(after.map(\.kind) == [.heading1, .paragraph])
+  let before = try heading.typing(
+    "\nTitle", replacing: NSRange(location: 0, length: 0), style: Draft.Span(""))
+  #expect(before.map(\.kind) == [.paragraph, .heading1])
+}
+
+@Test func linksOpenAtTheCaretAndRejectUnsafeDestinations() throws {
+  let body = Draft.paragraphs("See the plan")
+  #expect(body.link(at: 5..<5) == nil)
+  let chosen = try #require(body.link(at: 8..<12))
+  #expect(chosen.text == "plan" && chosen.destination.isEmpty)
+  let linked = try body.linking(chosen, text: "new plan", to: "https://example.org/plan")
+  #expect(linked.text == "See the new plan")
+  let link = try #require(linked.link(at: 10..<10))
+  #expect(link.range == 8..<16 && link.destination == "https://example.org/plan")
+  // Text typed after a link is not part of it.
+  #expect(linked.typingStyle(at: 16..<16).link == nil)
+  #expect(linked.typingStyle(at: 10..<10).link == link.destination)
+  #expect(try linked.linking(link, text: link.text, to: nil).text == linked.text)
+  // Two spellings of one character have different lengths, and the link keeps the new one.
+  let accent = Draft.paragraphs("\u{e9}x")
+  let spelled = try accent.linking(
+    try #require(accent.link(at: 0..<1)), text: "e\u{301}", to: "https://example.org/")
+  #expect(spelled.text.utf16.count == 3)
+  #expect(try linked.linking(link, text: link.text, to: nil).link(at: 10..<10) == nil)
+  for refused in ["", " ", "a\nb", "a\u{2028}b", "a\u{fffc}b", "\u{fffc}\u{301}"] {
+    #expect(!DraftLink.accepts(text: refused))
+    #expect(throws: DraftFailure.self) {
+      try body.linking(chosen, text: refused, to: "https://example.org/plan")
+    }
+  }
+  #expect(DraftLink.destination(" mailto:ana@example.org ") == "mailto:ana@example.org")
+  for unsafe in ["javascript:alert(1)", "example.org", "https://", "https:///x", "https://a b"] {
+    #expect(DraftLink.destination(unsafe) == nil)
+  }
+}
+
 #if os(macOS)
   import AppKit
   @testable import PrivateInbox
@@ -206,7 +266,12 @@ private let sender = Draft.Sender(
     let newMessage = catalog.text("drafts.newMessage")
     #expect(model.needsRecipient && model.title(in: .dock, catalog: catalog) == newMessage)
     model.edit { $0.subject = "Plans" }
-    #expect(model.title(in: .dock, catalog: catalog) == "Plans")
+    #expect(model.title(in: .dock, catalog: catalog) == newMessage)
+    let reply = sender.response(
+      .replyAll, message: "one", thread: nil, subject: "Plans", headers: [:], received: "Sunday",
+      readable: "When?")
+    model.edit { $0.response = reply.response }
+    #expect(model.title(in: .dock, catalog: catalog) == catalog.text("message.replyAll"))
     #expect(model.title(in: .window, catalog: catalog) == newMessage)
     model.enter("guest@example.org", in: .to, finish: true)
     #expect(!model.needsRecipient)
@@ -223,6 +288,153 @@ private let sender = Draft.Sender(
     #expect(model.draft.attachments?.count == 1 && added.type == "application/pdf")
     #expect(added.state == .complete && model.notice == nil)
     model.tearDown()
+  }
+
+  @Test @MainActor func formatBarFollowsTheEditorAndItsUndo() async throws {
+    let model = try await openComposer(DraftFixture())
+    let (editor, view) = (model.editor, model.editor.view)
+    let window = NSWindow()
+    window.contentView = view
+    defer { model.tearDown() }
+    func type(_ text: String) { view.insertText(text, replacementRange: view.selectedRange()) }
+    type("Plans ")
+    editor.toggle(.bold)
+    #expect(model.format.marks == [.bold])
+    type("now")
+    #expect(model.draft.body[0].spans?.map(\.text) == ["Plans ", "now"])
+    #expect(model.draft.body[0].spans?.last?.marks == [.bold] && model.format.marks == [.bold])
+    type("\n")
+    editor.choose(.bulleted)
+    type("First")
+    type("\n")
+    #expect(model.draft.body.map(\.kind) == [.paragraph, .bulleted, .bulleted])
+    #expect(model.format.kind == .bulleted && view.markers.count == 2)
+    // Return in an empty item ends the list without adding a line.
+    type("\n")
+    #expect(model.draft.body.map(\.kind) == [.paragraph, .bulleted, .paragraph])
+    #expect(model.format.kind == .paragraph && view.string == "Plans now\nFirst\n")
+    // Choosing a list again turns it off, and Command-B works while the body has focus.
+    view.setSelectedRange(NSRange(location: 2, length: 0))
+    editor.toggle(.numbered)
+    #expect(model.draft.body[0].kind == .numbered && model.format.kind == .numbered)
+    editor.toggle(.numbered)
+    #expect(model.draft.body[0].kind == .paragraph && model.format.kind == .paragraph)
+    window.makeFirstResponder(view)
+    let bold = try #require(
+      NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,
+        windowNumber: window.windowNumber, context: nil, characters: "b",
+        charactersIgnoringModifiers: "b", isARepeat: false, keyCode: 11))
+    #expect(window.performKeyEquivalent(with: bold) && model.format.marks == [.bold])
+    #expect(window.performKeyEquivalent(with: bold) && model.format.marks.isEmpty)
+    view.setSelectedRange(NSRange(location: 0, length: 5))
+    let plain = model.draft.body
+    // The test runs in one event, whose changes AppKit would undo together.
+    let undo = try #require(view.undoManager)
+    undo.removeAllActions()
+    editor.toggle(.italic)
+    #expect(model.format.marks == [.italic] && model.draft.body != plain)
+    undo.undo()
+    #expect(model.draft.body == plain && view.string == plain.text)
+    undo.removeAllActions()
+    let link = try #require(model.format.link)
+    editor.link(link, of: plain, text: "Plan", to: "https://example.org/")
+    #expect(view.string == "Plan now\nFirst\n")
+    #expect(model.draft.body[0].spans?.first?.link == "https://example.org/")
+  }
+
+  @Test @MainActor func reopenedDraftShowsItsFormatAndWholeListNumbers() async throws {
+    var draft = sender.message()
+    draft.body = Draft.paragraphs(Array(repeating: "Item", count: 100).joined(separator: "\n"))
+    for index in draft.body.indices {
+      draft.body[index].kind = .numbered
+      draft.body[index].spans?[0].marks = [.bold]
+    }
+    let model = try await openComposer(DraftFixture(), draft: draft)
+    defer { model.tearDown() }
+    // Mounting tells the format bar after the view update.
+    for _ in 0..<1000 where model.format.kind == .paragraph { await Task.yield() }
+    #expect(model.format.kind == .numbered && model.format.marks == [.bold])
+    let view = model.editor.view
+    let marker = try #require(view.markers.last)
+    let attributes = try #require(view.textStorage).attributes(
+      at: marker.offset, effectiveRange: nil)
+    let font = try #require(attributes[.font] as? NSFont)
+    let style = try #require(attributes[.paragraphStyle] as? NSParagraphStyle)
+    let width = NSAttributedString(string: marker.text, attributes: [.font: font]).size().width
+    #expect(marker.text == "100." && style.headIndent >= width + 6)
+  }
+
+  @Test @MainActor func composedPastedAndDeletedTextKeepsTheBlocksAroundIt() async throws {
+    let model = try await openComposer(DraftFixture())
+    let (editor, view) = (model.editor, model.editor.view)
+    let window = NSWindow()
+    window.contentView = view
+    defer { model.tearDown() }
+    func reset(_ body: [Draft.Block], select range: NSRange) {
+      model.edit { $0.body = body }
+      editor.replace(body: body, caret: 0)
+      view.setSelectedRange(range)
+    }
+    var start = Draft.paragraphs("ab\nTitle")
+    start[0].spans?[0].marks = [.bold]
+    start[1].kind = .heading1
+    // A dead key marks text before it commits, and the commit replaces the mark.
+    reset(start, select: NSRange(location: 2, length: 0))
+    view.setMarkedText(
+      "´", selectedRange: NSRange(location: 1, length: 0),
+      replacementRange: NSRange(location: NSNotFound, length: 0))
+    #expect(view.hasMarkedText() && model.draft.body == start)
+    view.insertText("é", replacementRange: view.markedRange())
+    #expect(model.draft.body.map(\.kind) == [.paragraph, .heading1])
+    #expect(model.draft.body[0].spans?.map(\.text) == ["abé"])
+    #expect(model.draft.body[0].spans?.first?.marks == [.bold])
+    // A cancelled composition removes the text it replaced, and the next edit starts afresh.
+    reset(start, select: NSRange(location: 3, length: 5))
+    let none = NSRange(location: NSNotFound, length: 0)
+    view.setMarkedText(
+      "n", selectedRange: NSRange(location: 1, length: 0), replacementRange: none)
+    view.setMarkedText(
+      "", selectedRange: NSRange(location: 0, length: 0), replacementRange: none)
+    #expect(view.string == "ab\n" && model.draft.body.text == view.string)
+    view.setSelectedRange(NSRange(location: 0, length: 0))
+    view.insertText("x", replacementRange: view.selectedRange())
+    #expect(model.draft.body.map(\.kind) == [.paragraph, .heading1])
+    #expect(model.draft.body[0].spans?.map(\.text) == ["xab"])
+    // A style chosen at the caret survives a composition that a click ends.
+    reset(Draft.paragraphs("ab"), select: NSRange(location: 2, length: 0))
+    editor.toggle(.italic)
+    view.setMarkedText(
+      "c", selectedRange: NSRange(location: 1, length: 0), replacementRange: none)
+    view.unmarkText()
+    #expect(model.draft.body[0].spans?.map(\.marks) == [nil, [.italic]])
+    // The format bar shows the style that typing uses, also after a deletion.
+    reset(Draft.paragraphs("ab"), select: NSRange(location: 2, length: 0))
+    editor.toggle(.bold)
+    view.deleteBackward(nil)
+    #expect(view.string == "a" && model.format.marks.isEmpty)
+    view.insertText("x", replacementRange: view.selectedRange())
+    #expect(model.draft.body[0].spans?.map(\.text) == ["ax"])
+    // The first pasted line takes the kind of the block it replaces.
+    reset(start, select: NSRange(location: 3, length: 5))
+    view.insertText("A\r\nB", replacementRange: view.selectedRange())
+    #expect(view.string == "ab\nA\nB" && model.draft.body.text == view.string)
+    #expect(model.draft.body.map(\.kind) == [.paragraph, .heading1, .paragraph])
+    // A pasted image character has no image, also when a mark combines with it.
+    reset(Draft.paragraphs("ab"), select: NSRange(location: 2, length: 0))
+    view.insertText("c\u{fffc}\u{301}", replacementRange: view.selectedRange())
+    #expect(!view.string.unicodeScalars.contains("\u{fffc}"))
+    #expect(model.draft.body.text.utf8.elementsEqual(view.string.utf8) && model.problem == nil)
+    // Deleting a whole line keeps the kind of the next one.
+    reset(start, select: NSRange(location: 0, length: 3))
+    view.deleteBackward(nil)
+    #expect(model.draft.body.map(\.kind) == [.heading1] && view.string == "Title")
+    // Delete before a list item's text removes its marker, and keeps its text.
+    var item = Draft.paragraphs("Item")
+    item[0].kind = .bulleted
+    reset(item, select: NSRange(location: 0, length: 0))
+    view.doCommand(by: #selector(NSResponder.deleteBackward))
+    #expect(model.draft.body.map(\.kind) == [.paragraph] && view.string == "Item")
   }
 
   @Test @MainActor func draftCommandsUseOnlyTheirOwnEditorAndConfirmDeletion() async throws {
@@ -658,6 +870,82 @@ private let sender = Draft.Sender(
     NSWorkspace.shared.notificationCenter.post(
       name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
     #expect(body.font == font)
+  }
+
+  @Test @MainActor func deleteRemovesOnlyTheChosenRecipient() async throws {
+    var draft = sender.message()
+    for name in ["ana", "ben"] {
+      draft.enter(name + "@example.org", in: .to, finish: true)
+    }
+    let model = try await openComposer(DraftFixture(), draft: draft)
+    defer { model.tearDown() }
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 650, height: 600),
+      styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+    let content = NSHostingView(
+      rootView: Color.clear.composer(
+        .constant(model), readerWidth: 600, catalog: shippedCatalog()
+      ) { _ in })
+    window.contentView = content
+    window.orderFront(nil)
+    // Only the focus needs this. Other tests change selections while it waits, which clears a
+    // choice, so nothing waits between choosing a recipient and Delete.
+    func settle() async throws {
+      content.layoutSubtreeIfNeeded()
+      try await Task.sleep(for: .milliseconds(50))
+    }
+    func delete() throws {
+      window.sendEvent(
+        try #require(
+          NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: window.windowNumber, context: nil, characters: "\u{7f}",
+            charactersIgnoringModifiers: "\u{7f}", isARepeat: false, keyCode: 51)))
+      content.layoutSubtreeIfNeeded()
+    }
+    func fields(in view: NSView) -> [NSTextField] {
+      view.subviews.flatMap { ($0 as? NSTextField).map { [$0] } ?? fields(in: $0) }
+    }
+    func people() -> [String] { model.draft.to.map { String($0.address.prefix(3)) } }
+    try await settle()
+    // The signature and Subject come before To, whose recipients start where Subject does.
+    let entries = fields(in: content)
+    let rows = entries.map { $0.convert($0.bounds, to: nil) }
+    try #require(rows.count == 4)
+    let first = NSPoint(x: rows[1].minX + 6, y: rows[2].midY)
+    func clickFirst() throws {
+      for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+        window.sendEvent(
+          try #require(
+            NSEvent.mouseEvent(
+              with: type, location: first, modifierFlags: [],
+              timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+              context: nil, eventNumber: 0, clickCount: 1, pressure: 1)))
+      }
+      content.layoutSubtreeIfNeeded()
+    }
+    window.makeFirstResponder(entries[2])
+    try await settle()
+    try clickFirst()
+    #expect(people() == ["ana", "ben"])
+    try delete()
+    #expect(people() == ["ben"])
+    // With no text and no choice, Delete first chooses the last recipient.
+    try delete()
+    #expect(people() == ["ben"])
+    try delete()
+    #expect(people().isEmpty)
+    // Selecting the typed text after a recipient takes Delete back to the text.
+    model.enter("ben@example.org", in: .to, finish: true)
+    model.enter("new", in: .to)
+    try await settle()
+    try clickFirst()
+    let text = try #require(window.firstResponder as? NSTextView)
+    text.setSelectedRange(NSRange(location: 0, length: 2))
+    try delete()
+    #expect(people() == ["ben"] && model.draft[entry: .to] == "w")
   }
 
   @Test @MainActor func nativeUndoAndPlainPasteStayWithTheFocusedComposer() async throws {

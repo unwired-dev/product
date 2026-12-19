@@ -28,6 +28,14 @@ import UniformTypeIdentifiers
   var picking = false
   #if os(iOS)
     var slash: SlashMenu?
+  #else
+    /// What the body's selection holds, for the format bar.
+    struct BodyFormat: Equatable {
+      var marks = Set<Draft.Span.Mark>()
+      var kind = Draft.Block.Kind.paragraph
+      var link: DraftLink?
+    }
+    var format = BodyFormat()
   #endif
   public private(set) var closed = false
   public private(set) var busy = false
@@ -55,11 +63,14 @@ import UniformTypeIdentifiers
 
   func title(in placement: Placement, catalog: InterfaceCatalog) -> String {
     let newMessage = catalog.text("drafts.newMessage")
-    #if os(iOS)
+    #if os(macOS)
+      guard placement != .window, let response = draft.response else { return newMessage }
+      return catalog.text("message." + response.kind.rawValue)
+    #else
       if let response = draft.response { return catalog.text("message." + response.kind.rawValue) }
       if placement == .card || placement == .full { return newMessage }
+      return placement == .window || draft.subject.isEmpty ? newMessage : draft.subject
     #endif
-    return placement == .window || draft.subject.isEmpty ? newMessage : draft.subject
   }
 
   public var sheet: Bool { opening == .sheet }

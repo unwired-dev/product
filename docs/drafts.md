@@ -78,8 +78,8 @@ transport and known native exit gaps.
   Draft and **Collapse** returns it; a Writing tools text tool expands it the same
   way ([Draft rewrites](draft-assistance.md#behavior)). On the Mac, the overlay
   stays beneath the window's [command bar](command-palette.md#entry-points), and
-  **Expand** saves the Draft, then moves it into its own **New Message** window and
-  closes the overlay. A failed save keeps the Draft in the overlay. The New Message window's toolbar row, beside
+  **Expand**, which the Swift overlay calls **Open in Window**, saves the Draft, then
+  moves it into its own **New Message** window and closes the overlay. A failed save keeps the Draft in the overlay. The New Message window's toolbar row, beside
   the window controls, holds its title, its own command bar, From, the Compose
   actions overflow with Discard, and Send; it has no composer Close or bottom
   row. Closing the window asks **Save this Draft?**

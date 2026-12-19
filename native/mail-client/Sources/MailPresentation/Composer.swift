@@ -85,7 +85,7 @@ private struct ComposerHost<Guard: View>: ViewModifier {
         #endif
         ZStack {
           if card { colors.scrim.ignoresSafeArea().allowsHitTesting(false) }
-          ComposeForm(model: model, catalog: catalog, placement: placement, focus: focus)
+          form(model, placement: placement)
             .id(model.id)
             .frame(
               width: dock ? min(readerWidth, area.size.width) : nil,
@@ -116,18 +116,120 @@ private struct ComposerHost<Guard: View>: ViewModifier {
         }
         #if os(iOS)
           .ignoresSafeArea(.container, edges: card ? .bottom : [])
+        #else
+          // The window's title bar holds the composer's header.
+          .ignoresSafeArea(.container, edges: placement == .window ? .top : [])
         #endif
       }
     }
     // Read-only on purpose: the sheet closes only when its composer closes. Swipes take the
     // guard's Close check, and `closed` then clears the model, which dismisses the sheet.
     .sheet(item: Binding(get: { model?.sheet == true ? model : nil }, set: { _ in })) { item in
-      ComposeForm(model: item, catalog: catalog, placement: .sheet, focus: focus)
+      form(item, placement: .sheet)
         .interactiveDismissDisabled()
         // Downward swipes must pass the same final-edit check as the Close button.
         .background(sheetGuard { [weak item] in Task { await item?.perform(.close) } })
     }
     .onChange(of: model?.closed) { if model?.closed == true { model = nil } }
+  }
+
+  private func form(_ model: ComposerModel, placement: ComposerModel.Placement) -> some View {
+    #if os(macOS)
+      MacComposeForm(model: model, catalog: catalog, placement: placement, focus: focus)
+    #else
+      ComposeForm(model: model, catalog: catalog, placement: placement, focus: focus)
+    #endif
+  }
+}
+
+extension String {
+  /// An address that wraps after "@" and "." instead of taking a hyphen it does not have.
+  var wrappable: String { replacing("@", with: "@\u{200B}").replacing(".", with: ".\u{200B}") }
+  /// A file name that wraps between any two characters instead of taking a hyphen.
+  var breakable: String { map(String.init).joined(separator: "\u{200B}") }
+}
+
+/// What the body leads into: the signature, the offer to replace it, and the quoted message.
+struct ComposerSignature: View {
+  let model: ComposerModel
+  let catalog: InterfaceCatalog
+  @State private var quoted = false
+  private var draft: Draft { model.draft }
+  private func label(_ name: String) -> String { catalog.text("drafts." + name) }
+
+  var body: some View {
+    if let signature = draft.signature {
+      Label(
+        draft.signatureEdit == .unedited
+          ? catalog.text("signatures.signature", values: ["address": draft.from])
+          : label("signature.edited"),
+        systemImage: "signature"
+      ).font(.caption).foregroundStyle(.secondary)
+      TextField(
+        label("signature.edited"),
+        text: Binding(
+          get: { signature.text },
+          set: { text in
+            model.edit {
+              $0.signature =
+                text.allSatisfy(\.isWhitespace) ? nil : try signature.editing(text)
+              if $0.signatureEdit != .kept { $0.signatureEdit = .edited }
+            }
+          }), axis: .vertical)
+    }
+    if let offer = model.offered {
+      Text(label("signature.kept"))
+      Button(label(offer.signature == nil ? "signature.remove" : "signature.replace")) {
+        model.answerSignature(replace: true)
+      }
+      Button(label("signature.keep")) { model.answerSignature(replace: false) }
+    }
+    if let quote = draft.quoted {
+      DisclosureGroup(
+        label(quoted ? "response.hideQuoted" : "response.showQuoted"), isExpanded: $quoted
+      ) {
+        Text(verbatim: quote.text).foregroundStyle(.secondary)
+      }
+    }
+  }
+}
+
+/// Why the last command did not finish, with the way to try it again.
+struct ComposerNotice: View {
+  let model: ComposerModel
+  let catalog: InterfaceCatalog
+  private func label(_ name: String) -> String { catalog.text("drafts." + name) }
+  private func perform(_ action: ComposerModel.Action) { Task { await model.perform(action) } }
+
+  var body: some View {
+    if let problem = model.notice {
+      Text(problem.reason(catalog)).foregroundStyle(.secondary)
+      switch problem {
+      case .save(.discard):
+        Button(label("retryDiscard"), role: .destructive) { perform(.discard) }
+      case .save(.save): Button(label("saveDraft")) { Task { await model.retrySave() } }
+      case .save(.close), .moved: Button(label("close")) { perform(.close) }
+      default: EmptyView()
+      }
+    }
+  }
+}
+
+extension ComposerModel.Problem {
+  func reason(_ catalog: InterfaceCatalog) -> String {
+    func label(_ name: String) -> String { catalog.text("drafts." + name) }
+    return switch self {
+    case .recipient: label("invalidRecipients")
+    case .missing: label("recipient.required")
+    case .address: label("sendRefused.addresses")
+    case .attachment: label("sendRefused.assets")
+    case .sender: label("sendRefused.sender")
+    case .editor: label("save.failed")
+    case .save(.discard): label("discardBlocked")
+    case .moved: label("sendRefused.conflict")
+    case .send, .save(.send): label("sendRefused.storage")
+    case .save: label("saveBlocked")
+    }
   }
 }
 
@@ -139,62 +241,45 @@ private struct ComposerHost<Guard: View>: ViewModifier {
       if sheet, let scene { content.commandsOverlay(scene, sheet: true) } else { content }
     }
   }
-#endif
 
-extension String {
-  /// An address that wraps after "@" and "." instead of taking a hyphen it does not have.
-  var wrappable: String { replacing("@", with: "@\u{200B}").replacing(".", with: ".\u{200B}") }
-  /// A file name that wraps between any two characters instead of taking a hyphen.
-  var breakable: String { map(String.init).joined(separator: "\u{200B}") }
-}
-
-private struct ComposeForm: View {
-  @Bindable var model: ComposerModel
-  let catalog: InterfaceCatalog
-  let placement: ComposerModel.Placement
-  let focus: (ComposerTextView) -> Void
-  #if os(iOS)
+  private struct ComposeForm: View {
+    @Bindable var model: ComposerModel
+    let catalog: InterfaceCatalog
+    let placement: ComposerModel.Placement
+    let focus: (ComposerTextView) -> Void
     @Environment(MobileScene.self) private var mobile: MobileScene?
-  #endif
-  @Environment(\.colorScheme) private var scheme
-  @Environment(\.dynamicTypeSize) private var typeSize
-  @FocusState private var field: Draft.Field?
-  @State private var quoted = false
-  private var draft: Draft { model.draft }
-  private var title: String { model.title(in: placement, catalog: catalog) }
-  private func label(_ name: String) -> String { catalog.text("drafts." + name) }
-  /// Addresses and file names wrap at the accessibility sizes instead of truncating.
-  private var lines: Int? { typeSize.isAccessibilitySize ? nil : 1 }
-  private func perform(_ action: ComposerModel.Action) { Task { await model.perform(action) } }
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @FocusState private var field: Draft.Field?
+    private var draft: Draft { model.draft }
+    private var title: String { model.title(in: placement, catalog: catalog) }
+    private func label(_ name: String) -> String { catalog.text("drafts." + name) }
+    /// Addresses and file names wrap at the accessibility sizes instead of truncating.
+    private var lines: Int? { typeSize.isAccessibilitySize ? nil : 1 }
+    private func perform(_ action: ComposerModel.Action) { Task { await model.perform(action) } }
 
-  private var close: some View {
-    Button(label("close"), systemImage: "xmark") { perform(.close) }
-      .buttonStyle(.glass)
-      #if os(iOS)
+    private var close: some View {
+      Button(label("close"), systemImage: "xmark") { perform(.close) }
+        .buttonStyle(.glass)
         .confirmationDialog(label("saveQuestion"), isPresented: question) {
           Button(label("deleteDraft"), role: .destructive) { perform(.discard) }
           Button(label("saveDraft")) { perform(.save) }
           Button(label("keepEditing"), role: .cancel) { model.keepEditing() }
         }
-      #endif
-  }
+    }
 
-  @ViewBuilder private var tools: some View {
-    Button(label("assets.attachFile"), systemImage: "paperclip") { model.picking = true }
-      #if os(macOS)
-        .keyboardShortcut("a", modifiers: [.command, .shift])
-      #endif
-    Menu(label("actions"), systemImage: "ellipsis") {
-      if !model.templates.isEmpty {
-        Menu(label("templates.menu")) {
-          ForEach(model.templates) { template in
-            Button(template.name) { model.insert(template) }
+    @ViewBuilder private var tools: some View {
+      Button(label("assets.attachFile"), systemImage: "paperclip") { model.picking = true }
+      Menu(label("actions"), systemImage: "ellipsis") {
+        if !model.templates.isEmpty {
+          Menu(label("templates.menu")) {
+            ForEach(model.templates) { template in
+              Button(template.name) { model.insert(template) }
+            }
           }
         }
+        Button(label("discard"), role: .destructive) { model.confirmingDiscard = true }
       }
-      Button(label("discard"), role: .destructive) { model.confirmingDiscard = true }
-    }
-    #if os(iOS)
       if placement != .sheet {
         Button(
           label(model.expanded ? "collapse" : "expand"),
@@ -202,38 +287,21 @@ private struct ComposeForm: View {
             ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right"
         ) { model.expanded.toggle() }
       }
-    #elseif os(macOS)
-      if model.canExpand && placement != .window {
-        Button(label("expand"), systemImage: "arrow.up.left.and.arrow.down.right") {
-          perform(.expand)
-        }
-      }
-    #endif
-  }
-
-  private var standardHeader: some View {
-    HStack {
-      if placement != .window { close }
-      // The header is full of controls at the accessibility sizes, so the title stays one line.
-      Text(title).font(.headline).lineLimit(1)
-      Spacer()
-      #if os(macOS)
-        if placement == .window, let commands = model.commands {
-          MacCommandButton(catalog: catalog, compact: true, action: commands)
-        }
-      #endif
-      if placement == .window { sender }
-      tools
-      #if os(iOS)
-        send
-      #else
-        if placement == .window { send }
-      #endif
     }
-    .labelStyle(.iconOnly).padding(12)
-  }
 
-  #if os(iOS)
+    private var standardHeader: some View {
+      HStack {
+        if placement != .window { close }
+        // The header is full of controls at the accessibility sizes, so the title stays one line.
+        Text(title).font(.headline).lineLimit(1)
+        Spacer()
+        if placement == .window { sender }
+        tools
+        send
+      }
+      .labelStyle(.iconOnly).padding(12)
+    }
+
     private struct CardTool: LabelStyle {
       func makeBody(configuration: Configuration) -> some View {
         Label(configuration).labelStyle(.iconOnly)
@@ -295,11 +363,9 @@ private struct ComposeForm: View {
       // A short card (landscape, keyboard up) takes the space from the fields, which scroll.
       .fixedSize(horizontal: false, vertical: typeSize.isAccessibilitySize)
     }
-  #endif
 
-  var body: some View {
-    VStack(spacing: 0) {
-      #if os(iOS)
+    var body: some View {
+      VStack(spacing: 0) {
         if let mobile, !mobile.compact, placement == .card || placement == .full {
           cardHeader(mobile)
         } else {
@@ -314,102 +380,58 @@ private struct ComposeForm: View {
             .offset(
               y: mobile?.compact == true && UIDevice.current.userInterfaceIdiom == .pad ? 3 : 0)
         }
-      #else
-        standardHeader
-      #endif
-      Divider()
-      ScrollView {
-        VStack(alignment: .leading, spacing: 10) {
-          if !draft.body.supportsNativeEditing {
-            Text(label("unsupportedBody"))
-          }
-          NativeBody(editor: model.editor, label: label("body"))
-            #if os(iOS)
+        Divider()
+        ScrollView {
+          VStack(alignment: .leading, spacing: 10) {
+            if !draft.body.supportsNativeEditing {
+              Text(label("unsupportedBody"))
+            }
+            NativeBody(editor: model.editor, label: label("body"))
               .anchorPreference(key: BodyAnchor.self, value: .bounds) { $0 }
-            #endif
-            .frame(minHeight: 100)
-          if let signature = draft.signature {
-            Label(
-              draft.signatureEdit == .unedited
-                ? catalog.text("signatures.signature", values: ["address": draft.from])
-                : label("signature.edited"),
-              systemImage: "signature"
-            ).font(.caption).foregroundStyle(.secondary)
-            TextField(
-              label("signature.edited"),
-              text: Binding(
-                get: { signature.text },
-                set: { text in
-                  model.edit {
-                    $0.signature =
-                      text.allSatisfy(\.isWhitespace) ? nil : try signature.editing(text)
-                    if $0.signatureEdit != .kept { $0.signatureEdit = .edited }
-                  }
-                }), axis: .vertical)
-          }
-          if let offer = model.offered {
-            Text(label("signature.kept"))
-            Button(label(offer.signature == nil ? "signature.remove" : "signature.replace")) {
-              model.answerSignature(replace: true)
-            }
-            Button(label("signature.keep")) { model.answerSignature(replace: false) }
-          }
-          if let quote = draft.quoted {
-            DisclosureGroup(
-              label(quoted ? "response.hideQuoted" : "response.showQuoted"), isExpanded: $quoted
-            ) {
-              Text(verbatim: quote.text).foregroundStyle(.secondary)
-            }
-          }
-          ForEach(draft.attachments ?? [], id: \.id) { file in
-            HStack {
-              Label(
-                typeSize.isAccessibilitySize ? file.name.breakable : file.name,
-                systemImage: "paperclip"
-              ).lineLimit(lines)
-              if file.state != .complete {
-                Text(
-                  label(
-                    file.state == .importing ? "assets.status.importing" : "assets.status.notAdded")
-                )
+              .frame(minHeight: 100)
+            ComposerSignature(model: model, catalog: catalog)
+            ForEach(draft.attachments ?? [], id: \.id) { file in
+              HStack {
+                Label(
+                  typeSize.isAccessibilitySize ? file.name.breakable : file.name,
+                  systemImage: "paperclip"
+                ).lineLimit(lines)
+                if file.state != .complete {
+                  Text(
+                    label(
+                      file.state == .importing
+                        ? "assets.status.importing" : "assets.status.notAdded")
+                  )
+                }
+                Spacer()
+                Button(
+                  catalog.text("drafts.assets.removeLabel", values: ["name": file.name]),
+                  systemImage: "xmark"
+                ) {
+                  model.remove(file)
+                }.labelStyle(.iconOnly)
               }
-              Spacer()
-              Button(
-                catalog.text("drafts.assets.removeLabel", values: ["name": file.name]),
-                systemImage: "xmark"
-              ) {
-                model.remove(file)
-              }.labelStyle(.iconOnly)
+            }
+            ComposerNotice(model: model, catalog: catalog)
+            Divider()
+            TextField(
+              label("subject"),
+              text: Binding(
+                get: { draft.subject },
+                set: { text in
+                  model.edit { $0.subject = text }
+                })
+            ).frame(minHeight: rowHeight)
+            ForEach(Draft.Field.allCases, id: \.self) { role in
+              if role == .to || model.copies { recipients(role) }
+            }
+            if model.needsRecipient {
+              Text(label("recipient.required")).foregroundStyle(.secondary)
             }
           }
-          if let problem = model.notice {
-            Text(reason(problem)).foregroundStyle(.secondary)
-            switch problem {
-            case .save(.discard):
-              Button(label("retryDiscard"), role: .destructive) { perform(.discard) }
-            case .save(.save): Button(label("saveDraft")) { Task { await model.retrySave() } }
-            case .save(.close), .moved: Button(label("close")) { perform(.close) }
-            default: EmptyView()
-            }
-          }
-          Divider()
-          TextField(
-            label("subject"),
-            text: Binding(
-              get: { draft.subject },
-              set: { text in
-                model.edit { $0.subject = text }
-              })
-          ).frame(minHeight: rowHeight)
-          ForEach(Draft.Field.allCases, id: \.self) { role in
-            if role == .to || model.copies { recipients(role) }
-          }
-          if model.needsRecipient { Text(label("recipient.required")).foregroundStyle(.secondary) }
+          .textFieldStyle(.plain)
+          .padding(.horizontal, 20).padding(.vertical, 12)
         }
-        .textFieldStyle(.plain)
-        .padding(.horizontal, 20).padding(.vertical, 12)
-      }
-      #if os(iOS)
         .overlayPreferenceValue(BodyAnchor.self) { anchor in
           if let anchor, let menu = model.slash, !model.busy, !model.question {
             GeometryReader { proxy in
@@ -419,122 +441,82 @@ private struct ComposeForm: View {
             }
           }
         }
-      #endif
-      #if os(macOS)
-        if placement != .window {
-          Divider()
-          HStack {
-            sender; Spacer(); send
-          }.padding(12)
-        }
-      #endif
-    }
-    .disabled(model.busy)
-    .background(MailColors(scheme: scheme).content)
-    .tint(MailColors(scheme: scheme).primary)
-    #if os(iOS)
+      }
+      .disabled(model.busy)
+      .background(MailColors(scheme: scheme).content)
+      .tint(MailColors(scheme: scheme).primary)
       .modifier(SheetCommands(scene: mobile, sheet: placement == .sheet))
-    #endif
-    .onAppear {
-      #if os(macOS)
-        if model.needsRecipient {
-          field = .to
-          return
-        }
-      #endif
-      focus(model.editor.view)
-    }
-    .onChange(of: field) { previous, _ in
-      if let previous { model.enter(draft[entry: previous], in: previous, finish: true) }
-    }
-    #if os(macOS)
-      .alert(label("saveQuestion"), isPresented: question) {
-        Button(label("saveAction")) { perform(.save) }
-        Button(label("dontSave"), role: .destructive) { perform(.discard) }
-        Button(catalog.text("common.cancel"), role: .cancel) { model.keepEditing() }
-      } message: {
-        Text(label("saveQuestionDetail"))
+      .onAppear {
+        focus(model.editor.view)
       }
-    #endif
-    .confirmationDialog(label("discardConfirm"), isPresented: $model.confirmingDiscard) {
-      Button(label("discardDraft"), role: .destructive) { perform(.discard) }
-    }
-    #if os(macOS)
-      .dropDestination(for: URL.self) { urls, _ in
-        guard model.accepts(dropped: urls) else { return false }
-        Task { await model.attach(urls) }
-        return true
+      .onChange(of: field) { previous, _ in
+        if let previous { model.enter(draft[entry: previous], in: previous, finish: true) }
       }
-    #endif
-    .fileImporter(isPresented: $model.picking, allowedContentTypes: [.data]) { result in
-      Task { await model.imported(result) }
+      .confirmationDialog(label("discardConfirm"), isPresented: $model.confirmingDiscard) {
+        Button(label("discardDraft"), role: .destructive) { perform(.discard) }
+      }
+      .fileImporter(isPresented: $model.picking, allowedContentTypes: [.data]) { result in
+        Task { await model.imported(result) }
+      }
     }
-  }
 
-  private var question: Binding<Bool> {
-    Binding(get: { model.question }, set: { if !$0 { model.dismissQuestion() } })
-  }
+    private var question: Binding<Bool> {
+      Binding(get: { model.question }, set: { if !$0 { model.dismissQuestion() } })
+    }
 
-  private var rowHeight: CGFloat {
-    #if os(iOS)
+    private var rowHeight: CGFloat {
       44
-    #else
-      28
-    #endif
-  }
+    }
 
-  private func recipients(_ role: Draft.Field) -> some View {
-    let name = label("fields." + role.rawValue.lowercased())
-    return VStack(alignment: .leading) {
-      Divider()
-      ForEach(draft[keyPath: role.recipients], id: \.address) { person in
-        Button(person.name ?? person.address, systemImage: "xmark.circle") {
-          model.edit { $0[keyPath: role.recipients].removeAll { $0 == person } }
+    private func recipients(_ role: Draft.Field) -> some View {
+      let name = label("fields." + role.rawValue.lowercased())
+      return VStack(alignment: .leading) {
+        Divider()
+        ForEach(draft[keyPath: role.recipients], id: \.address) { person in
+          Button(person.name ?? person.address, systemImage: "xmark.circle") {
+            model.edit { $0[keyPath: role.recipients].removeAll { $0 == person } }
+          }
+          .accessibilityLabel(
+            catalog.text(
+              "drafts.recipientLabel",
+              values: [
+                "field": name,
+                "recipient": person.name.map {
+                  catalog.text(
+                    "drafts.namedAddress", values: ["name": $0, "address": person.address])
+                } ?? person.address,
+              ])
+          )
+          .accessibilityHint(label("removeRecipient"))
         }
-        .accessibilityLabel(
-          catalog.text(
-            "drafts.recipientLabel",
-            values: [
-              "field": name,
-              "recipient": person.name.map {
-                catalog.text(
-                  "drafts.namedAddress", values: ["name": $0, "address": person.address])
-              } ?? person.address,
-            ])
-        )
-        .accessibilityHint(label("removeRecipient"))
-      }
-      HStack {
-        Text(name).foregroundStyle(.secondary)
-        TextField(
-          name, text: Binding(get: { draft[entry: role] }, set: { model.enter($0, in: role) }),
-          prompt: Text("")
-        )
-        .focused($field, equals: role)
-        .autocorrectionDisabled()
-        #if os(iOS)
+        HStack {
+          Text(name).foregroundStyle(.secondary)
+          TextField(
+            name, text: Binding(get: { draft[entry: role] }, set: { model.enter($0, in: role) }),
+            prompt: Text("")
+          )
+          .focused($field, equals: role)
+          .autocorrectionDisabled()
           .textInputAutocapitalization(.never).keyboardType(.emailAddress)
-        #endif
-        .onSubmit { model.enter(draft[entry: role], in: role, finish: true) }
-        if role == .to && !model.copies {
-          Button(label("ccBcc")) { model.showCopies() }.accessibilityLabel(label("showCcBcc"))
+          .onSubmit { model.enter(draft[entry: role], in: role, finish: true) }
+          if role == .to && !model.copies {
+            Button(label("ccBcc")) { model.showCopies() }.accessibilityLabel(label("showCcBcc"))
+          }
+        }.frame(minHeight: rowHeight)
+        if let notice = model.notices[role] {
+          Text(label(notice == .duplicate ? "recipient.duplicate" : "recipient.invalid"))
         }
-      }.frame(minHeight: rowHeight)
-      if let notice = model.notices[role] {
-        Text(label(notice == .duplicate ? "recipient.duplicate" : "recipient.invalid"))
       }
     }
-  }
 
-  private var sender: some View {
-    senderMenu(card: false)
-  }
+    private var sender: some View {
+      senderMenu(card: false)
+    }
 
-  private func senderMenu(card: Bool, cover: Bool = false) -> some View {
-    let colors = MailColors(scheme: scheme)
-    return Menu {
-      #if os(iOS)
-        if !model.senderAvailable { Text(reason(.sender)) }
+    private func senderMenu(card: Bool, cover: Bool = false) -> some View {
+      let colors = MailColors(scheme: scheme)
+      return Menu {
+        if !model.senderAvailable { Text(ComposerModel.Problem.sender.reason(catalog)) }
         if let mobile {
           Section(mobile.senderProfileName) {
             ForEach(model.senders, id: \.choiceID) { sender in
@@ -561,82 +543,60 @@ private struct ComposeForm: View {
         } else {
           senderButtons
         }
-      #else
-        senderButtons
-      #endif
-    } label: {
-      if cover {
-        Color.clear.contentShape(Rectangle())
-          .accessibilityLabel(catalog.text("drafts.fromAddress", values: ["address": draft.from]))
-      } else if card {
-        HStack(spacing: 7) {
-          Text(label("fromLabel")).foregroundStyle(colors.secondary)
-          Text(draft.from).foregroundStyle(colors.primary).lineLimit(1).truncationMode(.middle)
-            .minimumScaleFactor(0.9)
-            .frame(maxWidth: .infinity, alignment: .leading)
-          Image(systemName: "chevron.up.chevron.down").font(.caption2).foregroundStyle(
-            colors.secondary)
+      } label: {
+        if cover {
+          Color.clear.contentShape(Rectangle())
+            .accessibilityLabel(catalog.text("drafts.fromAddress", values: ["address": draft.from]))
+        } else if card {
+          HStack(spacing: 7) {
+            Text(label("fromLabel")).foregroundStyle(colors.secondary)
+            Text(draft.from).foregroundStyle(colors.primary).lineLimit(1).truncationMode(.middle)
+              .minimumScaleFactor(0.9)
+              .frame(maxWidth: .infinity, alignment: .leading)
+            Image(systemName: "chevron.up.chevron.down").font(.caption2).foregroundStyle(
+              colors.secondary)
+          }
+          .padding(.leading, 12).padding(.trailing, 9).frame(minHeight: 32.2)
+          .background(colors.commandField, in: .rect(cornerRadius: 6))
+          .frame(minHeight: 44).contentShape(Rectangle())
+        } else if typeSize.isAccessibilitySize {
+          // A menu label cuts a long line short, so the address gets its own lines.
+          VStack(alignment: .leading) {
+            Text(label("fromLabel"))
+            Text(draft.from.wrappable)
+          }
+          .multilineTextAlignment(.leading)
+        } else {
+          // One string, so a translation can reorder it. Its two spaces draw the frames' gap.
+          Text(catalog.text("drafts.fromMenu", values: ["address": draft.from])).lineLimit(1)
         }
-        .padding(.leading, 12).padding(.trailing, 9).frame(minHeight: 32.2)
-        .background(colors.commandField, in: .rect(cornerRadius: 6))
-        .frame(minHeight: 44).contentShape(Rectangle())
-      } else if typeSize.isAccessibilitySize {
-        // A menu label cuts a long line short, so the address gets its own lines.
-        VStack(alignment: .leading) {
-          Text(label("fromLabel"))
-          Text(draft.from.wrappable)
-        }
-        .multilineTextAlignment(.leading)
-      } else {
-        // One string, so a translation can reorder it. Its two spaces draw the frames' gap.
-        Text(catalog.text("drafts.fromMenu", values: ["address": draft.from])).lineLimit(1)
       }
     }
-  }
 
-  private var senderButtons: some View {
-    ForEach(model.senders, id: \.choiceID) { sender in
-      Button(sender.address) { model.choose(sender) }
+    private var senderButtons: some View {
+      ForEach(model.senders, id: \.choiceID) { sender in
+        Button(sender.address) { model.choose(sender) }
+      }
     }
-  }
 
-  private var send: some View {
-    sendButton { Label(label("send"), systemImage: "arrow.up") }.buttonStyle(.borderedProminent)
-      #if os(iOS)
+    private var send: some View {
+      sendButton { Label(label("send"), systemImage: "arrow.up") }.buttonStyle(.borderedProminent)
         .tint(MailColors(scheme: scheme).accent)
-      #endif
-  }
-
-  private func sendButton<Content: View>(@ViewBuilder label: () -> Content) -> some View {
-    let refusal = model.sendProblem
-    return Button {
-      perform(.send)
-    } label: {
-      label()
     }
-    #if os(iOS)
+
+    private func sendButton<Content: View>(@ViewBuilder label: () -> Content) -> some View {
+      let refusal = model.sendProblem
+      return Button {
+        perform(.send)
+      } label: {
+        label()
+      }
       .keyboardShortcut(
         mobile?.searchFocused == true || mobile?.palette == true
-          ? nil : KeyboardShortcut(.return, modifiers: .command))
-    #else
-      .keyboardShortcut(.return, modifiers: .command)
-    #endif
-    .disabled(refusal != nil || model.question)
-    .accessibilityHint(refusal.map(reason) ?? "")
-  }
-
-  private func reason(_ problem: ComposerModel.Problem) -> String {
-    switch problem {
-    case .recipient: label("invalidRecipients")
-    case .missing: label("recipient.required")
-    case .address: label("sendRefused.addresses")
-    case .attachment: label("sendRefused.assets")
-    case .sender: label("sendRefused.sender")
-    case .editor: label("save.failed")
-    case .save(.discard): label("discardBlocked")
-    case .moved: label("sendRefused.conflict")
-    case .send, .save(.send): label("sendRefused.storage")
-    case .save: label("saveBlocked")
+          ? nil : KeyboardShortcut(.return, modifiers: .command)
+      )
+      .disabled(refusal != nil || model.question)
+      .accessibilityHint(refusal?.reason(catalog) ?? "")
     }
   }
-}
+#endif
