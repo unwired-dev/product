@@ -730,12 +730,11 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
 
     private func commandField(_ rows: [Command]) -> some View {
       // The iPhone picker's field centres ⌘ in a 26pt box 12pt in, with the chip 8pt after it.
-      let pickerPhone = moving && scene.compact
-      return HStack(spacing: pickerPhone ? 8 : 12) {
+      HStack(spacing: moving ? 8 : 12) {
         Image(systemName: "command").font(.footnote).foregroundStyle(
           scene.compact ? colors.secondary : colors.primary
         )
-        .frame(width: pickerPhone ? 26 : nil)
+        .frame(width: moving ? 26 : nil)
         .padding(.trailing, scene.compact || composer ? 0 : 10)
         let placeholder = scene.catalog.text(
           moving ? "commands.chooseMailbox" : "commands.placeholder")
@@ -767,7 +766,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
         }
       }
       .font(scene.compact ? .body : .subheadline)
-      .padding(.leading, pickerPhone ? 12 : 16)
+      .padding(.leading, moving ? 12 : 16)
       .padding(.trailing, scene.compact ? 16 : 4)
       .frame(minHeight: 44)
       .foregroundStyle(colors.primary)
@@ -789,7 +788,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
         .focused($focused)
         .autocorrectionDisabled().textInputAutocapitalization(.never)
         .onSubmit { if rows.indices.contains(highlight) { run(rows[highlight]) } }
-        .padding(.leading, 5)
+        .padding(.leading, 8)
         // The key cap is drawn at the Mac's size inside a 44pt touch area.
         Button(action: escape) {
           Text(scene.catalog.text("commands.keys.escape")).font(.system(size: 10, weight: .medium))
@@ -865,12 +864,10 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
                   run(row)
                 } label: {
                   HStack(spacing: 10) {
-                    Group {
-                      Image(systemName: row.symbol).resizable().scaledToFit()
-                        .frame(width: 12, height: 12).frame(width: 14).accessibilityHidden(true)
-                      Text(row.title).lineLimit(1)
-                    }
-                    .opacity(row.hint == nil ? 1 : 0.35)
+                    Image(systemName: row.symbol).resizable().scaledToFit()
+                      .frame(width: 12, height: 12).frame(width: 14).accessibilityHidden(true)
+                    // As on the Mac, only the current folder's name dims.
+                    Text(row.title).lineLimit(1).opacity(row.hint == nil ? 1 : 0.35)
                     Spacer()
                     if let hint = row.hint {
                       Text(hint).font(.system(size: 11)).foregroundStyle(colors.secondary)
@@ -889,7 +886,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
               }
             }
           }
-          .frame(height: min(macListHeight(rows), 536))
+          .frame(maxHeight: min(macListHeight(rows), 536))
           .onChange(of: highlight) {
             if rows.indices.contains(highlight) { reader.scrollTo(rows[highlight].key) }
           }
@@ -1002,7 +999,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
               Text(scene.catalog.text("commands.back")).lineLimit(1)
             }
             .padding(.leading, 8).padding(.trailing, 12).frame(minHeight: 44)
-            .background(colors.quiet, in: Capsule())
+            .background(colors.quiet, in: Capsule()).contentShape(Rectangle())
           }
           .buttonStyle(.plain).accessibilityLabel(scene.catalog.text("commands.backLabel"))
           .keyboardShortcut(.cancelAction)
@@ -1074,26 +1071,30 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
             macPicker
             ? min(macListHeight(rows), 536) + 81
             : composer && contentHeight > 0 ? contentHeight + 47 : 658
-          // The Mac picker's 301pt field grows from the input's leading edge, 6pt above its panel.
-          VStack(alignment: .leading, spacing: (macPicker ? 6 : 8) - inset) {
+          // The Mac picker's 301pt field grows from the input's leading edge; its 36pt capsule,
+          // centred in the 44pt row, sits 6pt above the panel.
+          VStack(alignment: .leading, spacing: macPicker ? 2 : 8 - inset) {
             field(rows)
               .frame(width: min(macPicker ? 301 : anchor?.width ?? 278, width))
               .background {
-                colors.content.frame(height: height).clipShape(Capsule())
-                  .glassEffect(.regular.tint(colors.glassTint))
-                  .overlay {
-                    if macPicker {
+                if macPicker {
+                  // The Mac's 36pt field with its glass and focus ring, as MacControlGlass draws it.
+                  colors.panel.frame(height: 36).clipShape(Capsule()).glassEffect()
+                    .shadow(color: .black.opacity(scheme == .light ? 0.08 : 0.30), radius: 4, y: 2)
+                    .overlay {
                       Capsule().strokeBorder(colors.focusRing, lineWidth: 3).padding(-3)
-                        .frame(height: height + 6)
-                    } else {
+                    }
+                } else {
+                  colors.content.frame(height: height).clipShape(Capsule())
+                    .glassEffect(.regular.tint(colors.glassTint))
+                    .overlay {
                       Capsule().stroke(
                         colors.accent.opacity(scheme == .dark ? 0.28 : 0.32), lineWidth: 3
                       )
                       .padding(.leading, -2).padding(.trailing, composer ? -2 : -10)
-                      .padding(
-                        .vertical, -2)
+                      .padding(.vertical, -2)
                     }
-                  }
+                }
               }
             if macPicker {
               macPanel(rows)
@@ -1137,7 +1138,14 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
       .onChange(of: enabled, initial: true) {
         if !(moving && navigating && chosen != nil) { highlight = enabled.first ?? -1 }
       }
-      .onChange(of: moving) { highlight = enabled.first ?? -1 }
+      .onChange(of: moving) {
+        highlight = enabled.first ?? -1
+        // The iPad swaps in the Mac picker's own field, so the new field takes the focus.
+        Task {
+          await Task.yield()
+          focused = true
+        }
+      }
       .onChange(of: query) {
         chosen = nil
         highlight = enabled.first ?? -1
