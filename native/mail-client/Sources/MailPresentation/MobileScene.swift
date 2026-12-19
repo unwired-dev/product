@@ -171,7 +171,7 @@ struct InboxFilter: Equatable {
 
   func setPin(_ row: MailboxProjection.Row, pinned: Bool) {
     Task {
-      guard !retired, inbox.snapshot?.rows.contains(where: { $0.id == row.id }) == true else {
+      guard !retired, inbox.snapshot?.row(row.id) != nil else {
         return
       }
       do { try await pins.set(row, pinned: pinned, in: profileMailboxes) } catch {
@@ -377,6 +377,7 @@ struct InboxFilter: Equatable {
   private var retired = false
   private var pending: Route?
   private var requested: (id: String, thread: Bool)?
+  private var revealing = 0
   private var restored: String?
 
   public init(
@@ -472,7 +473,16 @@ struct InboxFilter: Equatable {
         requested.thread ? $0.id.thread.thread == requested.id : $0.id.message == requested.id
       }
       inbox.select(row?.id)
-      failure = row == nil
+      failure = false
+      guard row == nil else { return }
+      // Older or moved mail is not listed. Look it up in the connection's saved mail.
+      revealing += 1
+      let attempt = revealing, inbox = inbox, since = inbox.selections
+      Task {
+        let found = await inbox.reveal(
+          requested.id, thread: requested.thread, in: connection.worker.scope, since: since)
+        if !found, attempt == revealing, inbox === self.inbox, !retired { failure = true }
+      }
     } else if let restored {
       self.restored = nil
       inbox.select(
@@ -645,7 +655,7 @@ struct InboxFilter: Equatable {
         .flatMap(MailboxScope.Connection.ID.init),
       items.allSatisfy({
         $0.name == "mailbox" || ($0.name == "profileId" && $0.value == profile)
-          || ($0.name == "folder" && $0.value == "INBOX")
+          || ($0.name == "folder" && $0.value?.isEmpty == false)
       }),
       let target = connections.first(where: {
         $0.profile == profile && $0.worker.scope.connection.id == mailbox

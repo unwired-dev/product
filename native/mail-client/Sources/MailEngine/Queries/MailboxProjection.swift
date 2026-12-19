@@ -103,6 +103,8 @@ public struct MailboxProjection: Sendable {
 
   public internal(set) var rows = [Row]()
   public internal(set) var online = [Row]()
+  /// A message opened outside the list, as from a notification, from any saved folder.
+  package internal(set) var held = [Row]()
   public internal(set) var coverage = [Coverage]()
   package struct Page: Sendable, Equatable {
     let subscription: UUID
@@ -111,6 +113,9 @@ public struct MailboxProjection: Sendable {
   package internal(set) var nextPage: Page?
   package internal(set) var spamRejected = false
   public var unread: Int { rows.count { $0.message.unread } }
+  package func row(_ id: ID) -> Row? {
+    rows.first { $0.id == id } ?? held.first { $0.id == id }
+  }
   public var threads: [ThreadID: [Row]] { Dictionary(grouping: rows + online, by: \.id.thread) }
 }
 

@@ -1933,3 +1933,37 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
     #expect(scenes.allSatisfy { $0.connection.worker === other.worker })
   }
 #endif
+
+#if os(macOS)
+  // A notification or link can name mail that has left the Inbox. Its connection's saved mail still
+  // finds it where it went: Microsoft keeps the ID across folders, and an IMAP move made here
+  // records the message's new UID.
+  @Test(arguments: [false, true]) func savedMailFindsMessagesThatLeftTheInbox(imap: Bool)
+    async throws
+  {
+    let outlook = imap ? nil : try Outlook()
+    let fixture = IMAPFixture()
+    await fixture.allowMoves()
+    await fixture.omitThreadHeaders()
+    let store: any MailboxStore = outlook ?? fixture
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let inbox = try await worker.open(profile: "personal")
+    var updates = inbox.snapshots.makeAsyncIterator()
+    let row = try #require(await updates.next()?.rows.first)
+    _ = try await worker.archive(row, in: inbox)
+    try await worker.reconnect()
+    _ = try await worker.folder(imap ? "Saved" : "ARCHIVE", in: inbox)
+    let found = try #require(try await worker.located(row.message.id, thread: false, in: inbox))
+    #expect(found.folder == (imap ? "Saved" : "ARCHIVE"))
+    #expect((found.message.id != row.message.id) == imap)
+    // A Thread named only by the IMAP message's UID follows its move too.
+    let thread = try #require(row.message.thread?.rawValue)
+    #expect((thread == row.message.id) == imap)
+    let byThread = try await worker.located(thread, thread: true, in: inbox)
+    #expect(byThread?.message.id == found.message.id)
+    #expect(try await worker.located("missing", thread: false, in: inbox) == nil)
+    await worker.close(inbox)
+    await outlook?.close()
+  }
+#endif
