@@ -94,8 +94,10 @@
     private var actions: some View {
       HStack(spacing: 10) {
         Button(text("copy"), action: copy)
-        Button(text("saveToFiles"), action: save).disabled(saving)
+        Button(text("saveToFiles"), action: save)
       }.buttonStyle(StepButton(primary: false, regular: regular))
+        // The frame's spacing is between the drawn buttons, not their 44pt targets.
+        .padding(.vertical, regular ? -1.25 : 0)
     }
 
     private var field: some View {
@@ -132,6 +134,7 @@
     }
 
     private func save() {
+      guard !saving else { return }
       let contents = catalog.text(
         "recoveryKeyConfirmation.file", values: ["recoveryKey": key])
       saving = true
@@ -193,7 +196,7 @@
           in: .rect(cornerRadius: regular ? 7 : height / 2)
         )
         .opacity(configuration.isPressed ? 0.6 : 1)
-        .contentShape(.rect)
+        .frame(minHeight: 44).contentShape(.rect)
     }
   }
 #endif

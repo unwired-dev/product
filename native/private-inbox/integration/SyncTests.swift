@@ -515,8 +515,14 @@ extension PrivateInboxTests {
     _ = try await restarted.restore()
     #expect(try adapter.firstRecoveryKey(account: account) == key)
     store.session?.tokenExpiresAt = 0
-    _ = try await restarted.synchronize(
-      .confirmBackup(key.suffix(4).lowercased()), for: account)
+    // A mailbox request holds the gate while the first Inbox loads.
+    try adapter.beginCommand()
+    let waiting = Task.immediate {
+      try await restarted.synchronize(.confirmBackup(key.suffix(4).lowercased()), for: account)
+    }
+    #expect(try adapter.firstRecoveryKey(account: account) == key)
+    adapter.endCommand()
+    _ = try await waiting.value
     #expect(try adapter.firstRecoveryKey(account: account) == nil)
     let (_, reopened, _) = fixture.device(reopening: store)
     #expect(try reopened.firstRecoveryKey(account: account) == nil)
