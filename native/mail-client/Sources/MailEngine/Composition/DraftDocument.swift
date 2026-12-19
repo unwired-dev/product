@@ -20,6 +20,12 @@ extension Draft {
     return self == other
   }
 
+  // Close and a discarded recovery remove such a Draft instead of keeping it.
+  package var isBlank: Bool {
+    assets.isEmpty && quoted == nil && to.isEmpty && cc.isEmpty && bcc.isEmpty && entries == nil
+      && (subject + body.text).allSatisfy(\.isWhitespace)
+  }
+
   func copyForConflict(preserving version: Int? = nil) -> Draft {
     var copy = self
     // Keep the maintained v1 ID shape and bound. A shortened root cannot

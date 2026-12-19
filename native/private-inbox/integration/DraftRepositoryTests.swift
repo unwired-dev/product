@@ -45,6 +45,18 @@ import Testing
   _ = try await first.authorize(.gmail)
   let connection = try #require(adapter.localMailboxes().connections.first).id
   let repository = DraftRepository(try adapter.drafts(account: account))
+  // Discarding a recovered New Message leaves no empty Draft and no record behind.
+  let blank = Draft(connection: connection, from: "from@example.invalid", updatedAt: 1)
+  _ = try await repository.create(blank, profile: "default")
+  let unsent = try await repository.open(id: blank.id, profile: "default")
+  var typed = blank
+  typed.subject = "Never saved"
+  try unsent.edit(typed)
+  try await unsent.checkpoint()
+  let relaunched = DraftRepository(try adapter.drafts(account: account), automaticSync: false)
+  try await relaunched.discardRecovery(id: blank.id, profile: "default")
+  #expect(try await relaunched.list(profile: "default").isEmpty)
+  #expect(try await store.openComposerRecovery()["records"] as? [[String: String]] == [])
   let original = Draft(connection: connection, from: "from@example.invalid", updatedAt: 1)
   let created = try await repository.create(original, profile: "default")
   let editor = try await repository.open(id: original.id, profile: "default")

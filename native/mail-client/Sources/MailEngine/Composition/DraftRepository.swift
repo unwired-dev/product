@@ -354,7 +354,20 @@ struct Recovery: Codable {
     guard let record = previous?.removeValue(forKey: id), let token = record.token else {
       throw DraftFailure.stale
     }
-    do { try await vault.forget(id: id, token: token) } catch {
+    do {
+      // New Message stores an empty Draft before its first edit, so the recovery held
+      // everything. Remove that Draft with the record unless another window still has it.
+      if let base = record.base, base.isBlank {
+        _ = try await update(consuming: token, closingEmpty: (id, [token])) { document in
+          guard readers[id] == nil,
+            !editors.lazy.compactMap(\.value).contains(where: { !$0.closed && $0.value.id == id })
+          else { return }
+          document.drafts.removeAll { $0.sameContent(as: base) }
+        }
+        scheduleSync()
+      }
+      try await vault.forget(id: id, token: token)
+    } catch {
       previous?[id] = record
       throw error
     }
