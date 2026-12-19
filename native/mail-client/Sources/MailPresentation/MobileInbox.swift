@@ -940,7 +940,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
           // The footer is 47pt (44.5pt in the picker); the picker's header and rule add 60pt.
           let limit =
             (composer || moving) && contentHeight > 0
-            ? contentHeight + (moving ? 44.5 + 60 : 47) : 658
+            ? (moving ? min(contentHeight, 536) + 44.5 + 60 : contentHeight + 47) : 658
           VStack(alignment: .leading, spacing: 8 - inset) {
             field(rows)
               .frame(width: min(anchor?.width ?? 278, width))
@@ -964,6 +964,8 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
         }
       }
       .onAppear {
+        // Every palette starts at the command list, even one that replaces another mid-session.
+        moving = false
         target = inbox.selection; focused = true
       }
       // Loads again once a change that was saving when the palette opened has finished.
