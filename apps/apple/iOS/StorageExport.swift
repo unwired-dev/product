@@ -88,15 +88,25 @@
     }
   }
 
-  private struct Chevron: View {
+  /// The iPhone frames bind `labelSecondary` in Dark and `labelTertiary`, which the system tints.
+  private struct Disclosure: View {
+    var value: String?
     let regular: Bool
+    @Environment(\.colorScheme) private var scheme
     private let colors = AccountColors()
 
     var body: some View {
-      Image(systemName: "chevron.right")
-        .font(regular ? .footnote.weight(.semibold) : .body.weight(.semibold))
-        .foregroundStyle(regular ? colors.secondary : Color(.tertiaryLabel))
-        .accessibilityHidden(true)
+      HStack(spacing: regular ? 10 : 8) {
+        if let value {
+          Text(value).fontWeight(regular ? .medium : nil)
+            .foregroundStyle(
+              regular || scheme == .light ? colors.secondary : Color.white.opacity(0.55))
+        }
+        Image(systemName: "chevron.right")
+          .font(regular ? .footnote.weight(.semibold) : .body.weight(.semibold))
+          .foregroundStyle(regular ? colors.secondary : Color(.label).opacity(0.25))
+          .accessibilityHidden(true)
+      }
     }
   }
 
@@ -127,12 +137,8 @@
           StorageRow(
             title: StoragePage.storage.title, detail: label("mailDetail"), regular: regular
           ) {
-            HStack(spacing: regular ? 10 : 8) {
-              if let stored = model.stored {
-                Text(size(stored.downloaded + stored.index)).fontWeight(regular ? .medium : nil)
-              }
-              Chevron(regular: regular)
-            }
+            Disclosure(
+              value: model.stored.map { size($0.downloaded + $0.index) }, regular: regular)
           }
         }.buttonStyle(.plain)
         Divider()
@@ -304,10 +310,7 @@
             open(.mailboxes)
           } label: {
             StorageRow(title: label("mailboxes"), regular: regular) {
-              HStack(spacing: regular ? 10 : 8) {
-                Text(selection).fontWeight(regular ? .medium : nil)
-                Chevron(regular: regular)
-              }
+              Disclosure(value: selection, regular: regular)
             }
           }.buttonStyle(.plain)
           Divider()
@@ -360,7 +363,10 @@
             }
           } label: {
             StorageRow(title: name(mailbox), regular: regular) {
-              if included { Image(systemName: "checkmark").accessibilityHidden(true) }
+              if included {
+                Image(systemName: "checkmark").foregroundStyle(colors.primary)
+                  .accessibilityHidden(true)
+              }
             }
           }
           .buttonStyle(.plain).accessibilityAddTraits(included ? .isSelected : [])
@@ -426,7 +432,7 @@
               "folderPath",
               ["destination": deviceText("destination"), "folder": folder.lastPathComponent]),
             regular: regular
-          ) { Chevron(regular: regular) }
+          ) { Disclosure(regular: regular) }
         }.buttonStyle(.plain)
       }
     }

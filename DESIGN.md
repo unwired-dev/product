@@ -886,8 +886,8 @@ Everywhere else the frames win over this document, as the
 These frame sizes differ from the device on purpose. Here the system wins:
 
 - **iPad Settings height:** frames whose Settings sidebar lists more rows than
-  the screen holds are drawn 912pt tall to show the whole list. On the device
-  the sidebar scrolls.
+  the screen holds are drawn 912pt tall, or 880pt for Storage & Export, to show
+  the whole list. On the device the sidebar scrolls.
 - **iPad type:** the iPad text styles use whole points, but the frames place Mac
   components such as Sidebar Item, Message Row, Settings Row, Category Chip and
   Sheet as 1.15× instances, whose text draws at 14.95pt, 12.65pt or 11.5pt. The

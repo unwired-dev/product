@@ -1076,9 +1076,15 @@
               ? device?.name ?? stored?.title ?? selected.title
               : text("recoveryKeyReplacement.title")
             HStack(spacing: 10) {
-              if device != nil || replacing != nil {
+              if device != nil || replacing != nil || stored == .mailboxes {
                 Button {
-                  if replacing == nil { selectedDevice = nil } else { replacement.dismiss() }
+                  if stored == .mailboxes {
+                    storagePage = .export
+                  } else if replacing == nil {
+                    selectedDevice = nil
+                  } else {
+                    replacement.dismiss()
+                  }
                 } label: {
                   Image(systemName: "chevron.left").font(.footnote.weight(.semibold))
                     .foregroundStyle(colors.primary).frame(width: 32, height: 32)
