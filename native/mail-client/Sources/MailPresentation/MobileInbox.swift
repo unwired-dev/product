@@ -437,9 +437,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
         .padding(.leading, composer ? 13 : 14).padding(.trailing, 8)
         .frame(width: compactReader ? 200 : nil)
         .frame(
-          // The picker's chip and placeholder need 283pt; its slot takes that width while open.
-          minWidth: !scene.compact && !scene.account && scene.movePicker ? 283 : nil,
-          maxWidth: scene.compact ? nil : (scene.account ? 300 : scene.movePicker ? 283 : 278),
+          maxWidth: scene.compact ? nil : (scene.account ? 300 : 278),
           minHeight: composer ? 32.2 : 36
         )
         .glassEffect(.regular.tint(colors.glassTint))
@@ -950,7 +948,8 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
             ? (moving ? min(contentHeight, 536) + 44.5 + 60 : contentHeight + 47) : 658
           VStack(alignment: .leading, spacing: 8 - inset) {
             field(rows)
-              .frame(width: min(anchor?.width ?? 278, width))
+              // The picker's chip and placeholder need 283pt; the field grows from its leading edge.
+              .frame(width: min(max(anchor?.width ?? 278, moving ? 283 : 0), width))
               .background {
                 colors.content.frame(height: height).clipShape(Capsule())
                   .glassEffect(.regular.tint(colors.glassTint))

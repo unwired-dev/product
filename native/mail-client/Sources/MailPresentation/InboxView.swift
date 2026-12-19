@@ -685,6 +685,8 @@ struct MailWindow<Document: View, Settings: View>: View {
                 Task { await refresh() }
               }
               .labelStyle(.iconOnly).buttonStyle(.glass)
+              // The Move picker's wider field covers it, and the open palette takes every tap.
+              .opacity(mobile.movePicker ? 0 : 1)
             }
           }
           .padding(.horizontal, 14 * scale).padding(.top, narrow ? 8 : 14)

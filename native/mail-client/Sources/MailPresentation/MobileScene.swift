@@ -214,7 +214,7 @@ struct InboxFilter: Equatable {
       }
     }
   }
-  /// The palette shows its Move picker. The command input widens for the picker's chip.
+  /// The palette shows its Move picker, whose wider field covers the iPad list's Refresh button.
   var movePicker = false
   public var account = false
   public var showSendingIdentities = false
