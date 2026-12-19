@@ -183,6 +183,8 @@
     @State private var draft: InboxFilter
     @Environment(\.colorScheme) private var scheme
     @Environment(\.dynamicTypeSize) private var size
+    /// The icon column grows with its label, so a large symbol does not cover the text.
+    @ScaledMetric(relativeTo: .body) private var icon: CGFloat = 20
 
     init(scene: MobileScene, compact: Bool, draft: InboxFilter) {
       self.scene = scene
@@ -228,9 +230,10 @@
                     }
                   } label: {
                     HStack(spacing: compact ? 12 : 9) {
-                      Image(systemName: "tray").foregroundStyle(colors.ink).frame(width: 20)
+                      Image(systemName: "tray").foregroundStyle(colors.ink).frame(width: icon)
                         .accessibilityHidden(true)
-                      Text(mailbox.address).lineLimit(size.isAccessibilitySize ? nil : 1)
+                      Text(size.isAccessibilitySize ? mailbox.address.wrappable : mailbox.address)
+                        .lineLimit(size.isAccessibilitySize ? nil : 1)
                         .truncationMode(.middle)
                       Spacer()
                       if included {
@@ -254,7 +257,7 @@
             } label: {
               HStack(spacing: compact ? 12 : 9) {
                 Image(systemName: "envelope.badge").foregroundStyle(colors.ink)
-                  .font(.body).imageScale(compact ? .medium : .small).frame(width: 20)
+                  .font(.body).imageScale(compact ? .medium : .small).frame(width: icon)
                   .accessibilityHidden(true)
                 Text(catalog.text("filters.unread"))
                 Spacer()
@@ -270,7 +273,7 @@
             Toggle(isOn: $draft.today) {
               HStack(spacing: compact ? 12 : 9) {
                 Image(systemName: "calendar").foregroundStyle(colors.ink)
-                  .font(compact ? .body : .system(size: 18)).frame(width: 20).accessibilityHidden(
+                  .font(compact ? .body : .system(size: 18)).frame(width: icon).accessibilityHidden(
                     true)
                 Text(catalog.text("filters.onlyToday"))
               }

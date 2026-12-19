@@ -141,6 +141,11 @@ private struct ComposerHost<Guard: View>: ViewModifier {
   }
 #endif
 
+extension String {
+  /// An address that wraps after "@" and "." instead of taking a hyphen it does not have.
+  var wrappable: String { replacing("@", with: "@\u{200B}").replacing(".", with: ".\u{200B}") }
+}
+
 private struct ComposeForm: View {
   @Bindable var model: ComposerModel
   let catalog: InterfaceCatalog
@@ -533,7 +538,9 @@ private struct ComposeForm: View {
       if card {
         HStack(spacing: 7) {
           Text(label("fromLabel")).foregroundStyle(colors.secondary)
-          Text(draft.from).foregroundStyle(colors.primary).lineLimit(lines).truncationMode(.middle)
+          Text(typeSize.isAccessibilitySize ? draft.from.wrappable : draft.from)
+            .foregroundStyle(colors.primary).lineLimit(lines).truncationMode(.middle)
+            .fixedSize(horizontal: false, vertical: typeSize.isAccessibilitySize)
             .minimumScaleFactor(0.9)
             .frame(maxWidth: .infinity, alignment: .leading)
           Image(systemName: "chevron.up.chevron.down").font(.caption2).foregroundStyle(
@@ -546,7 +553,7 @@ private struct ComposeForm: View {
         // A menu label cuts a long line short, so the address gets its own lines.
         VStack(alignment: .leading) {
           Text(label("fromLabel"))
-          Text(draft.from)
+          Text(draft.from.wrappable)
         }
         .multilineTextAlignment(.leading)
       } else {
