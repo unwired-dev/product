@@ -306,7 +306,11 @@ public actor MailboxWorker {
     result.graph = state.isGraph
     result.pending =
       (state.imap?.pending?.count ?? state.pending?.count ?? 0) + (state.transfers?.count ?? 0)
-    result.blockedMove = state.transfers?.contains(where: \.isBlocked) == true
+    // The same heads `Snapshot.blocked` names: they wait for the person.
+    result.blocked =
+      state.transfers?.contains(where: \.isBlocked) == true
+      || state.imap?.pending?.first?.blocked == true
+      || (state.imap == nil && state.pending?.first.map { $0.count >= 5 } == true)
     result.failedFolders = failedFolders
     result.paused = paused || gmailPause != nil
     result.refreshing = refreshing

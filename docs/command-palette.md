@@ -111,8 +111,9 @@ results never appear in the palette. The vocabulary lives in the
   destinations such as iCloud. The Swift Mac picker lists these folders below
   the message's own, under each connection's heading, in every view of the
   Profile ([#4390](https://github.com/unwired-dev/product/issues/4390)). A
-  refused move, or one that stops until someone acts, shows the Inbox's
-  Couldn't update Inbox line. Retry and Discard for a stopped move follow in
+  refused move, and any change that stops until someone acts, shows the
+  Inbox's Couldn't update Inbox line. Retry and Discard for a stopped change
+  follow in
   [#4451](https://github.com/unwired-dev/product/issues/4451). The iPhone and
   iPad picker ([#4391](https://github.com/unwired-dev/product/issues/4391))
   follows, and [#4392](https://github.com/unwired-dev/product/issues/4392) adds
