@@ -391,13 +391,15 @@ for device_type in "${device_types[@]}"; do
           "$repo_root/scripts/record-host-load.sh" "$run_dir/host-load.txt" "before $load_label"
         fi
         test_exit=0
+        journey_start=$SECONDS
+        print "Starting $journey ($appearance) on $device_type"
         if (( isolate_visual )); then
           run_visual_cmd "$test_log" \
             xcodebuild test-without-building -xctestrun "$xctestrun_plan" \
               -destination "platform=iOS Simulator,id=$device_id" \
               -resultBundlePath "$result_bundle" \
               -only-testing:"InboxProbe/InboxTests/$journey" \
-              -parallel-testing-enabled NO || test_exit=$?
+              -parallel-testing-enabled NO -collect-test-diagnostics never || test_exit=$?
           rm -f "$xctestrun_plan" || true
           run_visual_cmd "" "$repo_root/scripts/record-host-load.sh" "$run_dir/host-load.txt" "after $load_label" || true
         else
@@ -405,11 +407,12 @@ for device_type in "${device_types[@]}"; do
             -destination "platform=iOS Simulator,id=$device_id" \
             -resultBundlePath "$result_bundle" \
             -only-testing:"InboxProbe/InboxTests/$journey" \
-            -parallel-testing-enabled NO \
+            -parallel-testing-enabled NO -collect-test-diagnostics never \
             > "$test_log" 2>&1 || test_exit=$?
           rm -f "$xctestrun_plan"
           "$repo_root/scripts/record-host-load.sh" "$run_dir/host-load.txt" "after $load_label"
         fi
+        print "Finished $journey ($appearance) on $device_type in $(( SECONDS - journey_start ))s (exit $test_exit)"
         if (( test_exit == 0 )) && grep -Eq 'Executed [1-9][0-9]* tests?, with 0 failures' "$test_log"; then
           if [[ "$journey" == testInboxVisual && -n "${UNWIRED_VISUAL_CAPTURE_DIR:-}" ]]; then
             if (( isolate_visual )); then

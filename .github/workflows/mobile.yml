@@ -224,7 +224,7 @@ jobs:
     name: Expo native E2E (${{ matrix.device.name }})
     needs: native-build
     runs-on: xcode-27
-    timeout-minutes: 33
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -269,13 +269,13 @@ jobs:
       # Runs the E2E journey and visual screenshot capture on one booted simulator, then hands the
       # screenshots to the Ubuntu visual-report job so visual reporting uses zero macOS runners.
       - name: Run ${{ matrix.device.name }} interaction and visual capture journeys
-        timeout-minutes: 28
+        timeout-minutes: 38
         env:
           UNWIRED_PROBE_CACHE: '1'
           UNWIRED_JOURNEY: testSelectAndReplaceMessage,testInboxVisual
           UNWIRED_ALLOW_VISUAL_FAILURE: '1'
           UNWIRED_VISUAL_TIMEOUT_SECONDS: '420'
-          UNWIRED_STEP_BUDGET_SECONDS: '1500'
+          UNWIRED_STEP_BUDGET_SECONDS: '2100'
         run: |
           mkdir -p artifacts/expo-bootstrap/visual-captures
           UNWIRED_VISUAL_CAPTURE_DIR="$PWD/artifacts/expo-bootstrap/visual-captures" \

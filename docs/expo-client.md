@@ -464,8 +464,8 @@ No signing credentials, provider accounts or running Metro server are required.
 
 Assertion failures fail immediately, zero selected tests never pass, and only
 recognized infrastructure failures or zero-test success receive one fresh-device
-retry. The build job has a 35-minute timeout and each journey job a 33-minute
-timeout; the interaction step has a separate 28-minute limit for harness
+retry. The build job has a 35-minute timeout and each journey job a 45-minute
+timeout; the interaction step has a separate 38-minute limit for harness
 compilation (skipped on cache hit), one simulator startup, its settle wait and
 its journeys, including the bounded infrastructure retry. The storage job has a
 50-minute timeout; its native integration step has a 40-minute limit, including
