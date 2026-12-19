@@ -448,3 +448,127 @@ func pendingDraftReadKeepsBytesAcrossPeerDeletion(adopting: Bool) async throws {
     Draft(connection: "one", from: "a@example.org", updatedAt: 2), profile: "personal")
   #expect(!vault.retained.contains(file.id))
 }
+
+// New Message stores an empty Draft before its first edit. Discarding the
+// recovered edit after a relaunch leaves nothing in Drafts or on other devices.
+@Test(arguments: [false, true]) @MainActor
+func discardedRecoveryRemovesTheEmptyNewMessage(published: Bool) async throws {
+  let vault = DraftFixture()
+  let repository = DraftRepository(vault, automaticSync: false)
+  let blank = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
+  _ = try await repository.create(blank, profile: "personal")
+  if published { try await repository.synchronize() }
+  let editor = try await repository.open(id: blank.id, profile: "personal")
+  var edit = blank
+  edit.subject = "Unsaved"
+  try editor.edit(edit)
+  try await editor.checkpoint()
+  let relaunched = DraftRepository(vault, automaticSync: false)
+  #expect(try await relaunched.recovered(profile: "personal") == [edit])
+  try await relaunched.discardRecovery(id: blank.id, profile: "personal")
+  #expect(try await relaunched.list(profile: "personal").isEmpty && vault.recovery.isEmpty)
+  try await relaunched.synchronize()
+  #expect(
+    vault.cloud.values.allSatisfy { $0.draft == nil } && vault.cloud.count == (published ? 1 : 0))
+}
+
+@Test @MainActor func discardedRecoveryReturnsASavedDraftToItsSavedVersion() async throws {
+  let vault = DraftFixture()
+  let repository = DraftRepository(vault, automaticSync: false)
+  var saved = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
+  saved.subject = "Saved"
+  _ = try await repository.create(saved, profile: "personal")
+  let editor = try await repository.open(id: saved.id, profile: "personal")
+  var edit = saved
+  edit.subject = ""
+  try editor.edit(edit)
+  try await editor.checkpoint()
+  let relaunched = DraftRepository(vault, automaticSync: false)
+  try await relaunched.discardRecovery(id: saved.id, profile: "personal")
+  #expect(try await relaunched.list(profile: "personal").map(\.draft) == [saved])
+  #expect(vault.recovery.isEmpty)
+}
+
+// Another window may have the empty Draft open in this process, or in another
+// one that has journaled newer edits since this recovery was offered.
+@Test(arguments: [false, true]) @MainActor
+func discardedRecoveryKeepsAnEmptyDraftOpenInAnotherWindow(otherProcess: Bool) async throws {
+  let vault = DraftFixture()
+  let repository = DraftRepository(vault, automaticSync: false)
+  let blank = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
+  _ = try await repository.create(blank, profile: "personal")
+  let window = try await DraftRepository(vault, automaticSync: false)
+    .open(id: blank.id, profile: "personal")
+  let retired = try await (otherProcess ? repository : window.repository)
+    .open(id: blank.id, profile: "personal")
+  var edit = blank
+  edit.subject = "Unsaved"
+  try retired.edit(edit)
+  let offering: DraftRepository
+  if otherProcess {
+    try await retired.checkpoint()
+    offering = DraftRepository(vault, automaticSync: false)
+    #expect(try await offering.recovered(profile: "personal") == [edit])
+    var newer = blank
+    newer.subject = "Newer"
+    try window.edit(newer)
+    try await window.checkpoint()
+  } else {
+    offering = window.repository
+    offering.adopt([try #require(retired.retire(edit))])
+  }
+  try await offering.discardRecovery(id: blank.id, profile: "personal")
+  #expect(try await offering.list(profile: "personal").map(\.draft) == [blank])
+  #expect(!window.closed)
+}
+
+// A window can open the empty Draft while Discard waits for storage.
+@Test @MainActor func discardedRecoveryKeepsAnEmptyDraftOpenedDuringItsCommit() async throws {
+  let vault = DraftFixture()
+  let repository = DraftRepository(vault, automaticSync: false)
+  let blank = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
+  _ = try await repository.create(blank, profile: "personal")
+  let retired = try await repository.open(id: blank.id, profile: "personal")
+  var edit = blank
+  edit.subject = "Unsaved"
+  try retired.edit(edit)
+  repository.adopt([try #require(retired.retire(edit))])
+  var window: DraftSession?
+  // The first read lists the recovery. The second is the removal's own.
+  vault.beforeRead = {
+    vault.beforeRead = { window = try await repository.open(id: blank.id, profile: "personal") }
+  }
+  try await repository.discardRecovery(id: blank.id, profile: "personal")
+  #expect(try await repository.list(profile: "personal").map(\.draft) == [blank])
+  #expect(window?.closed == false)
+}
+
+@Test @MainActor func discardedRecoveryKeepsAnotherDevicesVersion() async throws {
+  let left = DraftFixture()
+  let right = DraftFixture()
+  let author = DraftRepository(left, automaticSync: false)
+  let blank = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
+  _ = try await author.create(blank, profile: "personal")
+  try await author.synchronize()
+  let editor = try await author.open(id: blank.id, profile: "personal")
+  var edit = blank
+  edit.subject = "Unsaved"
+  try editor.edit(edit)
+  try await editor.checkpoint()
+  right.cloud = left.cloud
+  let peer = DraftRepository(right, automaticSync: false)
+  try await peer.synchronize()
+  let phone = try await peer.open(id: blank.id, profile: "personal")
+  var remote = blank
+  remote.subject = "From another device"
+  try phone.edit(remote)
+  _ = try await phone.save()
+  try await peer.synchronize()
+  left.cloud = right.cloud
+  let relaunched = DraftRepository(left, automaticSync: false)
+  try await relaunched.synchronize()
+  try await relaunched.discardRecovery(id: blank.id, profile: "personal")
+  #expect(try await relaunched.list(profile: "personal").map(\.draft.subject) == [remote.subject])
+  try await relaunched.synchronize()
+  #expect(left.cloud[blank.id]?.draft == right.cloud[blank.id]?.draft)
+}
