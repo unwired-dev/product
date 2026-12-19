@@ -112,7 +112,6 @@ private func firstRow(_ worker: MailboxWorker) async throws -> (
   try await window.select([row.id])
   let targets = await window.moveTargets()
   #expect(Set(targets.map(\.folder)) == ["INBOX", "Saved", "Filed"])
-  #expect(targets.allSatisfy { $0.scope == target.scope })
   let outcome = try await window.move(to: try #require(targets.first { $0.folder == "Saved" }))
   #expect(outcome.changed == 1 && outcome.hasUndo)
   _ = try await window.reconnect()
@@ -161,10 +160,16 @@ private func firstRow(_ worker: MailboxWorker) async throws -> (
 @Test(.timeLimit(.minutes(1))) @MainActor
 func mobileInboxMovesIntoAnotherConnectionAndUndoes() async throws {
   let (gmail, source, icloud, target) = try await connections()
+  // Another Profile's mailbox of the same account is never a destination.
+  let other = IMAPFixture(profile: "work", account: source.scope.account.id, connection: "work")
+  await other.allowMoves()
+  let work = MailboxWorker(mailbox: other, profile: "work")
+  try await work.refresh()
   let scene = MobileScene(
     connections: [
       InboxConnection(address: "pat@gmail.com", worker: source) {},
       InboxConnection(address: "pat@icloud.com", worker: target) {},
+      InboxConnection(address: "pat@work.example", worker: work) {},
     ],
     drafts: DraftRepository(DraftFixture()), outbox: nil, catalog: InterfaceCatalog())
   let inbox = scene.inbox
@@ -177,6 +182,7 @@ func mobileInboxMovesIntoAnotherConnectionAndUndoes() async throws {
   inbox.select(id)
   let targets = await inbox.moveTargets(for: id)
   #expect(Set(targets.map(\.folder)) == ["INBOX", "Saved", "Filed"])
+  #expect(targets.allSatisfy { $0.scope == target.scope })
   inbox.move(id, to: try #require(targets.first { $0.folder == "Saved" }))
   try await waitUntil { inbox.canUndo }
   _ = try await source.reconnect()

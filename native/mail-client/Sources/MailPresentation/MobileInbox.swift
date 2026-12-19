@@ -534,6 +534,15 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
       var keywords = ""
       var hint: String?
       var opensPicker = false
+      /// Tells apart picker rows that share a title, such as a label named Archive.
+      var id = ""
+    }
+
+    /// The model and message the picker's other folders were loaded for, once nothing is saving.
+    private struct TargetLoad: Hashable {
+      let model: ObjectIdentifier
+      let target: MailboxProjection.ID?
+      let ready: Bool
     }
 
     /// The message's own folders, then each other connection of the Profile that takes a copy.
@@ -551,18 +560,16 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
       }
       for label in inbox.destinations {
         rows.append(
-          Command(group: own, title: label.name, symbol: "folder", shortcut: nil) {
-            inbox.change(.move(label.id), target)
-          })
+          Command(
+            group: own, title: label.name, symbol: "folder", shortcut: nil,
+            action: { inbox.change(.move(label.id), target) }, id: "folder:" + label.id))
       }
       if inbox.canArchive {
         rows.append(
           Command(
             group: own, title: scene.catalog.text("native.archive"), symbol: "archivebox",
-            shortcut: nil
-          ) {
-            if inbox.selection == target { inbox.archive() }
-          })
+            shortcut: nil, action: { if inbox.selection == target { inbox.archive() } },
+            id: "archive"))
       }
       for destination in targets {
         guard
@@ -574,10 +581,9 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
         rows.append(
           Command(
             group: heading, title: isInbox ? inboxTitle : destination.folder,
-            symbol: isInbox ? "tray" : "folder", shortcut: nil
-          ) {
-            inbox.move(target, to: destination)
-          })
+            symbol: isInbox ? "tray" : "folder", shortcut: nil,
+            action: { inbox.move(target, to: destination) },
+            id: "copy:" + destination.scope.connection.id.rawValue + "/" + destination.folder))
       }
       return rows
     }
@@ -637,7 +643,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
             shortcut: nil,
             action: movable
               ? {
-                moving = true; query = ""
+                moving = true; query = ""; navigating = false
               } : nil,
             keywords: scene.catalog.text("commands.keywords.move"), opensPicker: true))
         if current, let row = inbox.selected, let pinned = scene.pins.state(row) {
@@ -680,7 +686,9 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
 
     private func run(_ row: Command) {
       guard
-        let current = commands.first(where: { $0.title == row.title && $0.group == row.group }),
+        let current = commands.first(where: {
+          $0.id == row.id && $0.title == row.title && $0.group == row.group
+        }),
         let action = current.action
       else { return }
       if !current.opensPicker { scene.palette = false }
@@ -692,6 +700,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
       if moving {
         moving = false
         query = ""
+        navigating = false
       } else {
         scene.palette = false
       }
@@ -931,10 +940,19 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
       .onAppear {
         target = inbox.selection; focused = true
       }
-      .task(id: target) {
-        if let target { targets = await inbox.moveTargets(for: target) }
+      // Loads again once a change that was saving when the palette opened has finished.
+      .task(id: TargetLoad(model: ObjectIdentifier(inbox), target: target, ready: !inbox.saving)) {
+        let model = inbox
+        guard let target, !model.saving else { return }
+        let loaded = await model.moveTargets(for: target)
+        if model === inbox && !Task.isCancelled { targets = loaded }
       }
-      .onChange(of: enabled, initial: true) { highlight = enabled.first ?? -1 }
+      // Folders that arrive late never retarget a choice made with the arrow keys.
+      .onChange(of: enabled, initial: true) {
+        if !(moving && navigating && enabled.contains(highlight)) {
+          highlight = enabled.first ?? -1
+        }
+      }
       .onChange(of: query) { highlight = enabled.first ?? -1 }
       .onKeyPress(keys: [.upArrow, .downArrow]) { press in
         guard let position = enabled.firstIndex(of: highlight) else { return .ignored }
@@ -944,7 +962,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
         return .handled
       }
       .background {
-        Button(scene.catalog.text("common.cancel")) { scene.palette = false }.keyboardShortcut(".")
+        Button(scene.catalog.text("common.cancel"), action: escape).keyboardShortcut(".")
           .hiddenShortcut()
       }
     }
