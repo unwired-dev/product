@@ -1369,9 +1369,9 @@ On the Mac, the account's windows share one
 [MacSenders](../../native/mail-client/Sources/MailPresentation/MacSenders.swift). It
 reads each mailbox's aliases when the mail runtime starts and at each activation or
 reconnect, and applies the same rules to New Message, From, replies, forwards and the
-Draft warnings. A failed read keeps the last list. Until the first read ends, From lists
-the aliases this Mac remembers, and a reply waits for that read. From has no **Manage
-Sending Identities…** until Mac Settings lists them
+Draft warnings. A failed read keeps the last list. Until a read succeeds, From lists
+the aliases this Mac remembers. A reply waits only for the first read to end. From has no
+**Manage Sending Identities…** until Mac Settings lists them
 ([#4430](https://github.com/unwired-dev/product/issues/4430)).
 
 The Outbox checks that a selected alias still belongs to the original

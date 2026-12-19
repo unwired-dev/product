@@ -15,6 +15,7 @@
     /// These can also name withdrawn aliases. They match received mail, but cannot send.
     private var known: [ID: [Draft.Sender]] = [:]
     @ObservationIgnored private var reading: [ID: Task<Void, Never>] = [:]
+    @ObservationIgnored private var attempted: Set<ID> = []
     /// Runs after the addresses change, so open composers and Draft warnings follow.
     @ObservationIgnored public var changed: () -> Void = {}
 
@@ -58,7 +59,7 @@
         ?? identity.previousAliases.map { Draft.Sender(connection: identity.id, address: $0) }
     }
 
-    /// What From lists. Until the first read ends, a mailbox lists the aliases this Mac
+    /// What From lists. Until a read succeeds, a mailbox lists the aliases this Mac
     /// remembers. The Outbox checks the alias again before each send.
     public func offered(in profile: String) -> [Draft.Sender] {
       identities.filter { $0.profile == profile && $0.available }.flatMap {
@@ -110,7 +111,7 @@
 
     /// Waits for the first read, so a reply does not leave from the wrong address.
     func loaded(_ scope: MailboxScope) async {
-      if aliases[scope.connection.id] == nil { await read(scope)?.value }
+      if !attempted.contains(scope.connection.id) { await read(scope)?.value }
     }
 
     private func read(_ scope: MailboxScope) -> Task<Void, Never>? {
@@ -120,7 +121,8 @@
       let task = Task {
         let answer = try? await outbox.aliases(in: scope)
         reading[id] = nil
-        // A failed read keeps the list, and the next reply reads again.
+        attempted.insert(id)
+        // A failed read keeps the list.
         guard let answer else { return }
         let before = (aliases[id], known[id])
         aliases[id] = answer.current

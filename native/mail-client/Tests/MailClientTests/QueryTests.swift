@@ -1862,6 +1862,9 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
     await senders.refresh()
     #expect(remembered.count == 3 && senders.offered(in: "personal") == remembered)
     vault.aliasError = nil
+    // A reply waits for the first read only, so a stalled network does not hold each one.
+    await senders.loaded(try #require(connection.id))
+    #expect(senders.offered(in: "personal") == remembered)
     var changes = 0
     senders.changed = { changes += 1 }
     await senders.refresh()
