@@ -485,7 +485,7 @@
       func folderName() throws -> String { try LocalMailExport.folderName(for: .now) }
 
       func export(
-        format: MailExportFormat, excluding: Set<CachedMailbox.ID>,
+        format: MailExportFormat, selected: Set<CachedMailbox.ID>,
         progress: @escaping @Sendable (CachedMailExport.Progress) -> Void
       ) async throws -> (folder: URL, summary: MailExportSummary) {
         let (adapter, current, workers) = try opened()
@@ -514,7 +514,7 @@
           format: format, date: .now, confirmedUnencrypted: true, using: owner, unlocked: unlocked
         ) {
           try await CachedMailExport.write(
-            account: account, workers: workers, excluding: excluding, to: $0, unlocked: unlocked,
+            account: account, workers: workers, selected: selected, to: $0, unlocked: unlocked,
             progress: progress)
         }
       }
@@ -585,10 +585,10 @@
       func folderName() throws -> String { try LocalMailExport.folderName(for: .now) }
 
       func export(
-        format: MailExportFormat, excluding: Set<CachedMailbox.ID>,
+        format: MailExportFormat, selected: Set<CachedMailbox.ID>,
         progress: @escaping @Sendable (CachedMailExport.Progress) -> Void
       ) async throws -> (folder: URL, summary: MailExportSummary) {
-        let mailboxes = try await stored().mailboxes.filter { !excluding.contains($0.id) }
+        let mailboxes = try await stored().mailboxes.filter { selected.contains($0.id) }
         let total = mailboxes.reduce(0) { $0 + $1.messages }
         var written = 0
         do {

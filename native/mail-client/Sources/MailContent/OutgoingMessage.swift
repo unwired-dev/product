@@ -148,7 +148,9 @@ package func mboxEntry(_ bytes: Data, of message: InboxMessage) throws -> Data {
   formatter.locale = Locale(identifier: "en_US_POSIX")
   formatter.timeZone = .gmt
   formatter.dateFormat = "EEE MMM dd HH:mm:ss yyyy"
+  // The separator pads the day with a space, which no date pattern does.
   let received = formatter.string(from: try Date.ISO8601FormatStyle().parse(message.receivedAt))
+    .replacing(#/^(.{7}) 0/#) { $0.1 + "  " }
   let sender = sendable(message.address) ? message.address : "MAILER-DAEMON"
   let text = String(decoding: bytes, as: UTF8.self).replacing("\r\n", with: "\n")
   return Data("From \(sender) \(received)\n\(text)\n".utf8)

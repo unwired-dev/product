@@ -262,6 +262,8 @@ parity and [#4292](https://github.com/unwired-dev/product/issues/4292) owns roll
 The Swift storage service counts encrypted message bodies and downloaded
 attachments by mailbox. It leaves out markers for messages without a stored
 body. Attachments that are open count as stored, but clearing leaves them.
+A mailbox that waits for reauthorization counts in the totals and is cleared
+with the rest, but **By Mailbox** lists only connected mailboxes.
 Search uses the existing mailbox and body stores without a separate index, so
 **Search Index** shows the size of the saved message lists and history, which
 clearing never removes.
@@ -286,8 +288,8 @@ registration gate covers the final ownership checks and the move together.
 These local reads make no network
 requests, including provider authorization or device status checks.
 
-An export writes the message lists as they were when it started. Mail that
-arrives later waits for the next export. Removing, replacing or signing out of
+An export writes the message lists of the chosen mailboxes as they were when it
+started. Mail or a mailbox that appears later waits for the next export. Removing, replacing or signing out of
 a mailbox still fails it. While the device is locked, the export waits and then
 repeats the message it was writing.
 

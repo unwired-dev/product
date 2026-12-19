@@ -1174,8 +1174,18 @@ public final class PrivateInboxStore: Sendable {
 
   private static func bodyName(address: String, subject: String, id: String) -> (String, Data) {
     let identity = Data([subject, address, id].joined(separator: "\n").utf8)
-    let name = SHA256.hash(data: identity).map { String(format: "%02x", $0) }.joined()
-    return (name, Data("dev.unwired.private-inbox.body.v1\n".utf8) + identity)
+    // Storage sizes name every listed message at once, which is slow with `String(format:)`.
+    let digits = Array("0123456789abcdef".utf8)
+    var name = [UInt8]()
+    name.reserveCapacity(2 * SHA256.byteCount)
+    for byte in SHA256.hash(data: identity) {
+      name.append(digits[Int(byte >> 4)])
+      name.append(digits[Int(byte & 15)])
+    }
+    return (
+      String(decoding: name, as: UTF8.self),
+      Data("dev.unwired.private-inbox.body.v1\n".utf8) + identity
+    )
   }
 
   private func bodyURL(_ connection: String, _ name: String, _ tier: BodyTier) throws -> URL {

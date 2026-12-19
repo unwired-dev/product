@@ -70,7 +70,7 @@ public protocol MailStorage {
   func clear() async throws
   func folderName() throws -> String
   func export(
-    format: MailExportFormat, excluding: Set<CachedMailbox.ID>,
+    format: MailExportFormat, selected: Set<CachedMailbox.ID>,
     progress: @escaping @Sendable (CachedMailExport.Progress) -> Void
   ) async throws -> (folder: URL, summary: MailExportSummary)
 }
@@ -163,7 +163,7 @@ public protocol MailStorage {
     cancelling = false
     remaining = nil
     failure = nil
-    let (format, excluded) = (format, excluded)
+    let (format, selected) = (format, Set(selected.map(\.id)))
     let (updates, report) = AsyncStream.makeStream(
       of: CachedMailExport.Progress.self, bufferingPolicy: .bufferingNewest(1))
     let observation = Task {
@@ -185,7 +185,7 @@ public protocol MailStorage {
       let result: Result<(folder: URL, summary: MailExportSummary), any Error>
       do {
         result = .success(
-          try await service.export(format: format, excluding: excluded) { report.yield($0) })
+          try await service.export(format: format, selected: selected) { report.yield($0) })
       } catch { result = .failure(error) }
       report.finish()
       await observation.value

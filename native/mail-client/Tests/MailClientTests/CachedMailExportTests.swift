@@ -187,6 +187,21 @@ struct SavedMail {
   }
 }
 
+extension CachedMailExport {
+  /// Writes every mailbox.
+  fileprivate static func write(
+    account: MailboxScope.Account, workers: [MailboxWorker],
+    to destination: any MailExportDestination,
+    unlocked: @Sendable () async throws -> Void = { throw MailboxFailure.locked },
+    progress: @Sendable (Progress) -> Void = { _ in }
+  ) async throws -> MailExportSummary {
+    try await write(
+      account: account, workers: workers,
+      selected: Set(try await mailboxes(in: workers).map(\.id)), to: destination,
+      unlocked: unlocked, progress: progress)
+  }
+}
+
 @Test func cachedMailSnapshotIsReadableLocalAndAccountBound() async throws {
   let mail = try SavedMail()
   try await withDocuments { documents in
@@ -251,7 +266,7 @@ struct SavedMail {
     for mailbox in manifest.mailboxes {
       let raw = try String(contentsOf: folder.appending(path: mailbox.file), encoding: .utf8)
       let separator =
-        #/(?m)^From \S+ (Mon|Tue|Wed|Thu|Fri|Sat|Sun) [A-Z][a-z]{2} \d\d \d\d:\d\d:\d\d \d{4}\n/#
+        #/(?m)^From \S+ (Mon|Tue|Wed|Thu|Fri|Sat|Sun) [A-Z][a-z]{2} [ \d]\d \d\d:\d\d:\d\d \d{4}\n/#
       let messages = raw.split(separator: separator, omittingEmptySubsequences: false)
       #expect(messages.first?.isEmpty == true)
       #expect(messages.count - 1 == mailbox.messages)
@@ -266,7 +281,7 @@ struct SavedMail {
   }
 }
 
-@Test func anExportLeavesOutExcludedMailboxesAndNumbersFoldersOfOneDay() async throws {
+@Test func anExportWritesOnlySelectedMailboxesAndNumbersFoldersOfOneDay() async throws {
   let mail = try SavedMail()
   let mailboxes = try await CachedMailExport.mailboxes(in: mail.workers)
   #expect(Set(mailboxes.map(\.id)).count == mailboxes.count)
@@ -277,13 +292,25 @@ struct SavedMail {
       let (folder, summary) = try await LocalMailExport.save(in: documents) { output in
         try await CachedMailExport.write(
           account: mail.account, workers: mail.workers,
-          excluding: Set(mailboxes.dropLast().map(\.id)), to: output)
+          selected: [kept.id], to: output)
       }
       #expect(summary.mailboxes == 1 && summary.messages == kept.messageIDs.count)
       folders.append(folder.lastPathComponent)
     }
     #expect(folders == [folders[0], folders[0] + " 2", folders[0] + " 3"])
   }
+}
+
+@Test(arguments: [
+  ("2026-12-05T01:02:03Z", "Sat Dec  5 01:02:03 2026"),
+  ("2026-12-15T01:02:03Z", "Tue Dec 15 01:02:03 2026"),
+])
+func anMBOXSeparatorPadsTheDayWithASpace(received: String, separator: String) throws {
+  let message = InboxMessage(
+    id: "1", thread: nil, sender: "Ana", address: "ana@example.test", subject: "Hi", preview: "",
+    receivedAt: received, labels: [], recipients: nil, attachment: nil, list: nil)
+  let entry = String(decoding: try mboxEntry(Data(), of: message), as: UTF8.self)
+  #expect(entry.hasPrefix("From \(message.address) \(separator)\n"))
 }
 
 @Test func newMailDuringAnExportWaitsForTheNextOne() async throws {

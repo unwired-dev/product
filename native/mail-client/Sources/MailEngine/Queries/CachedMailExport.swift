@@ -89,10 +89,11 @@ public enum CachedMailExport {
     return result
   }
 
+  /// Writes only the mailboxes in `selected`, so one that appears after the person chose stays out.
   /// `unlocked` returns once the device may be unlocked; the export then tries again.
   public static func write(
     account: MailboxScope.Account, workers: [MailboxWorker],
-    excluding excluded: Set<CachedMailbox.ID> = [],
+    selected: Set<CachedMailbox.ID>,
     to destination: any MailExportDestination,
     unlocked: @Sendable () async throws -> Void = { throw MailboxFailure.locked },
     progress: @Sendable (Progress) -> Void = { _ in }
@@ -102,7 +103,7 @@ public enum CachedMailExport {
     else { throw MailboxFailure.invalidated }
     var sources = [MailboxScope.Connection.ID: any MailExportSource]()
     for worker in workers { sources[worker.scope.connection.id] = try worker.exportSource }
-    let mailboxes = try await mailboxes(in: workers).filter { !excluded.contains($0.id) }
+    let mailboxes = try await mailboxes(in: workers).filter { selected.contains($0.id) }
     let total = mailboxes.reduce(0) { $0 + $1.messages.count }
     var manifest = Manifest(format: destination.format.rawValue.uppercased())
     var summary = MailExportSummary()

@@ -9,7 +9,7 @@ import Testing
   var clears: [Result<Void, any Error>] = []
   var unreadable: (any Error)?
   var reads = 0
-  var requests = [(format: MailExportFormat, excluded: Set<CachedMailbox.ID>)]()
+  var requests = [(format: MailExportFormat, selected: Set<CachedMailbox.ID>)]()
   var exports: [@MainActor (@Sendable (CachedMailExport.Progress) -> Void) async throws -> Bool] =
     []
 
@@ -30,10 +30,10 @@ import Testing
   func folderName() throws -> String { "Unwired Mail Export \(requests.count + 1)" }
 
   func export(
-    format: MailExportFormat, excluding: Set<CachedMailbox.ID>,
+    format: MailExportFormat, selected: Set<CachedMailbox.ID>,
     progress: @escaping @Sendable (CachedMailExport.Progress) -> Void
   ) async throws -> (folder: URL, summary: MailExportSummary) {
-    requests.append((format, excluding))
+    requests.append((format, selected))
     let complete = try await exports.removeFirst()(progress)
     return (
       URL(filePath: "/export"), MailExportSummary(messages: 2, mailboxes: 1, complete: complete)
@@ -126,7 +126,8 @@ import Testing
     progressed.yield()
     await model.task?.value
     #expect(storage.requests.count == 1 && storage.requests[0].format == .eml)
-    #expect(storage.requests[0].excluded == model.excluded)
+    let chosen = Set(storage.mailboxes.map(\.id)).subtracting([storage.mailboxes[1].id])
+    #expect(storage.requests[0].selected == chosen)
     guard case .done(let folder, let summary) = model.export else {
       Issue.record("The export did not finish")
       return
