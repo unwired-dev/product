@@ -248,7 +248,9 @@ private struct ComposeForm: View {
           Text(title).fontWeight(.semibold).foregroundStyle(colors.primary).lineLimit(1)
             .frame(maxWidth: .infinity)
           CommandInput(scene: scene, composer: true).frame(width: 200)
-          senderMenu(card: true).buttonStyle(.plain).frame(maxWidth: 247.7).layoutPriority(1)
+          if !typeSize.isAccessibilitySize {
+            senderMenu(card: true).buttonStyle(.plain).frame(maxWidth: 247.7).layoutPriority(1)
+          }
           sendButton {
             Text(label("send")).fontWeight(.semibold).foregroundStyle(colors.accentOnFill)
               .frame(minWidth: 65.6, minHeight: 32.2)
@@ -260,6 +262,15 @@ private struct ComposeForm: View {
         .padding(.leading, 24).padding(.trailing, 17)
         .padding(.top, 6).frame(minHeight: 64)
         colors.rule.frame(height: 1)
+        // The header has no room for a wrapped address, so From takes its own row.
+        if typeSize.isAccessibilitySize {
+          HStack {
+            sender
+            Spacer()
+          }
+          .padding(.horizontal, 24).frame(minHeight: 44)
+          colors.rule.frame(height: 1)
+        }
         HStack(spacing: 0) {
           Spacer()
           tools
@@ -538,9 +549,7 @@ private struct ComposeForm: View {
       if card {
         HStack(spacing: 7) {
           Text(label("fromLabel")).foregroundStyle(colors.secondary)
-          Text(typeSize.isAccessibilitySize ? draft.from.wrappable : draft.from)
-            .foregroundStyle(colors.primary).lineLimit(lines).truncationMode(.middle)
-            .fixedSize(horizontal: false, vertical: typeSize.isAccessibilitySize)
+          Text(draft.from).foregroundStyle(colors.primary).lineLimit(1).truncationMode(.middle)
             .minimumScaleFactor(0.9)
             .frame(maxWidth: .infinity, alignment: .leading)
           Image(systemName: "chevron.up.chevron.down").font(.caption2).foregroundStyle(
