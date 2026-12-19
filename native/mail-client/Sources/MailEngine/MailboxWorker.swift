@@ -1686,9 +1686,10 @@ extension MailboxWorker {
         }
         return
       }
-      let outcome: IMAPReader.Outcome
-      sending = head.id
+      // Only a fresh send saves its attempt first. A head already stopped is only reconciled.
+      sending = head.blocked ? nil : head.id
       do {
+        let outcome: IMAPReader.Outcome
         do {
           outcome = try await imap.apply(head) {
             try await self.changeIMAP { current in
@@ -1699,16 +1700,16 @@ extension MailboxWorker {
         } catch is IMAPFailure {
           outcome = try await imap.refusal(head)
         }
+        // A definitive provider answer must reach the owner-checked commit
+        // even if the caller cancelled while waiting for it.
+        try await Task { try await self.settleIMAP(head, outcome) }.value
+        sending = nil
       } catch {
         sending = nil
         // An interrupted change shows as stopped now, not at the next refresh.
         if !windows.isEmpty { _ = await savedInbox() }
         throw error
       }
-      sending = nil
-      // A definitive provider answer must reach the owner-checked commit
-      // even if the caller cancelled while waiting for it.
-      try await Task { try await self.settleIMAP(head, outcome) }.value
     }
   }
 
