@@ -5,5 +5,5 @@
   #Preview("Inbox") { MobileWindow() }
   #Preview("Sign In") { MobileAccount.fixture("signin") }
   #Preview("Connect") { MobileAccount.fixture("connect") }
-  #Preview("Settings") { MobileAccount.fixture("settings") }
+  #Preview("Settings") { MobileWindow(settings: true) }
 #endif

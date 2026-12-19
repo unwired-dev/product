@@ -13,6 +13,10 @@
           MacRuntime.shared.start()
           host = UnwiredMac.shared.make(kind)
         }
+        .onDisappear {
+          host?.window.close()
+          host = nil
+        }
     }
   }
 

@@ -878,7 +878,8 @@ measures the cost across both connections.
 
 When you build or restyle a screen, compare it with its frame after the first
 layout pass, before you add behavior and tests. Render its preview, or capture
-the pilot, at the frame's size in Light and Dark. Run `pnpm design-judge:diff`
+the pilot, at the frame's size in Light and Dark. Run
+`mise exec -- pnpm design-judge:diff --frame <frame.png> --app <app.png> --out <dir>`
 on each pair and fix the position, size, type and color differences. This early
 check does not replace the [design judge](../agents/design-judge.md), which
 needs captures of the running app.
@@ -887,7 +888,11 @@ The testing project has whole-screen previews for the
 [Mac](../../apps/apple/macOS/Previews.swift) and for
 [iPhone and iPad](../../apps/apple/iOS/Previews.swift), over the pilot's
 synthetic mail. Generate it with `--testing --mobile-fixtures=inbox` to get the
-Inbox frames' mail. Open the project in Xcode, or let an agent render a preview
+Inbox frames' mail. In Xcode, open the project, select the `UnwiredMac` scheme
+with My Mac or the `UnwiredMobile` scheme with a simulator, and open that
+platform's `Previews.swift`. Show the canvas with Editor > Canvas, resume the
+preview if it is paused, pick the screen's tab and choose Light or Dark under
+Canvas Device Settings. An agent can render a preview
 through `xcrun mcpbridge`: open the project with `XcodeOpenWorkspace`, select
 the platform's scheme and call `RenderPreview` in `interactive` mode, with its
 `Color Scheme` variant for Light or Dark. Xcode asks a person to approve each
