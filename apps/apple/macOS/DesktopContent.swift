@@ -1,3 +1,4 @@
+import AppKit
 import MailPresentation
 import SwiftUI
 
@@ -31,7 +32,10 @@ struct DesktopContent: View {
               set: { _ in
                 if let editor = host.composer { host.editorClosed(editor) }
               }), readerWidth: max(360, bounds.size.width - (bounds.size.width <= 900 ? 340 : 593)),
-            catalog: catalog)
+            catalog: catalog
+          ) {
+            _ = $0.window?.makeFirstResponder($0)
+          }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
           if let inbox = host.inbox {
