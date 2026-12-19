@@ -55,12 +55,14 @@ struct UnwiredMobile: App {
     }
 
     private func schedule(_ id: String) {
-      Task {
+      // Detached, because BackgroundTasks says not to submit from the main thread, which this
+      // target's default isolation would otherwise run it on.
+      Task.detached(priority: .utility) {
         let request = BGProcessingTaskRequest(identifier: id)
         request.requiresNetworkConnectivity = true
         request.earliestBeginDate = Date(timeIntervalSinceNow: 900)
         do { try await BGTaskScheduler.shared.submitTaskRequest(request) } catch {
-          unscheduled(id, error)
+          await self.unscheduled(id, error)
         }
       }
     }

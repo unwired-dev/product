@@ -524,9 +524,8 @@ struct InboxFilter: Equatable {
   }
 
   enum Route {
-    case mailbox(MailboxScope), inbox, allInboxes, search, drafts, account, sendingIdentities,
-      incoming(
-        MailDestination)
+    case mailbox(MailboxScope), incoming(MailDestination)
+    case inbox, allInboxes, search, drafts, account, sendingIdentities
   }
 
   func choose(_ target: MailboxScope) {

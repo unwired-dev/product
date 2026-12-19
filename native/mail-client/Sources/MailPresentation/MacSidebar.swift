@@ -98,7 +98,7 @@
     var count = 0
     var label: String?
     var id: String {
-      let mailbox = destination.mailbox?.connection.id.rawValue ?? ""
+      let mailbox = destination.scope?.connection.id.rawValue ?? ""
       return symbol + "/" + title + "/" + mailbox + "/" + (destination.folder ?? "")
     }
 

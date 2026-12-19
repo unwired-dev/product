@@ -1853,29 +1853,22 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
     #expect(second.model.snapshot?.rows.count == 2 && second.model.selection != nil)
   }
 
-  // SwiftUI rows and the selection use these identifiers, so a row keeps its state when the
-  // list around it changes.
-  @Test @MainActor func rowsFollowTheirMailboxAndTemplateWhenTheListChanges() throws {
+  // Rows and the selection name a mailbox, so they follow it when the list around it changes.
+  @Test @MainActor func mailboxSelectionFollowsItsMailboxWhenTheListChanges() throws {
     let home = InboxConnection(address: "home@example.org", worker: Offline("home").worker()) {}
     let work = InboxConnection(address: "work@example.org", worker: Offline("work").worker()) {}
     let other = InboxConnection(address: "other@example.org", worker: Offline("other").worker()) {}
+    // Other moves from last to first, and Home goes.
     let lists = [[home, work, other], [other, work]]
     let windows = try lists.map { try #require(MacInbox(profile: "personal", connections: $0)) }
-    for window in windows { window.choose(work.id) }
-    #expect(windows.allSatisfy { $0.destination == windows[0].destination && $0.sender == "work" })
+    for window in windows { window.choose(other.id) }
+    #expect(windows.allSatisfy { $0.destination == windows[0].destination && $0.sender == "other" })
     let scenes = lists.map {
       MobileScene(
         connections: $0, drafts: DraftRepository(DraftFixture()), outbox: nil,
         catalog: InterfaceCatalog())
     }
-    for scene in scenes { scene.choose(try #require(work.id)) }
-    #expect(scenes.allSatisfy { $0.connection.worker === work.worker })
-
-    // Two templates may share a name, but never a row.
-    let templates = try ["first", "second"].map {
-      try Draft.Template(
-        id: .init(stringLiteral: $0), name: "Follow-up", subject: $0, body: Draft.paragraphs($0))
-    }
-    #expect(templates[0].id != templates[1].id)
+    for scene in scenes { scene.choose(try #require(other.id)) }
+    #expect(scenes.allSatisfy { $0.connection.worker === other.worker })
   }
 #endif

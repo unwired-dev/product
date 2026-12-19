@@ -160,7 +160,7 @@
       case search(SavedSearch)
 
       /// Nil for the views that combine every mailbox.
-      var mailbox: MailboxScope? {
+      var scope: MailboxScope? {
         if case .mailbox(let mailbox, _) = self { return mailbox }
         return nil
       }
@@ -169,7 +169,7 @@
         if case .mailbox(_, let folder) = self { return folder }
         return nil
       }
-      var isInbox: Bool { self == .allInboxes || (mailbox != nil && folder == nil) }
+      var isInbox: Bool { self == .allInboxes || (scope != nil && folder == nil) }
     }
 
     public let profile: String
@@ -182,7 +182,7 @@
     private(set) var destination: Destination
     /// The connection the destination lists: its mailbox, or All Inboxes for the combined views.
     private var listed: InboxConnection {
-      connections.first { $0.id == destination.mailbox } ?? connections[0]
+      connections.first { $0.id == destination.scope } ?? connections[0]
     }
     var showingArchive: Bool { destination.folder == "ARCHIVED" }
     /// Learned from the Inbox views, so other views keep the last known counts and folders.
@@ -364,7 +364,7 @@
         }
       }
       destination = start
-      let opened = items.first { $0.id == start.mailbox } ?? items[0]
+      let opened = items.first { $0.id == start.scope } ?? items[0]
       model = InboxModel(workers: opened.workers, assistance: opened.assistance)
       // Pins and Unified Mailboxes name each selection's own folder; their rows scope it.
       let folder = saved?.selected?.folder.flatMap { $0 == "INBOX" ? nil : $0 }
@@ -417,7 +417,7 @@
       return MacPlace(profile: profile, view: view, selected: selected ?? pending)
     }
 
-    private var mailbox: MailboxScope.Connection.ID? { destination.mailbox?.connection.id }
+    private var mailbox: MailboxScope.Connection.ID? { destination.scope?.connection.id }
 
     public var sender: MailboxScope.Connection.ID? {
       if outgoing?.folder == nil, let mailbox { return sendable.contains(mailbox) ? mailbox : nil }
@@ -526,7 +526,7 @@
 
     func go(_ next: Destination) {
       outgoing?.folder = nil
-      guard next != destination, connections.contains(where: { $0.id == next.mailbox }) else {
+      guard next != destination, connections.contains(where: { $0.id == next.scope }) else {
         return
       }
       destination = next
@@ -580,7 +580,7 @@
     func refresh() async {
       guard allows(.refresh) else { return }
       let current = model
-      let selected = destination.mailbox == nil ? Array(connections.dropFirst()) : [listed]
+      let selected = destination.scope == nil ? Array(connections.dropFirst()) : [listed]
       for connection in selected { await connection.reconnect() }
       if model === current { await current.reconnect() }
     }
@@ -628,7 +628,7 @@
       render: @escaping (ReaderBody.Rich, Binding<Bool>) -> Document
     ) -> some View {
       MailWindow(
-        desktop: self, connection: Binding(get: { self.destination.mailbox }, set: choose),
+        desktop: self, connection: Binding(get: { self.destination.scope }, set: choose),
         render: render
       )
       .id(ObjectIdentifier(model))

@@ -169,7 +169,8 @@ private let sender = Draft.Sender(
 
   @MainActor private func openComposer(
     _ vault: DraftFixture, draft: Draft = sender.message(),
-    senders: [Draft.Sender] = [sender], assistance: AssistanceSettings? = nil,
+    senders: [Draft.Sender] = [sender], templates: [Draft.Template] = [],
+    assistance: AssistanceSettings? = nil,
     admit: @escaping (DraftRevision) async throws -> Void = { _ in Issue.record("Unexpected Send") }
   ) async throws -> ComposerModel {
     _ = NSApplication.shared
@@ -177,9 +178,25 @@ private let sender = Draft.Sender(
     _ = try await repository.create(draft, profile: "personal")
     let session = try await repository.open(id: draft.id, profile: "personal")
     let model = ComposerModel(
-      session: session, senders: senders, assistance: assistance, admit: admit)
+      session: session, senders: senders, templates: templates, assistance: assistance,
+      admit: admit)
     model.editor.mount()
     return model
+  }
+
+  // The template menu's rows name their template, so a row inserts it wherever the list puts it.
+  @Test @MainActor func templateRowsKeepTheirTemplateWhenTheListChanges() async throws {
+    let first = try Draft.Template(
+      id: "first", name: "Follow-up", subject: "First", body: Draft.paragraphs("One"))
+    let second = try Draft.Template(
+      id: "second", name: "Follow-up", subject: "Second", body: Draft.paragraphs("Two"))
+    // Second moves from last to first, and First goes. Their shared name never merges the rows.
+    for templates in [[first, second], [second]] {
+      let model = try await openComposer(DraftFixture(), templates: templates)
+      #expect(Set(model.templates.map(\.id)).count == templates.count)
+      model.insert(try #require(model.templates.first { $0.id == second.id }))
+      #expect(model.draft.subject == "Second" && model.draft.body.text == "Two")
+    }
   }
 
   @Test @MainActor func composerDecidesTitleRecipientsDropsAndImports() async throws {
