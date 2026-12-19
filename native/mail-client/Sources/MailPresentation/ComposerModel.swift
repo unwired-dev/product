@@ -440,10 +440,7 @@ import UniformTypeIdentifiers
       failure = .save(action)
       switch action {
       case .close:
-        let empty =
-          draft.assets.isEmpty && draft.quoted == nil && draft.to.isEmpty && draft.cc.isEmpty
-          && draft.bcc.isEmpty && draft.entries == nil
-          && (draft.subject + body).allSatisfy(\.isWhitespace)
+        let empty = value.isBlank
         if !empty && session.changed {
           question = true
           // Keeping the editor also keeps the return it still owes.
