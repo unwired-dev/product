@@ -99,7 +99,7 @@ private actor OfflineMail: MailboxStore, MailExportSource {
   init(_ source: MobileMailbox) throws {
     self.source = source
     scope = MailboxScope(
-      account: "test", connection: source.rawValue, epoch: "secret-epoch",
+      account: "test", connection: .init(stringLiteral: source.rawValue), epoch: "secret-epoch",
       generation: "private-generation", profile: "personal")
     let seed = try source.seed(tablet: false)
     // The Sent list flattens visible and blind addresses for search.

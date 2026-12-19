@@ -44,7 +44,8 @@ extension Draft.Recipient {
 
 extension Draft.Response {
   package init(
-    _ kind: Kind, message: String, connection: String, thread: String?,
+    _ kind: Kind, message: String, connection: MailboxScope.Connection.ID,
+    thread: ProviderThread.ID?,
     inReplyTo: String?, references: [String]
   ) {
     self.init(

@@ -6,7 +6,7 @@ public struct ListRequest: Codable, Equatable, Sendable {
   let account, profile: String
   public let list, message: String
   public let identity: String?
-  var retries: [String]?
+  var retries: [Draft.ID]?
   var answered: Bool?
   // A predecessor confirmed in Sent can expire this retry for later list
   // messages. The retry itself still needs Check Again.
@@ -126,7 +126,7 @@ extension OutboxProcessor {
         && $0.unsubscribe?.key(connection: connection) == request.key(connection: connection)
     }
     guard !matches.isEmpty else { return nil }
-    var times = [String: Double](), answered = Set<String>()
+    var times = [Draft.ID: Double](), answered = Set<Draft.ID>()
     for receipt in try document.sent { times[receipt.id] = receipt.sentAt }
     for entry in matches {
       if let at = confirmedAt(entry) {
@@ -411,11 +411,14 @@ extension OutboxProcessor {
 
 extension ListRequest {
   // A session receipt stays with its source even when there is no list identity to persist.
-  func messageKey(connection: String, epoch: String?) -> [String] {
-    [account, profile, connection, epoch ?? "legacy", message]
+  func messageKey(connection: MailboxScope.Connection.ID, epoch: String?) -> [String] {
+    [account, profile, connection.rawValue, epoch ?? "legacy", message]
   }
 
-  func key(connection: String) -> [String] {
-    [account, profile, connection, identity == nil ? "message" : "list", identity ?? message]
+  func key(connection: MailboxScope.Connection.ID) -> [String] {
+    [
+      account, profile, connection.rawValue, identity == nil ? "message" : "list",
+      identity ?? message,
+    ]
   }
 }

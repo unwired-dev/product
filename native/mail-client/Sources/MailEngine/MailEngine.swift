@@ -151,7 +151,7 @@ extension MailboxWorker {
       if imap == nil, mailbox is any GmailTransport, !access.cacheOnly {
         let message = row.message
         let key = ReadScheduler.BodyKey.gmail(
-          id: id, thread: message.threadId, receivedAt: message.receivedAt)
+          id: id, thread: message.thread, receivedAt: message.receivedAt)
         do {
           let body = try await reads.body(key, scope: scope) { try await self.gmailBody(message) }
           try Task.checkCancellation()

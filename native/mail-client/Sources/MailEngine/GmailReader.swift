@@ -108,7 +108,8 @@ struct GmailReader: Sendable {
       struct Header: Decodable { let name, value: String }
       let headers: [Header]?
     }
-    let id, threadId, internalDate: String
+    let id, internalDate: String
+    let threadId: ProviderThread.ID
     let snippet: String?
     let payload: Payload?
     let labelIds: [String]?
@@ -136,7 +137,7 @@ struct GmailReader: Sendable {
     }
 
     func row(for expected: String) throws -> InboxMessage {
-      guard id == expected, !threadId.isEmpty else { throw MailboxFailure.unavailable }
+      guard id == expected else { throw MailboxFailure.unavailable }
       let received = try Self.receivedAt(internalDate)
       let headers = payload?.headers ?? []
       func header(_ key: String) -> String {
@@ -160,7 +161,7 @@ struct GmailReader: Sendable {
       }
       let list = header("list-id").firstMatch(of: #/<([^<>\s]+)>/#)?.1
       return InboxMessage(
-        id: id, threadId: threadId, sender: name.isEmpty ? address : name, address: address,
+        id: id, thread: threadId, sender: name.isEmpty ? address : name, address: address,
         subject: header("subject"),
         preview: Self.decoded(snippet ?? ""),
         receivedAt: received,
@@ -181,11 +182,12 @@ struct GmailReader: Sendable {
 
   private func parts(_ message: InboxMessage) async throws -> (GmailPart, GmailPart.Fetch) {
     struct Full: Decodable {
-      let id, threadId: String
+      let id: String
+      let threadId: ProviderThread.ID
       let internalDate: String?
       let payload: GmailPart
     }
-    let target = GmailMessageID(scope: transport.scope, id: message.id, threadId: message.threadId)
+    let target = GmailMessageID(scope: transport.scope, id: message.id, threadId: message.thread)
     let full: Full = try decode(await transport.request(.body(target, part: nil)))
     guard full.id == target.id, full.threadId == target.threadId else {
       throw MailboxFailure.invalidated
@@ -293,7 +295,7 @@ struct GmailReader: Sendable {
         guard let id = remaining.next() else { return }
         group.addTask {
           try Task.checkCancellation()
-          let message = GmailMessageID(scope: transport.scope, id: id, threadId: "")
+          let message = GmailMessageID(scope: transport.scope, id: id, threadId: nil)
           let reply = try await reads.metadata(message, on: transport)
           if reply.status == 404 { return nil }
           let value: Metadata = try decode(reply)
@@ -364,10 +366,11 @@ struct GmailReader: Sendable {
   func membership(_ message: InboxMessage, change: Pending.Change? = nil) async throws -> [String]?
   {
     struct Result: Decodable {
-      let id, threadId: String
+      let id: String
+      let threadId: ProviderThread.ID
       let labelIds: [String]?
     }
-    let target = GmailMessageID(scope: transport.scope, id: message.id, threadId: message.threadId)
+    let target = GmailMessageID(scope: transport.scope, id: message.id, threadId: message.thread)
     let reply: GmailReply
     if let change {
       reply = try await transport.request(.modify(target, add: change.add, remove: change.remove))
@@ -376,7 +379,7 @@ struct GmailReader: Sendable {
     }
     if reply.status == 404 || change != nil && reply.status == 400 { return nil }
     let result: Result = try decode(reply)
-    guard result.id == message.id, result.threadId == message.threadId else {
+    guard result.id == message.id, result.threadId == message.thread else {
       throw MailboxFailure.invalidated
     }
     return result.labelIds ?? []

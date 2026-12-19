@@ -16,11 +16,11 @@ extension AppleSession {
 
   private func aliasAccess(_ scope: MailboxScope) throws -> DraftAccess {
     let access = try vault.drafts(account: scope.account.id)
-    guard try access.profile(scope.connection.id) == scope.profile else {
+    guard try access.profile(scope.connection.id.rawValue) == scope.profile else {
       throw PrivateInboxError.mailboxInvalidated
     }
     _ = try access.receivingAddress(
-      connection: scope.connection.id, generation: scope.generation,
+      connection: scope.connection.id.rawValue, generation: scope.generation,
       epoch: scope.connection.epoch)
     return access
   }
@@ -29,7 +29,7 @@ extension AppleSession {
   {
     try await run {
       let challenge = try await aliasAccess(scope).startVerification(
-        connection: scope.connection.id,
+        connection: scope.connection.id.rawValue,
         generation: scope.generation, alias: alias)
       return AliasVerification(challenge: challenge, session: self)
     }
@@ -38,7 +38,7 @@ extension AppleSession {
   public func manualAliases(in scope: MailboxScope) async throws -> [String] {
     try await run {
       try await aliasAccess(scope).manualAliases(
-        connection: scope.connection.id, generation: scope.generation)
+        connection: scope.connection.id.rawValue, generation: scope.generation)
     }
   }
 
@@ -48,19 +48,23 @@ extension AppleSession {
     try read {
       let access = try vault.drafts(account: scope.account.id)
       let address = try access.receivingAddress(
-        connection: scope.connection.id,
+        connection: scope.connection.id.rawValue,
         generation: scope.generation, epoch: scope.connection.epoch)
       return (
-        address, try access.sender(scope.connection.id) != nil,
-        try access.previousAliases(scope.connection.id)
+        address, try access.sender(scope.connection.id.rawValue) != nil,
+        try access.previousAliases(scope.connection.id.rawValue)
       )
     }
   }
 
   public func defaultSenders(account: MailboxScope.Account) throws -> [String: (
-    connection: String, address: String
+    connection: MailboxScope.Connection.ID, address: String
   )] {
-    try read { try vault.drafts(account: account.id).defaultSenders() }
+    try read {
+      try vault.drafts(account: account.id).defaultSenders().mapValues {
+        (try Self.connection($0.connection), $0.address)
+      }
+    }
   }
 
   public func drafts(account: MailboxScope.Account) throws -> some DraftOperations {
@@ -85,8 +89,9 @@ private struct AppleDrafts: DeliveryOperations {
     { throw DraftFailure.invalid } catch { throw AppleSession.sessionFailure(error) }
   }
 
-  func profile(_ connection: String) throws -> String {
-    do { return try access.profile(connection) } catch PrivateInboxError.mailboxInvalidated {
+  func profile(_ connection: MailboxScope.Connection.ID) throws -> String {
+    do { return try access.profile(connection.rawValue) } catch PrivateInboxError.mailboxInvalidated
+    {
       throw DraftFailure.stale
     } catch { throw AppleSession.sessionFailure(error) }
   }
@@ -98,15 +103,21 @@ private struct AppleDrafts: DeliveryOperations {
   ) async throws -> Int {
     try await run {
       try await access.commit(
-        document, expected: expected, keep: keep, consuming: consuming, closingEmpty: closingEmpty)
+        document, expected: expected, keep: keep, consuming: consuming,
+        closingEmpty: closingEmpty.map { ($0.id.rawValue, $0.tokens) })
     }
   }
-  func recoveries() async throws -> [DraftJournal] { try await run(access.recoveries) }
-  func journal(id: String, document: String, assets: [String]) async throws -> String {
-    try await run { try await access.journal(id: id, document: document, assets: assets) }
+  func recoveries() async throws -> [DraftJournal] {
+    // A journal without an ID never matches its Draft, so it is not a recovery.
+    try await run(access.recoveries).compactMap { entry in
+      Draft.ID(rawValue: entry.id).map { ($0, entry.document, entry.token) }
+    }
   }
-  func forget(id: String, token: String) async throws {
-    try await run { try await access.forget(id: id, token: token) }
+  func journal(id: Draft.ID, document: String, assets: [String]) async throws -> String {
+    try await run { try await access.journal(id: id.rawValue, document: document, assets: assets) }
+  }
+  func forget(id: Draft.ID, token: String) async throws {
+    try await run { try await access.forget(id: id.rawValue, token: token) }
   }
   func pickedBytes(_ url: URL) async throws -> Data {
     try await run { try await access.pickedBytes(url) }
@@ -123,12 +134,20 @@ private struct AppleDrafts: DeliveryOperations {
   func upload(id: String, digest: String, size: Int) async throws {
     try await run { try await access.upload(id: id, digest: digest, size: size) }
   }
-  func pull(known: [String]) async throws -> (records: [DraftRecordValue], unreadable: [String]) {
-    try await run { try await access.pull(known: known) }
+  func pull(known: [Draft.ID]) async throws -> (
+    records: [DraftRecordValue], unreadable: [Draft.ID]
+  ) {
+    let pull = try await run { try await access.pull(known: known.map(\.rawValue)) }
+    // A record without an ID names no Draft, so it can neither be read nor skipped.
+    return (
+      pull.records.compactMap { row in
+        Draft.ID(rawValue: row.id).map { ($0, row.version, row.updatedAt, row.draft) }
+      }, pull.unreadable.compactMap(Draft.ID.init)
+    )
   }
-  func push(id: String, version: Int, draft: String?, expected: Double?) async throws -> Double? {
+  func push(id: Draft.ID, version: Int, draft: String?, expected: Double?) async throws -> Double? {
     try await run {
-      try await access.push(id: id, version: version, draft: draft, expected: expected)
+      try await access.push(id: id.rawValue, version: version, draft: draft, expected: expected)
     }
   }
 }
@@ -138,7 +157,8 @@ extension AppleDrafts: UnsubscribeOperations {
     guard accountID == scope.account.id else { throw DraftFailure.stale }
     return try session.read {
       try access.receivingAddress(
-        connection: scope.connection.id, generation: scope.generation, epoch: scope.connection.epoch
+        connection: scope.connection.id.rawValue, generation: scope.generation,
+        epoch: scope.connection.epoch
       )
     }
   }
@@ -154,12 +174,12 @@ extension AppleDrafts: UnsubscribeOperations {
   func oneClick(_ url: URL, scope: MailboxScope) async -> UnsubscribeOutcome {
     guard accountID == scope.account.id else { return .failed }
     let result = await access.oneClick(
-      url, connection: scope.connection.id, generation: scope.generation)
+      url, connection: scope.connection.id.rawValue, generation: scope.generation)
     return UnsubscribeOutcome(rawValue: result) ?? .uncertain
   }
 
-  func sender(_ connection: String) throws -> DeliveryMailbox? {
-    guard let sender = try session.read({ try access.sender(connection) }),
+  func sender(_ connection: MailboxScope.Connection.ID) throws -> DeliveryMailbox? {
+    guard let sender = try session.read({ try access.sender(connection.rawValue) }),
       let provider = DeliveryProvider(rawValue: sender.provider.rawValue)
     else { return nil }
     return DeliveryMailbox(
@@ -174,14 +194,14 @@ extension AppleDrafts: UnsubscribeOperations {
     }
     let aliases: [String]
     if mailbox.provider == .gmail {
-      let profile = try access.profile(mailbox.connection)
+      let profile = try access.profile(mailbox.connection.rawValue)
       let source = try session.vault.mailbox(
-        account: accountID, connection: mailbox.connection, profile: profile)
+        account: accountID, connection: mailbox.connection.rawValue, profile: profile)
       aliases = try await AppleMailbox(source).acceptedGmailAliases()
     } else {
       aliases = try await run {
         try await access.manualAliases(
-          connection: mailbox.connection, generation: mailbox.generation)
+          connection: mailbox.connection.rawValue, generation: mailbox.generation)
       }
     }
     guard try sender(mailbox.connection) == mailbox else { throw DraftFailure.stale }
@@ -191,7 +211,7 @@ extension AppleDrafts: UnsubscribeOperations {
   func rememberAliases(_ current: [String], for mailbox: DeliveryMailbox) async throws -> [String] {
     try await run {
       try await access.rememberAliases(
-        connection: mailbox.connection, generation: mailbox.generation, current: current)
+        connection: mailbox.connection.rawValue, generation: mailbox.generation, current: current)
     }
   }
 
@@ -216,9 +236,10 @@ extension AppleDrafts: UnsubscribeOperations {
     }
   }
 
-  func claim(_ id: String, from mailbox: DeliveryMailbox) async throws -> Bool {
+  func claim(_ id: Draft.ID, from mailbox: DeliveryMailbox) async throws -> Bool {
     try await run {
-      try await access.claim(id, connection: mailbox.connection, generation: mailbox.generation)
+      try await access.claim(
+        id.rawValue, connection: mailbox.connection.rawValue, generation: mailbox.generation)
     }
   }
 
@@ -255,14 +276,14 @@ extension AppleDrafts: UnsubscribeOperations {
       }
       return try await access.graph(
         .prepare(segments(message), messageId, files),
-        connection: mailbox.connection, generation: mailbox.generation)
+        connection: mailbox.connection.rawValue, generation: mailbox.generation)
     }
   }
 
   func discard(_ messageId: String, from mailbox: DeliveryMailbox) async throws -> Bool {
     try await run {
       try await access.graph(
-        .discard(messageId), connection: mailbox.connection, generation: mailbox.generation
+        .discard(messageId), connection: mailbox.connection.rawValue, generation: mailbox.generation
       ).status == 204
     }
   }
@@ -275,18 +296,20 @@ extension AppleDrafts: UnsubscribeOperations {
       if mailbox.provider == .microsoft {
         return try await access.graph(
           .send(segments(message), prepared: prepared),
-          connection: mailbox.connection, generation: mailbox.generation, permitted: permitted)
+          connection: mailbox.connection.rawValue, generation: mailbox.generation,
+          permitted: permitted)
       }
       return try await access.submit(
-        segments(message), thread: message.threadId,
-        connection: mailbox.connection, generation: mailbox.generation, permitted: permitted)
+        segments(message), thread: message.threadId?.rawValue,
+        connection: mailbox.connection.rawValue, generation: mailbox.generation,
+        permitted: permitted)
     }
   }
 
   func graphSent(_ mailbox: DeliveryMailbox, url: String) async throws -> GmailReply {
     let reply = try await run {
       try await access.graph(
-        .sent(url), connection: mailbox.connection, generation: mailbox.generation)
+        .sent(url), connection: mailbox.connection.rawValue, generation: mailbox.generation)
     }
     return GmailReply(status: reply.status, body: reply.body)
   }
@@ -294,7 +317,7 @@ extension AppleDrafts: UnsubscribeOperations {
   func sent(_ mailbox: DeliveryMailbox, message: String?) async throws -> GmailReply {
     let reply = try await run {
       try await access.sent(
-        connection: mailbox.connection, generation: mailbox.generation, message: message)
+        connection: mailbox.connection.rawValue, generation: mailbox.generation, message: message)
     }
     return GmailReply(status: reply.status, body: reply.body)
   }
@@ -302,7 +325,8 @@ extension AppleDrafts: UnsubscribeOperations {
 
 extension AppleDrafts: SMTPDelivery {
   func imap(_ mailbox: DeliveryMailbox) throws -> any IMAPTransport {
-    AppleMailbox(try access.imap(connection: mailbox.connection, generation: mailbox.generation))
+    try AppleMailbox(
+      access.imap(connection: mailbox.connection.rawValue, generation: mailbox.generation))
   }
 
   func smtp(
@@ -312,7 +336,7 @@ extension AppleDrafts: SMTPDelivery {
     await submission {
       do {
         try await access.smtp(
-          segments(message), recipients: recipients, connection: mailbox.connection,
+          segments(message), recipients: recipients, connection: mailbox.connection.rawValue,
           generation: mailbox.generation, permitted: permitted)
         return (200, "")
       } catch DraftAccess.Refusal.rejected { return (400, "") }
@@ -320,11 +344,13 @@ extension AppleDrafts: SMTPDelivery {
   }
 
   func append(
-    _ message: FrozenMessage, folder: String, session: String, from mailbox: DeliveryMailbox,
+    _ message: FrozenMessage, folder: String, session: IMAPSession.ID,
+    from mailbox: DeliveryMailbox,
     permitted: @escaping @MainActor () -> Bool
   ) async throws {
     try await access.append(
-      segments(message), folder: folder, session: session, connection: mailbox.connection,
+      segments(message), folder: folder, session: session.rawValue,
+      connection: mailbox.connection.rawValue,
       generation: mailbox.generation, permitted: permitted)
   }
 }

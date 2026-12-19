@@ -120,7 +120,7 @@
   /// Encoded only in the account's encrypted window-places document.
   public struct MacPlace: Codable, Equatable {
     struct View: Codable, Equatable {
-      let mailbox: String?
+      let mailbox: MailboxScope.Connection.ID?
       var folder, unified: String?
       var pins, outbox, drafts: Bool?
 
@@ -130,7 +130,8 @@
       }
     }
     struct Selection: Codable, Equatable {
-      let mailbox, id: String
+      let mailbox: MailboxScope.Connection.ID
+      let id: String
       let epoch, receivedAt: String?
       var folder: String?
       var pages: Int?
@@ -174,15 +175,15 @@
     let connections: [InboxConnection]
     public let outgoing: MacOutgoing?
     let catalog: InterfaceCatalog
-    private let sendable: [String]
-    public var defaultSender: String?
+    private let sendable: [MailboxScope.Connection.ID]
+    public var defaultSender: MailboxScope.Connection.ID?
     private let profileAddresses: [String]
     private(set) var destination: Destination
     private var index: Int { destination.index }
     var showingArchive: Bool { destination.folder == "ARCHIVED" }
     /// Learned from the Inbox views, so other views keep the last known counts and folders.
-    private(set) var unread: [String: Int] = [:]
-    private(set) var folders: [String: [GmailLabel]] = [:]
+    private(set) var unread: [MailboxScope.Connection.ID: Int] = [:]
+    private(set) var folders: [MailboxScope.Connection.ID: [GmailLabel]] = [:]
     private(set) var searches: [SavedSearch] = []
     var collapsed: Set<String> = []
     private var archiveIndex: Int? {
@@ -299,7 +300,7 @@
       else { await reader.close(); throw DraftFailure.unavailable }
       let sender = Draft.Sender(connection: selection.thread.scope.connection.id, address: address)
       let draft = sender.response(
-        kind, message: message.id, thread: message.threadId.isEmpty ? nil : message.threadId,
+        kind, message: message.id, thread: message.thread,
         subject: message.subject, headers: headers, received: message.receivedAt,
         readable: reader.body.plainText, identities: profileAddresses, files: reader.attachments)
       return (draft, reader)
@@ -308,8 +309,9 @@
     public var invalidatePlace: () -> Void = {}
 
     public init?(
-      profile: String, connections: [InboxConnection], sendable: [String]? = nil,
-      defaultSender: String? = nil, profileAddresses: [String]? = nil,
+      profile: String, connections: [InboxConnection],
+      sendable: [MailboxScope.Connection.ID]? = nil,
+      defaultSender: MailboxScope.Connection.ID? = nil, profileAddresses: [String]? = nil,
       outgoing: MacOutgoing? = nil, restoring place: MacPlace? = nil
     ) {
       let account = connections.first?.workers.first?.scope.account
@@ -411,11 +413,11 @@
       return MacPlace(profile: profile, view: view, selected: selected ?? pending)
     }
 
-    private var mailbox: String? {
+    private var mailbox: MailboxScope.Connection.ID? {
       index == 0 ? nil : connections[index].workers.first?.scope.connection.id
     }
 
-    public var sender: String? {
+    public var sender: MailboxScope.Connection.ID? {
       if outgoing?.folder == nil, let mailbox { return sendable.contains(mailbox) ? mailbox : nil }
       return defaultSender ?? sendable.first
     }

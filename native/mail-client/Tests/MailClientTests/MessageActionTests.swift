@@ -43,7 +43,8 @@ private actor Letters: WritableBodyStore, GmailSource, RemoteImages {
   ) {
     self.listID = listID
     scope = .init(
-      account: "account", connection: provider.rawValue, epoch: epoch, generation: "session",
+      account: "account", connection: .init(stringLiteral: provider.rawValue), epoch: epoch,
+      generation: "session",
       profile: "personal")
     self.calendar = calendar
     self.header = header
@@ -965,7 +966,9 @@ func unknownRetryExpiresAfterOriginalLeavesSentHistory(interrupted: Bool) async 
   _ = try await processor.repository.update { document in
     for i in 1...20 {
       try document.replace(
-        nil, with: nil, receipt: .init(id: "new-\(i)", message: nil, sentAt: vault.time + Double(i))
+        nil, with: nil,
+        receipt: .init(
+          id: .init(stringLiteral: "new-\(i)"), message: nil, sentAt: vault.time + Double(i))
       )
     }
     #expect(try !document.sent.contains { $0.id == original.id })

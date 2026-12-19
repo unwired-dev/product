@@ -62,8 +62,9 @@ public enum IMAPRequest: Sendable {
 public protocol IMAPTransport: MailboxStore {
   var isIMAP: Bool { get }
   var imapChoices: [String: String] { get }
-  func imap(_ request: IMAPRequest, session: String) async throws -> Data
-  func closeIMAP(_ session: String) async
+  // `open`, `history` and `receipt` run outside a session.
+  func imap(_ request: IMAPRequest, session: IMAPSession.ID?) async throws -> Data
+  func closeIMAP(_ session: IMAPSession.ID) async
 }
 
 public enum IMAPFailure: Error { case missingFolder, rejected }

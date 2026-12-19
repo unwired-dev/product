@@ -9,8 +9,8 @@ import Testing
   let accountID = "account"
   var revision = 4
   var document: String?
-  var recovery = [String: DraftJournal]()
-  var cloud = [String: DraftRecordValue]()
+  var recovery = [Draft.ID: DraftJournal]()
+  var cloud = [Draft.ID: DraftRecordValue]()
   var refuseWrite = false
   var refuseForget = false
   var refuseJournal = false
@@ -20,14 +20,14 @@ import Testing
   var beforeRead: (() async throws -> Void)?
   var beforePull: (() async throws -> Void)?
   var beforeCommit: (() async throws -> Void)?
-  var unreadable: [String] = []
+  var unreadable: [Draft.ID] = []
   var stored = [String: Data]()
   var failAfterImport = false
 
   var invalidated = false
   var profileFailure: SessionFailure?
 
-  func profile(_ connection: String) throws -> String {
+  func profile(_ connection: MailboxScope.Connection.ID) throws -> String {
     if let profileFailure { throw profileFailure }
     if invalidated { throw DraftFailure.stale }
     return "personal"
@@ -66,7 +66,7 @@ import Testing
   }
 
   func recoveries() async throws -> [DraftJournal] { Array(recovery.values) }
-  func journal(id: String, document: String, assets: [String]) async throws -> String {
+  func journal(id: Draft.ID, document: String, assets: [String]) async throws -> String {
     if invalidated || refuseJournal { throw DraftFailure.stale }
     if failAfterImport && !stored.isEmpty {
       failAfterImport = false
@@ -76,17 +76,19 @@ import Testing
     recovery[id] = (id, document, token)
     return token
   }
-  func forget(id: String, token: String) async throws {
+  func forget(id: Draft.ID, token: String) async throws {
     if refuseForget { throw DraftFailure.unavailable }
     if recovery[id]?.token == token { recovery[id] = nil }
   }
-  func pull(known: [String]) async throws -> (records: [DraftRecordValue], unreadable: [String]) {
+  func pull(known: [Draft.ID]) async throws -> (
+    records: [DraftRecordValue], unreadable: [Draft.ID]
+  ) {
     let hook = beforePull
     beforePull = nil
     try await hook?()
     return (cloud.values.filter { !unreadable.contains($0.id) }, unreadable)
   }
-  func push(id: String, version: Int, draft: String?, expected: Double?) async throws -> Double? {
+  func push(id: Draft.ID, version: Int, draft: String?, expected: Double?) async throws -> Double? {
     if refuseWrite { throw DraftFailure.unavailable }
     guard cloud[id]?.updatedAt == expected else { return nil }
     cloud[id] = (id, version, Double(version), draft)
@@ -312,14 +314,16 @@ func ambiguousCopyCannotTakeOverTheDeletedDraft(tag: String, timestamps: [Double
   let editor = try await repo.open(id: original.id, profile: "personal")
   for (index, timestamp) in timestamps.enumerated() {
     var sibling = original
-    sibling.id += "-conflict-\(tag)\(index)"
+    sibling.id = .init(stringLiteral: "\(original.id)-conflict-\(tag)\(index)")
     sibling.conflict = true
     sibling.updatedAt = timestamp
     let text = String(decoding: try JSONEncoder().encode(sibling), as: UTF8.self)
     vault.cloud[sibling.id] = (sibling.id, 1, 1, text)
   }
   try await repo.synchronize()
-  if timestamps.count == 2 { vault.unreadable = [original.id + "-conflict-v1-0"] }
+  if timestamps.count == 2 {
+    vault.unreadable = [.init(stringLiteral: "\(original.id)-conflict-v1-0")]
+  }
   vault.cloud[original.id] = (original.id, 2, 2, nil)
   try await repo.synchronize()
   #expect(editor.value.id == original.id)

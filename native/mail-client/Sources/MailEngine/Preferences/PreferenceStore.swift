@@ -152,8 +152,8 @@ import MailDomain
     }
   }
 
-  private static func shown(_ fields: Fields, connection: String) -> Bool {
-    guard let section = fields["sectionShown:" + connection] else { return true }
+  private static func shown(_ fields: Fields, connection: MailboxScope.Connection.ID) -> Bool {
+    guard let section = fields["sectionShown:" + connection.rawValue] else { return true }
     guard let value = section["value"] as? NSNumber, CFGetTypeID(value) == CFBooleanGetTypeID()
     else { return false }
     return value.boolValue && section["conflict"] == nil
@@ -181,7 +181,9 @@ import MailDomain
 
   // Either copy can contain a hide the other device has not seen yet. Nil means hidden; a copy
   // that cannot be read throws.
-  static func interruptions(_ rules: NotificationRules, profile: String, connection: String) throws
+  static func interruptions(
+    _ rules: NotificationRules, profile: String, connection: MailboxScope.Connection.ID
+  ) throws
     -> (@MainActor (Date) -> Bool)?
   {
     do {

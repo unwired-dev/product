@@ -8,7 +8,7 @@ public struct OutboxEntry: Codable, Equatable, Sendable {
     case waiting, queued, sending, filing, unknown, failed
   }
   enum Claim: String, Codable { case requested, held }
-  public let id: String
+  public let id: Draft.ID
   public let draft: Draft
   let message: FrozenMessage
   public internal(set) var sendAt: Double
@@ -65,13 +65,15 @@ public struct OutboxEntry: Codable, Equatable, Sendable {
 }
 
 struct SentReceipt: Codable {
-  let id: String
+  let id: Draft.ID
   let message: String?
   let sentAt: Double
 }
 
 struct DeliveryCleanup: Codable, Equatable {
-  let id, connection, address, messageId: String
+  let id: Draft.ID
+  let connection: MailboxScope.Connection.ID
+  let address, messageId: String
 }
 
 extension DraftDocument {
@@ -85,8 +87,8 @@ extension DraftDocument {
     }
   }
 
-  func hasDelivery(_ id: String) throws -> Bool {
-    try rows.contains { $0["id"] as? String == id } || sent.contains { $0.id == id }
+  func hasDelivery(_ id: Draft.ID) throws -> Bool {
+    try rows.contains { $0["id"] as? String == id.rawValue } || sent.contains { $0.id == id }
   }
 
   var entries: [OutboxEntry] {
@@ -123,7 +125,7 @@ extension DraftDocument {
       guard !intents.isEmpty else { return [] }
       let outbox = try rows
       return intents.filter { intent in
-        if let row = outbox.first(where: { $0["id"] as? String == intent.id }) {
+        if let row = outbox.first(where: { $0["id"] as? String == intent.id.rawValue }) {
           return row["state"] as? String == "failed"
         }
         return true
@@ -131,7 +133,7 @@ extension DraftDocument {
     }
   }
 
-  mutating func setCleanup(_ intent: DeliveryCleanup?, for id: String) throws {
+  mutating func setCleanup(_ intent: DeliveryCleanup?, for id: Draft.ID) throws {
     var values = try cleanup.filter { $0.id != id }
     if let intent { values.append(intent) }
     delivery["deliveryCleanup"] =
@@ -159,7 +161,7 @@ extension DraftDocument {
     var position = values.count
     if let prior {
       guard try entries.contains(prior),
-        let index = values.firstIndex(where: { $0["id"] as? String == prior.id })
+        let index = values.firstIndex(where: { $0["id"] as? String == prior.id.rawValue })
       else { throw DraftFailure.stale }
       position = index
       values.remove(at: index)

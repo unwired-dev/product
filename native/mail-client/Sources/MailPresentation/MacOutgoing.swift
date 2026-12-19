@@ -11,15 +11,15 @@
     let catalog: InterfaceCatalog
     private let open: (Draft) -> Void
     private(set) var drafts = [Draft]()
-    private var warnings = Set<String>()
+    private var warnings = Set<Draft.ID>()
     private var nextReminder: Date?
     var draftBadge: Int { warnings.count }
     private(set) var entries = [OutboxEntry]()
     var outboxEmptied: (() -> Void)?
     var folder: Folder? { didSet { selection = nil } }
-    private var selection: String?
+    private var selection: Draft.ID?
     private var refused: OutboxEntry?
-    private var returning = Set<String>()
+    private var returning = Set<Draft.ID>()
     private var failed = false
     private var generation = 0
 

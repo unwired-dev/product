@@ -2,7 +2,8 @@
 public struct MailboxScope: Sendable, Hashable {
   public struct Account: Sendable, Hashable { public let id: String }
   public struct Connection: Sendable, Hashable {
-    public let id: String
+    public typealias ID = Identifier<Connection>
+    public let id: ID
     public let epoch: String?
   }
 
@@ -12,7 +13,8 @@ public struct MailboxScope: Sendable, Hashable {
   public let profile: String?
 
   public init(
-    account: String, connection: String, epoch: String?, generation: String, profile: String? = nil
+    account: String, connection: Connection.ID, epoch: String?, generation: String,
+    profile: String? = nil
   ) {
     self.profile = profile
     self.account = Account(id: account)
@@ -59,9 +61,10 @@ public protocol MailboxStore: Sendable {
 public struct GmailMessageID: Sendable, Equatable {
   public let scope: MailboxScope
   public let id: String
-  public let threadId: String
+  // A row is fetched by message ID before its Thread is known.
+  public let threadId: ProviderThread.ID?
 
-  public init(scope: MailboxScope, id: String, threadId: String) {
+  public init(scope: MailboxScope, id: String, threadId: ProviderThread.ID?) {
     self.scope = scope
     self.id = id
     self.threadId = threadId

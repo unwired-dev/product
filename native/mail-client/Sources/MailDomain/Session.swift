@@ -21,12 +21,12 @@ public enum SessionFailure: String, Error {
 
 public struct SessionMailbox: Sendable, Equatable {
   public enum Access: Sendable { case unverified, authorizationRequired, cached, verified }
-  public let id: String
+  public let id: MailboxScope.Connection.ID
   // IMAP has no interactive OAuth consent here.
   public let consent: ConsentProvider?
   public let access: Access
 
-  public init(id: String, consent: ConsentProvider?, access: Access) {
+  public init(id: MailboxScope.Connection.ID, consent: ConsentProvider?, access: Access) {
     self.id = id
     self.consent = consent
     self.access = access
@@ -78,7 +78,9 @@ public enum SessionState: Sendable, Equatable {
   func switchIdentity() async throws
   func requestLink(_ other: ProductProvider) async throws -> Bool
   func completeLink() async throws
-  func consent(_ provider: ConsentProvider, connection: String?, suggest: Bool) async throws
+  func consent(
+    _ provider: ConsentProvider, connection: MailboxScope.Connection.ID?, suggest: Bool
+  ) async throws
   func verify(_ mailbox: SessionMailbox) async throws
   func mark(_ mailbox: SessionMailbox, offline: Bool) throws
   func pauseSetup(_ reason: String) throws

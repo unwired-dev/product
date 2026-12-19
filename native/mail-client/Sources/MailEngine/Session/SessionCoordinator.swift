@@ -63,7 +63,9 @@ extension IMAPLogin {
     return .signedOut(operation)
   }
 
-  public func restore(routed: String? = nil, resuming: Bool = false) async throws -> SessionState {
+  public func restore(routed: MailboxScope.Connection.ID? = nil, resuming: Bool = false)
+    async throws -> SessionState
+  {
     try await perform(restoring: true) { state in
       if !resuming { try vault.forgetAccess() }
       switch state {
@@ -145,7 +147,9 @@ extension IMAPLogin {
     }
   }
 
-  private func verifyMailboxes(routed: String? = nil) async throws -> SessionState {
+  private func verifyMailboxes(routed: MailboxScope.Connection.ID? = nil) async throws
+    -> SessionState
+  {
     let state = try await synchronizeIfAvailable()
     guard case .account(let account) = state, !account.pendingDevice else { return state }
     for mailbox in account.mailboxes {
@@ -168,7 +172,9 @@ extension IMAPLogin {
   }
 
   // Both consent and password setup require the original, admitted Product Account.
-  private func confirmSetup(_ account: AccountSession, replacing connection: String? = nil)
+  private func confirmSetup(
+    _ account: AccountSession, replacing connection: MailboxScope.Connection.ID? = nil
+  )
     async throws -> AccountSession?
   {
     do {
@@ -222,7 +228,8 @@ extension IMAPLogin {
   }
 
   public func authorize(
-    _ provider: ConsentProvider, connection: String? = nil, chooseAccount: Bool = false
+    _ provider: ConsentProvider, connection: MailboxScope.Connection.ID? = nil,
+    chooseAccount: Bool = false
   ) async throws -> SessionState {
     try await perform { state in
       guard case .account(let account) = state, !account.pendingDevice else {
@@ -244,7 +251,8 @@ extension IMAPLogin {
   }
 
   private func consent(
-    _ provider: ConsentProvider, account: AccountSession, connection: String?, suggest: Bool
+    _ provider: ConsentProvider, account: AccountSession, connection: MailboxScope.Connection.ID?,
+    suggest: Bool
   ) async throws -> SessionState {
     do {
       try await vault.consent(provider, connection: connection, suggest: suggest)

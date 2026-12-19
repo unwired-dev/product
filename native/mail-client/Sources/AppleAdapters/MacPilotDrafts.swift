@@ -56,11 +56,13 @@
       MacWindowPlaces(open: store.windowPlaces, commit: store.saveWindowPlaces)
     }
 
-    public func profile(_ connection: String) throws -> String {
+    public func profile(_ connection: MailboxScope.Connection.ID) throws -> String {
       try Self.profile(connection, in: draftScopes)
     }
 
-    static func profile(_ connection: String, in scopes: [MailboxScope]) throws -> String {
+    static func profile(
+      _ connection: MailboxScope.Connection.ID, in scopes: [MailboxScope]
+    ) throws -> String {
       guard let scope = scopes.first(where: { $0.connection.id == connection })
       else { throw DraftFailure.stale }
       return scope.profile ?? "personal"
@@ -75,16 +77,20 @@
       do {
         return try await store.commit(
           document, expected: expected, keep: keep, consuming: consuming,
-          closingEmpty: closingEmpty)
+          closingEmpty: closingEmpty.map { ($0.id.rawValue, $0.tokens) })
       } catch PrivateInboxError.conflict { throw DraftFailure.stale }
     }
 
-    public func recoveries() async throws -> [DraftJournal] { try await store.recoveries() }
-    public func journal(id: String, document: String, assets: [String]) async throws -> String {
-      try await store.journal(id: id, document: document, assets: assets)
+    public func recoveries() async throws -> [DraftJournal] {
+      try await store.recoveries().compactMap { entry in
+        Draft.ID(rawValue: entry.id).map { ($0, entry.document, entry.token) }
+      }
     }
-    public func forget(id: String, token: String) async throws {
-      try await store.forget(id: id, token: token)
+    public func journal(id: Draft.ID, document: String, assets: [String]) async throws -> String {
+      try await store.journal(id: id.rawValue, document: document, assets: assets)
+    }
+    public func forget(id: Draft.ID, token: String) async throws {
+      try await store.forget(id: id.rawValue, token: token)
     }
     public func pickedBytes(_ url: URL) async throws -> Data { try await store.pickedBytes(url) }
     public func store(id: String, bytes: Data) async throws -> String {
@@ -101,7 +107,7 @@
       return mailbox.address
     }
 
-    public func sender(_ connection: String) throws -> DeliveryMailbox? {
+    public func sender(_ connection: MailboxScope.Connection.ID) throws -> DeliveryMailbox? {
       guard let mailbox = mailboxes.first(where: { $0.scope.connection.id == connection }),
         let epoch = mailbox.scope.connection.epoch
       else { return nil }
@@ -115,7 +121,7 @@
       current
     }
 
-    public func claim(_ id: String, from mailbox: DeliveryMailbox) throws -> Bool {
+    public func claim(_ id: Draft.ID, from mailbox: DeliveryMailbox) throws -> Bool {
       try sender(mailbox.connection) == mailbox
     }
 
@@ -148,12 +154,14 @@
     public func download(id: String, digest: String, size: Int) throws -> Data {
       throw DraftFailure.unavailable
     }
-    public func push(id: String, version: Int, draft: String?, expected: Double?) throws -> Double?
-    {
+    public func push(
+      id: Draft.ID, version: Int, draft: String?, expected: Double?
+    ) throws -> Double? {
       throw DraftFailure.unavailable
     }
-    public func pull(known: [String]) throws -> (records: [DraftRecordValue], unreadable: [String])
-    {
+    public func pull(known: [Draft.ID]) throws -> (
+      records: [DraftRecordValue], unreadable: [Draft.ID]
+    ) {
       throw DraftFailure.unavailable
     }
   }
