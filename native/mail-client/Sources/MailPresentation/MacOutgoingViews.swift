@@ -139,10 +139,12 @@
           }.padding(.horizontal, 6)
         }
         .focusable().focusEffectDisabled().focused($focused)
-        .onMoveCommand { direction in
-          guard let id = adjacent(direction) else { return }
+        // The scroll view takes the arrows before a move command would see them.
+        .onKeyPress(keys: [.upArrow, .downArrow]) { press in
+          guard let id = adjacent(press.key) else { return .ignored }
           model.selection = id
           proxy.scrollTo(id)
+          return .handled
         }
         .onKeyPress(.return) {
           guard model.folder == .drafts, let draft = model.selectedDraft else { return .ignored }
@@ -154,17 +156,15 @@
       .id(model.folder)
     }
 
-    private func adjacent(_ direction: MoveCommandDirection) -> Draft.ID? {
+    private func adjacent(_ arrow: KeyEquivalent) -> Draft.ID? {
       let groups = model.groups
       let ids =
         model.folder == .drafts
         ? (groups.attention + groups.others).map(\.id) : model.entries.map(\.id)
       let index = ids.firstIndex { $0 == model.selection }
-      switch direction {
-      case .down: return index.map { ids[min($0 + 1, ids.count - 1)] } ?? ids.first
-      case .up: return index.map { ids[max($0 - 1, 0)] } ?? ids.last
-      default: return nil
-      }
+      return arrow == .downArrow
+        ? index.map { ids[min($0 + 1, ids.count - 1)] } ?? ids.first
+        : index.map { ids[max($0 - 1, 0)] } ?? ids.last
     }
 
     private func heading(_ key: String, first: Bool) -> some View {
