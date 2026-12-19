@@ -349,30 +349,22 @@
     private let colors = AccountColors()
 
     var body: some View {
-      if regular {
-        Menu {
-          Picker(title, selection: selection) { options }
-        } label: {
-          HStack(spacing: 14) {
-            Text(value).font(.subheadline.weight(.semibold))
-            Image(systemName: "chevron.up.chevron.down").font(.caption2.weight(.semibold))
-              .frame(width: 18, height: 18).background(colors.control, in: .circle)
-              .accessibilityHidden(true)
-          }
-          .foregroundStyle(enabled ? colors.primary : colors.secondary)
-          .frame(minHeight: 44).contentShape(.rect)
+      Menu {
+        Picker(title, selection: selection) { options }
+      } label: {
+        HStack(spacing: regular ? 14 : 12) {
+          Text(value).font(regular ? .subheadline.weight(.semibold) : .body)
+          Image(systemName: "chevron.up.chevron.down")
+            .font(regular ? .caption2.weight(.semibold) : .system(size: 12.3, weight: .light))
+            .opacity(regular ? 1 : 0.885)
+            .frame(width: regular ? 18 : 22, height: regular ? 18 : 22)
+            .background(colors.control, in: .circle)
+            .accessibilityHidden(true)
         }
-        .buttonStyle(.plain).accessibilityLabel(title).accessibilityValue(value)
-      } else {
-        Picker(selection: selection) {
-          options
-        } label: {
-          Text(title)
-        } currentValueLabel: {
-          Text(value)
-        }
-        .labelsHidden().pickerStyle(.menu).tint(colors.primary)
+        .foregroundStyle(enabled ? colors.primary : colors.secondary)
+        .frame(minHeight: 44).contentShape(.rect)
       }
+      .buttonStyle(.plain).accessibilityLabel(title).accessibilityValue(value)
     }
   }
 
