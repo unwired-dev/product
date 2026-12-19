@@ -234,8 +234,8 @@ extension MailboxWorker {
       guard let copy = try await gmail.importCopy(bytes, labels: labels) else {
         throw TransferFailure.refused
       }
-      // Gmail may merge an import with a message that arrived meanwhile and name that one, so
-      // the reply counts only as a message added after the mark.
+      // Gmail may merge an import with a message it already held that its search missed, and
+      // name that one, so the reply counts only as a message added after the mark.
       guard let history = mark.history,
         try await gmail.added(after: history, messageID: messageID)?.contains(copy) == true
       else { throw TransferFailure.renumbered }

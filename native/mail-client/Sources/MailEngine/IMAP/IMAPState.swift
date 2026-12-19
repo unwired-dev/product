@@ -131,7 +131,9 @@ struct IMAPState: Codable, Sendable {
   func visible(_ messages: [Message]) -> [InboxMessage] {
     messages.compactMap { original in
       var message = original
-      guard message.left != true, relocations?.contains(where: { $0.from == message.id }) != true
+      // A message moving to another connection has left every view of this one.
+      guard message.left != true, relocations?.contains(where: { $0.from == message.id }) != true,
+        transfers?.contains(where: { $0.message.id == message.id }) != true
       else { return nil }
       for item in pending ?? [] where item.message.id == message.id {
         guard item.action.destination == nil else { return nil }

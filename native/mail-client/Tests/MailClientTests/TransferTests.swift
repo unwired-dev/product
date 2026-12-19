@@ -573,6 +573,20 @@ private func gmailDestination(account: String) async throws -> (Gmail, MailboxWo
     #expect(await icloud.appended.count == 1)
     #expect(try await source.read().1.transfers?.isEmpty == true)
     #expect(try await !source.read().1.projected.contains { $0.id == row.message.id })
+    #expect(await outlook.writes == 1)
+  }
+
+  // A queued move takes the iCloud message out of saved-mail search too, not just the Inbox.
+  @Test func movingICloudMessageLeavesSavedSearch() async throws {
+    let account = UUID().uuidString
+    let (_, _, source) = try await icloudSource(account: account)
+    let (_, target) = try await gmailDestination(account: account)
+    let (inbox, row) = try await firstRow(source)
+    let before = try await source.saved(.inboxes, in: inbox, query: SavedQuery(""), pins: [])
+    #expect(before.rows.contains { $0.message.id == row.message.id })
+    _ = try await source.transfer(row, in: inbox, to: target, folder: "INBOX")
+    let after = try await source.saved(.inboxes, in: inbox, query: SavedQuery(""), pins: [])
+    #expect(!after.rows.contains { $0.message.id == row.message.id })
   }
 
   // A Microsoft message moves into a Gmail label, and Gmail's copy keeps it unread.

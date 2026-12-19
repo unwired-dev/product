@@ -77,9 +77,9 @@ transaction.
   ([#4392](https://github.com/unwired-dev/product/issues/4392)):
   - **Gmail** imports the bytes with `messages.import`, which the existing
     `gmail.modify` grant covers. Before the import the action records Gmail's
-    history ID. A copy counts as this move's only when the import's reply
-    names it, or Gmail's history lists it as added after that ID with the same
-    `Message-ID`. Gmail may merge an import with a message it already holds
+    history ID. A copy counts as this move's only when Gmail's history lists it
+    as added after that ID with the same `Message-ID`; the import's reply names
+    which one, and a reply naming any other message stops the move. Gmail may merge an import with a message it already holds
     under the same `Message-ID`, so a Gmail account that holds one anywhere,
     Spam and Trash included, refuses the move before anything is imported. So
     does a `Message-ID` a Gmail search cannot name exactly. History Gmail no
