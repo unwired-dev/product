@@ -183,17 +183,8 @@
     }
   }
 
-  private struct RecoveryKeyReplacement: Equatable {
-    let key: String
-    /// The stored revision this key may replace, or nil if its request was already sent.
-    let revision: Double?
-    /// The request got no definite answer, so either key may be the current one.
-    var unconfirmed: Bool
-    var mismatch = false
-  }
-
   private struct RecoveryKeyReplacementForm: View {
-    let replacement: RecoveryKeyReplacement
+    let replacement: RecoveryKeyReplacementModel.Key
     @Binding var entry: String
     let regular: Bool
     let confirm: () -> Void
@@ -546,9 +537,7 @@
     @State private var supersededRemoval: String?
     @State private var removalEntry = ""
     @State private var proposal: (device: String, proposal: String, submitted: Bool)?
-    @State private var replacement: RecoveryKeyReplacement?
-    @State private var replacementEntry = ""
-    @State private var replaced = false
+    @State private var replacement = RecoveryKeyReplacementModel()
     private var regular: Bool { size == .regular && UIDevice.current.userInterfaceIdiom == .pad }
 
     var body: some View {
@@ -563,16 +552,14 @@
       }
       .interactiveDismissDisabled(busy)
       .onChange(of: phase) {
-        if phase != .active { recovery = ""; removalEntry = ""; replacementEntry = "" }
+        if phase != .active { recovery = ""; removalEntry = ""; replacement.entry = "" }
       }
       .onChange(of: page) {
         if page != .account {
           selectedDevice = nil
-          replacement = nil
-          replaced = false
+          replacement.reset()
         }
       }
-      .onChange(of: replacement?.key) { replacementEntry = "" }
       .onChange(of: selectedDevice) {
         confirmRemoval = false
         removalEntry = ""
@@ -590,8 +577,7 @@
         removalNotice = nil
         supersededRemoval = nil
         proposal = nil
-        replacement = nil
-        replaced = false
+        replacement.reset()
         page = nil
       }
     }
@@ -610,9 +596,9 @@
     private var status: PageStatus {
       PageStatus(busy: busy, failed: $failed) {
         // Closing Settings would drop a key the person may have written down.
-        if let replacement, case .account(let account) = state {
+        if replacement.shown != nil, case .account(let account) = state {
           // Leaving the app clears the entry, so the person types it again first.
-          if !replacementEntry.isEmpty { replaceRecoveryKey(account, confirming: replacement) }
+          if !replacement.entry.isEmpty { replaceRecoveryKey(account) }
         } else {
           retry()
         }
@@ -1052,14 +1038,14 @@
           VStack(alignment: .leading, spacing: 12) {
             let selected = page ?? .privacy
             let device = selected == .account ? selectedSummary : nil
-            let replacing = selected == .account ? replacement : nil
+            let replacing = selected == .account ? replacement.shown : nil
             let title =
               replacing == nil
               ? device?.name ?? selected.title : text("recoveryKeyReplacement.title")
             HStack(spacing: 10) {
               if device != nil || replacing != nil {
                 Button {
-                  if replacing == nil { selectedDevice = nil } else { replacement = nil }
+                  if replacing == nil { selectedDevice = nil } else { replacement.dismiss() }
                 } label: {
                   Image(systemName: "chevron.left").font(.footnote.weight(.semibold))
                     .foregroundStyle(colors.primary).frame(width: 32, height: 32)
@@ -1106,11 +1092,11 @@
               }
               .navigationDestination(
                 isPresented: Binding(
-                  get: { replacement != nil }, set: { if !$0 { replacement = nil } })
+                  get: { replacement.shown != nil }, set: { if !$0 { replacement.dismiss() } })
               ) {
-                if let replacement {
+                if let shown = replacement.shown {
                   let title = text("recoveryKeyReplacement.title")
-                  pushed(replacementForm(replacement, account))
+                  pushed(replacementForm(shown, account))
                     .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
                     .navigationBarBackButtonHidden(busy)
                     .toolbar { ToolbarItem(placement: .principal) { MobileAccountTitle(title) } }
@@ -1520,41 +1506,27 @@
       #endif
     }
 
-    private func replacementForm(_ shown: RecoveryKeyReplacement, _ account: AccountSession)
-      -> some View
-    {
+    private func replacementForm(
+      _ shown: RecoveryKeyReplacementModel.Key, _ account: AccountSession
+    ) -> some View {
       RecoveryKeyReplacementForm(
-        replacement: shown, entry: $replacementEntry, regular: regular
+        replacement: shown, entry: $replacement.entry, regular: regular
       ) {
-        replaceRecoveryKey(account, confirming: shown)
+        replaceRecoveryKey(account)
       } cancel: {
-        replacement = nil
+        replacement.dismiss()
       }
     }
 
     // Shows a new key, or the one a lost reply left unconfirmed, then sends only a confirmed one.
-    private func replaceRecoveryKey(
-      _ account: AccountSession, confirming shown: RecoveryKeyReplacement? = nil
-    ) {
-      let entry = replacementEntry
-      replaced = false
-      replacement?.mismatch = false
+    private func replaceRecoveryKey(_ account: AccountSession) {
+      let shown = replacement.shown
       #if REGISTRATION
         guard !busy, let window = anchor.window, let adapter = session.adapter else { return }
         busy = true
+        let command = replacement.command()
         Task {
           defer { busy = false }
-          var prepared: RecoveryKeyReplacement?
-          let command: SessionCoordinator.SyncCommand =
-            if let shown {
-              .replaceRecoveryKey(
-                shown.key, confirmedBy: entry,
-                preparedAt: shown.unconfirmed ? nil : shown.revision)
-            } else {
-              .prepareRecoveryKey {
-                prepared = .init(key: $0, revision: $1, unconfirmed: $1 == nil)
-              }
-            }
           do {
             let result = try await session.perform(in: window) { coordinator in
               guard sameAccount(try adapter.state(), state) else {
@@ -1563,64 +1535,45 @@
               return try await coordinator.synchronize(command, for: account.account)
             }
             guard sameAccount(result, state) else { retry(); return }
-            // The person can leave the page while a new key is prepared.
-            if page == .account { replacement = prepared }
-            replaced = shown != nil
+            replacement.succeed(visible: page == .account)
           } catch {
             guard sameAccount(try? adapter.state(), state) else { retry(); return }
-            switch (shown, error) {
-            case (nil, SessionFailure.cancelled): return
-            // A prepared removal refuses the command before anything is sent.
-            case (nil, _), (_, SessionFailure.backupRequired): failed = true
-            case (let shown?, SyncFailure.rejected): show(shown, mismatch: true)
-            case (let shown?, _):
-              // A failed read may hide a sent key, unless a prepared removal is what blocks it.
-              if (try? adapter.awaitsReplacement(shown.key))
-                ?? ((try? adapter.preparedRemoval(account: account.account)) == nil)
-              {
-                show(shown, mismatch: false)
-              } else if case SessionFailure.cancelled = error {
-                return
-              } else {
-                // Another key is current or pending, so this one must not be kept.
-                if case SyncFailure.changed = error { replacement = nil }
-                failed = true
-              }
-            }
+            let removal = try? adapter.preparedRemoval(account: account.account)
+            report(
+              replacement.fail(
+                error, awaiting: shown.flatMap { try? adapter.awaitsReplacement($0.key) },
+                removalPrepared: removal != nil))
           }
         }
       #else
         // The pilot loses the first reply, so Try Again can finish the sample replacement.
-        guard let shown else {
-          replacement = .init(
-            key: "T8WN-3KQ5-ZR2D-H6VB-9PXE-M4CJ-W7FA-2LTN-Q5RG-8DHK-X3MV-6BZP-4NYQ",
-            revision: 1, unconfirmed: false)
+        let entry = replacement.entry
+        _ = replacement.command()
+        if let shown, entry.uppercased() != "4NYQ" || !shown.unconfirmed {
+          let error: any Error =
+            entry.uppercased() == "4NYQ" ? SessionFailure.offline : SyncFailure.rejected
+          report(replacement.fail(error, awaiting: true, removalPrepared: false))
           return
         }
-        let mismatch = entry.uppercased() != "4NYQ"
-        if mismatch || !shown.unconfirmed {
-          show(shown, mismatch: mismatch)
-        } else {
-          replacement = nil
-          replaced = true
+        if shown == nil {
+          replacement.prepare(
+            "T8WN-3KQ5-ZR2D-H6VB-9PXE-M4CJ-W7FA-2LTN-Q5RG-8DHK-X3MV-6BZP-4NYQ", revision: 1)
         }
+        replacement.succeed(visible: true)
       #endif
     }
 
-    // Keeps the key on screen after a wrong entry or a request without a definite answer.
-    private func show(_ shown: RecoveryKeyReplacement, mismatch: Bool) {
-      replacement = .init(
-        key: shown.key, revision: shown.revision, unconfirmed: shown.unconfirmed || !mismatch,
-        mismatch: mismatch)
-      // The notice announces itself only when it first appears.
-      guard mismatch || shown.unconfirmed else { return }
-      let message = text(mismatch ? "revocation.mismatch" : "recoveryKeyReplacement.unconfirmed")
-      AccessibilityNotification.Announcement(message).post()
+    private func report(_ outcome: RecoveryKeyReplacementModel.Outcome) {
+      switch outcome {
+      case .kept(let notice?): AccessibilityNotification.Announcement(text(notice)).post()
+      case .kept, .cancelled: break
+      case .failed: failed = true
+      }
     }
 
     @ViewBuilder private func devices(_ account: AccountSession) -> some View {
       card(account, detail: true)
-      if replaced {
+      if replacement.replaced {
         AccountNotice(
           message: text("recoveryKeyReplacement.replaced"), symbol: "checkmark.circle.fill",
           tint: colors.ink, regular: regular
@@ -1697,6 +1650,8 @@
           caption(text("recovery.label"), text("recoveryKeyReplacement.detail"))
           Spacer(minLength: 0)
           quiet(text("recoveryKeyReplacement.replace")) { replaceRecoveryKey(account) }
+            // The device list holds the sign-in window until it settles.
+            .disabled(trusted == nil && rosterFailure == nil)
         }
       }.padding(.top, regular ? 0 : 1)
       let other: ProductProvider = account.provider == .apple ? .google : .apple

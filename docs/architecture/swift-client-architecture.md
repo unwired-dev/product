@@ -1277,7 +1277,9 @@ A mail wake, including an IMAP IDLE change, refreshes
 the preferences of Profiles with reminders owned by this device before
 reconciling their alerts. New mail checks quiet hours again at each alert.
 Privacy & Data holds the on-device assistance controls. On iPhone and iPad,
-Account & Devices replaces the Recovery Key. The services for
+Account & Devices replaces the Recovery Key.
+[RecoveryKeyReplacementModel](../../native/mail-client/Sources/MailPresentation/RecoveryKeyReplacementModel.swift)
+decides whether a failed request keeps or drops the key on screen. The services for
 alias verification and Storage & Export have no screens yet.
 [#4375](https://github.com/unwired-dev/product/issues/4375) and
 [#4376](https://github.com/unwired-dev/product/issues/4376) add them.
