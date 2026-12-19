@@ -1708,7 +1708,7 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
       MacInbox(
         profile: "personal", connections: [home, other],
         defaultSender: "other", outgoing: outgoing))
-    inbox.choose(1)
+    inbox.choose(home.id)
     #expect(inbox.sender == "home")
     outgoing.folder = .outbox
     await outgoing.reload()
@@ -1787,12 +1787,12 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
     }
     await inbox.refresh()
     #expect(refreshed == ["home", "other"])
-    inbox.choose(1)
+    inbox.choose(home.id)
     #expect(inbox.sender == "home")
     let fallback = try #require(
       MacInbox(profile: "personal", connections: [home, other], sendable: ["other"]))
     #expect(fallback.sender == "other")
-    fallback.choose(1)
+    fallback.choose(home.id)
     #expect(fallback.sender == nil)
   }
 
@@ -1806,7 +1806,7 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
     #expect(MacInbox(profile: "personal", connections: [home, work]) == nil)
     let first = try #require(MacInbox(profile: "personal", connections: [home]))
     let second = try #require(MacInbox(profile: "personal", connections: [home]))
-    first.choose(1)
+    first.choose(home.id)
     let watch = Task { await first.observe() }
     let peer = Task { await second.observe() }
     defer { watch.cancel(); peer.cancel() }
@@ -1851,5 +1851,31 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
     try await waitFor { first.model.snapshot != nil }
     #expect(first.model.snapshot?.rows.map(\.message.id) == ["returned"])
     #expect(second.model.snapshot?.rows.count == 2 && second.model.selection != nil)
+  }
+
+  // Rows and the selection name a mailbox, so they follow it when the list around it changes.
+  @Test(.timeLimit(.minutes(1))) @MainActor
+  func mailboxSelectionFollowsItsMailboxWhenTheListChanges() async throws {
+    let home = InboxConnection(address: "home@example.org", worker: Offline("home").worker()) {}
+    let work = InboxConnection(address: "work@example.org", worker: Offline("work").worker()) {}
+    let other = InboxConnection(address: "other@example.org", worker: Offline("other").worker()) {}
+    // Other moves from last to first, and Home goes.
+    let lists = [[home, work, other], [other, work]]
+    let windows = try lists.map { try #require(MacInbox(profile: "personal", connections: $0)) }
+    for window in windows {
+      window.choose(other.id)
+      let watch = Task { await window.observe() }
+      defer { watch.cancel() }
+      try await waitFor { window.model.snapshot != nil }
+      #expect(window.model.snapshot?.coverage.map(\.scope) == [other.worker.scope])
+      #expect(window.sender == "other")
+    }
+    let scenes = lists.map {
+      MobileScene(
+        connections: $0, drafts: DraftRepository(DraftFixture()), outbox: nil,
+        catalog: InterfaceCatalog())
+    }
+    for scene in scenes { scene.choose(try #require(other.id)) }
+    #expect(scenes.allSatisfy { $0.connection.worker === other.worker })
   }
 #endif
