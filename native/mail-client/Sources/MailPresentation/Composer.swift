@@ -265,15 +265,17 @@ private struct ComposeForm: View {
         // The header has no room for a wrapped address, so From takes its own row.
         if typeSize.isAccessibilitySize {
           // The card's menu keeps a one-line height, so the text sizes the row and an
-          // invisible menu over it opens the choices.
+          // invisible menu over it opens the choices. The fields scroll; this row doesn't shrink.
           VStack(alignment: .leading) {
             Text(label("fromLabel")).foregroundStyle(colors.secondary)
             Text(draft.from.wrappable).foregroundStyle(colors.primary)
           }
+          .fixedSize(horizontal: false, vertical: true)
           .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
           .padding(.horizontal, 24).padding(.vertical, 6)
           .accessibilityHidden(true)
           .overlay { senderMenu(card: true, cover: true).buttonStyle(.plain) }
+          .layoutPriority(1)
           colors.rule.frame(height: 1)
         }
         HStack(spacing: 0) {
