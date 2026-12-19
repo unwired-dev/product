@@ -32,7 +32,7 @@ struct CommandPanel: View {
     "native.zoomIn": "plus.magnifyingglass", "native.zoomOut": "minus.magnifyingglass",
     "native.actualSize": "1.magnifyingglass", "native.newMessage": "square.and.pencil",
     "commands.search": "magnifyingglass", "native.allInboxes": "tray.2", "drafts.heading": "doc",
-    "native.settingsTitle": "gearshape", "commands.inbox": "tray",
+    "contextMenu.spam": "xmark.bin", "native.settingsTitle": "gearshape", "commands.inbox": "tray",
   ]
 
   @State private var stale = false
@@ -167,6 +167,8 @@ struct CommandPanel: View {
       command(
         .pin, inbox.pinned ? "contextMenu.unpin" : "contextMenu.pin", "⇧L",
         inbox.pinned ? "unpin" : "pin")
+      // The frames' full list leaves it out, so only typing finds it.
+      if !search.isEmpty { command(.spam, "contextMenu.spam", "", "spam") }
       command(.zoomIn, "native.zoomIn", "⌘+", "zoomIn")
       command(.zoomOut, "native.zoomOut", "⌘−", "zoomOut")
       command(.actualSize, "native.actualSize", "⌘0", "actualSize")

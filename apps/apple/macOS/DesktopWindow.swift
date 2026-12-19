@@ -23,6 +23,8 @@ import SwiftUI
   private var printing: MessagePrint?
   var composer: ComposerModel?
   var moveSelection: MailboxProjection.ID?
+  /// The message whose Message Zoom panel is open.
+  var zooming: MailboxProjection.ID?
   private weak var previousFocus: NSResponder?
   var palette = false {
     didSet {
@@ -164,6 +166,8 @@ import SwiftUI
       UnwiredMac.shared.showProfileMenu(in: self, below: frame)
     }
     next.printMessage = { [weak self] in self?.printMessage() }
+    next.exportMessage = { [weak self] in self?.printMessage(exporting: true) }
+    next.showZoom = { [weak self, weak next] in self?.zooming = next?.selectedID }
     next.invalidatePlace = { [weak self] in
       guard let self else { return }
       window.invalidateRestorableState()
@@ -499,16 +503,17 @@ import SwiftUI
     alert.beginSheetModal(for: window)
   }
 
-  private func printMessage() {
+  private func printMessage(exporting: Bool = false) {
     guard allows(.print), let inbox, let (id, html) = inbox.printPage else { return }
     let job = MessagePrint()
     printing = job
     job.start(
-      html, window: window,
+      html, window: window, exporting: exporting ? inbox.selectedMessage?.subject : nil,
       valid: { [weak self] in
         guard let self else { return false }
+        // An export saves the message it was asked for, even after another one opens.
         return self.inbox === inbox && self.mail === MacRuntime.shared.mail
-          && inbox.printPage?.0 == id
+          && (exporting || inbox.printPage?.0 == id)
       }, finish: { [weak self] in self?.printing = nil })
   }
 }

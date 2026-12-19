@@ -121,6 +121,11 @@ private struct ReaderCommands: View {
   @State private var moreFrame = CGRect.zero
   @State private var moreOpen = false
 
+  private var zooming: Bool {
+    guard let message = host.zooming, let inbox = host.inbox else { return false }
+    return message == inbox.selectedID && inbox.allows(.messageZoom)
+  }
+
   private func action(
     _ command: MacInbox.Command, _ key: String, _ symbol: String, active: Bool = false
   ) -> some View {
@@ -184,7 +189,9 @@ private struct ReaderCommands: View {
           } label: {
             icon("ellipsis", active: moreOpen)
           }
-          .disabled(![.print, .toggleRead, .moveTo].contains { host.inbox?.allows($0) == true })
+          .disabled(
+            ![.print, .toggleRead, .spam, .moveTo].contains { host.inbox?.allows($0) == true }
+          )
           .accessibilityLabel(catalog.text("message.more")).help(catalog.text("message.more"))
         }.frame(width: 108).modifier(MacControlGlass())
           .onGeometryChange(for: CGRect.self) {
@@ -192,6 +199,7 @@ private struct ReaderCommands: View {
           } action: {
             moreFrame = $0
           }
+          .background { ZoomPopover(host: host, shown: zooming) }
       }
     }.buttonStyle(ReaderCommandStyle()).font(.system(size: 14))
   }

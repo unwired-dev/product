@@ -1796,6 +1796,60 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
     #expect(fallback.sender == nil)
   }
 
+  @Test(.timeLimit(.minutes(1))) @MainActor func macSpamMovesTheOpenMessageAndUndoReturnsIt()
+    async throws
+  {
+    let gmail = Gmail(count: 2)
+    let worker = await gmail.worker()
+    try await worker.refresh()
+    let home = InboxConnection(address: "home@example.org", worker: worker) {}
+    let inbox = try #require(MacInbox(profile: "personal", connections: [home]))
+    let watch = Task { await inbox.observe() }
+    defer { watch.cancel() }
+    try await waitFor { inbox.model.snapshot?.rows.count == 2 }
+    #expect(!inbox.allows(.spam) && !inbox.allows(.exportPDF) && !inbox.allows(.messageZoom))
+    inbox.run(.nextMessage)
+    let selected = try #require(inbox.selectedID)
+    #expect(inbox.allows(.spam))
+    inbox.run(.spam)
+    try await waitFor { inbox.allows(.undo) && inbox.model.snapshot?.rows.count == 1 }
+    #expect(inbox.model.lastChange == .spam && !inbox.allows(.spam))
+    #expect(inbox.model.snapshot?.rows.contains { $0.id == selected } == false)
+    inbox.run(.undo)
+    try await waitFor { inbox.model.snapshot?.rows.count == 2 && !inbox.allows(.undo) }
+    #expect(inbox.model.snapshot?.rows.contains { $0.id == selected } == true)
+    // Undo reaches Gmail after the list shows it.
+    while await gmail.state(selected.message).contains("SPAM") { await Task.yield() }
+    #expect(await gmail.state(selected.message).contains("INBOX"))
+  }
+
+  @Test(.timeLimit(.minutes(1))) @MainActor func macZoomStopsAtTheFirstAndLastLevel()
+    async throws
+  {
+    let home = InboxConnection(address: "home@example.org", worker: Offline("home").worker()) {}
+    let inbox = try #require(MacInbox(profile: "personal", connections: [home]))
+    let watch = Task { await inbox.observe() }
+    defer { watch.cancel() }
+    try await waitFor { inbox.model.snapshot != nil }
+    inbox.model.select(
+      try #require(inbox.model.snapshot?.rows.first { $0.message.id == "returned" }?.id))
+    try await waitFor { inbox.allows(.messageZoom) }
+    var opened = false
+    inbox.showZoom = { opened = true }
+    inbox.run(.messageZoom)
+    #expect(opened && inbox.allows(.exportPDF))
+    inbox.zoom = 250
+    inbox.run(.zoomIn)
+    #expect(inbox.shownZoom.percent == 300)
+    #expect(!inbox.allows(.zoomIn) && inbox.allows(.zoomOut) && inbox.allows(.actualSize))
+    inbox.run(.zoomIn)
+    #expect(inbox.shownZoom.percent == 300)
+    inbox.run(.actualSize)
+    #expect(inbox.shownZoom.percent == 100)
+    inbox.zoom = 50
+    #expect(!inbox.allows(.zoomOut) && inbox.allows(.zoomIn))
+  }
+
   @Test(.timeLimit(.minutes(1))) @MainActor func macWindowsRestoreOnlyTheirOwnSelection()
     async throws
   {

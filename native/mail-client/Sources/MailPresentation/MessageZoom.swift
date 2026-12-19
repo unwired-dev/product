@@ -1,6 +1,7 @@
 /// The same Safari page levels as mail-core's messageZooms. Only the device default persists.
 public struct MessageZoom: Equatable {
   public static let levels = [50, 75, 85, 100, 115, 125, 150, 175, 200, 250, 300]
+  static let defaultKey = "UnwiredMessageZoom"
   public let percent: Int
 
   public init(_ stored: Int) {
@@ -10,6 +11,63 @@ public struct MessageZoom: Equatable {
   var smaller: Self? { Self.levels.last { $0 < percent }.map(Self.init) }
   var larger: Self? { Self.levels.first { $0 > percent }.map(Self.init) }
 }
+
+#if os(macOS)
+  import SwiftUI
+
+  /// The content of the popover that More ▸ Message Zoom… opens.
+  public struct MacZoomPanel: View {
+    private let inbox: MacInbox
+    private let run: (MacInbox.Command) -> Void
+    @AppStorage(MessageZoom.defaultKey) private var stored = 100
+    @Environment(\.colorScheme) private var scheme
+    private var colors: MailColors { MailColors(scheme: scheme) }
+
+    public init(inbox: MacInbox, run: @escaping (MacInbox.Command) -> Void) {
+      self.inbox = inbox
+      self.run = run
+    }
+
+    public var body: some View {
+      let zoom = inbox.shownZoom
+      let values = ["value": String(zoom.percent)]
+      VStack(alignment: .leading, spacing: 10) {
+        Text(inbox.catalog.text("reading.zoomTitle", values: values))
+          .font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader)
+        Text(inbox.catalog.text("reading.zoomResets")).foregroundStyle(colors.secondary)
+        VStack(spacing: 0) {
+          row(.zoomIn, "⌘+").overlay(alignment: .top) { rule }
+          row(.zoomOut, "⌘−").overlay(alignment: .top) { rule }
+          row(.actualSize, "⌘0")
+        }.background(colors.quiet, in: .rect(cornerRadius: 10))
+        Button {
+          stored = zoom.percent
+        } label: {
+          Text(inbox.catalog.text("reading.zoomAll", values: values))
+            .padding(.horizontal, 12).frame(minHeight: 28)
+            .background(colors.quiet, in: .rect(cornerRadius: 6)).contentShape(Rectangle())
+        }
+        .disabled(!inbox.zoomable || zoom == MessageZoom(stored))
+        .frame(maxWidth: .infinity, alignment: .trailing).padding(.top, 6)
+      }
+      .buttonStyle(.plain).foregroundStyle(colors.primary).padding(20).frame(width: 300)
+    }
+
+    private var rule: some View { colors.separator.frame(height: 1).padding(.horizontal, 12) }
+
+    private func row(_ command: MacInbox.Command, _ keys: String) -> some View {
+      Button {
+        run(command)
+      } label: {
+        HStack {
+          Text(inbox.catalog.text("reading." + command.rawValue))
+          Spacer()
+          Text(keys).foregroundStyle(colors.secondary).accessibilityHidden(true)
+        }.padding(.horizontal, 12).frame(minHeight: 40).contentShape(Rectangle())
+      }.disabled(!inbox.allows(command))
+    }
+  }
+#endif
 
 #if os(iOS)
   import SwiftUI
