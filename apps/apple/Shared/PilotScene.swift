@@ -358,6 +358,9 @@ import SwiftUI
     }
 
     func activate() {
+      #if os(iOS)
+        if UIApplication.shared.isProtectedDataAvailable { mobile.unlock() }
+      #endif
       active = true
       if poller == nil {
         poller = RefreshCoordinator.polling { [weak self] in

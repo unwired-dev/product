@@ -46,6 +46,11 @@
         sending = nil
       }
 
+      func unlock() {
+        // Restoration can wait on a provider. Keep mail hidden until it finishes.
+        if access == .locked { access = .opening }
+      }
+
       func update(_ session: ApplicationSession) {
         access = MobileSession(
           protectedDataAvailable: UIApplication.shared.isProtectedDataAvailable
