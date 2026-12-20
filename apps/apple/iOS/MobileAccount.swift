@@ -42,7 +42,6 @@
 
     func makeBody(configuration: Configuration) -> some View {
       let height: CGFloat = regular ? 32 : 36
-      let reach = (44 - height) / 2
       return configuration.label
         .foregroundStyle(enabled ? colors.primary : colors.disabledText)
         .padding(.horizontal, 14).padding(.vertical, 4).frame(minHeight: height)
@@ -50,7 +49,7 @@
           enabled ? colors.quiet : colors.disabledFill, in: .rect(cornerRadius: regular ? 7 : 6)
         )
         .opacity(configuration.isPressed ? 0.6 : 1)
-        .padding(.vertical, reach).contentShape(.rect).padding(.vertical, -reach)
+        .touchTarget(height: height)
     }
   }
 
@@ -143,23 +142,6 @@
     }
   }
 
-  func accountGroup<Content: View>(
-    _ key: String?, regular: Bool, @ViewBuilder content: () -> Content
-  ) -> some View {
-    let colors = AccountColors()
-    return VStack(alignment: .leading, spacing: regular ? 8 : 10) {
-      if let key {
-        Text(key).font(regular ? .footnote.weight(.semibold) : .subheadline.weight(.semibold))
-          .foregroundStyle(colors.secondary).frame(minHeight: regular ? 16 : 20)
-          .padding(.leading, regular ? 14 : 16).accessibilityAddTraits(.isHeader)
-      }
-      VStack(alignment: .leading, spacing: 0, content: content)
-        .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, regular ? 14 : 16)
-        .foregroundStyle(colors.primary)
-        .background(colors.quiet, in: .rect(cornerRadius: regular ? 12 : 16))
-    }
-  }
-
   private struct AccountNotice: View {
     let message: String
     let symbol: String
@@ -187,7 +169,6 @@
 
     func makeBody(configuration: Configuration) -> some View {
       let height: CGFloat = regular ? 32 : 50
-      let reach = max(0, (44 - height) / 2)
       return configuration.label
         .font((regular ? Font.subheadline : .footnote).weight(prominent ? .semibold : .regular))
         .foregroundStyle(
@@ -200,7 +181,7 @@
           in: .rect(cornerRadius: regular ? 7 : 25)
         )
         .opacity(configuration.isPressed ? 0.6 : 1)
-        .padding(.vertical, reach).contentShape(.rect).padding(.vertical, -reach)
+        .touchTarget(height: height)
     }
   }
 
@@ -306,12 +287,11 @@
 
     var body: some View {
       let device = UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone"
-      let height: CGFloat = regular ? 46 : 52
       VStack(alignment: .leading, spacing: regular ? 20 : 24) {
         accountGroup(text("reading.appText"), regular: regular) {
           LabeledContent(text("reading.textSize")) {
             Text(text("reading.followsSystem")).foregroundStyle(colors.secondary)
-          }.frame(minHeight: height)
+          }.settingsRow(regular: regular)
         }
         VStack(alignment: .leading, spacing: regular ? 8 : 10) {
           accountGroup(text("reading.received"), regular: regular) {
@@ -326,7 +306,7 @@
                   Text(text("reading.percent", ["value": value.formatted()])).tag(value)
                 }
               }
-            }.frame(minHeight: height)
+            }.settingsRow(regular: regular)
             Divider()
             Toggle(text("reading.fitWide_" + device), isOn: $fitWide)
               .tint(colors.accent).frame(minHeight: regular ? 51 : 56)
@@ -338,77 +318,13 @@
     }
   }
 
-  /// The frames draw a pop-up value with their own chevron disc.
-  struct PopUp<Value: Hashable, Options: View>: View {
-    let title: String
-    let value: String
-    let selection: Binding<Value>
-    let regular: Bool
-    @ViewBuilder let options: Options
-    @Environment(\.isEnabled) private var enabled
-    private let colors = AccountColors()
-
-    var body: some View {
-      Menu {
-        Picker(title, selection: selection) { options }
-      } label: {
-        HStack(spacing: regular ? 14 : 12) {
-          Text(value).font(regular ? .subheadline.weight(.semibold) : .body)
-          Image(systemName: "chevron.up.chevron.down")
-            .font(regular ? .caption2.weight(.semibold) : .system(size: 12.3, weight: .light))
-            .opacity(regular ? 1 : 0.885)
-            .frame(width: regular ? 18 : 22, height: regular ? 18 : 22)
-            .background(colors.control, in: .circle)
-            .accessibilityHidden(true)
-        }
-        .foregroundStyle(enabled ? colors.primary : colors.secondary)
-        .frame(minHeight: 44).contentShape(.rect)
-      }
-      .buttonStyle(.plain).accessibilityLabel(title).accessibilityValue(value)
-    }
-  }
-
-  private struct PrivacyRow<Value: View>: View {
-    let title: String
-    var icon: String?
-    var detail: String?
-    let regular: Bool
-    @ViewBuilder let value: Value
-    private let colors = AccountColors()
-
-    var body: some View {
-      LabeledContent {
-        value.foregroundStyle(colors.secondary)
-      } label: {
-        HStack(spacing: regular ? 12 : 14) {
-          if let icon {
-            Image(systemName: icon)
-              .font(regular ? (icon == "paperclip" ? .caption2 : .subheadline) : .body)
-              .foregroundStyle(colors.ink).frame(width: regular ? 20 : 22)
-              .accessibilityHidden(true)
-          }
-          VStack(alignment: .leading, spacing: 2) {
-            Text(title)
-            if let detail {
-              Text(detail).font(.footnote)
-                .lineHeight(regular ? nil : .multiple(factor: 18 / 13))
-                .foregroundStyle(colors.secondary)
-            }
-          }
-        }
-      }
-      .padding(.vertical, detail == nil ? 0 : regular ? 10 : 13)
-      .frame(minHeight: detail == nil ? (regular ? 46 : 52) : (regular ? 61 : 68))
-    }
-  }
-
   private struct RemoteContentGroup: View {
     let regular: Bool
     private let settings = RemoteContentSettings.shared
 
     var body: some View {
       accountGroup(text("remoteContent.title"), regular: regular) {
-        PrivacyRow(title: text("settings.remoteContent"), icon: "photo", regular: regular) {
+        SettingsRow(title: text("settings.remoteContent"), icon: "photo", regular: regular) {
           PopUp(
             title: text("settings.remoteContent"),
             value: text("remoteContent.policies." + settings.policy.rawValue),
@@ -422,12 +338,12 @@
         }
         Divider()
         // The iPhone frames leave this row without a symbol.
-        PrivacyRow(
+        SettingsRow(
           title: text("settings.trackingPixels"), icon: regular ? "eye" : nil,
           detail: text("settings.trackingPixelsDetail"), regular: regular
         ) { Text(text("settings.alwaysBlocked")) }
         Divider()
-        PrivacyRow(
+        SettingsRow(
           title: text("settings.attachmentDownloads"), icon: "paperclip", regular: regular
         ) { Text(text("settings.whenOpened")) }
       }
@@ -467,10 +383,9 @@
                 .foregroundStyle(colors.secondary)
             }
           }
-          .tint(colors.accent).padding(.vertical, regular ? 10 : 13)
-          .frame(minHeight: regular ? 61 : 68)
+          .tint(colors.accent).settingsRow(detail: true, regular: regular)
           Divider()
-          PrivacyRow(title: text("mailAssistance.profileTitle"), regular: regular) {
+          SettingsRow(title: text("mailAssistance.profileTitle"), regular: regular) {
             if profiles.count > 1 {
               Picker(
                 text("mailAssistance.profileTitle"),
@@ -483,7 +398,7 @@
             }
           }
           Divider()
-          PrivacyRow(title: text("settings.availability"), regular: regular) {
+          SettingsRow(title: text("settings.availability"), regular: regular) {
             Text(availability ?? text("mailAssistance.checking"))
               .multilineTextAlignment(.trailing)
           }
@@ -957,7 +872,7 @@
         } label: {
           Text(text("settings.delete")).foregroundStyle(colors.destructive)
             .frame(minHeight: 44).contentShape(.rect)
-        }.modifier(deletionDialog).frame(minHeight: regular ? 46 : 52)
+        }.modifier(deletionDialog).settingsRow(regular: regular)
       }
     }
 
@@ -1207,8 +1122,7 @@
                         .foregroundStyle(colors.primary)
                       Spacer()
                       if !regular {
-                        Image(systemName: "chevron.right").accessibilityHidden(true)
-                          .foregroundStyle(.tertiary)
+                        Disclosure(regular: regular)
                       }
                     }.frame(minHeight: regular ? 32 : 52).padding(.horizontal, regular ? 9 : 16)
                       .background(selected ? colors.selection : .clear, in: .rect(cornerRadius: 10))
@@ -1315,8 +1229,7 @@
         Text(title).lineHeight(regular ? nil : .multiple(factor: 22 / 17))
         Text(detail).font(.footnote).lineHeight(regular ? nil : .multiple(factor: 18 / 13))
           .foregroundStyle(warning ? colors.warning : colors.secondary)
-      }.padding(.vertical, regular ? 10 : 13)
-        .frame(minHeight: regular ? 61 : 68, alignment: .leading)
+      }.settingsRow(detail: true, regular: regular)
     }
 
     private func deviceSymbol(_ device: TrustedDeviceSummary) -> String {
@@ -1356,11 +1269,9 @@
     }
 
     private func deviceRow(_ key: String, _ value: String) -> some View {
-      HStack {
-        Text(text("revocation." + key))
-        Spacer()
-        Text(value).foregroundStyle(colors.secondary).multilineTextAlignment(.trailing)
-      }.frame(minHeight: regular ? 46 : 52)
+      SettingsRow(title: text("revocation." + key), regular: regular) {
+        Text(value).multilineTextAlignment(.trailing)
+      }
     }
 
     private func deviceDetail(_ device: TrustedDeviceSummary, _ account: AccountSession)
@@ -1419,8 +1330,7 @@
                 confirmRemoval = true
               } label: {
                 Text(text("settings.remove")).foregroundStyle(colors.destructive)
-              }.accessibilityLabel(text("revocation.remove", name)).frame(
-                minHeight: regular ? 46 : 52)
+              }.accessibilityLabel(text("revocation.remove", name)).settingsRow(regular: regular)
             }
           }
           if let removalNotice {
@@ -1672,16 +1582,9 @@
                     .frame(minWidth: regular ? 20 : 24).foregroundStyle(colors.ink)
                   caption(device.name, activity(device))
                   Spacer()
-                  if device.current {
-                    Text(text("revocation.currentDevice")).fontWeight(regular ? .medium : .regular)
-                      .foregroundStyle(colors.secondary)
-                  }
-                  Image(systemName: "chevron.right")
-                    .font(regular ? .footnote.weight(.semibold) : .body)
-                    .padding(.leading, regular ? 0 : -3)
-                    .foregroundStyle(
-                      regular ? AnyShapeStyle(colors.secondary) : AnyShapeStyle(.tertiary)
-                    ).accessibilityHidden(true)
+                  Disclosure(
+                    value: device.current ? text("revocation.currentDevice") : nil,
+                    regular: regular)
                 }.contentShape(Rectangle())
               }.buttonStyle(.plain).accessibilityHint(text("revocation.showsDetails"))
             }
@@ -1831,7 +1734,7 @@
               Image(systemName: "plus").font(.title3).frame(minWidth: 20).accessibilityHidden(true)
             }
             Text(text("mailboxes.addConnection"))
-          }.foregroundStyle(colors.ink).frame(minHeight: regular ? 46 : 52)
+          }.foregroundStyle(colors.ink).settingsRow(regular: regular)
         }
         #if REGISTRATION
           if scopes.isEmpty {
@@ -2825,7 +2728,7 @@
                     .accessibilityHidden(true)
                   Text(item.name)
                 }
-              }.frame(minHeight: regular ? 46 : 52).privacySensitive()
+              }.settingsRow(regular: regular).privacySensitive()
             }
           }
           #if REGISTRATION
@@ -2890,7 +2793,7 @@
         } else {
           ProgressView()
         }
-      }.frame(minHeight: regular ? 46 : 52)
+      }.settingsRow(regular: regular)
     }
 
     private var deviceChoices: some View {
@@ -2919,7 +2822,7 @@
             Text(text("notifications.newMail")).tag(false)
           }
           .fixedSize(horizontal: !typeSize.isAccessibilitySize, vertical: false)
-        }.frame(minHeight: regular ? 46 : 52)
+        }.settingsRow(regular: regular)
       }.disabled(!allowed)
     }
 
@@ -2966,7 +2869,7 @@
         })
       return DatePicker(title, selection: date, displayedComponents: .hourAndMinute)
         .environment(\.timeZone, .gmt).datePickerStyle(.compact)
-        .frame(minHeight: regular ? 46 : 52)
+        .settingsRow(regular: regular)
     }
 
     private func setting<V>(_ key: WritableKeyPath<PreferenceStore.QuietSchedule, V>) -> Binding<V>

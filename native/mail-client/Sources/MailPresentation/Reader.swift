@@ -368,20 +368,27 @@ struct Reader<Document: View>: View {
 }
 
 #if os(iOS)
+  extension View {
+    /// Extends a control of this height to a 44pt touch target without changing the layout.
+    public func touchTarget(height: CGFloat) -> some View {
+      let reach = max(0, (44 - height) / 2)
+      return padding(.vertical, reach).contentShape(.rect).padding(.vertical, -reach)
+    }
+  }
+
   /// The approved banner capsule is 28pt tall, or 32pt on iPad. Its touch target stays 44pt.
   private struct BannerButton: ButtonStyle {
     let compact: Bool
     let colors: MailColors
 
     func makeBody(configuration: Configuration) -> some View {
-      let reach: CGFloat = compact ? 8 : 6
       configuration.label
         .foregroundStyle(colors.primary)
         .padding(.horizontal, compact ? 12 : 13.8).padding(.vertical, 4)
         .frame(minHeight: compact ? 28 : 32)
         .background(colors.track, in: .capsule)
         .opacity(configuration.isPressed ? 0.6 : 1)
-        .padding(.vertical, reach).contentShape(.rect).padding(.vertical, -reach)
+        .touchTarget(height: compact ? 28 : 32)
     }
   }
 #endif

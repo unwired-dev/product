@@ -46,6 +46,14 @@ write it.
   from a single frame. Never round a frame's value to a token. Put a look that
   repeats in a `ButtonStyle`, `LabelStyle` or `ViewModifier` built from tokens,
   and leave the size, shape and color of system controls to the system.
+- **Settings rows:** build an iPhone or iPad Settings page from
+  [`SettingsRows`](../../apps/apple/iOS/SettingsRows.swift): `accountGroup` for a
+  card, `SettingsRow` for a row with a trailing value or control, `Disclosure` at
+  the end of a row that opens a page, and `PopUp` for a choice. Another control,
+  such as a `Toggle`, takes `.settingsRow(regular:)` for its height. The account
+  card and the mailbox providers keep the smaller chevron their frames draw.
+- **Touch targets:** give a control shorter than 44pt `.touchTarget(height:)`
+  instead of making it taller.
 - **Text size:** a line that can hold a sender, an address or a file name keeps
   `lineLimit(1)` only below the accessibility sizes
   (`dynamicTypeSize.isAccessibilitySize`). On the Mac, `dynamicTypeSize` and
