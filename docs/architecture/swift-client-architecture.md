@@ -1391,13 +1391,15 @@ It cannot submit messages or import personal files.
 | [Composer](../../apps/mobile/src/composer.tsx) and cancellation                                                                                                      | One [composer host](../../native/mail-client/Sources/MailPresentation/Composer.swift) surrounds the compact stack and regular columns. It keeps the editor across size changes. The app target supplies its first-responder call and the sheet's guard, which turns a downward swipe into Close. A route out of an edited Draft asks to save, discard or keep editing. Checkpoints use the account journal. |
 | Account and system permission presentation                                                                                                                           | [MobileAccount](../../apps/apple/iOS/MobileAccount.swift) anchors sign-in and consent in the initiating window. Device notification authorization and the encrypted choice for each mailbox are separate. [Message actions](../../native/mail-client/Sources/MailPresentation/MobileMessageActions.swift) present native sharing and printing.                                                              |
 
-A notification tap or an `unwired-mail://` message or thread link reveals
-the message in its connection's Inbox. When the loaded list does not show it,
-because it is older than the first page or has left the Inbox,
+A notification tap or an `unwired-mail://` message or thread link opens saved
+mail in its connection's Inbox. A Thread link prefers the newest listed message
+of that Thread. If the destination is missing from the list,
 [`SearchCoordinator.hold`](../../native/mail-client/Sources/MailEngine/Queries/SearchCoordinator.swift)
-looks it up by ID, or a Thread's newest message, in that connection's saved
-mail across every folder, as Pins reads it. A settled IMAP move made on
-this device takes the message and a Thread named by its UID to the new UID.
+looks across the connection's saved folders for the message by ID or the
+Thread's newest saved message. It keeps that message even if the Thread grows.
+For IMAP moves completed on this device it follows the new UID, including when
+the original UID named the Thread. A link's `folder` is only a locator.
+
 For an external move, the worker matches the departed Inbox message's own
 RFC Message-ID to exactly one visible saved message in another folder.
 Replies can share a Thread, so its ID cannot establish that match. The
@@ -1408,16 +1410,16 @@ expunge retires the UID from the folder window and history together.
 The lookup opens nothing if the original Message-ID is unknown, a history
 segment is unreadable, a retained folder was skipped or multiple copies match.
 
-A Thread link opens the Thread's newest saved message and then keeps that message. The window publishes the result
-beside the list rather than in it, so the Inbox loads no further pages, and
-looks it up again whenever that connection changes, so the reader and its
-actions follow the message's current folder. Archive, Delete, Spam and Move
-close it as they close a listed message. Selecting another message, or a
-message that is gone, ends the hold, and protected storage that becomes
-unreadable withdraws it with the list. Returning to the Inbox or opening another
-message while the lookup runs keeps that place. Missing or ambiguous mail
-shows **Couldn’t open mail**. A link's `folder` is only a
-locator and may name any folder.
+The window holds the row outside the list without paging the Inbox. When the
+connection changes, it looks up the row again and revalidates the reader's
+actions against the new revision while keeping the parsed message on screen.
+Archive, Delete, Spam and Move close it as they close a listed message.
+Selecting another message or losing the held message ends the hold. Unreadable
+protected storage withdraws it with the list.
+
+A later selection, navigation or scene retirement supersedes a pending lookup
+and its alert. A current request for missing or ambiguous mail still shows
+**Couldn’t open mail**.
 
 Settings opens in the iPhone navigation stack or in an iPad workspace
 with a searchable sidebar. Account & Devices shows the signed-in identity,

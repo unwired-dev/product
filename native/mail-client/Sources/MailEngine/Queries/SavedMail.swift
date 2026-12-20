@@ -111,8 +111,8 @@ extension MailboxWorker {
       }
       var entry = MailboxProjection.Row(
         row, scope: scope, profile: owner.profile, savedBody: available)
-      if query?.unreadOnly == true {
-        entry.unreadSearchRevision = row.searchRevision
+      if query?.unreadOnly == true || match != nil {
+        entry.readerRevision = row.searchRevision
       }
       result.rows.append(entry)
     }

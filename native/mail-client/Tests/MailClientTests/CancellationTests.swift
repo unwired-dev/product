@@ -5,7 +5,7 @@ import Synchronization
 import Testing
 
 // Holds work until the test opens it. Cancelling the work ends the wait too.
-private struct Gate {
+struct Gate {
   private let entries = AsyncStream.makeStream(of: Void.self)
   private let exits = AsyncStream.makeStream(of: Void.self)
 

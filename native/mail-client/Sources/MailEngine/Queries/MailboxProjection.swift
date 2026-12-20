@@ -43,8 +43,8 @@ public struct MailboxProjection: Sendable {
       .init(scope: id.thread.scope, profile: id.thread.profile, key: source.pinKey)
     }
     public let savedBody: Bool?
-    /// An is:unread result keeps its reader current across the read and its acknowledgement.
-    package internal(set) var unreadSearchRevision: Int?
+    /// Held messages and is:unread results keep their reader current across mailbox commits.
+    package internal(set) var readerRevision: Int?
     let source: MailboxWorker.Row
     /// The folder or label this row was listed from, when its view names one.
     package var folder: String? { source.folder ?? source.imap?.folder }

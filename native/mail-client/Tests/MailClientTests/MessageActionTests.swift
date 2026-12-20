@@ -1247,3 +1247,67 @@ extension IMAPFixture: CachedBodyStore {
   }
   #expect(vault.document == nil && vault.submissions.isEmpty)
 }
+
+@Test(.timeLimit(.minutes(1)), arguments: [false, true]) @MainActor
+func heldReaderFollowsMailboxCommits(pageIntoList: Bool) async throws {
+  let store = Gmail(count: 310)
+  let worker = await store.worker()
+  try await worker.refresh()
+  await store.supplyMessage(
+    """
+    {"id":"1","threadId":"1","payload":{"mimeType":"multipart/mixed","headers":[
+      {"name":"From","value":"news@example.org"},
+      {"name":"List-Unsubscribe","value":"<mailto:leave@example.org>"}],"parts":[
+      {"mimeType":"text/plain","body":{"size":2,"data":"aGk"}},
+      {"mimeType":"application/pdf","filename":"plan.pdf","body":{"size":3,"data":"YWJj"}}
+    ]}}
+    """)
+  let vault = DeliveryFixture()
+  vault.generation = store.scope.generation
+  vault.epoch = try #require(store.scope.connection.epoch)
+  let scene = MobileScene(
+    connections: [InboxConnection(address: "a@example.org", worker: worker) {}],
+    drafts: DraftRepository(vault), outbox: nil, catalog: InterfaceCatalog(),
+    transfer: { Letters() })
+  let inbox = scene.inbox
+  let observing = Task { await inbox.observe(profile: "personal") }
+  defer { observing.cancel() }
+  try await waitUntil { inbox.snapshot != nil }
+  scene.receive(
+    .message(account: "account", connection: store.scope.connection.id, epoch: "1", message: "1"))
+  try await waitUntil { inbox.presentation != nil || inbox.readerFailed || scene.failure }
+  try #require(inbox.snapshot?.held.first?.message.id == "1")
+  if pageIntoList {
+    while let page = inbox.snapshot?.nextPage {
+      await inbox.showOlder(page)
+      try await waitUntil { inbox.snapshot?.nextPage != page }
+    }
+    try #require(inbox.snapshot?.rows.contains { $0.message.id == "1" } == true)
+  }
+  let first = try #require(inbox.presentation)
+
+  // An unrelated read on this connection advances the row behind the open reader.
+  await store.change(["310"], to: ["INBOX"], event: "labelsRemoved")
+  try await worker.refresh()
+  try await waitUntil { inbox.snapshot?.rows.first?.message.unread == false }
+  try await waitUntil(.seconds(5)) {
+    try #require(inbox.body?.plainText == "hi" && inbox.presentation != nil)
+    guard inbox.presentation !== first else { return false }
+    return (try? await inbox.presentation?.requireCurrent()) != nil
+  }
+  let reader = try #require(inbox.presentation)
+  #expect(await store.bodyRequests == 1)
+  let output = MessageOutput()
+  let pdf = MessageOutput.Destination.pdf(
+    render: { Data($0.utf8) },
+    save: { _, _, present in try await present(URL(filePath: "/synthetic.pdf")) },
+    present: { _ in true })
+  for destination in [MessageOutput.Destination.printer { $0.contains("hi") }, pdf] {
+    let presented = try await output.present(destination, reader: reader, plainTextOnly: true) {
+      inbox.presentation === reader
+    }
+    #expect(presented)
+  }
+  #expect(try await reader.attachmentBytes(at: 0) == Data("abc".utf8))
+  #expect(try await vault.reopen().unsubscribe(reader) { _, _ in false } == .cancelled)
+}

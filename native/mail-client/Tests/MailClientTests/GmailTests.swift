@@ -100,7 +100,18 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore {
       revision: .init(scope: scope, number: revision), document: document, cacheOnly: cacheOnly)
   }
 
-  func segment(_ name: String) throws(MailboxFailure) -> String {
+  private var segmentGate: Gate?
+  func holdNextSegment() -> Gate {
+    let gate = Gate()
+    segmentGate = gate
+    return gate
+  }
+
+  func segment(_ name: String) async throws(MailboxFailure) -> String {
+    if let gate = segmentGate {
+      segmentGate = nil
+      do { try await gate.hold() } catch { throw .cancelled }
+    }
     if advances > 0 { revision += 1; advances -= 1 }
     guard let file = files[name] else { throw .unavailable }
     return file
