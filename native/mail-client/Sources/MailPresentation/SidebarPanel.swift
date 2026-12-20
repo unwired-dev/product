@@ -46,11 +46,9 @@ private struct SidebarPanel: ViewModifier {
             }
             .ignoresSafeArea(edges: edges)
           shape.fill(fill)
-            #if os(iOS)
-              .glassEffect(in: shape)
-              // The system's own rim and shadow differ from the frames'.
-              .clipShape(shape)
-            #endif
+            .glassEffect(in: shape)
+            // The system's own rim and shadow differ from the frames'.
+            .clipShape(shape)
             .overlay {
               let outline = RoundedRectangle(cornerRadius: 18 * scale + 1)
               ZStack {
@@ -88,7 +86,7 @@ private struct SidebarPanel: ViewModifier {
 #if os(macOS)
   extension View {
     /// Moves the window's close, minimize and zoom buttons, as one group, to the frames' place.
-    /// `origin` is the close button's, from the window's top left corner.
+    /// `origin` is the close button's, from the window's top leading corner.
     public func windowButtons(at origin: CGPoint) -> some View {
       background(WindowButtons(origin: origin))
     }
@@ -136,10 +134,13 @@ private struct SidebarPanel: ViewModifier {
         guard let window, !window.styleMask.contains(.fullScreen), let close = buttons.first,
           let bar = close.superview
         else { return }
-        let target = bar.convert(
-          CGPoint(x: origin.x, y: window.frame.height - origin.y - close.frame.height), from: nil)
+        let mirrored = window.windowTitlebarLayoutDirection == .rightToLeft
         for (index, button) in buttons.enumerated() {
-          let point = CGPoint(x: target.x + CGFloat(index) * 23, y: target.y)
+          let leading = origin.x + CGFloat(index) * 23
+          let point = bar.convert(
+            CGPoint(
+              x: mirrored ? window.frame.width - leading - button.frame.width : leading,
+              y: window.frame.height - origin.y - close.frame.height), from: nil)
           if button.frame.origin != point { button.setFrameOrigin(point) }
         }
       }

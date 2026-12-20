@@ -245,6 +245,8 @@
     private(set) var failedFolders: [MailboxScope.Connection.ID: Set<String>] = [:]
     private(set) var searches: [SavedSearch] = []
     public internal(set) var sidebarShown = true
+    /// Whether the window was last wide enough for the sidebar.
+    @ObservationIgnored var wide: Bool?
     var collapsed: Set<String> = []
     private var archiveMailbox: MailboxScope? {
       guard let scope = selectedID?.thread.scope else { return nil }

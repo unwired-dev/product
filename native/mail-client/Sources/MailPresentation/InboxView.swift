@@ -277,6 +277,7 @@ struct MailWindow<Document: View, Settings: View>: View {
         model: desktop.model, connections: desktop.connections, connection: connection,
         catalog: desktop.catalog, render: render, settings: { EmptyView() })
       self.desktop = desktop
+      _visibility = State(initialValue: desktop.sidebarShown ? .automatic : .doubleColumn)
     }
   #endif
 
@@ -537,6 +538,9 @@ struct MailWindow<Document: View, Settings: View>: View {
       .onGeometryChange(for: Bool.self) {
         $0.size.width > 900
       } action: {
+        // A search replaces this view. That must not undo the person's own choice.
+        guard desktop?.wide != $0 else { return }
+        desktop?.wide = $0
         visibility = $0 ? .all : .doubleColumn
       }
       .onChange(of: sidebarShown, initial: true) { desktop?.sidebarShown = sidebarShown }
