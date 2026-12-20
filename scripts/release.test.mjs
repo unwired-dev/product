@@ -83,7 +83,7 @@ function fixture() {
   // Exercise real Changesets; only the GitHub API is a fake boundary.
   writeFileSync(
     path.join(bin, 'pnpm'),
-    `#!/bin/sh\nexec "${process.execPath}" "${path.join(root, 'node_modules/@changesets/cli/bin.js')}" version\n`,
+    `#!/bin/sh\n[ "$1" = version-packages ] || exit 1\nexec "${process.execPath}" "${path.join(root, 'node_modules/@changesets/cli/bin.js')}" version\n`,
     { mode: 0o755 },
   );
   writeFileSync(

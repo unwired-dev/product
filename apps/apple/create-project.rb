@@ -21,7 +21,7 @@ if registration
   abort 'Missing Gmail topic' if distribution && topic.empty?
   abort 'Invalid Gmail topic' unless topic.empty? || topic.match?(%r{\Aprojects/[a-z][a-z0-9-]{4,28}[a-z0-9]/topics/[A-Za-z][A-Za-z0-9._~%+-]{2,254}\z})
   deployment = ENV.fetch('UNWIRED_CONVEX_URL')
-  abort 'Invalid Convex deployment' unless deployment.match?(/\Ahttps:\/\/[a-z0-9-]+\.convex\.cloud\z/)
+  abort 'Invalid Convex deployment' unless deployment.match?(/\Ahttps:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)?\.convex\.cloud\z/)
 end
 project_name = testing ? 'PilotTesting' : 'UnwiredMail'
 project = Xcodeproj::Project.new(distribution ? 'TestFlight.xcodeproj' : "#{project_name}.xcodeproj")
