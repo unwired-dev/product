@@ -67,6 +67,64 @@ import Testing
   #expect(!row.failed && row.choice == .afterTwoSeconds)
 }
 
+@Test(.timeLimit(.minutes(1))) @MainActor func markReadOpeningWaitsForTheLastLocalEdit()
+  async throws
+{
+  let phone = ScenarioPreferences()
+  let settings = MarkReadSettings(
+    PreferenceStore(phone, account: MacInboxFixture.personal.scope.account))
+  let row = settings.row("work")
+  await row.load()
+  var held: CheckedContinuation<Void, Never>?
+  phone.beforeSave = {
+    phone.beforeSave = nil
+    await withCheckedContinuation { held = $0 }
+  }
+  row.choose(.afterTwoSeconds)
+  try await waitUntil { held != nil }
+  row.choose(.manually)
+  let opening = Task.immediate { try await settings.readOnOpen.choice("work") }
+  held?.resume()
+  #expect(try await opening.value == .manually)
+}
+
+@Test(.timeLimit(.minutes(1))) @MainActor func markReadLoadSurvivesClosingAnotherWindow()
+  async throws
+{
+  let phone = ScenarioPreferences()
+  let row = MarkReadSettings(
+    PreferenceStore(phone, account: MacInboxFixture.personal.scope.account)
+  ).row("work")
+  var held = [CheckedContinuation<Void, Never>]()
+  phone.beforeAcquire = { await withCheckedContinuation { held.append($0) } }
+  let first = Task { await row.load() }
+  try await waitUntil { held.count == 1 }
+  let second = Task { await row.load() }
+  try await waitUntil { held.count == 2 }
+  second.cancel()
+  for continuation in held { continuation.resume() }
+  await first.value
+  await second.value
+  #expect(row.loaded && !row.unavailable)
+}
+
+@Test(.timeLimit(.minutes(1))) @MainActor func markReadRefusalReconcilesAConcurrentRefresh()
+  async throws
+{
+  let phone = ScenarioPreferences()
+  let store = PreferenceStore(phone, account: MacInboxFixture.personal.scope.account)
+  let row = MarkReadSettings(store).row("work")
+  try await store.selection(.markRead, profile: "work", setting: .markRead(.afterTwoSeconds))
+  await row.load()
+  #expect(row.waiting)
+  try await store.synchronize(.reading, profile: "work")
+  phone.refuseSave = true
+  row.choose(.manually)
+  await row.load()
+  try await waitUntil { row.failed && !row.waiting }
+  #expect(row.choice == .afterTwoSeconds)
+}
+
 // A later edit can reach Private Sync first. Equal stamps use the greater JSON string.
 @Test(arguments: [99.0, 100.0, 101.0]) @MainActor func markReadConvergesAcrossDevices(
   manualAt: Double

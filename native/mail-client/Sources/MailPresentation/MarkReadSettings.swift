@@ -9,6 +9,14 @@ public final class MarkReadSettings {
 
   public init(_ store: PreferenceStore) { self.store = store }
 
+  /// Only local edits admitted before this opening can hold it up. Publication runs separately.
+  public var readOnOpen: ReadOnOpen {
+    ReadOnOpen { [self] profile in
+      await rows[profile]?.localWrite?.value
+      return try await ReadOnOpen(store).choice(profile)
+    }
+  }
+
   public func row(_ profile: String) -> Row {
     if let row = rows[profile] { return row }
     let row = Row(profile: profile, store: store)
@@ -28,6 +36,7 @@ public final class MarkReadSettings {
     private var requested: Reading?
     private var refused: Reading?
     private var revision = 0
+    @ObservationIgnored fileprivate var localWrite: Task<Void, Never>?
     public private(set) var unavailable = false
 
     fileprivate init(profile: String, store: PreferenceStore) {
@@ -49,12 +58,15 @@ public final class MarkReadSettings {
       revision += 1
       let reading = revision
       do {
-        let selection = try await store.selection(.markRead, profile: profile)
+        // The latest read belongs to the account, even if its window closes while queued.
+        let selection = try await Task {
+          try await store.selection(.markRead, profile: profile)
+        }.value
         guard reading == revision else { return }
         saved = selection
         unavailable = false
       } catch {
-        if reading == revision && !Task.isCancelled { unavailable = true }
+        if reading == revision { unavailable = true }
       }
     }
 
@@ -66,10 +78,9 @@ public final class MarkReadSettings {
       guard loaded else { return }
       revision += 1
       refused = nil
-      let saving = requested != nil
       requested = value
       // An admitted edit outlives the page. Only local writes queue behind one another.
-      if !saving { Task { await save() } }
+      if localWrite == nil { localWrite = Task { await save() } }
     }
 
     private func save() async {
@@ -85,10 +96,15 @@ public final class MarkReadSettings {
         }
         if writing == revision { requested = nil }
       }
+      localWrite = nil
+      // A foreground sync may have changed storage while the failed edit hid its refresh.
+      if failed { await load() }
       guard changed else { return }
-      // A refused publication leaves the local choice in force until the next activation.
-      try? await store.synchronize(.reading, profile: profile)
-      await load()
+      Task {
+        // A refused publication leaves the local choice in force until the next activation.
+        try? await store.synchronize(.reading, profile: profile)
+        await load()
+      }
     }
   }
 }

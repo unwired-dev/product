@@ -10,6 +10,7 @@ import MailDomain
   private let sync: Sync
   public var offline = false
   public var refuseSave = false
+  public var beforeAcquire: (() async -> Void)?
   public var beforeSave: (() async throws -> Void)?
   private var local: StoredPreferences = (0, nil)
 
@@ -50,7 +51,10 @@ import MailDomain
   }
 
   public func beginPreferences(account: String, profile: String) {}
-  public func acquirePreferences(account: String, profile: String) {}
+  public func acquirePreferences(account: String, profile: String) async throws {
+    await beforeAcquire?()
+    try Task.checkCancellation()
+  }
   public func endPreferences() {}
   public func profiles(account: String) -> [ProfileDetails] { [] }
   public func editProfile(

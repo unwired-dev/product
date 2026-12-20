@@ -377,9 +377,9 @@
         unavailable = false
         guard let runtime = installation.runtime else { return }
         do {
-          guard let adapter = session.adapter, case .account(let active) = installation.state else {
-            return
-          }
+          guard let adapter = session.adapter, case .account(let active) = installation.state,
+            let reading = session.markReadSettings(for: active.account)
+          else { return }
           let connections = try runtime.workers.map { worker in
             let identity = try adapter.identity(in: worker.scope)
             let mailbox = active.mailboxes.first { $0.id == worker.scope.connection.id }
@@ -388,7 +388,7 @@
               providerLabel: session.providerName(mailbox, address: identity.address),
               previousAliases: identity.previousAliases,
               assistance: session.assistance,
-              readOnOpen: ReadOnOpen(PreferenceStore(adapter, account: worker.scope.account))
+              readOnOpen: reading.readOnOpen
             ) {}
           }
           guard let first = runtime.workers.first else { return }

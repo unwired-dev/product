@@ -247,7 +247,8 @@ continue. Registration commands wait for restoration to finish.
 shares each Profile’s Mark as Read choice across the account’s windows on iPhone,
 iPad and Mac. It shows an edit immediately, retries a refused local write only on
 **Try Again**, and shows pending publication until Private Sync settles it. The
-[next opening](#message-actions) reads the saved choice. Concurrent edits to this
+[next opening](#message-actions) waits for admitted local edits to that Profile
+before reading the saved choice. It never waits for publication. Concurrent edits to this
 field alone follow the [Mark as Read amendment](../adr/product-sync.md#amendment--2026-12-20-mark-as-read).
 
 Different fields merge independently. Under [ADR 0022](../adr/product-sync.md#adr-0022-save-workflow-preferences-offline-with-explicit-conflicts),

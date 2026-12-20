@@ -198,6 +198,9 @@ import Observation
           mail.synchronizeCollections()
           return
         }
+        guard let reading = session.markReadSettings(for: account) else {
+          throw MailboxFailure.invalidated
+        }
         let windows = try adapter.macWindows(account: account)
         let profiles = MacProfiles(list, accounts: accounts, catalog: UnwiredMac.shared.catalog) {
           [weak self] in
@@ -210,7 +213,7 @@ import Observation
           return InboxConnection(
             address: try windows.address(worker.scope), worker: worker,
             assistance: session.assistance,
-            readOnOpen: ReadOnOpen(PreferenceStore(adapter, account: account))
+            readOnOpen: reading.readOnOpen
           ) {
             session.activate()
           }
@@ -220,7 +223,7 @@ import Observation
           MacMail(
             refresh: refresh, connections: connections, identities: windows.identities,
             profiles: profiles, startupProfile: "default",
-            places: windows.places, reading: session.markReadSettings(for: account),
+            places: windows.places, reading: reading,
             collections: try adapter.collections(account: account), assistance: session.assistance))
         refresh.drafts.adopt(unsaved)
         unsaved = []
