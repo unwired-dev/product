@@ -714,8 +714,17 @@
       let open = {
         let choices = MacSenderChoices(model: model, detail: NSColor(colors.secondary))
         self.choices = choices
-        // AppKit draws the menu 5pt above this point. The frame leaves 2pt below From.
-        choices.menu.popUp(positioning: nil, at: NSPoint(x: 0, y: -7), in: anchor)
+        // AppKit draws the menu 5pt above this point. The frame leaves 2pt below From. At the
+        // bottom of the screen AppKit would cut the menu off, so there it opens above.
+        let height = choices.menu.size.height
+        var top: CGFloat = -7
+        if let window = anchor.window, let screen = window.screen,
+          window.convertToScreen(anchor.convert(anchor.bounds, to: nil)).minY - 2 - height
+            < screen.visibleFrame.minY
+        {
+          top = anchor.bounds.maxY + 2 + height - 5
+        }
+        choices.menu.popUp(positioning: nil, at: NSPoint(x: 0, y: top), in: anchor)
       }
       Button(action: open) {
         HStack(spacing: 6) {
