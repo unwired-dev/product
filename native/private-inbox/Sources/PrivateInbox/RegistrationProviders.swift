@@ -46,17 +46,19 @@ extension PrivateInboxStore {
 extension SessionVault {
   private static var shared: SessionVault?
 
+  /// Read the registration independently of mail. Only an absent item means first sign-in.
+  @concurrent public nonisolated static func hasRegistration() async throws -> Bool {
+    guard let bundle = Bundle.main.bundleIdentifier else { throw RegistrationError.unavailable }
+    let keys = DeviceKeychain(service: bundle + ".google-registration")
+    await keys.warm()
+    return try keys.read("registration") != nil
+  }
+
   public static func application(
     window: @escaping @MainActor () -> ASPresentationAnchor?,
     withdrawNotifications: @escaping @MainActor (String?) -> Void
   ) async throws -> SessionVault {
     let cache = try await PrivateInboxStore.applicationStore(runtime: .swift)
-    if let shared { return shared }
-    // Later main-actor reads of the registration, Product Account vault and Mail Assistance
-    // Enablement then make no Keychain query.
-    if let bundle = Bundle.main.bundleIdentifier {
-      await DeviceKeychain(service: bundle + ".google-registration").warm()
-    }
     if let shared { return shared }
     let store = try RegistrationStore.application(mailCache: cache, presentation: window)
     store.stopErrorReporting = { try ErrorReportingRuntime.shared.disableForAccountRemoval() }

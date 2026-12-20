@@ -74,6 +74,7 @@
     let busy: Bool
     @Binding var failed: Bool
     let retry: () -> Void
+    var failureMessage = text("registration.setupFailed")
     @State private var visible = false
 
     func body(content: Content) -> some View {
@@ -87,7 +88,7 @@
         }
         // Closing the page does not clear the failure, so the next page shows it.
         .alert(
-          text("registration.setupFailed"),
+          failureMessage,
           isPresented: Binding(get: { failed && visible }, set: { _ in })
         ) {
           Button(text("common.retry")) {
@@ -542,7 +543,7 @@
     }
 
     private var status: PageStatus {
-      PageStatus(busy: busy, failed: $failed) {
+      var status = PageStatus(busy: busy, failed: $failed) {
         // Closing Settings would drop a key the person may have written down.
         if replacement.shown != nil, case .account(let account) = state {
           // Leaving the app clears the entry, so the person types it again first.
@@ -551,6 +552,12 @@
           retry()
         }
       }
+      #if REGISTRATION
+        if let failure = session.mobile.startupFailure {
+          status.failureMessage = text("native.startup." + failure.rawValue)
+        }
+      #endif
+      return status
     }
 
     // Elsewhere the root wraps the stack, so it covers the pushed pages too.
@@ -2046,6 +2053,8 @@
                 addingIMAP = nil
                 retry()
               }
+            } else if session.adapter == nil, session.mobile.startupFailure != nil {
+              failed = true
             } else if (error as? SessionFailure) == .cancelled
               || !sameAccount(try? session.adapter?.state(), state)
             {

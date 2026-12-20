@@ -34,11 +34,19 @@ mail, reports locked or unavailable storage, and offers **Try Again**. Returning
 to the foreground also reloads storage. Retry neither resets storage nor recovers
 a permanently lost key. There is no reset or key-export API in the app.
 
-On iPhone and iPad, the Swift app checks the registration and database key
-and clears abandoned staging files before sign-in. When the Inbox directory
-is absent it does this without creating or locking a new cache. Only iOS
-reporting that protected data is unavailable prompts an unlock. Other startup
-failures offer **Try Again** without assuming the account is signed out.
+On iPhone and iPad, an absent Keychain registration opens sign-in immediately.
+The app still clears abandoned staging files and checks the database key before
+it can authenticate or open mail. A missing Inbox directory needs no new cache
+or lock. A storage failure leaves sign-in visible when the registration was
+absent. Selecting a provider retries storage before starting authorization.
+An unreadable or incompatible registration never counts as absent.
+
+Only iOS reporting that protected data is unavailable prompts an unlock. For
+other failures, **Try Again** repeats the failed step. TestFlight feedback can
+include the displayed code for a Keychain read (K1), registration (R1), private
+storage (S1), unexpected startup failure (S2), account state (A1) or mailbox
+setup (M1). No code includes a path, account identifier or raw error. Remote
+reporting follows [App Error Reporting Consent](telemetry.md).
 
 A commit reports success only once the replaced file and its folder have reached the
 drive. If that flush fails after the file was replaced, the store puts the previous file

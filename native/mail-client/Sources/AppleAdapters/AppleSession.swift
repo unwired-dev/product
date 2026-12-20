@@ -9,10 +9,19 @@ import PrivateInbox
 
   public init(_ vault: SessionVault) { self.vault = vault }
 
+  public enum StartupFailure: String, Error {
+    case keychain, registration, storage, unexpected
+  }
+
   public convenience init(
     window: @escaping @MainActor () -> ASPresentationAnchor?,
+    signedOut: () -> Void = {},
     withdrawNotifications: @escaping @MainActor (MailboxScope.Connection.ID?) -> Void
   ) async throws {
+    do {
+      if try await !SessionVault.hasRegistration() { signedOut() }
+    } catch { throw StartupFailure.keychain }
+
     do {
       self.init(
         try await SessionVault.application(
@@ -24,7 +33,11 @@ import PrivateInbox
               withdrawNotifications(connection)
             }
           }))
-    } catch { throw Self.sessionFailure(error) }
+    } catch is DecodingError, is RegistrationError {
+      throw StartupFailure.registration
+    } catch is PrivateInboxError, is CocoaError {
+      throw StartupFailure.storage
+    } catch { throw StartupFailure.unexpected }
   }
 
   public static func handleRedirect(_ url: URL) -> Bool {

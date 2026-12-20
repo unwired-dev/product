@@ -117,11 +117,26 @@ import Testing
 
 extension PrivateInboxTests {
   @Test @MainActor func freshInstallationReachesSignIn() async throws {
+    let identifier = try #require(Bundle.main.bundleIdentifier)
+    try #require(identifier == "dev.unwired.storage-probe.StorageHost")
+    // A previous installation can leave a Keychain item without an account or a cache.
+    let keys = DeviceKeychain(service: identifier + ".private-inbox.database")
+    let orphan = Data([1])
+    try keys.insert(orphan, account: "encryption-key")
+    var offeredSignIn = false
+    do {
+      defer { try? keys.remove("encryption-key") }
+      await #expect(throws: AppleSession.StartupFailure.storage) {
+        try await AppleSession(
+          window: { nil }, signedOut: { offeredSignIn = true }, withdrawNotifications: { _ in })
+      }
+      #expect(offeredSignIn)
+      #expect(try keys.read("encryption-key") == orphan)
+    }
     let adapter = try await AppleSession(window: { nil }, withdrawNotifications: { _ in })
     #expect(try adapter.state() == .signedOut(nil))
     #expect(try await SessionCoordinator(adapter).restore() == .signedOut(nil))
     #if os(iOS)
-      let identifier = try #require(Bundle.main.bundleIdentifier)
       let cache = URL.applicationSupportDirectory.appending(path: identifier).appending(
         path: "PrivateInbox")
       #expect(!FileManager.default.fileExists(atPath: cache.path))

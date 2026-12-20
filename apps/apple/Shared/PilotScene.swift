@@ -179,6 +179,7 @@ import SwiftUI
 
 #if REGISTRATION
   import AuthenticationServices
+  import os
 
   // Keep the initiating window stable between the two link prompts. All windows share
   // one coordinator and one registration, even when the first scene closes.
@@ -189,12 +190,22 @@ import SwiftUI
     let catalog = InterfaceCatalog()
     private(set) var adapter: AppleSession?
     private var coordinator: SessionCoordinator?
+    private static let logger = Logger(subsystem: "dev.unwired.mail", category: "startup")
 
     private func openInstallation() async {
       guard adapter == nil else { return }
+      #if os(iOS)
+        var signedOut = false
+      #endif
       do {
         let opened = try await AppleSession(
           window: { [weak self] in self?.window },
+          signedOut: {
+            #if os(iOS)
+              signedOut = true
+              if adapter == nil { mobile.showSignIn() }
+            #endif
+          },
           withdrawNotifications: { [weak self] connection in
             self?.refresh?.retire()
             self?.refresh = nil
@@ -202,10 +213,19 @@ import SwiftUI
           })
         guard adapter == nil else { return }
         adapter = opened
+        #if os(iOS)
+          mobile.startupFailure = nil
+        #endif
         coordinator = SessionCoordinator(opened)
       } catch {
-        // The next activation or wake opens it again.
-        reporting.record(error)
+        guard adapter == nil else { return }
+        let failure = error as? AppleSession.StartupFailure ?? .unexpected
+        #if os(iOS)
+          guard UIApplication.shared.isProtectedDataAvailable else { mobile.lock(); return }
+          mobile.openFailed(failure, signedOut: signedOut)
+        #endif
+        Self.logger.error("Could not open installation: \(failure.rawValue, privacy: .public)")
+        reporting.record(SessionFailure.unavailable)
       }
     }
 
