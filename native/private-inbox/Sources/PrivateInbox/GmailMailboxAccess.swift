@@ -191,6 +191,7 @@ public struct MailboxSnapshot: Sendable {
     case metadata(message: String)
     case body(message: String, part: String?)
     case modify(message: String, add: [String], remove: [String])
+    case importMessage(Data, labels: [String])
   }
 
   public func acceptedAliases() async throws -> [String] {
@@ -254,7 +255,9 @@ public struct MailboxSnapshot: Sendable {
         }
       case .metadata(let message):
         guard Self.validMessage(message) else { throw PrivateInboxError.unavailable }
-        let headers = ["From", "Subject", "To", "Cc", "Bcc", "Content-Type", "List-Id"]
+        let headers = [
+          "From", "Subject", "To", "Cc", "Bcc", "Content-Type", "List-Id", "Message-ID",
+        ]
         result = try await read(
           "messages/\(message)",
           [URLQueryItem(name: "format", value: "metadata")]
@@ -263,6 +266,10 @@ public struct MailboxSnapshot: Sendable {
         result = try await store.gmailModify(
           message: message, add: add, remove: remove,
           connection: connection, address: owner.address, generation: generation)
+      case .importMessage(let bytes, let labels):
+        result = try await store.gmailImport(
+          message: bytes, labels: labels, connection: connection, address: owner.address,
+          generation: generation)
       }
       guard let status = result["status"] as? Int, let body = result["body"] as? String else {
         throw PrivateInboxError.unavailable
@@ -288,6 +295,17 @@ extension GmailMailboxAccess {
     case read(String)
     case modify(String, read: Bool? = nil, folder: String? = nil, categories: [String]? = nil)
     case category([String: String])
+    case importMIME(folder: String, message: Data)
+  }
+
+  // The connection's grant imports mail into its folders. A work or school account without it
+  // asks Microsoft once this session, without a prompt; only an administrator can grant it.
+  public func importsMIME() async -> Bool {
+    guard isMicrosoft else { return false }
+    return
+      (try? await perform(preflight: false) {
+        try await store.graphImports(connection: connection, address: owner.address, gate: gate)
+      }) == true
   }
 
   public func graph(_ request: GraphRequest) async throws -> (status: Int, body: String) {
@@ -307,6 +325,10 @@ extension GmailMailboxAccess {
         result = try await store.graphChangeCategory(
           change: change, connection: connection,
           address: owner.address, generation: generation)
+      case .importMIME(let folder, let message):
+        result = try await store.graphImport(
+          folder: folder, message: message, connection: connection, address: owner.address,
+          generation: generation)
       }
       guard let status = result["status"] as? Int, let body = result["body"] as? String else {
         throw PrivateInboxError.unavailable
@@ -315,7 +337,18 @@ extension GmailMailboxAccess {
     }
   }
 
+  // A message's original bytes: Gmail's raw format, or Microsoft's MIME through `$value`.
   public func source(id: String) async throws -> Data {
+    if isMicrosoft {
+      guard id.range(of: #"^[\w=-]{1,512}$"#, options: .regularExpression) != nil else {
+        throw PrivateInboxError.mailboxInvalidated
+      }
+      return try await perform(preflight: false) {
+        try await store.graphSource(
+          message: id, connection: connection, address: owner.address, generation: generation,
+          gate: gate)
+      }
+    }
     guard provider == .gmail, Self.validMessage(id) else {
       throw PrivateInboxError.mailboxInvalidated
     }

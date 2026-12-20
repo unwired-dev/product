@@ -213,6 +213,7 @@ extension MailboxWorker {
     if imap != nil {
       var local = try IMAPState.decode(base.document)
       local.pending = nil
+      local.transfers = nil
       state = local.snapshot()
     } else {
       var local = try InboxState.decode(base.document, owner: owner, graph: graph != nil)

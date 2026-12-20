@@ -25,6 +25,15 @@
     private var bodies = [String: String]()
     private(set) var writes = 0
     private(set) var bytes: Data?
+    // A move's source bytes by message ID, and whether the grant takes imported mail.
+    private(set) var rawSources = [String: Data]()
+    func supplyRaw(_ id: String, _ bytes: Data) { rawSources[id] = bytes }
+    private var importGrant = false
+    func grantImport() { importGrant = true }
+    func importsMIME() -> Bool { importGrant }
+    private(set) var imports = 0
+    private var loseImportReply = false
+    func loseImport() { loseImportReply = true }
 
     init(messages: Int = 4, pageSize: Int = 2, scope: MailboxScope? = nil, junk: Bool = false)
       throws
@@ -59,7 +68,7 @@
         let deliverAfterDelta = false
         let draft = false
         for await (const line of createInterface({input:process.stdin})) {
-          const {url,change,command,document,cache} = JSON.parse(line)
+          const {url,change,command,document,cache,imported} = JSON.parse(line)
           try {
             if (document) await Effect.runPromise(decodeDocument(document))
             if (cache && decodeBodyDocument(cache)._tag !== 'Some') throw Error('Invalid body cache')
@@ -106,6 +115,11 @@
             if (refuseFiles && url?.includes('/attachments?')) {
               refuseFiles = false
               console.log(JSON.stringify({status:403,body:''}))
+              continue
+            }
+            if (imported) {
+              console.log(JSON.stringify(graph.importMime(imported.folder,
+                Buffer.from(imported.raw,'base64').toString('latin1'))))
               continue
             }
             const result = url ? await graph.native.graphRequest(url,{})
@@ -192,6 +206,14 @@
       case .createCategory, .recolorCategory, .deleteCategory:
         writes += 1
         return try settingsReply()
+      case .importMIME(let folder, let message):
+        imports += 1
+        let reply = try send(["imported": ["folder": folder, "raw": message.base64EncodedString()]])
+        if loseImportReply {
+          loseImportReply = false
+          throw .unavailable
+        }
+        return reply
       }
       writes += 1
       return try send(["change": change])
@@ -252,6 +274,13 @@
     }
 
     func discard(_ file: String) { bytes = nil }
+  }
+
+  extension Outlook: GmailSource {
+    func source(id: String) throws -> Data {
+      guard let raw = rawSources[id] else { throw MailboxFailure.unavailable }
+      return raw
+    }
   }
 
   private func snapshot(_ inbox: MailboxWorker.Inbox) async throws -> MailboxWorker.Snapshot {

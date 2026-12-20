@@ -1,3 +1,5 @@
+import Foundation
+
 // Each capability belongs to a single registration and connection incarnation.
 public struct MailboxScope: Sendable, Hashable {
   public struct Account: Sendable, Hashable { public let id: String }
@@ -86,6 +88,9 @@ public enum GmailRequest: Sendable {
   case metadata(GmailMessageID)
   case body(GmailMessageID, part: String?)
   case modify(GmailMessageID, add: [String], remove: [String])
+  // A message moved from another connection, byte for byte, with the labels it arrives under.
+  // The bytes are never stored or logged.
+  case importMessage(Data, labels: [String])
 }
 
 public struct GmailReply: Sendable {

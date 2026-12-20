@@ -31,6 +31,14 @@ account and its Inbox:
 | Tenant restriction, admin consent required, or no Outlook mailbox | **Microsoft mail is unavailable for this account**          |
 | Network or Microsoft service failure                              | **Mailbox access was interrupted**; retry resumes           |
 
+Sign-in never asks for `Mail-Advanced.ReadWrite`, the scope Graph's beta `importMime`
+needs to take a message moved from another connection. Only a tenant administrator can
+grant it, and personal Microsoft accounts cannot hold it. A work or school connection
+asks for it at most once per app session by refreshing its tokens without a prompt,
+which succeeds only after an administrator has consented for the app; a refusal changes
+nothing. Only a connection holding it offers its folders as Move destinations
+([provider ADR](adr/providers.md#amendment--2026-12-18-move-to-another-providers-mailbox-connection)).
+
 Each outcome keeps the Product Account and offers retry or another provider,
 including after relaunch. Once connected, Settings' **Email Accounts**
 lists Gmail and Microsoft connections together and offers **Add a Microsoft Mailbox**
@@ -478,7 +486,10 @@ Register a public-client application in Microsoft Entra ID that accepts personal
 Microsoft accounts and work or school accounts. Add the iOS/macOS redirect URI
 `msauth.dev.unwired.mail://auth`, which both hosts share through the
 `dev.unwired.mail` bundle ID, and the delegated Microsoft Graph permissions
-`User.Read`, `Mail.ReadWrite` and `Mail.Send`. Set the application ID when generating each host:
+`User.Read`, `Mail.ReadWrite` and `Mail.Send`. To let work or school accounts' folders take
+messages moved from another connection, also add `Mail-Advanced.ReadWrite`, and have each
+tenant's administrator grant admin consent for it; without that consent the folders are
+simply not offered. Set the application ID when generating each host:
 
 ```sh
 UNWIRED_MICROSOFT_CLIENT_ID='<application (client) ID>' \

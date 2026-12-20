@@ -42,6 +42,21 @@ enum MailboxSettingsAccess: String {
   // One byte `range` of a file to an attachment upload session's URL, which carries its own
   // authorization, so no token is sent. HTTP failures are returned, not thrown.
   func upload(url: URL, body: Data, range: String) async throws -> (Int, Data)
+  // Whether the authorization grants Graph's import of moved mail, or could ask for it without a
+  // prompt: only a work or school account can hold it.
+  func importGrant(_ credential: Data) -> ImportGrant
+  // The authorization refreshed without a prompt to also grant the import, which Microsoft allows
+  // only once an administrator consented; a refusal throws and changes nothing saved.
+  func extendImport(_ credential: Data) async throws -> MicrosoftMailIdentity
+}
+
+enum ImportGrant { case granted, askable, never }
+
+extension MicrosoftMailProvider {
+  func importGrant(_ credential: Data) -> ImportGrant { .never }
+  func extendImport(_ credential: Data) async throws -> MicrosoftMailIdentity {
+    throw RegistrationError.unavailable
+  }
 }
 
 // The tokens a Microsoft Mailbox Connection keeps as its credential.
@@ -50,6 +65,22 @@ struct MicrosoftTokens: Codable {
   let refreshToken: String
   let expiresAt: Date
   let scopes: [String]
+
+  // Graph's import of a moved message, which needs the administrator-granted import scope.
+  var importsMail: Bool {
+    scopes.contains { $0.lowercased().hasSuffix(GraphMailProvider.importScope.lowercased()) }
+  }
+
+  // A work or school account: its Graph token names an organization's tenant. A personal account's
+  // token is opaque or names the consumer tenant.
+  var workOrSchool: Bool {
+    let parts = accessToken.split(separator: ".")
+    guard parts.count == 3, let payload = Data(base64URLEncoded: String(parts[1])),
+      let claims = (try? JSONSerialization.jsonObject(with: payload)) as? [String: Any],
+      let tenant = claims["tid"] as? String
+    else { return false }
+    return !tenant.isEmpty && tenant.lowercased() != "9188040d-6c67-4c5b-b112-36a45d0f9da0"
+  }
 
   var identity: MicrosoftMailIdentity {
     get throws {
@@ -65,6 +96,9 @@ struct MicrosoftTokens: Codable {
 @MainActor final class GraphMailProvider: MicrosoftMailProvider {
   // Reading, organizing and sending mail.
   static let scopes = "offline_access User.Read Mail.ReadWrite Mail.Send"
+  // Importing a moved message into a folder (Graph's beta importMime). Never part of an interactive
+  // sign-in: it needs an administrator's consent, and personal accounts cannot hold it.
+  nonisolated static let importScope = "Mail-Advanced.ReadWrite"
   // A connection authorized before organizing or sending keeps working with its grant: a refresh
   // may ask only for scopes already granted, and authorizing again asks for all of them. A granted
   // mailbox settings scope stays, so reading automatic replies survives a refresh.
@@ -73,6 +107,7 @@ struct MicrosoftTokens: Codable {
     return
       (["offline_access", "User.Read", has("mail.readwrite") ? "Mail.ReadWrite" : "Mail.Read"]
       + (has("mail.send") ? ["Mail.Send"] : [])
+      + (has(importScope.lowercased()) ? [importScope] : [])
       + (has("mailboxsettings.readwrite")
         ? ["MailboxSettings.ReadWrite"]
         : has("mailboxsettings.read") ? ["MailboxSettings.Read"] : []))
@@ -135,10 +170,42 @@ struct MicrosoftTokens: Codable {
     let tokens = try JSONDecoder().decode(MicrosoftTokens.self, from: credential)
     // A token valid for a few more minutes serves this request without asking Microsoft.
     if tokens.expiresAt.timeIntervalSince(now()) > 300 { return try tokens.identity }
+    func renew(_ scopes: [String]) async throws -> MicrosoftMailIdentity {
+      try await exchange(
+        [
+          "client_id": clientID, "grant_type": "refresh_token",
+          "refresh_token": tokens.refreshToken, "scope": Self.refreshScopes(scopes),
+        ], previous: tokens
+      ).identity
+    }
+    do { return try await renew(tokens.scopes) } catch let error as RegistrationError
+      where tokens.importsMail && [.gmailUnavailable, .unavailable].contains(error)
+    {
+      // An administrator can withdraw the import grant, and Microsoft then refuses the refresh
+      // or its scope; the mail grant stays.
+      return try await renew(
+        tokens.scopes.filter { !$0.lowercased().hasSuffix("mail-advanced.readwrite") })
+    }
+  }
+
+  func importGrant(_ credential: Data) -> ImportGrant {
+    guard let tokens = try? JSONDecoder().decode(MicrosoftTokens.self, from: credential) else {
+      return .never
+    }
+    // The copy's read state and its Undo write as Mail.ReadWrite does.
+    guard tokens.scopes.contains(where: { $0.lowercased().hasSuffix("mail.readwrite") }) else {
+      return .never
+    }
+    return tokens.importsMail ? .granted : tokens.workOrSchool ? .askable : .never
+  }
+
+  func extendImport(_ credential: Data) async throws -> MicrosoftMailIdentity {
+    let tokens = try JSONDecoder().decode(MicrosoftTokens.self, from: credential)
     return try await exchange(
       [
         "client_id": clientID, "grant_type": "refresh_token",
-        "refresh_token": tokens.refreshToken, "scope": Self.refreshScopes(tokens.scopes),
+        "refresh_token": tokens.refreshToken,
+        "scope": Self.refreshScopes(tokens.scopes) + " " + Self.importScope,
       ], previous: tokens
     ).identity
   }

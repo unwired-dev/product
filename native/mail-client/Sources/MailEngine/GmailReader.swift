@@ -473,3 +473,75 @@ extension GmailReader {
       arrivals: delta.arrivals)
   }
 }
+
+// Gmail as the destination of a move from another connection (ADR 0015, cross-provider Move).
+extension GmailReader {
+  struct Copy: Equatable {
+    let id: String
+    let thread: ProviderThread.ID
+  }
+
+  // Gmail holds a message with this Message-ID under any label, in Spam or in Trash.
+  func holds(_ messageID: String) async throws -> Bool {
+    let query = "rfc822msgid:\(messageID) in:anywhere"
+    let listing: Listing = try decode(await transport.request(.search(query)))
+    return !(listing.messages ?? []).isEmpty
+  }
+
+  // Nil is a definite refusal: Gmail imported nothing.
+  func importCopy(_ bytes: Data, labels: [String]) async throws -> Copy? {
+    struct Imported: Decodable {
+      let id: String
+      let threadId: ProviderThread.ID
+    }
+    let reply = try await transport.request(.importMessage(bytes, labels: labels))
+    if [400, 404, 413].contains(reply.status) { return nil }
+    let value: Imported = try decode(reply)
+    guard value.id.wholeMatch(of: #/[0-9A-Za-z]+/#) != nil else {
+      throw MailboxFailure.unavailable
+    }
+    return Copy(id: value.id, thread: value.threadId)
+  }
+
+  // The messages with this Message-ID that Gmail added after `start` and still holds. Nil when
+  // Gmail no longer keeps that history, or it is too long to read, so nothing can be proven.
+  func added(after start: String, messageID: String) async throws -> [Copy]? {
+    var cursor = start
+    var ids = Set<String>()
+    while true {
+      let reply = try await transport.request(.history(after: cursor))
+      if reply.status == 404 { return nil }
+      let page: History = try decode(reply)
+      let records = page.history ?? []
+      guard var last = UInt64(cursor), let end = UInt64(page.historyId), end >= last,
+        page.nextPageToken == nil || !records.isEmpty
+      else { throw MailboxFailure.unavailable }
+      for record in records {
+        guard let id = UInt64(record.id), id > last, id <= end else {
+          throw MailboxFailure.unavailable
+        }
+        last = id
+        ids.formUnion((record.messagesAdded ?? []).map(\.message.id))
+      }
+      guard ids.count <= 200 else { return nil }
+      guard page.nextPageToken != nil else { break }
+      cursor = String(last)
+    }
+    var copies = [Copy]()
+    for id in ids.sorted() {
+      guard id.wholeMatch(of: #/[0-9A-Za-z]+/#) != nil else { throw MailboxFailure.unavailable }
+      let reply = try await reads.metadata(
+        GmailMessageID(scope: transport.scope, id: id, threadId: nil), on: transport)
+      if reply.status == 404 { continue }
+      let value: Metadata = try decode(reply)
+      let header = value.payload?.headers?.filter { $0.name.lowercased() == "message-id" }
+      guard value.id == id, header?.count == 1,
+        header?.first?.value.trimmingCharacters(in: .whitespaces) == "<\(messageID)>"
+      else { continue }
+      copies.append(Copy(id: id, thread: value.threadId))
+    }
+    return copies
+  }
+
+  func message(_ id: String) async throws -> InboxMessage? { try await fetch([id]).first }
+}

@@ -38,6 +38,7 @@ public protocol AttachmentExport: AttachmentStore {
   func exportURL(_ file: String) async throws -> URL
 }
 
+// A Gmail or Microsoft connection serves a message's original RFC 5322 bytes.
 public protocol GmailSource: AttachmentStore {
   func source(id: String) async throws -> Data
 }
