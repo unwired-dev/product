@@ -463,8 +463,9 @@ import Observation
       let worker =
         movable
         ? MailboxWorker(
-          mailbox: DesignGmail(store, scope: provider.scope), profile: fixture.rawValue)
-        : MailboxWorker(mailbox: store, profile: fixture.rawValue)
+          mailbox: DesignGmail(store, scope: provider.scope), profile: fixture.rawValue,
+          readsOpenedViews: false)
+        : MailboxWorker(mailbox: store, profile: fixture.rawValue, readsOpenedViews: false)
       connections.append(
         InboxConnection(address: fixture.address, worker: worker, assistance: assistance) {
           await store.reconnect()
