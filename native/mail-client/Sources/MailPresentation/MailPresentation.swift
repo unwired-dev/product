@@ -159,17 +159,25 @@ import Observation
     }
     window = coordinator
     do {
-      try await coordinator.observe(view, pins: pins, query: query, initialPages: initialPages) {
-        [weak self] value, ready in
+      try await coordinator.observe(
+        view, pins: pins, query: query, initialPages: initialPages,
+        openResult: { [weak self] in self?.selection }
+      ) { [weak self] value, ready in
         guard let self, window === coordinator else { return }
-        let subject = selected?.message.subject
+        let previous = selected
         snapshot = value
         if value.refused { failed = true }
         loadedQuery = query
         if let id = restoring(value) { select(id) }
         if !saving { archived = ready }
-        if subject != selected?.message.subject { assistance?.cancel() }
+        if previous?.message.subject != selected?.message.subject { assistance?.cancel() }
         if selection != nil && selected == nil { select(nil) }
+        // A read in any window and its acknowledgement both advance the retained row.
+        if let row = selected, previous?.id == row.id,
+          previous?.unreadSearchRevision != row.unreadSearchRevision
+        {
+          reopenReader(row.id)
+        }
         readOpened()
       }
     } catch {
@@ -213,10 +221,10 @@ import Observation
     if let window, let previous = selection, previous != id {
       Task { await window.release(previous) }
     }
-    if let window, let query = loadedQuery, !query.isEmpty,
-      let scope = (id ?? selection)?.thread.scope
-    {
-      Task { await window.recheckBodies(in: scope) }
+    if let window, let query = loadedQuery, !query.isEmpty {
+      // Switching mailboxes also ends the unread exception in the previous list.
+      let scopes = Set([selection, id].compactMap { $0?.thread.scope })
+      Task { for scope in scopes { await window.recheckBodies(in: scope) } }
     }
     assistance?.cancel()
     readerFailed = false
@@ -234,14 +242,24 @@ import Observation
     }
     // Trying the reader again keeps its opening, which may have marked the message already.
     if opening?.id != id { open(id) }
+    loadReader(id, in: window)
+  }
+
+  // A read can overtake the first body request. Restart it from the current row. When the
+  // message is already visible, only its revision-bound actions need a new context.
+  private func loadReader(_ id: MailboxProjection.ID, in window: SearchCoordinator) {
+    let previous = presentation
+    readerFailed = false
+    reader?.cancel()
     reader = Task { [weak self] in
       do {
         if let transfer = self?.transfer {
-          let result = try await window.presentation(id, transfer: transfer)
+          let result = try await window.presentation(id, refreshing: previous, transfer: transfer)
           guard !Task.isCancelled else { await result.close(); return }
           self?.presentation = result
           self?.body = result.body
           self?.readOpened()
+          await previous?.close()
         } else {
           let result = try await window.reader(id)
           if !Task.isCancelled {
@@ -250,7 +268,18 @@ import Observation
           }
         }
       } catch {
-        if !Task.isCancelled { self?.readerFailed = true }
+        guard !Task.isCancelled else { return }
+        if let failure = error as? MailboxFailure, failure == .invalidated || failure == .conflict,
+          let row = self?.selected, await window.refreshIfSuperseded(row)
+        {
+          return
+        }
+        guard !Task.isCancelled, let self else { return }
+        // Keep the selection, but retire actions we could not validate and offer Try Again.
+        presentation = nil
+        body = nil
+        readerFailed = true
+        await previous?.close()
       }
     }
   }
@@ -319,27 +348,17 @@ import Observation
     reading = Task {
       let pinned = try? await window.readOpened(row.id)
       if self.window === window { await window.settleActions(in: row.id.thread.scope) }
-      if pinned == true { reopenReader(row.id) }
+      if pinned == true && selected?.unreadSearchRevision == nil { reopenReader(row.id) }
       guard self.opening?.id == row.id, self.opening?.ended == false else { return }
       if pinned != nil { endOpening() } else { self.opening?.marking = false }
     }
   }
 
-  // A reader opened from a row pinned to a mailbox revision, as in search, Pins or a folder,
-  // stops working once the automatic read moves that revision on. Open it again from the current
-  // row and swap it in without clearing what is shown; the document view keeps its page.
   private func reopenReader(_ id: MailboxProjection.ID) {
-    guard selection == id, presentation != nil, let window, let transfer else { return }
-    reader = Task { [weak self] in
-      guard let result = try? await window.presentation(id, transfer: transfer) else { return }
-      guard let self, !Task.isCancelled, selection == id, let previous = presentation else {
-        await result.close()
-        return
-      }
-      presentation = result
-      body = result.body
-      await previous.close()
+    guard selection == id, let window, !readerFailed, body == nil || presentation != nil else {
+      return
     }
+    loadReader(id, in: window)
   }
 
   func acknowledgeFailure() {
@@ -405,8 +424,7 @@ import Observation
       Task { @MainActor in notices?.spamRejected = true }
     }
     apply(action, in: id.thread.scope) { window in
-      try await window.select([id])
-      return try await window.apply(action, reportSpamFailure: report)
+      try await window.apply(action, to: row, reportSpamFailure: report)
     }
   }
 

@@ -266,15 +266,20 @@ func mobileInboxMovesIntoAnotherConnectionAndUndoes() async throws {
 
 // An iCloud connection that also serves its messages' original bytes, as the vault's IMAP source
 // does. The bytes of every message are `original`.
-private actor ICloudSource: IMAPTransport, GmailHistoryStore, IMAPBodyStore, MessageSource {
+actor ICloudSource: IMAPTransport, GmailHistoryStore, IMAPBodyStore, MessageSource {
   let server: IMAPFixture
   nonisolated let scope: MailboxScope
   nonisolated let isIMAP = true
   nonisolated let imapChoices: [String: String] = [:]
   private(set) var reads = [IMAPMessageID]()
+  private let bytes: Data
+  private let firstFailure: MailboxFailure?
+  private var validationFailures = 0
 
-  init(_ server: IMAPFixture) {
+  init(_ server: IMAPFixture, bytes: Data = original, firstFailure: MailboxFailure? = nil) {
     self.server = server
+    self.bytes = bytes
+    self.firstFailure = firstFailure
     scope = server.scope
   }
 
@@ -300,10 +305,17 @@ private actor ICloudSource: IMAPTransport, GmailHistoryStore, IMAPBodyStore, Mes
   func closeIMAP(_ session: IMAPSession.ID) async { await server.closeIMAP(session) }
 
   func source() -> any MessageSource { self }
-  func validate() {}
+  func failValidations(_ count: Int) { validationFailures = count }
+  func validate() throws(MailboxFailure) {
+    if validationFailures > 0 {
+      validationFailures -= 1
+      throw .invalidated
+    }
+  }
   func read(_ message: IMAPMessageID) throws(MailboxFailure) -> MIMEInput {
     reads.append(message)
-    do { return try MIMEInput(message: message, bytes: original) } catch { throw .unavailable }
+    if let firstFailure, reads.count == 1 { throw firstFailure }
+    do { return try MIMEInput(message: message, bytes: bytes) } catch { throw .unavailable }
   }
   func save(name: String, bytes: Data, message: String, protecting: Set<String>)
     throws(MailboxFailure) -> String

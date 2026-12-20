@@ -266,29 +266,32 @@ extension MailboxWorker {
     }
     let (body, files, failure, calendar, headers) = try await content(row, in: inbox, actions: true)
     try validate(row, in: inbox)
-    var downloads: MessageReader.Downloads?
+    return MessageReader(
+      body: body, sender: row.message.address, attachments: files,
+      attachmentFailure: failure, downloads: downloads(for: row, in: inbox), context: context,
+      calendar: calendar, headers: headers, transfer: transfer
+    ) {
+      _ = try await self.bodyAccess(row, in: inbox)
+    }
+  }
+
+  func downloads(for row: Row, in inbox: Inbox) -> MessageReader.Downloads? {
     if let graph {
-      downloads = .init(store: graph.transport) {
+      return .init(store: graph.transport) {
         try await graph.download($0, message: row.message.id)
       }
     } else if imap == nil, mailbox is any GmailTransport,
       let store = mailbox as? any AttachmentStore
     {
-      downloads = .init(store: store) { descriptor in
+      return .init(store: store) { descriptor in
         try await self.downloadGmail(descriptor, row: row, in: inbox)
       }
     } else if imap == nil, let source = mailbox as? any GmailSource {
-      downloads = .init(store: source) { descriptor in
+      return .init(store: source) { descriptor in
         let mime = try await MIMEMessage(bytes: source.source(id: row.message.id))
         return try mime.download(descriptor)
       }
     }
-    return MessageReader(
-      body: body, sender: row.message.address, attachments: files,
-      attachmentFailure: failure, downloads: downloads, context: context, calendar: calendar,
-      headers: headers, transfer: transfer
-    ) {
-      _ = try await self.bodyAccess(row, in: inbox)
-    }
+    return nil
   }
 }

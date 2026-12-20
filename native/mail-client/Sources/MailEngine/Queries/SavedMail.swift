@@ -86,7 +86,7 @@ extension MailboxWorker {
       var available: Bool?
       if let query {
         try Task.checkCancellation()
-        guard query.selects(message) else { continue }
+        guard query.selects(.init(row, scope: scope, profile: owner.profile)) else { continue }
         var body: String?
         do {
           body = try await cachedBody(message.id, readOnly: true)?.searchable
@@ -102,7 +102,12 @@ extension MailboxWorker {
         }
         guard query.matches(message, body: body) else { continue }
       }
-      result.rows.append(.init(row, scope: scope, profile: owner.profile, savedBody: available))
+      var entry = MailboxProjection.Row(
+        row, scope: scope, profile: owner.profile, savedBody: available)
+      if query?.unreadOnly == true {
+        entry.unreadSearchRevision = row.searchRevision
+      }
+      result.rows.append(entry)
     }
     if scan || coverage.revealed > 0 { try await validateScan(base) }
     if !coverage.failedFolders.isEmpty { coverage.complete = false }

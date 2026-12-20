@@ -135,15 +135,22 @@ public actor SearchCoordinator {
 
   private func localMail(
     _ view: MailView, source: Source, filter: SavedQuery?, pins: Set<MailboxProjection.PinID>,
-    token: UUID, pages: Int = 0, previous: MailboxProjection? = nil
+    token: UUID, pages: Int = 0, previous: MailboxProjection? = nil,
+    openResult: @MainActor @Sendable () -> MailboxProjection.ID? = { nil }
   ) async throws -> MailboxProjection {
     let scope = source.worker.scope
     let threads = Set(pins.filter { $0.scope == scope && $0.profile == profile }.map(\.key))
     for attempt in 0...1 {
       try check(token)
       do {
+        var query = filter
+        if query?.unreadOnly == true, let id = await openResult(),
+          previous?.rows.contains(where: { $0.id == id }) == true
+        {
+          query?.openResult = id
+        }
         return try await source.worker.saved(
-          view, in: source.inbox, query: filter, pins: threads,
+          view, in: source.inbox, query: query, pins: threads,
           pages: pages, previous: previous)
       } catch MailboxFailure.conflict where attempt == 0 { continue }
     }
@@ -250,12 +257,43 @@ public actor SearchCoordinator {
     try await read(id) { try await $0.reader($1, in: $2) }
   }
 
+  // A local commit can invalidate a reader request before its snapshot reaches the window.
+  // An expunged IMAP message also reports invalidation, even with no new local revision.
+  package func refreshIfSuperseded(_ row: MailboxProjection.Row) async -> Bool {
+    guard let revision = row.unreadSearchRevision, let source = sources[row.id.thread.scope]
+    else { return false }
+    do {
+      let (saved, _, _) = try await source.worker.savedState(view, in: source.inbox)
+      return saved.revision.number > revision
+    } catch MailboxFailure.deviceRevoked {
+      _ = await revoke()
+      return false
+    } catch { return false }
+  }
+
   package func presentation(
-    _ id: MailboxProjection.ID, transfer: @escaping @Sendable () -> any RemoteImages
+    _ id: MailboxProjection.ID, refreshing previous: MessageReader? = nil,
+    transfer: @escaping @Sendable () -> any RemoteImages
   )
     async throws -> MessageReader
   {
-    try await read(id) { try await $0.presentation($1, in: $2, transfer: transfer) }
+    if let previous {
+      func refresh() async throws -> MessageReader {
+        try await read(id) { _, row, inbox in
+          try await previous.refreshed(for: row, in: inbox)
+        }
+      }
+      // Recheck the latest row once without downloading the message again.
+      do { return try await refresh() } catch MailboxFailure.invalidated, MailboxFailure.conflict,
+        MailboxFailure.unavailable
+      {
+        try Task.checkCancellation()
+        return try await refresh()
+      }
+    }
+    return try await read(id) { worker, row, inbox in
+      try await worker.presentation(row, in: inbox, transfer: transfer)
+    }
   }
 
   private func read<T: Sendable>(
@@ -371,6 +409,21 @@ public actor SearchCoordinator {
       !status.cacheOnly, status.failure == nil, let source = sources[row.id.thread.scope]
     else { return nil }
     return (row, source)
+  }
+
+  /// A reader command names the change offered when the person chose it. An automatic read
+  /// may have made that same change while the command waited for the mailbox.
+  package func apply(
+    _ action: Action, to row: MailboxProjection.Row,
+    reportSpamFailure: @Sendable @escaping () -> Void
+  ) async throws -> Outcome {
+    if action == .toggleRead, let latest = current.row(row.id),
+      latest.message.unread != row.message.unread
+    {
+      return Outcome()
+    }
+    try select([row.id])
+    return try await apply(action, reportSpamFailure: reportSpamFailure)
   }
 
   public func apply(_ action: Action, reportSpamFailure: (@Sendable () -> Void)? = nil) async throws
@@ -566,7 +619,8 @@ extension SearchCoordinator {
 
   package func observe(
     _ view: MailView, pins: Set<MailboxProjection.PinID>, query: String = "",
-    initialPages: Int = 0, show: @MainActor @Sendable (MailboxProjection, Bool) -> Void
+    initialPages: Int = 0, openResult: @MainActor @Sendable () -> MailboxProjection.ID?,
+    show: @MainActor @Sendable (MailboxProjection, Bool) -> Void
   ) async throws {
     guard observer == nil else { throw MailboxFailure.conflict }
     self.view = view
@@ -658,10 +712,10 @@ extension SearchCoordinator {
           do {
             parts[scope] = try await localMail(
               view, source: source, filter: filter, pins: pins, token: token,
-              pages: pages, previous: parts[scope])
-          } catch MailboxFailure.conflict where filter == nil && parts[scope] != nil {
-            // A newer snapshot will rebuild the revealed range. Don't clear
-            // the window's selection while commits overtake the segment reads.
+              pages: pages, previous: parts[scope], openResult: openResult)
+          } catch MailboxFailure.conflict where parts[scope] != nil {
+            // The read and its acknowledgement can overtake both scans. Keep the last
+            // projection until the newer snapshot arrives so the reader stays open.
             continue
           } catch MailboxFailure.deviceRevoked {
             throw await revoke()

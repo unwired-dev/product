@@ -375,8 +375,11 @@ Servers** and **Try Again** are system buttons
   the result is in, whatever view the search started from: the Inbox's for mail in the
   Inbox, Restore for mail in Spam or Trash, All Mail's for other Gmail mail (no Archive), and its
   folder's for Microsoft and IMAP mail. Opening a result follows the Mail Profile's **Mark as Read**
-  setting, as opening listed mail does. A change shows at once and is saved and sent like any organizing change; the
-  row then shows what the mail server confirmed, and a result the change takes out of the
+  setting, as opening listed mail does. In the Swift client, an `is:unread` result stays open
+  and listed after an automatic read or **Mark as Read** in the reader. Its row shows it as
+  read until you leave the message or change the search. A change shows at once and is saved
+  and sent like any organizing change. The row then shows what the mail server confirmed,
+  and a result the change takes out of the
   place it was found in, such as one deleted or reported as spam, leaves the open search
   ([#3683](https://github.com/unwired-dev/product/issues/3683)).
 - **Failures.** Each mailbox that Gmail could not search says why, naming the mailbox
