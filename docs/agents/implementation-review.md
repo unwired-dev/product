@@ -245,8 +245,9 @@ and React's [optimistic update examples](https://react.dev/reference/react/useOp
 The Figma file already covers most of the app, so only a big change needs new
 frames and the user's approval. Implementing existing frames needs neither.
 
-- **Big:** a new screen, flow or component, or a rearranged layout. A request
-  for a visual design or a Figma proposal also counts as big.
+- **Big:** a new screen, flow or component, or a rearranged layout, that the
+  approved frames do not show; a change to a design token's value; a request
+  for a visual design or a Figma proposal.
 - **Small:** everything else, such as copy, an icon, a value, a spacing, or a
   state built from existing components and tokens. Build it from DESIGN.md and
   the nearest approved frame, without new frames. In the PR, name that frame and
@@ -256,7 +257,7 @@ frames and the user's approval. Implementing existing frames needs neither.
 When unsure, treat the change as big. A change to a privacy guarantee or an
 accepted ADR still waits for the owner's [decision](#decisions), whatever its size.
 
-For a big change:
+For a big change, do the following:
 
 1. Read [DESIGN.md](../../DESIGN.md). In the
    [Unwired Mail — Design](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T)
