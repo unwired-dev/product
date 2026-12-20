@@ -172,9 +172,9 @@ import Observation
         if !saving { archived = ready }
         if previous?.message.subject != selected?.message.subject { assistance?.cancel() }
         if selection != nil && selected == nil { select(nil) }
-        // A read in any window and its acknowledgement both advance the retained row.
+        // A mailbox commit can advance the open row even when another message changed.
         if let row = selected, previous?.id == row.id,
-          previous?.unreadSearchRevision != row.unreadSearchRevision
+          previous?.readerRevision != row.readerRevision
         {
           reopenReader(row.id)
         }
@@ -201,10 +201,12 @@ import Observation
   /// selection changed since `selections` read `since`, as when the person opened or left a
   /// message meanwhile. Returns whether the saved mail has it.
   func reveal(_ id: String, thread: Bool, in scope: MailboxScope, since: Int) async -> Bool {
-    guard let window, let found = await window.hold(id, thread: thread, in: scope) else {
+    guard !Task.isCancelled, let window,
+      let found = await window.hold(id, thread: thread, in: scope)
+    else {
       return false
     }
-    if self.window === window && selections == since {
+    if !Task.isCancelled && self.window === window && selections == since {
       select(found)
     } else if selection != found {
       await window.release(found)
@@ -348,7 +350,7 @@ import Observation
     reading = Task {
       let pinned = try? await window.readOpened(row.id)
       if self.window === window { await window.settleActions(in: row.id.thread.scope) }
-      if pinned == true && selected?.unreadSearchRevision == nil { reopenReader(row.id) }
+      if pinned == true && selected?.readerRevision == nil { reopenReader(row.id) }
       guard self.opening?.id == row.id, self.opening?.ended == false else { return }
       if pinned != nil { endOpening() } else { self.opening?.marking = false }
     }

@@ -242,7 +242,9 @@ struct InboxFilter: Equatable {
   var searchFocused = false
   var searching = false {
     didSet {
-      if !searching {
+      if searching {
+        cancelReveal()
+      } else {
         query = ""
         searchAll = false
       }
@@ -395,7 +397,7 @@ struct InboxFilter: Equatable {
   private var retired = false
   private var pending: Route?
   private var requested: (id: String, thread: Bool)?
-  private var revealing = 0
+  @ObservationIgnored private(set) var revealTask: Task<Void, Never>?
   private var restored: String?
 
   public init(
@@ -463,6 +465,7 @@ struct InboxFilter: Equatable {
 
   public func retire() {
     retired = true
+    cancelReveal()
     composer?.tearDown()
     pending = nil
     inbox.select(nil)
@@ -493,13 +496,15 @@ struct InboxFilter: Equatable {
       inbox.select(row?.id)
       failure = false
       guard row == nil else { return }
-      // Older or moved mail is not listed. Look it up in the connection's saved mail.
-      revealing += 1
-      let attempt = revealing, inbox = inbox, since = inbox.selections
-      Task {
+      // Older or moved mail is not listed. Look it up in the connection's saved mail. Any later
+      // selection, as by another destination, navigation or retirement, supersedes the lookup.
+      let inbox = inbox, since = inbox.selections
+      revealTask = Task {
         let found = await inbox.reveal(
           requested.id, thread: requested.thread, in: connection.worker.scope, since: since)
-        if !found, attempt == revealing, inbox === self.inbox, !retired { failure = true }
+        if !found, !Task.isCancelled, inbox.selections == since, inbox === self.inbox {
+          failure = true
+        }
       }
     } else if let restored {
       self.restored = nil
@@ -587,6 +592,7 @@ struct InboxFilter: Equatable {
   }
 
   private func show(_ route: Route) {
+    cancelReveal()
     account = false
     showSendingIdentities = false
     draftList = false
@@ -646,6 +652,11 @@ struct InboxFilter: Equatable {
         open(new: draft)
       } catch { failure = true }
     }
+  }
+
+  private func cancelReveal() {
+    requested = nil
+    revealTask?.cancel()
   }
 
   private func reveal(_ target: MailboxScope, _ id: String, thread: Bool = false) {

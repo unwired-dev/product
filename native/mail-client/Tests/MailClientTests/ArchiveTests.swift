@@ -775,12 +775,26 @@
       try await waitUntil { inbox.selected?.message.id == id || scene.failure }
     }
 
-    // Returning to the Inbox while the lookup runs keeps the Inbox.
-    scene.receive(.message(account: "account", connection: connection, epoch: "1", message: "1"))
-    scene.navigate(.inbox)
-    try await waitUntil { inbox.snapshot?.held.isEmpty == false }
-    try await Task.sleep(for: .milliseconds(100))
-    #expect(inbox.selection == nil && !scene.failure)
+    // Pause the lookup inside the saved history scan, past the initial cancellation check.
+    func supersede(_ message: String, with action: () -> Void) async throws {
+      let gate = await store.holdNextSegment()
+      defer { gate.open() }
+      scene.failure = false
+      scene.receive(
+        .message(account: "account", connection: connection, epoch: "1", message: message))
+      let lookup = try #require(scene.revealTask)
+      await gate.entered()
+      action()
+      gate.open()
+      await lookup.value
+      #expect(!scene.failure)
+    }
+
+    // Focusing Search does not go through the route handler.
+    try await supersede("1") { scene.searching = true }
+    #expect(inbox.selection == nil)
+    try await supersede("1") { scene.navigate(.inbox) }
+    #expect(inbox.selection == nil)
 
     try await receive(
       .message(account: "account", connection: connection, epoch: "1", message: "1"), "1")
@@ -797,7 +811,7 @@
     #expect(!inbox.canArchive && inbox.canMarkRead(archived))
     #expect(inbox.snapshot?.canTrash(archived) == true)
     inbox.change(.toggleRead, archived.id)
-    try await waitUntil { inbox.selected?.message.unread == false }
+    try await waitUntil { !inbox.saving && inbox.selected?.message.unread == false }
     #expect(await !store.state("300").contains("UNREAD"))
 
     // Protected storage that becomes unreadable withdraws the open message with the list.
@@ -815,8 +829,19 @@
     try await receive(
       .message(account: "other", connection: connection, epoch: "1", message: "300"), "")
     #expect(scene.failure && inbox.selection == nil)
+    // A listed message opened directly or by a later notification wins over a missing one.
+    let newest = try #require(listed.first)
+    try await supersede("absent") { inbox.select(newest.id) }
+    #expect(inbox.selection == newest.id)
+    try await supersede("absent") {
+      scene.receive(
+        .message(account: "account", connection: connection, epoch: "1", message: newest.id.message)
+      )
+    }
+    #expect(inbox.selection == newest.id)
     #expect(inbox.snapshot?.rows.map(\.id) == listed.map(\.id))
-    scene.retire()
+    try await supersede("1") { scene.retire() }
+    #expect(inbox.selection == nil)
   }
 
   @Test @MainActor func targetedLinksResolveProfilesBeforeMailboxSelection() throws {
