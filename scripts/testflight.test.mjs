@@ -305,58 +305,65 @@ if (command === 'xcodebuild') {
   return { directory, checkout, env };
 }
 
-test(
-  'Swift archives require production identity, configuration, entitlements and fixture isolation before internal export',
-  { skip: process.platform !== 'darwin' },
-  () => {
-    for (const [scenario, refusal] of [
-      ['success'],
-      ['archive-only'],
-      ['other-identity', /not signed by the prepared identity/u],
-      ['wrong-backend', /unexpected archive configuration/u],
-      ['wrong-sha', /unexpected archive configuration/u],
-      ['wrong-number', /unexpected archive configuration/u],
-      ['wrong-push', /Unexpected signing entitlements/u],
-      ['fixture', /Test support or legacy runtime/u],
-    ]) {
-      const { directory, checkout, env } = fixture(scenario);
-      try {
-        const result = spawnSync(
-          '/bin/zsh',
-          [
-            'scripts/testflight.zsh',
-            'both',
-            '--swift',
-            ...(scenario === 'archive-only' ? ['--archive-only'] : []),
-          ],
-          {
-            cwd: checkout,
-            env: {
-              ...env,
-              TESTFLIGHT_IDENTITY_SHA1: identity,
-              SWIFT_TEST: '1',
-              UNWIRED_NATIVE_BUILD_LOCK: '0',
+for (const [scenario, refusal] of [
+  ['success'],
+  ['archive-only'],
+  ['other-identity', /not signed by the prepared identity/u],
+  ['wrong-backend', /unexpected archive configuration/u],
+  ['wrong-sha', /unexpected archive configuration/u],
+  ['wrong-number', /unexpected archive configuration/u],
+  ['wrong-push', /Unexpected signing entitlements/u],
+  ['fixture', /Test support or legacy runtime/u],
+]) {
+  for (const platform of refusal ? ['ios', 'macos'] : ['both']) {
+    test(
+      `Swift TestFlight archive: ${scenario}, ${platform}`,
+      { skip: process.platform !== 'darwin' },
+      () => {
+        const { directory, checkout, env } = fixture(scenario);
+        try {
+          const result = spawnSync(
+            '/bin/zsh',
+            [
+              'scripts/testflight.zsh',
+              platform,
+              '--swift',
+              ...(scenario === 'archive-only' ? ['--archive-only'] : []),
+            ],
+            {
+              cwd: checkout,
+              env: {
+                ...env,
+                TESTFLIGHT_IDENTITY_SHA1: identity,
+                SWIFT_TEST: '1',
+                UNWIRED_NATIVE_BUILD_LOCK: '0',
+              },
+              encoding: 'utf8',
             },
-            encoding: 'utf8',
-          },
-        );
-        const commands = readFileSync(path.join(directory, 'commands'), 'utf8');
-        if (refusal) {
-          assert.equal(result.status, 1, scenario);
-          assert.match(result.stderr, refusal);
-          assert.equal(commands, 'archive\n');
-        } else {
-          assert.equal(result.status, 0, scenario + result.stderr);
-          const steps =
-            scenario === 'success' ? 'archive\n-exportArchive\n' : 'archive\n';
-          assert.equal(commands, steps.repeat(2));
+          );
+          const commands = readFileSync(
+            path.join(directory, 'commands'),
+            'utf8',
+          );
+          if (refusal) {
+            assert.equal(result.status, 1, scenario);
+            assert.match(result.stderr, refusal);
+            assert.equal(commands, 'archive\n');
+          } else {
+            assert.equal(result.status, 0, scenario + result.stderr);
+            const steps =
+              scenario === 'success'
+                ? 'archive\n-exportArchive\n'
+                : 'archive\n';
+            assert.equal(commands, steps.repeat(2));
+          }
+        } finally {
+          rmSync(directory, { recursive: true, force: true });
         }
-      } finally {
-        rmSync(directory, { recursive: true, force: true });
-      }
-    }
-  },
-);
+      },
+    );
+  }
+}
 
 for (const [scenario, platform, expected, workflowRevision] of [
   ['success', 'both', 0],
