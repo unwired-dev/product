@@ -1437,6 +1437,14 @@ extension MailboxWorker {
           }
         }
         let view = views[0]
+        // A view opened since this synchronization began may have evicted this one. Keep it out.
+        if requested == nil, view != "INBOX",
+          state.views?.contains(where: { $0.label == view }) != true
+        {
+          views.removeFirst()
+          if views.isEmpty { return }
+          continue
+        }
         let step: (done: Bool, arrivals: [InboxMessage])
         do {
           step = try await graph.advance(

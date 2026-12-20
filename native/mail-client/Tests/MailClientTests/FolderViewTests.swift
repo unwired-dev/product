@@ -122,6 +122,8 @@
       defer { watch.cancel() }
       try await waitUntil { inbox.unread[id]?[travel] == 1 }
       #expect(inbox.model.snapshot?.rows.map(\.message.subject) == ["Trip"])
+      // Joins the open read, which goes on to Travel's delta round after its first listing.
+      try await worker.refresh()
 
       // A later synchronization that cannot read it marks it and keeps its saved rows.
       try await store.command("failTravel")
