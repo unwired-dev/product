@@ -393,11 +393,13 @@ struct MailWindow<Document: View, Settings: View>: View {
         #else
           if let mobile {
             // The frames draw it inside the panel. The system's button floats above it.
-            Button(mobile.catalog.text("native.hideSidebar"), systemImage: "sidebar.leading") {
+            Button {
               withAnimation { visibility = .doubleColumn }
+            } label: {
+              Label(mobile.catalog.text("native.hideSidebar"), systemImage: "sidebar.leading")
+                .frame(width: 44, height: 44).contentShape(Rectangle())
             }
             .labelStyle(.iconOnly).buttonStyle(.plain).font(.body.weight(.light))
-            .frame(width: 44, height: 44).contentShape(Rectangle())
             .frame(maxWidth: .infinity, alignment: .trailing)
             .padding(.top, 14).padding(.trailing, 14)
           }
@@ -553,14 +555,16 @@ struct MailWindow<Document: View, Settings: View>: View {
     /// The frames draw it without the system button's glass circle, level with the window buttons.
     @ToolbarContentBuilder private var sidebarToggle: some ToolbarContent {
       ToolbarItem(placement: sidebarShown ? .automatic : .navigation) {
-        Button(
-          catalog.text(sidebarShown ? "native.hideSidebar" : "native.showSidebar"),
-          systemImage: "sidebar.leading"
-        ) {
+        Button {
           withAnimation { visibility = sidebarShown ? .doubleColumn : .all }
+        } label: {
+          Label(
+            catalog.text(sidebarShown ? "native.hideSidebar" : "native.showSidebar"),
+            systemImage: "sidebar.leading"
+          )
+          .labelStyle(.iconOnly).frame(width: 32, height: 28).contentShape(.rect)
         }
         .buttonStyle(.plain).font(.system(size: 14, weight: .light))
-        .frame(width: 32, height: 28).contentShape(.rect)
         .padding(.top, sidebarShown ? 16 : 8).padding(.trailing, sidebarShown ? 10 : 0)
         .offset(x: -1.5, y: -0.5)
       }
@@ -687,11 +691,13 @@ struct MailWindow<Document: View, Settings: View>: View {
           HStack(spacing: 10) {
             // The hidden navigation bar would otherwise carry the system's button.
             if !narrow && (visibility == .doubleColumn || visibility == .detailOnly) {
-              Button(mobile.catalog.text("native.showSidebar"), systemImage: "sidebar.leading") {
+              Button {
                 withAnimation { visibility = .all }
+              } label: {
+                Label(mobile.catalog.text("native.showSidebar"), systemImage: "sidebar.leading")
+                  .frame(width: 44, height: 44).contentShape(Rectangle())
               }
               .labelStyle(.iconOnly).buttonStyle(.plain).font(.body.weight(.light))
-              .frame(width: 44, height: 44).contentShape(Rectangle())
             }
             CommandInput(scene: mobile)
             if !narrow {
