@@ -120,7 +120,7 @@ taking precedence.
   `+uncommitted` verdict is not a baseline. Integrate the target base before
   substantial work and before the review; when widening a shared type, inspect
   consumers added upstream.
-- **Design**: for a look the Figma frames do not show yet, follow
+- **Design**: for a big change the Figma frames do not show yet, follow
   [design approval](../../../docs/agents/implementation-review.md#design-approval)
   before writing design-dependent code.
 - **Scope**: complete the requested behavior, affected documentation and any
