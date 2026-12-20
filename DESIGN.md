@@ -995,8 +995,11 @@ decides for what cannot be customized in a provided control:
   #1A1A1A. `NSMenu` has no setting for its background: its other appearances draw the same
   glass, and over black it is still #202020. The owner approved this on 2026-12-20
   ([#4395](https://github.com/unwired-dev/product/issues/4395#issuecomment-7885184542)).
-  `NSMenu` also sets a minimum height for the heading's row, so the heading sits 3pt and
-  the addresses 4pt lower than in the frames (89:17826, 89:35194), it draws the menu's edge
+  In Light the same glass is about #FDFDFD over the white window, for the frame's #F8F8F8
+  (1954:105700).
+  `NSMenu` also sets a minimum height for the heading's row, so the heading sits 3pt, the
+  addresses 4pt and the lines under them 5pt lower than in the frames (89:17826, 89:35194),
+  it draws the menu's edge
   and shadow, darker and longer than the frames do, and it highlights the row under the
   pointer. **Manage Sending Identities…** and its separator are left out until
   [#4430](https://github.com/unwired-dev/product/issues/4430) adds the Mac Settings page
