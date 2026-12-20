@@ -778,8 +778,7 @@
     // Returning to the Inbox while the lookup runs keeps the Inbox.
     scene.receive(.message(account: "account", connection: connection, epoch: "1", message: "1"))
     scene.navigate(.inbox)
-    try await waitUntil { inbox.snapshot?.held.isEmpty == false }
-    try await Task.sleep(for: .milliseconds(100))
+    await (try #require(scene.revealTask)).value
     #expect(inbox.selection == nil && !scene.failure)
 
     try await receive(
@@ -815,8 +814,28 @@
     try await receive(
       .message(account: "other", connection: connection, epoch: "1", message: "300"), "")
     #expect(scene.failure && inbox.selection == nil)
+    // A listed message opened directly or by a later notification wins over a missing one.
+    let newest = try #require(listed.first)
+    for notification in [false, true] {
+      scene.failure = false
+      scene.receive(
+        .message(account: "account", connection: connection, epoch: "1", message: "absent"))
+      let lookup = try #require(scene.revealTask)
+      if notification {
+        scene.receive(
+          .message(
+            account: "account", connection: connection, epoch: "1", message: newest.id.message))
+      } else {
+        inbox.select(newest.id)
+      }
+      await lookup.value
+      #expect(inbox.selection == newest.id && !scene.failure)
+    }
     #expect(inbox.snapshot?.rows.map(\.id) == listed.map(\.id))
+    scene.receive(.message(account: "account", connection: connection, epoch: "1", message: "1"))
     scene.retire()
+    await (try #require(scene.revealTask)).value
+    #expect(inbox.selection == nil && !scene.failure)
   }
 
   @Test @MainActor func targetedLinksResolveProfilesBeforeMailboxSelection() throws {
