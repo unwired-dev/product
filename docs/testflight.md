@@ -7,7 +7,7 @@ The qualified beta and its evidence remain
 not qualification evidence.
 
 Both hosts upload to one App Store Connect app, `dev.unwired.mail`, with the iOS
-and macOS platforms. Builds carry each host's `package.json` version. The build
+and macOS platforms. The Apple and legacy packages share a release version. The build
 number is the upload's UTC time, `YYYYMMDDHHMM`. The source commit is in the
 app's Info.plist as `UnwiredCommit` and in the build's English TestFlight
 **What to Test** notes after App Store Connect finishes processing.
@@ -55,6 +55,48 @@ deploy, because only `main` can read its key.
 After the upload, App Store Connect processes the build for several minutes. It
 then appears under **Unwired Mail** in the TestFlight app on every device of the
 internal testing group.
+
+## Swift builds for internal testing
+
+The default is `legacy` for local runs, manual dispatches, nightly builds and
+versioned releases. The Swift client is opt-in for the owner's
+[Gmail checks](https://github.com/unwired-dev/product/issues/4282).
+Keep automatic updates off on the test devices so a legacy nightly cannot
+replace the build during the checks. Both clients use the same app identifier
+and storage. [Rollout approval](https://github.com/unwired-dev/product/issues/4294)
+remains separate.
+
+```sh
+# Sign and inspect both Swift Release archives locally, without exporting.
+mise exec -- zsh scripts/testflight.zsh both --swift --archive-only
+
+# Upload from main through CI, including dSYMs.
+gh workflow run testflight.yml --ref main -f platform=both -f client=swift
+
+# Or upload locally from a clean checkout with the credentials below.
+mise exec -- zsh scripts/testflight.zsh both --swift
+```
+
+Select `ios` or `macos` in place of `both` for one host. Use `--legacy` or
+`client=legacy` to choose the maintained clients explicitly. Swift exports set
+`testFlightInternalTestingOnly` and preserve the stamped build number. The
+**What to Test** notes identify the Swift client. The error reporting
+qualification option applies only to legacy builds.
+
+The Swift path generates `apps/apple/TestFlight.xcodeproj` with production
+registration, the shared icon, app privacy manifest and push entitlements.
+It uses the vault's SwiftPM pins. The script verifies the signature, team and
+app identifier, Sign in with Apple, development APNs and Mac sandbox before
+distribution signing. It scans the archive for test support, fixtures and
+legacy runtime files. Ordinary pilot and fixture projects keep separate IDs.
+
+The build packages the offline editor as `Editor.html` before signing. It
+generates notices from the same build's `packages/draft-editor/dist/page.sources.json`
+and resolved Swift checkouts. To repeat the licence inventories, pass that
+source list to `licence-inventory.mjs` and use
+`node scripts/native-licence-inventory.mjs --swift <SourcePackages>`.
+The app must contain matching notice entries for both inventories. No Metro
+map, Hermes bundle or Pods directory is needed.
 
 ## Error reporting qualification build
 
@@ -128,8 +170,8 @@ fields in the file do not enter builds. A selected mock scenario is rejected,
 and so is a missing topic or one that is not `projects/<project>/topics/<topic>`:
 an uploaded build without it registers no Gmail push routes.
 
-The script needs Xcode 27, CocoaPods and the `xcodeproj` gem, as for the
-[Mac host](macos-client.md). It regenerates both ignored native projects from
+The script needs Xcode 27 and the `xcodeproj` gem. Legacy builds also need
+CocoaPods as for the [Mac host](macos-client.md). It regenerates the selected projects from
 the current checkout and refuses to run while tracked changes or non-ignored
 untracked files are present. Non-ignored source inputs must match the stamped
 commit. `UNWIRED_DEVELOPMENT_TEAM`
@@ -142,17 +184,18 @@ the retained raw logs as private; do not attach them to a public issue or run.
 ## What the script does
 
 ```text
-scripts/testflight.zsh ios|macos|both [--qualification]
+scripts/testflight.zsh ios|macos|both [--legacy | --qualification | --swift [--archive-only]]
   refuse a selected Mock Mail Session scenario or a missing Gmail push topic
-  generate the native project and install Pods
+  generate the native project and install Pods for legacy hosts
   xcodebuild archive        # Release, automatic signing through the API key, dSYM
   in CI, refuse an archive not signed by the prepared identity
-  inspect the archived bundle, source map, native test markers and Info.plist,
+  inspect the app, legacy source map, native test markers and Info.plist,
     including the configured Gmail push topic
   write <host>-inventory.json # privacy, permission, entitlement and encryption declarations, shipped cryptography
   write <host>-licences.json  # declared licences of bundled npm packages
   write <host>-native-licences.json # licences of CocoaPods and Swift packages
   write <host>-findings.json  # unresolved findings and owner submissions still needed
+  stop here for --archive-only
   xcodebuild -exportArchive # cloud-managed distribution signing, direct upload
   wait for processing and record the commit in TestFlight What to Test notes
 ```
@@ -198,7 +241,7 @@ certificates are changed. If Apple's certificate quota is already exhausted,
 remove verified obsolete identities in the developer portal before retrying;
 the workflow fails rather than revoking another identity automatically.
 
-Release hosts embed the production JavaScript bundle. The mobile archive
+Legacy Release hosts embed the production JavaScript bundle. The mobile archive
 produces a source map and runs `verify:bundle` against that map. The Mac archive
 phase verifies its Metro bundle, compiles that bundle to Hermes bytecode and a
 composed map, then the script confirms the archived bundle and map match those
@@ -217,13 +260,13 @@ CI builds PostHog CLI 0.18.10 from the revision in
 in a job without secrets before either host archives, and hands the binary to
 each upload job as a workflow artifact. The upload jobs never build or restore
 the CLI themselves. After each signed host upload, the workflow sends that
-archive's Hermes map and dSYM to PostHog Cloud EU.
-iPhone and iPad share the iOS archive. The Mac bundle phase compiles the
+archive's dSYM to PostHog Cloud EU. Legacy builds also send the Hermes map.
+iPhone and iPad share the iOS archive. The legacy Mac bundle phase compiles the
 verified Metro bundle with the pod's Hermes compiler and embeds that bytecode
 in the app before signing. The composed map is the build's `SOURCEMAP_FILE`,
 `<host>-sources/main.jsbundle.map`, checked against that bytecode.
 `scripts/reporting-artifacts.mjs`
-checks the bytecode, the composed map, the bundle id `dev.unwired.mail`, and the
+checks any legacy bytecode and composed map, the bundle id `dev.unwired.mail`, and the
 matching dSYM, then the workflow runs the manifest's upload commands. Those
 commands do not pass `--force`.
 
@@ -277,7 +320,8 @@ the cryptography lists, this is a name check: a scope built at run time is
 missed.
 
 Both hosts set `ITSAppUsesNonExemptEncryption` to `false`
-(`apps/mobile/app.config.ts` and `apps/macos/macos/UnwiredMail/Info.plist`),
+(`apps/apple/create-project.rb`, `apps/mobile/app.config.ts` and
+`apps/macos/macos/UnwiredMail/Info.plist`),
 which tells App Store Connect that the build uses no non-exempt encryption, so
 uploads skip its export compliance questions. The inventory does not decide
 whether an exemption applies, and using only TLS or standard algorithms is not
@@ -315,7 +359,7 @@ qualification boolean and whether a backend URL is configured, without the URL.
 These facts distinguish the native collector gate from reachable JavaScript
 reporting. See the [dated engineering record](compliance/archive-review-2026-11-15.md).
 
-Each host also writes `<host>-licences.json` from the archive's JavaScript source
+Each legacy host writes `<host>-licences.json` from the archive's JavaScript source
 map before export; a failed licence inventory refuses the upload. The Xcode
 archive only supplies that source map; the Node script reads the packages and
 owns the inventory. Run it from
@@ -336,7 +380,7 @@ produce the notices the build owes
 with `status.txt`.
 
 Native code gets its own inventory: each host writes
-`<host>-native-licences.json` from the archive's installed `Pods` folder and
+`<host>-native-licences.json` from any installed `Pods` folder and
 the Swift packages its build resolved, and a failure refuses the upload. The
 archive build only supplies those folders; the Node script reads them and owns
 the inventory. Run it on macOS with
@@ -403,15 +447,15 @@ metadata and exported API-key variables:
 ruby scripts/testflight-notes.rb ios <marketing-version> <build-number> <commit-sha> <channel>
 ```
 
-`<channel>` is the one the first line of the run's `status.txt` names:
-`testflight`, or `qualification` for a
+Use `swift` for the Swift client (reporting stays on `testflight`),
+`testflight` for regular legacy builds or `qualification` for a
 [qualification build](#error-reporting-qualification-build).
 
 The helper uses Ruby's standard OpenSSL and HTTP libraries. It never prints
 signed API tokens or response bodies.
 
 Run the credential-free runner and API-contract checks with
-`mise exec -- node --test scripts/testflight.test.mjs scripts/archive-inventory.test.mjs scripts/archive-findings.test.mjs scripts/licence-inventory.test.mjs scripts/native-licence-inventory.test.mjs`. Runner archive checks
+`mise exec -- pnpm test:distribution`. Runner archive checks
 require macOS and substitute build/upload commands; these are not native build
 or live App Store Connect evidence.
 
@@ -431,19 +475,21 @@ push to main
            "Version packages" pull request
     no  -> scripts/release-tag.sh: merged version PR with an untagged version?
            yes -> the action pushes tag vX.Y.Z; scripts/release-github.sh
-                  creates its GitHub Release from the mobile changelog, then
+                  creates its GitHub Release from the Apple changelog, then
                   both hosts upload to TestFlight
            no  -> stop
 ```
 
-The Release body is the version's section of `apps/mobile/CHANGELOG.md`.
+The Release body is the version's section of `apps/apple/CHANGELOG.md`.
 GitHub refuses a body over 125,000 characters, so a longer section (counted in
-bytes) is replaced by links to both hosts' changelogs at the tag, and the
+bytes) is replaced by a link to that changelog at the tag, and the
 release still uploads in the same run.
 
-Merging the version pull request is the release decision. Both hosts carry the
-same version: they are a fixed Changesets group, and both scripts refuse to
-continue when they differ. Private packages are versioned but not published or
+Merging the version pull request is the release decision. The private
+`@private-email/apple` workspace in `apps/apple` owns the version and release
+notes. It forms a fixed Changesets group with the legacy hosts while they
+remain. Version planning includes legacy changeset descriptions once in the
+Apple changelog. Both scripts refuse mismatched versions. Private packages are versioned but not published or
 tagged individually. App Store review submission stays manual in App Store Connect.
 If pending changesets advance only backend packages, the version PR also
 advances both hosts by a patch, so merging it still selects a new TestFlight

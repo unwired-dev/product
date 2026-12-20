@@ -8,16 +8,16 @@ Nothing here authorizes an earlier removal.
 
 ## Checks before and after
 
-| Checks                                                                | Command or workflow                                                                          | At removal                        |
-| --------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- | --------------------------------- |
-| Lint, boundaries, format, types and tests for `packages/*`            | `turbo run lint lint:boundaries format check-types test --filter=// --filter='./packages/*'` | Keep                              |
-| Repository tooling and the Private Inbox package pins                 | `pnpm test:tooling`                                                                          | Keep                              |
-| TestFlight, archive inventories, licences and notices                 | `pnpm test:distribution`                                                                     | Keep; point at the Swift archives |
-| Swift client, dependency graph, Release archives, vault and reporting | [Native workflow](../.github/workflows/native.yml)                                           | Keep                              |
-| Runners, builds, autolinking, Hermes and source maps                  | `pnpm test:legacy-hosts`                                                                     | Delete                            |
-| Host types and component tests                                        | `turbo run check-types test` for both hosts                                                  | Delete                            |
-| Expo bundle, contracts, build, journeys and visual report             | [Mobile workflow](../.github/workflows/mobile.yml)                                           | Delete                            |
-| React Native macOS bundle                                             | [Mac workflow](../.github/workflows/macos.yml)                                               | Delete                            |
+| Checks                                                                | Command or workflow                                                                          | At removal            |
+| --------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- | --------------------- |
+| Lint, boundaries, format, types and tests for `packages/*`            | `turbo run lint lint:boundaries format check-types test --filter=// --filter='./packages/*'` | Keep                  |
+| Repository tooling and the Private Inbox package pins                 | `pnpm test:tooling`                                                                          | Keep                  |
+| TestFlight, archive inventories, licences and notices                 | `pnpm test:distribution`                                                                     | Keep the Swift checks |
+| Swift client, dependency graph, Release archives, vault and reporting | [Native workflow](../.github/workflows/native.yml)                                           | Keep                  |
+| Runners, builds, autolinking, Hermes and source maps                  | `pnpm test:legacy-hosts`                                                                     | Delete                |
+| Host types and component tests                                        | `turbo run check-types test` for both hosts                                                  | Delete                |
+| Expo bundle, contracts, build, journeys and visual report             | [Mobile workflow](../.github/workflows/mobile.yml)                                           | Delete                |
+| React Native macOS bundle                                             | [Mac workflow](../.github/workflows/macos.yml)                                               | Delete                |
 
 `main` requires **TypeScript**, **Fallow** and **Expo mobile**. `TypeScript` runs the first three
 rows and the two legacy rows that follow the Swift one. Before `mobile.yml` goes, the owner must replace `Expo mobile` in the
@@ -32,7 +32,7 @@ blocks every pull request. Add `Native` to the triggers in
   the last two.
 - `.github/workflows/mobile.yml` and `.github/workflows/macos.yml`, with `skip-expo` in
   `scripts/ci-skip-builds.sh` and its test.
-- Every file in `patches/`, with `patchedDependencies`, both app entries, the `mobile` and `macos`
+- Every file in `patches/`, with `patchedDependencies`, both legacy app entries, the `mobile` and `macos`
   catalogs and the Expo release-age exceptions in `pnpm-workspace.yaml`.
 - The `test:legacy-hosts`, `ios`, `macos`, `dev:ios`, `dev:macos`, `native:*`, `test:native:*`,
   `verify:bundle` and `visual-report` scripts in `package.json`, their tasks in `turbo.json`, and
@@ -53,16 +53,16 @@ blocks every pull request. Add `Native` to the triggers in
 
 ## Change first
 
-Each of these still reads a legacy host and has no Swift replacement yet.
+[Swift TestFlight builds](testflight.md#swift-builds-for-internal-testing)
+are available alongside the default legacy path. After #4294, keep the Swift
+path and finish these changes before deleting the legacy directories.
 
-| Consumer                                                                               | What it needs                                                                                                                          |
-| -------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| `testflight.zsh` and its workflow                                                      | Build, sign and upload the Swift archives. It generates both legacy projects and checks their JavaScript bundles.                      |
-| `reporting-artifacts.mjs` and `upload-release-symbols.mjs`                             | Accept a dSYM without a Hermes bundle and map. Move the dSYM identity test out of `test:legacy-hosts` before deleting it.              |
-| `third-party-notices.mjs`, `bundle-third-party-notices.sh` and the licence inventories | Read Swift packages without a source map or Pods.                                                                                      |
-| `release-version.sh`, `release-tag.sh`, `release-github.sh`                            | A version and changelog owner for the Swift hosts. They read both host manifests, while `create-project.rb` fixes `1.0`.               |
-| `.changeset/`                                                                          | Release or retarget pending entries that name either host, and remove the `fixed` pair. `check-changesets.mjs` rejects them otherwise. |
-| `native/app-icon`                                                                      | Add the icon to the Swift targets. Only the legacy projects use it today.                                                              |
+| Consumer                          | Remaining change                                                                                                                                                           |
+| --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `testflight.zsh` and its workflow | Retire the legacy selection, generated projects, Pods and bundle checks. Keep the Swift signing and inspection steps.                                                      |
+| Swift app resources               | Move the shared `apps/macos/macos/PrivacyInfo.xcprivacy` into `apps/apple` and update the project reference. Keep `native/app-icon`.                                       |
+| Symbols, licences and notices     | Drop Hermes and CocoaPods handling. Keep dSYM identity checks, SwiftPM inventories and editor source lists. Remove the Hermes fixture from `reporting-artifacts.test.mjs`. |
+| Release scripts and Changesets    | Keep `apps/apple` as version and changelog owner. Retarget pending legacy entries, remove the fixed group and drop legacy version checks and changeset forwarding.         |
 
 ## Keep
 
