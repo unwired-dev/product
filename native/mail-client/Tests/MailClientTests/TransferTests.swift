@@ -212,6 +212,52 @@ func mobileInboxMovesIntoAnotherConnectionAndUndoes() async throws {
   #expect(try await source.read().1.projected.contains { $0.id == "1" })
 }
 
+// A selected message alone is not enough for V. The server must offer a destination, and
+// the shortcut must leave text entry and a palette already in use alone.
+@Test(.timeLimit(.minutes(1)), arguments: [false, true]) @MainActor
+func mobileMoveShortcutRespectsAvailabilityAndFocus(offersMove: Bool) async throws {
+  let store = IMAPFixture(account: UUID().uuidString)
+  await store.moves(offersMove)
+  let worker = MailboxWorker(mailbox: store, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let scene = MobileScene(
+    connections: [InboxConnection(address: "pat@example.org", worker: worker) {}],
+    drafts: DraftRepository(DraftFixture()), outbox: nil, catalog: InterfaceCatalog())
+  let inbox = scene.inbox
+  let observing = Task { await inbox.observe(profile: "personal") }
+  defer { observing.cancel() }
+  try await waitUntil { inbox.snapshot?.rows.isEmpty == false }
+  let id = try #require(inbox.snapshot?.rows.first?.id)
+  inbox.select(id)
+
+  await scene.openMovePicker(for: id)
+  #expect(scene.palette == offersMove)
+  guard offersMove else { return }
+  #expect(scene.requestedMove?.target == id)
+  scene.palette = false
+  #expect(scene.requestedMove == nil)
+
+  scene.searchFocused = true
+  await scene.openMovePicker(for: id)
+  #expect(!scene.palette)
+  scene.searchFocused = false
+  scene.palette = true
+  await scene.openMovePicker(for: id)
+  #expect(scene.requestedMove == nil)
+  scene.palette = false
+
+  inbox.select(nil)
+  await scene.openMovePicker(for: id)
+  #expect(!scene.palette)
+
+  inbox.select(id)
+  scene.open()
+  try await waitUntil { scene.composer != nil || scene.failure }
+  _ = try #require(scene.composer)
+  await scene.openMovePicker(for: id)
+  #expect(!scene.palette)
+}
+
 // The APPEND landed but its reply was lost, then the server refused the reconciling SEARCH. That
 // proves nothing, so the move keeps its mark and the next attempt finds the copy.
 @Test func refusedReconciliationKeepsTheMoveUnresolved() async throws {

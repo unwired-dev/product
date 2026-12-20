@@ -220,11 +220,39 @@ struct InboxFilter: Equatable {
       if !palette {
         commandSource = nil
         movePicker = false
+        requestedMove = nil
       }
     }
   }
   /// The palette shows its Move picker, whose wider field covers the iPad list's Refresh button.
   var movePicker = false
+  /// Consumed by the next palette only. A replacement palette starts at its command list.
+  var requestedMove: (target: MailboxProjection.ID, peers: [SearchCoordinator.MoveTarget])?
+
+  var moveShortcutTarget: MailboxProjection.ID? {
+    guard !retired, !account, !draftList, !editingFilters, !searchFocused, !palette,
+      composer == nil, !opening, !inbox.saving, !inbox.readOnly, readerMailbox != nil
+    else { return nil }
+    return inbox.selected?.id
+  }
+
+  func openMovePicker(for target: MailboxProjection.ID) async {
+    guard moveShortcutTarget == target else { return }
+    var peers = [SearchCoordinator.MoveTarget]()
+    // Archive and the message's own folders are immediately available. Only wait for other
+    // connections when one of them would have to provide the first enabled row.
+    if !inbox.canArchive && inbox.destinations.isEmpty {
+      let model = inbox
+      let selections = model.selections
+      peers = await model.moveTargets(for: target)
+      guard !peers.isEmpty, model === inbox, model.selections == selections,
+        moveShortcutTarget == target
+      else { return }
+    }
+    requestedMove = (target, peers)
+    palette = true
+  }
+
   public var account = false
   public var showSendingIdentities = false
   var draftList = false
