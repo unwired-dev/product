@@ -8,9 +8,24 @@
 # A failure prints nothing, so the dependent jobs run.
 set -euo pipefail
 
+local_changes=false
+if [[ ${1:-} == --local ]]; then
+  local_changes=true
+  GITHUB_EVENT_NAME=pull_request
+  DRAFT=false
+  HEAD_REF=
+  BASE_SHA=$(git merge-base HEAD origin/main)
+fi
+
 diff_files() {
+  set -- ':!docs' ':!.agents' ':!*.md' ':!tools' "$@"
+  if [[ $local_changes == true ]]; then
+    git diff --no-renames --name-only "$BASE_SHA" -- "$@" || return 1
+    git ls-files --others --exclude-standard -- "$@"
+    return
+  fi
   # Renames would need blobs the blobless checkout lacks; names alone only need trees.
-  git diff --no-renames --name-only "$BASE_SHA...$HEAD_SHA" -- ':!docs' ':!.agents' ':!*.md' ':!tools' "$@"
+  git diff --no-renames --name-only "$BASE_SHA...$HEAD_SHA" -- "$@"
 }
 
 skip() {

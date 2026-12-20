@@ -7,7 +7,7 @@ Use the [glossary](../GLOSSARY.md) for terms and product rules.
 
 ## Build and validate
 
-- [Local setup](../README.md#local-development) · [Expo on iPhone and iPad](expo-client.md) · [React Native macOS](macos-client.md)
+- [Local setup](../README.md#local-development) · [Worktrees](worktrees.md) · [Expo on iPhone and iPad](expo-client.md) · [React Native macOS](macos-client.md)
 - [Architecture and Swift migration](architecture/README.md) · [Legacy host removal](legacy-host-removal.md) · [Decision records](adr/README.md) · [Agent workflow](../AGENTS.md)
 - [Testing policy](agents/testing.md) · [Swift](agents/swift.md) and [SwiftUI conventions](agents/swiftui.md) · [Mock Mail Sessions](mock-mail-sessions.md) · [Native journeys](native-journeys.md) · [Visual reports](visual-report.md)
 - [Release checks](agents/native-validation.md#required-release-checks) · [Qualification evidence](qualification/expo-react-native-client.md) · [Gmail test accounts](gmail-provider-test-tenant.md)

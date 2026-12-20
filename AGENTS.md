@@ -12,16 +12,15 @@ relevant entries of the [domain index](GLOSSARY.md) and the nearest nested
 `AGENTS.md`. Read the area's architecture notes and the relevant decisions
 and amendments in the [ADR index](docs/adr/README.md).
 
-Use the latest GPT Astra as lead. Follow [model routing](docs/agents/implementation-review.md#model-routing)
-for implementation, Neon optimization and independent Astra review. Check
+Follow [model routing](docs/agents/implementation-review.md#model-routing) for all roles. Check
 [capacity](docs/agents/implementation-review.md#capacity-and-handoff) before
 delegating. Deliver with the global `full-stop` skill.
 
 ## Coding principles
 
 - State the acceptance criteria and the checks that prove them before you start.
-- Decide routine details directly. Use the global `council` skill for unresolved
-  questions; see [Decisions](docs/agents/implementation-review.md#decisions).
+- Decide routine details directly. Escalate unresolved architecture questions
+  under [Decisions](docs/agents/implementation-review.md#decisions).
 - Deliver the requested outcome end to end, across packages and clients when
   needed. Use the [PR scope rule](docs/agents/implementation-review.md#pr-scope).
   Match existing style and preserve unrelated working-tree changes.

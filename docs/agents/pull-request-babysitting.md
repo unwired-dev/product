@@ -87,8 +87,8 @@ babysitting other gates.
 ## Automatic merge
 
 [`.github/workflows/auto-merge.yml`](../../.github/workflows/auto-merge.yml) runs
-[`scripts/auto-merge.sh`](../../scripts/auto-merge.sh) whenever a CI, Mac or
-Mobile workflow run finishes, and hourly. It squash-merges each open pull
+[`scripts/auto-merge.sh`](../../scripts/auto-merge.sh) whenever a CI, Mac,
+Mobile or Native workflow run finishes, and hourly. It squash-merges each open pull
 request to `main` that meets every condition:
 
 - It is ready for review, from a same-repository branch, and has no merge conflict.

@@ -68,40 +68,7 @@ jobs:
           sudo ln -sf /home/linuxbrew/.linuxbrew/bin/zsh /usr/bin/zsh
 
       - name: Run repository, distribution and legacy host script contracts in parallel
-        run: |
-          logs=$(mktemp -d)
-          trap 'rm -rf "$logs"' EXIT
-          labels=(
-            "Check changesets target workspace packages"
-            "Check changeset validation, release planning and auto-merge contracts"
-            "Check distribution, inventories and notices"
-            "Check repository tooling"
-            "Check legacy host runners and builds"
-          )
-          pids=()
-          node scripts/check-changesets.mjs > "$logs/0.log" 2>&1 &
-          pids+=("$!")
-          node --test scripts/check-changesets.test.mjs scripts/release.test.mjs scripts/auto-merge.test.mjs > "$logs/1.log" 2>&1 &
-          pids+=("$!")
-          pnpm test:distribution > "$logs/2.log" 2>&1 &
-          pids+=("$!")
-          pnpm test:tooling > "$logs/3.log" 2>&1 &
-          pids+=("$!")
-          pnpm test:legacy-hosts > "$logs/4.log" 2>&1 &
-          pids+=("$!")
-          failed=0
-          for i in "${!pids[@]}"; do
-            status=0
-            wait "${pids[$i]}" || status=$?
-            echo "::group::${labels[$i]}"
-            cat "$logs/$i.log"
-            echo "::endgroup::"
-            if (( status != 0 )); then
-              echo "::error::${labels[$i]} failed with exit code $status"
-              failed=1
-            fi
-          done
-          exit "$failed"
+        run: bash scripts/pre-handoff.sh --scripts-only
 
   ts-packages:
     name: TypeScript (packages)

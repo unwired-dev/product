@@ -3,3 +3,31 @@ node = "24"
 pnpm = "11.5.2"
 ruby = "3.3.12"
 swiftlint = "0.65.1"
+
+[tasks.bootstrap]
+description = "Install workspace dependencies and prepare the Swift lockfile"
+run = "zsh scripts/bootstrap.zsh"
+
+[tasks.doctor]
+description = "Check worktree readiness and optional app configuration"
+run = "zsh scripts/doctor.zsh"
+
+[tasks.clean-worktrees]
+description = "Report merged worktrees for manual review without removing anything"
+run = "zsh scripts/clean-worktrees.zsh"
+
+[tasks.check]
+description = "Check formatting and shell syntax on changed files"
+run = "zsh scripts/verify.zsh check"
+
+[tasks.verify]
+description = "Run pre-handoff, Swift lint and affected required builds"
+run = "zsh scripts/verify.zsh verify"
+
+[tasks.verify-native]
+description = "Check both Swift clients and signed storage"
+run = "zsh scripts/verify.zsh native"
+
+[tasks.verify-release]
+description = "Run automated release checks and list remaining device qualification"
+run = "zsh scripts/verify.zsh release"

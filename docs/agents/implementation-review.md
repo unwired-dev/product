@@ -6,10 +6,10 @@ Start development threads with the latest GPT Astra as lead. It owns scope,
 claims, integration, verification and delivery with `full-stop`. These role
 assignments override the global skills' model defaults in this repository.
 
-- **Implementation:** Astra can work directly or delegate to the latest GPT
-  Astra, Claude Opus or Gemini Neon, whichever best fits the task. Do not
-  require all three for every change. Give each delegate a clear boundary,
-  acceptance criteria and checks. Keep concurrent edits disjoint.
+- **Implementation:** Astra handles routine changes and code lookups directly.
+  Delegate independent work to Astra, Claude Opus or Gemini Neon when it
+  saves time. Give each delegate a boundary, acceptance criteria and checks.
+  Keep concurrent edits disjoint.
 - **Optimization:** delegate optimization work to the latest Gemini Neon.
   Give it a reproducible workload and a metric. Compare before and after
   under the same conditions and check for behavioral regressions. Report
@@ -28,8 +28,6 @@ assignments override the global skills' model defaults in this repository.
     logs and results.
   - **CI triage:** while babysitting a PR, it reads failed CI logs and
     summarises each failure. The lead decides reruns.
-  - **Codebase lookups:** read-only questions such as where a symbol is used.
-    It returns paths and facts and edits nothing.
 
   These delegates report what they saw and judge nothing. The lead or the
   reviewer judges images, failures and fixes.
@@ -296,10 +294,9 @@ components, styles, copy, icons, motion, notifications and accessibility labels.
 ## Decisions
 
 The lead decides routine, reversible details within the acceptance criteria
-without convening a panel and records material assumptions. A question that
-remains, including how to prove a change, goes to the global `council` skill
-(`~/.agents/skills/council/SKILL.md`; this rule invokes it), not to the user:
-use the three [implementation models](#model-routing) as read-only advisers
+and records material assumptions. Reserve the global `council` skill for
+unresolved architectural decisions. Read `~/.agents/skills/council/SKILL.md`
+when this rule applies. Use the three [implementation models](#model-routing) as read-only advisers
 instead of the default panel. Apply [capacity limits](#capacity-and-handoff)
 to the panel too. If needed, collect the three opinions sequentially, not by
 substituting or skipping a member. Give them the question, options, recommendation,

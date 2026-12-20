@@ -19,12 +19,13 @@ Nothing here authorizes an earlier removal.
 | Expo bundle, contracts, build, journeys and visual report             | [Mobile workflow](../.github/workflows/mobile.yml)                                           | Delete                |
 | React Native macOS bundle                                             | [Mac workflow](../.github/workflows/macos.yml)                                               | Delete                |
 
-`main` requires **TypeScript**, **Fallow** and **Expo mobile**. `TypeScript` runs the first three
-rows and the two legacy rows that follow the Swift one. Before `mobile.yml` goes, the owner must replace `Expo mobile` in the
-ruleset, for example with `Swift client`. A required check that no workflow reports
-blocks every pull request. Add `Native` to the triggers in
-[auto-merge](../.github/workflows/auto-merge.yml) and its
-[guide](agents/pull-request-babysitting.md#automatic-merge) in the same change. Update [pre-handoff](../scripts/pre-handoff.sh) with the `TypeScript` job.
+`main` requires **TypeScript**, **Fallow**, **Expo mobile**, **Swift client**,
+**Swift lint** and **Native storage checks**. The Native workflow skips
+unaffected jobs. Keep the Swift checks and the Native
+[auto-merge trigger](../.github/workflows/auto-merge.yml) through retirement.
+Before deleting `mobile.yml`, remove only `Expo mobile` from the ruleset.
+An absent required check blocks every pull request. Update
+[pre-handoff](../scripts/pre-handoff.sh) with the TypeScript job.
 
 ## Delete with the hosts
 
