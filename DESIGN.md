@@ -890,7 +890,7 @@ Everywhere else the frames win over this document, as the
 
 These frame sizes differ from the device on purpose. Here the system wins, as the
 [native component rule](docs/agents/native-components.md#native-behavior-and-design)
-decides for what a provided control draws itself:
+decides for what cannot be customized in a provided control:
 
 - **iPad Move picker:** by the owner's decision of 2026-12-19
   ([#4391](https://github.com/unwired-dev/product/issues/4391)), the iPad

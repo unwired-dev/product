@@ -47,28 +47,34 @@ not establish a missing framework API.
 
 ## Native behavior and design
 
-This rule decides every difference between an approved frame and the system:
+Use the provided control, and work through these steps in order for every
+difference between it and the approved frame:
 
-- **The system wins** for what a provided control or presenter draws itself:
-  its material, highlight, system text colors, metrics, placement and motion.
-  Use the control as it comes. Do not rebuild it to reproduce a frame.
-  The Mac and iPad sidebar is the owner's exception of 2026-12-20: the app draws the
-  frames' inset panel behind the split view's own column
-  ([#4411](https://github.com/unwired-dev/product/issues/4411)).
-- **The frame wins** for which control is used, its content, wording, order and
-  actions, for everything the app draws itself, and for whatever the control's
-  public API can style in all its states. A style that fails in one state does
-  not count: a colored detail line in a Mac menu keeps its color on the
-  highlighted row, so the system's grey stays.
-- Privacy guarantees and accepted ADRs stand above both.
+1. **Customize it wherever you can.** If the component can be made to match the
+   frame, do it, even when it already looks close. This covers its public API and
+   anything the app draws behind or around it, such as the inset panel behind the
+   Mac and iPad sidebar's column
+   ([#4411](https://github.com/unwired-dev/product/issues/4411)). A style that
+   fails in one state does not count: a colored detail line in a Mac menu keeps its
+   color on the highlighted row, so the system's grey stays.
+2. **Keep it when it then looks almost like the frame.** Do not replace or rebuild a
+   control for a small difference that it offers no way to change, such as a system
+   grey, a highlight, a few points of size or placement, or its motion.
+3. **Ask the owner when the difference is still obvious**, such as another layout, and
+   show both. The owner chose the system's
+   [alert card](../../DESIGN.md#known-frame-differences) this way.
+
+The frame always decides which control is used, its content, wording, order and
+actions, and everything the app draws itself. Privacy guarantees and accepted ADRs
+stand above the frame and the system.
 
 [What the system draws](#what-the-system-draws) lists what is known to be
 possible. For an element it does not cover, search the SDK declaration and run a
 small probe, then add a row.
 
-A difference where the system wins needs an entry in
+A difference that remains after these steps needs an entry in
 [Known frame differences](../../DESIGN.md#known-frame-differences) that names the
-element, the frames and the missing API. The
+element, the frames and what cannot be customized. The
 [design judge](design-judge.md) passes only listed differences. Then bring the
 frame in line through [design approval](implementation-review.md#design-approval),
 and remove the entry once the frame shows what the system draws.

@@ -54,9 +54,10 @@ reason, and the differences that are intended for it: the
 bounds to compare where the frame's size differs on purpose, such as the 912pt
 iPad Settings frames) and owner decisions. Before the first round, look up each
 system control a pair shows in
-[What the system draws](native-components.md#what-the-system-draws), and list a
-difference the [native component rule](native-components.md#native-behavior-and-design)
-leaves to the system in Known frame differences. The judge fails an unlisted one.
+[What the system draws](native-components.md#what-the-system-draws), customize what
+it says can be styled, and list what the
+[native component rule](native-components.md#native-behavior-and-design) then keeps in
+Known frame differences. The judge fails an unlisted difference.
 
 ## 4. Run the judge
 
@@ -88,10 +89,10 @@ Save each round's reply as `artifacts/design-judge/<issue>/round-<n>.md`.
 Fix each confirmed difference in the change, recapture the affected pairs and
 start a new round with the ledger (`fixed`, `disputed` with evidence, `open`).
 Continue while each round lowers the open count; the Mac sweep in #1838 took six
-rounds to reach zero. A difference the
-[native component rule](native-components.md#native-behavior-and-design) leaves to
-the system needs no further owner decision: record it in Known frame differences.
-A frame that is wrong in any other way goes to the owner through
+rounds to reach zero. A small difference the
+[native component rule](native-components.md#native-behavior-and-design) keeps needs
+no owner decision: record it in Known frame differences. An obvious one goes to the
+owner, as that rule says. A frame that is wrong in any other way goes to the owner through
 [design approval](implementation-review.md#design-approval). Either way, add the
 decision to the row in index.md; after a frame update, refresh the row's node id,
 export and values first. Then judge again. File pre-existing differences as
