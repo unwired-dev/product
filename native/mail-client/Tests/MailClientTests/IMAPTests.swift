@@ -331,20 +331,22 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
   await reopened.close(inbox)
 }
 
-@Test func imapLinkSurvivesPruningOlderInboxDepartures() async throws {
+@Test(arguments: [false, true])
+func imapLinkSurvivesPruningOlderInboxDepartures(identityOnlyInHistory: Bool) async throws {
   let store = IMAPFixture()
   await store.present("<recent@example.org>", uid: 201)
   let worker = MailboxWorker(mailbox: store, profile: "personal")
   try await worker.refresh(allowBackfill: { false })
-  await store.expungeSource()
-  try await worker.refresh(allowBackfill: { false })
-  let inbox = try await worker.open(profile: "personal")
-  await store.present("<recent@example.org>", uid: 8)
-  _ = try await worker.folder("Saved", in: inbox)
-
-  // The recent message left before backfill. The older segment is due for expunge checks.
+  // The latest message either leaves before backfill or has a pre-upgrade window
+  // whose missing Message-ID was learned during backfill.
   let base = await store.read()
   var state = try IMAPState.decode(base.document)
+  let box = try #require(state.mailboxes.firstIndex { $0.name == "INBOX" })
+  let latest = try #require(state.mailboxes[box].cache.messages.first)
+  state.mailboxes[box].cache.departures = (1...200).map {
+    .init(uid: $0, messageID: "<old-\($0)@example.org>")
+  }
+  if identityOnlyInHistory { state.mailboxes[box].cache.messages[0].messageID = nil }
   let older = (1...200).map { (uid: UInt32) in
     IMAPState.Message(
       id: "7.\(uid).INBOX", folder: "INBOX", uidValidity: 7, uid: uid,
@@ -353,15 +355,22 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
       messageID: "<old-\(uid)@example.org>", left: true)
   }
   var files = [String: String]()
-  let segment = try IMAPState.History.segment(older, files: &files)
+  let segment = try IMAPState.History.segment(
+    identityOnlyInHistory ? [latest] + older : older, files: &files)
   state.history = [
     .init(
-      folder: "INBOX", uidValidity: 7, top: 201, above: 1, below: 1, total: 0,
+      folder: "INBOX", uidValidity: 7, top: identityOnlyInHistory ? 202 : 201, above: 1, below: 1,
+      total: 0,
       segments: [segment], checking: 0)
   ]
   _ = try await store.commit(
     document: state.encoded(over: base.document), expectedRevision: base.revision,
     segments: files, keep: state.names)
+  await store.expungeSource()
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  await store.present("<recent@example.org>", uid: 8)
+  _ = try await worker.folder("Saved", in: inbox)
   func locate() async throws -> MailboxProjection.Row? {
     try await worker.located("7.201.INBOX", thread: false, in: inbox)
   }

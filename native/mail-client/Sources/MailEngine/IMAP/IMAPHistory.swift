@@ -81,6 +81,7 @@ extension IMAPState {
     }
     var files = [String: String]()
     var skipped = false
+    var departures = [Message]()
     for page in pass.segments.indices {
       if remaining.isEmpty { break }
       var rows: [Message]
@@ -95,6 +96,13 @@ extension IMAPState {
         guard let change = remaining.removeValue(forKey: rows[row].uid) else { continue }
         switch change {
         case .departed:
+          // History may know the Message-ID that a pre-upgrade window lacked.
+          // Record it at confirmation, before this row becomes a tombstone.
+          if folder == "INBOX", rows[row].left != true,
+            relocations?.contains(where: { $0.from == rows[row].id }) != true
+          {
+            departures.append(rows[row])
+          }
           rows[row].left = true
           rows[row].recipients = []
         case .action(let action): action.apply(to: &rows[row])
@@ -105,6 +113,9 @@ extension IMAPState {
         }
       }
       if remaining.count < before { pass.segments[page] = try History.segment(rows, files: &files) }
+    }
+    if !departures.isEmpty, let box = mailboxes.firstIndex(where: { $0.name == "INBOX" }) {
+      mailboxes[box].cache.remember(departures)
     }
     let missing = remaining.compactMap { uid, revision -> UInt32? in
       if case .departed = revision { return uid }
