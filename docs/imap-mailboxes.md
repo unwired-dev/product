@@ -374,8 +374,12 @@ alert or a changed flag list, keep the wait going until its bound. Stopping a wa
 closes its session at once.
 
 The unified Inbox lists each IMAP connection's Inbox folder. The Mailboxes sidebar
-lists the connection's selectable folders under it; choosing one shows that folder, and
-each Mac window chooses its folder independently. A folder
+lists the connection's selectable folders under it, whether or not the server can move
+messages; choosing one shows that folder, and each Mac window chooses its folder
+independently. The Swift Mac sidebar leaves out a folder that Favorites already lists,
+such as the Trash, Junk, Sent or Archive folder its role resolves to, as the approved
+frames show; the React Native sidebar lists every selectable folder. An IMAP folder
+shows no unread count; the Inbox counts its saved mail ([#4402](https://github.com/unwired-dev/product/issues/4402)). A folder
 that cannot be read shows **Folders could not be listed**; its cached messages stay.
 The failed read also marks that folder's sidebar row, including after another mailbox
 is selected and when the folder has no cached messages. A problem of the whole connection,

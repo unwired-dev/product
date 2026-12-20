@@ -913,11 +913,12 @@
     let owner = MailboxOwner(fixture.scope, profile: fixture.rawValue)
     let inbox = try InboxState.decode(seed.document, owner: owner, graph: false)
     #expect(!inbox.messages.isEmpty)
-    #expect(inbox.views?.map(\.label) == ["ARCHIVED"])
+    #expect(
+      inbox.views?.map(\.label) == (fixture == .personal ? ["ARCHIVED", "Label_1"] : ["ARCHIVED"]))
     if fixture == .personal {
       #expect(inbox.messages[1].id == "132" && inbox.messages[1].unread)
       #expect(inbox.messages[8].sender == "Revolut" && !inbox.messages[8].unread)
-      #expect(inbox.messages.count { $0.unread } == 12)
+      #expect(inbox.messages.count { $0.unread } == 9)
     }
     let empty = try fixture.seed(trace: trace, empty: true)
     #expect(try InboxState.decode(empty.document, owner: owner, graph: false).messages.isEmpty)
@@ -1001,6 +1002,39 @@
     #expect(!restored.showingArchive)
   }
 
+  // A label counts its saved view, as the React Native sidebar does: mail outside the Inbox too.
+  @Test func designTravelCountsItsSavedView() async throws {
+    let file = URL(filePath: #filePath).deletingLastPathComponent().appending(
+      path: "../Fixtures/archive-v1.json")
+    let trace = try JSONDecoder().decode(PilotTrace.self, from: Data(contentsOf: file))
+    let seed = try MacInboxFixture.personal.seed(trace: trace)
+    var document = try #require(
+      try JSONSerialization.jsonObject(with: Data(seed.document.utf8)) as? [String: Any])
+    var views = try #require(document["views"] as? [[String: Any]])
+    var travel = try #require(views.last)
+    var messages = try #require(travel["messages"] as? [[String: Any]])
+    var filed = try #require(messages.first)
+    filed["id"] = "filed"
+    filed["threadId"] = "filed"
+    filed["unread"] = true
+    filed["labels"] = ["Label_1", "UNREAD"]
+    messages.append(filed)
+    travel["messages"] = messages
+    views[views.count - 1] = travel
+    document["views"] = views
+    let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: url) }
+    let text = String(decoding: try JSONSerialization.data(withJSONObject: document), as: UTF8.self)
+    try JSONEncoder().encode(Mailbox.File(revision: 0, document: text)).write(to: url)
+    let owner = scope("one")
+    let provider = ArchiveTranscript(scope: owner, target: "132", replies: [.ok])
+    let worker = MailboxWorker(
+      mailbox: Mailbox(scope: owner, provider: provider, url: url), profile: "personal")
+    let inbox = try await worker.open(profile: "personal")
+    #expect(try await snapshot(inbox).coverage.unread == ["INBOX": 9, "Label_1": 3])
+    await worker.close(inbox)
+  }
+
   @Test(.timeLimit(.minutes(1))) @MainActor
   func macSidebarCountsInboxesAndRestoresAFavoritesView() async throws {
     let file = URL(filePath: #filePath).deletingLastPathComponent().appending(
@@ -1034,9 +1068,19 @@
     try await waitUntil { inbox.model.snapshot != nil }
     watch.cancel()
     let rows = try #require(inbox.model.snapshot?.rows)
+    func unread(_ name: MailboxScope.Connection.ID, _ label: String) -> Int {
+      rows.count {
+        $0.id.thread.scope.connection.id == name && $0.message.unread
+          && $0.message.labels.contains(label)
+      }
+    }
     for name: MailboxScope.Connection.ID in ["one", "two"] {
-      let unread = rows.count { $0.id.thread.scope.connection.id == name && $0.message.unread }
-      #expect(inbox.unread[name] == unread)
+      // Travel counts its saved view, as the React Native sidebar does; Receipts has none.
+      // Its two unread may include 132, Ana's message, which the provider reports read.
+      #expect(unread(name, "Label_1") > 0)
+      #expect(
+        inbox.unread[name] == ["INBOX": unread(name, "INBOX"), "Label_1": unread(name, "Label_1")])
+      #expect(inbox.folders[name]?.map(\.name) == ["Receipts", "Travel"])
     }
 
     // Archive is a Favorites view over every mailbox: only the second archived 132.
@@ -1049,9 +1093,9 @@
     let archived = try #require(inbox.model.snapshot?.rows.first { $0.message.id == "132" }?.id)
     #expect(archived.thread.scope.connection.id == "two")
     inbox.model.select(archived)
-    // Counts stay from the Inbox views.
-    let unread = rows.count { $0.id.thread.scope.connection.id == "two" && $0.message.unread }
-    #expect(inbox.unread["two"] == unread)
+    // Any view's list keeps the counts its mailboxes' saved mail gives.
+    #expect(
+      inbox.unread["two"] == ["INBOX": unread("two", "INBOX"), "Label_1": unread("two", "Label_1")])
     let place = try #require(inbox.place)
     #expect(place.view.mailbox == nil && place.view.unified == "ARCHIVE")
     // The React Native client restores the message from the folder it was listed in.
@@ -1064,6 +1108,8 @@
     defer { reopened.cancel() }
     try await waitUntil { restored.selectedID != nil }
     #expect(restored.selectedID == archived)
+    // A window that never showed an Inbox still has every listed mailbox's counts.
+    #expect(restored.unread["one"]?["INBOX"] != nil && restored.unread["two"]?["Label_1"] != nil)
     restored.run(.allInboxes)
     #expect(restored.destination == .allInboxes && restored.selectedID == nil)
 
