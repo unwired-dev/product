@@ -272,9 +272,13 @@ actor ICloudSource: IMAPTransport, GmailHistoryStore, IMAPBodyStore, MessageSour
   nonisolated let isIMAP = true
   nonisolated let imapChoices: [String: String] = [:]
   private(set) var reads = [IMAPMessageID]()
+  private let bytes: Data
+  private let failFirstRead: Bool
 
-  init(_ server: IMAPFixture) {
+  init(_ server: IMAPFixture, bytes: Data = original, failFirstRead: Bool = false) {
     self.server = server
+    self.bytes = bytes
+    self.failFirstRead = failFirstRead
     scope = server.scope
   }
 
@@ -303,7 +307,8 @@ actor ICloudSource: IMAPTransport, GmailHistoryStore, IMAPBodyStore, MessageSour
   func validate() {}
   func read(_ message: IMAPMessageID) throws(MailboxFailure) -> MIMEInput {
     reads.append(message)
-    do { return try MIMEInput(message: message, bytes: original) } catch { throw .unavailable }
+    if failFirstRead && reads.count == 1 { throw .unavailable }
+    do { return try MIMEInput(message: message, bytes: bytes) } catch { throw .unavailable }
   }
   func save(name: String, bytes: Data, message: String, protecting: Set<String>)
     throws(MailboxFailure) -> String

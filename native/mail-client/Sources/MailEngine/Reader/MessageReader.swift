@@ -100,6 +100,7 @@ public actor MessageReader {
     unsubscribe = previous.unsubscribe
     makeTransfer = previous.makeTransfer
     // The document stays on screen. Keep its limits and visible link warnings across revisions.
+    transfer = previous.transfer
     budget = previous.budget
     displayed = previous.displayed
     attempts = previous.attempts
