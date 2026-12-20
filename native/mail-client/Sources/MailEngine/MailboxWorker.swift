@@ -1362,9 +1362,13 @@ actor ReadScheduler {
     bodies.removeValue(forKey: id)?.task.cancel()
   }
 
-  func refresh(_ operation: @escaping @Sendable () async throws -> Void) async throws {
+  /// Joins the refresh under way unless `joining` is false: then a new one runs after it, as a
+  /// finished refresh stays joinable until its first caller resumes.
+  func refresh(joining: Bool = true, _ operation: @escaping @Sendable () async throws -> Void)
+    async throws
+  {
     try Task.checkCancellation()
-    if let current, current.join() { return try await current.value() }
+    if joining, let current, current.join() { return try await current.value() }
     // Abandoned work can still be committing. Never run beside it.
     let abandoned = current?.task
     let active = speculative?.task
@@ -1556,8 +1560,8 @@ extension MailboxWorker {
     guard !base.cacheOnly, !coverage.dropped else { return }
     if saved.views?.first?.label != label { try await saveView(label) }
     // One synchronization at a time. A refresh already under way may have passed its views.
-    for _ in 0...1 {
-      try await reads.refresh { try await self.synchronize() }
+    for pass in 0...1 {
+      try await reads.refresh(joining: pass == 0) { try await self.synchronize() }
       guard !failedFolders.contains(label),
         let view = try await read(displayOnly: true).1.views?.first(where: { $0.label == label }),
         view.listing != nil || (graph != nil && view.checkpoint == nil)
