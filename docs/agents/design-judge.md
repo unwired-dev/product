@@ -15,6 +15,10 @@ per appearance (Light, Dark). The list comes from the acceptance criteria's
 states and their frames. Include the open and pressed states of menus, popovers
 and sheets: their anchoring is where native controls drift from the frames.
 
+A [small change](implementation-review.md#design-approval) without its own frame
+is paired with the nearest approved frame. List the differences the request makes
+as intended in `index.md`; everything else must still match.
+
 ## 2. Export the frames
 
 Give the judge files and measurements so it can review without Figma access:
