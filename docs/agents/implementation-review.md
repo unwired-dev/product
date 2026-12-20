@@ -182,7 +182,9 @@ needs a stated reason and the narrowest scope.
   [packages/README.md](../../packages/README.md); one pnpm workspace and lockfile.
 - **Failure paths**: every async action settles on rejection, leaving the UI
   retryable. A new component, flow or guard covers the same states and
-  failure paths as the existing one it parallels.
+  failure paths as the existing one it parallels. For Swift, use the
+  [race and recovery examples](swift.md#reproduce-a-race-or-recovery-failure)
+  to check what happens if navigation, ownership or a write changes mid-operation.
 - **Tests**: prove the named behavior through public interfaces and run
   deterministically.
 

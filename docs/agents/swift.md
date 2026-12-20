@@ -76,6 +76,73 @@ where earlier hangs came from
 ([#3348](https://github.com/unwired-dev/product/issues/3348),
 [#3349](https://github.com/unwired-dev/product/issues/3349)).
 
+## Reproduce a race or recovery failure
+
+Before changing an async workflow, name the [owner](../architecture/swift-client-architecture.md#module-contracts),
+the event that can intervene and the result that must survive. A window
+owns its reader selection. The account owns an admitted send even after
+the window closes. At each relevant `await`, check what could have changed
+before the next UI update, durable write or provider request.
+
+### Mark as Unread during an automatic read
+
+The user sees a read message and chooses **Mark as Unread**. If the
+automatic read then rolls back, a queued toggle can reverse the user's
+choice ([#4491](https://github.com/unwired-dev/product/issues/4491)).
+Combine two techniques from [ReadOnOpenTests](../../native/mail-client/Tests/MailClientTests/ReadOnOpenTests.swift).
+
+1. Use a fresh [Gmail](../../native/mail-client/Tests/MailClientTests/GmailTests.swift)
+   fixture. Hold the first write with `duringWrite` and arrange a single
+   HTTP 400 with `failWrite`. Release the gate on every exit.
+2. Open an unread message with **Immediately**. Use
+   [`waitUntil`](../../native/mail-client/Tests/MailClientTests/Wait.swift)
+   to observe the optimistic read. Choose **Mark as Unread** on that same
+   row, confirm the model is saving, then release the write.
+3. Wait for saving to finish and the pending count to reach zero. Check
+   that the row is unread and Gmail still has `UNREAD`. The refused write
+   should be the only request to modify the message.
+4. Repeat with the first write accepted. The explicit action now needs a
+   second write to reach the same final state.
+
+After [setup](#build-and-test-fast), run the two existing examples from
+the repository root. They cover the gate and refusal separately. Include
+the new regression's name in the filter when testing the combined case.
+Check the names in the results. Swift can exit successfully with
+`No matching test cases were run`.
+
+```sh
+mise exec -- zsh scripts/with-native-build-lock.zsh swift test \
+  --package-path native/mail-client --force-resolved-versions \
+  --filter 'reselectingKeepsMarkAsUnread|refusedReadKeepsTheNoticeAndUndo'
+```
+
+### Choose the fixture for the risk
+
+- **Navigation** — In [ArchiveTests](../../native/mail-client/Tests/MailClientTests/ArchiveTests.swift),
+  open a message from a notification, then navigate to Inbox before the
+  first snapshot or during a saved-mail lookup. The superseded request
+  should leave no selection, error or automatic read.
+- **Draft ownership** — Use `DraftFixture.profileFailure` in
+  [DraftTests](../../native/mail-client/Tests/MailClientTests/DraftTests.swift)
+  to distinguish unavailable storage from a genuinely empty list. In
+  [NotificationPolicyTests](../../native/mail-client/Tests/MailClientTests/NotificationPolicyTests.swift),
+  give a reminder and its Draft different Mail Profiles. Include the
+  reminder's encoded `[profile, draft]` pair in `notifies` so this device
+  owns the alert. Even with previews enabled, no alert for that mismatch
+  should reach the scheduler.
+- **Delivery** — In [SendTests](../../native/mail-client/Tests/MailClientTests/SendTests.swift),
+  use `DeliveryFixture.interrupt` to refuse a receipt write. Set `lostWrite`
+  to true to commit it and lose the acknowledgement instead. Keep the
+  processor alive to test a known answer or call `reopen()` to test what
+  survives a restart. After confirmed delivery and recovery, expect one
+  submission and one stored receipt.
+
+For a fix, confirm the named test ran and failed for the expected reason
+on the base, then passed after the change. In review, vary the event order
+that the patch assumes. Follow the [testing policy](testing.md#proportionate-verification)
+for broader checks and identify any native or live-provider behavior the
+fixture leaves unverified.
+
 ## Write current Swift
 
 Most Swift you have seen predates Swift 6 and these SDKs, so check that each
@@ -208,7 +275,9 @@ Both run from the repository root, and CI fails on any finding.
 Run from the repository root and wrap each command in
 `zsh scripts/with-native-build-lock.zsh`.
 
-- **Fresh worktree:** `native/mail-client` resolves from the vault's lockfile.
+- **Fresh worktree:** Install the [workspace dependencies](../../README.md#local-development)
+  first. Some Swift tests run the maintained mail engine with Node.
+  `native/mail-client` resolves from the vault's lockfile.
   Copy it first with `cp native/private-inbox/Package.resolved native/mail-client/`
   or generate the pilot project. Without it, `--force-resolved-versions` fails.
 - **Compile check:** `swift build --package-path <package> --build-tests --force-resolved-versions`
