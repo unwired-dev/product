@@ -34,6 +34,12 @@ mail, reports locked or unavailable storage, and offers **Try Again**. Returning
 to the foreground also reloads storage. Retry neither resets storage nor recovers
 a permanently lost key. There is no reset or key-export API in the app.
 
+On iPhone and iPad, the Swift app checks the registration and database key
+and clears abandoned staging files before sign-in. When the Inbox directory
+is absent it does this without creating or locking a new cache. Only iOS
+reporting that protected data is unavailable prompts an unlock. Other startup
+failures offer **Try Again** without assuming the account is signed out.
+
 A commit reports success only once the replaced file and its folder have reached the
 drive. If that flush fails after the file was replaced, the store puts the previous file
 back, or removes a first one, before reporting the failure, so a reread shows the

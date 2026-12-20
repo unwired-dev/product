@@ -116,6 +116,7 @@ struct UnwiredMobile: App {
       session.mobile.lock(); session.suspend(locked: true)
     }
     func applicationProtectedDataDidBecomeAvailable(_ application: UIApplication) {
+      session.mobile.unlock()
       if application.applicationState == .active { session.activate() }
     }
   }

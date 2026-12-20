@@ -423,7 +423,7 @@
     #if REGISTRATION
       let anchor: UIView
     #endif
-    let state: SessionState?
+    let state: SessionState
     let firstMailbox: (MailboxScope) -> Void
     let retry: () -> Void
     #if REGISTRATION
@@ -564,13 +564,11 @@
 
     @ViewBuilder private var content: some View {
       switch state {
-      case nil:
-        unavailable(text("locked.title"), text("locked.description"))
       case .signedOut, .interrupted:
         signIn
       case .removing(let removal, let acknowledged):
         if acknowledged || removal == .revoked {
-          unavailable(text("registration.setupFailed"), "")
+          Self.unavailable(text("registration.setupFailed"), "", retry: retry)
         } else {
           let deleting = removal == .deletion
           let key = deleting ? "deletion" : "sign-out"
@@ -600,7 +598,9 @@
       }
     }
 
-    private func unavailable(_ title: String, _ detail: String) -> some View {
+    static func unavailable(_ title: String, _ detail: String, retry: @escaping () -> Void)
+      -> some View
+    {
       ContentUnavailableView {
         Label(title, systemImage: "lock")
       } description: {

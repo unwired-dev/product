@@ -35,11 +35,9 @@ extension PrivateInboxStore {
         )?.accountRemoval?.acknowledged == true
       }
     ) {
-      let base = try FileManager.default.url(
-        for: .applicationSupportDirectory, in: .userDomainMask,
-        appropriateFor: nil, create: true)
       return PrivateInboxStore(
-        directory: base.appending(path: identifier).appending(path: "PrivateInbox"),
+        directory: URL.applicationSupportDirectory.appending(path: identifier).appending(
+          path: "PrivateInbox"),
         service: identifier + ".private-inbox")
     }
   }
