@@ -126,14 +126,25 @@ test('verification honors CI exclusions and stops on a failed native stage', (t)
   write('pnpm', '#!/bin/sh\nexit 0\n', 0o755);
   write(
     'scripts/ci-skip-builds.sh',
-    'echo skip=true skip-client=true skip-storage=true',
+    'echo skip=true skip-expo=true skip-client=true skip-storage=true',
   );
   const docs = run('verify', ['verify']);
   assert.equal(docs.status, 0, docs.stderr);
+  assert.match(docs.stdout, /Skipped Expo bundle/u);
   assert.match(docs.stdout, /Skipped Swift client/u);
   assert.match(docs.stdout, /Skipped native storage/u);
   write('scripts/native-build-lock.zsh', 'acquire_native_build_lock() { :; }');
   write('ruby', '#!/bin/sh\nexit 1\n', 0o755);
+  // A Swift client edit skips the Expo native build but still requires the JS bundle.
+  write(
+    'scripts/ci-skip-builds.sh',
+    'echo skip=false skip-expo=true skip-client=false skip-storage=false',
+  );
+  const swift = run('verify', ['verify']);
+  assert.match(
+    swift.stdout,
+    /Passed pnpm --filter @private-email\/mobile verify:bundle/u,
+  );
   const native = run('verify', ['native']);
   assert.equal(native.status, 1);
   assert.match(native.stderr, /Failed ruby apps\/apple\/create-project.rb/u);
