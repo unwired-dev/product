@@ -1002,6 +1002,39 @@
     #expect(!restored.showingArchive)
   }
 
+  // A label counts its saved view, as the React Native sidebar does: mail outside the Inbox too.
+  @Test func designTravelCountsItsSavedView() async throws {
+    let file = URL(filePath: #filePath).deletingLastPathComponent().appending(
+      path: "../Fixtures/archive-v1.json")
+    let trace = try JSONDecoder().decode(PilotTrace.self, from: Data(contentsOf: file))
+    let seed = try MacInboxFixture.personal.seed(trace: trace)
+    var document = try #require(
+      try JSONSerialization.jsonObject(with: Data(seed.document.utf8)) as? [String: Any])
+    var views = try #require(document["views"] as? [[String: Any]])
+    var travel = try #require(views.last)
+    var messages = try #require(travel["messages"] as? [[String: Any]])
+    var filed = try #require(messages.first)
+    filed["id"] = "filed"
+    filed["threadId"] = "filed"
+    filed["unread"] = true
+    filed["labels"] = ["Label_1", "UNREAD"]
+    messages.append(filed)
+    travel["messages"] = messages
+    views[views.count - 1] = travel
+    document["views"] = views
+    let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: url) }
+    let text = String(decoding: try JSONSerialization.data(withJSONObject: document), as: UTF8.self)
+    try JSONEncoder().encode(Mailbox.File(revision: 0, document: text)).write(to: url)
+    let owner = scope("one")
+    let provider = ArchiveTranscript(scope: owner, target: "132", replies: [.ok])
+    let worker = MailboxWorker(
+      mailbox: Mailbox(scope: owner, provider: provider, url: url), profile: "personal")
+    let inbox = try await worker.open(profile: "personal")
+    defer { Task { await worker.close(inbox) } }
+    #expect(try await snapshot(inbox).coverage.unread == ["INBOX": 9, "Label_1": 3])
+  }
+
   @Test(.timeLimit(.minutes(1))) @MainActor
   func macSidebarCountsInboxesAndRestoresAFavoritesView() async throws {
     let file = URL(filePath: #filePath).deletingLastPathComponent().appending(
@@ -1075,6 +1108,8 @@
     defer { reopened.cancel() }
     try await waitUntil { restored.selectedID != nil }
     #expect(restored.selectedID == archived)
+    // A window that never showed an Inbox still has every listed mailbox's counts.
+    #expect(restored.unread["one"]?["INBOX"] != nil && restored.unread["two"]?["Label_1"] != nil)
     restored.run(.allInboxes)
     #expect(restored.destination == .allInboxes && restored.selectedID == nil)
 

@@ -1262,8 +1262,9 @@ Gmail label or Microsoft folder its saved view, as the React Native sidebar does
 Mail, Spam, Trash, Archive and IMAP folders show none. The Swift clients do not save a
 label's view yet ([#4475](https://github.com/unwired-dev/product/issues/4475)), so a
 label shows a count only when another client or the pilot saved its view. A folder whose
-last read failed shows a warning triangle in place of its count, until the next Inbox
-synchronization clears the mark. An IMAP section lists the selectable folders, with or
+last read failed shows a warning triangle in place of its count until a later list or
+synchronization reads it, and the next Inbox synchronization clears every mark. Gmail
+labels have no such mark until their views are saved. An IMAP section lists the selectable folders, with or
 without MOVE, less the Inbox and the folders Favorites lists ([#4402](https://github.com/unwired-dev/product/issues/4402)). The window place keeps
 the view in the maintained `MailViewSchema`, which has no Saved Search, so a window
 that showed one reopens in All Inboxes. Refresh is in the View menu (⌘R), as the

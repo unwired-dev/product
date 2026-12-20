@@ -325,6 +325,8 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
   let worker = MailboxWorker(mailbox: store, profile: "personal")
   try await worker.refresh(allowBackfill: { false })
   let inbox = try await worker.open(profile: "personal")
+  // Filed's saved unread message has no count either.
+  #expect(try await worker.folder("Filed", in: inbox).first?.message.unread == true)
   var updates = inbox.snapshots.makeAsyncIterator()
   let coverage = try #require(await updates.next()).coverage
   #expect(coverage.destinations.isEmpty)
