@@ -23,8 +23,7 @@ import Observation
   private(set) var body: ReaderBody?
   private(set) var unavailable = false
   private(set) var saving = false
-  private var readerFailure: MailboxFailure?
-  var readerFailed: Bool { readerFailure != nil }
+  private(set) var readerFailed = false
   private var failed = false
   // A queued refusal belongs to this scene even after its query subscription closes.
   @Observable final class Notices { var spamRejected = false }
@@ -228,7 +227,7 @@ import Observation
       Task { for scope in scopes { await window.recheckBodies(in: scope) } }
     }
     assistance?.cancel()
-    readerFailure = nil
+    readerFailed = false
     reader?.cancel()
     if let presentation { Task { await presentation.close() } }
     presentation = nil
@@ -250,7 +249,7 @@ import Observation
   // message is already visible, only its revision-bound actions need a new context.
   private func loadReader(_ id: MailboxProjection.ID, in window: SearchCoordinator) {
     let previous = presentation
-    readerFailure = nil
+    readerFailed = false
     reader?.cancel()
     reader = Task { [weak self] in
       do {
@@ -269,9 +268,13 @@ import Observation
           }
         }
       } catch {
-        if !Task.isCancelled && previous == nil {
-          self?.readerFailure = error as? MailboxFailure ?? .unavailable
+        guard !Task.isCancelled, previous == nil else { return }
+        if case MailboxFailure.invalidated = error, let row = self?.selected,
+          await window.refreshIfSuperseded(row)
+        {
+          return
         }
+        if !Task.isCancelled { self?.readerFailed = true }
       }
     }
   }
@@ -347,9 +350,9 @@ import Observation
   }
 
   private func reopenReader(_ id: MailboxProjection.ID) {
-    guard selection == id, let window, body == nil || presentation != nil else { return }
-    // Only a stale request can recover from a revision change. Other failures wait for Try Again.
-    if let readerFailure, readerFailure != .invalidated { return }
+    guard selection == id, let window, !readerFailed, body == nil || presentation != nil else {
+      return
+    }
     loadReader(id, in: window)
   }
 
