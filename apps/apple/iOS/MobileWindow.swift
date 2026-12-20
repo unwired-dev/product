@@ -216,13 +216,8 @@
             ComposerSheetGuard(close: $0)
           }
           .id(ObjectIdentifier(scene))
-        } else if unavailable {
-          MobileRetry(title: catalog.text("native.inboxUnavailable"), symbol: "lock") {
-            unavailable = false
-            #if REGISTRATION
-              load()
-            #endif
-          }
+        } else if unavailable && unlocked {
+          inboxUnavailable
         } else {
           #if REGISTRATION
             account
@@ -287,6 +282,15 @@
       #endif
     }
 
+    private var inboxUnavailable: some View {
+      MobileRetry(title: catalog.text("native.inboxUnavailable"), symbol: "lock") {
+        unavailable = false
+        #if REGISTRATION
+          if installation.access == .unavailable { session.reactivate() } else { load() }
+        #endif
+      }
+    }
+
     #if REGISTRATION
       private func enableNotifications(_ scope: MailboxScope) async {
         do {
@@ -315,10 +319,7 @@
             guard UIApplication.shared.isProtectedDataAvailable else { return }
             session.reactivate()
           }
-        case .unavailable:
-          MobileRetry(title: text("message.openFailed"), symbol: "envelope") {
-            session.reactivate()
-          }
+        case .unavailable: inboxUnavailable
         case .ready(let state):
           MobileAccount(anchor: anchor, state: state, firstMailbox: { offer = $0 }) {
             scene?.account = false
