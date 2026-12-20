@@ -1400,6 +1400,16 @@ Thread's newest saved message. It keeps that message even if the Thread grows.
 For IMAP moves completed on this device it follows the new UID, including when
 the original UID named the Thread. A link's `folder` is only a locator.
 
+For an external move, the worker matches the departed Inbox message's own
+RFC Message-ID to exactly one visible saved message in another folder.
+Replies can share a Thread, so its ID cannot establish that match. The
+encrypted Inbox window keeps the last 200 departure identities for its
+UIDVALIDITY, including messages that left before backfill. Saved history
+also supplies the identity while it retains the departed row. A confirmed
+expunge retires the UID from the folder window and history together.
+The lookup opens nothing if the original Message-ID is unknown, a history
+segment is unreadable, a retained folder was skipped or multiple copies match.
+
 The window holds the row outside the list without paging the Inbox. When the
 connection changes, it looks up the row again and revalidates the reader's
 actions against the new revision while keeping the parsed message on screen.
@@ -1408,9 +1418,7 @@ Selecting another message or losing the held message ends the hold. Unreadable
 protected storage withdraws it with the list.
 
 A later selection, navigation or scene retirement supersedes a pending lookup
-and its alert. A current request for mail the device cannot find, such as a
-message another IMAP client moved
-([#4447](https://github.com/unwired-dev/product/issues/4447)), still shows
+and its alert. A current request for missing or ambiguous mail still shows
 **Couldn’t open mail**.
 
 Settings opens in the iPhone navigation stack or in an iPad workspace

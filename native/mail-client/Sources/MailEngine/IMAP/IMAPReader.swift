@@ -227,9 +227,11 @@ struct IMAPReader: Sendable {
         }
       }
       var changes = [UInt32: IMAPState.Revision]()
+      var departures = [IMAPState.Message]()
       if let previous, previous.uidValidity == selected.uidValidity {
         for old in previous.messages {
           guard let row = merged[old.uid] ?? observed[old.uid] else {
+            departures.append(old)
             changes[old.uid] = .departed; continue
           }
           if row.draft != old.draft || row.unread != old.unread || row.flagged != old.flagged {
@@ -251,10 +253,14 @@ struct IMAPReader: Sendable {
       let priorTime = previous.flatMap {
         $0.uidValidity == selected.uidValidity ? $0.synchronizedAt : nil
       }
-      let cache = IMAPState.Cache(
+      var cache = IMAPState.Cache(
         uidValidity: selected.uidValidity, uidNext: next,
         messages: messages, whole: whole ? true : nil,
         synchronizedAt: max(started, priorTime ?? started))
+      if folder == "INBOX", let previous, previous.uidValidity == selected.uidValidity {
+        cache.departures = previous.departures
+        cache.remember(departures)
+      }
       state.mailboxes.insert(
         .init(name: folder, cache: cache),
         at: folder == "INBOX" || state.mailboxes.first?.name != "INBOX" ? 0 : 1)
