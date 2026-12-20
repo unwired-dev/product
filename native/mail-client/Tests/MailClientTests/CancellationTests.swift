@@ -152,3 +152,28 @@ func cancelledSynchronizationEndsBeforeTheNextOneRuns(backfill: Bool) async thro
   search.cancel()
   await #expect(throws: CancellationError.self) { try await search.value }
 }
+
+// An opened view's second pass needs a synchronization after the one it joined. That one stays
+// joinable until its first caller resumes, which here resumes last.
+@Test(.timeLimit(.minutes(1))) func aRefreshThatMustNotJoinRunsAfterAFinishedOne() async throws {
+  let reads = ReadScheduler()
+  let gate = Gate()
+  defer { gate.open() }
+  let runs = Mutex(0)
+  let first = Task(priority: .background) {
+    try await reads.refresh {
+      runs.withLock { $0 += 1 }
+      try await gate.hold()
+    }
+  }
+  await gate.entered()
+  let opening = Task(priority: .high) {
+    try await reads.refresh { runs.withLock { $0 += 1 } }
+    try await reads.refresh(joining: false) { runs.withLock { $0 += 1 } }
+  }
+  try await queueUp()
+  gate.open()
+  try await opening.value
+  try await first.value
+  #expect(runs.withLock { $0 } == 2)
+}
