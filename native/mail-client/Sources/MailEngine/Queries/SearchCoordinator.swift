@@ -380,6 +380,21 @@ public actor SearchCoordinator {
     return (row, source)
   }
 
+  /// A reader command names the change offered when the person chose it. An automatic read
+  /// may have made that same change while the command waited for the mailbox.
+  package func apply(
+    _ action: Action, to row: MailboxProjection.Row,
+    reportSpamFailure: @Sendable @escaping () -> Void
+  ) async throws -> Outcome {
+    if action == .toggleRead, let latest = current.row(row.id),
+      latest.message.unread != row.message.unread
+    {
+      return Outcome()
+    }
+    try select([row.id])
+    return try await apply(action, reportSpamFailure: reportSpamFailure)
+  }
+
   public func apply(_ action: Action, reportSpamFailure: (@Sendable () -> Void)? = nil) async throws
     -> Outcome
   {

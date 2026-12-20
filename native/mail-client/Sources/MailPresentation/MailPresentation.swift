@@ -164,14 +164,20 @@ import Observation
         openResult: { [weak self] in self?.selection }
       ) { [weak self] value, ready in
         guard let self, window === coordinator else { return }
-        let subject = selected?.message.subject
+        let previous = selected
         snapshot = value
         if value.refused { failed = true }
         loadedQuery = query
         if let id = restoring(value) { select(id) }
         if !saving { archived = ready }
-        if subject != selected?.message.subject { assistance?.cancel() }
+        if previous?.message.subject != selected?.message.subject { assistance?.cancel() }
         if selection != nil && selected == nil { select(nil) }
+        // A read in any window and its acknowledgement both advance the retained row.
+        if let row = selected, previous?.id == row.id,
+          previous?.unreadSearchRevision != row.unreadSearchRevision
+        {
+          reopenReader(row.id)
+        }
         readOpened()
       }
     } catch {
@@ -321,7 +327,7 @@ import Observation
     reading = Task {
       let pinned = try? await window.readOpened(row.id)
       if self.window === window { await window.settleActions(in: row.id.thread.scope) }
-      if pinned == true { reopenReader(row.id) }
+      if pinned == true && selected?.unreadSearchRevision == nil { reopenReader(row.id) }
       guard self.opening?.id == row.id, self.opening?.ended == false else { return }
       if pinned != nil { endOpening() } else { self.opening?.marking = false }
     }
@@ -332,6 +338,7 @@ import Observation
   // row and swap it in without clearing what is shown; the document view keeps its page.
   private func reopenReader(_ id: MailboxProjection.ID) {
     guard selection == id, presentation != nil, let window, let transfer else { return }
+    reader?.cancel()
     reader = Task { [weak self] in
       guard let result = try? await window.presentation(id, transfer: transfer) else { return }
       guard let self, !Task.isCancelled, selection == id, let previous = presentation else {
@@ -406,9 +413,8 @@ import Observation
     let report: @Sendable () -> Void = { [weak notices] in
       Task { @MainActor in notices?.spamRejected = true }
     }
-    apply(action, to: id) { window in
-      try await window.select([id])
-      return try await window.apply(action, reportSpamFailure: report)
+    apply(action, in: id.thread.scope) { window in
+      try await window.apply(action, to: row, reportSpamFailure: report)
     }
   }
 
@@ -427,7 +433,7 @@ import Observation
 
   func move(_ id: MailboxProjection.ID, to target: SearchCoordinator.MoveTarget) {
     guard canChange, snapshot?.row(id) != nil else { return }
-    apply(.move(target.folder), to: id) { window in
+    apply(.move(target.folder), in: id.thread.scope) { window in
       try await window.select([id])
       return try await window.move(to: target)
     }
@@ -439,7 +445,7 @@ import Observation
   }
 
   private func apply(
-    _ action: SearchCoordinator.Action? = nil, to id: MailboxProjection.ID? = nil,
+    _ action: SearchCoordinator.Action? = nil, in scope: MailboxScope? = nil,
     change: @escaping (SearchCoordinator) async throws -> SearchCoordinator.Outcome
   ) {
     guard let window else { return }
@@ -461,11 +467,7 @@ import Observation
         if let action, outcome.changed > 0 { lastChange = action }
         failed = !outcome.failures.isEmpty
         await refresh(window)
-        guard self.window === window else { return }
-        await window.settleActions(in: id?.thread.scope)
-        if self.window === window, action == .toggleRead, let id, loadedQuery?.isEmpty == false {
-          reopenReader(id)
-        }
+        if self.window === window { await window.settleActions(in: scope) }
       } catch {
         guard self.window === window else { return }
         failed = true
