@@ -36,8 +36,14 @@ Expo builds need the Xcode toolchain and simulator runtime documented in
 ```sh
 mise trust .mise.toml
 mise install
-mise exec -- pnpm install
+mise run bootstrap
+mise run doctor
 ```
+
+See [development worktrees](docs/worktrees.md) for Swift pins, optional settings and
+the read-only cleanup report. The Apple workflows select Xcode with the repository
+variable `APPLE_DEVELOPER_DIR` and log the actual version with `xcodebuild -version`.
+The fallback preserves the original runner path when the variable is unavailable.
 
 For the app, follow [Expo installation and launch](docs/expo-client.md#install-and-run).
 For Mac, follow [native Mac setup](docs/macos-client.md).
@@ -87,6 +93,21 @@ environment settings and signing, and the [Apple](docs/apple-registration.md) an
 credentials and developer-specific deployment values out of source control.
 
 ## Validation
+
+Run these from the repository root after bootstrap. Each stops at the first
+failed stage. The commands below the table can also run individually.
+
+| Command                   | Scope                                                                                                                      |
+| ------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `mise run check`          | Formatting and shell syntax on changed and untracked files                                                                 |
+| `mise run verify`         | Pre-handoff, Swift formatting and lint, plus affected Expo bundle, Swift client and storage checks using the CI path rules |
+| `mise run verify-native`  | Swift formatting, lint, project graph, package tests, both unsigned archives, reporting and signed iOS storage integration |
+| `mise run verify-release` | Pre-handoff, both legacy bundles and all verify-native checks                                                              |
+
+Native checks require [pilot prerequisites](docs/architecture/swift-client-architecture.md#build-the-pilot)
+and an iOS Simulator runtime. Release verification covers automated checks only.
+Complete the [device, signing and provider qualification](docs/agents/native-validation.md#required-release-checks)
+separately before release.
 
 ```sh
 mise exec -- pnpm lint

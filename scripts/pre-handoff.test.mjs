@@ -131,6 +131,15 @@ test('pre-handoff reports failing parallel steps and still completes remaining c
   assert.match(res.stdout, /pre-handoff: FAIL at .*pnpm test:tooling/u);
 });
 
+test('CI runs the shared script suites without origin/main and propagates failures', (t) => {
+  const repo = makeRepo(t, { failCheck: 'tooling' });
+  const result = repo.run(['--scripts-only']);
+  assert.equal(result.status, 1);
+  assert.match(result.stdout, /tooling-failed/u);
+  assert.match(result.stdout, /pnpm test:legacy-hosts/u);
+  assert.doesNotMatch(result.stdout, /turbo run|fallow audit/u);
+});
+
 test('pre-handoff fails cleanly when comparison base cannot be resolved', (t) => {
   const repo = makeRepo(t);
   const res = repo.run(['nonexistent-ref']);
