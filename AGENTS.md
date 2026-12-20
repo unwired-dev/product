@@ -74,8 +74,11 @@ Figma file define how the maintained clients look and behave.
   [small differences that cannot be changed](docs/agents/native-components.md#native-behavior-and-design);
   and a frame that would change a privacy guarantee or an accepted ADR waits
   for the owner's [decision](docs/agents/implementation-review.md#decisions).
-- A request for visual design, or a look the frames do not show yet, starts in
-  Figma and waits for the user's [design approval](docs/agents/implementation-review.md#design-approval).
+- A request for visual design, or a big change the frames do not show yet (a
+  new screen, flow or component, or a rearranged layout), starts in Figma and
+  waits for the user's [design approval](docs/agents/implementation-review.md#design-approval).
+  A small change needs neither: build it from DESIGN.md and the nearest approved
+  frame. Differences the request asks for are intended.
 - A UI change, or a request to align a screen with Figma, matches when the
   [design judge](docs/agents/design-judge.md) passes it, not when you have
   compared it yourself.

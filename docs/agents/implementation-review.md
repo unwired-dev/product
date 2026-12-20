@@ -90,7 +90,8 @@ already works, identify the unmet criterion before proposing more permutations.
    the task's open PR branch, otherwise its task branch, otherwise a new branch
    from the latest `origin/main`.
 2. Write down the acceptance criteria and the checks that prove them. For UI,
-   list every visible state you add or change with its Figma frame; that list
+   list every visible state you add or change with its Figma frame, or the
+   nearest one for a [small change](#design-approval); that list
    feeds [design approval](#design-approval) and the [design review](#design-review).
    Name each place a provided native component (menu, popover, sheet, alert,
    button) will draw or anchor differently from its frame, and settle it
@@ -241,8 +242,22 @@ and React's [optimistic update examples](https://react.dev/reference/react/useOp
 
 ## Design approval
 
-A request for visual design, or a look the Figma frames do not show yet, starts
-in Figma. Implementing existing frames needs no new approval.
+The Figma file already covers most of the app, so only a big change needs new
+frames and the user's approval. Implementing existing frames needs neither.
+
+- **Big:** a new screen, flow or component, or a rearranged layout, that the
+  approved frames do not show; a change to a design token's value; a request
+  for a visual design or a Figma proposal.
+- **Small:** everything else, such as copy, an icon, a value, a spacing, or a
+  state built from existing components and tokens. Build it from DESIGN.md and
+  the nearest approved frame, without new frames. In the PR, name that frame and
+  each difference the request makes from it. When the change sets a lasting rule
+  or value, update DESIGN.md too.
+
+When unsure, treat the change as big. A change to a privacy guarantee or an
+accepted ADR still waits for the owner's [decision](#decisions), whatever its size.
+
+For a big change, do the following:
 
 1. Read [DESIGN.md](../../DESIGN.md). In the
    [Unwired Mail — Design](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T)
@@ -275,7 +290,8 @@ components, styles, copy, icons, motion, notifications and accessibility labels.
 
 1. Find the frames for every changed screen and state, in Light and Dark.
    Enumerate the file's pages (`figma.root.children` through `use_figma`)
-   before concluding a frame does not exist.
+   before concluding a frame does not exist. A [small change](#design-approval)
+   without its own frame uses the nearest approved one.
 2. Capture the result on the Mac host and on iPhone and iPad Simulators, in
    Light and Dark and in each size class the design shows, using mock mail
    sessions under [native validation](native-validation.md).
