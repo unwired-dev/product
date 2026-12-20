@@ -686,7 +686,7 @@ struct MailWindow<Document: View, Settings: View>: View {
               Button(mobile.catalog.text("native.showSidebar"), systemImage: "sidebar.leading") {
                 withAnimation { visibility = .all }
               }
-              .labelStyle(.iconOnly).buttonStyle(.plain).font(.title3)
+              .labelStyle(.iconOnly).buttonStyle(.plain).font(.body.weight(.light))
               .frame(width: 44, height: 44).contentShape(Rectangle())
             }
             CommandInput(scene: mobile)
