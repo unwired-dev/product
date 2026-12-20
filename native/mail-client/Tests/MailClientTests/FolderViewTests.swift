@@ -58,6 +58,37 @@
       await reopened.value
     }
 
+    // The open read joins a refresh under way instead of synchronizing beside it.
+    @Test func gmailLabelOpenedDuringARefreshJoinsIt() async throws {
+      let store = Gmail(count: 2)
+      await store.change(["3"], to: ["Label_2", "UNREAD"], event: "messagesAdded")
+      let worker = await store.worker()
+      try await worker.refresh(allowBackfill: { false })
+      let (entered, enter) = AsyncStream.makeStream(of: Void.self)
+      let (gate, release) = AsyncStream.makeStream(of: Void.self)
+      await store.beforeLabels {
+        enter.yield()
+        for await _ in gate { break }
+      }
+      let refresh = Task { try await worker.refresh(allowBackfill: { false }) }
+      for await _ in entered { break }
+      let id = worker.scope.connection.id
+      let inbox = try window(worker, folder: "Label_2")
+      let watch = Task { await inbox.observe() }
+      try await waitUntil {
+        try await store.read().document?.contains(#""label":"Label_2""#) == true
+      }
+      release.finish()
+      try await refresh.value
+      try await waitUntil { inbox.unread[id]?["Label_2"] == 3 }
+      // The held refresh reads the labels again after the view's save overtakes it. Nothing else
+      // reads them: the open read joined that refresh.
+      #expect(await store.labelReads == 3)
+      #expect(inbox.model.snapshot?.coverage.first?.syncFailure == nil)
+      watch.cancel()
+      await watch.value
+    }
+
     @Test func gmailViewsStayWithinTheLimit() async throws {
       let store = Gmail(count: 1)
       let labels = (1...9).map { #"{"id":"Label_\#($0)","name":"L\#($0)","type":"user"}"# }
@@ -81,7 +112,8 @@
       let worker = MailboxWorker(mailbox: store, profile: "personal")
       let subscription = try await worker.open(profile: "personal")
       try await worker.refresh()
-      let travel = try #require(await worker.published?.labels?.first { $0.path?.last == "Travel" }?.id)
+      let labels = await worker.published?.labels
+      let travel = try #require(labels?.first { $0.path?.last == "Travel" }?.id)
       await worker.close(subscription)
       try await store.command("trip")
       let id = worker.scope.connection.id

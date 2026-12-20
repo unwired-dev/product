@@ -1492,20 +1492,7 @@ extension MailboxWorker {
       let (base, saved, coverage) = try await savedState(
         .folder(connection: scope.connection.id, name: label), in: inbox)
       guard !coverage.dropped, label != "INBOX" else { throw MailboxFailure.invalidated }
-      // The opened view becomes the most recently used, so the limit evicts another one.
-      if !base.cacheOnly && saved.views?.first?.label != label {
-        let view = MailView.folder(connection: scope.connection.id, name: label)
-        try await update { state in
-          guard let historyId = state.checkpoint.historyId,
-            state.route(view, roles: [], choices: [:]) == [label]
-          else { throw MailboxFailure.invalidated }
-          let views = state.views ?? []
-          let opened =
-            views.first { $0.label == label }
-            ?? .init(label: label, messages: [], listing: .init(historyId: historyId, seen: []))
-          state.views = [opened] + views.filter { $0.label != label }.prefix(7)
-        }
-      }
+      if !base.cacheOnly && saved.views?.first?.label != label { try await saveView(label) }
       if !base.cacheOnly { try await synchronize() }
       let (_, state, route) = try await savedState(
         .folder(connection: scope.connection.id, name: label), in: inbox)
@@ -1530,11 +1517,44 @@ extension MailboxWorker {
     }
   }
 
+  // The opened view becomes the most recently used, so the limit evicts another one. Gmail lists a
+  // new view from the history already applied, Microsoft from its own delta round.
+  private func saveView(_ label: String) async throws {
+    let view = MailView.folder(connection: scope.connection.id, name: label)
+    let roles = Set(roles.values)
+    try await update { state in
+      guard label != "INBOX", state.route(view, roles: roles, choices: [:]) == [label] else {
+        throw MailboxFailure.invalidated
+      }
+      let views = state.views ?? []
+      var opened = views.first { $0.label == label }
+      if opened == nil, state.isGraph {
+        opened = .init(label: label, messages: [])
+      } else if opened == nil {
+        guard let historyId = state.checkpoint.historyId else { throw MailboxFailure.invalidated }
+        opened = .init(label: label, messages: [], listing: .init(historyId: historyId, seen: []))
+      }
+      guard let opened else { throw MailboxFailure.invalidated }
+      state.views = [opened] + views.filter { $0.label != label }.prefix(7)
+    }
+  }
+
   /// Saves an opened Gmail label's or Microsoft folder's view and reads it from the provider, as
   /// the React Native client's `openView` does. Later synchronizations keep it current.
   func openView(_ label: String, in inbox: Inbox) async throws {
     guard readsOpenedViews, imap == nil else { return }
-    _ = try await folder(label, in: inbox)
+    let (base, saved, coverage) = try await savedState(
+      .folder(connection: scope.connection.id, name: label), in: inbox)
+    guard !base.cacheOnly, !coverage.dropped else { return }
+    if saved.views?.first?.label != label { try await saveView(label) }
+    // One synchronization at a time. A refresh already under way may have passed its views.
+    for _ in 0...1 {
+      try await reads.refresh { try await self.synchronize() }
+      guard !failedFolders.contains(label),
+        let view = try await read(displayOnly: true).1.views?.first(where: { $0.label == label }),
+        view.listing != nil || (graph != nil && view.checkpoint == nil)
+      else { return }
+    }
   }
 
   public func search(_ query: String, in inbox: Inbox) async throws -> [Row] {
