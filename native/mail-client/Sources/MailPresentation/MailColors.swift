@@ -19,6 +19,8 @@ public nonisolated struct MailColors {
   public var destructive: Color { token(0xD70015, 0xFF6961) }
   public var selection: Color { ink.opacity(scheme == .light ? 0.12 : 0.16) }
   public var panel: Color { token(0xF8F8F8, 0x1A1A1A) }
+  /// The Mac sidebars' panel. Dark backs the glass, so secondary text keeps its contrast.
+  var macSidebar: Color { token(0xF8F8F8, 0x2A2A2C) }
   public var focusRing: Color { accent.opacity(scheme == .light ? 0.32 : 0.28) }
   public var quiet: Color { scheme == .light ? .black.opacity(0.05) : .white.opacity(0.06) }
   /// A control on a selected row, darker so its white label keeps its contrast.
@@ -75,6 +77,8 @@ public nonisolated struct MailColors {
   var dockShadow: Color { .black.opacity(0.08) }
   /// Below glass controls of 48pt or less, such as the Mac Command Input.
   var smallGlassShadow: Color { .black.opacity(scheme == .light ? 0.08 : 0.3) }
+  /// Below a sidebar's inset panel.
+  var largeGlassShadow: Color { .black.opacity(scheme == .light ? 0.08 : 0.3) }
   /// Below the Mac Command Palette, and the iPad Move picker drawn like it.
   public var macPaletteShadow: Color { .black.opacity(scheme == .light ? 0.06 : 0.3) }
   var ipadPaletteShadow: Color { .black.opacity(0.12) }

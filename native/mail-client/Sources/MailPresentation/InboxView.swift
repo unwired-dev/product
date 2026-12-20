@@ -390,6 +390,16 @@ struct MailWindow<Document: View, Settings: View>: View {
         #if os(macOS)
           desktop?.sidebar(colors: colors)
         #else
+          if let mobile {
+            // The frames draw it inside the panel. The system's button floats above it.
+            Button(mobile.catalog.text("native.hideSidebar"), systemImage: "sidebar.leading") {
+              withAnimation { visibility = .doubleColumn }
+            }
+            .labelStyle(.iconOnly).buttonStyle(.plain).font(.title3)
+            .frame(width: 44, height: 44).contentShape(Rectangle())
+            .frame(maxWidth: .infinity, alignment: .trailing)
+            .padding(.top, 14).padding(.trailing, 14)
+          }
           ScrollView {
             VStack(alignment: .leading, spacing: 0) {
               HStack(spacing: MailSpacing.s * scale) {
@@ -460,22 +470,35 @@ struct MailWindow<Document: View, Settings: View>: View {
           }
         #endif
       }
-      .navigationSplitViewColumnWidth(236 * scale + 16)
       .navigationTitle("")
       #if os(macOS)
         .safeAreaInset(edge: .bottom) {
           desktop?.sidebarActions(colors: colors)
         }
+        .toolbar(removing: .sidebarToggle)
+        .toolbar {
+          if sidebarShown {
+            ToolbarSpacer(.flexible)
+            sidebarToggle
+          }
+        }
+      #else
+        .toolbarVisibility(mobile == nil ? .automatic : .hidden, for: .navigationBar)
       #endif
+      .sidebarPanel(scale: scale)
+      .navigationSplitViewColumnWidth(236 * scale + 16)
     } content: {
       #if os(macOS)
-        if let outgoing = desktop?.outgoing, outgoing.folder != nil {
-          outgoing.list(colors: colors)
-        } else if let desktop, desktop.noMailboxes {
-          desktop.emptyInbox(colors: colors)
-        } else {
-          list().navigationSplitViewColumnWidth(340)
+        Group {
+          if let outgoing = desktop?.outgoing, outgoing.folder != nil {
+            outgoing.list(colors: colors)
+          } else if let desktop, desktop.noMailboxes {
+            desktop.emptyInbox(colors: colors)
+          } else {
+            list().navigationSplitViewColumnWidth(340)
+          }
         }
+        .toolbar { if !sidebarShown { sidebarToggle } }
       #else
         list().navigationSplitViewColumnWidth(340 * scale)
           .toolbarVisibility(mobile == nil ? .automatic : .hidden, for: .navigationBar)
@@ -508,7 +531,36 @@ struct MailWindow<Document: View, Settings: View>: View {
       #endif
     }
     .navigationSplitViewStyle(.balanced)
+    #if os(macOS)
+      .windowButtons(at: sidebarShown ? CGPoint(x: 24, y: 27) : CGPoint(x: 14, y: 23))
+      // The frames' 900pt window hides the sidebar, and widening it brings the sidebar back.
+      .onGeometryChange(for: Bool.self) {
+        $0.size.width > 900
+      } action: {
+        visibility = $0 ? .all : .doubleColumn
+      }
+      .onChange(of: sidebarShown, initial: true) { desktop?.sidebarShown = sidebarShown }
+    #endif
   }
+
+  #if os(macOS)
+    private var sidebarShown: Bool { visibility != .doubleColumn && visibility != .detailOnly }
+
+    /// The frames draw it without the system button's glass circle, level with the window buttons.
+    @ToolbarContentBuilder private var sidebarToggle: some ToolbarContent {
+      ToolbarItem(placement: sidebarShown ? .automatic : .navigation) {
+        Button(
+          catalog.text(sidebarShown ? "native.hideSidebar" : "native.showSidebar"),
+          systemImage: "sidebar.leading"
+        ) {
+          withAnimation { visibility = sidebarShown ? .doubleColumn : .all }
+        }
+        .buttonStyle(.plain).frame(width: 32, height: 28).contentShape(.rect)
+        .padding(.top, sidebarShown ? 16 : 8).padding(.trailing, sidebarShown ? 10 : 0)
+      }
+      .sharedBackgroundVisibility(.hidden)
+    }
+  #endif
 
   private func refresh() async {
     #if os(macOS)
