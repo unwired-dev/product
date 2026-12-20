@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import MailDomain
 import Observation
@@ -1927,6 +1928,36 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
         == (kind == .reply
           ? ["oliver@example.org"]
           : ["oliver@example.org", "guest@example.org", "work@example.org"]))
+  }
+
+  @Test @MainActor func macFromMenuKeepsItsSecondLinesReadableAndChoosesTheAlias() async throws {
+    let vault = DeliveryFixture()
+    let repository = vault.reopen().repository
+    let draft = try vault.draft()
+    _ = try await repository.create(draft, profile: "personal")
+    let alias = Draft.Sender(connection: draft.connection, address: "alias@example.org")
+    let composer = ComposerModel(
+      session: try await repository.open(id: draft.id, profile: "personal"),
+      senders: [Draft.Sender(connection: draft.connection, address: draft.from), alias]
+    ) { _ in }
+    defer { composer.tearDown() }
+    composer.senderMenu = ({ "Personal" }, { _ in "Detail" })
+    let choices = MacSenderChoices(model: composer, detail: .systemBrown)
+    let rows = choices.menu.items
+    func detail(_ row: NSMenuItem) -> NSColor? {
+      row.attributedTitle.flatMap {
+        $0.attribute(.foregroundColor, at: $0.length - 1, effectiveRange: nil) as? NSColor
+      }
+    }
+    #expect(
+      rows.map(\.state) == [.off, .on, .off]
+        && rows.map(detail) == [.systemBrown, .systemBrown, .systemBrown])
+    choices.menu(choices.menu, willHighlight: rows[2])
+    #expect(rows.map(detail) == [.systemBrown, .systemBrown, .selectedMenuItemTextColor])
+    choices.menu(choices.menu, willHighlight: nil)
+    #expect(detail(rows[2]) == .systemBrown)
+    choices.menu.performActionForItem(at: 2)
+    #expect(composer.draft.from == alias.address)
   }
 
   @Test(.timeLimit(.minutes(1))) @MainActor

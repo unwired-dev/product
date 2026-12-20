@@ -1403,6 +1403,13 @@ the aliases this Mac remembers. A reply waits only for the first read to end. Fr
 **Manage Sending Identities…** until Mac Settings lists them
 ([#4430](https://github.com/unwired-dev/product/issues/4430)).
 
+The Mac's From menu is an `NSMenu`, `MacSenderChoices` in
+[MacComposer.swift](../../native/mail-client/Sources/MailPresentation/MacComposer.swift),
+because SwiftUI's `Menu` ignores a color on a section heading or a second line and places
+itself. Attributed titles give both lines `text/secondary`, and the menu's delegate turns
+the highlighted row's second line white, which AppKit does only for text without its own
+color.
+
 The Outbox checks that a selected alias still belongs to the original
 mailbox when accepting a Draft, claiming it and handing it to the provider.
 The Outbox stores the mailbox address separately from From. A rename stops

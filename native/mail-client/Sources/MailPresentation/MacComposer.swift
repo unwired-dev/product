@@ -701,25 +701,20 @@
   private struct MacSenderMenu: View {
     let model: ComposerModel
     let catalog: InterfaceCatalog
+    @State private var anchor = NSView()
+    // The menu keeps only weak references to its target and delegate.
+    @State private var choices: MacSenderChoices?
     @Environment(\.colorScheme) private var scheme
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
       let colors = MailColors(scheme: scheme)
       let draft = model.draft
-      Menu {
-        Section(model.senderMenu?.profile() ?? "") {
-          ForEach(model.senders, id: \.choiceID) { sender in
-            Toggle(
-              isOn: Binding(
-                get: { draft.connection == sender.connection && draft.from == sender.address },
-                set: { _ in model.choose(sender) })
-            ) {
-              Text(sender.address)
-              if let detail = model.senderMenu?.detail(sender) { Text(detail) }
-            }
-          }
-        }
+      Button {
+        let choices = MacSenderChoices(model: model, detail: NSColor(colors.secondary))
+        self.choices = choices
+        // AppKit draws the menu 5pt above this point. The frame leaves 2pt below From.
+        choices.menu.popUp(positioning: nil, at: NSPoint(x: 0, y: -7), in: anchor)
       } label: {
         HStack(spacing: 6) {
           Text(catalog.text("drafts.fromLabel")).foregroundStyle(colors.secondary)
@@ -731,8 +726,76 @@
         .padding(.leading, 10).padding(.trailing, 8).frame(minHeight: 28)
         .background(colors.quiet, in: .rect(cornerRadius: 6)).contentShape(Rectangle())
       }
-      .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
+      .buttonStyle(.plain)
+      .background { MenuAnchor(view: anchor) }
       .accessibilityLabel(catalog.text("drafts.sendFrom", values: ["address": draft.from]))
+    }
+  }
+
+  private struct MenuAnchor: NSViewRepresentable {
+    let view: NSView
+    func makeNSView(context: Context) -> NSView { view }
+    func updateNSView(_ view: NSView, context: Context) {}
+  }
+
+  /// The From menu. SwiftUI's menu ignores a color on its heading and second lines, and
+  /// `NSMenuItem.subtitle` takes none, so attributed titles draw both.
+  final class MacSenderChoices: NSObject, NSMenuDelegate {
+    let menu = NSMenu()
+    private let model: ComposerModel
+    private let detail: NSColor
+
+    init(model: ComposerModel, detail: NSColor) {
+      self.model = model
+      self.detail = detail
+      super.init()
+      menu.delegate = self
+      let profile = model.senderMenu?.profile() ?? ""
+      let heading = NSMenuItem.sectionHeader(title: profile)
+      heading.attributedTitle = NSAttributedString(
+        string: profile,
+        attributes: [
+          .font: NSFont.systemFont(ofSize: 11, weight: .semibold), .foregroundColor: detail,
+        ])
+      menu.addItem(heading)
+      for sender in model.senders {
+        let item = menu.addItem(
+          withTitle: sender.address, action: #selector(choose(_:)), keyEquivalent: "")
+        item.target = self
+        item.representedObject = sender
+        item.state =
+          model.draft.connection == sender.connection && model.draft.from == sender.address
+          ? .on : .off
+        item.attributedTitle = title(sender, highlighted: false)
+      }
+    }
+
+    private func title(_ sender: Draft.Sender, highlighted: Bool) -> NSAttributedString {
+      let title = NSMutableAttributedString(
+        string: sender.address, attributes: [.font: NSFont.menuFont(ofSize: 13)])
+      if let line = model.senderMenu?.detail(sender) {
+        title.append(
+          NSAttributedString(
+            string: "\n" + line,
+            attributes: [
+              .font: NSFont.systemFont(ofSize: 11),
+              .foregroundColor: highlighted ? .selectedMenuItemTextColor : detail,
+            ]))
+      }
+      return title
+    }
+
+    // AppKit turns only text without its own color white on the highlight.
+    func menu(_ menu: NSMenu, willHighlight item: NSMenuItem?) {
+      for row in menu.items {
+        guard let sender = row.representedObject as? Draft.Sender else { continue }
+        row.attributedTitle = title(sender, highlighted: row === item)
+      }
+    }
+
+    @objc private func choose(_ item: NSMenuItem) {
+      guard let sender = item.representedObject as? Draft.Sender else { return }
+      model.choose(sender)
     }
   }
 
