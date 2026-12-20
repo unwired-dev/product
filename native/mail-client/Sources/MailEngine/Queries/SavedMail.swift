@@ -86,7 +86,7 @@ extension MailboxWorker {
       var available: Bool?
       if let query {
         try Task.checkCancellation()
-        guard query.selects(message) else { continue }
+        guard query.selects(.init(row, scope: scope, profile: owner.profile)) else { continue }
         var body: String?
         do {
           body = try await cachedBody(message.id, readOnly: true)?.searchable

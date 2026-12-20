@@ -1056,9 +1056,11 @@ reads the choice through [`ReadOnOpen`](../../native/mail-client/Sources/MailPre
 at each opening and, once the reader has loaded, makes a quiet `.read` change on
 the open row's worker. A row pinned to a mailbox revision, as in search, Pins, a
 folder or a paged list, then opens its reader again from the current row, so the
-reader's actions keep working. An `is:unread` search still drops the result it
-reads ([#4445](https://github.com/unwired-dev/product/issues/4445)). The
-pending change carries the shared document's `quiet` flag, so a refusal is not
+reader's actions keep working. In an `is:unread` search, an automatic read or
+**Mark as Read** in the reader leaves the open result in place with its current
+read state. It still has to match the view and all other search terms. Closing
+the reader, opening another message or changing the search ends that exception.
+The automatic read carries the shared document's `quiet` flag, so a refusal is not
 announced and the window keeps its latest Undo. A change the person makes while
 the read is saved and sent waits for it, so the read's commits cannot make that
 change stale. After 2 seconds counts only time with the app active, and returning

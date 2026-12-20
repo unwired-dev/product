@@ -135,15 +135,22 @@ public actor SearchCoordinator {
 
   private func localMail(
     _ view: MailView, source: Source, filter: SavedQuery?, pins: Set<MailboxProjection.PinID>,
-    token: UUID, pages: Int = 0, previous: MailboxProjection? = nil
+    token: UUID, pages: Int = 0, previous: MailboxProjection? = nil,
+    openResult: @MainActor @Sendable () -> MailboxProjection.ID? = { nil }
   ) async throws -> MailboxProjection {
     let scope = source.worker.scope
     let threads = Set(pins.filter { $0.scope == scope && $0.profile == profile }.map(\.key))
     for attempt in 0...1 {
       try check(token)
       do {
+        var query = filter
+        if query?.unreadOnly == true, let id = await openResult(),
+          previous?.rows.contains(where: { $0.id == id }) == true
+        {
+          query?.openResult = id
+        }
         return try await source.worker.saved(
-          view, in: source.inbox, query: filter, pins: threads,
+          view, in: source.inbox, query: query, pins: threads,
           pages: pages, previous: previous)
       } catch MailboxFailure.conflict where attempt == 0 { continue }
     }
@@ -566,7 +573,8 @@ extension SearchCoordinator {
 
   package func observe(
     _ view: MailView, pins: Set<MailboxProjection.PinID>, query: String = "",
-    initialPages: Int = 0, show: @MainActor @Sendable (MailboxProjection, Bool) -> Void
+    initialPages: Int = 0, openResult: @MainActor @Sendable () -> MailboxProjection.ID?,
+    show: @MainActor @Sendable (MailboxProjection, Bool) -> Void
   ) async throws {
     guard observer == nil else { throw MailboxFailure.conflict }
     self.view = view
@@ -658,10 +666,10 @@ extension SearchCoordinator {
           do {
             parts[scope] = try await localMail(
               view, source: source, filter: filter, pins: pins, token: token,
-              pages: pages, previous: parts[scope])
-          } catch MailboxFailure.conflict where filter == nil && parts[scope] != nil {
-            // A newer snapshot will rebuild the revealed range. Don't clear
-            // the window's selection while commits overtake the segment reads.
+              pages: pages, previous: parts[scope], openResult: openResult)
+          } catch MailboxFailure.conflict where parts[scope] != nil {
+            // The read and its acknowledgement can overtake both scans. Keep the last
+            // projection until the newer snapshot arrives so the reader stays open.
             continue
           } catch MailboxFailure.deviceRevoked {
             throw await revoke()

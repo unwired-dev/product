@@ -9,7 +9,7 @@
     case unsupportedInvite, responseRecovery, imapAnswer, oneClick, requestUndo, staleReader,
       cancelledExport
     case writerExclusion, latestRollback, incompatibleUpgrade
-    case scopedSearch, partialCoverage, groupedUndo, savedConflicts, pinnedHistory
+    case scopedSearch, openUnreadResult, partialCoverage, groupedUndo, savedConflicts, pinnedHistory
     case windowHistory, historyGap, mixedFailures, combinedProgress, limitRecovery, refreshRecovery,
       backfillCancellation
     case automaticLimits, backfillLimits, queueLimits, concurrentLimits, unsentAttempt,
@@ -237,6 +237,11 @@
         Scenario(
           test: Reference(queries, "func providerMatchesStaySeparateAndScoped("),
           covers: [.scopedSearch]),
+        Scenario(
+          test: Reference(
+            "\(client)/Tests/MailClientTests/ReadOnOpenTests.swift",
+            "func unreadSearchKeepsTheOpenResult("),
+          covers: [.openUnreadResult]),
         Scenario(
           test: Reference(queries, "func groupedUndoStaysInItsWindow("), covers: [.groupedUndo]),
         Scenario(

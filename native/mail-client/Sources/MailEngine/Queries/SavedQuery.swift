@@ -6,6 +6,8 @@ import MailDomain
 struct SavedQuery: Sendable {
   private var fields = [@Sendable (InboxMessage) -> Bool]()
   private var words = [String]()
+  private(set) var unreadOnly = false
+  var openResult: MailboxProjection.ID?
 
   private static func fold(_ text: String) -> String {
     text.decomposedStringWithCompatibilityMapping.folding(
@@ -26,7 +28,7 @@ struct SavedQuery: Sendable {
           }
           continue
         case "SUBJECT": fields.append { Self.fold($0.subject).contains(value) }; continue
-        case "IS" where value == "UNREAD": fields.append { $0.unread }; continue
+        case "IS" where value == "UNREAD": unreadOnly = true; continue
         case "HAS" where value == "ATTACHMENT": fields.append { $0.attachment == true }; continue
         case "AFTER", "BEFORE":
           if let day = Self.day(value, zone: timeZone) {
@@ -56,7 +58,11 @@ struct SavedQuery: Sendable {
     return components.isValidDate(in: calendar) ? calendar.date(from: components) : nil
   }
 
-  func selects(_ message: InboxMessage) -> Bool { fields.allSatisfy { $0(message) } }
+  func selects(_ row: MailboxProjection.Row) -> Bool {
+    // Reading the open result relaxes only is:unread, and only for that exact result.
+    (!unreadOnly || row.message.unread || row.id == openResult)
+      && fields.allSatisfy { $0(row.message) }
+  }
 
   func matches(_ message: InboxMessage, body: String?) -> Bool {
     let metadata = Self.fold(
