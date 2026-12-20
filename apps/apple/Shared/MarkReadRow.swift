@@ -29,28 +29,40 @@
       ForEach(
         [MarkReadSettings.Reading.immediately, .afterTwoSeconds, .manually], id: \.self
       ) { choice in
-        VStack {
-          Text(title(choice))
-          Text(catalog.text("markRead." + choice.rawValue + "Detail"))
-        }.tag(choice)
+        let detail = catalog.text("markRead." + choice.rawValue + "Detail")
+        #if os(iOS)
+          Toggle(
+            isOn: Binding(get: { row.choice == choice }, set: { if $0 { row.choose(choice) } })
+          ) {
+            Text(title(choice))
+            Text(detail)
+          }
+        #else
+          VStack {
+            Text(title(choice))
+            Text(detail)
+          }.tag(choice)
+        #endif
       }
     }
 
     var body: some View {
       let label = catalog.text("markRead.profile", values: ["name": name])
-      let selection = Binding(get: { row.choice }, set: row.choose)
       VStack(alignment: .leading, spacing: 0) {
         #if os(iOS)
           SettingsRow(title: name, regular: regular) {
-            PopUp(title: label, value: title(row.choice), selection: selection, regular: regular) {
+            SettingsMenu(title: label, value: title(row.choice), regular: regular) {
               options
-            }.disabled(!row.loaded)
+            }.menuOrder(.fixed).disabled(!row.loaded)
           }
         #else
           HStack {
             Text(name).accessibilityHidden(true)
             Spacer()
-            MacSettingsPopUp(title: label, value: title(row.choice), selection: selection) {
+            MacSettingsPopUp(
+              title: label, value: title(row.choice),
+              selection: Binding(get: { row.choice }, set: row.choose)
+            ) {
               options
             }.disabled(!row.loaded)
           }.frame(minHeight: 40)

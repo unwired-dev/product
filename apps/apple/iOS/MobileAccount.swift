@@ -314,6 +314,7 @@
               .tint(colors.accent).frame(minHeight: regular ? 51 : 56)
           }
           Text(text("reading.footer_" + device)).font(regular ? .footnote : .subheadline)
+            .lineHeight(.multiple(factor: regular ? 17 / 13 : 19 / 15))
             .foregroundStyle(colors.secondary).padding(.horizontal, regular ? 14 : 16)
         }
         if let model {
@@ -327,6 +328,7 @@
               }
             }
             MarkReadFooter(rows: profiles.map { model.row($0.id) }, catalog: catalog)
+              .lineHeight(.multiple(factor: regular ? 17 / 13 : 19 / 15))
               .font(regular ? .footnote : .subheadline)
               .foregroundStyle(colors.secondary).padding(.horizontal, regular ? 14 : MailSpacing.l)
           }
