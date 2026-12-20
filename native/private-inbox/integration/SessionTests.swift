@@ -260,15 +260,20 @@ extension PrivateInboxTests {
     fixture.interrupted = true
     await #expect(throws: SessionFailure.offline) { try await engine.signIn(provider) }
     fixture.interrupted = false
-    let restored = fixture.engine()
+    let interrupted = fixture.store()
+    var withdrawals = 0
+    interrupted.withdrawNotifications = { if $0 == nil { withdrawals += 1 } }
+    let restored = SessionCoordinator(AppleSession(SessionVault(interrupted)))
     if provider == .apple {
       #expect(try await restored.restore() == .signedOut(nil))
+      #expect(withdrawals == 1)
       _ = try await restored.signIn(provider)
     }
     guard case .account(let account) = try await restored.restore() else {
       Issue.record("Missing restored registration")
       return
     }
+    #expect(withdrawals == 1)
     #expect(account.mailboxes.isEmpty)
     #expect(account.providers == [provider])
     let other: ProductProvider = provider == .google ? .apple : .google

@@ -150,7 +150,13 @@ import Foundation
 
   public func forgetAccess() throws {
     store.forgetMailboxAccess()
-    if try store.load()?.accountRemoval != nil { try store.endSession() }
+    guard let saved = try store.load() else { return }
+    if saved.accountRemoval != nil {
+      try store.endSession()
+    } else if saved.product == nil {
+      // An interrupted sign-in owns no notifications, even if a credential was saved.
+      store.withdrawNotifications(nil)
+    }
   }
 
   public func retryCleanup() async throws { try await store.retryMailboxCleanup() }
