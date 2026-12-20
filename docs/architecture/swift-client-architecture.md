@@ -243,8 +243,15 @@ File transfers release the session gate during network waits and recheck the loc
 revision before saving. A conflicting write defers that step while other files
 continue. Registration commands wait for restoration to finish.
 
+[MarkReadSettings](../../native/mail-client/Sources/MailPresentation/MarkReadSettings.swift)
+shares each Profile’s Mark as Read choice across the account’s windows on iPhone,
+iPad and Mac. It shows an edit immediately, retries a refused local write only on
+**Try Again**, and shows pending publication until Private Sync settles it. The
+[next opening](#message-actions) reads the saved choice. Concurrent edits to this
+field alone follow the [Mark as Read amendment](../adr/product-sync.md#amendment--2026-12-20-mark-as-read).
+
 Different fields merge independently. Under [ADR 0022](../adr/product-sync.md#adr-0022-save-workflow-preferences-offline-with-explicit-conflicts),
-a divergent edit keeps both choices locally. Resolving it requires the latest
+a divergent edit normally keeps both choices locally. Resolving it requires the latest
 pair of choices, including for preview length. Only the chosen value and timestamp travel inside the encrypted
 record. A [Profile](../adr/profiles.md) name, color or icon can likewise conflict.
 Uncontested fields still publish. Resolving a conflict requires saving against the
@@ -1036,6 +1043,10 @@ renders the page in memory. The host rechecks the reader and its displayed
 alternative before offering a protected, subject-named copy to the
 system Save to Files panel. Closing the panel removes the copy. Startup
 clears abandoned files from the same directory as the maintained client.
+
+Settings → Reading on Mac also controls Message Zoom and Fit Wide Messages.
+Mac keeps WebKit’s page zoom and uses the same isolated layout as iPhone and
+iPad to fit wide messages.
 
 On iPhone and iPad, Message Zoom scales only the displayed formatted document.
 It stays dimmed for plain text and after a WebKit fallback. Changing or closing

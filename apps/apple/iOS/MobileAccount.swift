@@ -280,6 +280,8 @@
   }
 
   private struct ReadingSettings: View {
+    let profiles: [(id: String, name: String)]
+    let model: MarkReadSettings?
     let regular: Bool
     @AppStorage("UnwiredMessageZoom") private var zoom = 100
     @AppStorage("UnwiredFitWideMessages") private var fitWide = true
@@ -313,6 +315,21 @@
           }
           Text(text("reading.footer_" + device)).font(regular ? .footnote : .subheadline)
             .foregroundStyle(colors.secondary).padding(.horizontal, regular ? 14 : 16)
+        }
+        if let model {
+          VStack(alignment: .leading, spacing: regular ? MailSpacing.s : 10) {
+            accountGroup(text("message.markRead"), regular: regular) {
+              ForEach(profiles, id: \.id) { profile in
+                if profile.id != profiles.first?.id { Divider() }
+                MarkReadRow(
+                  name: profile.name, row: model.row(profile.id), catalog: catalog, regular: regular
+                )
+              }
+            }
+            MarkReadFooter(rows: profiles.map { model.row($0.id) }, catalog: catalog)
+              .font(regular ? .footnote : .subheadline)
+              .foregroundStyle(colors.secondary).padding(.horizontal, regular ? 14 : MailSpacing.l)
+          }
         }
       }
     }
@@ -1151,7 +1168,13 @@
             switch page {
             case .account: devices(account)
             case .mailboxes: emailAccounts(account)
-            case .reading: ReadingSettings(regular: regular)
+            case .reading:
+              #if REGISTRATION
+                let model = session.markReadSettings(for: account.account)
+              #else
+                let model = sampleReading
+              #endif
+              ReadingSettings(profiles: profiles(account), model: model, regular: regular)
             case .profiles:
               group(Page.profiles.title) {
                 ForEach(profiles(account), id: \.id) { profile in

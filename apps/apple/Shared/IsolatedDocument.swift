@@ -1,10 +1,10 @@
 #if PILOT_TESTING || os(macOS) || (os(iOS) && REGISTRATION)
   import MailDomain
+  import MailPresentation
   import SwiftUI
   import WebKit
 
   #if os(iOS)
-    import MailPresentation
     typealias PlatformView = UIViewRepresentable
   #else
     typealias PlatformView = NSViewRepresentable
@@ -14,9 +14,9 @@
   struct IsolatedDocument: PlatformView {
     let rich: ReaderBody.Rich
     @Binding var fallback: Bool
+    @AppStorage("UnwiredFitWideMessages") private var fitWide = true
     #if os(iOS)
       @Environment(\.receivedMessageScale) private var scale
-      @AppStorage("UnwiredFitWideMessages") private var fitWide = true
       @Environment(\.remoteImageAccess) private var remoteImages
       @Environment(\.remoteImageLabel) private var imageLabel
     #endif
@@ -33,55 +33,60 @@
       #if os(iOS)
         let images = RemoteImageHost()
         var label = ""
-        private var loaded = false
-        private var scale: CGFloat = 1
-        private var fitWide = true
-        private var layout: Task<Void, Never>?
-
-        func webView(_ view: WKWebView, didFinish navigation: WKNavigation!) {
-          loaded = true
-          measure(view)
-          Task { await images.observe(label: label) }
-        }
-
-        func update(_ view: WKWebView, scale: CGFloat, fitWide: Bool) {
-          guard self.scale != scale || self.fitWide != fitWide else { return }
-          self.scale = scale
-          self.fitWide = fitWide
-          if loaded { measure(view) }
-        }
-
-        func stop() {
-          layout?.cancel()
-          images.stop()
-        }
-
-        private func measure(_ view: WKWebView) {
-          layout?.cancel()
-          layout = Task { [scale, fitWide, fail] in
-            guard !Task.isCancelled else { return }
-            do {
-              try await MessageLayout.apply(to: view, scale: scale, fitWide: fitWide)
-            } catch {
-              if !Task.isCancelled { fail() }
-            }
-          }
-        }
       #else
         var ready = false
+      #endif
+      private var loaded = false
+      private var scale: CGFloat = 1
+      private var fitWide = true
+      private var layout: Task<Void, Never>?
 
-        func webView(_ view: WKWebView, didFinish navigation: WKNavigation!) {
+      func webView(_ view: WKWebView, didFinish navigation: WKNavigation!) {
+        #if os(macOS)
           if view === spare?.view {
             ready = true
-          } else if spare == nil {
+            return
+          }
+          if spare == nil {
             let blank = makeBlankView()
             let delegate = Coordinator { spare = nil }
             spare = (blank, delegate)
             blank.navigationDelegate = delegate
             blank.loadHTMLString("", baseURL: nil)
           }
+        #endif
+        loaded = true
+        measure(view)
+        #if os(iOS)
+          Task { await images.observe(label: label) }
+        #endif
+      }
+
+      func update(_ view: WKWebView, scale: CGFloat, fitWide: Bool) {
+        guard self.scale != scale || self.fitWide != fitWide else { return }
+        self.scale = scale
+        self.fitWide = fitWide
+        if loaded { measure(view) }
+      }
+
+      func stop() {
+        layout?.cancel()
+        #if os(iOS)
+          images.stop()
+        #endif
+      }
+
+      private func measure(_ view: WKWebView) {
+        layout?.cancel()
+        layout = Task { [scale, fitWide, fail] in
+          guard !Task.isCancelled else { return }
+          do {
+            try await MessageLayout.apply(to: view, scale: scale, fitWide: fitWide)
+          } catch {
+            if !Task.isCancelled { fail() }
+          }
         }
-      #endif
+      }
 
       let fail: () -> Void
       init(fail: @escaping () -> Void) { self.fail = fail }
@@ -159,8 +164,10 @@
       func makeNSView(context: Context) -> WKWebView { makeView(context) }
       func updateNSView(_ nsView: WKWebView, context: Context) {
         nsView.pageZoom = CGFloat(min(300, max(50, overrideZoom ?? zoom))) / 100
+        context.coordinator.update(nsView, scale: 1, fitWide: fitWide)
       }
       static func dismantleNSView(_ view: WKWebView, coordinator: Coordinator) {
+        coordinator.stop()
         view.navigationDelegate = nil
         view.stopLoading()
       }

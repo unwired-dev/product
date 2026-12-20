@@ -17,6 +17,7 @@
     case combinedWake, staleNotification, executionExpiry, alertPrivacy, badgeCoverage,
       reminderOwnership
     case offlineConflict, profileSettings, blockedSender, languageFallback, withdrawal, redaction
+    case markReadSettings
     case authorizedRecovery, rotationRecovery, revokedRead, profileAssignment
     case identitySeparation, removalFence, redirectBinding
     case scopedCommit, lockedStore, restart, singleEffect, passiveDocument, plainFallback
@@ -397,6 +398,18 @@
         Scenario(
           test: Reference(sync, "func offlineSettingsKeepBothChoicesAndIsolateProfiles("),
           covers: [.offlineConflict, .profileSettings, .blockedSender])
+      ]),
+    Workflow(
+      inputs: [
+        Reference("apps/mobile/src/mark-read.tsx", "function MarkReadSettings("),
+        Reference("apps/macos/src/mark-read.tsx", "function MarkReadSettings("),
+      ],
+      owner: Reference(
+        "\(client)/Sources/MailPresentation/MarkReadSettings.swift", "class MarkReadSettings"),
+      scenarios: [
+        Scenario(
+          test: Reference(settings, "func markReadRetriesLocallyAndFollowsTheProfile("),
+          covers: [.markReadSettings])
       ]),
     Workflow(
       inputs: [

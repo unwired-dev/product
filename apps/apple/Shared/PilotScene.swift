@@ -11,6 +11,10 @@ import SwiftUI
     #error("The synthetic pilot requires a Debug build")
   #endif
 
+  // Mock Settings has no registration or network. Its choices last for this pilot session.
+  let sampleReading = MarkReadSettings(
+    PreferenceStore(ScenarioPreferences(), account: MacInboxFixture.personal.scope.account))
+
   // Every window awaits the same bootstrap. The vault, workers and provider outlive scenes.
   @MainActor private var workers: Task<[InboxConnection], any Error>?
 
@@ -189,6 +193,15 @@ import SwiftUI
     let catalog = InterfaceCatalog()
     private(set) var adapter: AppleSession?
     private var coordinator: SessionCoordinator?
+    private var reading: (account: MailboxScope.Account, model: MarkReadSettings)?
+
+    func markReadSettings(for account: MailboxScope.Account) -> MarkReadSettings? {
+      if let reading, reading.account == account { return reading.model }
+      guard let adapter else { return nil }
+      let model = MarkReadSettings(PreferenceStore(adapter, account: account))
+      reading = (account, model)
+      return model
+    }
 
     private func openInstallation() async {
       guard adapter == nil else { return }
@@ -223,6 +236,7 @@ import SwiftUI
         return
       }
       guard case .account(let session) = state, !session.pendingDevice else {
+        reading = nil
         assistance?.retire()
         assistance = nil
         return
@@ -318,7 +332,10 @@ import SwiftUI
         }
         do {
           let account = session.account
-          if restoring { try? await PreferenceStore(adapter, account: account).retryPending() }
+          if restoring {
+            try? await PreferenceStore(adapter, account: account).retryPending()
+            if let reading, reading.account == account { await reading.model.refresh() }
+          }
           let stores = try stores(session, adapter)
           if refresh?.matches(account: account, scopes: stores.map(\.scope)) == true { return }
           let drafts = DraftRepository(try adapter.drafts(account: account))
