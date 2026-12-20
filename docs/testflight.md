@@ -81,6 +81,13 @@ gh workflow run testflight.yml --ref main -f platform=both -f client=swift
 mise exec -- zsh scripts/testflight.zsh both --swift
 ```
 
+For an Expo-to-Swift update, use the same release workflow as the previous
+build. A local upload must use exactly the same backend URL and Google client
+ID. A development deployment or another client cannot open the original
+registration. If an update reports R1, check those build inputs before choosing
+[separate storage](private-inbox-storage.md#failure-behavior). Keep the app
+installed to preserve local Drafts and Outbox messages.
+
 Select `ios` or `macos` in place of `both` for one host. Use `--legacy` or
 `client=legacy` to choose the maintained clients explicitly. Swift exports set
 `testFlightInternalTestingOnly` and preserve the stamped build number. The

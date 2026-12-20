@@ -105,8 +105,11 @@ public final class PrivateInboxStore: Sendable {
     (runtime: Runtime, store: PrivateInboxStore, lock: FileHandle?)?
   @MainActor private static var opening: Task<PrivateInboxStore, Error>?
 
+  @MainActor static var unopened: Bool { installation == nil && opening == nil }
+
   struct Staging: Sendable {
     let temporary: URL
+    var other: PrivateInboxStore?
     var recoveryKeyExports: URL {
       temporary.appending(path: "RecoveryKeyExports", directoryHint: .isDirectory)
     }
@@ -176,6 +179,8 @@ public final class PrivateInboxStore: Sendable {
       mailExportStaging, attachments,
     ]
     #if os(iOS)
+      // Either client can leave previews behind when the next launch uses the other directory.
+      if let other = staging.other { urls += [other.mailExportStaging, other.attachments] }
       // expo-print's rendered PDFs are staged here before Export as PDF.
       urls.append(URL.cachesDirectory.appending(path: "Print", directoryHint: .isDirectory))
     #endif

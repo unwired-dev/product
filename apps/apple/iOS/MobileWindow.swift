@@ -51,11 +51,28 @@
         if access == .locked { access = .opening }
       }
 
+      var startupFailure: AppleSession.StartupFailure?
+
+      func openFailed(_ failure: AppleSession.StartupFailure, signedOut: Bool) {
+        startupFailure = failure
+        access = signedOut ? .ready(.signedOut(nil)) : .unavailable
+      }
+
+      func showSignIn() {
+        guard UIApplication.shared.isProtectedDataAvailable else { return }
+        access = .ready(.signedOut(nil))
+      }
+
       func update(_ session: ApplicationSession) {
         access = MobileSession(
           protectedDataAvailable: UIApplication.shared.isProtectedDataAvailable
         ) {
-          try session.adapter?.state()
+          // A failed cache open cannot undo a confirmed empty registration.
+          guard let adapter = session.adapter else { return state }
+          do { return try adapter.state() } catch {
+            session.reporting.record(error)
+            throw error
+          }
         }
         if access == .locked { lock(); return }
         if case .account(let current) = state, !current.mailboxes.isEmpty {
@@ -288,7 +305,17 @@
     }
 
     private var inboxUnavailable: some View {
-      MobileRetry(title: catalog.text("native.inboxUnavailable"), symbol: "lock") {
+      #if REGISTRATION
+        let cause =
+          installation.access == .unavailable
+          ? installation.startupFailure?.rawValue ?? "account" : "mailbox"
+        let message = catalog.text("native.startup." + cause)
+      #else
+        let message: String? = nil
+      #endif
+      return MobileRetry(
+        title: catalog.text("native.inboxUnavailable"), symbol: "lock", message: message
+      ) {
         unavailable = false
         #if REGISTRATION
           if installation.access == .unavailable { session.reactivate() } else { load() }
@@ -400,7 +427,10 @@
             pins: try installation.pins(for: first.scope.account, using: adapter),
             savePDF: saveMessagePDF, transfer: { AppleRemoteImages() })
           scene?.updateDefaults(sending.values, revisions: sending.revisions)
-        } catch { unavailable = true }
+        } catch {
+          session.reporting.record(MailboxFailure.unavailable)
+          unavailable = true
+        }
       #else
         Task {
           do {

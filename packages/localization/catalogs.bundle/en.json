@@ -320,6 +320,17 @@
     "settings": "Settings…",
     "settingsTitle": "Settings",
     "inboxUnavailable": "Inbox Unavailable",
+    "separateStorage": "Use Separate Storage",
+    "separateTitle": "Sign in with separate storage?",
+    "separateWarning": "Your previous account, drafts and Outbox will stay on this device. They won’t appear in the new storage. Pending messages won’t send from it. Keep the app installed and check your Sent folder before sending again.",
+    "startup": {
+      "keychain": "Unwired Mail couldn’t read sign-in information from the Keychain. Restart your device and try again. If this continues, report code K1 in TestFlight.",
+      "registration": "Unwired Mail couldn’t read the saved sign-in with this build. Check TestFlight for an update. If this continues, report code R1.",
+      "storage": "Unwired Mail couldn’t open private mail storage. Restart the app and try again. If this continues, report code S1 in TestFlight.",
+      "unexpected": "An unexpected error prevented Unwired Mail from opening private storage. Try again. If this continues, report code S2 in TestFlight.",
+      "account": "Unwired Mail couldn’t read the account details. Try again. If this continues, report code A1 in TestFlight.",
+      "mailbox": "Unwired Mail couldn’t load the saved mailbox settings. Try again. If this continues, report code M1 in TestFlight."
+    },
     "newMessageTitle": "New Message"
   },
   "shortcuts": {

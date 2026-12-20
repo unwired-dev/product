@@ -117,14 +117,134 @@ import Testing
 
 extension PrivateInboxTests {
   @Test @MainActor func freshInstallationReachesSignIn() async throws {
-    let adapter = try await AppleSession(window: { nil }, withdrawNotifications: { _ in })
+    let identifier = try #require(Bundle.main.bundleIdentifier)
+    try #require(identifier == "dev.unwired.storage-probe.StorageHost")
+    // Keychain items can outlive an install. Distinguish an unreadable registration from
+    // an empty one with an orphaned mailbox key. Neither may be reset to admit a writer.
+    #if os(iOS)
+      let selection = DeviceKeychain(service: identifier + ".swift-storage")
+      let cache = URL.applicationSupportDirectory.appending(path: identifier + ".swift").appending(
+        path: "PrivateInbox")
+      try #require(!FileManager.default.fileExists(atPath: cache.path))
+      do {
+        try selection.insert(Data([0]), account: "separate")
+        defer {
+          try? selection.remove("separate")
+          try? FileManager.default.removeItem(at: cache)
+        }
+        let previews = cache.appending(path: "attachments")
+        try FileManager.default.createDirectory(at: previews, withIntermediateDirectories: true)
+        try Data([1]).write(to: previews.appending(path: "preview"))
+        await #expect(throws: AppleSession.StartupFailure.keychain) {
+          try await AppleSession(
+            window: { nil }, signedOut: { Issue.record("Opened an unselected account") },
+            withdrawNotifications: { _ in })
+        }
+        #expect(!AppleSession.canSeparate)
+        #expect(!FileManager.default.fileExists(atPath: previews.path))
+      }
+    #endif
+    let malformed = Data([1])
+    for (service, account, failure) in [
+      (".google-registration", "registration", AppleSession.StartupFailure.registration),
+      (".private-inbox.database", "encryption-key", .storage),
+    ] {
+      let keys = DeviceKeychain(service: identifier + service)
+      try keys.insert(malformed, account: account)
+      defer { try? keys.remove(account) }
+      var offeredSignIn = false
+      await #expect(throws: failure) {
+        try await AppleSession(
+          window: { nil }, signedOut: { offeredSignIn = true }, withdrawNotifications: { _ in })
+      }
+      #if os(iOS)
+        #expect(offeredSignIn == (failure == .storage))
+      #else
+        #expect(!offeredSignIn)
+      #endif
+      #expect(try keys.read(account) == malformed)
+    }
+    #if os(iOS)
+      // Upgrade over a different deployment. Never send this receipt to the new backend.
+      let legacy = URL.applicationSupportDirectory.appending(path: identifier).appending(
+        path: "PrivateInbox")
+      try #require(!FileManager.default.fileExists(atPath: legacy.path))
+      let registration = DeviceKeychain(service: identifier + ".google-registration")
+      let database = DeviceKeychain(service: identifier + ".private-inbox.database")
+      let receipt = try JSONEncoder().encode(
+        SavedRegistration(
+          deployment: "https://previous.invalid", clientID: "previous",
+          deviceIdentifier: "installation", subject: "synthetic", identityCredential: Data([1])))
+      try registration.insert(receipt, account: "registration")
+      defer {
+        try? registration.remove("registration")
+        try? database.remove("encryption-key")
+        try? selection.remove("separate")
+        try? FileManager.default.removeItem(at: legacy)
+      }
+      let original = PrivateInboxStore(directory: legacy, service: identifier + ".private-inbox")
+      let document = #"{"version":1,"drafts":[{"id":"draft"}],"outbox":[{"id":"queued"}]}"#
+      _ = try original.commitDraftDocument(
+        owner: "synthetic", expectedRevision: 0, document: document)
+      let file = legacy.appending(path: "drafts.enc")
+      let before = try Data(contentsOf: file)
+      await #expect(throws: AppleSession.StartupFailure.registration) {
+        try await AppleSession(
+          window: { nil }, signedOut: { Issue.record("Ignored a previous registration") },
+          withdrawNotifications: { _ in })
+      }
+      #expect(try selection.read("separate") == nil)
+      try #require(AppleSession.canSeparate)
+      try await AppleSession.useSeparateStorage()
+      // The Expo bridge still opens the original store, but must remove Swift previews first.
+      do {
+        let previews = cache.appending(path: "attachments")
+        try FileManager.default.createDirectory(at: previews, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: cache) }
+        try Data([1]).write(to: previews.appending(path: "preview"))
+        await #expect(throws: RegistrationError.unavailable) {
+          try await PrivateInboxStore.applicationStore()
+        }
+        #expect(!FileManager.default.fileExists(atPath: previews.path))
+      }
+      // A rollback can leave a plaintext export after the storage choice was saved.
+      let export = original.mailExportStaging
+      try FileManager.default.createDirectory(at: export, withIntermediateDirectories: true)
+      try Data([1]).write(to: export.appending(path: "message"))
+    #endif
+    var withdrewAll = false
+    let adapter = try await AppleSession(
+      window: { nil }, withdrawNotifications: { connection in withdrewAll = connection == nil })
     #expect(try adapter.state() == .signedOut(nil))
     #expect(try await SessionCoordinator(adapter).restore() == .signedOut(nil))
     #if os(iOS)
-      let identifier = try #require(Bundle.main.bundleIdentifier)
-      let cache = URL.applicationSupportDirectory.appending(path: identifier).appending(
-        path: "PrivateInbox")
+      // Restoration must withdraw Expo notifications even without a signed-in reconciler.
+      #expect(withdrewAll)
+      #expect(!AppleSession.canSeparate)
+      #expect(try selection.read("separate") != nil)
+      #expect(try registration.read("registration") == receipt)
+      #expect(try Data(contentsOf: file) == before)
+      #expect(try original.openDraftDocument(owner: "synthetic").document == document)
+      #expect(!FileManager.default.fileExists(atPath: export.path))
       #expect(!FileManager.default.fileExists(atPath: cache.path))
+
+      // The same Profile ID in either installation must not affect the other one.
+      let defaults = UserDefaults.standard
+      let key = RegistrationStore.notificationProfilesOffKey
+      let prior = defaults.object(forKey: key)
+      defer { defaults.set(prior, forKey: key) }
+      defaults.set(["default"], forKey: key)
+      #expect(adapter.badges(profile: "default"))
+      adapter.setBadges(false, profile: "other")
+      #expect(!adapter.badges(profile: "other"))
+      #expect(defaults.stringArray(forKey: key) == ["default"])
+      let reopened = try RegistrationStore.application(
+        mailCache: nil, storage: identifier + ".swift")
+      try await reopened.purge()
+      #expect(adapter.badges(profile: "other"))
+      #expect(defaults.stringArray(forKey: key) == ["default"])
+    #else
+      #expect(!withdrewAll)
     #endif
   }
 
@@ -140,15 +260,20 @@ extension PrivateInboxTests {
     fixture.interrupted = true
     await #expect(throws: SessionFailure.offline) { try await engine.signIn(provider) }
     fixture.interrupted = false
-    let restored = fixture.engine()
+    let interrupted = fixture.store()
+    var withdrawals = 0
+    interrupted.withdrawNotifications = { if $0 == nil { withdrawals += 1 } }
+    let restored = SessionCoordinator(AppleSession(SessionVault(interrupted)))
     if provider == .apple {
       #expect(try await restored.restore() == .signedOut(nil))
+      #expect(withdrawals == 1)
       _ = try await restored.signIn(provider)
     }
     guard case .account(let account) = try await restored.restore() else {
       Issue.record("Missing restored registration")
       return
     }
+    #expect(withdrawals == 1)
     #expect(account.mailboxes.isEmpty)
     #expect(account.providers == [provider])
     let other: ProductProvider = provider == .google ? .apple : .google

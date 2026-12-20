@@ -9,14 +9,19 @@ import PrivateInbox
 
   public init(_ vault: SessionVault) { self.vault = vault }
 
+  public enum StartupFailure: String, Error {
+    case keychain, registration, storage, unexpected
+  }
+
   public convenience init(
     window: @escaping @MainActor () -> ASPresentationAnchor?,
+    signedOut: () -> Void = {},
     withdrawNotifications: @escaping @MainActor (MailboxScope.Connection.ID?) -> Void
   ) async throws {
     do {
       self.init(
         try await SessionVault.application(
-          window: window,
+          window: window, signedOut: signedOut,
           withdrawNotifications: { id in
             // Nil withdraws every notification, so an unusable ID must not become nil.
             guard let id else { return withdrawNotifications(nil) }
@@ -24,8 +29,25 @@ import PrivateInbox
               withdrawNotifications(connection)
             }
           }))
-    } catch { throw Self.sessionFailure(error) }
+    } catch {
+      #if os(iOS)
+        if error is SessionVault.OpeningError { throw StartupFailure.keychain }
+      #endif
+      switch error {
+      case is RegistrationError: throw StartupFailure.registration
+      case is PrivateInboxError, is CocoaError, is DecodingError: throw StartupFailure.storage
+      default: throw StartupFailure.unexpected
+      }
+    }
   }
+
+  #if os(iOS)
+    public static var canSeparate: Bool { SessionVault.canSeparate }
+
+    public static func useSeparateStorage() async throws {
+      do { try await SessionVault.useSeparateStorage() } catch { throw StartupFailure.keychain }
+    }
+  #endif
 
   public static func handleRedirect(_ url: URL) -> Bool {
     SessionVault.handleGoogleRedirect(url)

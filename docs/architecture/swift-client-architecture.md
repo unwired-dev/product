@@ -1611,6 +1611,14 @@ can resume keyless mailbox cleanup. The receipt stays until the remaining
 key and authenticates the current Drafts and mailbox heads before publishing a
 writable store. A refusal starts no account worker. No copy or conversion is needed.
 
+On iOS, only after an unsuccessful open, the person can confirm
+[separate storage](../private-inbox-storage.md#failure-behavior). The Swift
+client records this choice in a device-only Keychain item. It uses a separate
+directory, registration service and database key on subsequent opens. The
+bundle ID, OAuth audience and bridge namespace do not change. The choice cannot
+race an outstanding open or replace a running writer. It never adopts the old
+Outbox or changes an existing credential to match another deployment.
+
 | Durable state                                                        | Maintained readers and writers                                                       | Swift readers and writers                                                                                                                                     |
 | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Registration v1, device proof, Private Sync and provider credentials | `UnwiredRegistration` and `RegistrationStore`                                        | `SessionVault` uses the same registration and device-only Keychain services.                                                                                  |
