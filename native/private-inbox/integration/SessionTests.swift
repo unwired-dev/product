@@ -116,6 +116,18 @@ import Testing
 }
 
 extension PrivateInboxTests {
+  @Test @MainActor func freshInstallationReachesSignIn() async throws {
+    let adapter = try await AppleSession(window: { nil }, withdrawNotifications: { _ in })
+    #expect(try adapter.state() == .signedOut(nil))
+    #expect(try await SessionCoordinator(adapter).restore() == .signedOut(nil))
+    #if os(iOS)
+      let identifier = try #require(Bundle.main.bundleIdentifier)
+      let cache = URL.applicationSupportDirectory.appending(path: identifier).appending(
+        path: "PrivateInbox")
+      #expect(!FileManager.default.fileExists(atPath: cache.path))
+    #endif
+  }
+
   @Test(arguments: [ProductProvider.google, .apple]) @MainActor
   func sessionRestoresWithoutGrantingOrLinkingByAddress(_ provider: ProductProvider) async throws {
     let fixture = RegistrationFixture()

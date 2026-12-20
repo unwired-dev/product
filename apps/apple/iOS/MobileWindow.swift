@@ -13,8 +13,9 @@
   #if REGISTRATION
     /// OS callbacks can precede both the SwiftUI scene and account restoration.
     @Observable final class MobileInstallation {
-      private(set) var state: SessionState?
-      private(set) var ready = false
+      private(set) var access = MobileSession.opening
+      var state: SessionState? { access.state }
+      var ready: Bool { state != nil }
       private(set) var runtime: RefreshCoordinator?
       /// The first Recovery Key, which the person confirms before the Inbox opens.
       private(set) var recoveryKey: String?
@@ -40,15 +41,18 @@
       private var waiting: [String: MailDestination] = [:]
 
       func lock() {
-        ready = false
-        state = nil
+        access = .locked
         recoveryKey = nil
         sending = nil
       }
 
       func update(_ session: ApplicationSession) {
-        guard UIApplication.shared.isProtectedDataAvailable else { lock(); return }
-        state = try? session.adapter?.state()
+        access = MobileSession(
+          protectedDataAvailable: UIApplication.shared.isProtectedDataAvailable
+        ) {
+          try session.adapter?.state()
+        }
+        if access == .locked { lock(); return }
         if case .account(let current) = state, !current.mailboxes.isEmpty {
           recoveryKey = try? session.adapter?.firstRecoveryKey(account: current.account)
         } else {
@@ -84,7 +88,6 @@
             }
           }
         }
-        ready = true
       }
 
       func pins(for account: MailboxScope.Account, using adapter: AppleSession) throws -> MobilePins
@@ -222,7 +225,7 @@
           }
         } else {
           #if REGISTRATION
-            if installation.ready { account } else { ProgressView() }
+            account
           #else
             if let mode = Self.mode,
               ["signin", "pending", "connect", "signout", "deletion"].contains(mode)
@@ -304,10 +307,23 @@
         } catch { notificationFailed = true }
       }
 
-      private var account: some View {
-        MobileAccount(anchor: anchor, state: installation.state, firstMailbox: { offer = $0 }) {
-          scene?.account = false
-          session.activate()
+      @ViewBuilder private var account: some View {
+        switch installation.access {
+        case .opening: ProgressView()
+        case .locked:
+          MobileAccount.unavailable(text("locked.title"), text("locked.description")) {
+            guard UIApplication.shared.isProtectedDataAvailable else { return }
+            session.reactivate()
+          }
+        case .unavailable:
+          MobileRetry(title: text("message.openFailed"), symbol: "envelope") {
+            session.reactivate()
+          }
+        case .ready(let state):
+          MobileAccount(anchor: anchor, state: state, firstMailbox: { offer = $0 }) {
+            scene?.account = false
+            session.activate()
+          }
         }
       }
     #endif

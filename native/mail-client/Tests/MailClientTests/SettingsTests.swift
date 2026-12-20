@@ -8,6 +8,20 @@ import Testing
 
 @testable import PrivateInbox
 
+@Test @MainActor func onlyProtectedDataDenialRequestsDeviceUnlock() {
+  let locked = MobileSession(protectedDataAvailable: false) {
+    Issue.record("A locked device must not read the installation")
+    return .signedOut(nil)
+  }
+  #expect(locked == .locked)
+  #expect(MobileSession(protectedDataAvailable: true) { nil } == .unavailable)
+  for failure in [SessionFailure.unavailable, .locked] {
+    #expect(MobileSession(protectedDataAvailable: true) { throw failure } == .unavailable)
+  }
+  #expect(
+    MobileSession(protectedDataAvailable: true) { .signedOut(nil) } == .ready(.signedOut(nil)))
+}
+
 #if os(macOS)
   #if DEBUG
     @Test @MainActor func emptyPilotKeepsWorkDraftAndCheckpointOutOfPersonal() async throws {

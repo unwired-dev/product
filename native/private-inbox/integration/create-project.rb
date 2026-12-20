@@ -57,6 +57,14 @@ end
     })
   end
 end
+unless upgrade
+  # Open the same application vault as the signed hosts, with no live registration.
+  Xcodeproj::Plist.write_to_path({
+    'GIDClientID' => 'storage-probe.apps.googleusercontent.com',
+    'UnwiredConvexURL' => 'https://storage-probe.invalid'
+  }, 'StorageHost.plist')
+  host.build_configurations.each { |config| config.build_settings['INFOPLIST_FILE'] = 'StorageHost.plist' }
+end
 if platform == :osx
   File.write('StorageHost.entitlements', <<~PLIST)
     <?xml version="1.0" encoding="UTF-8"?>

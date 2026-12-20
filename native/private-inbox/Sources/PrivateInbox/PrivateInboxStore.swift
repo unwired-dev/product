@@ -179,7 +179,21 @@ public final class PrivateInboxStore: Sendable {
       // expo-print's rendered PDFs are staged here before Export as PDF.
       urls.append(URL.cachesDirectory.appending(path: "Print", directoryHint: .isDirectory))
     #endif
-    try unlockedTransaction { try removeURLs(urls) }
+    try startupTransaction { try removeURLs(urls) }
+  }
+
+  // On iOS the store queue is the only writer during startup. There is nothing to lock before
+  // the first cache exists. Still clear staging and check the keys before admitting a session.
+  private func startupTransaction(_ operation: () throws -> Void) throws {
+    #if os(iOS)
+      do {
+        _ = try FileManager.default.attributesOfItem(atPath: directory.path)
+      } catch  where Self.missingFile(error) {
+        try requireProtectedData()
+        return try operation()
+      }
+    #endif
+    try transaction(operation)
   }
 
   // Inspect the durable heads without invoking legacy adoption, cleanup or key creation.
@@ -191,7 +205,7 @@ public final class PrivateInboxStore: Sendable {
       guard try JSONDecoder().decode(Header.self, from: Data(text.utf8)).version == 1
       else { throw PrivateInboxError.invalidStore }
     }
-    try transaction {
+    try startupTransaction {
       if let key = try keychain.read("encryption-key") {
         guard key.count == 32 else { throw PrivateInboxError.unavailable }
       } else {
@@ -1151,12 +1165,20 @@ public final class PrivateInboxStore: Sendable {
     try removeURLs(names.map { directory.appending(path: $0) })
   }
 
+  // FileManager can return an NSError that doesn't match a Swift CocoaError pattern.
+  private static func missingFile(_ error: any Error) -> Bool {
+    let error = error as NSError
+    return error.domain == NSCocoaErrorDomain
+      && (error.code == CocoaError.fileNoSuchFile.rawValue
+        || error.code == CocoaError.fileReadNoSuchFile.rawValue)
+  }
+
   private func removeURLs(_ urls: [URL]) throws {
     var failure: (any Error)?
     for url in urls {
       do {
         try FileManager.default.removeItem(at: url)
-      } catch CocoaError.fileNoSuchFile {} catch { failure = failure ?? error }
+      } catch  where Self.missingFile(error) {} catch { failure = failure ?? error }
     }
     if let failure { throw failure }
   }
