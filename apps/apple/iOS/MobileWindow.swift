@@ -156,10 +156,13 @@
         func image(_ url: URL) async throws(MailboxFailure) -> Data? { nil }
       }
 
+      private let settings: Bool
       private let catalog = InterfaceCatalog()
       private static let store = ScenarioDrafts()
       private static let drafts = DraftRepository(store)
       private static let pins = MobilePins()
+
+      init(settings: Bool = false) { self.settings = settings || Self.mode == "settings" }
 
       static func fixtures(mode: String, directory: URL, identifier: String) async throws
         -> [InboxConnection]
@@ -386,7 +389,7 @@
               connections: mailboxes, drafts: Self.drafts, outbox: nil, catalog: catalog,
               pins: Self.pins, settings: Self.mode != nil, savePDF: saveMessagePDF,
               transfer: Self.mode == nil ? nil : offline)
-            if Self.mode == "settings" { scene?.account = true }
+            if settings { scene?.account = true }
             if Self.mode == "offer" { offer = .gmail }
           } catch { unavailable = true }
         }

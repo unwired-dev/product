@@ -68,7 +68,10 @@ import SwiftUI
       }
     #endif
     #if os(macOS)
-      if let design = ProcessInfo.processInfo.environment["UNWIRED_MAC_DESIGN"],
+      let environment = ProcessInfo.processInfo.environment
+      // Xcode previews take no launch settings, so they show the design's mail.
+      let previewing = environment["XCODE_RUNNING_FOR_PREVIEWS"] == "1"
+      if let design = environment["UNWIRED_MAC_DESIGN"] ?? (previewing ? "1" : nil),
         ["1", "empty", "no-mail", "delivery"].contains(design)
       {
         return try await designConnections(trace: trace, identifier: identifier, design: design)
