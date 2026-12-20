@@ -1420,7 +1420,8 @@ The Mac's From menu is an `NSMenu`, `MacSenderChoices` in
 because SwiftUI's `Menu` ignores a color on a section heading or a second line and places
 itself. Attributed titles give both lines `text/secondary`, and the menu's delegate turns
 the highlighted row's second line white, which AppKit does only for text without its own
-color.
+color. The menu opens 2pt below From, or 2pt above it when it does not fit below and there
+is more room above.
 
 The Outbox checks that a selected alias still belongs to the original
 mailbox when accepting a Draft, claiming it and handing it to the provider.
