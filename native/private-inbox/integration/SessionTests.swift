@@ -141,11 +141,50 @@ extension PrivateInboxTests {
       #endif
       #expect(try keys.read(account) == malformed)
     }
+    #if os(iOS)
+      // Upgrade over a different deployment. Never send this receipt to the new backend.
+      let legacy = URL.applicationSupportDirectory.appending(path: identifier).appending(
+        path: "PrivateInbox")
+      try #require(!FileManager.default.fileExists(atPath: legacy.path))
+      let registration = DeviceKeychain(service: identifier + ".google-registration")
+      let database = DeviceKeychain(service: identifier + ".private-inbox.database")
+      let selection = DeviceKeychain(service: identifier + ".swift-storage")
+      let receipt = try JSONEncoder().encode(
+        SavedRegistration(
+          deployment: "https://previous.invalid", clientID: "previous",
+          deviceIdentifier: "installation", subject: "synthetic", identityCredential: Data([1])))
+      try registration.insert(receipt, account: "registration")
+      defer {
+        try? registration.remove("registration")
+        try? database.remove("encryption-key")
+        try? selection.remove("separate")
+        try? FileManager.default.removeItem(at: legacy)
+      }
+      let original = PrivateInboxStore(directory: legacy, service: identifier + ".private-inbox")
+      let document = #"{"version":1,"drafts":[{"id":"draft"}],"outbox":[{"id":"queued"}]}"#
+      _ = try original.commitDraftDocument(
+        owner: "synthetic", expectedRevision: 0, document: document)
+      let file = legacy.appending(path: "drafts.enc")
+      let before = try Data(contentsOf: file)
+      await #expect(throws: AppleSession.StartupFailure.registration) {
+        try await AppleSession(
+          window: { nil }, signedOut: { Issue.record("Ignored a previous registration") },
+          withdrawNotifications: { _ in })
+      }
+      #expect(try selection.read("separate") == nil)
+      try #require(AppleSession.canSeparate)
+      try await AppleSession.useSeparateStorage()
+    #endif
     let adapter = try await AppleSession(window: { nil }, withdrawNotifications: { _ in })
     #expect(try adapter.state() == .signedOut(nil))
     #expect(try await SessionCoordinator(adapter).restore() == .signedOut(nil))
     #if os(iOS)
-      let cache = URL.applicationSupportDirectory.appending(path: identifier).appending(
+      #expect(!AppleSession.canSeparate)
+      #expect(try selection.read("separate") != nil)
+      #expect(try registration.read("registration") == receipt)
+      #expect(try Data(contentsOf: file) == before)
+      #expect(try original.openDraftDocument(owner: "synthetic").document == document)
+      let cache = URL.applicationSupportDirectory.appending(path: identifier + ".swift").appending(
         path: "PrivateInbox")
       #expect(!FileManager.default.fileExists(atPath: cache.path))
     #endif

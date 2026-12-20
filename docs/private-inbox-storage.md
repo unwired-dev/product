@@ -41,6 +41,20 @@ or lock. A storage failure leaves sign-in visible when the registration was
 absent. Selecting a provider retries storage before starting authorization.
 An unreadable or incompatible registration never counts as absent.
 
+An update from Expo reuses the same registration, database key and encrypted
+mail. If opening that store fails, first check that the build uses the same
+backend and Google client as the previous build. **Try Again** retries the
+original store. Do not delete the app. Deleting its files can destroy unsent
+mail without clearing the Keychain registration.
+
+On iPhone and iPad, **Use Separate Storage** is available after a failed open
+and before a writer is admitted. Confirming starts sign-in in a separate
+directory with separate Keychain services. The original account, Drafts and
+Outbox stay in place. The new store cannot display or send those messages.
+Check Sent before sending again. The decision persists across launches. A
+compatible legacy build still opens the original store, including its pending
+sends. Never restore an old queue over the new one.
+
 Only iOS reporting that protected data is unavailable prompts an unlock. For
 other failures, **Try Again** repeats the failed step. TestFlight feedback can
 include the displayed code for a Keychain read (K1), registration (R1), private

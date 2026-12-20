@@ -118,6 +118,33 @@
     }
   }
 
+  #if REGISTRATION
+    private struct SeparateStorage: View {
+      private let session = ApplicationSession.shared
+      @State private var confirming = false
+      @State private var choosing = false
+
+      var body: some View {
+        if session.mobile.startupFailure != nil && AppleSession.canSeparate {
+          Button(text("native.separateStorage")) { confirming = true }
+            .disabled(choosing)
+            .alert(text("native.separateTitle"), isPresented: $confirming) {
+              Button(text("native.separateStorage")) {
+                choosing = true
+                Task {
+                  defer { choosing = false }
+                  await session.useSeparateStorage()
+                }
+              }
+              Button(text("common.cancel"), role: .cancel) {}
+            } message: {
+              Text(text("native.separateWarning"))
+            }
+        }
+      }
+    }
+  #endif
+
   struct MobileRetry: View {
     let title: String
     let symbol: String
@@ -138,6 +165,9 @@
         Button(text("common.retry"), action: retry)
           .font(.footnote).buttonStyle(.bordered).controlSize(.large).tint(colors.ink)
           .padding(.top, message == nil ? 16 : 0)
+        #if REGISTRATION
+          SeparateStorage()
+        #endif
       }
       .background(colors.content.ignoresSafeArea())
     }
@@ -652,6 +682,14 @@
               if case .interrupted = state {
                 Button(text("common.retry"), action: retry)
               }
+              #if REGISTRATION
+                if let failure = session.mobile.startupFailure {
+                  Text(text("native.startup." + failure.rawValue)).font(.footnote)
+                    .foregroundStyle(colors.secondary)
+                  Button(text("common.retry"), action: retry)
+                  SeparateStorage()
+                }
+              #endif
               if !regular { Spacer(minLength: 44) }
               AppleButton(dark: scheme == .dark, regular: regular) {
                 perform { try await $0.signIn(.apple) }

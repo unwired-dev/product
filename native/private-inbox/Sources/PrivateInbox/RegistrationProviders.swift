@@ -14,7 +14,8 @@ extension PrivateInboxStore {
   @MainActor static func applicationStore(runtime: Runtime = .bridge) async throws
     -> PrivateInboxStore
   {
-    guard let identifier = Bundle.main.bundleIdentifier else { throw PrivateInboxError.unavailable }
+    guard let bundle = Bundle.main.bundleIdentifier else { throw PrivateInboxError.unavailable }
+    let identifier = runtime == .swift ? SessionVault.storageIdentifier(bundle) : bundle
     return try await acquire(
       runtime,
       acknowledgedRemoval: {
@@ -46,11 +47,42 @@ extension PrivateInboxStore {
 extension SessionVault {
   private static var shared: SessionVault?
 
+  // The host and OAuth audience never change. Only the private directory and Keychain
+  // services use the separate name, and the bridge always keeps its original name.
+  private static var separate = false
+
+  fileprivate static func storageIdentifier(_ bundle: String) -> String {
+    separate ? bundle + ".swift" : bundle
+  }
+
   #if os(iOS)
-    /// Only a confirmed absence can open sign-in before the cache check.
-    @concurrent public nonisolated static func hasRegistration() async throws -> Bool {
-      guard let bundle = Bundle.main.bundleIdentifier else { throw RegistrationError.unavailable }
-      let keys = DeviceKeychain(service: bundle + ".google-registration")
+    private static var opening = 0
+    private static var selecting = false
+    private static var choice: DeviceKeychain?
+
+    public static var canSeparate: Bool {
+      choice != nil && !separate && shared == nil && PrivateInboxStore.unopened
+    }
+
+    /// The person confirmed that existing drafts and pending sends must remain in place.
+    public static func useSeparateStorage() async throws {
+      guard canSeparate, let choice, opening == 0, !selecting,
+        UIApplication.shared.isProtectedDataAvailable
+      else { throw PrivateInboxError.unavailable }
+      selecting = true
+      defer { selecting = false }
+      try await saveChoice(choice)
+      separate = true
+    }
+
+    @concurrent nonisolated private static func saveChoice(_ keys: DeviceKeychain) async throws {
+      try keys.insert(Data([1]), account: "separate")
+    }
+
+    public enum OpeningError: Error { case keychain }
+
+    @concurrent nonisolated private static func registered(_ name: String) async throws -> Bool {
+      let keys = DeviceKeychain(service: name + ".google-registration")
       await keys.warm()
       return try keys.read("registration") != nil
     }
@@ -58,9 +90,32 @@ extension SessionVault {
 
   public static func application(
     window: @escaping @MainActor () -> ASPresentationAnchor?,
+    signedOut: () -> Void = {},
     withdrawNotifications: @escaping @MainActor (String?) -> Void
   ) async throws -> SessionVault {
-    let cache = try await PrivateInboxStore.applicationStore(runtime: .swift)
+    guard let bundle = Bundle.main.bundleIdentifier else { throw RegistrationError.unavailable }
+    #if os(iOS)
+      guard !selecting else { throw OpeningError.keychain }
+      opening += 1
+      defer { opening -= 1 }
+      if choice == nil {
+        let keys = DeviceKeychain(service: bundle + ".swift-storage")
+        await keys.warm()
+        do { separate = try keys.read("separate") != nil } catch { throw OpeningError.keychain }
+        choice = keys
+      }
+      // Even if this read fails, acquisition must clear abandoned plaintext and retry the
+      // strict registration check before any access to mail.
+      let present = try? await registered(storageIdentifier(bundle))
+      if present == false { signedOut() }
+    #endif
+    let cache: PrivateInboxStore
+    do { cache = try await PrivateInboxStore.applicationStore(runtime: .swift) } catch {
+      #if os(iOS)
+        guard present != nil else { throw OpeningError.keychain }
+      #endif
+      throw error
+    }
     if let shared { return shared }
     #if os(macOS)
       // Another process may still own this installation until acquisition succeeds.
@@ -69,7 +124,8 @@ extension SessionVault {
       }
       if let shared { return shared }
     #endif
-    let store = try RegistrationStore.application(mailCache: cache, presentation: window)
+    let store = try RegistrationStore.application(
+      mailCache: cache, storage: storageIdentifier(bundle), presentation: window)
     store.stopErrorReporting = { try ErrorReportingRuntime.shared.disableForAccountRemoval() }
     store.reportFailure = { ErrorReportingRuntime.shared.record(.operation) }
     store.withdrawNotifications = withdrawNotifications
@@ -106,7 +162,8 @@ extension RegistrationStore {
   }
 
   static func application(
-    mailCache: PrivateInboxStore?, presentation: @escaping RegistrationWindow = foregroundWindow
+    mailCache: PrivateInboxStore?, storage: String? = nil,
+    presentation: @escaping RegistrationWindow = foregroundWindow
   ) throws -> RegistrationStore {
     guard let bundle = Bundle.main.bundleIdentifier,
       let clientID = Bundle.main.object(forInfoDictionaryKey: "GIDClientID") as? String,
@@ -120,7 +177,7 @@ extension RegistrationStore {
       Bundle.main.object(forInfoDictionaryKey: "UnwiredMicrosoftClientID") as? String ?? ""
     let authentication = MicrosoftAuthentication(presentation: presentation)
     let store = RegistrationStore(
-      keys: DeviceKeychain(service: bundle + ".google-registration"),
+      keys: DeviceKeychain(service: (storage ?? bundle) + ".google-registration"),
       deployment: deployment, clientID: clientID,
       provider: NativeGoogleRegistrationProvider(clientID: clientID, presentation: presentation),
       apple: NativeAppleRegistrationProvider(audience: bundle, presentation: presentation),

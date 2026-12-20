@@ -229,6 +229,22 @@ import SwiftUI
       }
     }
 
+    #if os(iOS)
+      func useSeparateStorage() async {
+        guard adapter == nil, mobile.startupFailure != nil else { return }
+        do {
+          try await AppleSession.useSeparateStorage()
+          mobile.startupFailure = nil
+          reactivate()
+        } catch {
+          guard adapter == nil else { return }
+          guard UIApplication.shared.isProtectedDataAvailable else { mobile.lock(); return }
+          mobile.openFailed(.keychain, signedOut: false)
+          reporting.record(SessionFailure.unavailable)
+        }
+      }
+    #endif
+
     private(set) var assistance: AssistanceSettings?
 
     private func refreshAssistance() {

@@ -18,17 +18,10 @@ import PrivateInbox
     signedOut: () -> Void = {},
     withdrawNotifications: @escaping @MainActor (MailboxScope.Connection.ID?) -> Void
   ) async throws {
-    #if os(iOS)
-      // On a failed read, still acquire so startup clears abandoned plaintext and retries
-      // the strict registration check before any access to mail.
-      let registered = try? await SessionVault.hasRegistration()
-      if registered == false { signedOut() }
-    #endif
-
     do {
       self.init(
         try await SessionVault.application(
-          window: window,
+          window: window, signedOut: signedOut,
           withdrawNotifications: { id in
             // Nil withdraws every notification, so an unusable ID must not become nil.
             guard let id else { return withdrawNotifications(nil) }
@@ -38,7 +31,7 @@ import PrivateInbox
           }))
     } catch {
       #if os(iOS)
-        guard registered != nil else { throw StartupFailure.keychain }
+        if error is SessionVault.OpeningError { throw StartupFailure.keychain }
       #endif
       switch error {
       case is RegistrationError: throw StartupFailure.registration
@@ -47,6 +40,14 @@ import PrivateInbox
       }
     }
   }
+
+  #if os(iOS)
+    public static var canSeparate: Bool { SessionVault.canSeparate }
+
+    public static func useSeparateStorage() async throws {
+      do { try await SessionVault.useSeparateStorage() } catch { throw StartupFailure.keychain }
+    }
+  #endif
 
   public static func handleRedirect(_ url: URL) -> Bool {
     SessionVault.handleGoogleRedirect(url)

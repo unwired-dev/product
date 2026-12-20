@@ -105,6 +105,8 @@ public final class PrivateInboxStore: Sendable {
     (runtime: Runtime, store: PrivateInboxStore, lock: FileHandle?)?
   @MainActor private static var opening: Task<PrivateInboxStore, Error>?
 
+  @MainActor static var unopened: Bool { installation == nil && opening == nil }
+
   struct Staging: Sendable {
     let temporary: URL
     var recoveryKeyExports: URL {
