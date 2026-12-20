@@ -126,8 +126,10 @@ mise exec -- zsh scripts/with-native-build-lock.zsh swift test \
   [DraftTests](../../native/mail-client/Tests/MailClientTests/DraftTests.swift)
   to distinguish unavailable storage from a genuinely empty list. In
   [NotificationPolicyTests](../../native/mail-client/Tests/MailClientTests/NotificationPolicyTests.swift),
-  give a reminder and its Draft different Mail Profiles. Even with
-  previews enabled, no alert for that mismatch should reach the scheduler.
+  give a reminder and its Draft different Mail Profiles. Include the
+  reminder's encoded `[profile, draft]` pair in `notifies` so this device
+  owns the alert. Even with previews enabled, no alert for that mismatch
+  should reach the scheduler.
 - **Delivery** — In [SendTests](../../native/mail-client/Tests/MailClientTests/SendTests.swift),
   use `DeliveryFixture.interrupt` to refuse a receipt write. Set `lostWrite`
   to true to commit it and lose the acknowledgement instead. Keep the
