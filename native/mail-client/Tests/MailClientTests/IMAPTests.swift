@@ -331,6 +331,46 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
   await reopened.close(inbox)
 }
 
+@Test func imapLinkSurvivesPruningOlderInboxDepartures() async throws {
+  let store = IMAPFixture()
+  await store.present("<recent@example.org>", uid: 201)
+  let worker = MailboxWorker(mailbox: store, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  await store.expungeSource()
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  await store.present("<recent@example.org>", uid: 8)
+  _ = try await worker.folder("Saved", in: inbox)
+
+  // The recent message left before backfill. The older segment is due for expunge checks.
+  let base = await store.read()
+  var state = try IMAPState.decode(base.document)
+  let older = (1...200).map { (uid: UInt32) in
+    IMAPState.Message(
+      id: "7.\(uid).INBOX", folder: "INBOX", uidValidity: 7, uid: uid,
+      sender: "Pat", address: "pat@example.org", subject: "older", preview: "",
+      receivedAt: "2026-01-01T00:00:00.000Z", unread: false,
+      messageID: "<old-\(uid)@example.org>", left: true)
+  }
+  var files = [String: String]()
+  let segment = try IMAPState.History.segment(older, files: &files)
+  state.history = [
+    .init(
+      folder: "INBOX", uidValidity: 7, top: 201, above: 1, below: 1, total: 0,
+      segments: [segment], checking: 0)
+  ]
+  _ = try await store.commit(
+    document: state.encoded(over: base.document), expectedRevision: base.revision,
+    segments: files, keep: state.names)
+  func locate() async throws -> MailboxProjection.Row? {
+    try await worker.located("7.201.INBOX", thread: false, in: inbox)
+  }
+  #expect(try await locate()?.message.id == "9.8.Saved")
+  try await worker.backfillStep()
+  #expect(try await locate()?.message.id == "9.8.Saved")
+  await worker.close(inbox)
+}
+
 @Test func imapLinkReconcilesAnOlderWindowWithHistory() async throws {
   let store = IMAPFixture()
   let worker = MailboxWorker(mailbox: store, profile: "personal")

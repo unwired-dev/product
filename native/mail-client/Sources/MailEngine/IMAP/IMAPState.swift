@@ -65,17 +65,24 @@ struct IMAPState: Codable, Sendable {
     // The Inbox can lose a UID before history downloads it, or after history prunes it.
     // Keep only its identity, bounded like the window and scoped to this UIDVALIDITY.
     mutating func remember(_ removed: [Message]) {
-      let additions = removed.compactMap { row -> Departure? in
+      let previous = departures ?? []
+      var known = Set(previous.map(\.uid))
+      var recent = [Departure]()
+      var older = [Departure]()
+      for row in removed {
         guard row.folder == "INBOX", row.uidValidity == uidValidity,
+          !known.contains(row.uid),
           let messageID = row.messageID ?? messages.first(where: { $0.id == row.id })?.messageID,
           isMessageID(messageID)
-        else { return nil }
-        return Departure(uid: row.uid, messageID: messageID)
+        else { continue }
+        known.insert(row.uid)
+        let departure = Departure(uid: row.uid, messageID: messageID)
+        // Pruning a previously confirmed departure can fill a gap, but must not
+        // displace newer evidence for a message that left before backfill.
+        if row.left == true { older.append(departure) } else { recent.append(departure) }
       }
-      guard !additions.isEmpty else { return }
-      let uids = Set(additions.map(\.uid))
-      let previous = (departures ?? []).filter { !uids.contains($0.uid) }
-      departures = Array((additions + previous).prefix(200))
+      guard !recent.isEmpty || !older.isEmpty else { return }
+      departures = Array((recent + previous + older).prefix(200))
     }
   }
 
