@@ -97,7 +97,13 @@ sharing = { 'UIFileSharingEnabled' => true, 'LSSupportsOpeningDocumentsInPlace' 
         'ITSAppUsesNonExemptEncryption' => false,
         'CFBundleDisplayName' => 'Unwired Mail'
       )
-      background['LSApplicationCategoryType'] = 'public.app-category.productivity' if platform == :osx
+      if platform == :ios
+        orientations = %w[UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight]
+        background['UISupportedInterfaceOrientations'] = orientations
+        background['UISupportedInterfaceOrientations~ipad'] = orientations + ['UIInterfaceOrientationPortraitUpsideDown']
+      else
+        background['LSApplicationCategoryType'] = 'public.app-category.productivity'
+      end
     end
     Xcodeproj::Plist.write_to_path(rights, entitlements)
     schemes = [client.downcase.split('.').reverse.join('.')]

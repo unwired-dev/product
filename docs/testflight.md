@@ -91,7 +91,8 @@ The Swift path generates `apps/apple/TestFlight.xcodeproj` with production
 registration, the shared icon, app privacy manifest and push entitlements.
 It uses the vault's SwiftPM pins. The script verifies the signature, team and
 app identifier, Sign in with Apple, development APNs and Mac sandbox before
-distribution signing. It scans the archive for test support, fixtures and
+distribution signing. It checks all four orientations for iPad multitasking
+in the archived iOS app and scans the archive for test support, fixtures and
 legacy runtime files. Ordinary pilot and fixture projects keep separate IDs.
 
 The build packages the offline editor as `Editor.html` before signing. It

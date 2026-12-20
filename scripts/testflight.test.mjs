@@ -160,6 +160,7 @@ function fixture(scenario, { dotenv = false } = {}) {
     );
   }
   const stub = `#!${process.execPath}
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 const base = ${JSON.stringify(directory)};
@@ -261,6 +262,10 @@ if (command === 'xcodebuild') {
   if (scenario === 'native-test-path') fs.writeFileSync(executable, 'UNWIRED_LIFECYCLE_PATH');
   else fs.copyFileSync('/usr/bin/true', executable);
   if (swift) {
+    if (host === 'ios' && scenario !== 'missing-orientations') {
+      const orientations = ['Portrait', 'PortraitUpsideDown', 'LandscapeLeft', 'LandscapeRight'].map(side => 'UIInterfaceOrientation' + side);
+      execFileSync('plutil', ['-insert', 'UISupportedInterfaceOrientations~ipad', '-json', JSON.stringify(orientations), info]);
+    }
     if (!args.includes('-project') || value('-scheme') !== (host === 'ios' ? 'UnwiredMobile' : 'UnwiredMac') || args.some(arg => arg.startsWith('SOURCEMAP_FILE='))) throw Error('Wrong Swift archive');
     const editor = path.join(checkout, 'packages/draft-editor/dist');
     fs.mkdirSync(path.join(editor, 'node_modules/editor'), { recursive: true });
@@ -305,7 +310,7 @@ if (command === 'xcodebuild') {
   return { directory, checkout, env };
 }
 
-for (const [scenario, refusal] of [
+for (const [scenario, refusal, platforms] of [
   ['success'],
   ['archive-only'],
   ['other-identity', /not signed by the prepared identity/u],
@@ -313,9 +318,10 @@ for (const [scenario, refusal] of [
   ['wrong-sha', /unexpected archive configuration/u],
   ['wrong-number', /unexpected archive configuration/u],
   ['wrong-push', /Unexpected signing entitlements/u],
+  ['missing-orientations', /Missing iPad multitasking orientations/u, ['ios']],
   ['fixture', /Test support or legacy runtime/u],
 ]) {
-  for (const platform of refusal ? ['ios', 'macos'] : ['both']) {
+  for (const platform of platforms ?? (refusal ? ['ios', 'macos'] : ['both'])) {
     test(
       `Swift TestFlight archive: ${scenario}, ${platform}`,
       { skip: process.platform !== 'darwin' },
