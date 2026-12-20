@@ -284,13 +284,11 @@ public struct InboxConnection: Identifiable {
     readOnly ? catalog.text("inbox.allInboxes") : address
   }
 
-  /// The connection's heading: its provider and address. IMAP at an Apple address is iCloud.
+  /// The connection's heading: its provider and address.
   func title(_ catalog: InterfaceCatalog) -> String? {
     guard !readOnly, let worker = workers.first else { return nil }
-    let domain = address.split(separator: "@").last?.lowercased() ?? ""
-    let icloud = worker.provider == "imap" && ["icloud.com", "me.com", "mac.com"].contains(domain)
     let provider = catalog.text(
-      icloud ? "invitation.providers.icloud" : "mailProviders." + worker.provider)
+      isICloud ? "invitation.providers.icloud" : "mailProviders." + worker.provider)
     return catalog.text(
       "mailboxes.connectionTitle", values: ["provider": provider, "address": address])
   }

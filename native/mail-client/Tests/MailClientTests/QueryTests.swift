@@ -1,4 +1,3 @@
-import AppKit
 import Foundation
 import MailDomain
 import Observation
@@ -6,6 +5,10 @@ import Synchronization
 @testable import MailEngine
 @testable import MailPresentation
 import Testing
+
+#if os(macOS)
+  import AppKit
+#endif
 
 // A partial replacement pass, a removal and one unreadable segment, like the paused history fixtures.
 private struct Offline: GmailHistoryStore, CachedBodyStore {

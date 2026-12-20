@@ -710,12 +710,14 @@
     var body: some View {
       let colors = MailColors(scheme: scheme)
       let draft = model.draft
-      Button {
+      let name = catalog.text("drafts.sendFrom", values: ["address": draft.from])
+      let open = {
         let choices = MacSenderChoices(model: model, detail: NSColor(colors.secondary))
         self.choices = choices
         // AppKit draws the menu 5pt above this point. The frame leaves 2pt below From.
         choices.menu.popUp(positioning: nil, at: NSPoint(x: 0, y: -7), in: anchor)
-      } label: {
+      }
+      Button(action: open) {
         HStack(spacing: 6) {
           Text(catalog.text("drafts.fromLabel")).foregroundStyle(colors.secondary)
           Text(verbatim: typeSize.isAccessibilitySize ? draft.from.wrappable : draft.from)
@@ -728,7 +730,13 @@
       }
       .buttonStyle(.plain)
       .background { MenuAnchor(view: anchor) }
-      .accessibilityLabel(catalog.text("drafts.sendFrom", values: ["address": draft.from]))
+      // VoiceOver announces a control that opens a menu, not a plain button.
+      .accessibilityRepresentation {
+        Menu(name) {
+        } primaryAction: {
+          open()
+        }
+      }
     }
   }
 
