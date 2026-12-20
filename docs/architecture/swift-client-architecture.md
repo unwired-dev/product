@@ -1054,12 +1054,14 @@ says, as [Gmail Inbox](../gmail-inbox.md) describes for every provider.
 [`InboxModel`](../../native/mail-client/Sources/MailPresentation/MailPresentation.swift)
 reads the choice through [`ReadOnOpen`](../../native/mail-client/Sources/MailPresentation/ReadOnOpen.swift)
 at each opening and, once the reader has loaded, makes a quiet `.read` change on
-the open row's worker. A row pinned to a mailbox revision, as in search, Pins, a
-folder or a paged list, then opens its reader again from the current row, so the
-reader's actions keep working. In an `is:unread` search, an automatic read or
+the open row's worker. For a row pinned to a mailbox revision, as in search,
+Pins, a folder or a paged list, the reader validates its actions against the
+new row while reusing the parsed message. In an `is:unread` search, an automatic read or
 **Mark as Read** in the reader leaves the open result in place with its current
 read state. It still has to match the view and all other search terms. Closing
 the reader, opening another message or changing the search ends that exception.
+Each window follows the result's revision independently. If the read overtakes
+the initial body request, the window restarts it from the current row.
 The automatic read carries the shared document's `quiet` flag, so a refusal is not
 announced and the window keeps its latest Undo. A change the person makes while
 the read is saved and sent waits for it, so the read's commits cannot make that

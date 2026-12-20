@@ -79,6 +79,66 @@ public actor MessageReader {
     budget = ImageBudget(inline: body.rich?.inlineImages ?? [:])
   }
 
+  // Keep the parsed message, but bind every action to the newly validated result. A previous
+  // reader (including a file already handed to a Draft) retains its original revision checks.
+  private init(
+    refreshing previous: isolated MessageReader, context: Context, downloads: Downloads?,
+    validate: @escaping @Sendable () async throws -> Void
+  ) {
+    self.context = context
+    self.downloads = downloads
+    self.validate = validate
+    body = previous.body
+    sender = previous.sender
+    attachments = previous.attachments
+    attachmentFailure = previous.attachmentFailure
+    attachmentInventoryComplete = previous.attachmentInventoryComplete
+    messageID = previous.messageID
+    correspondence = previous.correspondence
+    invitation = previous.invitation
+    unreadableInvitation = previous.unreadableInvitation
+    unsubscribe = previous.unsubscribe
+    makeTransfer = previous.makeTransfer
+    // The document stays on screen. Keep its limits and visible link warnings across revisions.
+    budget = previous.budget
+    displayed = previous.displayed
+    attempts = previous.attempts
+    refused = previous.refused
+    loaded = previous.loaded
+  }
+
+  func refreshed(for row: MailboxWorker.Row, in inbox: MailboxWorker.Inbox) async throws
+    -> MessageReader
+  {
+    try check()
+    guard let context, context.inbox.id == inbox.id, context.row.message.identifies(row.message)
+    else { throw MailboxFailure.invalidated }
+    let worker = context.worker
+    let next = Context(worker: worker, row: row, inbox: inbox, profile: context.profile)
+    let result: MessageReader
+    if let original = context.row.imap {
+      let id = try await worker.imapID(row, in: inbox)
+      guard id.folder.utf8.elementsEqual(original.folder.utf8), id.uid == original.uid,
+        id.uidValidity == original.uidValidity, let source = downloads?.store as? any MessageSource,
+        source.scope == id.scope
+      else { throw MailboxFailure.invalidated }
+      result = MessageReader(refreshing: self, context: next, downloads: downloads) {
+        guard try await !worker.bodyAccess(row, in: inbox).cacheOnly else {
+          throw MailboxFailure.invalidated
+        }
+        try await source.validate()
+      }
+    } else {
+      let files = await worker.downloads(for: row, in: inbox)
+      result = MessageReader(refreshing: self, context: next, downloads: files) {
+        _ = try await worker.bodyAccess(row, in: inbox)
+      }
+    }
+    try await result.requireCurrent()
+    try check()
+    return result
+  }
+
   public static func open(
     _ message: IMAPMessageID, from source: any MessageSource,
     transfer: @escaping @Sendable () -> any RemoteImages

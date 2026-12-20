@@ -266,7 +266,7 @@ func mobileInboxMovesIntoAnotherConnectionAndUndoes() async throws {
 
 // An iCloud connection that also serves its messages' original bytes, as the vault's IMAP source
 // does. The bytes of every message are `original`.
-private actor ICloudSource: IMAPTransport, GmailHistoryStore, IMAPBodyStore, MessageSource {
+actor ICloudSource: IMAPTransport, GmailHistoryStore, IMAPBodyStore, MessageSource {
   let server: IMAPFixture
   nonisolated let scope: MailboxScope
   nonisolated let isIMAP = true

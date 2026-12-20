@@ -258,11 +258,15 @@ public actor SearchCoordinator {
   }
 
   package func presentation(
-    _ id: MailboxProjection.ID, transfer: @escaping @Sendable () -> any RemoteImages
+    _ id: MailboxProjection.ID, refreshing previous: MessageReader? = nil,
+    transfer: @escaping @Sendable () -> any RemoteImages
   )
     async throws -> MessageReader
   {
-    try await read(id) { try await $0.presentation($1, in: $2, transfer: transfer) }
+    try await read(id) { worker, row, inbox in
+      if let previous { return try await previous.refreshed(for: row, in: inbox) }
+      return try await worker.presentation(row, in: inbox, transfer: transfer)
+    }
   }
 
   private func read<T: Sendable>(

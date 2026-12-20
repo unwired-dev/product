@@ -242,14 +242,24 @@ import Observation
     }
     // Trying the reader again keeps its opening, which may have marked the message already.
     if opening?.id != id { open(id) }
+    loadReader(id, in: window)
+  }
+
+  // A read can overtake the first body request. Restart it from the current row. When the
+  // message is already visible, only its revision-bound actions need a new context.
+  private func loadReader(_ id: MailboxProjection.ID, in window: SearchCoordinator) {
+    let previous = presentation
+    readerFailed = false
+    reader?.cancel()
     reader = Task { [weak self] in
       do {
         if let transfer = self?.transfer {
-          let result = try await window.presentation(id, transfer: transfer)
+          let result = try await window.presentation(id, refreshing: previous, transfer: transfer)
           guard !Task.isCancelled else { await result.close(); return }
           self?.presentation = result
           self?.body = result.body
           self?.readOpened()
+          await previous?.close()
         } else {
           let result = try await window.reader(id)
           if !Task.isCancelled {
@@ -258,7 +268,7 @@ import Observation
           }
         }
       } catch {
-        if !Task.isCancelled { self?.readerFailed = true }
+        if !Task.isCancelled && previous == nil { self?.readerFailed = true }
       }
     }
   }
@@ -333,22 +343,9 @@ import Observation
     }
   }
 
-  // A reader opened from a row pinned to a mailbox revision, as in search, Pins or a folder,
-  // stops working once a read moves that revision on. Open it again from the current
-  // row and swap it in without clearing what is shown; the document view keeps its page.
   private func reopenReader(_ id: MailboxProjection.ID) {
-    guard selection == id, presentation != nil, let window, let transfer else { return }
-    reader?.cancel()
-    reader = Task { [weak self] in
-      guard let result = try? await window.presentation(id, transfer: transfer) else { return }
-      guard let self, !Task.isCancelled, selection == id, let previous = presentation else {
-        await result.close()
-        return
-      }
-      presentation = result
-      body = result.body
-      await previous.close()
-    }
+    guard selection == id, let window, body == nil || presentation != nil else { return }
+    loadReader(id, in: window)
   }
 
   func acknowledgeFailure() {
