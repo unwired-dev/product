@@ -212,11 +212,14 @@ struct InboxFilter: Equatable {
     connections.first { $0.worker.scope == selection } ?? connections[0]
   }
   public var activeProfile: String { connection.profile }
-  var composer: ComposerModel?
+  var composer: ComposerModel? {
+    didSet { moveRequests += 1 }
+  }
   var compact = false
   var commandSource: UUID?
   var palette = false {
     didSet {
+      moveRequests += 1
       if !palette {
         commandSource = nil
         movePicker = false
@@ -228,6 +231,8 @@ struct InboxFilter: Equatable {
   var movePicker = false
   /// Consumed by the next palette only. A replacement palette starts at its command list.
   var requestedMove: (target: MailboxProjection.ID, peers: [SearchCoordinator.MoveTarget])?
+  /// A later shortcut or a visit to a text field or palette supersedes a pending folder read.
+  @ObservationIgnored private var moveRequests = 0
 
   var moveShortcutTarget: MailboxProjection.ID? {
     guard !retired, !account, !draftList, !editingFilters, !searchFocused, !palette,
@@ -242,10 +247,13 @@ struct InboxFilter: Equatable {
     // Archive and the message's own folders are immediately available. Only wait for other
     // connections when one of them would have to provide the first enabled row.
     if !inbox.canArchive && inbox.destinations.isEmpty {
+      moveRequests += 1
+      let request = moveRequests
       let model = inbox
       let selections = model.selections
       peers = await model.moveTargets(for: target)
-      guard !peers.isEmpty, model === inbox, model.selections == selections,
+      guard request == moveRequests, !peers.isEmpty, model === inbox,
+        model.selections == selections,
         moveShortcutTarget == target
       else { return }
     }
@@ -267,7 +275,9 @@ struct InboxFilter: Equatable {
   var filtering = false
   var editingFilters = false
   var sidebarWidth: CGFloat = 0
-  var searchFocused = false
+  var searchFocused = false {
+    didSet { moveRequests += 1 }
+  }
   var searching = false {
     didSet {
       if !searching {

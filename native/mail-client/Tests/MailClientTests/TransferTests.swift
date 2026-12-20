@@ -504,6 +504,44 @@ private func gmailDestination(account: String) async throws -> (Gmail, MailboxWo
 }
 
 #if os(macOS)
+  // With no Archive or user folder, V waits for the other mailbox's saved folders. Opening
+  // and dismissing Commands during that read must not let the pending shortcut reopen it.
+  @Test(.timeLimit(.minutes(1))) @MainActor
+  func dismissedPaletteSupersedesPendingMoveShortcut() async throws {
+    let source = try Outlook(moveFolders: false)
+    defer { Task { await source.close() } }
+    let destination = try Outlook()
+    defer { Task { await destination.close() } }
+    let worker = MailboxWorker(mailbox: source, profile: "personal")
+    try await worker.refresh()
+    await destination.grantImport()
+    try await MailboxWorker(mailbox: destination, profile: "personal").refresh()
+    let peer = MailboxWorker(mailbox: destination, profile: "personal")
+    let scene = MobileScene(
+      connections: [
+        InboxConnection(address: "source@example.org", worker: worker) {},
+        InboxConnection(address: "target@example.org", worker: peer) {},
+      ],
+      drafts: DraftRepository(DraftFixture()), outbox: nil, catalog: InterfaceCatalog())
+    let inbox = scene.inbox
+    let observing = Task { await inbox.observe(profile: "personal") }
+    defer { observing.cancel() }
+    try await waitUntil { inbox.snapshot?.rows.isEmpty == false }
+    let id = try #require(inbox.snapshot?.rows.first?.id)
+    inbox.select(id)
+    try #require(!inbox.canArchive && inbox.destinations.isEmpty)
+    await destination.onRead {
+      await MainActor.run {
+        scene.palette = true
+        scene.palette = false
+      }
+    }
+    await scene.openMovePicker(for: id)
+    #expect(!scene.palette)
+    await scene.openMovePicker(for: id)
+    #expect(scene.requestedMove?.peers.first?.scope == peer.scope)
+  }
+
   // A Microsoft message moves into an iCloud folder byte for byte, read from Graph's MIME, and the
   // Outlook message goes to Deleted Items. Undo returns it to the Inbox.
   @Test(.timeLimit(.minutes(1))) func outlookMessageMovesIntoICloudAndUndoes() async throws {
