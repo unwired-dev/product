@@ -1251,6 +1251,18 @@ Expand and Return pass a saved revision
 to a new editor. A refused transfer leaves the source editable and Retry
 repeats the transfer. Zoom belongs to the selected message in that window.
 
+The Inbox and Settings sidebars are the frames' inset glass panel
+([#4411](https://github.com/unwired-dev/product/issues/4411)). No `NavigationSplitView`
+or `NSSplitViewItem` option insets the system's column, so `sidebarPanel` draws the panel
+behind it. It draws the frames' rim and edge highlights itself, as the system glass's differ.
+On the Mac it masks the sidebar's content to the panel below the window buttons, because the
+title bar's scroll edge effect would blur the rim. `windowButtons(at:)` moves the window's close, minimize and zoom buttons onto
+the panel, outside full screen. AppKit resets them when it lays out the title bar, so
+the modifier follows their frames. The Inbox hides its sidebar when the window is at
+most 900pt wide, and widening the window brings the sidebar back. Show Sidebar then sits
+beside the window buttons. The iPad Inbox draws the same panel below the status bar. Its
+sidebar hides the navigation bar, as the list does, and draws Hide Sidebar itself.
+
 The sidebar follows the approved Populated Inbox frames
 ([#4353](https://github.com/unwired-dev/product/issues/4353)): Favorites lists All
 Inboxes, Pins and the Unified Mailboxes Sent, Archive, All Mail, Spam and Trash; each

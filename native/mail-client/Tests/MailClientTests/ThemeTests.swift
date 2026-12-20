@@ -70,7 +70,7 @@ func mailColorsMatchTheSharedTheme(scheme: ColorScheme) throws {
     "separator": colors.separator, "brandMonogram": colors.monogram,
     "onDeviceInk": colors.onDevice, "onDeviceSurface": colors.onDeviceSurface,
     "glassTint": colors.glassTint, "scrimTouch": colors.scrim, "cardShadow": colors.cardShadow,
-    "dockShadow": colors.dockShadow,
+    "dockShadow": colors.dockShadow, "largeGlassShadow": colors.largeGlassShadow,
     "smallGlassShadow": colors.smallGlassShadow, "macPaletteShadow": colors.macPaletteShadow,
     "ipadPaletteShadow": colors.ipadPaletteShadow,
     "iphonePaletteShadow": colors.iphonePaletteShadow, "sheetGlassShade": colors.sheetGlassShade,
