@@ -71,19 +71,17 @@
   }
 
   /// Ends a row that opens a page, after the value it shows.
-  /// The iPhone frames bind `labelSecondary` in Dark and `labelTertiary`, which the system tints.
+  /// The iPhone frames bind the chevron to `labelTertiary`, which the system tints.
   struct Disclosure: View {
     var value: String?
     let regular: Bool
-    @Environment(\.colorScheme) private var scheme
     private let colors = AccountColors()
 
     var body: some View {
       HStack(spacing: regular ? 10 : 8) {
         if let value {
           Text(value).fontWeight(regular ? .medium : nil)
-            .foregroundStyle(
-              regular || scheme == .light ? colors.secondary : Color.white.opacity(0.55))
+            .foregroundStyle(colors.secondary)
         }
         Image(systemName: "chevron.right")
           .font(regular ? .footnote.weight(.semibold) : .body.weight(.semibold))
