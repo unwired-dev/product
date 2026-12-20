@@ -27,7 +27,8 @@ Give the judge files and measurements so it can review without Figma access:
   `screenshot({ scale })` through `use_figma` for 2× and 3×. Take both images
   of a pixel comparison from the same source; they differ in rounded corners.
 - **Values:** a read-only `use_figma` extract of every element the change
-  touches: position and size relative to the frame, resolved colours (variable
+  touches that the frame shows (a requested addition goes in `index.md` as
+  intended): position and size relative to the frame, resolved colours (variable
   name and sRGB value in the frame's mode), and text style, size, weight and
   line height. `get_metadata` gives geometry only.
 - **Provenance:** file key, node id, frame name, export date, and the export

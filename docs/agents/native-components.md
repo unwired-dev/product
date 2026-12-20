@@ -66,7 +66,8 @@ difference between it and the approved frame:
    [alert card](../../DESIGN.md#known-frame-differences) this way.
 
 The frame always decides which control is used, its content, wording, order and
-actions, and everything the app draws itself. Privacy guarantees and accepted ADRs
+actions, and everything the app draws itself, except what a
+[small change](implementation-review.md#design-approval) asks to differ. Privacy guarantees and accepted ADRs
 stand above the frame and the system.
 
 [What the system draws](#what-the-system-draws) lists what is known to be
