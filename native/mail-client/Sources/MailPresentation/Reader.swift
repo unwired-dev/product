@@ -270,7 +270,10 @@ struct Reader<Document: View>: View {
     private var unreadCount: String? {
       let unread = model.unread
       return unread == 0
-        ? nil : unread > 99 ? "99+" : unread.formatted(.number.locale(catalog.locale))
+        ? nil
+        : unread > 99
+          ? catalog.text("message.unreadOver", count: 99)
+          : unread.formatted(.number.locale(catalog.locale))
     }
 
     private var backLabel: String {
@@ -393,23 +396,32 @@ struct Reader<Document: View>: View {
     func makeUIViewController(context: Context) -> Controller { Controller() }
 
     func updateUIViewController(_ controller: Controller, context: Context) {
-      guard controller.back.accessibilityLabel != label else { return }
-      // The bar does not redraw an item whose image changes, so each count takes a new one.
+      let typeSize = context.environment.dynamicTypeSize
+      guard controller.back.accessibilityLabel != label || controller.typeSize != typeSize
+      else { return }
+      controller.typeSize = typeSize
+      // The bar does not redraw an item whose image changes, so each change takes a new one.
       let back = UIBarButtonItem(title: "", style: .plain, target: nil, action: nil)
       back.accessibilityLabel = label
-      back.image = count.map(disk)
+      back.image = count.map { disk($0, traits: controller.traitCollection) }
       controller.back = back
     }
 
-    /// The bar tints the disk, and its glass shows through the number.
-    private func disk(_ count: String) -> UIImage {
+    /// The bar tints the disk, and its glass shows through the number. The disk grows with the
+    /// text size until it fills the bar's 44pt button.
+    private func disk(_ count: String, traits: UITraitCollection) -> UIImage {
+      let scale = min(
+        UIFontMetrics(forTextStyle: .subheadline).scaledValue(for: 15, compatibleWith: traits) / 15,
+        1.6)
       let attributes: [NSAttributedString.Key: Any] = [
-        .font: UIFont.monospacedDigitSystemFont(ofSize: 15, weight: .semibold)
+        .font: UIFont.monospacedDigitSystemFont(ofSize: 15 * scale, weight: .semibold)
       ]
       let text = count.size(withAttributes: attributes)
-      let size = CGSize(width: max(22, ceil(text.width) + 10), height: 22)
+      let height = (22 * scale).rounded()
+      let size = CGSize(width: max(height, ceil(text.width + 10 * scale)), height: height)
       return UIGraphicsImageRenderer(size: size).image { context in
-        UIBezierPath(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: 11).fill()
+        UIBezierPath(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: height / 2)
+          .fill()
         context.cgContext.setBlendMode(.clear)
         count.draw(
           at: CGPoint(x: (size.width - text.width) / 2, y: (size.height - text.height) / 2),
@@ -419,6 +431,7 @@ struct Reader<Document: View>: View {
     }
 
     final class Controller: UIViewController {
+      var typeSize: DynamicTypeSize?
       var back = UIBarButtonItem() {
         didSet { if beneath?.backBarButtonItem === oldValue { beneath?.backBarButtonItem = back } }
       }
@@ -435,7 +448,9 @@ struct Reader<Document: View>: View {
       // The list also leads to Settings, whose Back shows no count.
       override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
-        beneath?.backBarButtonItem = nil
+        // A reader that replaced this one has already set its own.
+        if beneath?.backBarButtonItem === back { beneath?.backBarButtonItem = nil }
+        beneath = nil
       }
     }
   }

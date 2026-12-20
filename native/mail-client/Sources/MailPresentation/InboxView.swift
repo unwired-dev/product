@@ -421,7 +421,7 @@ struct MailWindow<Document: View, Settings: View>: View {
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 .background(
                   mobile.allInboxes ? colors.ink.opacity(0.12) : .clear,
-                  in: .rect(cornerRadius: MailRadius.row)
+                  in: .rect(cornerRadius: 7)
                 )
                 .accessibilityAddTraits(mobile.allInboxes ? .isSelected : [])
               }
