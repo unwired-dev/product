@@ -708,21 +708,33 @@
   private struct MacSenderMenu: View {
     let model: ComposerModel
     let catalog: InterfaceCatalog
+    @State private var anchor = NSView()
+    // The menu keeps only weak references to its target and delegate.
+    @State private var choices: MacSenderChoices?
     @Environment(\.colorScheme) private var scheme
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
       let colors = MailColors(scheme: scheme)
       let draft = model.draft
-      Menu {
-        ForEach(model.senders, id: \.choiceID) { sender in
-          Toggle(
-            sender.address,
-            isOn: Binding(
-              get: { draft.connection == sender.connection && draft.from == sender.address },
-              set: { _ in model.choose(sender) }))
+      let name = catalog.text("drafts.sendFrom", values: ["address": draft.from])
+      let open = {
+        let choices = MacSenderChoices(model: model, detail: NSColor(colors.secondary))
+        self.choices = choices
+        // AppKit draws the menu 5pt above this point. The frame leaves 2pt below From. Where
+        // AppKit would cut the menu off, it opens above if there is more room.
+        let height = choices.menu.size.height
+        var top: CGFloat = -7
+        if let window = anchor.window, let screen = window.screen?.visibleFrame {
+          let from = window.convertToScreen(anchor.convert(anchor.bounds, to: nil))
+          let below = from.minY - screen.minY
+          if below < height + 2, screen.maxY - from.maxY > below {
+            top = anchor.bounds.maxY + 2 + height - 5
+          }
         }
-      } label: {
+        choices.menu.popUp(positioning: nil, at: NSPoint(x: 0, y: top), in: anchor)
+      }
+      Button(action: open) {
         HStack(spacing: 6) {
           Text(catalog.text("drafts.fromLabel")).foregroundStyle(colors.secondary)
           Text(verbatim: typeSize.isAccessibilitySize ? draft.from.wrappable : draft.from)
@@ -734,8 +746,109 @@
         .background(colors.quiet, in: .rect(cornerRadius: MailRadius.control))
         .contentShape(Rectangle())
       }
-      .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
-      .accessibilityLabel(catalog.text("drafts.sendFrom", values: ["address": draft.from]))
+      .buttonStyle(.plain)
+      .background { MenuAnchor(view: anchor) }
+      // VoiceOver announces a control that opens a menu, not a plain button.
+      .accessibilityRepresentation {
+        Menu(name) {
+        } primaryAction: {
+          open()
+        }
+      }
+    }
+  }
+
+  private struct MenuAnchor: NSViewRepresentable {
+    let view: NSView
+    func makeNSView(context: Context) -> NSView { view }
+    func updateNSView(_ view: NSView, context: Context) {}
+  }
+
+  /// The From menu. SwiftUI's menu ignores a color on its heading and keeps a second line's on the
+  /// highlighted row, and `NSMenuItem.subtitle` takes none, so attributed titles draw both.
+  final class MacSenderChoices: NSObject, NSMenuDelegate {
+    let menu = NSMenu()
+    private let model: ComposerModel
+    private let detail: NSColor
+
+    init(model: ComposerModel, detail: NSColor) {
+      self.model = model
+      self.detail = detail
+      super.init()
+      menu.delegate = self
+      menu.minimumWidth = 240
+      let profile = model.senderMenu?.profile() ?? ""
+      let heading = NSMenuItem.sectionHeader(title: profile)
+      heading.attributedTitle = NSAttributedString(
+        string: profile,
+        attributes: [
+          .font: NSFont.systemFont(ofSize: 11, weight: .semibold), .foregroundColor: detail,
+        ])
+      menu.addItem(heading)
+      for sender in model.senders {
+        let item = menu.addItem(
+          withTitle: sender.address, action: #selector(choose(_:)), keyEquivalent: "")
+        item.target = self
+        item.representedObject = sender
+        item.state =
+          model.draft.connection == sender.connection && model.draft.from == sender.address
+          ? .on : .off
+        item.onStateImage = Self.check
+        item.attributedTitle = title(sender, highlighted: false)
+      }
+    }
+
+    /// The frame's thin check. AppKit draws a symbol in its own heavier weight, so this is an image.
+    /// Its 7pt width, without the symbol's margins, also starts the text where the frame does.
+    private static let check: NSImage = {
+      let symbol = NSImage(systemSymbolName: "checkmark", accessibilityDescription: nil)?
+        .withSymbolConfiguration(.init(pointSize: 8.5, weight: .regular))
+      let image = NSImage(size: NSSize(width: 7, height: 10), flipped: false) { _ in
+        guard let symbol else { return false }
+        symbol.draw(
+          in: NSRect(origin: NSPoint(x: -1, y: (10 - symbol.size.height) / 2), size: symbol.size))
+        return true
+      }
+      image.isTemplate = true
+      return image
+    }()
+
+    private func title(_ sender: Draft.Sender, highlighted: Bool) -> NSAttributedString {
+      // The frame's rows are 40pt, and the addresses start 4pt after the heading.
+      func paragraph(_ height: CGFloat) -> NSParagraphStyle {
+        let style = NSMutableParagraphStyle()
+        style.firstLineHeadIndent = 4
+        style.headIndent = 4
+        style.minimumLineHeight = height
+        return style
+      }
+      let title = NSMutableAttributedString(
+        string: sender.address,
+        attributes: [.font: NSFont.menuFont(ofSize: 13), .paragraphStyle: paragraph(18)])
+      if let line = model.senderMenu?.detail(sender) {
+        title.append(
+          NSAttributedString(
+            string: "\n" + line,
+            attributes: [
+              .font: NSFont.systemFont(ofSize: 11),
+              .foregroundColor: highlighted ? .selectedMenuItemTextColor : detail,
+              .paragraphStyle: paragraph(16), .baselineOffset: 1,
+            ]))
+      }
+      return title
+    }
+
+    // AppKit turns only text without its own color white on the highlight.
+    func menu(_ menu: NSMenu, willHighlight item: NSMenuItem?) {
+      for row in menu.items {
+        guard let sender = row.representedObject as? Draft.Sender else { continue }
+        row.attributedTitle = title(sender, highlighted: row === item)
+      }
+    }
+
+    @objc private func choose(_ item: NSMenuItem) {
+      guard let sender = item.representedObject as? Draft.Sender else { return }
+      model.choose(sender)
     }
   }
 

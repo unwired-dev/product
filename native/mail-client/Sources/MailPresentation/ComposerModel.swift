@@ -14,7 +14,7 @@ import UniformTypeIdentifiers
   }
 
   let session: DraftSession
-  var senders: [Draft.Sender]
+  public var senders: [Draft.Sender]
   let templates: [Draft.Template]
   private let admit: (DraftRevision) async throws -> Void
   private struct Handoff {
@@ -89,6 +89,8 @@ import UniformTypeIdentifiers
     }
 
     public var commands: (() -> Void)?
+    /// The Profile's name and the line under each address in From.
+    public var senderMenu: (profile: () -> String, detail: (Draft.Sender) -> String)?
     public enum Command: CaseIterable { case send, attach, copies, discard }
 
     public func allows(_ command: Command) -> Bool {
