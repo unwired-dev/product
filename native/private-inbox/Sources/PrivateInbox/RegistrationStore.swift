@@ -460,7 +460,9 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
   }
 
   init(
-    keys: DeviceKeychain, deployment: String, clientID: String,
+    keys: DeviceKeychain,
+    profileNotificationKey: String = RegistrationStore.notificationProfilesOffKey,
+    deployment: String, clientID: String,
     provider: any GoogleRegistrationProvider, apple: (any AppleRegistrationProvider)? = nil,
     microsoft: (any MicrosoftMailProvider)? = nil, imap: any ImapProvider = SwiftMailImap(),
     smtp: any SmtpProvider = SwiftMailSmtp(),
@@ -472,6 +474,7 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
       ProductRegistrationReceipt
   ) {
     self.keys = keys
+    self.profileNotificationKey = profileNotificationKey
     self.deployment = deployment
     self.clientID = clientID
     self.provider = provider
@@ -495,7 +498,13 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
     keys: DeviceKeychain, deployment: String, clientID: String, requireCompatible: Bool
   ) throws -> SavedRegistration? {
     guard let data = try keys.read("registration") else { return nil }
-    let saved = try JSONDecoder().decode(SavedRegistration.self, from: data)
+    let saved: SavedRegistration
+    do { saved = try JSONDecoder().decode(SavedRegistration.self, from: data) } catch
+      where requireCompatible
+    {
+      // Distinguish an unreadable registration from an unreadable mailbox header at startup.
+      throw RegistrationError.unavailable
+    }
     // Application startup must distinguish an incompatible receipt from a first sign-in.
     guard saved.version == 1, saved.deployment == deployment, saved.clientID == clientID else {
       if requireCompatible { throw RegistrationError.unavailable }
@@ -1019,12 +1028,13 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
   // The Mail Profiles whose Badge and sound switch is off on this device. Profile ids, such as the
   // Primary Profile's, repeat between Product Accounts, so a purge removes the choices.
   nonisolated static let notificationProfilesOffKey = "dev.unwired.notification-profiles-off"
+  let profileNotificationKey: String
 
   // A revoked device keeps nothing of the Product Account: keys, requests and credentials go.
   // Every item is attempted; the registration record goes last, so a failed purge is retried.
   func purge(notice: String? = nil) async throws {
     withdrawNotifications(nil)
-    UserDefaults.standard.removeObject(forKey: Self.notificationProfilesOffKey)
+    UserDefaults.standard.removeObject(forKey: profileNotificationKey)
     try stopErrorReporting()
     forgetMailboxAccess()
     session = nil

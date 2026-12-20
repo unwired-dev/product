@@ -74,6 +74,7 @@
     let busy: Bool
     @Binding var failed: Bool
     let retry: () -> Void
+    var failureMessage = text("registration.setupFailed")
     @State private var visible = false
 
     func body(content: Content) -> some View {
@@ -87,7 +88,7 @@
         }
         // Closing the page does not clear the failure, so the next page shows it.
         .alert(
-          text("registration.setupFailed"),
+          failureMessage,
           isPresented: Binding(get: { failed && visible }, set: { _ in })
         ) {
           Button(text("common.retry")) {
@@ -117,6 +118,33 @@
     }
   }
 
+  #if REGISTRATION
+    private struct SeparateStorage: View {
+      private let session = ApplicationSession.shared
+      @State private var confirming = false
+      @State private var choosing = false
+
+      var body: some View {
+        if session.mobile.startupFailure != nil && AppleSession.canSeparate {
+          Button(text("native.separateStorage")) { confirming = true }
+            .disabled(choosing)
+            .alert(text("native.separateTitle"), isPresented: $confirming) {
+              Button(text("native.separateStorage")) {
+                choosing = true
+                Task {
+                  defer { choosing = false }
+                  await session.useSeparateStorage()
+                }
+              }
+              Button(text("common.cancel"), role: .cancel) {}
+            } message: {
+              Text(text("native.separateWarning"))
+            }
+        }
+      }
+    }
+  #endif
+
   struct MobileRetry: View {
     let title: String
     let symbol: String
@@ -137,6 +165,9 @@
         Button(text("common.retry"), action: retry)
           .font(.footnote).buttonStyle(.bordered).controlSize(.large).tint(colors.ink)
           .padding(.top, message == nil ? 16 : 0)
+        #if REGISTRATION
+          SeparateStorage()
+        #endif
       }
       .background(colors.content.ignoresSafeArea())
     }
@@ -542,7 +573,7 @@
     }
 
     private var status: PageStatus {
-      PageStatus(busy: busy, failed: $failed) {
+      var status = PageStatus(busy: busy, failed: $failed) {
         // Closing Settings would drop a key the person may have written down.
         if replacement.shown != nil, case .account(let account) = state {
           // Leaving the app clears the entry, so the person types it again first.
@@ -551,6 +582,12 @@
           retry()
         }
       }
+      #if REGISTRATION
+        if let failure = session.mobile.startupFailure {
+          status.failureMessage = text("native.startup." + failure.rawValue)
+        }
+      #endif
+      return status
     }
 
     // Elsewhere the root wraps the stack, so it covers the pushed pages too.
@@ -645,6 +682,14 @@
               if case .interrupted = state {
                 Button(text("common.retry"), action: retry)
               }
+              #if REGISTRATION
+                if let failure = session.mobile.startupFailure {
+                  Text(text("native.startup." + failure.rawValue)).font(.footnote)
+                    .foregroundStyle(colors.secondary)
+                  Button(text("common.retry"), action: retry)
+                  SeparateStorage()
+                }
+              #endif
               if !regular { Spacer(minLength: 44) }
               AppleButton(dark: scheme == .dark, regular: regular) {
                 perform { try await $0.signIn(.apple) }
@@ -2046,6 +2091,8 @@
                 addingIMAP = nil
                 retry()
               }
+            } else if session.adapter == nil, session.mobile.startupFailure != nil {
+              failed = true
             } else if (error as? SessionFailure) == .cancelled
               || !sameAccount(try? session.adapter?.state(), state)
             {

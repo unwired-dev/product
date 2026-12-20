@@ -11,13 +11,32 @@ import GoogleSignIn
 typealias RegistrationWindow = @MainActor () -> ASPresentationAnchor?
 
 extension PrivateInboxStore {
+  private static func applicationCache(_ identifier: String) -> PrivateInboxStore {
+    PrivateInboxStore(
+      directory: URL.applicationSupportDirectory.appending(path: identifier).appending(
+        path: "PrivateInbox"),
+      service: identifier + ".private-inbox")
+  }
+
   @MainActor static func applicationStore(runtime: Runtime = .bridge) async throws
     -> PrivateInboxStore
   {
-    guard let identifier = Bundle.main.bundleIdentifier else { throw PrivateInboxError.unavailable }
+    guard let bundle = Bundle.main.bundleIdentifier else { throw PrivateInboxError.unavailable }
+    let identifier = runtime == .swift ? SessionVault.storageIdentifier(bundle) : bundle
+    #if os(iOS)
+      var staging = Staging.application
+      staging.other = applicationCache(identifier == bundle ? bundle + ".swift" : bundle)
+      let selected = runtime == .bridge || SessionVault.choice != nil
+    #else
+      let staging = Staging.application
+    #endif
     return try await acquire(
-      runtime,
+      runtime, staging: staging,
       acknowledgedRemoval: {
+        #if os(iOS)
+          // An unreadable choice permits only the staging cleanup preceding this check.
+          guard selected else { throw SessionVault.OpeningError.keychain }
+        #endif
         #if UNWIRED_REGISTRATION_MOCK
           let deployment = "https://synthetic.example.invalid"
           let clientID = "synthetic-client"
@@ -34,31 +53,103 @@ extension PrivateInboxStore {
           deployment: deployment, clientID: clientID, requireCompatible: true
         )?.accountRemoval?.acknowledged == true
       }
-    ) {
-      return PrivateInboxStore(
-        directory: URL.applicationSupportDirectory.appending(path: identifier).appending(
-          path: "PrivateInbox"),
-        service: identifier + ".private-inbox")
-    }
+    ) { applicationCache(identifier) }
   }
 }
 
 extension SessionVault {
   private static var shared: SessionVault?
 
+  // The host and OAuth audience never change. Only the private directory and Keychain
+  // services use the separate name, and the bridge always keeps its original name.
+  private static var separate = false
+
+  fileprivate static func storageIdentifier(_ bundle: String) -> String {
+    separate ? bundle + ".swift" : bundle
+  }
+
+  #if os(iOS)
+    private static var opening = 0
+    private static var selecting = false
+    fileprivate static var choice: DeviceKeychain?
+
+    public static var canSeparate: Bool {
+      choice != nil && !separate && shared == nil && PrivateInboxStore.unopened
+    }
+
+    /// The person confirmed that existing drafts and pending sends must remain in place.
+    public static func useSeparateStorage() async throws {
+      guard canSeparate, let choice, opening == 0, !selecting,
+        UIApplication.shared.isProtectedDataAvailable
+      else { throw PrivateInboxError.unavailable }
+      selecting = true
+      defer { selecting = false }
+      try await saveChoice(choice)
+      separate = true
+    }
+
+    @concurrent nonisolated private static func saveChoice(_ keys: DeviceKeychain) async throws {
+      try keys.insert(Data([1]), account: "separate")
+    }
+
+    public enum OpeningError: Error { case keychain }
+
+    @concurrent nonisolated private static func registered(_ name: String) async throws -> Bool {
+      let keys = DeviceKeychain(service: name + ".google-registration")
+      await keys.warm()
+      return try keys.read("registration") != nil
+    }
+  #endif
+
   public static func application(
     window: @escaping @MainActor () -> ASPresentationAnchor?,
+    signedOut: () -> Void = {},
     withdrawNotifications: @escaping @MainActor (String?) -> Void
   ) async throws -> SessionVault {
-    let cache = try await PrivateInboxStore.applicationStore(runtime: .swift)
-    if let shared { return shared }
-    // Later main-actor reads of the registration, Product Account vault and Mail Assistance
-    // Enablement then make no Keychain query.
-    if let bundle = Bundle.main.bundleIdentifier {
-      await DeviceKeychain(service: bundle + ".google-registration").warm()
+    guard let bundle = Bundle.main.bundleIdentifier else { throw RegistrationError.unavailable }
+    #if os(iOS)
+      guard !selecting else { throw OpeningError.keychain }
+      opening += 1
+      defer { opening -= 1 }
+      if choice == nil {
+        let keys = DeviceKeychain(service: bundle + ".swift-storage")
+        await keys.warm()
+        do {
+          let saved = try keys.read("separate")
+          guard saved == nil || saved == Data([1]) else { throw OpeningError.keychain }
+          separate = saved != nil
+          choice = keys
+        } catch {
+          // Still run the serialized cleanup below. No registration may be read.
+        }
+      }
+      // Even if this read fails, acquisition must clear abandoned plaintext and retry the
+      // strict registration check before any access to mail.
+      let present = choice == nil ? nil : try? await registered(storageIdentifier(bundle))
+      if present == false {
+        // Expo can schedule reminders during a rollback. A signed-out installation
+        // has no notification reconciler and owns no reminders to preserve.
+        if separate { withdrawNotifications(nil) }
+        signedOut()
+      }
+    #endif
+    let cache: PrivateInboxStore
+    do { cache = try await PrivateInboxStore.applicationStore(runtime: .swift) } catch {
+      #if os(iOS)
+        guard present != nil else { throw OpeningError.keychain }
+      #endif
+      throw error
     }
     if let shared { return shared }
-    let store = try RegistrationStore.application(mailCache: cache, presentation: window)
+    #if os(macOS)
+      // Another process may still own this installation until acquisition succeeds.
+      if let bundle = Bundle.main.bundleIdentifier {
+        await DeviceKeychain(service: bundle + ".google-registration").warm()
+      }
+      if let shared { return shared }
+    #endif
+    let store = try RegistrationStore.application(
+      mailCache: cache, storage: storageIdentifier(bundle), presentation: window)
     store.stopErrorReporting = { try ErrorReportingRuntime.shared.disableForAccountRemoval() }
     store.reportFailure = { ErrorReportingRuntime.shared.record(.operation) }
     store.withdrawNotifications = withdrawNotifications
@@ -95,7 +186,8 @@ extension RegistrationStore {
   }
 
   static func application(
-    mailCache: PrivateInboxStore?, presentation: @escaping RegistrationWindow = foregroundWindow
+    mailCache: PrivateInboxStore?, storage: String? = nil,
+    presentation: @escaping RegistrationWindow = foregroundWindow
   ) throws -> RegistrationStore {
     guard let bundle = Bundle.main.bundleIdentifier,
       let clientID = Bundle.main.object(forInfoDictionaryKey: "GIDClientID") as? String,
@@ -108,8 +200,11 @@ extension RegistrationStore {
     let microsoftClientID =
       Bundle.main.object(forInfoDictionaryKey: "UnwiredMicrosoftClientID") as? String ?? ""
     let authentication = MicrosoftAuthentication(presentation: presentation)
+    let identifier = storage ?? bundle
     let store = RegistrationStore(
-      keys: DeviceKeychain(service: bundle + ".google-registration"),
+      keys: DeviceKeychain(service: identifier + ".google-registration"),
+      profileNotificationKey: identifier == bundle
+        ? notificationProfilesOffKey : notificationProfilesOffKey + ".swift",
       deployment: deployment, clientID: clientID,
       provider: NativeGoogleRegistrationProvider(clientID: clientID, presentation: presentation),
       apple: NativeAppleRegistrationProvider(audience: bundle, presentation: presentation),

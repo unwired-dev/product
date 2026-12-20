@@ -514,12 +514,12 @@ extension SessionVault {
   }
 
   public func badges(profile: String) -> Bool {
-    let key = RegistrationStore.notificationProfilesOffKey
+    let key = store.profileNotificationKey
     return !(UserDefaults.standard.stringArray(forKey: key) ?? []).contains(profile)
   }
 
   public func setBadges(_ enabled: Bool, profile: String) {
-    let key = RegistrationStore.notificationProfilesOffKey
+    let key = store.profileNotificationKey
     var off = Set(UserDefaults.standard.stringArray(forKey: key) ?? [])
     if enabled { off.remove(profile) } else { off.insert(profile) }
     UserDefaults.standard.set(Array(off), forKey: key)
