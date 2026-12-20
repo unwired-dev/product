@@ -234,9 +234,12 @@
       connections.first { $0.id == destination.scope } ?? connections[0]
     }
     var showingArchive: Bool { destination.folder == "ARCHIVED" }
-    /// Learned from the Inbox views, so other views keep the last known counts and folders.
-    private(set) var unread: [MailboxScope.Connection.ID: Int] = [:]
+    /// Learned from each list's coverage, so other views keep the last known counts and folders.
+    /// Unread mail by folder, with the Inbox as "INBOX".
+    private(set) var unread: [MailboxScope.Connection.ID: [String: Int]] = [:]
     private(set) var folders: [MailboxScope.Connection.ID: [GmailLabel]] = [:]
+    /// The folders whose last read failed, which the sidebar marks in place of their counts.
+    private(set) var failedFolders: [MailboxScope.Connection.ID: Set<String>] = [:]
     private(set) var searches: [SavedSearch] = []
     var collapsed: Set<String> = []
     private var archiveMailbox: MailboxScope? {
@@ -600,7 +603,7 @@
       reload()
     }
 
-    /// Counts unread Inbox mail and keeps each mailbox's folders for the sidebar.
+    /// Keeps each mailbox's folders, unread counts and failed folders for the sidebar.
     private func learn(_ value: MailboxProjection) {
       for status in value.coverage {
         let id = status.scope.connection.id
@@ -608,12 +611,12 @@
           unread[id] = nil
           continue
         }
-        let labels = status.destinations.filter { $0.id != "INBOX" }
+        let labels = status.sectionFolders
         // Saved mail alone may not know an IMAP server's folders yet.
         if folders[id] != labels, !labels.isEmpty || !status.cacheOnly { folders[id] = labels }
-        guard destination.isInbox, query.isEmpty else { continue }
-        let count = value.rows.count { $0.id.thread.scope == status.scope && $0.message.unread }
-        if unread[id] != count { unread[id] = count }
+        if unread[id] != status.unread { unread[id] = status.unread }
+        let failed = status.failedFolders.subtracting(["INBOX"])
+        if failedFolders[id, default: []] != failed { failedFolders[id] = failed }
       }
     }
 

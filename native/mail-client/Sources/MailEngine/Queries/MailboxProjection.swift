@@ -96,6 +96,12 @@ public struct MailboxProjection: Sendable {
     // A queued change or cross-provider move waits for the person to retry or discard it.
     package internal(set) var blocked = false
     package internal(set) var destinations = [GmailLabel]()
+    /// The labels or folders the mailbox's own sidebar section lists: an IMAP server's selectable
+    /// folders, with or without MOVE, less the Inbox and those a Unified Mailbox already lists.
+    package internal(set) var sectionFolders = [GmailLabel]()
+    /// Unread saved mail by folder, as the React Native sidebar counts it: the Inbox, and a Gmail
+    /// label's or Microsoft folder's saved view. All Mail, Spam, Trash and IMAP folders have none.
+    package internal(set) var unread = [String: Int]()
     var canArchive = false
     var canTrash = false
     var canSpam = false

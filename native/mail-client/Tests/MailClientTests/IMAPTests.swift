@@ -317,6 +317,25 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
   #expect(try await pass.page(0, from: store).first?.left == true)
 }
 
+// The sidebar lists a server's folders without MOVE too, less those Favorites already lists.
+@Test func imapSectionListsFoldersWithoutMove() async throws {
+  let store = IMAPFixture()
+  await store.moves(false)
+  await store.duplicateRole()
+  let worker = MailboxWorker(mailbox: store, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  // Filed's saved unread message has no count either.
+  #expect(try await worker.folder("Filed", in: inbox).first?.message.unread == true)
+  var updates = inbox.snapshots.makeAsyncIterator()
+  let coverage = try #require(await updates.next()).coverage
+  #expect(coverage.destinations.isEmpty)
+  // Saved is Archive and Bin is Trash. Two Sent folders leave Sent to neither.
+  #expect(coverage.sectionFolders.map(\.name) == ["Filed", "Second"])
+  // An IMAP folder has no count, as in the React Native sidebar.
+  #expect(coverage.unread == ["INBOX": 1])
+}
+
 // A move the server is still answering is not a stopped change, so the Inbox shows no failure.
 @Test func imapMoveInFlightIsNotBlocked() async throws {
   let store = IMAPFixture()

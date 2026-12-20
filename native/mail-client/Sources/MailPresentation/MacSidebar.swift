@@ -55,7 +55,7 @@
 
     fileprivate var inboxUnread: Int {
       connections.dropFirst().reduce(0) { total, connection in
-        total + (connection.workers.first.flatMap { unread[$0.scope.connection.id] } ?? 0)
+        total + (connection.workers.first.flatMap { unread[$0.scope.connection.id]?["INBOX"] } ?? 0)
       }
     }
 
@@ -65,14 +65,27 @@
         let mailbox = worker.scope
         let id = mailbox.connection.id
         let name = connection.address
+        let counts = unread[id] ?? [:]
         var rows = [
           SidebarRow(
             destination: .mailbox(mailbox, folder: nil), symbol: "tray",
-            title: catalog.text("inbox.title"), count: unread[id] ?? 0)
+            title: catalog.text("inbox.title"), count: counts["INBOX"] ?? 0)
         ]
-        rows += (folders[id] ?? []).map {
-          SidebarRow(
-            destination: .mailbox(mailbox, folder: $0.id), symbol: "folder", title: $0.name)
+        rows += (folders[id] ?? []).map { folder in
+          // As in the React Native sidebar, a failed read names the folder, or the view and provider.
+          let failure =
+            failedFolders[id]?.contains(folder.id) != true
+            ? nil
+            : worker.provider == "imap"
+              ? catalog.text("imap.foldersUnavailable")
+              : catalog.text(
+                "mailboxes.viewUnavailable",
+                values: [
+                  "view": folder.name, "provider": catalog.text("mailProviders." + worker.provider),
+                ])
+          return SidebarRow(
+            destination: .mailbox(mailbox, folder: folder.id), symbol: "folder", title: folder.name,
+            count: counts[folder.id] ?? 0, failure: failure)
         }
         if worker.hasGmailArchive {
           rows.append(
@@ -96,6 +109,8 @@
     let destination: MacInbox.Destination
     let symbol, title: String
     var count = 0
+    /// A failed read, shown in place of the count.
+    var failure: String?
     var label: String?
     var id: String {
       let mailbox = destination.scope?.connection.id.rawValue ?? ""
@@ -193,7 +208,10 @@
             .foregroundStyle(colors.ink).accessibilityHidden(true)
           Text(row.title).fontWeight(active ? .semibold : .regular).lineLimit(1)
           Spacer(minLength: 0)
-          if row.count > 0 {
+          if row.failure != nil {
+            Image(systemName: "exclamationmark.triangle").font(.system(size: 13))
+              .foregroundStyle(colors.warning).accessibilityHidden(true)
+          } else if row.count > 0 {
             Text(row.count.formatted(.number.locale(catalog.locale))).foregroundStyle(
               colors.secondary
             )
@@ -208,7 +226,7 @@
       .buttonStyle(.plain)
       .accessibilityLabel(row.label ?? row.title)
       .accessibilityValue(
-        row.count > 0 ? catalog.text("mailboxes.unread", count: row.count) : ""
+        row.failure ?? (row.count > 0 ? catalog.text("mailboxes.unread", count: row.count) : "")
       )
       .accessibilityAddTraits(active ? .isSelected : [])
     }

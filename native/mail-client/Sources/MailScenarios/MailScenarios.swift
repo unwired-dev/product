@@ -109,9 +109,13 @@ public struct PilotTrace: Decodable, Sendable {
     Set((0..<min(messages, 15)).filter { ![2, 4, 5].contains($0) }.map(messageID))
   }
 
+  /// Nine unread, as the frames' Gmail Inbox shows beside the iCloud Inbox's three.
   var designUnreadIDs: Set<String> {
-    Set((0..<min(messages, 17)).filter { ![2, 4, 5, 7, 8].contains($0) }.map(messageID))
+    Set((0..<min(messages, 14)).filter { ![2, 4, 5, 7, 8].contains($0) }.map(messageID))
   }
+
+  /// Ana's plan and the two ČSA bookings carry Travel: two of them unread, as the frames show.
+  var designTravelIDs: Set<String> { Set([1, 2, 11].filter { $0 < messages }.map(messageID)) }
 
   // Each scripted command is one second apart. Archive and Undo run in the same process.
   public func clock() -> @Sendable () -> Int64 {
@@ -216,7 +220,8 @@ public struct PilotTrace: Decodable, Sendable {
         "subject": index < examples.count ? subject : "\(subject) (\(index))",
         "recipients": ["Mara Novak", "Jonas Weber"], "preview": text,
         "receivedAt": date.ISO8601Format(), "unread": unread,
-        "labels": unread ? ["INBOX", "UNREAD"] : ["INBOX"],
+        "labels": (unread ? ["INBOX", "UNREAD"] : ["INBOX"])
+          + (fixture == .personal && designTravelIDs.contains(id) ? [MacInboxFixture.travel] : []),
       ])
       let html = index == 1 ? letter : "<p>\(text)</p>"
       var body: [String: Any] = [
