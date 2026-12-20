@@ -74,6 +74,8 @@ struct DesktopContent: View {
         #if REGISTRATION
           if host.kind == .inbox, current == nil {
             MacSetup(host: host, registration: MacRuntime.shared.registration)
+              .onAppear { host.window.toolbar = NSToolbar() }
+              .onDisappear { host.window.toolbar = nil }
           } else {
             Color.clear
           }

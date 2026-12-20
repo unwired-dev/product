@@ -19,6 +19,12 @@
     private var colors: MailColors { MailColors(scheme: scheme) }
 
     private var busy: Bool { host.registering }
+    private var signingIn: Bool {
+      switch registration {
+      case .setup(.signedOut), .setup(.interrupted): true
+      default: false
+      }
+    }
 
     var body: some View {
       Group {
@@ -34,6 +40,7 @@
           } actions: {
             Button(text("common.retry")) { MacRuntime.shared.start() }
           }
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .setup(let state):
           setup(state)
         }
@@ -42,7 +49,7 @@
       .ignoresSafeArea(.container, edges: .top)
       .disabled(busy)
       .overlay {
-        if busy {
+        if busy && !signingIn {
           ProgressView(text("registration.connecting")).padding()
             .background(.regularMaterial, in: .rect(cornerRadius: MailRadius.window))
         }
@@ -69,22 +76,25 @@
           .id(account.account)
       case .removing(let operation, let acknowledged):
         let deletion = operation == .deletion
-        ContentUnavailableView {
+        VStack(alignment: .leading, spacing: MailSpacing.xl) {
           Text(
             text(
               deletion
-                ? "registration.removalPending.deletion" : "registration.removalPending.sign-out"))
-        } description: {
+                ? "registration.removalPending.deletion" : "registration.removalPending.sign-out")
+          )
+          .font(.largeTitle).foregroundStyle(colors.primary).accessibilityAddTraits(.isHeader)
           Text(text(deletion ? "accountRemoval.deletion" : "accountRemoval.sign-out"))
-        } actions: {
+            .foregroundStyle(colors.secondary).lineHeight(.multiple(factor: 17 / 13))
           Button(text("common.retry")) {
             if acknowledged {
               MacRuntime.shared.start()
             } else {
               perform { deletion ? try await $0.deleteAccount() : try await $0.signOut() }
             }
-          }
+          }.buttonStyle(SetupButton(fill: colors.accent))
         }
+        .frame(width: 420, alignment: .leading).padding(.top, 72)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
       }
     }
 
@@ -123,7 +133,6 @@
     let opening: Bool
     let proceed: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var pulse = false
     @State private var showStatus = false
 
     var body: some View {
@@ -131,30 +140,28 @@
         ScrollView {
           VStack(alignment: .leading, spacing: 0) {
             Circle().fill(MailColors.brandSeal).frame(width: 18, height: 18)
-              .opacity(opening && pulse && !reduceMotion ? 0.35 : 1)
               .accessibilityHidden(true)
             if opening {
               Text(text("onboarding.restoring")).opacity(showStatus ? 0.78 : 0)
                 .padding(.top, MailSpacing.xxl)
                 .task {
-                  if !reduceMotion {
-                    withAnimation(.easeInOut(duration: 0.8).repeatForever()) { pulse = true }
-                  }
                   do { try await Task.sleep(for: .milliseconds(600)) } catch { return }
-                  withAnimation(.easeOut(duration: 0.2)) { showStatus = true }
+                  withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { showStatus = true }
                 }
             } else {
-              Text(text("onboarding.welcome.title")).font(.system(size: 52)).tracking(-1)
+              Text(text("onboarding.welcome.title")).font(.system(size: 52)).tracking(-1.4)
                 .lineHeight(.multiple(factor: 58 / 52)).accessibilityAddTraits(.isHeader)
+                .offset(y: -5)
                 .padding(.top, MailSpacing.xxl)
               Text(text("onboarding.welcome.description")).opacity(0.78)
+                .frame(maxWidth: 500, alignment: .leading)
                 .padding(.top, MailSpacing.xl).padding(.bottom, 36)
               point("lock.fill", "assistance")
               point("tray.2", "mailProfiles")
               point("arrow.clockwise", "privateSync")
               Button(text("onboarding.welcome.continue"), action: proceed)
                 .buttonStyle(SetupButton(fill: MailColors.brandSeal, width: 160))
-                .keyboardShortcut(.defaultAction).padding(.top, 28)
+                .keyboardShortcut(.defaultAction).padding(.top, 31)
             }
           }
           .font(.title3).foregroundStyle(MailColors.brandOnDeep)
@@ -168,7 +175,7 @@
 
     private func point(_ icon: String, _ key: String) -> some View {
       HStack(spacing: MailSpacing.m) {
-        Image(systemName: icon).opacity(0.7).accessibilityHidden(true)
+        Image(systemName: icon).font(.body).opacity(0.7).accessibilityHidden(true)
         Text(text("onboarding.welcome." + key)).opacity(0.85)
       }.padding(.bottom, 14)
     }
@@ -179,6 +186,7 @@
     let colors: MailColors
     let signIn: (ProductProvider) -> Void
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.isEnabled) private var enabled
 
     var body: some View {
       GeometryReader { bounds in
@@ -201,6 +209,7 @@
                 Button(text("common.retry")) { MacRuntime.shared.start() }
               }
               AppleSignIn(dark: scheme == .dark) { signIn(.apple) }
+                .opacity(enabled ? 1 : 0.5)
                 .id(scheme).frame(width: 320, height: 40).padding(.top, 28)
               Button(text("onboarding.signIn.continueWith", ["provider": text("providers.google")]))
               {
@@ -211,6 +220,9 @@
                 RoundedRectangle(cornerRadius: MailRadius.control).strokeBorder(colors.separator))
               Text(text("onboarding.signIn.finePrint")).font(.subheadline)
                 .frame(maxWidth: 320, alignment: .leading).padding(.top, 24)
+              if !enabled {
+                ProgressView(text("registration.connecting")).frame(width: 320)
+              }
             }
             .foregroundStyle(colors.secondary).frame(width: 400, alignment: .leading)
             .padding(.top, max(48, (bounds.size.height - 300) / 2)).padding(.bottom, 40)
@@ -232,6 +244,12 @@
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
+    func sizeThatFits(
+      _ proposal: ProposedViewSize, nsView: ASAuthorizationAppleIDButton, context: Context
+    ) -> CGSize? {
+      guard let width = proposal.width, let height = proposal.height else { return nil }
+      return CGSize(width: width, height: height)
+    }
     func makeNSView(context: Context) -> ASAuthorizationAppleIDButton {
       let button = ASAuthorizationAppleIDButton(type: .signIn, style: dark ? .white : .black)
       button.cornerRadius = MailRadius.control
@@ -306,7 +324,7 @@
               if account.setupReason == "unavailable" || account.setupReason == "interrupted" {
                 Button(text("registration.signInAgain", provider)) {
                   perform { try await $0.signIn(account.provider) }
-                }
+                }.buttonStyle(SetupButton(width: 420))
               }
               if let notice { Text(text(notice)).foregroundStyle(colors.secondary) }
               removal
@@ -359,7 +377,7 @@
         text(
           code == nil ? "registration.devicePending.retry" : "registration.devicePending.approval")
       )
-      .foregroundStyle(colors.secondary)
+      .foregroundStyle(colors.secondary).lineHeight(.multiple(factor: 17 / 13))
       Text(text("registration.account", provider)).foregroundStyle(colors.secondary)
       if let code {
         group("privateSync.enrollment-pending") {
@@ -378,17 +396,24 @@
         notice = nil
         perform { try await $0.synchronize(.recover(key), for: account.account) }
       }
-      Label(text("recovery.lost"), systemImage: "info.circle")
-        .padding(MailSpacing.m).background(colors.quiet, in: .rect(cornerRadius: MailRadius.card))
+      HStack(alignment: .top, spacing: MailSpacing.s) {
+        Image(systemName: "info.circle").font(.system(size: 18.75))
+          .foregroundStyle(colors.accent).accessibilityHidden(true)
+        Text(text("recovery.lost")).lineHeight(.multiple(factor: 17 / 13))
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .padding(MailSpacing.m).background(colors.quiet, in: .rect(cornerRadius: MailRadius.card))
     }
 
     @ViewBuilder private var connect: some View {
       title("registration.mailboxNeeded.title")
       Text(text("mailboxes.addChoose")).foregroundStyle(colors.secondary)
+        .lineHeight(.multiple(factor: 17 / 13))
       if let reason = account.setupReason {
         let key = "registration.mailboxNeeded." + reason
         let detail = text(key, provider)
         Text(detail == key ? text("registration.setupFailed") : detail)
+          .lineHeight(.multiple(factor: 17 / 13))
       }
       Button {
         perform { try await $0.authorize(.gmail) }
@@ -433,6 +458,7 @@
       }.buttonStyle(SetupButton())
       VStack(alignment: .leading, spacing: 6) {
         field("recoveryKeyConfirmation.label")
+          .background(colors.quiet, in: .rect(cornerRadius: MailRadius.card))
         caption("recoveryKeyConfirmation.prompt")
       }
       action("recoveryKeyConfirmation.confirm") {
@@ -445,11 +471,11 @@
     private func field(_ key: String) -> some View {
       SecureField(text(key), text: $entry).textFieldStyle(.plain)
         .padding(.horizontal, MailSpacing.m).frame(minHeight: 28)
-        .background(colors.quiet, in: .rect(cornerRadius: MailRadius.card))
     }
 
     private func caption(_ key: String) -> some View {
       Text(text(key)).font(.subheadline).foregroundStyle(colors.secondary)
+        .lineHeight(.multiple(factor: 13 / 11))
         .padding(.horizontal, MailSpacing.m)
     }
 
