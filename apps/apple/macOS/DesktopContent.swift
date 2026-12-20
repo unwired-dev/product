@@ -423,7 +423,16 @@ private struct DesktopSettings: View {
     HStack {
       Text(title).accessibilityHidden(true)
       Spacer()
-      MacSettingsPopUp(title: title, value: value, selection: selection, options: options)
+      // The closed control shows only the name, without the menu item's symbol.
+      Picker(selection: selection, content: options) {
+        Text(title)
+      } currentValueLabel: {
+        Text(value)
+      }
+      .labelsHidden().fixedSize().buttonStyle(.borderless)
+      .background(alignment: .trailing) {
+        Circle().fill(Color.primary.opacity(0.08)).frame(width: 18, height: 18)
+      }
     }
   }
 
@@ -548,7 +557,9 @@ private struct DesktopSettings: View {
 
   @ViewBuilder private func readingGroups(_ mail: MacMail) -> some View {
     group(catalog.text("reading.appText")) {
-      LabeledContent(catalog.text("reading.textSize")) {
+      HStack {
+        Text(catalog.text("reading.textSize"))
+        Spacer()
         Text(catalog.text("reading.followsSystem_mac")).foregroundStyle(colors.secondary)
       }
     }
@@ -563,8 +574,12 @@ private struct DesktopSettings: View {
           Text(catalog.text("reading.percent", values: ["value": value.formatted()])).tag(value)
         }
       }
-      Toggle(catalog.text("reading.fitWide_mac"), isOn: $fitWide)
-        .toggleStyle(.switch).tint(colors.accent).frame(minHeight: 44)
+      HStack {
+        let title = catalog.text("reading.fitWide_mac")
+        Text(title).accessibilityHidden(true)
+        Spacer()
+        Toggle(title, isOn: $fitWide).labelsHidden().toggleStyle(.switch).tint(colors.accent)
+      }.frame(minHeight: 44)
     }
     if let model = mail.reading {
       VStack(alignment: .leading, spacing: MailSpacing.s) {
@@ -657,7 +672,8 @@ private struct DesktopSettings: View {
     } detail: {
       ScrollView {
         VStack(spacing: 8) { groups }
-          .padding(.leading, 20).padding(.trailing, 24).padding(.top, 12).padding(.bottom, 24)
+          .padding(.leading, selection == "reading" ? MailSpacing.m : 20)
+          .padding(.trailing, 24).padding(.top, 12).padding(.bottom, 24)
       }
       .background(colors.content.ignoresSafeArea())
       .navigationTitle(title(selection))

@@ -20,31 +20,26 @@
     let catalog: InterfaceCatalog
     var regular = true
 
-    private func title(_ choice: MarkReadSettings.Reading) -> String {
-      let suffix = !regular && choice == .afterTwoSeconds ? "_iphone" : ""
-      return catalog.text("markRead." + choice.rawValue + suffix)
-    }
+    #if os(iOS)
+      private func title(_ choice: MarkReadSettings.Reading) -> String {
+        let suffix = !regular && choice == .afterTwoSeconds ? "_iphone" : ""
+        return catalog.text("markRead." + choice.rawValue + suffix)
+      }
 
-    private var options: some View {
-      ForEach(
-        [MarkReadSettings.Reading.immediately, .afterTwoSeconds, .manually], id: \.self
-      ) { choice in
-        let detail = catalog.text("markRead." + choice.rawValue + "Detail")
-        #if os(iOS)
+      private var options: some View {
+        ForEach(
+          [MarkReadSettings.Reading.immediately, .afterTwoSeconds, .manually], id: \.self
+        ) { choice in
+          let detail = catalog.text("markRead." + choice.rawValue + "Detail")
           Toggle(
             isOn: Binding(get: { row.choice == choice }, set: { if $0 { row.choose(choice) } })
           ) {
             Text(title(choice))
             Text(detail)
           }
-        #else
-          VStack {
-            Text(title(choice))
-            Text(detail)
-          }.tag(choice)
-        #endif
+        }
       }
-    }
+    #endif
 
     var body: some View {
       let label = catalog.text("markRead.profile", values: ["name": name])
@@ -59,12 +54,7 @@
           HStack {
             Text(name).accessibilityHidden(true)
             Spacer()
-            MacSettingsPopUp(
-              title: label, value: title(row.choice),
-              selection: Binding(get: { row.choice }, set: row.choose)
-            ) {
-              options
-            }.disabled(!row.loaded)
+            MacMarkReadMenu(label: label, row: row, catalog: catalog).disabled(!row.loaded)
           }.frame(minHeight: 40)
         #endif
         if row.failed || row.unavailable {
@@ -81,30 +71,6 @@
         }
       }
       .task(id: ObjectIdentifier(row)) { await row.load() }
-    }
-  }
-#endif
-
-#if os(macOS)
-  struct MacSettingsPopUp<Value: Hashable, Options: View>: View {
-    let title: String
-    let value: String
-    let selection: Binding<Value>
-    @ViewBuilder let options: Options
-
-    var body: some View {
-      // Only the value belongs in the closed control, without the menu item's detail or symbol.
-      Picker(selection: selection) {
-        options
-      } label: {
-        Text(title)
-      } currentValueLabel: {
-        Text(value)
-      }
-      .labelsHidden().fixedSize().buttonStyle(.borderless)
-      .background(alignment: .trailing) {
-        Circle().fill(Color.primary.opacity(0.08)).frame(width: 18, height: 18)
-      }
     }
   }
 #endif
