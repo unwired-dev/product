@@ -305,6 +305,17 @@ public actor MailboxWorker {
     } else {
       result.destinations = state.labels ?? []
     }
+    result.sectionFolders = sectionFolders(state, choices: choices)
+    result.unread["INBOX"] = state.projected.count { $0.unread }
+    if state.imap == nil {
+      // Gmail's local Archive has no count, as Favorites' Archive has none.
+      for view in state.views ?? []
+      where !["ALL_MAIL", "SPAM", "TRASH", "ARCHIVED"].contains(view.label) {
+        result.unread[view.label] = view.messages.map(state.project).count {
+          $0.unread && $0.inView(view.label) && !state.moving($0.id)
+        }
+      }
+    }
     result.graph = state.isGraph
     result.pending =
       (state.imap?.pending?.count ?? state.pending?.count ?? 0) + (state.transfers?.count ?? 0)
@@ -326,6 +337,19 @@ public actor MailboxWorker {
     }
     result.measure(state)
     return result
+  }
+
+  private func sectionFolders(_ state: InboxState, choices: [String: String]) -> [GmailLabel] {
+    guard let folders = state.imap?.folders.resolving(choices) else { return state.labels ?? [] }
+    // Favorites lists these. All Mail lists many folders, and none when one is the server's \All.
+    let unified = [MailView.Role.sent, .archive, .spam, .trash].flatMap {
+      state.route(.unified($0), roles: [], choices: choices)
+    }
+    return folders.filter { folder in
+      folder.selectable && folder.name != "INBOX"
+        && !unified.contains { $0.utf8.elementsEqual(folder.name.utf8) }
+    }
+    .map { GmailLabel(id: $0.name, name: $0.name) }
   }
 
   /// Unread mail in the saved Inbox, or nil when it cannot be read.

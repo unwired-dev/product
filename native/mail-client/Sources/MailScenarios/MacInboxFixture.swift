@@ -28,6 +28,9 @@ public enum MacInboxFixture: String, CaseIterable, Sendable {
     return fixtures + active.filter { !fixtures.contains($0) }
   }
 
+  /// The Travel label's ID.
+  static let travel = "Label_1"
+
   var labels: [[String: String]] {
     (self == .personal ? ["Receipts", "Travel"] : ["Family"]).enumerated().map {
       ["id": "Label_\($0.offset)", "name": $0.element]
@@ -40,7 +43,8 @@ public enum MacInboxFixture: String, CaseIterable, Sendable {
     try DesignMailbox(
       fixture: self, scope: scope(empty: empty), target: trace.target,
       file: directory.appending(path: rawValue + "-labels.json"),
-      unread: self == .personal ? trace.designUnreadIDs : ["work0"])
+      unread: self == .personal ? trace.designUnreadIDs : ["work0"],
+      travel: self == .personal ? trace.designTravelIDs : [])
   }
 
   public func seed(trace: PilotTrace, empty: Bool = false) throws -> (
@@ -72,10 +76,13 @@ public enum MacInboxFixture: String, CaseIterable, Sendable {
   }
 
   func document(_ rows: [[String: Any]]) throws -> String {
-    // The pilot has no history pass. Keep archived rows in the local Archive view.
-    try json([
-      "version": 1, "messages": rows, "labels": labels,
-      "views": [["label": "ARCHIVED", "messages": []]],
+    // The pilot has no history pass. Keep archived rows in the local Archive view, and Travel's
+    // saved view, which the sidebar counts, as if it had been opened.
+    var views: [[String: Any]] = [["label": "ARCHIVED", "messages": [[String: Any]]()]]
+    let travel = rows.filter { ($0["labels"] as? [String])?.contains(Self.travel) == true }
+    if !travel.isEmpty { views.append(["label": Self.travel, "messages": travel]) }
+    return try json([
+      "version": 1, "messages": rows, "labels": labels, "views": views,
       "checkpoint": ["kind": "current", "historyId": "1"],
     ])
   }
@@ -91,17 +98,19 @@ private actor DesignMailbox: GmailTransport {
   private let fixture: MacInboxFixture
   private let target: String
   private let file: URL
-  private let unread: Set<String>
+  private let unread, travel: Set<String>
   private var changes: [String: Set<String>]
 
   init(
-    fixture: MacInboxFixture, scope: MailboxScope, target: String, file: URL, unread: Set<String>
+    fixture: MacInboxFixture, scope: MailboxScope, target: String, file: URL, unread: Set<String>,
+    travel: Set<String>
   ) throws {
     self.scope = scope
     self.fixture = fixture
     self.target = target
     self.file = file
     self.unread = unread
+    self.travel = travel
     changes =
       FileManager.default.fileExists(atPath: file.path)
       ? try JSONDecoder().decode([String: Set<String>].self, from: Data(contentsOf: file)) : [:]
@@ -123,7 +132,10 @@ private actor DesignMailbox: GmailTransport {
       let id = message.id
       let thread = id == target ? "original" : id
       guard message.scope == scope else { throw MailboxFailure.invalidated }
-      var labels = changes[id] ?? (unread.contains(id) ? ["INBOX", "UNREAD"] : ["INBOX"])
+      var labels =
+        changes[id]
+        ?? Set(unread.contains(id) ? ["INBOX", "UNREAD"] : ["INBOX"])
+        .union(travel.contains(id) ? [MacInboxFixture.travel] : [])
       if case .modify(_, let add, let remove) = request {
         guard message.threadId?.rawValue == thread else { throw MailboxFailure.invalidated }
         labels.subtract(remove)
