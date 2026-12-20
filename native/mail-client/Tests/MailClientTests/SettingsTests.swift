@@ -102,6 +102,26 @@ import Testing
 }
 
 #if os(macOS)
+  import AppKit
+
+  @Test(.timeLimit(.minutes(1))) @MainActor func markReadMenuKeepsOneDetailWhenHighlightMoves()
+    async throws
+  {
+    _ = NSApplication.shared
+    let store = PreferenceStore(
+      ScenarioPreferences(), account: MacInboxFixture.personal.scope.account)
+    let row = MarkReadSettings(store).row("work")
+    await row.load()
+    let choices = MacMarkReadMenu.Choices(
+      row: row, catalog: InterfaceCatalog(), detail: .systemBrown)
+    let menu = choices.menu
+    let titles = menu.items.map { $0.attributedTitle?.string }
+    for item in menu.items { choices.menu(menu, willHighlight: item) }
+    #expect(menu.items.map { $0.attributedTitle?.string } == titles)
+    menu.performActionForItem(at: 1)
+    try await waitUntil { try await ReadOnOpen(store).choice("work") == .afterTwoSeconds }
+  }
+
   #if DEBUG
     @Test @MainActor func emptyPilotKeepsWorkDraftAndCheckpointOutOfPersonal() async throws {
       final class PilotVault: DraftFixture {

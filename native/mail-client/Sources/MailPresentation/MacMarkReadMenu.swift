@@ -42,7 +42,7 @@
       }
     }
 
-    private final class Choices: NSObject, NSMenuDelegate {
+    final class Choices: NSObject, NSMenuDelegate {
       let menu = NSMenu()
       let row: MarkReadSettings.Row
       let catalog: InterfaceCatalog
@@ -76,8 +76,9 @@
       func menu(_ menu: NSMenu, willHighlight item: NSMenuItem?) {
         for option in menu.items {
           guard let choice = option.representedObject as? MarkReadSettings.Reading else { continue }
+          // AppKit mirrors the entire attributed string into title, including the detail.
           option.attributedTitle = MacMenuLabel.title(
-            option.title,
+            catalog.text("markRead." + choice.rawValue),
             line: catalog.text("markRead." + choice.rawValue + "Detail"),
             detail: detail, highlighted: option === item)
         }
