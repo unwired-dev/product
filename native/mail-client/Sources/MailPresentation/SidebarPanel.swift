@@ -15,29 +15,73 @@ private struct SidebarPanel: ViewModifier {
   func body(content: Content) -> some View {
     let colors = MailColors(scheme: scheme)
     let shape = RoundedRectangle(cornerRadius: 18 * scale)
-    content.background {
+    content
       #if os(macOS)
-        let fill = colors.macSidebar
-        let edges = Edge.Set.all
-      #else
-        // Its top stays below the status bar.
-        let fill = colors.panel
-        let edges: Edge.Set = [.horizontal, .bottom]
+        // The title bar's scroll edge effect would blur the panel's rim.
+        .mask { Color.black.padding(.horizontal, MailSpacing.s).padding(.top, -MailSpacing.xs) }
       #endif
-      ZStack {
-        colors.content.ignoresSafeArea()
-        Color.clear
-          .background(fill, in: shape)
-          .glassEffect(in: shape)
-          #if os(iOS)
-            // The column would cut off iPadOS's own wider shadow.
-            .clipShape(shape)
-          #endif
-          .shadow(color: colors.largeGlassShadow, radius: 8 * scale, y: 4 * scale)
-          .padding(MailSpacing.s)
-          .ignoresSafeArea(edges: edges)
+      .background {
+        #if os(macOS)
+          let fill = colors.macSidebar
+          let edges = Edge.Set.all
+        #else
+          // Its top stays below the status bar.
+          let fill = colors.panel
+          let edges: Edge.Set = [.horizontal, .bottom]
+        #endif
+        ZStack {
+          colors.content.ignoresSafeArea()
+          shape.fill(colors.content)
+            .shadow(color: colors.largeGlassShadow, radius: 8 * scale, y: 4 * scale)
+            .padding(MailSpacing.s)
+            // The column cuts the shadow off, so it fades toward that edge.
+            .mask {
+              HStack(spacing: 0) {
+                Color.black
+                LinearGradient(
+                  colors: [.black, .black.opacity(0.4)], startPoint: .leading, endPoint: .trailing
+                )
+                .frame(width: MailSpacing.s)
+              }
+            }
+            .ignoresSafeArea(edges: edges)
+          shape.fill(fill)
+            #if os(iOS)
+              .glassEffect(in: shape)
+              // The system's own rim and shadow differ from the frames'.
+              .clipShape(shape)
+            #endif
+            .overlay {
+              let outline = RoundedRectangle(cornerRadius: 18 * scale + 1)
+              ZStack {
+                outline.strokeBorder(colors.sidebarRim)
+                VStack {
+                  highlight(colors, from: .top)
+                  Spacer()
+                  highlight(colors, from: .bottom)
+                }
+                .clipShape(outline)
+              }
+              .padding(-1)
+            }
+            .padding(MailSpacing.s)
+            .ignoresSafeArea(edges: edges)
+        }
       }
-    }
+  }
+
+  /// Lightens the rim's first point by half, then the panel's edge fully.
+  private func highlight(_ colors: MailColors, from edge: UnitPoint) -> some View {
+    let color = colors.sidebarHighlight
+    return LinearGradient(
+      stops: [
+        .init(color: color.opacity(0.5), location: 0),
+        .init(color: color.opacity(0.5), location: 0.125),
+        .init(color: color, location: 0.125), .init(color: color, location: 0.5),
+        .init(color: color.opacity(0), location: 1),
+      ], startPoint: edge, endPoint: edge == .top ? .bottom : .top
+    )
+    .frame(height: 8)
   }
 }
 
@@ -67,7 +111,8 @@ private struct SidebarPanel: ViewModifier {
 
       override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        NotificationCenter.default.removeObserver(self)
+        NotificationCenter.default.removeObserver(
+          self, name: NSView.frameDidChangeNotification, object: nil)
         for button in buttons {
           button.postsFrameChangedNotifications = true
           NotificationCenter.default.addObserver(

@@ -20,7 +20,10 @@ public nonisolated struct MailColors {
   public var selection: Color { ink.opacity(scheme == .light ? 0.12 : 0.16) }
   public var panel: Color { token(0xF8F8F8, 0x1A1A1A) }
   /// The Mac sidebars' panel. Dark backs the glass, so secondary text keeps its contrast.
-  var macSidebar: Color { token(0xF8F8F8, 0x2A2A2C) }
+  var macSidebar: Color { token(0xF8F8F8, 0x2A2A2C).opacity(scheme == .light ? 1 : 0.92) }
+  /// Around a sidebar's inset panel, and along the inside of its top and bottom edges.
+  var sidebarRim: Color { .black.opacity(scheme == .light ? 0.155 : 0.56) }
+  var sidebarHighlight: Color { .white.opacity(scheme == .light ? 1 : 0.015) }
   public var focusRing: Color { accent.opacity(scheme == .light ? 0.32 : 0.28) }
   public var quiet: Color { scheme == .light ? .black.opacity(0.05) : .white.opacity(0.06) }
   /// A control on a selected row, darker so its white label keeps its contrast.

@@ -1254,7 +1254,9 @@ repeats the transfer. Zoom belongs to the selected message in that window.
 The Inbox and Settings sidebars are the frames' inset glass panel
 ([#4411](https://github.com/unwired-dev/product/issues/4411)). No `NavigationSplitView`
 or `NSSplitViewItem` option insets the system's column, so `sidebarPanel` draws the panel
-behind it. `windowButtons(at:)` moves the window's close, minimize and zoom buttons onto
+behind it. It draws the frames' rim and edge highlights itself, as the system glass's differ.
+On the Mac it masks the sidebar's content to the panel below the window buttons, because the
+title bar's scroll edge effect would blur the rim. `windowButtons(at:)` moves the window's close, minimize and zoom buttons onto
 the panel, outside full screen. AppKit resets them when it lays out the title bar, so
 the modifier follows their frames. The Inbox hides its sidebar when the window is at
 most 900pt wide, and widening the window brings the sidebar back. Show Sidebar then sits

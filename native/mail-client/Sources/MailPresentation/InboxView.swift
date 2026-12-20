@@ -395,7 +395,7 @@ struct MailWindow<Document: View, Settings: View>: View {
             Button(mobile.catalog.text("native.hideSidebar"), systemImage: "sidebar.leading") {
               withAnimation { visibility = .doubleColumn }
             }
-            .labelStyle(.iconOnly).buttonStyle(.plain).font(.title3)
+            .labelStyle(.iconOnly).buttonStyle(.plain).font(.body.weight(.light))
             .frame(width: 44, height: 44).contentShape(Rectangle())
             .frame(maxWidth: .infinity, alignment: .trailing)
             .padding(.top, 14).padding(.trailing, 14)
@@ -417,7 +417,7 @@ struct MailWindow<Document: View, Settings: View>: View {
               }
               .padding(.leading, MailSpacing.s)
               .frame(minHeight: 32 * scale)
-              .padding(.top, scale == 1 ? MailSpacing.xs : 10)
+              .padding(.top, scale == 1 ? MailSpacing.xs : 5)
               let section = catalog.text("mailboxes.title")
               Text(section).font(text.subheadline)
                 .fontWeight(.semibold).foregroundStyle(colors.secondary)
@@ -555,8 +555,10 @@ struct MailWindow<Document: View, Settings: View>: View {
         ) {
           withAnimation { visibility = sidebarShown ? .doubleColumn : .all }
         }
-        .buttonStyle(.plain).frame(width: 32, height: 28).contentShape(.rect)
+        .buttonStyle(.plain).font(.system(size: 14, weight: .light))
+        .frame(width: 32, height: 28).contentShape(.rect)
         .padding(.top, sidebarShown ? 16 : 8).padding(.trailing, sidebarShown ? 10 : 0)
+        .offset(x: -1.5, y: -0.5)
       }
       .sharedBackgroundVisibility(.hidden)
     }

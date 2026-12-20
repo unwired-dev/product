@@ -953,6 +953,9 @@ decides for what cannot be customized in a provided control:
   between full-width strokes
   ([#3603](https://github.com/unwired-dev/product/issues/3603)).
 
+- **Swift Mac list divider:** the split view draws the line between the list and the
+  reader. In Dark it is `#3D3D3D`, where the frames show `#353535`
+  ([#4411](https://github.com/unwired-dev/product/issues/4411)).
 - **Search scope control:** the iPhone search frames draw it 36pt high. The
   Swift client uses the system's segmented control, which is 32pt high, in a
   44pt row. Its right edge follows the result rows at x386, where the frames
