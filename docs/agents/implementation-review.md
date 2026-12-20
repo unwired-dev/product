@@ -242,7 +242,17 @@ and React's [optimistic update examples](https://react.dev/reference/react/useOp
 ## Design approval
 
 A request for visual design, or a look the Figma frames do not show yet, starts
-in Figma. Implementing existing frames needs no new approval.
+in Figma only when the change is big. Implementing existing frames, and a small
+change, need no new approval.
+
+A change is **small** when it adds no screen, flow or component and changes no
+existing layout: a value, a label or copy, a spacing, an icon swap, a state or
+an edge case that the approved frames' components and tokens already express.
+Build it from DESIGN.md and the nearest approved frame, add no frames, and say
+in the PR that it needed no design. A change is **big** when it adds a screen,
+a flow, a component or a new state of one, or rearranges an existing layout.
+When unsure, treat it as small if the nearest frame still shows the surrounding
+screen truthfully; otherwise it is big. A big change follows these steps.
 
 1. Read [DESIGN.md](../../DESIGN.md). In the
    [Unwired Mail — Design](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T)
