@@ -67,7 +67,11 @@ struct DesktopContent: View {
         }
       } else {
         #if REGISTRATION
-          MacSetup(host: host, registration: MacRuntime.shared.registration)
+          if host.kind == .inbox, current == nil {
+            MacSetup(host: host, registration: MacRuntime.shared.registration)
+          } else {
+            Color.clear
+          }
         #else
           ContentUnavailableView {
             Label(catalog.text("native.inboxUnavailable"), systemImage: "lock")

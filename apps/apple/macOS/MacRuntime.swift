@@ -184,6 +184,8 @@ import Observation
           refresh.matches(
             account: current.account, scopes: try session.stores(current, adapter).map(\.scope))
         else {
+          // A grant publishes the new account before activation creates its workers.
+          if UnwiredMac.shared.inboxes.first?.registering == true { registration = .opening }
           replaceMail(nil)
           return
         }

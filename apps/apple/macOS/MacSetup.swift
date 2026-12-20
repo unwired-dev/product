@@ -193,7 +193,7 @@
               Text(text("onboarding.signIn.title")).font(.title).foregroundStyle(colors.primary)
                 .accessibilityAddTraits(.isHeader)
               Text(text("onboarding.signIn.description"))
-              if case .interrupted = state {
+              if case .interrupted(.google) = state {
                 Button(text("common.retry")) { MacRuntime.shared.start() }
               }
               AppleSignIn(dark: scheme == .dark) { signIn(.apple) }
