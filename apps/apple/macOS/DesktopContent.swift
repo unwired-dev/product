@@ -408,7 +408,7 @@ private struct DesktopSettings: View {
             row.frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
               .overlay(alignment: separator) {
                 if row.id != rows.last?.id {
-                  (separator == .top ? colors.separator : Color.primary.opacity(0.1))
+                  (selection == "reading" ? colors.separator : Color.primary.opacity(0.1))
                     .frame(height: 1)
                 }
               }
@@ -587,7 +587,7 @@ private struct DesktopSettings: View {
         Spacer()
         // The Light switch brightens its tint against the card.
         Toggle(title, isOn: $fitWide).labelsHidden().toggleStyle(.switch)
-          .tint(scheme == .light ? colors.accent.mix(with: .black, by: 0.2) : colors.accent)
+          .tint(scheme == .light ? colors.accent.mix(with: .black, by: 0.125) : colors.accent)
       }.frame(minHeight: 44)
     }
     if let model = mail.reading {
