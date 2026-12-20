@@ -284,7 +284,7 @@
 
     var body: some View {
       VStack(spacing: 0) {
-        if !account.pendingDevice, !account.mailboxes.isEmpty {
+        if case .inbox = MacRuntime.shared.registration {
           // A first Gmail grant can arrive before the key has been saved. Keep the
           // Inbox usable and the same confirmation within reach in its original window.
           if let recoveryKey {
@@ -302,6 +302,11 @@
                 pending
               } else {
                 connect
+              }
+              if account.setupReason == "unavailable" || account.setupReason == "interrupted" {
+                Button(text("registration.signInAgain", provider)) {
+                  perform { try await $0.signIn(account.provider) }
+                }
               }
               if let notice { Text(text(notice)).foregroundStyle(colors.secondary) }
               removal
@@ -384,11 +389,6 @@
         let key = "registration.mailboxNeeded." + reason
         let detail = text(key, provider)
         Text(detail == key ? text("registration.setupFailed") : detail)
-        if reason == "unavailable" || reason == "interrupted" {
-          Button(text("registration.signInAgain", provider)) {
-            perform { try await $0.signIn(account.provider) }
-          }
-        }
       }
       Button {
         perform { try await $0.authorize(.gmail) }

@@ -151,7 +151,8 @@ import PrivateInbox
         AccountSession(
           id: value.id, provider: product(value.provider),
           providers: Set(value.providers.map(product)), pendingDevice: value.pending,
-          mailboxes: mailboxes, setupReason: value.setupReason))
+          mailboxes: mailboxes, lastMailboxRemoved: value.lastMailboxRemoved,
+          setupReason: value.setupReason))
     }
   }
 

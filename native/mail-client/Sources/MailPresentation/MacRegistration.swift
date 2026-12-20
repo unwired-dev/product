@@ -11,7 +11,7 @@ public enum MacRegistration: Equatable {
     do {
       guard let state = try read() else { self = .unavailable; return }
       if case .account(let account) = state, !account.pendingDevice,
-        !account.mailboxes.isEmpty
+        !account.mailboxes.isEmpty || account.lastMailboxRemoved
       {
         self = .inbox(account)
       } else {

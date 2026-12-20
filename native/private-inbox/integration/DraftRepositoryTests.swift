@@ -2,6 +2,7 @@ import AppleAdapters
 import Foundation
 import MailDomain
 import MailEngine
+import MailPresentation
 import Synchronization
 import Testing
 
@@ -184,6 +185,11 @@ import Testing
   removed.connections = []
   try reopened.save(removed)
   await #expect(throws: SessionFailure.unavailable) { try await offline.list(profile: "default") }
+  guard case .inbox(let retained) = MacRegistration(read: { try restarted.state() }) else {
+    Issue.record("Removing the last mailbox hid local Drafts")
+    return
+  }
+  #expect(retained.account == account && retained.mailboxes.isEmpty)
   let remaining = DraftRepository(try restarted.drafts(account: account))
   #expect(try await remaining.recovered(profile: "default") == [changed])
   #expect(try await remaining.list(profile: "work").isEmpty)
