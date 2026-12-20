@@ -214,11 +214,11 @@ privacy and recovery requirements.
 - **Debounce expensive work once.** Echo every edit and clear immediately.
   Show saved matches as they arrive. [Gmail search](../gmail-inbox.md#searching-gmail-online)
   shows Searching from the first keystroke and waits 500 ms after the last
-  edit before asking Gmail. Keep that delay in the search owner. Cancel
-  superseded work on edit, clear, close or scope change. Check the request
-  identity, Mail Profile and view before publishing results, errors or
-  loading state. Remove another Profile's content immediately, even during
-  a transition.
+  edit before asking Gmail. Keep that delay in the search owner. On edit,
+  clear, close or scope change, cancel the pending timer. Let an in-flight
+  Gmail request finish, but discard its reply. Check the request identity,
+  Mail Profile and view before publishing results, errors or loading state.
+  Remove another Profile's content immediately, even during a transition.
 - **Keep the screen usable.** During refresh, preserve valid content, reading
   position and selection where they still apply. Distinguish loading, partial
   results, failure and a confirmed empty result. Offer the supported recovery
