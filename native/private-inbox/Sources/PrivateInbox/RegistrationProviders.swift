@@ -126,7 +126,12 @@ extension SessionVault {
       // Even if this read fails, acquisition must clear abandoned plaintext and retry the
       // strict registration check before any access to mail.
       let present = choice == nil ? nil : try? await registered(storageIdentifier(bundle))
-      if present == false { signedOut() }
+      if present == false {
+        // Expo can schedule reminders during a rollback. A signed-out installation
+        // has no notification reconciler and owns no reminders to preserve.
+        if separate { withdrawNotifications(nil) }
+        signedOut()
+      }
     #endif
     let cache: PrivateInboxStore
     do { cache = try await PrivateInboxStore.applicationStore(runtime: .swift) } catch {
@@ -195,8 +200,11 @@ extension RegistrationStore {
     let microsoftClientID =
       Bundle.main.object(forInfoDictionaryKey: "UnwiredMicrosoftClientID") as? String ?? ""
     let authentication = MicrosoftAuthentication(presentation: presentation)
+    let identifier = storage ?? bundle
     let store = RegistrationStore(
-      keys: DeviceKeychain(service: (storage ?? bundle) + ".google-registration"),
+      keys: DeviceKeychain(service: identifier + ".google-registration"),
+      profileNotificationKey: identifier == bundle
+        ? notificationProfilesOffKey : notificationProfilesOffKey + ".swift",
       deployment: deployment, clientID: clientID,
       provider: NativeGoogleRegistrationProvider(clientID: clientID, presentation: presentation),
       apple: NativeAppleRegistrationProvider(audience: bundle, presentation: presentation),

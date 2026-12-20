@@ -212,10 +212,14 @@ extension PrivateInboxTests {
       try FileManager.default.createDirectory(at: export, withIntermediateDirectories: true)
       try Data([1]).write(to: export.appending(path: "message"))
     #endif
-    let adapter = try await AppleSession(window: { nil }, withdrawNotifications: { _ in })
+    var withdrewAll = false
+    let adapter = try await AppleSession(
+      window: { nil }, withdrawNotifications: { connection in withdrewAll = connection == nil })
     #expect(try adapter.state() == .signedOut(nil))
     #expect(try await SessionCoordinator(adapter).restore() == .signedOut(nil))
     #if os(iOS)
+      // Restoration must withdraw Expo notifications even without a signed-in reconciler.
+      #expect(withdrewAll)
       #expect(!AppleSession.canSeparate)
       #expect(try selection.read("separate") != nil)
       #expect(try registration.read("registration") == receipt)
@@ -223,6 +227,24 @@ extension PrivateInboxTests {
       #expect(try original.openDraftDocument(owner: "synthetic").document == document)
       #expect(!FileManager.default.fileExists(atPath: export.path))
       #expect(!FileManager.default.fileExists(atPath: cache.path))
+
+      // The same Profile ID in either installation must not affect the other one.
+      let defaults = UserDefaults.standard
+      let key = RegistrationStore.notificationProfilesOffKey
+      let prior = defaults.object(forKey: key)
+      defer { defaults.set(prior, forKey: key) }
+      defaults.set(["default"], forKey: key)
+      #expect(adapter.badges(profile: "default"))
+      adapter.setBadges(false, profile: "other")
+      #expect(!adapter.badges(profile: "other"))
+      #expect(defaults.stringArray(forKey: key) == ["default"])
+      let reopened = try RegistrationStore.application(
+        mailCache: nil, storage: identifier + ".swift")
+      try await reopened.purge()
+      #expect(adapter.badges(profile: "other"))
+      #expect(defaults.stringArray(forKey: key) == ["default"])
+    #else
+      #expect(!withdrewAll)
     #endif
   }
 

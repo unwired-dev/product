@@ -49,7 +49,9 @@ mail without clearing the Keychain registration.
 
 On iPhone and iPad, **Use Separate Storage** is available after a failed open
 and before a writer is admitted. Confirming starts sign-in in a separate
-directory with separate Keychain services. The app clears prior notifications and the badge.
+directory with separate Keychain services. The app clears prior notifications and the badge
+when switching and when reopening separate storage signed out after an Expo
+rollback. Each store keeps its own per-Profile **Badge and sound** choices.
 Startup clears temporary exports and previews from both stores, including after
 a rollback. The original account, Drafts and Outbox stay in place. The new store cannot display or send those messages.
 Check Sent before sending again. The decision persists across launches. A
