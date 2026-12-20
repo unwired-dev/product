@@ -62,6 +62,7 @@ function fixture(scenario, { dotenv = false } = {}) {
   const bin = path.join(directory, 'bin');
   for (const folder of [
     'scripts',
+    'apps/apple',
     'apps/mobile/scripts',
     'apps/mobile/ios',
     'apps/macos/dist',
@@ -79,6 +80,8 @@ function fixture(scenario, { dotenv = false } = {}) {
     scenario === 'other-identity' ? certificate('Other identity') : '',
   );
   for (const name of [
+    'native-build-lock.zsh',
+    'check-swift-archive.rb',
     'testflight.zsh',
     'testflight-env.mjs',
     'archive-inventory.mjs',
@@ -107,7 +110,11 @@ function fixture(scenario, { dotenv = false } = {}) {
       path.join(checkout, `packages/mail-core/src/${name}.ts`),
     );
   }
-  for (const host of ['mobile', 'macos']) {
+  writeFileSync(
+    path.join(checkout, 'apps/apple/create-project.rb'),
+    "abort unless ARGV == ['--testflight']\n",
+  );
+  for (const host of ['mobile', 'macos', 'apple']) {
     writeFileSync(
       path.join(checkout, `apps/${host}/package.json`),
       JSON.stringify({ type: 'module', version: '0.1.0' }),
@@ -164,6 +171,14 @@ const value = (flag) => args[args.indexOf(flag) + 1];
 const record = (name, text) => fs.appendFileSync(path.join(base, name), text + '\\n');
 if (process.env.UNRELATED_SECRET) throw Error('unrelated dotenv secret reached build');
 if (command === 'codesign') {
+  if (args.includes('--verify')) process.exit(0);
+  if (args.includes('--entitlements') && process.env.SWIFT_TEST) {
+    const mac = args.at(-1).includes('macos.xcarchive');
+    const id = mac ? 'com.apple.application-identifier' : 'application-identifier';
+    const push = mac ? 'com.apple.developer.aps-environment' : 'aps-environment';
+    console.log('<?xml version="1.0"?><plist version="1.0"><dict><key>' + id + '</key><string>SYNTHETIC1.dev.unwired.mail</string><key>' + push + '</key><string>' + (scenario === 'wrong-push' ? 'missing' : 'development') + '</string><key>com.apple.developer.applesignin</key><array><string>Default</string></array><key>com.apple.security.app-sandbox</key><true/></dict></plist>');
+    process.exit(0);
+  }
   if (scenario === 'unsigned-archive') { console.log('code object is not signed at all'); process.exit(1); }
   if (args.includes('--entitlements')) { console.log('<?xml version="1.0"?><plist version="1.0"><dict><key>application-identifier</key><string>SYNTHETIC1.dev.unwired.mail</string></dict></plist>'); process.exit(0); }
   const prefix = args.find(arg => arg.startsWith('--extract-certificates=')).slice('--extract-certificates='.length);
@@ -195,6 +210,7 @@ if (command === 'pnpm' && args.includes('native:generate') && args.includes('@pr
   fs.writeFileSync(path.join(base, 'generated-profile'), process.env.UNWIRED_MAC_PROFILE ?? '');
 }
 if (command === 'xcodebuild') {
+  const swift = !!process.env.SWIFT_TEST;
   const mode = ${JSON.stringify(reportingMode(scenario))};
   const flag = mode.nativeQualified ? '1' : '0';
   if (process.env.UNWIRED_ERROR_REPORTING_CHANNEL !== mode.channel || process.env.UNWIRED_ERROR_REPORTING_QUALIFICATION !== flag ||
@@ -202,7 +218,7 @@ if (command === 'xcodebuild') {
   record('commands', args[0]);
   if (process.env.ASC_PRIVATE_KEY) console.log(process.env.ASC_PRIVATE_KEY);
   if (args[0] === '-exportArchive') {
-    if (!fs.readFileSync(value('-exportOptionsPlist'), 'utf8').includes('<key>testFlightInternalTestingOnly</key><' + mode.nativeQualified + '/>')) throw Error('Export does not match the internal testing scope');
+    if (!fs.readFileSync(value('-exportOptionsPlist'), 'utf8').includes('<key>testFlightInternalTestingOnly</key><' + (swift || mode.nativeQualified) + '/>')) throw Error('Export does not match the internal testing scope');
     if (scenario === 'export-failure') { console.log('unexpected ordinary signing failure'); process.exit(65); }
     process.exit(0);
   }
@@ -210,10 +226,12 @@ if (command === 'xcodebuild') {
   fs.mkdirSync(derived, { recursive: true });
   fs.writeFileSync(path.join(derived, 'owned'), '');
   // One pod, one Swift package and their licences, as an archive build leaves them.
+  if (!swift) {
   const pods = path.join(path.dirname(value('-workspace')), 'Pods');
   fs.mkdirSync(path.join(pods, 'Target Support Files/Pods-UnwiredMail'), { recursive: true });
   fs.writeFileSync(path.join(pods, 'Manifest.lock'), scenario === 'native-licence-failure' ? 'unreadable' : 'PODS:\\n  - AppAuth (3.0.0)\\n\\nCOCOAPODS: 1.17.0\\n');
   fs.writeFileSync(path.join(pods, 'Target Support Files/Pods-UnwiredMail/Pods-UnwiredMail-acknowledgements.plist'), '<?xml version="1.0"?><plist version="1.0"><dict><key>PreferenceSpecifiers</key><array><dict><key>Title</key><string>AppAuth</string><key>License</key><string>Apache-2.0</string><key>FooterText</key><string>Apache permission text</string></dict></array></dict></plist>');
+  }
   fs.mkdirSync(path.join(derived, 'SourcePackages/checkouts/swift-log'), { recursive: true });
   fs.writeFileSync(path.join(derived, 'SourcePackages/checkouts/swift-log/LICENSE.txt'), 'Apache permission text');
   fs.writeFileSync(path.join(derived, 'SourcePackages/workspace-state.json'), JSON.stringify({ object: { dependencies: [{ packageRef: { identity: 'swift-log', location: 'https://github.com/apple/swift-log.git' }, state: { checkoutState: { revision: 'c'.repeat(40), version: '1.6.4' } }, subpath: 'swift-log' }] } }));
@@ -222,7 +240,7 @@ if (command === 'xcodebuild') {
   if (scenario === 'missing-app') process.exit(0);
   const host = value('-archivePath').includes('macos.xcarchive') ? 'macos' : 'ios';
   const profile = args.find(arg => arg.startsWith('PROVISIONING_PROFILE_SPECIFIER='))?.slice('PROVISIONING_PROFILE_SPECIFIER='.length)
-    ?? (host === 'macos' ? fs.readFileSync(path.join(base, 'generated-profile'), 'utf8') : '');
+    ?? (!swift && host === 'macos' ? fs.readFileSync(path.join(base, 'generated-profile'), 'utf8') : '');
   if (args.includes('CODE_SIGN_STYLE=Automatic') && profile) { console.log('Conflicting automatic signing and manual provisioning profile'); process.exit(65); }
   const app = path.join(value('-archivePath'), 'Products/Applications/UnwiredMail.app');
   const info = path.join(app, host === 'ios' ? 'Info.plist' : 'Contents/Info.plist');
@@ -242,6 +260,24 @@ if (command === 'xcodebuild') {
   // The inventory reads the executable's linked libraries and symbols.
   if (scenario === 'native-test-path') fs.writeFileSync(executable, 'UNWIRED_LIFECYCLE_PATH');
   else fs.copyFileSync('/usr/bin/true', executable);
+  if (swift) {
+    if (!args.includes('-project') || value('-scheme') !== (host === 'ios' ? 'UnwiredMobile' : 'UnwiredMac') || args.some(arg => arg.startsWith('SOURCEMAP_FILE='))) throw Error('Wrong Swift archive');
+    const editor = path.join(checkout, 'packages/draft-editor/dist');
+    fs.mkdirSync(path.join(editor, 'node_modules/editor'), { recursive: true });
+    fs.writeFileSync(path.join(editor, 'page.sources.json'), JSON.stringify({ sources: ['node_modules/editor/index.js'] }));
+    fs.writeFileSync(path.join(editor, 'node_modules/editor/package.json'), JSON.stringify({ name: 'editor', version: '1.0.0', license: 'MIT' }));
+    fs.writeFileSync(path.join(resources, 'Editor.html'), '<html></html>');
+    fs.writeFileSync(path.join(resources, 'Assets.car'), 'icon');
+    fs.writeFileSync(path.join(resources, 'PrivacyInfo.xcprivacy'), '<?xml version="1.0"?><plist version="1.0"><dict><key>NSPrivacyTracking</key><false/></dict></plist>');
+    fs.writeFileSync(path.join(resources, 'ThirdPartyNotices.txt'), 'notices');
+    const { createHash } = await import('node:crypto');
+    fs.writeFileSync(path.join(resources, 'ThirdPartyNotices.json'), JSON.stringify({
+      sha256: createHash('sha256').update('notices').digest('hex'),
+      components: [{ id: 'npm:editor@1.0.0' }, { id: 'swift:swift-log@1.6.4' }], unresolved: [],
+    }));
+    if (scenario === 'fixture') fs.writeFileSync(path.join(resources, 'renamed'), 'pilot-archive-v1');
+    process.exit(0);
+  }
   fs.writeFileSync(path.join(resources, 'main.jsbundle'), 'production bundle');
   fs.writeFileSync(path.join(resources, 'PrivacyInfo.xcprivacy'), scenario === 'inventory-failure' ? 'unreadable' : '<?xml version="1.0"?><plist version="1.0"><dict><key>NSPrivacyTracking</key><false/></dict></plist>');
   // Expo lists sources from the Metro server root, the checkout.
@@ -268,6 +304,59 @@ if (command === 'xcodebuild') {
   }
   return { directory, checkout, env };
 }
+
+test(
+  'Swift archives require production identity, configuration, entitlements and fixture isolation before internal export',
+  { skip: process.platform !== 'darwin' },
+  () => {
+    for (const [scenario, expected] of [
+      ['success', 0],
+      ['archive-only', 0],
+      ['other-identity', 1],
+      ['wrong-backend', 1],
+      ['wrong-sha', 1],
+      ['wrong-number', 1],
+      ['wrong-push', 1],
+      ['fixture', 1],
+    ]) {
+      const { directory, checkout, env } = fixture(scenario);
+      try {
+        const result = spawnSync(
+          '/bin/zsh',
+          [
+            'scripts/testflight.zsh',
+            'both',
+            '--swift',
+            ...(scenario === 'archive-only' ? ['--archive-only'] : []),
+          ],
+          {
+            cwd: checkout,
+            env: {
+              ...env,
+              TESTFLIGHT_IDENTITY_SHA1: identity,
+              SWIFT_TEST: '1',
+              UNWIRED_NATIVE_BUILD_LOCK: '0',
+            },
+            encoding: 'utf8',
+          },
+        );
+        assert.equal(result.status, expected, scenario + result.stderr);
+        const commands = readFileSync(path.join(directory, 'commands'), 'utf8');
+        assert.equal(
+          commands,
+          scenario === 'success'
+            ? 'archive\n-exportArchive\n'.repeat(2)
+            : scenario === 'archive-only'
+              ? 'archive\narchive\n'
+              : 'archive\n',
+          scenario,
+        );
+      } finally {
+        rmSync(directory, { recursive: true, force: true });
+      }
+    }
+  },
+);
 
 for (const [scenario, platform, expected, workflowRevision] of [
   ['success', 'both', 0],

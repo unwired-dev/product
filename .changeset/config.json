@@ -2,7 +2,9 @@
   "$schema": "https://unpkg.com/@changesets/config@3.1.1/schema.json",
   "changelog": "@changesets/cli/changelog",
   "commit": false,
-  "fixed": [["@private-email/apple", "@private-email/mobile", "@private-email/macos"]],
+  "fixed": [
+    ["@private-email/apple", "@private-email/mobile", "@private-email/macos"]
+  ],
   "linked": [],
   "access": "restricted",
   "privatePackages": { "version": true, "tag": false },

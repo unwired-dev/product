@@ -254,29 +254,22 @@ function validateCommand(command, context) {
   validateHermesMode(command, kind);
 }
 
-function manifestShape(manifest) {
+function manifestShape(manifest, swift) {
   if (manifest.appNamespace !== appNamespace) {
     throw new Error('Symbol upload refused an unapproved reporting namespace.');
   }
-  if (manifest.uploadCommands.length !== 2) {
+  if (manifest.uploadCommands.length !== (swift ? 1 : 2)) {
     throw new Error(expectedCommands);
   }
 }
 
-function hasBothUploads(kinds) {
-  if (!kinds.has('hermes')) {
-    return false;
-  }
-  return kinds.has('dsym');
-}
-
-export function planUploads(manifest, outputDirectory) {
-  manifestShape(manifest);
+export function planUploads(manifest, outputDirectory, swift = false) {
+  manifestShape(manifest, swift);
   const context = { manifest, outputDirectory, kinds: new Set() };
   for (const command of manifest.uploadCommands) {
     validateCommand(command, context);
   }
-  if (!hasBothUploads(context.kinds)) {
+  if (!context.kinds.has('dsym')) {
     throw new Error(expectedCommands);
   }
   return manifest.uploadCommands;
@@ -444,6 +437,7 @@ function readOptions() {
   const { values } = parseArgs({
     options: {
       platform: { type: 'string' },
+      swift: { type: 'boolean' },
       'evidence-path': { type: 'string' },
       cli: { type: 'string' },
       help: { type: 'boolean' },
@@ -451,7 +445,7 @@ function readOptions() {
   });
   if (values.help) {
     process.stdout.write(
-      'Upload the signed archive Hermes map and dSYM. Requires POSTHOG_CLI_API_KEY, POSTHOG_CLI_PROJECT_ID and POSTHOG_CLI_HOST=https://eu.posthog.com.\n',
+      'Upload the signed archive Hermes map and dSYM, or only the dSYM with --swift. Requires POSTHOG_CLI_API_KEY, POSTHOG_CLI_PROJECT_ID and POSTHOG_CLI_HOST=https://eu.posthog.com.\n',
     );
     return null;
   }
@@ -515,10 +509,9 @@ function prepareArtifacts(request) {
       request.inputs.version,
       '--build',
       request.inputs.build,
-      '--bundle',
-      request.inputs.bundle,
-      '--map',
-      request.inputs.map,
+      ...(request.swift
+        ? ['--swift']
+        : ['--bundle', request.inputs.bundle, '--map', request.inputs.map]),
       '--binary',
       request.inputs.binary,
       '--dsym',
@@ -561,17 +554,23 @@ function uploadArchive(values, key, evidence) {
   try {
     const manifest = prepareArtifacts({
       platform: values.platform,
+      swift: values.swift,
       inputs,
       output,
       key,
     });
-    uploadPrepared(values.cli, planUploads(manifest, output), key);
+    uploadPrepared(
+      values.cli,
+      planUploads(manifest, output, values.swift),
+      key,
+    );
+    const symbols = values.swift ? 'dSYM' : 'Hermes map and dSYM';
     appendFileSync(
       path.join(evidence, 'status.txt'),
-      `Symbols: ${values.platform}; Hermes map and dSYM uploaded\n`,
+      `Symbols: ${values.platform}; ${symbols} uploaded\n`,
     );
     process.stdout.write(
-      `Uploaded ${values.platform} Hermes map and dSYM for ${manifest.appVersion} (${manifest.build}).\n`,
+      `Uploaded ${values.platform} ${symbols} for ${manifest.appVersion} (${manifest.build}).\n`,
     );
   } finally {
     rmSync(parent, { recursive: true, force: true });

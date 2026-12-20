@@ -30,7 +30,10 @@ package.relative_path = '../../native/mail-client'
 project.root_object.package_references << package
 
 catalogs = project.main_group.new_file('../../packages/localization/catalogs.bundle')
-icon = project.main_group.new_file('../../native/app-icon/UnwiredMail.icon') if distribution
+if distribution
+  icon = project.main_group.new_file('../../native/app-icon/UnwiredMail.icon')
+  privacy = project.main_group.new_file('../macos/macos/PrivacyInfo.xcprivacy')
+end
 shared = project.main_group.new_group('Shared', 'Shared')
 bootstrap = Dir['Shared/**/*.swift'].map { |file| shared.new_file(file.delete_prefix('Shared/')) }
 # Files shows Documents as On My iPhone › Unwired Mail. It holds only mail exports.
@@ -47,6 +50,7 @@ sharing = { 'UIFileSharingEnabled' => true, 'LSSupportsOpeningDocumentsInPlace' 
   target.resources_build_phase.add_file_reference(group.new_file('Assets.xcassets')) if platform == :osx
   if distribution
     target.resources_build_phase.add_file_reference(icon)
+    target.resources_build_phase.add_file_reference(privacy)
     phase = target.new_shell_script_build_phase('Bundle editor and third-party notices')
     phase.shell_script = 'cd "$SRCROOT/../.." && sh scripts/bundle-third-party-notices.sh --swift'
     phase.always_out_of_date = '1'

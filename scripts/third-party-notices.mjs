@@ -10,7 +10,7 @@ import * as Schema from 'effect/Schema';
 const [map, pods, swift, destination] = process.argv.slice(2);
 if (!destination) {
   throw new Error(
-    'usage: third-party-notices.mjs <bundle.map> <Pods> <SourcePackages> <resources>',
+    'usage: third-party-notices.mjs <bundle.map|page.sources.json> <Pods|--swift> <SourcePackages> <resources>',
   );
 }
 const decode = Schema.decodeUnknownSync(Schema.UnknownFromJsonString);

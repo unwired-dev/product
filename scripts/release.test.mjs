@@ -83,7 +83,13 @@ function fixture() {
   // Exercise real Changesets; only the GitHub API is a fake boundary.
   writeFileSync(
     path.join(bin, 'pnpm'),
-    `#!/bin/sh\n[ "$1" = version-packages ] || exit 1\nexec "${process.execPath}" "${path.join(root, 'node_modules/@changesets/cli/bin.js')}" version\n`,
+    `#!/bin/sh
+if [ "$1" = exec ]; then
+  shift
+  exec "node_modules/.bin/$@"
+fi
+[ "$1" = version-packages ] || exit 1
+exec "${process.execPath}" "${path.join(root, 'node_modules/@changesets/cli/bin.js')}" version\n`,
     { mode: 0o755 },
   );
   writeFileSync(
@@ -147,7 +153,7 @@ test('versioning consumes host changesets and gives package-only changesets a sh
     try {
       f.write('.changeset/update.md', `---\n${changeset}\n---\nHost update\n`);
       const result = f.run('release-version.sh');
-      assert.equal(result.status, 0, result.stderr);
+      assert.equal(result.status, 0, result.stdout + result.stderr);
       assert.equal(f.version('apple'), expected);
       const notes = f.run('release-github.sh', {}, [`v${expected}`]);
       assert.equal(notes.status, 0, notes.stderr);

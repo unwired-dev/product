@@ -61,8 +61,9 @@ const decodeOptions = Schema.decodeUnknownOption(
     platform: Schema.Literals(['ios', 'macos']),
     version: Schema.String.check(Schema.isPattern(versionPattern)),
     build: Schema.String.check(Schema.isPattern(buildPattern)),
-    bundle: Schema.NonEmptyString,
-    map: Schema.NonEmptyString,
+    swift: Schema.Boolean,
+    bundle: Schema.optional(Schema.NonEmptyString),
+    map: Schema.optional(Schema.NonEmptyString),
     binary: Schema.NonEmptyString,
     dsym: Schema.String.check(Schema.isPattern(/\.dSYM$/u)),
     output: Schema.NonEmptyString,
@@ -71,7 +72,10 @@ const decodeOptions = Schema.decodeUnknownOption(
 
 function releaseOptions(values) {
   const decoded = decodeOptions(values);
-  if (Option.isNone(decoded)) {
+  if (
+    Option.isNone(decoded) ||
+    (values.swift ? values.bundle || values.map : !values.bundle || !values.map)
+  ) {
     throw new Error(
       'Required release coordinates or artifacts are missing; use --help.',
     );
@@ -156,12 +160,34 @@ function validateSymbols(options) {
   return nativeIds;
 }
 
+function prepareHermes(options) {
+  const bytecode = hermesBytecode(options.bundle);
+  const sourceMapBytes = readFileSync(options.map);
+  const sourceMap = composedMap(sourceMapBytes);
+  const canonical = `app:///${options.platform}/${options.version}/${options.build}/index.bundle`;
+  // The receiver derives this identity from bounded release coordinates, never client filenames.
+  const prepared = { ...sourceMap, file: canonical, chunk_id: canonical };
+  delete prepared.chunkId;
+  delete prepared.debugId;
+  delete prepared.release_id;
+  return {
+    prepared,
+    metadata: {
+      canonical,
+      chunkId: canonical,
+      bytecodeSha256: digest(bytecode),
+      composedMapSha256: digest(sourceMapBytes),
+    },
+  };
+}
+
 function main() {
   const { values } = parseArgs({
     options: {
       platform: { type: 'string' },
       version: { type: 'string' },
       build: { type: 'string' },
+      swift: { type: 'boolean', default: false },
       bundle: { type: 'string' },
       map: { type: 'string' },
       binary: { type: 'string' },
@@ -172,7 +198,7 @@ function main() {
   });
   if (values.help) {
     process.stdout.write(
-      'Prepare release artifacts locally; never uploads or invokes vendor tools.\nnode scripts/reporting-artifacts.mjs --platform ios|macos --version 1.0.0 --build 42 --bundle /archive/main.jsbundle --map /archive/main.jsbundle.map --binary /archive/App.app/App --dsym /archive/App.app.dSYM --output /new/artifact-directory\nUse the final composed Hermes map and bytecode from the same archive.\n',
+      'Prepare release artifacts locally; never uploads or invokes vendor tools.\nnode scripts/reporting-artifacts.mjs --platform ios|macos --version 1.0.0 --build 42 (--swift | --bundle /archive/main.jsbundle --map /archive/main.jsbundle.map) --binary /archive/App.app/App --dsym /archive/App.app.dSYM --output /new/artifact-directory\nUse the final composed Hermes map and bytecode from the same archive.\n',
     );
     return;
   }
@@ -183,17 +209,9 @@ function main() {
       'Output already exists; use a new directory so stale symbols cannot be uploaded.',
     );
   }
-  const bytecode = hermesBytecode(options.bundle);
-  const sourceMapBytes = readFileSync(options.map);
-  const sourceMap = composedMap(sourceMapBytes);
+  const hermes = options.swift ? undefined : prepareHermes(options);
   const appNamespace = validateRelease(options);
   const nativeIds = validateSymbols(options);
-  const canonical = `app:///${options.platform}/${options.version}/${options.build}/index.bundle`;
-  // The receiver derives this identity from bounded release coordinates, never client filenames.
-  const prepared = { ...sourceMap, file: canonical, chunk_id: canonical };
-  delete prepared.chunkId;
-  delete prepared.debugId;
-  delete prepared.release_id;
   const release = [
     '--release-name',
     appNamespace,
@@ -206,12 +224,14 @@ function main() {
   const nativeDirectory = path.join(output, 'native');
   mkdirSync(output, { recursive: true });
   try {
-    mkdirSync(hermesDirectory);
+    if (hermes) {
+      mkdirSync(hermesDirectory);
+      writeFileSync(
+        path.join(hermesDirectory, 'index.bundle.map'),
+        JSON.stringify(hermes.prepared),
+      );
+    }
     mkdirSync(nativeDirectory);
-    writeFileSync(
-      path.join(hermesDirectory, 'index.bundle.map'),
-      JSON.stringify(prepared),
-    );
     cpSync(
       options.dsym,
       path.join(nativeDirectory, path.basename(options.dsym)),
@@ -222,10 +242,7 @@ function main() {
       platform: options.platform,
       appVersion: options.version,
       build: options.build,
-      canonical,
-      chunkId: canonical,
-      bytecodeSha256: digest(bytecode),
-      composedMapSha256: digest(sourceMapBytes),
+      ...hermes?.metadata,
       nativeIds,
       cli: {
         version: cliVersion,
@@ -234,18 +251,22 @@ function main() {
           'Build from this revision with POSTHOG_API_TOKEN absent; distributed binaries have separate built-in telemetry.',
       },
       uploadCommands: [
-        [
-          'posthog-cli',
-          '--host',
-          'https://eu.posthog.com',
-          'hermes',
-          'upload',
-          '--directory',
-          hermesDirectory,
-          ...release,
-          '--release-mode',
-          'symbol-set',
-        ],
+        ...(hermes
+          ? [
+              [
+                'posthog-cli',
+                '--host',
+                'https://eu.posthog.com',
+                'hermes',
+                'upload',
+                '--directory',
+                hermesDirectory,
+                ...release,
+                '--release-mode',
+                'symbol-set',
+              ],
+            ]
+          : []),
         [
           'posthog-cli',
           '--host',
@@ -258,14 +279,14 @@ function main() {
         ],
       ],
       qualification:
-        'pending: actual stack resolution and exact bytecode/map pairing must be verified against this archive in issue #1050',
+        'pending: verify stack resolution against this archive in issue #1050',
     };
     writeFileSync(
       path.join(output, 'manifest.json'),
       `${JSON.stringify(manifest, null, 2)}\n`,
     );
     process.stdout.write(
-      `Prepared ${canonical}; dSYM UUIDs match. Upload and symbolication remain unverified.\n`,
+      `Prepared ${hermes?.metadata.canonical ?? options.platform}; dSYM UUIDs match. Upload and symbolication remain unverified.\n`,
     );
   } catch (error) {
     rmSync(output, { recursive: true, force: true });

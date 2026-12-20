@@ -33,7 +33,7 @@ const read = (schema, file) => {
 };
 
 if (!argv.at(2)) {
-  fail('usage: licence-inventory.mjs <main.jsbundle.map>');
+  fail('usage: licence-inventory.mjs <main.jsbundle.map|page.sources.json>');
 }
 const map = path.resolve(argv.at(2));
 const includeText = argv.includes('--include-text');

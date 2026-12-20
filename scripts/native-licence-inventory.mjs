@@ -84,7 +84,7 @@ const plist = (schema, file) => {
 
 if (!argv.at(3)) {
   fail(
-    'usage: native-licence-inventory.mjs <Pods> <SourcePackages> [--include-text]',
+    'usage: native-licence-inventory.mjs <Pods|--swift> <SourcePackages> [--include-text]',
   );
 }
 const pods = path.resolve(argv.at(2));
@@ -186,7 +186,7 @@ const podList = [...installed]
 // Swift packages declare no licence, so only their shipped files are listed.
 const stateFile = path.join(packages, 'workspace-state.json');
 const swiftList = decode(WorkspaceState, stateFile, read(stateFile))
-  .object.dependencies.filter(({ state }) => !('name' in state))
+  .object.dependencies.filter(({ state }) => 'checkoutState' in state)
   .map(({ packageRef, state, subpath }) => {
     const checkout = path.join(packages, 'checkouts', subpath);
     if (!existsSync(checkout)) {

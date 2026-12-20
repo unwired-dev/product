@@ -92,6 +92,8 @@ Dir.mktmpdir('testflight-notes-', scratchpad) do |directory|
   assert(requests.last.method == 'PATCH', 'Existing notes not updated idempotently')
   whats_new = -> { JSON.parse(requests.last.body).dig('data', 'attributes', 'whatsNew') }
   assert(!whats_new.call.include?('qualification'), 'Routine build marked as qualification')
+  TestFlightNotes.new('macos', '0.1.0', '202610031234', commit, 'swift').upload
+  assert(whats_new.call.include?('Swift client for internal Gmail qualification only'), 'Missing Swift build marker')
   TestFlightNotes.new('macos', '0.1.0', '202610031234', commit, 'qualification').upload
   assert(whats_new.call.include?('Error reporting qualification build for internal testers only'), 'Qualification build not identified in its notes')
   begin

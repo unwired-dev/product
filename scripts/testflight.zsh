@@ -82,7 +82,11 @@ print -r -- "Source: $UNWIRED_COMMIT; build: $UNWIRED_BUILD_NUMBER; channel: $UN
 authentication=(-allowProvisioningUpdates -authenticationKeyPath "${ASC_KEY_PATH:A}"
   -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID")
 internal=$native
-if [[ "$client" == --swift ]]; then internal=true; fi
+notes=$UNWIRED_ERROR_REPORTING_CHANNEL
+if [[ "$client" == --swift ]]; then
+  internal=true
+  notes=swift
+fi
 cat > "$artifacts/ExportOptions.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -166,7 +170,8 @@ upload() {
     fi
     print -r -- "Signed: $host; prepared identity $TESTFLIGHT_IDENTITY_SHA1" >> "$artifacts/status.txt"
   fi
-  local version=$(ruby -rjson -e 'print JSON.parse(File.read(ARGV[0])).fetch("version")' "$root/apps/$package_host/package.json")
+  local version
+  version=$(ruby -rjson -e 'print JSON.parse(File.read(ARGV[0])).fetch("version")' "$root/apps/$package_host/package.json")
   if /usr/libexec/PlistBuddy -c 'Print :UnwiredMockScenario' "$app[1]/$info" >/dev/null 2>&1 ||
     [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app[1]/$info" 2>/dev/null)" != "$UNWIRED_BUILD_NUMBER" ||
        "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app[1]/$info" 2>/dev/null)" != dev.unwired.mail ||
@@ -207,21 +212,21 @@ upload() {
     cmp "$map" "$root/apps/macos/dist/main.jsbundle.map" &&
       cmp "$resources/main.jsbundle" "$root/apps/macos/dist/main.jsbundle" || report "$artifacts/$host-inspection.log"
   fi
-  print -r -- "Inspected: $host; production bundle, backend and native test boundary" >> "$artifacts/status.txt"
   # Record the archive's privacy, permission, entitlement and encryption
   # declarations and its shipped cryptography (#1958, #1964).
   node "$tools/archive-inventory.mjs" "$archive" > "$artifacts/$host-inventory.json" 2> "$artifacts/$host-inventory.log" ||
     report "$artifacts/$host-inventory.log"
-  # Record the declared licences of the npm packages in its bundle (#1960).
+  # The editor source list and Metro source map both name their npm inputs.
   # Expo lists bundle sources from the Metro server root, the checkout.
   (builtin cd -q "$root" && node "$tools/licence-inventory.mjs" "$map") > "$artifacts/$host-licences.json" 2> "$artifacts/$host-licences.log" ||
     report "$artifacts/$host-licences.log"
-  # Record the licences of its CocoaPods and resolved Swift packages (#1962).
+  # Swift packages and, for legacy hosts, CocoaPods.
   node "$tools/native-licence-inventory.mjs" "$pods" "$source_packages" > "$artifacts/$host-native-licences.json" 2> "$artifacts/$host-native-licences.log" ||
     report "$artifacts/$host-native-licences.log"
   if [[ "$client" == --swift ]]; then
     ruby "$tools/check-swift-archive.rb" "$app[1]" "$resources" "$artifacts/$host" "$team" || report "$host Swift inventory"
   fi
+  print -r -- "Inspected: $host; production bundle, backend and native test boundary" >> "$artifacts/status.txt"
   print -r -- "Inventoried: $host" >> "$artifacts/status.txt"
   # Record what the inventories leave unresolved and the owner submissions the
   # archive still needs (#1971). Findings do not refuse the upload (#669).
@@ -240,12 +245,14 @@ upload() {
   if [[ -n ${RUNNER_TEMP:-} ]]; then
     print -r -- "$artifacts" > "$RUNNER_TEMP/current-testflight-evidence"
   fi
-  ruby "$tools/testflight-notes.rb" "$host" "$version" "$UNWIRED_BUILD_NUMBER" "$UNWIRED_COMMIT" "$UNWIRED_ERROR_REPORTING_CHANNEL" > "$artifacts/$host-notes.log" 2>&1 || report "$artifacts/$host-notes.log"
+  ruby "$tools/testflight-notes.rb" "$host" "$version" "$UNWIRED_BUILD_NUMBER" "$UNWIRED_COMMIT" "$notes" > "$artifacts/$host-notes.log" 2>&1 || report "$artifacts/$host-notes.log"
   print -r -- "Test notes updated: $host" >> "$artifacts/status.txt"
   print "Uploaded $host $(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app[1]/$info") ($UNWIRED_BUILD_NUMBER) from $UNWIRED_COMMIT"
 }
 
 if [[ "$client" == --swift ]]; then
+  source "$tools/native-build-lock.zsh"
+  acquire_native_build_lock
   project="$root/apps/apple/TestFlight.xcodeproj"
   ruby "$root/apps/apple/create-project.rb" --testflight
   if [[ "$platform" != macos ]]; then

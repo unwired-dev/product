@@ -15,7 +15,9 @@ if $PROGRAM_NAME == __FILE__
   check_swift_contents(app)
   abort 'Missing editor or icon' unless File.size?("#{resources}/Editor.html") && File.size?("#{resources}/Assets.car")
   inventory = JSON.parse(File.read("#{prefix}-inventory.json"))
-  rights = inventory.fetch('code').first.fetch('entitlements')
+  main = inventory.fetch('code').first
+  abort 'Missing app privacy manifest' unless main.fetch('privacyManifest')
+  rights = main.fetch('entitlements')
   mac = inventory.dig('build', 'platform') == 'macos'
   identifier = mac ? 'com.apple.application-identifier' : 'application-identifier'
   apns = mac ? 'com.apple.developer.aps-environment' : 'aps-environment'
