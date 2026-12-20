@@ -996,15 +996,20 @@ decides for what cannot be customized in a provided control:
   glass, and over black it is still #202020. The owner approved this on 2026-12-20
   ([#4395](https://github.com/unwired-dev/product/issues/4395#issuecomment-7885184542)).
   `NSMenu` also sets a minimum height for the heading's row, so the heading sits 3pt and
-  the addresses 4pt lower than in the frames (89:17826, 89:35194), and it highlights the
-  row under the pointer. The text colors, width, rows, check and place below From follow the frames.
+  the addresses 4pt lower than in the frames (89:17826, 89:35194), it draws the menu's edge
+  and shadow, darker and longer than the frames do, and it highlights the row under the
+  pointer. **Manage Sending Identities…** and its separator are left out until
+  [#4430](https://github.com/unwired-dev/product/issues/4430) adds the Mac Settings page
+  they open. The text colors, width, rows, check and place below From follow the frames.
 - **Swift Mac Settings pop-ups:** the system pop-up draws its value in the regular weight
   directly beside its up-down chevron, where the Settings frames (33:5246, 34:6366) draw
   it in Medium, 12pt before the disc. SwiftUI's pop-up ignores both settings, and the
   [native component rule](docs/agents/native-components.md#native-behavior-and-design)
   keeps its own size ([#4380](https://github.com/unwired-dev/product/issues/4380)).
 - **Swift Mac composer:** the New Message window's controls keep the place the system gives
-  them in its 52pt title bar, 2pt left of and 3pt above the frames (528:66294, 528:66454).
+  them in its 52pt title bar. Against the frames (528:66294, 528:66454), the window buttons
+  sit 2pt left and 3pt higher, the title 2pt left and 2pt higher, and the other controls
+  2pt higher.
   The format bar draws its text mark and list symbols at one size in their natural
   proportions, so Bold is about 2pt shorter, and Italic about 2pt narrower and shorter,
   than the frames, which fit each symbol to a 16pt box.
