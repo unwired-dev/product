@@ -47,17 +47,47 @@ not establish a missing framework API.
 
 ## Native behavior and design
 
+Use the provided control, and work through these steps in order for every
+difference between it and the approved frame:
+
+1. **Customize it wherever you can.** If the component can be made to match the
+   frame, do it, even when it already looks close. This covers its public API and
+   anything the app draws behind or around it, such as the inset panel behind the
+   Mac and iPad sidebar's column
+   ([#4411](https://github.com/unwired-dev/product/issues/4411)). A style that
+   fails in one state does not count: a colored detail line in a Mac menu keeps its
+   color on the highlighted row, so the system's grey stays.
+2. **Keep it when it then looks almost like the frame.** Do not replace or rebuild a
+   control for a small difference that it offers no way to change, such as a system
+   grey, a highlight, a few points of size or placement, or its motion.
+3. **Ask the owner when the difference is still obvious**, such as another layout, and
+   show both. The owner chose the system's
+   [alert card](../../DESIGN.md#known-frame-differences) this way.
+
+The frame always decides which control is used, its content, wording, order and
+actions, and everything the app draws itself. Privacy guarantees and accepted ADRs
+stand above the frame and the system.
+
+[What the system draws](#what-the-system-draws) lists what is known to be
+possible. For an element it does not cover, search the SDK declaration and run a
+small probe, then add a row.
+
+A difference that remains after these steps needs an entry in
+[Known frame differences](../../DESIGN.md#known-frame-differences) that names the
+element, the frames and what cannot be customized. The
+[design judge](design-judge.md) passes only listed differences. Then bring the
+frame in line through [design approval](implementation-review.md#design-approval),
+and remove the entry once the frame shows what the system draws.
+
 Let the native presenter own its transitions and interactive gestures, including
 cancellation, touch arbitration and accessibility preferences. Use custom
 Animated/Reanimated motion only for application-specific behavior the provided
 component does not implement. Existing native-driver animations do not need a
 library migration merely to satisfy this policy.
 
-Use DESIGN.md's tokens where the component supports customization. Prefer its
-system appearance and behavior over rebuilding it to reproduce a mockup's
-dimensions or animation curve. The [frames rule](../../AGENTS.md#design) still
-decides what the component does, and Draft safety holds whatever it offers. This
-policy does not authorize dropping required behavior to fit a component.
+Use DESIGN.md's tokens where the component supports customization. Draft safety
+holds whatever a component offers, and this rule does not authorize dropping
+required behavior to fit one.
 
 A SwiftUI `Button` in a sheet's or popover's React Native content, whether an `@expo/ui`
 `BottomSheet` (`BottomSheet` → `RNHostView` → React Native views → `Host`) or a React Native
@@ -73,6 +103,33 @@ from **New Label…**. Delete the patch hunk once `@expo/ui` cancels a `Host`'s 
 Layouts hold at window and screen sizes other than the frame's, keep 44pt touch
 targets on iPhone and iPad, and keep controls and final content rows clear of
 floating chrome such as the search bar, toolbar groups and the composer.
+
+### What the system draws
+
+Checked on 2026-12-20 against the macOS and iOS 27.3 SDKs. **Probe** means a small
+app showed it, on macOS 27.3 or on iPhone and iPad Simulators with iOS 27.0.
+**Declaration** means only the SDK's interface was read. The Mac was locked during
+the probes, so its windows were made to draw as active through private overrides,
+and colors that depend on the key window are marked as not verified.
+
+| Element                                                               | Public API can style                                                                                                                                                                                                                                                                  | The system decides                                                                                                                                                                                                              | Evidence                                                                                                                |
+| --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| Mac menu and pop-up menu (`Menu`, `NSMenu`)                           | An item's title color and font. A detail line's color, as the second line of one `Text` or `attributedTitle`, but it stays on the highlighted row. In AppKit only, a heading's color through `attributedTitle`, drawn fainter than asked. Symbols through `preferredImageVisibility`. | A SwiftUI heading's color, a `subtitle`'s color, the highlight, the shortcut color, the material. `role: .destructive` is not red.                                                                                              | Probe; symbols: declaration (`NSMenuItem.h`)                                                                            |
+| iPhone and iPad menu (`Menu`)                                         | A symbol's color through `tint`; red through `role: .destructive`.                                                                                                                                                                                                                    | The color of headings, titles and detail lines, even for a styled run in one `Text`. `UIMenuElement` has only a plain `title` and `subtitle`.                                                                                   | Probe; declaration (`UIMenuElement.h`)                                                                                  |
+| Mac and iPad sidebar (`NavigationSplitView`, `NSSplitViewController`) | Rows, column width, bottom inset, toolbar items, and a background behind the column. The app can draw the frames' inset panel there, and its own Hide Sidebar in place of the default one.                                                                                            | A flush, full-height column. By default, Hide Sidebar sits in a glass circle. No option insets the column itself: the styles are `automatic`, `balanced` and `prominentDetail`, and `NSSplitViewItem` has no inset or material. | Probe: eight SwiftUI window setups and an AppKit split view on the Mac, linked for 26 and 27; iPad in both orientations |
+| Mac alert (`alert`, `NSAlert`)                                        | The order buttons are added in, the red destructive button (`hasDestructiveAction`), the icon.                                                                                                                                                                                        | Where each button is placed. A card about 260pt wide. Two short buttons sit side by side under leading text; three stack under centered text. The message color and the dim behind it.                                          | Probe; the fill of a default button in the app's accent: not verified                                                   |
+| iPhone and iPad alert (`alert`)                                       | Button wording and roles; `tint` colors Cancel.                                                                                                                                                                                                                                       | A 320pt card with leading text, and the message color. Two short buttons sit side by side, Cancel first.                                                                                                                        | Probe                                                                                                                   |
+| `confirmationDialog`                                                  | Button wording and roles, title visibility.                                                                                                                                                                                                                                           | iPhone and iPad draw a popover at its anchor, without the Cancel button. The Mac draws the alert card.                                                                                                                          | Probe                                                                                                                   |
+| Sheet (`sheet`)                                                       | `presentationBackground` everywhere; `presentationCornerRadius` and detents on iPhone and iPad.                                                                                                                                                                                       | The Mac's corner radius, which ignores `presentationCornerRadius`, the dim and the motion.                                                                                                                                      | Probe                                                                                                                   |
+| Popover (`popover`)                                                   | `presentationBackground`, which fills the Mac's arrow too.                                                                                                                                                                                                                            | The corners, shadow and final placement, and the arrow's fill on iPhone and iPad.                                                                                                                                               | Probe                                                                                                                   |
+| Toolbar                                                               | Groups through `ToolbarSpacer`, no glass through `sharedBackgroundVisibility(.hidden)`, the fill of a `borderedProminent` button.                                                                                                                                                     | The glass and the buttons' size. The Mac ignores `tint` on a plain button.                                                                                                                                                      | Probe                                                                                                                   |
+| Search field (`searchable`)                                           | Placement and prompt, `searchToolbarBehavior`.                                                                                                                                                                                                                                        | Its height, fill and Clear button.                                                                                                                                                                                              | Looks: probe; options: declaration                                                                                      |
+| Segmented control (`Picker`)                                          | On the Mac, `tint` fills the chosen segment. On iPhone and iPad, only `UISegmentedControl`'s appearance proxy sets the fill and label colors.                                                                                                                                         | Height and shape. SwiftUI ignores `tint` and label colors on iPhone and iPad.                                                                                                                                                   | Probe; proxy: declaration (`UISegmentedControl.h`)                                                                      |
+| Switch and checkbox (`Toggle`)                                        | `tint` colors the on state.                                                                                                                                                                                                                                                           | Size, thumb and motion.                                                                                                                                                                                                         | Probe                                                                                                                   |
+| Pop-up value (`Picker`)                                               | `tint` colors the value.                                                                                                                                                                                                                                                              | Its height and chevron.                                                                                                                                                                                                         | Probe                                                                                                                   |
+| List selection                                                        | `listRowBackground` draws the app's own.                                                                                                                                                                                                                                              | The default selection's shape and color.                                                                                                                                                                                        | Probe; `tint` on an active Mac selection: not verified                                                                  |
+| List separators                                                       | `listRowSeparatorTint`, `listRowSeparator`.                                                                                                                                                                                                                                           | Thickness.                                                                                                                                                                                                                      | iPhone and iPad: probe; Mac: declaration                                                                                |
+| Mac focus ring                                                        | `focusEffectDisabled` hides it.                                                                                                                                                                                                                                                       | Its color and width; no API sets them.                                                                                                                                                                                          | Declaration; its look: not verified                                                                                     |
 
 ## Exceptions and review
 

@@ -96,8 +96,8 @@ already works, identify the unmet criterion before proposing more permutations.
    feeds [design approval](#design-approval) and the [design review](#design-review).
    Name each place a provided native component (menu, popover, sheet, alert,
    button) will draw or anchor differently from its frame, and settle it
-   before writing that code: the app follows the frame, or the owner approves
-   a frame update or a [Known frame difference](../../DESIGN.md#known-frame-differences).
+   before writing that code by the
+   [native component rule](native-components.md#native-behavior-and-design).
    For a Swift port, start the [migration checklist](../architecture/swift-client-architecture.md#swift-migration-checklist)
    with the current consumers and protected outcomes.
 3. Implement the agreed scope and its tests under the
