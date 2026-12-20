@@ -888,7 +888,9 @@ form accessories, keyboards, status bar).
 Everywhere else the frames win over this document, as the
 [frames rule](AGENTS.md#design) says.
 
-These frame sizes differ from the device on purpose. Here the system wins:
+These frame sizes differ from the device on purpose. Here the system wins, as the
+[native component rule](docs/agents/native-components.md#native-behavior-and-design)
+decides for what a provided control draws itself:
 
 - **iPad Move picker:** by the owner's decision of 2026-12-19
   ([#4391](https://github.com/unwired-dev/product/issues/4391)), the iPad
@@ -922,6 +924,27 @@ These frame sizes differ from the device on purpose. Here the system wins:
   behind a sheet and colors an alert's destructive button. The frames show a blue
   or graphite highlight, an even dim and `status/destructive`
   ([#4291](https://github.com/unwired-dev/product/issues/4291)).
+- **Alert cards:** the system's two-button alert has leading text and Cancel beside
+  the action, on a card about 260pt wide on the Mac and 320pt on iPhone and iPad.
+  The frames, such as Remove Profile (467:56241, 469:23549), center the text and
+  stack the buttons. No API changes the card. The proposed frames for this entry
+  and the next two wait on the Review pages for
+  [macOS](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3448-740),
+  [iPadOS](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3452-152135) and
+  [iOS](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3452-144628).
+- **Mac and iPad sidebar:** `NavigationSplitView` draws the sidebar flush with the
+  window's edges, with Hide Sidebar in a glass circle. The Inbox frames
+  (2756:2173, 2756:2271, 70:10332, 70:10711) draw an inset glass panel, which no
+  SwiftUI or AppKit option gives
+  ([#4411](https://github.com/unwired-dev/product/issues/4411)).
+- **From menu text:** the system draws the menu's heading and detail lines in its own
+  greys, about #BBBABA and #808080 on the Light Mac menu and #6A6A6A and #A6A6A6 in
+  Dark, where the frames (Mac 89:17826 and 89:35194, iPad 100:50506 and
+  100:51009, iPhone 131:81975 and 131:82059) use `text/secondary`. SwiftUI cannot
+  color the heading, and on the Mac a colored detail line keeps its color on the
+  highlighted row. The system also places the Mac menu, about 5pt further left and
+  6pt lower against From than the frames, and draws its Dark background lighter
+  ([#4395](https://github.com/unwired-dev/product/issues/4395)).
 - **iPhone neutral device symbol:** the app draws SF Symbol
   `laptopcomputer.and.iphone` as the system does, with the laptop cut away
   behind the phone. The iPhone device detail's T2 frames show the same drawing,

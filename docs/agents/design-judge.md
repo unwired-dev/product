@@ -52,7 +52,11 @@ viewport, node id, both scales, capture device or **not compared** with the
 reason, and the differences that are intended for it: the
 [Known frame differences](../../DESIGN.md#known-frame-differences) (with the
 bounds to compare where the frame's size differs on purpose, such as the 912pt
-iPad Settings frames), the approved native differences, and owner decisions.
+iPad Settings frames) and owner decisions. Before the first round, look up each
+system control a pair shows in
+[What the system draws](native-components.md#what-the-system-draws), and list a
+difference the [native component rule](native-components.md#native-behavior-and-design)
+leaves to the system in Known frame differences. The judge fails an unlisted one.
 
 ## 4. Run the judge
 
@@ -84,13 +88,14 @@ Save each round's reply as `artifacts/design-judge/<issue>/round-<n>.md`.
 Fix each confirmed difference in the change, recapture the affected pairs and
 start a new round with the ledger (`fixed`, `disputed` with evidence, `open`).
 Continue while each round lowers the open count; the Mac sweep in #1838 took six
-rounds to reach zero. A difference the app cannot close (a native limit, or a
-frame that is wrong) goes to the owner as a choice: update the frame through
-[design approval](implementation-review.md#design-approval), or record it in
-Known frame differences. Either way, add the decision to the row in index.md;
-after a frame update, refresh the row's node id, export and values first. Then
-judge again. File pre-existing differences as issues; they do not block
-this change.
+rounds to reach zero. A difference the
+[native component rule](native-components.md#native-behavior-and-design) leaves to
+the system needs no further owner decision: record it in Known frame differences.
+A frame that is wrong in any other way goes to the owner through
+[design approval](implementation-review.md#design-approval). Either way, add the
+decision to the row in index.md; after a frame update, refresh the row's node id,
+export and values first. Then judge again. File pre-existing differences as
+issues; they do not block this change.
 
 The judge passes when its verdict is PASS on the PR's head: every row compared
 and passing apart from pre-existing findings. A row left not compared needs the

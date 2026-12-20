@@ -68,8 +68,8 @@ Figma file define how the maintained clients look and behave.
   the difference there.
 - Three limits on that rule: for the frame sizes listed first under
   [Known frame differences](DESIGN.md#known-frame-differences) the system wins;
-  a provided native component
-  keeps its [own size and motion](docs/agents/native-components.md#native-behavior-and-design);
+  what a provided native component draws itself
+  [follows the system](docs/agents/native-components.md#native-behavior-and-design);
   and a frame that would change a privacy guarantee or an accepted ADR waits
   for the owner's [decision](docs/agents/implementation-review.md#decisions).
 - A request for visual design, or a look the frames do not show yet, starts in
