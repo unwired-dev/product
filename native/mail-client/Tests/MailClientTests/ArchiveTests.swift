@@ -1031,8 +1031,8 @@
     let worker = MailboxWorker(
       mailbox: Mailbox(scope: owner, provider: provider, url: url), profile: "personal")
     let inbox = try await worker.open(profile: "personal")
-    defer { Task { await worker.close(inbox) } }
     #expect(try await snapshot(inbox).coverage.unread == ["INBOX": 9, "Label_1": 3])
+    await worker.close(inbox)
   }
 
   @Test(.timeLimit(.minutes(1))) @MainActor
