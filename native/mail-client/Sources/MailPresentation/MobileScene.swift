@@ -242,7 +242,9 @@ struct InboxFilter: Equatable {
   var searchFocused = false
   var searching = false {
     didSet {
-      if !searching {
+      if searching {
+        cancelReveal()
+      } else {
         query = ""
         searchAll = false
       }
@@ -463,8 +465,7 @@ struct InboxFilter: Equatable {
 
   public func retire() {
     retired = true
-    requested = nil
-    revealTask?.cancel()
+    cancelReveal()
     composer?.tearDown()
     pending = nil
     inbox.select(nil)
@@ -591,8 +592,7 @@ struct InboxFilter: Equatable {
   }
 
   private func show(_ route: Route) {
-    requested = nil
-    revealTask?.cancel()
+    cancelReveal()
     account = false
     showSendingIdentities = false
     draftList = false
@@ -652,6 +652,11 @@ struct InboxFilter: Equatable {
         open(new: draft)
       } catch { failure = true }
     }
+  }
+
+  private func cancelReveal() {
+    requested = nil
+    revealTask?.cancel()
   }
 
   private func reveal(_ target: MailboxScope, _ id: String, thread: Bool = false) {

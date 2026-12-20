@@ -775,6 +775,12 @@
       try await waitUntil { inbox.selected?.message.id == id || scene.failure }
     }
 
+    // Focusing Search does not go through the route handler.
+    scene.receive(.message(account: "account", connection: connection, epoch: "1", message: "1"))
+    scene.searching = true
+    await (try #require(scene.revealTask)).value
+    #expect(inbox.selection == nil && !scene.failure)
+
     // Returning to the Inbox while the lookup runs keeps the Inbox.
     scene.receive(.message(account: "account", connection: connection, epoch: "1", message: "1"))
     scene.navigate(.inbox)

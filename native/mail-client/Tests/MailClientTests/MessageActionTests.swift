@@ -1248,11 +1248,10 @@ extension IMAPFixture: CachedBodyStore {
   #expect(vault.document == nil && vault.submissions.isEmpty)
 }
 
-@Test(.timeLimit(.minutes(1))) @MainActor func heldReaderFollowsMailboxCommits() async throws {
-  let store = Gmail(count: 2)
+@Test(.timeLimit(.minutes(1)), arguments: [false, true]) @MainActor
+func heldReaderFollowsMailboxCommits(pageIntoList: Bool) async throws {
+  let store = Gmail(count: 310)
   let worker = await store.worker()
-  try await worker.refresh()
-  await store.change(["1"], to: ["Label_2"], event: "labelsRemoved")
   try await worker.refresh()
   await store.supplyMessage(
     """
@@ -1277,16 +1276,24 @@ extension IMAPFixture: CachedBodyStore {
   scene.receive(
     .message(account: "account", connection: store.scope.connection.id, epoch: "1", message: "1"))
   try await waitUntil { inbox.presentation != nil || inbox.readerFailed || scene.failure }
-  let first = try #require(inbox.presentation)
   try #require(inbox.snapshot?.held.first?.message.id == "1")
+  if pageIntoList {
+    while let page = inbox.snapshot?.nextPage {
+      await inbox.showOlder(page)
+      try await waitUntil { inbox.snapshot?.nextPage != page }
+    }
+    try #require(inbox.snapshot?.rows.contains { $0.message.id == "1" } == true)
+  }
+  let first = try #require(inbox.presentation)
 
   // An unrelated read on this connection advances the row behind the open reader.
-  await store.change(["2"], to: ["INBOX"], event: "labelsRemoved")
+  await store.change(["310"], to: ["INBOX"], event: "labelsRemoved")
   try await worker.refresh()
   try await waitUntil { inbox.snapshot?.rows.first?.message.unread == false }
   try await waitUntil(.seconds(5)) {
     try #require(inbox.body?.plainText == "hi" && inbox.presentation != nil)
-    return inbox.presentation !== first
+    guard inbox.presentation !== first else { return false }
+    return (try? await inbox.presentation?.requireCurrent()) != nil
   }
   let reader = try #require(inbox.presentation)
   #expect(await store.bodyRequests == 1)

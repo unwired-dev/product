@@ -728,8 +728,15 @@ extension SearchCoordinator {
         guard parts.count == shown.count else { continue }
         current = MailboxProjection(
           parts: shown.compactMap { parts[$0.scope] }, subscription: token, pages: pages)
-        let listed = Set(current.rows.map(\.id))
-        current.held = held.filter { !listed.contains($0.id) }
+        // Paging can bring the open message into the list. Keep tracking the listed row's
+        // revision without also publishing it outside the list.
+        if let message = held.first,
+          let index = current.rows.firstIndex(where: { $0.id == message.id })
+        {
+          current.rows[index].readerRevision = current.rows[index].source.searchRevision
+        } else {
+          current.held = held
+        }
         if case .snapshot(let snapshot) = update, snapshot.rejected != nil,
           let source = sources[snapshot.revision.scope]
         {
