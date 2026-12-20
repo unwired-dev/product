@@ -330,6 +330,6 @@ header without a cross-fade, and reserve sanitized image dimensions when
 available. This specification adds no body entrance animation. The ledger's static
 inspection does not qualify this behavior on a native device.
 
-Visible changes beyond the existing frames follow the
+Big visible changes beyond the existing frames follow the
 [design approval workflow](../agents/implementation-review.md#design-approval)
 before UI implementation.

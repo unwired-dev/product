@@ -35,9 +35,10 @@ Where a skill and these guides differ, the guides win:
 - **Strings** come from the shared catalogs through `InterfaceCatalog`
   ([SwiftUI conventions](swiftui.md#state-and-data-flow)), not from String
   Catalogs (`.xcstrings`).
-- **Colors** come from `MailColors`. A contrast fix that changes a color changes
-  DESIGN.md and waits for
-  [design approval](implementation-review.md#design-approval).
+- **Colors** come from `MailColors`. A contrast fix that changes a token's value
+  changes DESIGN.md and waits for
+  [design approval](implementation-review.md#design-approval); using an existing
+  token differently is a [small change](implementation-review.md#design-approval).
 - **Tests:** migrate an XCTest suite to Swift Testing only when the task asks.
 - **Xcode tools:** the skills name Xcode MCP tools such as `XcodeRead`. Use your
   own file tools when those are absent, and keep building with the commands in

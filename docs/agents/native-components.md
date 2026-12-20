@@ -48,7 +48,8 @@ not establish a missing framework API.
 ## Native behavior and design
 
 Use the provided control, and work through these steps in order for every
-difference between it and the approved frame:
+difference between it and the approved frame, except one that a
+[small change](implementation-review.md#design-approval) requests:
 
 1. **Customize it wherever you can.** If the component can be made to match the
    frame, do it, even when it already looks close. This covers its public API and
@@ -66,7 +67,8 @@ difference between it and the approved frame:
    [alert card](../../DESIGN.md#known-frame-differences) this way.
 
 The frame always decides which control is used, its content, wording, order and
-actions, and everything the app draws itself. Privacy guarantees and accepted ADRs
+actions, and everything the app draws itself, except what a
+[small change](implementation-review.md#design-approval) asks to differ. Privacy guarantees and accepted ADRs
 stand above the frame and the system.
 
 [What the system draws](#what-the-system-draws) lists what is known to be
