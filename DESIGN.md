@@ -1041,7 +1041,8 @@ app follows under the issue named:
 - **iPad reader type:** the frames draw Reading Body 17/25 and Reading Subject
   23/29; the app renders the Reading pane's 15/22 and 20/25 until #2654.
 - **Message list header:** the iPhone frames' List/Chat toggle beside the title
-  waits for #810, and the Mac frames' List/Chat View Toggle waits for #813. Their **…** menu's items are defined in the approved
+  waits for #810, and the Mac frames' List/Chat View Toggle waits for #813.
+  The iPhone frames' **…** menu items are defined in the approved
   [2026-12-01 iOS frame](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=2806-213517)
   and wait for an implementation issue.
 - **Mac bulk selection:** the approved Bulk Selection and Bulk Undo frames
