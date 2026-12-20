@@ -48,7 +48,8 @@ not establish a missing framework API.
 ## Native behavior and design
 
 Use the provided control, and work through these steps in order for every
-difference between it and the approved frame:
+difference between it and the approved frame, except one that a
+[small change](implementation-review.md#design-approval) requests:
 
 1. **Customize it wherever you can.** If the component can be made to match the
    frame, do it, even when it already looks close. This covers its public API and
