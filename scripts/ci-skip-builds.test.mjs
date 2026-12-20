@@ -66,6 +66,16 @@ test('skips only the builds that a pull request cannot affect', (t) => {
     'apps/mobile/README.md',
     '.changeset/probe.md',
   ]);
+  git('update-ref', 'refs/remotes/origin/main', base);
+  const local = () =>
+    execFileSync('bash', [script, '--local'], { cwd, encoding: 'utf8' });
+  assert.match(local(), /skip-storage=true/u);
+  writeFileSync(path.join(cwd, 'untracked.swift'), 'new');
+  assert.match(local(), /skip-storage=false/u);
+  rmSync(path.join(cwd, 'untracked.swift'));
+  writeFileSync(path.join(cwd, 'package.json'), 'edit');
+  assert.match(local(), /skip-client=false/u);
+  git('restore', 'package.json');
   git('switch', '-qc', 'code', base);
   const code = commit(['docs/guide.md', 'apps/mobile/src/app.ts']);
   const nested = commit(['apps/mobile/docs/notes.txt']);

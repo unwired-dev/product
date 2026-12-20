@@ -479,6 +479,22 @@ test('waits until the head contains the latest main and rechecks it', () => {
   }
 });
 
+test('a failed required Swift job blocks a cleared PR but a skipped job permits it', () => {
+  const pr = cleared();
+  const checks = pr.commits.nodes[0].commit.statusCheckRollup.contexts;
+  const job = {
+    ...checks.nodes[0],
+    name: 'Swift client',
+    conclusion: 'FAILURE',
+  };
+  checks.nodes.push(job);
+  checks.totalCount += 1;
+  const rules = { rulePages: [[checkRule('TypeScript'), checkRule(job.name)]] };
+  assert.deepEqual(run(pr, {}, rules).calls, []);
+  job.conclusion = 'SKIPPED';
+  assert.deepEqual(run(pr, {}, rules).calls, [merge]);
+});
+
 test('includes required checks from later rules pages', () => {
   const { output, calls } = run(
     cleared(),
