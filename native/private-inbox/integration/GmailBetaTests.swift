@@ -121,7 +121,7 @@ import Testing
     return
   }
   #expect(MacRegistration { try adapter.state() } == .inbox(connected))
-  let recovery = try #require(adapter.firstRecoveryKey(account: account))
+  let recovery = try #require(try adapter.firstRecoveryKey(account: account))
   _ = try await session.synchronize(.confirmBackup(String(recovery.suffix(4))), for: account)
   #expect(try adapter.firstRecoveryKey(account: account) == nil)
   let connection = try #require(adapter.localMailboxes().connections.first).id
