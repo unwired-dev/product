@@ -25,9 +25,7 @@ extension PrivateInboxStore {
     let identifier = runtime == .swift ? SessionVault.storageIdentifier(bundle) : bundle
     #if os(iOS)
       var staging = Staging.application
-      if runtime == .swift {
-        staging.other = applicationCache(identifier == bundle ? bundle + ".swift" : bundle)
-      }
+      staging.other = applicationCache(identifier == bundle ? bundle + ".swift" : bundle)
       let selected = runtime == .bridge || SessionVault.choice != nil
     #else
       let staging = Staging.application

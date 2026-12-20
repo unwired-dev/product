@@ -196,6 +196,17 @@ extension PrivateInboxTests {
       #expect(try selection.read("separate") == nil)
       try #require(AppleSession.canSeparate)
       try await AppleSession.useSeparateStorage()
+      // The Expo bridge still opens the original store, but must remove Swift previews first.
+      do {
+        let previews = cache.appending(path: "attachments")
+        try FileManager.default.createDirectory(at: previews, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: cache) }
+        try Data([1]).write(to: previews.appending(path: "preview"))
+        await #expect(throws: RegistrationError.unavailable) {
+          try await PrivateInboxStore.applicationStore()
+        }
+        #expect(!FileManager.default.fileExists(atPath: previews.path))
+      }
       // A rollback can leave a plaintext export after the storage choice was saved.
       let export = original.mailExportStaging
       try FileManager.default.createDirectory(at: export, withIntermediateDirectories: true)
