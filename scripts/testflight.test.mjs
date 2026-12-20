@@ -309,15 +309,15 @@ test(
   'Swift archives require production identity, configuration, entitlements and fixture isolation before internal export',
   { skip: process.platform !== 'darwin' },
   () => {
-    for (const [scenario, expected] of [
-      ['success', 0],
-      ['archive-only', 0],
-      ['other-identity', 1],
-      ['wrong-backend', 1],
-      ['wrong-sha', 1],
-      ['wrong-number', 1],
-      ['wrong-push', 1],
-      ['fixture', 1],
+    for (const [scenario, refusal] of [
+      ['success'],
+      ['archive-only'],
+      ['other-identity', /not signed by the prepared identity/u],
+      ['wrong-backend', /unexpected archive configuration/u],
+      ['wrong-sha', /unexpected archive configuration/u],
+      ['wrong-number', /unexpected archive configuration/u],
+      ['wrong-push', /Unexpected signing entitlements/u],
+      ['fixture', /Test support or legacy runtime/u],
     ]) {
       const { directory, checkout, env } = fixture(scenario);
       try {
@@ -340,17 +340,17 @@ test(
             encoding: 'utf8',
           },
         );
-        assert.equal(result.status, expected, scenario + result.stderr);
         const commands = readFileSync(path.join(directory, 'commands'), 'utf8');
-        assert.equal(
-          commands,
-          scenario === 'success'
-            ? 'archive\n-exportArchive\n'.repeat(2)
-            : scenario === 'archive-only'
-              ? 'archive\narchive\n'
-              : 'archive\n',
-          scenario,
-        );
+        if (refusal) {
+          assert.equal(result.status, 1, scenario);
+          assert.match(result.stderr, refusal);
+          assert.equal(commands, 'archive\n');
+        } else {
+          assert.equal(result.status, 0, scenario + result.stderr);
+          const steps =
+            scenario === 'success' ? 'archive\n-exportArchive\n' : 'archive\n';
+          assert.equal(commands, steps.repeat(2));
+        }
       } finally {
         rmSync(directory, { recursive: true, force: true });
       }
