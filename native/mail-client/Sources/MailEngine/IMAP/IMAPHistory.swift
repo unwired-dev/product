@@ -98,7 +98,7 @@ extension IMAPState {
         case .departed:
           // History may know the Message-ID that a pre-upgrade window lacked.
           // Record it at confirmation, before this row becomes a tombstone.
-          if folder == "INBOX", rows[row].left != true,
+          if folder == "INBOX",
             relocations?.contains(where: { $0.from == rows[row].id }) != true
           {
             departures.append(rows[row])

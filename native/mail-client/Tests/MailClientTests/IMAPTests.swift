@@ -331,8 +331,13 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
   await reopened.close(inbox)
 }
 
-@Test(arguments: [false, true])
-func imapLinkSurvivesPruningOlderInboxDepartures(identityOnlyInHistory: Bool) async throws {
+private enum DepartureSource: CaseIterable {
+  case window, history, interruptedHistory
+}
+
+@Test(arguments: DepartureSource.allCases)
+private func imapLinkSurvivesPruningOlderInboxDepartures(source: DepartureSource) async throws {
+  let identityOnlyInHistory = source != .window
   let store = IMAPFixture()
   await store.present("<recent@example.org>", uid: 201)
   let worker = MailboxWorker(mailbox: store, profile: "personal")
@@ -367,6 +372,7 @@ func imapLinkSurvivesPruningOlderInboxDepartures(identityOnlyInHistory: Bool) as
     document: state.encoded(over: base.document), expectedRevision: base.revision,
     segments: files, keep: state.names)
   await store.expungeSource()
+  if source == .interruptedHistory { await store.interruptSegment() }
   try await worker.refresh(allowBackfill: { false })
   let inbox = try await worker.open(profile: "personal")
   await store.present("<recent@example.org>", uid: 8)

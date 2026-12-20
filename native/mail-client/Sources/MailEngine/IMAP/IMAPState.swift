@@ -52,7 +52,8 @@ struct IMAPState: Codable, Sendable {
   struct Cache: Codable {
     struct Departure: Codable {
       let uid: UInt32
-      let messageID: String
+      // An older window may lack the ID, and history can be temporarily unreadable.
+      var messageID: String?
     }
 
     let uidValidity: UInt32
@@ -65,23 +66,26 @@ struct IMAPState: Codable, Sendable {
     // The Inbox can lose a UID before history downloads it, or after history prunes it.
     // Keep only its identity, bounded like the window and scoped to this UIDVALIDITY.
     mutating func remember(_ removed: [Message]) {
-      let previous = departures ?? []
-      var known = Set(previous.map(\.uid))
+      var previous = departures ?? []
+      var seen = Set<UInt32>()
       var recent = [Departure]()
       var older = [Departure]()
       for row in removed {
-        guard row.folder == "INBOX", row.uidValidity == uidValidity,
-          !known.contains(row.uid),
-          let messageID = row.messageID ?? messages.first(where: { $0.id == row.id })?.messageID,
-          isMessageID(messageID)
+        guard row.folder == "INBOX", row.uidValidity == uidValidity, seen.insert(row.uid).inserted
         else { continue }
-        known.insert(row.uid)
+        let messageID = row.messageID ?? messages.first(where: { $0.id == row.id })?.messageID
+        // The UID reserves its place at departure. A later history read fills the
+        // missing identity without changing that order.
+        if let index = previous.firstIndex(where: { $0.uid == row.uid }) {
+          if previous[index].messageID == nil { previous[index].messageID = messageID }
+          continue
+        }
         let departure = Departure(uid: row.uid, messageID: messageID)
         // Pruning a previously confirmed departure can fill a gap, but must not
         // displace newer evidence for a message that left before backfill.
         if row.left == true { older.append(departure) } else { recent.append(departure) }
       }
-      guard !recent.isEmpty || !older.isEmpty else { return }
+      guard !seen.isEmpty else { return }
       departures = Array((recent + previous + older).prefix(200))
     }
   }
