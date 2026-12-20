@@ -9,17 +9,43 @@ if [[ "$main" != "$GITHUB_SHA" ]]; then
   exit 1
 fi
 
-mobile=$(node -p "require('./apps/mobile/package.json').version")
+# Fixed groups share versions, but only named packages receive the description.
+# Include each legacy host changeset once in the Apple changelog.
+node --input-type=module <<'NODE'
+import { writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+const require = createRequire(import.meta.url);
+const cliRequire = createRequire(require.resolve('@changesets/cli/package.json'));
+const { readChangesets } = cliRequire('@changesets/read');
+for (const { id, releases, summary } of await readChangesets(process.cwd())) {
+  if (releases.some(({ name }) => name === '@private-email/apple')) continue;
+  const legacy = releases.filter(({ name }) =>
+    name === '@private-email/mobile' || name === '@private-email/macos');
+  const bump = ['major', 'minor', 'patch'].find(type => legacy.some(r => r.type === type));
+  if (!bump) continue;
+  const header = releases.map(({ name, type }) => `${JSON.stringify(name)}: ${type}`);
+  header.push(`"@private-email/apple": ${bump}`);
+  writeFileSync(`.changeset/${id}.md`, ['---', ...header, '---', '', summary, ''].join('\n'));
+}
+NODE
+
+previous=$(node -p "require('./apps/apple/package.json').version")
 pnpm version-packages
-# Backend-only changesets still produce a release PR. Give the hosts a patch
-# when Changesets did not advance them through the fixed group.
-if [[ "$(node -p "require('./apps/mobile/package.json').version")" == "$mobile" ]]; then
-  printf '%s\n' '---' '"@private-email/mobile": patch' '---' '' 'Release the workspace changes in both TestFlight hosts.' > .changeset/release-hosts.md
+# Backend-only changesets still need a new TestFlight version.
+if [[ "$(node -p "require('./apps/apple/package.json').version")" == "$previous" ]]; then
+  printf '%s\n' '---' '"@private-email/apple": patch' '---' '' 'Release the workspace changes in both TestFlight hosts.' > .changeset/release-hosts.md
   pnpm version-packages
 fi
-mobile=$(node -p "require('./apps/mobile/package.json').version")
-macos=$(node -p "require('./apps/macos/package.json').version")
-if [[ "$mobile" != "$macos" || ! "$mobile" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-  echo 'Versioning must leave both hosts on the same numeric release version' >&2
+apple=$(node -p "require('./apps/apple/package.json').version")
+if [[ ! "$apple" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  echo 'Apple must carry a numeric release version' >&2
   exit 1
 fi
+for host in mobile macos; do
+  [[ -f "apps/$host/package.json" ]] || continue
+  legacy=$(node -p "require('./apps/$host/package.json').version")
+  if [[ "$legacy" != "$apple" ]]; then
+    echo "$host must carry the Apple release version $apple" >&2
+    exit 1
+  fi
+done

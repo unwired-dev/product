@@ -36,12 +36,18 @@ const WorkspaceState = Schema.Struct({
           identity: Schema.String,
           location: Schema.String,
         }),
-        state: Schema.Struct({
-          checkoutState: Schema.Struct({
-            revision: Schema.String,
-            version: Schema.optional(Schema.String),
+        state: Schema.Union([
+          Schema.Struct({
+            name: Schema.Literal('fileSystem'),
+            path: Schema.String,
           }),
-        }),
+          Schema.Struct({
+            checkoutState: Schema.Struct({
+              revision: Schema.String,
+              version: Schema.optional(Schema.String),
+            }),
+          }),
+        ]),
         subpath: Schema.String,
       }),
     ),
@@ -87,14 +93,17 @@ const includeText = argv.includes('--include-text');
 
 // Root pods and their versions, from the installed lockfile's PODS section.
 const lock = path.join(pods, 'Manifest.lock');
-const manifest = read(lock);
+const swiftOnly = argv.at(2) === '--swift';
+const manifest = swiftOnly ? '' : read(lock);
 const installed = new Map(
-  [
-    ...(
-      /^PODS:\n(?<section>(?:[ ].*\n)*)/mu.exec(manifest)?.groups.section ??
-      fail(`unreadable ${lock}: no PODS section`)
-    ).matchAll(/^ {2}- "?(?<name>[^/ "]+)[^ "]* \((?<version>[^)]+)\)/gmu),
-  ].map(({ groups }) => [groups.name, groups.version]),
+  swiftOnly
+    ? []
+    : [
+        ...(
+          /^PODS:\n(?<section>(?:[ ].*\n)*)/mu.exec(manifest)?.groups.section ??
+          fail(`unreadable ${lock}: no PODS section`)
+        ).matchAll(/^ {2}- "?(?<name>[^/ "]+)[^ "]* \((?<version>[^)]+)\)/gmu),
+      ].map(({ groups }) => [groups.name, groups.version]),
 );
 // Pods installed from a local path alone, relative to the Podfile beside Pods.
 // CocoaPods prefers another source key, such as :podspec:, over :path:.
@@ -121,10 +130,9 @@ const acknowledgementsFile = path.join(
 const acknowledged = new Map(
   [...installed.keys()].map((name) => [name, { licence: null, text: '' }]),
 );
-for (const { Title, License, FooterText } of plist(
-  Acknowledgements,
-  acknowledgementsFile,
-).PreferenceSpecifiers) {
+for (const { Title, License, FooterText } of swiftOnly
+  ? []
+  : plist(Acknowledgements, acknowledgementsFile).PreferenceSpecifiers) {
   acknowledged.set(Title, { licence: License ?? null, text: FooterText ?? '' });
 }
 // Pods from a path or Git source keep their podspec in the Pods folder.
@@ -178,7 +186,8 @@ const podList = [...installed]
 // Swift packages declare no licence, so only their shipped files are listed.
 const stateFile = path.join(packages, 'workspace-state.json');
 const swiftList = decode(WorkspaceState, stateFile, read(stateFile))
-  .object.dependencies.map(({ packageRef, state, subpath }) => {
+  .object.dependencies.filter(({ state }) => !('name' in state))
+  .map(({ packageRef, state, subpath }) => {
     const checkout = path.join(packages, 'checkouts', subpath);
     if (!existsSync(checkout)) {
       return fail(`missing checkout ${checkout}`);

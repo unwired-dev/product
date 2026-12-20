@@ -1,4 +1,5 @@
 require 'fileutils'
+require 'json'
 require 'xcodeproj'
 
 Dir.chdir(__dir__)
@@ -7,7 +8,9 @@ mobile = ARGV.find { |arg| arg.start_with?('--mobile-fixtures=') }&.split('=', 2
 fixtures = %w[inbox search reading invitation series meeting ambiguous settings pending signin connect unavailable signout deletion offer recovery move]
 abort "Use --testing --mobile-fixtures=<#{fixtures.join('|')}>" if mobile && !(testing && fixtures.include?(mobile))
 # Explicit opt-in only. Ordinary pilot builds have no service configuration.
-registration = ARGV.delete('--registration')
+distribution = ARGV.delete('--testflight')
+registration = distribution || ARGV.delete('--registration')
+version = JSON.parse(File.read('package.json')).fetch('version') if distribution
 if registration
   abort 'Registration and synthetic sessions are mutually exclusive' if testing
   client = ENV.fetch('UNWIRED_GOOGLE_CLIENT_ID')
@@ -15,16 +18,19 @@ if registration
   microsoft = ENV.fetch('UNWIRED_MICROSOFT_CLIENT_ID', '').downcase
   abort 'Invalid Microsoft client ID' unless microsoft.empty? || microsoft.match?(/\A[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\z/)
   topic = ENV.fetch('UNWIRED_GMAIL_PUBSUB_TOPIC', '')
+  abort 'Missing Gmail topic' if distribution && topic.empty?
   abort 'Invalid Gmail topic' unless topic.empty? || topic.match?(%r{\Aprojects/[a-z][a-z0-9-]{4,28}[a-z0-9]/topics/[A-Za-z][A-Za-z0-9._~%+-]{2,254}\z})
   deployment = ENV.fetch('UNWIRED_CONVEX_URL')
   abort 'Invalid Convex deployment' unless deployment.match?(/\Ahttps:\/\/[a-z0-9-]+\.convex\.cloud\z/)
 end
-project = Xcodeproj::Project.new(testing ? 'PilotTesting.xcodeproj' : 'UnwiredMail.xcodeproj')
+project_name = testing ? 'PilotTesting' : 'UnwiredMail'
+project = Xcodeproj::Project.new(distribution ? 'TestFlight.xcodeproj' : "#{project_name}.xcodeproj")
 package = project.new(Xcodeproj::Project::Object::XCLocalSwiftPackageReference)
 package.relative_path = '../../native/mail-client'
 project.root_object.package_references << package
 
 catalogs = project.main_group.new_file('../../packages/localization/catalogs.bundle')
+icon = project.main_group.new_file('../../native/app-icon/UnwiredMail.icon') if distribution
 shared = project.main_group.new_group('Shared', 'Shared')
 bootstrap = Dir['Shared/**/*.swift'].map { |file| shared.new_file(file.delete_prefix('Shared/')) }
 # Files shows Documents as On My iPhone › Unwired Mail. It holds only mail exports.
@@ -39,6 +45,12 @@ sharing = { 'UIFileSharingEnabled' => true, 'LSSupportsOpeningDocumentsInPlace' 
   target.add_file_references(bootstrap + sources)
   target.resources_build_phase.add_file_reference(catalogs)
   target.resources_build_phase.add_file_reference(group.new_file('Assets.xcassets')) if platform == :osx
+  if distribution
+    target.resources_build_phase.add_file_reference(icon)
+    phase = target.new_shell_script_build_phase('Bundle editor and third-party notices')
+    phase.shell_script = 'cd "$SRCROOT/../.." && sh scripts/bundle-third-party-notices.sh --swift'
+    phase.always_out_of_date = '1'
+  end
 
   products = %w[MailDomain MailEngine AppleAdapters MailPresentation]
   if testing
@@ -68,10 +80,20 @@ sharing = { 'UIFileSharingEnabled' => true, 'LSSupportsOpeningDocumentsInPlace' 
     end
     unless topic.empty?
       # The development relay sends to one APNs topic across both hosts.
-      identifier = 'dev.unwired.pilot.mail'
+      identifier = distribution ? 'dev.unwired.mail' : 'dev.unwired.pilot.mail'
       background['UnwiredGmailTopic'] = topic
       background['UIBackgroundModes'] << 'remote-notification' if platform == :ios
       rights[platform == :ios ? 'aps-environment' : 'com.apple.developer.aps-environment'] = 'development'
+    end
+    if distribution
+      background.merge!(
+        'UnwiredCommit' => ENV.fetch('UNWIRED_COMMIT'),
+        'UnwiredErrorReportingChannel' => 'testflight',
+        'UnwiredNativeErrorReportingQualified' => false,
+        'ITSAppUsesNonExemptEncryption' => false,
+        'CFBundleDisplayName' => 'Unwired Mail'
+      )
+      background['LSApplicationCategoryType'] = 'public.app-category.productivity' if platform == :osx
     end
     Xcodeproj::Plist.write_to_path(rights, entitlements)
     schemes = [client.downcase.split('.').reverse.join('.')]
@@ -104,13 +126,18 @@ sharing = { 'UIFileSharingEnabled' => true, 'LSSupportsOpeningDocumentsInPlace' 
     settings.merge!(
       'PRODUCT_BUNDLE_IDENTIFIER' => identifier,
       'GENERATE_INFOPLIST_FILE' => 'YES',
-      'CURRENT_PROJECT_VERSION' => '1',
-      'MARKETING_VERSION' => '1.0',
+      'CURRENT_PROJECT_VERSION' => distribution ? ENV.fetch('UNWIRED_BUILD_NUMBER') : '1',
+      'MARKETING_VERSION' => version || '1.0',
       'SWIFT_VERSION' => '6.0',
       'SWIFT_DEFAULT_ACTOR_ISOLATION' => 'MainActor',
       'SWIFT_APPROACHABLE_CONCURRENCY' => 'YES',
       'SWIFT_TREAT_WARNINGS_AS_ERRORS' => 'YES'
     )
+    if distribution
+      settings['PRODUCT_NAME'] = 'UnwiredMail'
+      settings['ASSETCATALOG_COMPILER_APPICON_NAME'] = 'UnwiredMail'
+      settings['ENABLE_HARDENED_RUNTIME'] = 'YES' if platform == :osx
+    end
     if registration
       settings['INFOPLIST_FILE'] = info
       settings['SWIFT_ACTIVE_COMPILATION_CONDITIONS'] = '$(inherited) REGISTRATION'
