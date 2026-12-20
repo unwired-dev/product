@@ -70,12 +70,29 @@ xcodebuild=(xcodebuild -project "$UNWIRED_STORAGE_PROBE/StorageProbe.xcodeproj" 
   -onlyUsePackageVersionsFromResolvedFile -derivedDataPath "$UNWIRED_STORAGE_PROBE/DerivedData")
 destination='platform=macOS'
 [[ "$platform" == macos ]] || destination='generic/platform=iOS Simulator'
-# Build before booting the simulator, which would compete for a small hosted runner. A failed
-# build is final; only the test run below is retried.
+# Build before booting the simulator. Retry only a SwiftPM binary download timeout,
+# keeping the first log and reusing this probe's package checkouts.
 log="$UNWIRED_STORAGE_PROBE/build.log"
-$xcodebuild build-for-testing -destination "$destination" ARCHS="$(uname -m)" > "$log" 2>&1 ||
-  { tail -60 "$log" >&2; exit 1; }
+for attempt in 1 2; do
+  if $xcodebuild build-for-testing -destination "$destination" ARCHS="$(uname -m)" > "$log" 2>&1; then
+    break
+  fi
+  if (( attempt == 2 )) || ! grep -Eq 'failed downloading .* required by binary target .*downloadError\("The request timed out\."\)' "$log"; then
+    tail -60 "$log" >&2
+    exit 1
+  fi
+  print -u2 'SwiftPM binary download timed out. Retrying the storage build once.'
+  mv "$log" "$UNWIRED_STORAGE_PROBE/build-1.log"
+done
 print 'Built the storage suite'
+
+lost_destination() {
+  # Xcode can lose the booted UDID before starting the suite.
+  grep -Fq 'xcodebuild: error: Unable to find a device matching the provided destination specifier:' "$log" &&
+    grep -Fq "id:$owned_device }" "$log" &&
+    ! grep -Eq 'Test run started|Test Case .* started' "$log"
+}
+
 for attempt in 1 2; do
   if [[ "$platform" != macos ]]; then
     owned_device=$(xcrun simctl create "Private Inbox ${UNWIRED_STORAGE_PROBE:t}" "com.apple.CoreSimulator.SimDeviceType.$device_type" com.apple.CoreSimulator.SimRuntime.iOS-27-0)
@@ -110,9 +127,11 @@ for attempt in 1 2; do
     exit 0
   fi
   if [[ "$platform" != macos && "$attempt" == 1 ]] &&
-    ! grep -Eq 'Expectation failed|Caught error:|Test run .* failed' "$log" && {
-      (( result == 0 )) || grep -Eqi 'testmanagerd.*(socket.*(missing|not found|failed|unavailable)|failed to (connect|establish)|connection.*(invalid|interrupted|lost))|CoreSimulator.*(disconnected|connection.*invalid|service.*invalid)' "$log"
+    ! grep -Eq 'Expectation failed|Caught error:|recorded an issue|Test run .* failed|Test Case .* failed|XCTAssert[^ ]* failed' "$log" && {
+      (( result == 0 )) || lost_destination ||
+        grep -Eqi 'testmanagerd.*(socket.*(missing|not found|failed|unavailable)|failed to (connect|establish)|connection.*(invalid|interrupted|lost))|CoreSimulator.*(disconnected|connection.*invalid|service.*invalid)' "$log"
     }; then
+    print -u2 'Storage test infrastructure failure. Retrying once on a fresh simulator.'
     xcrun simctl shutdown "$owned_device" >/dev/null 2>&1 || true
     xcrun simctl delete "$owned_device" >/dev/null 2>&1 || true
     owned_device=''

@@ -135,7 +135,7 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.action != 'closed') && needs.changes.outputs.skip-storage != 'true' }}
     runs-on: xcode-27
-    timeout-minutes: 50
+    timeout-minutes: 75
     defaults:
       run:
         shell: zsh -e -o pipefail {0}
@@ -160,11 +160,10 @@ jobs:
       - name: Check storage runner failure handling
         run: node --test scripts/private-inbox-runner.test.mjs scripts/native-build-lock.test.mjs
       - name: Verify native encryption and credential removal
-        # The probe build compiles SwiftMail and its NIO packages. With the simulator booted beside
-        # it, this step took from 18 to over 40 minutes on hosted runners in December 2026. Its
-        # package checkouts stay in the probe's own DerivedData: with the shared SwiftPM checkout
-        # directory, the test run once hung for 33 minutes resolving the package graph.
-        timeout-minutes: 40
+        # A lost destination took 31 minutes to report after boot (#4481). Allow another
+        # 25 minutes beyond the old 40-minute limit for a download retry and a fresh simulator.
+        # Keep checkouts in the probe's DerivedData. Shared checkouts once hung for 33 minutes.
+        timeout-minutes: 65
         run: zsh native/private-inbox/integration/test.zsh ios
       - name: Upload native test evidence
         if: always()
