@@ -57,59 +57,6 @@
     return label("mailbox", ["account": mailbox.account, "folder": folder])
   }
 
-  private struct StorageRow<Value: View>: View {
-    let title: String
-    var detail: String?
-    let regular: Bool
-    @ViewBuilder let value: Value
-    private let colors = AccountColors()
-
-    var body: some View {
-      HStack(spacing: 12) {
-        VStack(alignment: .leading, spacing: 2) {
-          Text(title).lineHeight(regular ? nil : .multiple(factor: 22 / 17))
-          if let detail {
-            if regular {
-              Text(detail).font(.footnote).foregroundStyle(colors.secondary)
-            } else {
-              FilledText(
-                text: detail, style: .footnote, font: .systemFont(ofSize: 13), lineHeight: 18,
-                color: colors.secondary)
-            }
-          }
-        }
-        .fixedSize(horizontal: false, vertical: true)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        value.foregroundStyle(colors.secondary)
-      }
-      .padding(.vertical, detail == nil ? 0 : regular ? 10 : 13)
-      .frame(minHeight: detail == nil ? (regular ? 46 : 52) : (regular ? 61 : 68))
-      .contentShape(.rect)
-    }
-  }
-
-  /// The iPhone frames bind `labelSecondary` in Dark and `labelTertiary`, which the system tints.
-  private struct Disclosure: View {
-    var value: String?
-    let regular: Bool
-    @Environment(\.colorScheme) private var scheme
-    private let colors = AccountColors()
-
-    var body: some View {
-      HStack(spacing: regular ? 10 : 8) {
-        if let value {
-          Text(value).fontWeight(regular ? .medium : nil)
-            .foregroundStyle(
-              regular || scheme == .light ? colors.secondary : Color.white.opacity(0.55))
-        }
-        Image(systemName: "chevron.right")
-          .font(regular ? .footnote.weight(.semibold) : .body.weight(.semibold))
-          .foregroundStyle(regular ? colors.secondary : Color(.label).opacity(0.25))
-          .accessibilityHidden(true)
-      }
-    }
-  }
-
   private struct Footer: View {
     let value: String
     let regular: Bool
@@ -134,7 +81,7 @@
         Button {
           open(.storage)
         } label: {
-          StorageRow(
+          SettingsRow(
             title: StoragePage.storage.title, detail: label("mailDetail"), regular: regular
           ) {
             Disclosure(
@@ -142,7 +89,7 @@
           }
         }.buttonStyle(.plain)
         Divider()
-        StorageRow(title: label("export"), regular: regular) {
+        SettingsRow(title: label("export"), regular: regular) {
           Button(label("exportOpen")) { open(.export) }
             .buttonStyle(QuietButton(colors: AccountColors(), regular: regular))
         }.frame(minHeight: regular ? 55 : 62)
@@ -235,7 +182,7 @@
     @ViewBuilder private var unread: some View {
       if model.unreadable {
         group {
-          StorageRow(title: text("storage.failed"), regular: regular) {
+          SettingsRow(title: text("storage.failed"), regular: regular) {
             quiet(text("common.retry")) { Task { await model.load() } }
           }.padding(.vertical, 10)
         }
@@ -249,18 +196,18 @@
     @ViewBuilder private var storage: some View {
       if let stored = model.stored {
         group(deviceText("onDevice")) {
-          StorageRow(
+          SettingsRow(
             title: label("downloaded"), detail: label("downloadedDetail"), regular: regular
           ) { Text(size(stored.downloaded)) }.accessibilityElement(children: .combine)
           Divider()
-          StorageRow(title: label("index"), regular: regular) { Text(size(stored.index)) }
+          SettingsRow(title: label("index"), regular: regular) { Text(size(stored.index)) }
             .accessibilityElement(children: .combine)
         }
         if !stored.mailboxes.isEmpty {
           group(label("byMailbox")) {
             ForEach(stored.mailboxes) { mailbox in
               if mailbox.id != stored.mailboxes.first?.id { Divider() }
-              StorageRow(
+              SettingsRow(
                 title: name(mailbox),
                 detail: label(
                   "mailboxDetail",
@@ -273,7 +220,7 @@
           }
         }
         group {
-          StorageRow(
+          SettingsRow(
             title: label("copies"), detail: label("frees", ["size": size(stored.clearable)]),
             regular: regular
           ) {
@@ -312,12 +259,12 @@
           Button {
             open(.mailboxes)
           } label: {
-            StorageRow(title: label("mailboxes"), regular: regular) {
+            SettingsRow(title: label("mailboxes"), regular: regular) {
               Disclosure(value: selection, regular: regular)
             }
           }.buttonStyle(.plain).overlay(alignment: .top) { topRule }
           Divider()
-          StorageRow(title: label("format"), regular: regular) {
+          SettingsRow(title: label("format"), regular: regular) {
             PopUp(
               title: label("format"), value: label("formats." + model.format.rawValue),
               selection: $model.format, regular: regular
@@ -330,7 +277,7 @@
         }
         Footer(value: label("formatFooter"), regular: regular)
         group(label("whatHappens")) {
-          StorageRow(
+          SettingsRow(
             title: label("messages", count: model.selectedMessages),
             detail: deviceText("alreadyHere", ["size": size(model.selectedBytes)]),
             regular: regular
@@ -338,12 +285,12 @@
         }
         Footer(value: deviceText("localOnly"), regular: regular)
         group {
-          StorageRow(
+          SettingsRow(
             title: label("notEncrypted"), detail: label("notEncryptedDetail"), regular: regular
           ) {}.accessibilityElement(children: .combine).overlay(alignment: .top) { topRule }
           // The iPad frame draws this line above the group instead.
           if !regular { Divider() }
-          StorageRow(
+          SettingsRow(
             title: deviceText("destination"),
             detail: label("newFolder", ["folder": model.folderName]), regular: regular
           ) {
@@ -365,7 +312,7 @@
               model.excluded.remove(mailbox.id)
             }
           } label: {
-            StorageRow(title: name(mailbox), regular: regular) {
+            SettingsRow(title: name(mailbox), regular: regular) {
               if included {
                 Image(systemName: "checkmark").foregroundStyle(colors.primary)
                   .accessibilityHidden(true)
@@ -381,7 +328,7 @@
 
     @ViewBuilder private func running(_ progress: CachedMailExport.Progress?) -> some View {
       group {
-        StorageRow(
+        SettingsRow(
           title: label(
             "exporting",
             [
@@ -406,7 +353,7 @@
       }
       Footer(value: deviceText("saving", ["folder": model.folderName]), regular: regular)
       group {
-        StorageRow(title: label("cancelExport"), detail: label("cancelDetail"), regular: regular) {
+        SettingsRow(title: label("cancelExport"), detail: label("cancelDetail"), regular: regular) {
           quiet(text("common.cancel")) { model.cancelExport() }.disabled(model.cancelling)
             .accessibilityLabel(label("cancelExport"))
         }
@@ -416,7 +363,7 @@
     @ViewBuilder private func done(_ folder: URL, _ summary: MailExportSummary) -> some View {
       let title = label("exported", count: summary.messages)
       group {
-        StorageRow(
+        SettingsRow(
           title: title, detail: label("files", count: summary.mailboxes), regular: regular
         ) { Text(text("common.done")) }.accessibilityElement(children: .combine)
       }
@@ -429,7 +376,7 @@
           files?.scheme = "shareddocuments"
           if let url = files?.url { openURL(url) }
         } label: {
-          StorageRow(
+          SettingsRow(
             title: label("showInFiles"),
             detail: label(
               "folderPath",

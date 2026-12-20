@@ -181,7 +181,8 @@
   struct FilledText: UIViewRepresentable {
     let text: String
     let style: UIFont.TextStyle
-    let font: UIFont
+    /// The style's size without its leading when nil, so that `lineHeight` is exact.
+    var font: UIFont?
     var lineHeight: CGFloat?
     let color: Color
     var isHeader = false
@@ -196,7 +197,10 @@
       let metrics = UIFontMetrics(forTextStyle: style)
       let traits = UITraitCollection(
         preferredContentSizeCategory: .init(context.environment.dynamicTypeSize))
-      let font = metrics.scaledFont(for: font, compatibleWith: traits)
+      let font =
+        font.map { metrics.scaledFont(for: $0, compatibleWith: traits) }
+        ?? .systemFont(
+          ofSize: UIFont.preferredFont(forTextStyle: style, compatibleWith: traits).pointSize)
       let paragraph = NSMutableParagraphStyle()
       paragraph.lineBreakStrategy = []
       var attributes: [NSAttributedString.Key: Any] = [
