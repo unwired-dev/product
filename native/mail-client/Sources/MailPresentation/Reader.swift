@@ -196,17 +196,8 @@ struct Reader<Document: View>: View {
           }
         }
       }
+      .background { if compact { ReaderBack(label: backLabel, count: unreadCount) } }
       .toolbar {
-        if compact {
-          ToolbarItem(placement: .topBarLeading) {
-            Text(model.unread.formatted(.number.locale(catalog.locale))).font(
-              .subheadline.weight(.semibold)
-            )
-            .foregroundStyle(colors.content).frame(minWidth: 22, minHeight: 22)
-            .background(colors.primary, in: Capsule())
-            .accessibilityLabel(catalog.text("inbox.unread", count: model.unread))
-          }
-        }
         ToolbarItem(placement: compact ? .bottomBar : narrow ? .topBarLeading : .topBarTrailing) {
           archive
         }
@@ -274,6 +265,19 @@ struct Reader<Document: View>: View {
       }
     #endif
   }
+
+  #if os(iOS)
+    private var unreadCount: String? {
+      let unread = model.unread
+      return unread == 0
+        ? nil : unread > 99 ? "99+" : unread.formatted(.number.locale(catalog.locale))
+    }
+
+    private var backLabel: String {
+      model.unread == 0
+        ? catalog.text("message.back") : catalog.text("message.backUnread", count: model.unread)
+    }
+  #endif
 
   @ViewBuilder private func messageBody(_ body: ReaderBody) -> some View {
     if let rich = body.rich, !fallback {
@@ -375,6 +379,64 @@ struct Reader<Document: View>: View {
         .background(colors.track, in: .capsule)
         .opacity(configuration.isPressed ? 0.6 : 1)
         .padding(.vertical, reach).contentShape(.rect).padding(.vertical, -reach)
+    }
+  }
+#endif
+
+#if os(iOS)
+  /// Shows the mailbox's unread count on a disk beside the system Back's chevron, as Mail does. A
+  /// toolbar button in its place would end the swipe back, which UIKit offers only with its own Back.
+  private struct ReaderBack: UIViewControllerRepresentable {
+    let label: String
+    let count: String?
+
+    func makeUIViewController(context: Context) -> Controller { Controller() }
+
+    func updateUIViewController(_ controller: Controller, context: Context) {
+      guard controller.back.accessibilityLabel != label else { return }
+      // The bar does not redraw an item whose image changes, so each count takes a new one.
+      let back = UIBarButtonItem(title: "", style: .plain, target: nil, action: nil)
+      back.accessibilityLabel = label
+      back.image = count.map(disk)
+      controller.back = back
+    }
+
+    /// The bar tints the disk, and its glass shows through the number.
+    private func disk(_ count: String) -> UIImage {
+      let attributes: [NSAttributedString.Key: Any] = [
+        .font: UIFont.monospacedDigitSystemFont(ofSize: 15, weight: .semibold)
+      ]
+      let text = count.size(withAttributes: attributes)
+      let size = CGSize(width: max(22, ceil(text.width) + 10), height: 22)
+      return UIGraphicsImageRenderer(size: size).image { context in
+        UIBezierPath(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: 11).fill()
+        context.cgContext.setBlendMode(.clear)
+        count.draw(
+          at: CGPoint(x: (size.width - text.width) / 2, y: (size.height - text.height) / 2),
+          withAttributes: attributes)
+      }
+      .withRenderingMode(.alwaysTemplate)
+    }
+
+    final class Controller: UIViewController {
+      var back = UIBarButtonItem() {
+        didSet { if beneath?.backBarButtonItem === oldValue { beneath?.backBarButtonItem = back } }
+      }
+      private weak var beneath: UINavigationItem?
+
+      override func viewIsAppearing(_ animated: Bool) {
+        super.viewIsAppearing(animated)
+        // Back belongs to the screen beneath.
+        guard let screens = navigationController?.viewControllers, screens.count > 1 else { return }
+        beneath = screens[screens.count - 2].navigationItem
+        beneath?.backBarButtonItem = back
+      }
+
+      // The list also leads to Settings, whose Back shows no count.
+      override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        beneath?.backBarButtonItem = nil
+      }
     }
   }
 #endif
