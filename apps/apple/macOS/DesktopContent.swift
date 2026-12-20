@@ -395,7 +395,8 @@ private struct DesktopSettings: View {
 
   /// The frames' Settings group: a heading, one card of 40pt rows and an optional footer.
   private func group<Rows: View>(
-    _ heading: String, footer: String? = nil, @ViewBuilder rows: () -> Rows
+    _ heading: String, footer: String? = nil, separator: Alignment = .bottom,
+    @ViewBuilder rows: () -> Rows
   ) -> some View {
     VStack(alignment: .leading, spacing: 8) {
       Text(heading).font(.subheadline.weight(.semibold)).foregroundStyle(colors.secondary)
@@ -405,8 +406,11 @@ private struct DesktopSettings: View {
         Group(subviews: rows()) { rows in
           ForEach(rows) { row in
             row.frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
-              .overlay(alignment: .bottom) {
-                if row.id != rows.last?.id { Color.primary.opacity(0.1).frame(height: 1) }
+              .overlay(alignment: separator) {
+                if row.id != rows.last?.id {
+                  (separator == .top ? colors.separator : Color.primary.opacity(0.1))
+                    .frame(height: 1)
+                }
               }
           }
         }
@@ -563,7 +567,10 @@ private struct DesktopSettings: View {
         Text(catalog.text("reading.followsSystem_mac")).foregroundStyle(colors.secondary)
       }
     }
-    group(catalog.text("reading.received"), footer: catalog.text("reading.footer_mac")) {
+    // The Mac Reading frames put the rule above Message zoom.
+    group(
+      catalog.text("reading.received"), footer: catalog.text("reading.footer_mac"), separator: .top
+    ) {
       let percent = MessageZoom(zoom).percent
       choice(
         catalog.text("reading.zoom_mac"),
@@ -578,7 +585,9 @@ private struct DesktopSettings: View {
         let title = catalog.text("reading.fitWide_mac")
         Text(title).accessibilityHidden(true)
         Spacer()
-        Toggle(title, isOn: $fitWide).labelsHidden().toggleStyle(.switch).tint(colors.accent)
+        // The Light switch brightens its tint against the card.
+        Toggle(title, isOn: $fitWide).labelsHidden().toggleStyle(.switch)
+          .tint(scheme == .light ? colors.accent.mix(with: .black, by: 0.2) : colors.accent)
       }.frame(minHeight: 44)
     }
     if let model = mail.reading {

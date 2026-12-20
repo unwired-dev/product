@@ -61,7 +61,7 @@
             action: #selector(choose(_:)), keyEquivalent: "")
           item.target = self
           item.representedObject = choice
-          item.onStateImage = MacMenuLabel.check
+          item.onStateImage = MacMenuLabel.readingCheck
           item.state = choice == row.choice ? .on : .off
         }
         self.menu(menu, willHighlight: nil)

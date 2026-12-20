@@ -9,19 +9,23 @@
 
   enum MacMenuLabel {
     /// The frame's thin check. AppKit draws a symbol in its own heavier weight, so this is an image.
-    /// Its 7pt width, without the symbol's margins, also starts the text where the frame does.
-    static let check: NSImage = {
+    /// AppKit positions the text after the check's image, including its leading inset.
+    static let check = checkImage(inset: 0)
+    static let readingCheck = checkImage(inset: 6)
+
+    private static func checkImage(inset: CGFloat) -> NSImage {
       let symbol = NSImage(systemSymbolName: "checkmark", accessibilityDescription: nil)?
         .withSymbolConfiguration(.init(pointSize: 8.5, weight: .regular))
-      let image = NSImage(size: NSSize(width: 7, height: 10), flipped: false) { _ in
+      let image = NSImage(size: NSSize(width: 7 + inset, height: 10), flipped: false) { _ in
         guard let symbol else { return false }
         symbol.draw(
-          in: NSRect(origin: NSPoint(x: -1, y: (10 - symbol.size.height) / 2), size: symbol.size))
+          in: NSRect(
+            origin: NSPoint(x: inset - 1, y: (10 - symbol.size.height) / 2), size: symbol.size))
         return true
       }
       image.isTemplate = true
       return image
-    }()
+    }
 
     static func title(_ name: String, line: String?, detail: NSColor, highlighted: Bool)
       -> NSAttributedString
@@ -49,6 +53,5 @@
       }
       return title
     }
-
   }
 #endif
