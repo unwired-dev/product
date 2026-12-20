@@ -439,7 +439,7 @@
             let offline: @Sendable () -> any RemoteImages = { OfflineImages() }
             scene = MobileScene(
               connections: mailboxes, drafts: Self.drafts, outbox: nil, catalog: catalog,
-              pins: Self.pins, settings: Self.mode != nil, savePDF: saveMessagePDF,
+              pins: Self.pins, settings: true, savePDF: saveMessagePDF,
               transfer: Self.mode == nil ? nil : offline)
             if settings { scene?.account = true }
             if Self.mode == "offer" { offer = .gmail }

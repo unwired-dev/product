@@ -1085,8 +1085,9 @@ change stale. After 2 seconds counts only time with the app active, and returnin
 starts it again. An opening ends once it marks or sees the message read, in any
 window. Selecting the open message again keeps it, so Mark as Unread stands.
 The interactive synthetic pilot follows the choice in Reading for the rest
-of the session. Its design, fixture and performance mailboxes keep their
-seeded read state.
+of the session. On iPhone and iPad, open Settings from the mailbox menu or
+command palette. Design, fixture and performance mailboxes keep their seeded
+read state.
 
 [Invitation responses](../../native/mail-client/Sources/MailEngine/Reader/InvitationResponses.swift)
 use the [maintained revision key](../invitation-responses.md). Swift preserves
