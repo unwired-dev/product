@@ -119,19 +119,27 @@ extension PrivateInboxTests {
   @Test @MainActor func freshInstallationReachesSignIn() async throws {
     let identifier = try #require(Bundle.main.bundleIdentifier)
     try #require(identifier == "dev.unwired.storage-probe.StorageHost")
-    // A previous installation can leave a Keychain item without an account or a cache.
-    let keys = DeviceKeychain(service: identifier + ".private-inbox.database")
-    let orphan = Data([1])
-    try keys.insert(orphan, account: "encryption-key")
-    var offeredSignIn = false
-    do {
-      defer { try? keys.remove("encryption-key") }
-      await #expect(throws: AppleSession.StartupFailure.storage) {
+    // Keychain items can outlive an install. Distinguish an unreadable registration from
+    // an empty one with an orphaned mailbox key. Neither may be reset to admit a writer.
+    let malformed = Data([1])
+    for (service, account, failure) in [
+      (".google-registration", "registration", AppleSession.StartupFailure.registration),
+      (".private-inbox.database", "encryption-key", .storage),
+    ] {
+      let keys = DeviceKeychain(service: identifier + service)
+      try keys.insert(malformed, account: account)
+      defer { try? keys.remove(account) }
+      var offeredSignIn = false
+      await #expect(throws: failure) {
         try await AppleSession(
           window: { nil }, signedOut: { offeredSignIn = true }, withdrawNotifications: { _ in })
       }
-      #expect(offeredSignIn)
-      #expect(try keys.read("encryption-key") == orphan)
+      #if os(iOS)
+        #expect(offeredSignIn == (failure == .storage))
+      #else
+        #expect(!offeredSignIn)
+      #endif
+      #expect(try keys.read(account) == malformed)
     }
     let adapter = try await AppleSession(window: { nil }, withdrawNotifications: { _ in })
     #expect(try adapter.state() == .signedOut(nil))

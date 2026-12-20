@@ -18,9 +18,12 @@ import PrivateInbox
     signedOut: () -> Void = {},
     withdrawNotifications: @escaping @MainActor (MailboxScope.Connection.ID?) -> Void
   ) async throws {
-    do {
-      if try await !SessionVault.hasRegistration() { signedOut() }
-    } catch { throw StartupFailure.keychain }
+    #if os(iOS)
+      // On a failed read, still acquire so startup clears abandoned plaintext and retries
+      // the strict registration check before any access to mail.
+      let registered = try? await SessionVault.hasRegistration()
+      if registered == false { signedOut() }
+    #endif
 
     do {
       self.init(
@@ -33,11 +36,16 @@ import PrivateInbox
               withdrawNotifications(connection)
             }
           }))
-    } catch is DecodingError, is RegistrationError {
-      throw StartupFailure.registration
-    } catch is PrivateInboxError, is CocoaError {
-      throw StartupFailure.storage
-    } catch { throw StartupFailure.unexpected }
+    } catch {
+      #if os(iOS)
+        guard registered != nil else { throw StartupFailure.keychain }
+      #endif
+      switch error {
+      case is RegistrationError: throw StartupFailure.registration
+      case is PrivateInboxError, is CocoaError, is DecodingError: throw StartupFailure.storage
+      default: throw StartupFailure.unexpected
+      }
+    }
   }
 
   public static func handleRedirect(_ url: URL) -> Bool {

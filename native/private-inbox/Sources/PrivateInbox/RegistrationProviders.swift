@@ -46,13 +46,15 @@ extension PrivateInboxStore {
 extension SessionVault {
   private static var shared: SessionVault?
 
-  /// Read the registration independently of mail. Only an absent item means first sign-in.
-  @concurrent public nonisolated static func hasRegistration() async throws -> Bool {
-    guard let bundle = Bundle.main.bundleIdentifier else { throw RegistrationError.unavailable }
-    let keys = DeviceKeychain(service: bundle + ".google-registration")
-    await keys.warm()
-    return try keys.read("registration") != nil
-  }
+  #if os(iOS)
+    /// Only a confirmed absence can open sign-in before the cache check.
+    @concurrent public nonisolated static func hasRegistration() async throws -> Bool {
+      guard let bundle = Bundle.main.bundleIdentifier else { throw RegistrationError.unavailable }
+      let keys = DeviceKeychain(service: bundle + ".google-registration")
+      await keys.warm()
+      return try keys.read("registration") != nil
+    }
+  #endif
 
   public static func application(
     window: @escaping @MainActor () -> ASPresentationAnchor?,
@@ -60,6 +62,13 @@ extension SessionVault {
   ) async throws -> SessionVault {
     let cache = try await PrivateInboxStore.applicationStore(runtime: .swift)
     if let shared { return shared }
+    #if os(macOS)
+      // Another process may still own this installation until acquisition succeeds.
+      if let bundle = Bundle.main.bundleIdentifier {
+        await DeviceKeychain(service: bundle + ".google-registration").warm()
+      }
+      if let shared { return shared }
+    #endif
     let store = try RegistrationStore.application(mailCache: cache, presentation: window)
     store.stopErrorReporting = { try ErrorReportingRuntime.shared.disableForAccountRemoval() }
     store.reportFailure = { ErrorReportingRuntime.shared.record(.operation) }

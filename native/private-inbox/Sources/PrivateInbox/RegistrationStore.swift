@@ -495,7 +495,13 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
     keys: DeviceKeychain, deployment: String, clientID: String, requireCompatible: Bool
   ) throws -> SavedRegistration? {
     guard let data = try keys.read("registration") else { return nil }
-    let saved = try JSONDecoder().decode(SavedRegistration.self, from: data)
+    let saved: SavedRegistration
+    do { saved = try JSONDecoder().decode(SavedRegistration.self, from: data) } catch
+      where requireCompatible
+    {
+      // Distinguish an unreadable registration from an unreadable mailbox header at startup.
+      throw RegistrationError.unavailable
+    }
     // Application startup must distinguish an incompatible receipt from a first sign-in.
     guard saved.version == 1, saved.deployment == deployment, saved.clientID == clientID else {
       if requireCompatible { throw RegistrationError.unavailable }
