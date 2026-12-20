@@ -886,6 +886,20 @@ The next selection takes it only when ready. A view that displayed mail is
 never reused. The [Mac benchmark](../native-journeys.md#swift-mac-warm-cache-comparison)
 measures the cost across both connections.
 
+The interactive iPhone pilot includes a [Reading UI test](../../apps/apple/Tests/PilotReadingTests.swift).
+Generate the project with `--testing` alone. On a fresh iPhone simulator the
+test opens the same unread message twice, first with Personal set to Manually
+and then to Immediately. It checks the Inbox row after each opening. Run it
+with the [native validation guide](../agents/native-validation.md) and the
+simulator's UDID in `DEVICE_ID`.
+
+```sh
+mise exec -- zsh scripts/with-native-build-lock.zsh xcodebuild \
+  -project apps/apple/PilotTesting.xcodeproj -scheme PilotReadingTests \
+  -destination "id=$DEVICE_ID" -derivedDataPath "$PWD/apps/apple/DerivedData" \
+  -onlyUsePackageVersionsFromResolvedFile -parallel-testing-enabled NO test
+```
+
 When you build or restyle a screen, compare it with its frame after the first
 layout pass, before you add behavior and tests. Render its preview, or capture
 the pilot, at the frame's size in Light and Dark. Run
