@@ -49,6 +49,9 @@ delegating. Deliver with the global `full-stop` skill.
 [Unwired Mail — Design](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T)
 Figma file define how the maintained clients look and behave.
 
+- For every UI change, apply the [interaction defaults](docs/agents/implementation-review.md#interaction-defaults)
+  during planning, implementation and review. Use optimistic UI for reversible
+  actions, animate meaningful changes and debounce expensive work behind input.
 - For design work, load the `apple-design` and `ui-ux-pro-max` skills. New
   visual design, in Figma or in code, also loads
   [`frontend-design`](https://github.com/anthropics/claude-plugins-official/blob/main/plugins/frontend-design/skills/frontend-design/SKILL.md),

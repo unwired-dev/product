@@ -138,6 +138,8 @@ needs a stated reason and the narrowest scope.
 
 - **Requested behavior**: matches the issue and the requirements in
   [docs/product](../product/); adds no unrequested scope.
+- **UI behavior**: check the [interaction defaults](#interaction-defaults)
+  while the action is pending, interrupted and complete.
 - **Swift migration**: verify the [port checklist](../architecture/swift-client-architecture.md#swift-migration-checklist)
   against the diff, including the last consumer and coverage for every retired risk.
 - **Identity**: Product Sign-In, Trusted Device proof, mailbox authorization and
@@ -187,6 +189,55 @@ needs a stated reason and the narrowest scope.
   deterministically.
 
 Turn a recurring defect into a test or lint rule rather than a longer checklist.
+
+## Interaction defaults
+
+For Swift, Expo and React Native macOS, include the applicable behaviors in
+the acceptance criteria even when the issue only describes the final screen.
+Follow the [design rules](../../AGENTS.md#design) and the feature's timing,
+privacy and recovery requirements.
+
+- **Respond immediately.** For reversible actions the store can reconcile,
+  show the requested state optimistically. For example, [Archive](../gmail-inbox.md#organizing-mail)
+  removes the row and offers Undo while the change settles. On refusal, remove
+  only that change and reapply later edits to current data. For Send,
+  permissions and permanent deletion, acknowledge input immediately and wait
+  for confirmation before announcing success. If [delivery](../outbox.md)
+  is uncertain, show that status and never resubmit on that basis.
+- **Animate the result.** Use native transitions first. Make user-driven
+  changes brief and interruptible. When search replaces or clears content,
+  transition the results area as a unit, such as with a short fade. Keep the
+  field, caret and keyboard focus stable. Follow the [motion specification](../product/interaction-motion.md#motion-specification)
+  for row removal and Undo. Skip individual row animations during search
+  replacement and background sync. With Reduce Motion, use opacity or an
+  immediate update. Never wait for animation completion to commit an action.
+- **Debounce expensive work once.** Echo every edit and clear immediately.
+  Show saved matches as they arrive. [Gmail search](../gmail-inbox.md#searching-gmail-online)
+  shows Searching from the first keystroke and waits 500 ms after the last
+  edit before asking Gmail. Keep that delay in the search owner. Cancel
+  superseded work on edit, clear, close or scope change. Check the request
+  identity, Mail Profile and view before publishing results, errors or
+  loading state. Remove another Profile's content immediately, even during
+  a transition.
+- **Keep the screen usable.** During refresh, preserve valid content, reading
+  position and selection where they still apply. Distinguish loading, partial
+  results, failure and a confirmed empty result. Offer the supported recovery
+  action, keep edits and prevent duplicate submissions. Make outcomes available
+  to VoiceOver without moving focus or announcing every keystroke.
+
+**Verify the interruption.** Delay a provider response. Undo or edit again,
+then refuse the first change. Check that the latest intent survives. Hold
+the first request for A, type B, then return to A. Finish the first A last
+and check that it cannot overwrite the second. Close during the pause and
+verify no request starts. Use controlled replies for state checks and a native
+recording for motion. Repeat with Reduce Motion and check keyboard and
+VoiceOver focus.
+
+See Apple's guidance on [motion](https://developer.apple.com/design/human-interface-guidelines/motion),
+[loading](https://developer.apple.com/design/human-interface-guidelines/loading),
+[focus](https://developer.apple.com/design/human-interface-guidelines/focus-and-selection)
+and [debouncing input](https://developer.apple.com/documentation/combine/receiving-and-handling-events-with-combine),
+and React's [optimistic update examples](https://react.dev/reference/react/useOptimistic).
 
 ## Design approval
 
