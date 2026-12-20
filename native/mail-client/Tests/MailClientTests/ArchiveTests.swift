@@ -802,7 +802,7 @@
     #expect(!inbox.canArchive && inbox.canMarkRead(archived))
     #expect(inbox.snapshot?.canTrash(archived) == true)
     inbox.change(.toggleRead, archived.id)
-    try await waitUntil { inbox.selected?.message.unread == false }
+    try await waitUntil { !inbox.saving && inbox.selected?.message.unread == false }
     #expect(await !store.state("300").contains("UNREAD"))
 
     // Protected storage that becomes unreadable withdraws the open message with the list.
