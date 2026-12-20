@@ -201,6 +201,8 @@ styles) so the file stays editable.
   Footnote 13/18 for supporting labels,
   Caption 1 12/16 for the inline title's subtitle and Title 3 Emphasized 20/25
   for empty-state titles.
+- **List column title at rest:** Large Title Emphasized, 30/37 bold on iPad and
+  26/32 bold on the Mac; see the scroll states under Elevation & Depth.
 - **Emphasis:** Subheadline Emphasized 11/14 semibold and Caption 1 Emphasized
   10/13 medium on the Mac; banner titles are Footnote (iPad: list Body) in
   medium.
@@ -356,7 +358,19 @@ content.
 - Content rows are transparent so the list surface and edge effects show
   through. Never stack glass on glass.
 - Where floating chrome overlaps content, use a scroll edge fade instead of a
-  divider.
+  divider. Top edges are the exception: see the scroll states below.
+- **Scroll states** (#4526): once content scrolls under a header, a full-width
+  Liquid Glass bar (`Liquid Glass - Medium`) sits behind the status bar and
+  header. It has a hard bottom edge, no fade and no drop shadow, and does not
+  show at rest. On iPhone, Inbox, Mailboxes, Settings and pushed Settings pages
+  start with a Large Title in the content, which moves into the header as the
+  inline title once it scrolls away. The Thread shows its subject inline the
+  same way. The Inbox Mail Views stay pinned below the header, and the bar
+  extends to cover them. In the iPad and Mac list column, the title shrinks
+  from Large Title Emphasized to Title 3 Emphasized, and on the Mac it moves
+  back into the toolbar row. The list header and Mail Views stay pinned on the
+  bar. The reading pane's toolbar and an overflowing iPad sidebar's titlebar
+  get the same bar, which follows the window or panel corner radius.
 
 ## Shapes
 
