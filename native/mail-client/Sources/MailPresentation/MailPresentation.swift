@@ -268,13 +268,18 @@ import Observation
           }
         }
       } catch {
-        guard !Task.isCancelled, previous == nil else { return }
+        guard !Task.isCancelled else { return }
         if case MailboxFailure.invalidated = error, let row = self?.selected,
           await window.refreshIfSuperseded(row)
         {
           return
         }
-        if !Task.isCancelled { self?.readerFailed = true }
+        guard !Task.isCancelled, let self else { return }
+        // Keep the selection, but retire actions we could not validate and offer Try Again.
+        presentation = nil
+        body = nil
+        readerFailed = true
+        await previous?.close()
       }
     }
   }

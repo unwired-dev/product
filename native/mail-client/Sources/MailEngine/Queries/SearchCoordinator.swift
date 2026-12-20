@@ -257,7 +257,7 @@ public actor SearchCoordinator {
     try await read(id) { try await $0.reader($1, in: $2) }
   }
 
-  // A local commit can invalidate the first body request before its snapshot reaches the window.
+  // A local commit can invalidate a reader request before its snapshot reaches the window.
   // An expunged IMAP message also reports invalidation, even with no new local revision.
   package func refreshIfSuperseded(_ row: MailboxProjection.Row) async -> Bool {
     guard let revision = row.unreadSearchRevision, let source = sources[row.id.thread.scope]
@@ -277,9 +277,22 @@ public actor SearchCoordinator {
   )
     async throws -> MessageReader
   {
-    try await read(id) { worker, row, inbox in
-      if let previous { return try await previous.refreshed(for: row, in: inbox) }
-      return try await worker.presentation(row, in: inbox, transfer: transfer)
+    if let previous {
+      func refresh() async throws -> MessageReader {
+        try await read(id) { _, row, inbox in
+          try await previous.refreshed(for: row, in: inbox)
+        }
+      }
+      // Recheck the latest row once without downloading the message again.
+      do { return try await refresh() } catch MailboxFailure.invalidated, MailboxFailure.conflict,
+        MailboxFailure.unavailable
+      {
+        try Task.checkCancellation()
+        return try await refresh()
+      }
+    }
+    return try await read(id) { worker, row, inbox in
+      try await worker.presentation(row, in: inbox, transfer: transfer)
     }
   }
 

@@ -1062,6 +1062,10 @@ read state. It still has to match the view and all other search terms. Closing
 the reader, opening another message or changing the search ends that exception.
 Each window follows the result's revision independently. If the read overtakes
 the initial body request, the window restarts it from the current row.
+For an open message, the reader retries a transient validation failure once
+against the latest row without downloading the body again. If it still cannot
+validate the message, it keeps the selection and offers **Try Again** in place
+of the stale body and actions.
 The automatic read carries the shared document's `quiet` flag, so a refusal is not
 announced and the window keeps its latest Undo. A change the person makes while
 the read is saved and sent waits for it, so the read's commits cannot make that
