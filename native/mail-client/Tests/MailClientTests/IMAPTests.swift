@@ -93,6 +93,13 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
   func combineSentAndAll(_ value: Bool) { combined = value }
   func skipShared(_ value: Bool = true) { skipped = value }
   func expungeSource() { absent = true }
+  private var messageID = "<reply@example.org>"
+  func present(_ messageID: String, uid: Int) {
+    absent = false
+    self.messageID = messageID
+    self.uid = uid
+    next = uid + 1
+  }
   func loseSegments() { files.removeAll() }
   func reportNext(_ uid: Int) { next = uid }
   func closes() -> Int { closed }
@@ -153,7 +160,7 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
     ]
     if threadHeaders {
       row["references"] = ["<bad..id@invalid>", "<root+tag=42@[127.0.0.1]>"]
-      row["messageId"] = "<reply@example.org>"
+      row["messageId"] = messageID
     }
     switch request {
     case .open: return try json(["session": UUID().uuidString])
@@ -287,6 +294,58 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
     }
     return try json([:])
   }
+}
+
+@Test func imapLinkFollowsOnlyOneSavedCopyAfterAnExternalMove() async throws {
+  let store = IMAPFixture()
+  let worker = MailboxWorker(mailbox: store, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  await store.expungeSource()
+  try await worker.refresh(allowBackfill: { false })
+
+  // Relaunch before downloading the destination. A reply with the same References,
+  // sender, subject and date isn't the message the notification named.
+  let reopened = MailboxWorker(mailbox: store, profile: "personal")
+  let inbox = try await reopened.open(profile: "personal")
+  func locate() async throws -> MailboxProjection.Row? {
+    try await reopened.located("7.3.INBOX", thread: false, in: inbox)
+  }
+  await store.present("<other@example.org>", uid: 5)
+  _ = try await reopened.folder("Filed", in: inbox)
+  #expect(try await locate() == nil)
+
+  await store.present("<reply@example.org>", uid: 8)
+  _ = try await reopened.folder("Saved", in: inbox)
+  let match = try await locate()
+  #expect(match?.message.id == "9.8.Saved")
+  #expect(match?.folder == "Saved")
+
+  _ = try await reopened.folder("Bin", in: inbox)
+  #expect(try await locate() == nil)
+  await reopened.close(inbox)
+}
+
+@Test func imapLinkRequiresReadableHistoryAndTheOriginalInboxGeneration() async throws {
+  let store = IMAPFixture()
+  let worker = MailboxWorker(mailbox: store, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  try await worker.backfillStep()
+  await store.expungeSource()
+  try await worker.refresh(allowBackfill: { false })
+  // Finish checking the Inbox and download Saved, without opening its folder window.
+  try await worker.backfillStep()
+  try await worker.backfillStep()
+  let inbox = try await worker.open(profile: "personal")
+  func locate() async throws -> MailboxProjection.Row? {
+    try await worker.located("7.3.INBOX", thread: false, in: inbox)
+  }
+  #expect(try await locate()?.message.id == "9.3.Saved")
+  await store.interruptSegment()
+  #expect(try await locate() == nil)
+  await store.reset()
+  try await worker.refresh(allowBackfill: { false })
+  #expect(try await locate() == nil)
+  await worker.close(inbox)
 }
 
 @Test func imapRefreshRevisesDownloadedSent() async throws {

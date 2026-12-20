@@ -26,6 +26,7 @@ struct IMAPState: Codable, Sendable {
     var recipients: [String]?
     var sentAt: String?
     var draft: Bool?
+    var messageID: String?
     var thread: String?
     var attachment: Bool?
     var list: String?
@@ -49,11 +50,32 @@ struct IMAPState: Codable, Sendable {
   }
 
   struct Cache: Codable {
+    struct Departure: Codable {
+      let uid: UInt32
+      let messageID: String
+    }
+
     let uidValidity: UInt32
     let uidNext: UInt64
     var messages: [Message]
     let whole: Bool?
     let synchronizedAt: String?
+    var departures: [Departure]?
+
+    // The Inbox can lose a UID before history downloads it, or after history prunes it.
+    // Keep only its identity, bounded like the window and scoped to this UIDVALIDITY.
+    mutating func remember(_ removed: [Message]) {
+      let additions = removed.compactMap { row -> Departure? in
+        guard row.folder == "INBOX", row.uidValidity == uidValidity,
+          let messageID = row.messageID, isMessageID(messageID)
+        else { return nil }
+        return Departure(uid: row.uid, messageID: messageID)
+      }
+      guard !additions.isEmpty else { return }
+      let uids = Set(additions.map(\.uid))
+      let previous = (departures ?? []).filter { !uids.contains($0.uid) }
+      departures = Array((additions + previous).prefix(200))
+    }
   }
 
   struct Mailbox: Codable { let name: String; var cache: Cache }
@@ -162,8 +184,10 @@ struct IMAPState: Codable, Sendable {
         throw MailboxFailure.unavailable
       }
       let flags = Set(item.flags.map { $0.lowercased() })
-      let ids = (item.references ?? []) + [item.inReplyTo, item.messageId].compactMap { $0 }
-      let thread = ids.first(where: isMessageID)
+      let messageID = item.messageId.flatMap { isMessageID($0) ? $0 : nil }
+      let thread =
+        item.references?.first(where: isMessageID)
+        ?? item.inReplyTo.flatMap { isMessageID($0) ? $0 : nil } ?? messageID
       let mixed =
         item.contentTypes?.contains {
           $0.split(separator: ";", maxSplits: 1).first?.trimmingCharacters(in: .whitespaces)
@@ -188,6 +212,7 @@ struct IMAPState: Codable, Sendable {
         flagged: flags.contains("\\flagged"),
         recipients: recipients, sentAt: sent ? date(when) : nil,
         draft: flags.contains("\\draft") ? true : nil,
+        messageID: messageID,
         thread: thread, attachment: mixed ? true : nil, list: list)
     }
   }

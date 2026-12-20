@@ -60,8 +60,7 @@ extension MailboxWorker {
   /// One revision for the requested windows, history, overlays and saved bodies.
   func saved(
     _ view: MailView, in inbox: Inbox, query: SavedQuery?, pins: Set<String>,
-    pages: Int = 0, previous: MailboxProjection? = nil, byConversation: Bool = false,
-    only match: ((InboxMessage) -> Bool)? = nil
+    pages: Int = 0, previous: MailboxProjection? = nil, byConversation: Bool = false
   ) async throws
     -> MailboxProjection
   {
@@ -77,9 +76,7 @@ extension MailboxWorker {
     var result = MailboxProjection()
     for row in candidates.values {
       let message = row.message
-      if let match {
-        guard match(message) else { continue }
-      } else if view == .pins {
+      if view == .pins {
         let key = (byConversation ? message.thread?.rawValue : nil) ?? row.pinKey
         guard pins.contains(key), !message.isDraft else { continue }
       }
@@ -117,21 +114,55 @@ extension MailboxWorker {
 
   /// The saved message with this ID, or the newest saved message of this Thread, in any folder.
   func located(_ id: String, thread: Bool, in inbox: Inbox) async throws -> MailboxProjection.Row? {
+    let (base, state, initial) = try await savedState(.pins, in: inbox)
+    var coverage = initial
+    coverage.revision = base.revision.number
+    coverage.revealed = coverage.pages
+    var departed: String?
+    let rows = try await savedRows(
+      state, window: inbox.id, allFolders: true, scan: true, previous: nil, coverage: &coverage
+    ) { message in
+      if message.id == id { departed = message.messageID }
+    }
+    try await validateScan(base)
+
+    func project(_ row: Row) -> MailboxProjection.Row {
+      .init(row, scope: scope, profile: owner.profile)
+    }
     // A move made here gives an IMAP message a new UID in its new folder, and a new Thread when
     // the message had only its UID to name its Thread.
     var ids: Set = [id]
-    for relocation in published?.imap?.relocations ?? [] where ids.contains(relocation.from) {
+    for relocation in state.imap?.relocations ?? [] where ids.contains(relocation.from) {
       if let target = relocation.to { ids.insert(target) }
     }
-    let found = try await saved(.pins, in: inbox, query: nil, pins: []) {
-      thread ? ids.contains($0.thread?.rawValue ?? $0.id) && !$0.isDraft : ids.contains($0.id)
+    if thread {
+      return rows.values.lazy.filter {
+        let message = $0.message
+        return ids.contains(message.thread?.rawValue ?? message.id) && !message.isDraft
+      }.map(project).min(by: MailboxProjection.Row.newer)
     }
-    return found.rows.min(by: MailboxProjection.Row.newer)
+    if let match = ids.compactMap({ rows[$0].map(project) }).min(by: MailboxProjection.Row.newer) {
+      return match
+    }
+
+    // A Thread can contain other replies. Only a confirmed Inbox departure and one
+    // visible copy with its own Message-ID can bridge an external change of UID.
+    guard let current = state.imap, coverage.failedFolders.isEmpty,
+      current.relocations?.contains(where: { $0.from == id }) != true
+    else { return nil }
+    if departed == nil, let cache = current.cache("INBOX") {
+      departed = cache.departures?.first { "\(cache.uidValidity).\($0.uid).INBOX" == id }?.messageID
+    }
+    guard let messageID = departed, isMessageID(messageID) else { return nil }
+    let matches = rows.values.filter { $0.imap?.messageID == messageID }
+    guard matches.count == 1, let match = matches.first, match.folder != "INBOX" else { return nil }
+    return project(match)
   }
 
   func savedRows(
     _ state: InboxState, window: UUID, allFolders: Bool, scan: Bool,
-    previous: MailboxProjection?, coverage: inout MailboxProjection.Coverage
+    previous: MailboxProjection?, coverage: inout MailboxProjection.Coverage,
+    departed: ((IMAPState.Message) -> Void)? = nil
   ) async throws -> [String: Row] {
     let folders = coverage.folders
     var candidates = [String: Row]()
@@ -162,6 +193,7 @@ extension MailboxWorker {
         }
         for row in cache?.messages ?? [] { saved[row.id] = row }
         for original in saved.values {
+          if original.left == true && folder == "INBOX" { departed?(original) }
           guard let row = current.visible([original]).first else { continue }
           candidates[row.id] = Row(
             window: window, message: row, imap: original, folder: folder,

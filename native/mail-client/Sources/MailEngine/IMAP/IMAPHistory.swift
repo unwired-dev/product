@@ -170,8 +170,12 @@ extension IMAPReader {
     if let index = checking {
       let present = Set(page.present)
       let kept = known.filter { present.contains($0.uid) }
-      let removed = Set(known.filter { !present.contains($0.uid) }.map(\.id))
-      history.bodies?.removeAll { removed.contains($0) }
+      let removed = known.filter { !present.contains($0.uid) }
+      if folder == "INBOX", let index = state.mailboxes.firstIndex(where: { $0.name == folder }) {
+        state.mailboxes[index].cache.remember(removed)
+      }
+      let removedIDs = Set(removed.map(\.id))
+      history.bodies?.removeAll { removedIDs.contains($0) }
       if kept.isEmpty {
         history.segments.remove(at: index)
       } else if kept.count != known.count {

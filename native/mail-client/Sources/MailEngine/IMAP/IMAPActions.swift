@@ -132,6 +132,7 @@ extension IMAPState {
     for i in mailboxes.indices {
       guard let j = mailboxes[i].cache.messages.firstIndex(where: { $0.id == id }) else { continue }
       if settlement.departed {
+        if settlement.absent { mailboxes[i].cache.remember([item.message]) }
         mailboxes[i].cache.messages.remove(at: j)
       } else {
         item.action.apply(to: &mailboxes[i].cache.messages[j])
