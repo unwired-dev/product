@@ -61,6 +61,10 @@ internal testing group.
 The default is `legacy` for local runs, manual dispatches, nightly builds and
 versioned releases. The Swift client is opt-in for the owner's
 [Gmail checks](https://github.com/unwired-dev/product/issues/4282).
+Use TestFlight for observable app and provider behavior. The
+[protected Debug run](qualification/swift-gmail-beta.md#prepare-the-protected-run)
+still requires an isolated deployment and Xcode for counting claims and
+upload attempts and interrupting delivery at breakpoints.
 Keep automatic updates off on the test devices so a legacy nightly cannot
 replace the build during the checks. Both clients use the same app identifier
 and storage. [Rollout approval](https://github.com/unwired-dev/product/issues/4294)
