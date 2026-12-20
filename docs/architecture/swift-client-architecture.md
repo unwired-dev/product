@@ -1396,18 +1396,27 @@ the message in its connection's Inbox. When the loaded list does not show it,
 because it is older than the first page or has left the Inbox,
 [`SearchCoordinator.hold`](../../native/mail-client/Sources/MailEngine/Queries/SearchCoordinator.swift)
 looks it up by ID, or a Thread's newest message, in that connection's saved
-mail across every folder, as Pins reads it, and a settled IMAP move made on
-this device follows the message, and a Thread its UID names, to its new UID. A Thread link opens the
-Thread's newest saved message and then keeps that message. The window publishes the result
+mail across every folder, as Pins reads it. A settled IMAP move made on
+this device takes the message and a Thread named by its UID to the new UID.
+For an external move, the worker matches the departed Inbox message's own
+RFC Message-ID to exactly one visible saved message in another folder.
+Replies can share a Thread, so its ID cannot establish that match. The
+encrypted Inbox window keeps the last 200 departure identities for its
+UIDVALIDITY, including messages that left before backfill. Saved history
+also supplies the identity while it retains the departed row. A confirmed
+expunge retires the UID from the folder window and history together.
+The lookup opens nothing if the original Message-ID is unknown, a history
+segment is unreadable, a retained folder was skipped or multiple copies match.
+
+A Thread link opens the Thread's newest saved message and then keeps that message. The window publishes the result
 beside the list rather than in it, so the Inbox loads no further pages, and
 looks it up again whenever that connection changes, so the reader and its
 actions follow the message's current folder. Archive, Delete, Spam and Move
 close it as they close a listed message. Selecting another message, or a
 message that is gone, ends the hold, and protected storage that becomes
 unreadable withdraws it with the list. Returning to the Inbox or opening another
-message while the lookup runs keeps that place. Mail this device has not saved, such as an IMAP message moved by
-another client ([#4447](https://github.com/unwired-dev/product/issues/4447)),
-still shows **Couldn’t open mail**. A link's `folder` is only a
+message while the lookup runs keeps that place. Missing or ambiguous mail
+shows **Couldn’t open mail**. A link's `folder` is only a
 locator and may name any folder.
 
 Settings opens in the iPhone navigation stack or in an iPad workspace

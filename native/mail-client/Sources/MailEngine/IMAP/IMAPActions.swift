@@ -130,6 +130,9 @@ extension IMAPState {
       relocations = (relocations ?? []) + [.init(from: id, to: target)]
     }
     for i in mailboxes.indices {
+      if settlement.absent && mailboxes[i].name == "INBOX" {
+        mailboxes[i].cache.remember([item.message])
+      }
       guard let j = mailboxes[i].cache.messages.firstIndex(where: { $0.id == id }) else { continue }
       if settlement.departed {
         mailboxes[i].cache.messages.remove(at: j)
