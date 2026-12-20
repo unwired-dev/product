@@ -621,6 +621,11 @@ extension SearchCoordinator {
             for await snapshot in inbox.snapshots { sink.yield(.snapshot(snapshot)) }
             sink.finish()
           }
+          // Saved rows show first. The provider read commits, and its snapshots list it here. A
+          // failed read marks the folder in the coverage.
+          if case .folder(_, let name) = view {
+            group.addTask { try? await source.worker.openView(name, in: inbox) }
+          }
           continue
         case .rescan(let scope):
           changed = scope

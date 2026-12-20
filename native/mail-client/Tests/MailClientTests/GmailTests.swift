@@ -76,6 +76,8 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore {
   func failLabels(_ reply: GmailReply?) { labelFailure = reply }
   private var onLabels: (@Sendable () async -> Void)?
   func beforeLabels(_ action: @Sendable @escaping () async -> Void) { onLabels = action }
+  private var failedLabel: String?
+  func failListing(_ label: String?) { failedLabel = label }
   private var pageFailure: (reply: GmailReply, lock: Bool)?
   func failPage(_ reply: GmailReply, lock: Bool = false) { pageFailure = (reply, lock) }
   private var writeFailure: GmailReply?
@@ -256,6 +258,7 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore {
         ]
       ])
     case .list(let label, let token):
+      if let label, label == failedLabel { return GmailReply(status: 503, body: "") }
       let start = try number(token ?? "0")
       if label == nil { pages.append(start) }
       if label == nil, let failure = pageFailure {

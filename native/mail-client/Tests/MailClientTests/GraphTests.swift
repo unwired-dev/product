@@ -57,12 +57,13 @@
         import {createSyntheticGraph} from './src/testing/graph-mailbox.ts'
         const graph = createSyntheticGraph({messages: \(messages), pageSize: \(pageSize), inboxName: 'Posteingang'})
         if (!\(junk)) graph.withoutFolder('junkemail')
-        graph.createFolder('Travel', graph.createFolder('Work'))
+        const travel = graph.createFolder('Travel', graph.createFolder('Work'))
         const item = graph.deliver({subject:'Itinerary', categories:['Work'],
           body:{contentType:'html', content:'<p>Synthetic body.</p><img src="cid:ordinary">'},
           attachments:[{name:'plan.pdf', contentType:'application/pdf', bytes:[1,2,3]},
             {name:'ordinary.png', contentType:'image/png', contentId:'ordinary', bytes:[4,5]}]})
         let failingArchive = false
+        let failingTravel = false
         let refuseFiles = false
         let replaceFile = false
         let deliverAfterDelta = false
@@ -99,7 +100,10 @@
             if (command === 'folder') graph.deliver({subject:'New plan', folder:graph.createFolder('Projects')})
             if (command === 'failArchive') failingArchive = true
             if (command === 'resumeArchive') failingArchive = false
-            if (failingArchive && url?.includes('archive') && url.includes('/messages')) {
+            if (command === 'trip') graph.deliver({subject:'Trip', folder:travel})
+            if (command === 'failTravel') failingTravel = true
+            if (failingArchive && url?.includes('archive') && url.includes('/messages')
+              || failingTravel && url?.includes(travel.slice(0, -1)) && url.includes('/messages')) {
               console.log(JSON.stringify({status:503,body:''}))
               continue
             }

@@ -43,7 +43,8 @@ import SwiftUI
         }
         connections.append(
           InboxConnection(
-            address: fixture.address, worker: MailboxWorker(mailbox: store, profile: "personal")
+            address: fixture.address,
+            worker: MailboxWorker(mailbox: store, profile: "personal", readsOpenedViews: false)
           ) {})
       }
       #if os(macOS)
@@ -84,7 +85,8 @@ import SwiftUI
       let mailbox = PilotMailbox(
         provider: provider, directory: directory, identifier: identifier, slot: index)
       try await mailbox.prepare(seed: seed.document, bodies: seed.bodies)
-      let worker = MailboxWorker(mailbox: mailbox, profile: "personal", now: trace.clock())
+      let worker = MailboxWorker(
+        mailbox: mailbox, profile: "personal", now: trace.clock(), readsOpenedViews: false)
       // The synthetic account has no stored Mark as Read choice. Design and performance
       // fixtures above keep their seeded read state.
       result.append(

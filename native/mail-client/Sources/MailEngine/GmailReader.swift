@@ -391,6 +391,8 @@ extension GmailReader {
     var done = false
     var restart = false
     var arrivals = [InboxMessage]()
+    // A view Gmail could not list now. It keeps its saved messages until the next synchronization.
+    var failed: String?
   }
 
   private func list(
@@ -419,7 +421,9 @@ extension GmailReader {
     return false
   }
 
-  func advance(_ state: inout InboxState, initial: Bool) async throws -> Step {
+  func advance(_ state: inout InboxState, initial: Bool, skipping failed: Set<String> = [])
+    async throws -> Step
+  {
     let checkpoint = state.checkpoint
     guard let start = checkpoint.historyId else { throw MailboxFailure.invalidated }
     if initial || checkpoint.kind == "backfill" {
@@ -437,10 +441,16 @@ extension GmailReader {
       return Step(restart: restart)
     }
 
-    if let index = state.views?.firstIndex(where: { $0.listing != nil }),
+    let listed = state.views?.firstIndex { $0.listing != nil && !failed.contains($0.label) }
+    if let index = listed,
       var view = state.views?[index], var listing = view.listing
     {
-      let restart = try await list(view.label, messages: &view.messages, listing: &listing)
+      let restart: Bool
+      do {
+        restart = try await list(view.label, messages: &view.messages, listing: &listing)
+      } catch MailboxFailure.unavailable {
+        return Step(failed: view.label)
+      }
       view.listing = restart || listing.pageToken != nil ? listing : nil
       state.views?[index] = view
       state.notificationHistoryId = state.notificationHistoryId ?? start
@@ -467,7 +477,8 @@ extension GmailReader {
     state.notificationHistoryId = String(max(UInt64(observed) ?? 0, UInt64(delta.id) ?? 0))
     state.apply(delta.ids, rows: delta.rows)
     let refill =
-      state.checkpoint.kind == "backfill" || state.views?.contains { $0.listing != nil } == true
+      state.checkpoint.kind == "backfill"
+      || state.views?.contains { $0.listing != nil && !failed.contains($0.label) } == true
     return Step(
       done: !delta.more && !refill,
       arrivals: delta.arrivals)
