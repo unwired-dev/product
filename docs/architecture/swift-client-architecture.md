@@ -1403,9 +1403,10 @@ RFC Message-ID to exactly one visible saved message in another folder.
 Replies can share a Thread, so its ID cannot establish that match. The
 encrypted Inbox window keeps the last 200 departure identities for its
 UIDVALIDITY, including messages that left before backfill. Saved history
-also supplies the identity while it retains the departed row. An older
-row without its own Message-ID, an unreadable history segment or more
-than one match leaves the external move unresolved.
+also supplies the identity while it retains the departed row. A confirmed
+expunge retires the UID from the folder window and history together.
+The lookup opens nothing if the original Message-ID is unknown, a history
+segment is unreadable, a retained folder was skipped or multiple copies match.
 
 A Thread link opens the Thread's newest saved message and then keeps that message. The window publishes the result
 beside the list rather than in it, so the Inbox loads no further pages, and

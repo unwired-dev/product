@@ -171,10 +171,16 @@ extension IMAPReader {
       let present = Set(page.present)
       let kept = known.filter { present.contains($0.uid) }
       let removed = known.filter { !present.contains($0.uid) }
-      if folder == "INBOX", let index = state.mailboxes.firstIndex(where: { $0.name == folder }) {
-        state.mailboxes[index].cache.remember(removed)
-      }
       let removedIDs = Set(removed.map(\.id))
+      // The window can lag behind history. Retire the same UIDs in both in this commit.
+      if !removedIDs.isEmpty,
+        let box = state.mailboxes.firstIndex(where: {
+          $0.name.utf8.elementsEqual(folder.utf8) && $0.cache.uidValidity == page.uidValidity
+        })
+      {
+        state.mailboxes[box].cache.remember(removed)
+        state.mailboxes[box].cache.messages.removeAll { removedIDs.contains($0.id) }
+      }
       history.bodies?.removeAll { removedIDs.contains($0) }
       if kept.isEmpty {
         history.segments.remove(at: index)

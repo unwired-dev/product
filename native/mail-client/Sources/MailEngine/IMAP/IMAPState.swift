@@ -67,7 +67,8 @@ struct IMAPState: Codable, Sendable {
     mutating func remember(_ removed: [Message]) {
       let additions = removed.compactMap { row -> Departure? in
         guard row.folder == "INBOX", row.uidValidity == uidValidity,
-          let messageID = row.messageID, isMessageID(messageID)
+          let messageID = row.messageID ?? messages.first(where: { $0.id == row.id })?.messageID,
+          isMessageID(messageID)
         else { return nil }
         return Departure(uid: row.uid, messageID: messageID)
       }

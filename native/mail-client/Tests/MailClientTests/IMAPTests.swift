@@ -322,7 +322,71 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
 
   _ = try await reopened.folder("Bin", in: inbox)
   #expect(try await locate() == nil)
+  // A partial LIST keeps Saved on disk. Its copy still makes Bin ambiguous.
+  await store.skipShared()
+  await store.expungeSource()
+  await store.reportNext(4)
+  try await reopened.refresh(allowBackfill: { false })
+  #expect(try await locate() == nil)
   await reopened.close(inbox)
+}
+
+@Test func imapLinkReconcilesAnOlderWindowWithHistory() async throws {
+  let store = IMAPFixture()
+  let worker = MailboxWorker(mailbox: store, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  _ = try await worker.folder("Saved", in: inbox)
+  let base = await store.read()
+  var state = try IMAPState.decode(base.document)
+  let index = try #require(state.mailboxes.firstIndex { $0.name == "Saved" })
+  // A v1 window from before the upgrade has no Message-ID. Backfill learns it later.
+  state.mailboxes[index].cache.messages[0].messageID = nil
+  _ = try await store.commit(
+    document: state.encoded(over: base.document), expectedRevision: base.revision)
+  try await worker.backfillStep()
+  try await worker.backfillStep()
+  await store.expungeSource()
+  try await worker.refresh(allowBackfill: { false })
+  func locate() async throws -> MailboxProjection.Row? {
+    try await worker.located("7.3.INBOX", thread: false, in: inbox)
+  }
+  #expect(try await locate()?.message.id == "9.3.Saved")
+
+  // Refresh the window, then let history confirm the expunge before the next window refresh.
+  await store.present("<reply@example.org>", uid: 3)
+  _ = try await worker.folder("Saved", in: inbox)
+  await store.expungeSource()
+  let latest = await store.read()
+  var checking = try IMAPState.decode(latest.document)
+  let pass = try #require(checking.history?.firstIndex { $0.folder == "Saved" })
+  checking.history?[pass].checking = 0
+  _ = try await store.commit(
+    document: checking.encoded(over: latest.document), expectedRevision: latest.revision)
+  try await worker.backfillStep()
+  try await worker.backfillStep()
+  #expect(try await locate() == nil)
+  await worker.close(inbox)
+}
+
+@Test func imapLinkKeepsTheIdentityOfAnAbsentQueuedSourceOutsideTheWindow() async throws {
+  let store = IMAPFixture()
+  let worker = MailboxWorker(mailbox: store, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  var snapshots = inbox.snapshots.makeAsyncIterator()
+  let original = try #require(await snapshots.next()?.rows.first)
+  try await worker.organize(.read, original, in: inbox)
+  // The flag read still finds the source, but it no longer fits the newest window.
+  await store.present("<newer@example.org>", uid: 300)
+  try await worker.refresh(allowBackfill: { false })
+  await store.expungeSource()
+  try await worker.reconnect()
+  await store.present("<reply@example.org>", uid: 8)
+  _ = try await worker.folder("Saved", in: inbox)
+  let found = try await worker.located(original.message.id, thread: false, in: inbox)
+  #expect(found?.message.id == "9.8.Saved")
+  await worker.close(inbox)
 }
 
 @Test func imapLinkRequiresReadableHistoryAndTheOriginalInboxGeneration() async throws {
