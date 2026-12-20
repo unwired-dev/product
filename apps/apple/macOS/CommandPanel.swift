@@ -101,7 +101,7 @@ struct CommandPanel: View {
       // Then each other connection of the Profile that takes a copy, under its own heading.
       for destination in inbox.moveTargets(for: target) {
         let isInbox = destination.folder.uppercased() == "INBOX"
-        let title = isInbox ? current : destination.folder
+        let title = isInbox ? current : destination.name
         guard matches(title), let heading = inbox.title(of: destination.scope) else { continue }
         rows.append(
           Entry(

@@ -599,7 +599,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
         let isInbox = destination.folder.uppercased() == "INBOX"
         rows.append(
           Command(
-            group: heading, title: isInbox ? inboxTitle : destination.folder,
+            group: heading, title: isInbox ? inboxTitle : destination.name,
             symbol: isInbox ? "tray" : "folder", shortcut: nil,
             action: { inbox.move(target, to: destination) },
             id: "copy:" + destination.scope.connection.id.rawValue + "/" + destination.folder))

@@ -181,7 +181,7 @@ struct InboxState: Codable, Sendable {
         })
     else { throw MailboxFailure.unavailable }
     let transfers = state.transfers ?? []
-    guard !graph || transfers.isEmpty, Set(transfers.map(\.id)).count == transfers.count,
+    guard Set(transfers.map(\.id)).count == transfers.count,
       Set(transfers.map(\.message.id)).count == transfers.count,
       transfers.allSatisfy({
         $0.valid && $0.owner.account == owner.account && $0.owner.connection == owner.connection

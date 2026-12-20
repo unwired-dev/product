@@ -29,6 +29,68 @@ extension RegistrationStore {
       generation: expected, gate: gate, progress: progress)
   }
 
+  // Graph's beta importMime: a non-draft message in a folder, from MIME, without sending it. This is
+  // the one place the beta API is named, so its v1.0 successor replaces only this address.
+  static let graphImportFolders = "https://graph.microsoft.com/beta/me/mailFolders/"
+
+  // A message another connection moved here, imported byte for byte into a folder ID or well-known
+  // name. Graph takes the MIME base64 encoded in one request of at most 4 MB.
+  func graphImport(
+    folder: String, message: Data, connection: String, address: String, generation: String
+  ) async throws -> [String: Any] {
+    guard Self.graphID(folder), !message.isEmpty, message.count <= Self.graphMessageLimit,
+      let url = URL(string: Self.graphImportFolders + folder + "/importMime")
+    else { throw RegistrationError.unavailable }
+    return try await graphCall(
+      url: url, method: "POST", body: message.base64EncodedData(), contentType: "text/plain",
+      connection: connection, address: address, generation: generation)
+  }
+
+  // Whether the connection's tokens grant Graph's import. Only a work or school account's
+  // administrator can grant it, so one without it asks Microsoft at most once per session, by
+  // refreshing its tokens without a prompt. A refusal leaves the saved tokens as they were, and a
+  // personal account never asks.
+  func graphImports(
+    connection id: String, address: String, gate: RegistrationOperationGate? = nil
+  ) async throws -> Bool {
+    let (credential, mailbox) = try connectedMailbox(id)
+    guard mailbox.mailProvider == .microsoftGraph, mailbox.address == address,
+      verifiedMailboxes.contains(id)
+    else { return false }
+    let microsoft = try microsoftProvider()
+    switch microsoft.importGrant(credential) {
+    case .granted: return true
+    case .never: return false
+    case .askable: guard importGrantRequests.insert(id).inserted else { return false }
+    }
+    let generation = mailboxGeneration(id)
+    guard let identity = try? await outside(gate, { try await microsoft.extendImport(credential) }),
+      microsoft.importGrant(identity.credential) == .granted
+    else { return false }
+    // Keep the new tokens only for the same connection, still holding the tokens they extend.
+    guard generation == mailboxGeneration(id), var latest = try load(),
+      latest.connection(id)?.credential == credential
+    else { return false }
+    latest.update(id) { $0.credential = identity.credential }
+    try save(latest)
+    return true
+  }
+
+  // One message's original MIME, byte for byte, of at most 40 MB: the source of a move to another
+  // connection. The bytes are never stored or logged.
+  func graphSource(
+    message: String, connection id: String, address: String, generation expected: String,
+    gate: RegistrationOperationGate? = nil
+  ) async throws -> Data {
+    let result = try await graphCall(
+      url: Self.graphURL(Self.graphMessages + "/\(message)/$value"), method: "GET", body: nil,
+      connection: id, address: address, generation: expected, gate: gate, raw: true)
+    guard result["status"] as? Int == 200, let bytes = result["data"] as? Data,
+      !bytes.isEmpty, bytes.count <= 40 * 1024 * 1024
+    else { throw PrivateInboxError.unavailable }
+    return bytes
+  }
+
   // The one Microsoft write: one message's read state, its Outlook categories, or its move to a
   // well-known folder or a folder ID. This file writes the request, so only identifiers, the read
   // state and category names cross from TypeScript.
@@ -369,7 +431,7 @@ extension RegistrationStore {
     url: URL, method: String, body: Data?, contentType: String = "application/json",
     connection id: String, address: String, generation expected: String, sending: Bool = false,
     permitted: @escaping @MainActor () -> Bool = { true }, gate: RegistrationOperationGate? = nil,
-    progress: (@Sendable (Int) -> Void)? = nil
+    progress: (@Sendable (Int) -> Void)? = nil, raw: Bool = false
   ) async throws -> [String: Any] {
     let generation = mailboxGeneration(id)
     guard generation.uuidString == expected else { throw PrivateInboxError.mailboxInvalidated }
@@ -446,6 +508,7 @@ extension RegistrationStore {
       throw RegistrationError.unavailable
     }
     guard sending || current() else { throw PrivateInboxError.mailboxInvalidated }
+    if raw { return ["status": status, "data": data] }
     return ["status": status, "body": String(decoding: data, as: UTF8.self)]
   }
 }

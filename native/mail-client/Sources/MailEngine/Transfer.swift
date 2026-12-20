@@ -13,10 +13,38 @@ struct Transfer: Codable, Equatable, Sendable {
     let epoch: String?
   }
 
-  // The destination folder before the first APPEND. Only a copy at or above `uidNext` is ours:
-  // the folder may already hold the same message, delivered to both accounts.
+  // The destination before the first copy, so a copy it already held, such as the same message
+  // delivered to both accounts, is never taken for this move's. In an IMAP folder only a copy at
+  // or above `uidNext` is ours, in Gmail only a message added after `history`, and in a Microsoft
+  // folder only a message `held` does not name.
   struct Mark: Codable, Equatable, Sendable {
-    let uidValidity, uidNext: UInt32
+    var uidValidity, uidNext: UInt32?
+    var history: String?
+    var held: [String]?
+
+    var valid: Bool {
+      switch (uidValidity, uidNext, history, held) {
+      case (let validity?, let next?, nil, nil): validity > 0 && next > 0
+      case (nil, nil, let history?, nil): UInt64(history) != nil
+      case (nil, nil, nil, let held?): held.count < 10 && held.allSatisfy(GraphReader.valid)
+      default: false
+      }
+    }
+  }
+
+  // The copy this move made: its UID in the IMAP folder, or the Gmail or Microsoft message.
+  enum Copy: Equatable, Sendable {
+    case uid(UInt32)
+    case gmail(GmailReader.Copy)
+    case graph(String)
+  }
+
+  // A completed move, until its Undo is used or replaced. `trash` names the source's Trash change.
+  struct Moved: Sendable {
+    let transfer: Transfer
+    let copy: Copy
+    let trash: UUID
+    var restored = false
   }
 
   let id: UUID
@@ -32,7 +60,7 @@ struct Transfer: Codable, Equatable, Sendable {
   var valid: Bool {
     attempts >= 0 && !destination.folder.isEmpty && destination.account == owner.account
       && destination.profile == owner.profile && destination.connection != owner.connection
-      && mark.map { $0.uidValidity > 0 && $0.uidNext > 0 } != false
+      && mark?.valid != false
   }
 }
 
@@ -69,11 +97,14 @@ final class TransferPeers: Sendable {
   }
 }
 
-private enum TransferFailure: Error { case renumbered }
+// `renumbered`: nothing can prove whether an earlier copy landed. `refused`: a definite refusal.
+private enum TransferFailure: Error { case renumbered, refused }
 
-// The destination side: an IMAP connection takes a byte-for-byte APPEND.
+// The destination side: an IMAP connection takes a byte-for-byte APPEND, Gmail and Microsoft an
+// import of the same bytes.
 extension MailboxWorker {
-  nonisolated var takesCopies: Bool { imap != nil }
+  nonisolated var isGmail: Bool { graph == nil && imap == nil && mailbox is any GmailTransport }
+  nonisolated var takesCopies: Bool { imap != nil || graph != nil || isGmail }
 
   // The same Product Account, connection generation and Profile the move was queued for.
   nonisolated func receives(_ destination: Transfer.Destination) -> Bool {
@@ -82,29 +113,57 @@ extension MailboxWorker {
       && scope.connection.epoch == destination.epoch && owner.profile == destination.profile
   }
 
-  // Selectable folders a moved message can go to, on a server whose Undo can move the copy to a
-  // trustworthy Trash. Drafts, All Mail and Trash itself are left out.
-  func copyFolders() async -> [String] {
-    guard let imap else { return [] }
+  // Graph's request limit for one message's MIME, as for sendMail.
+  static let graphImportLimit = 3_000_000
+
+  // Folders a moved message can go to, by ID and name: the Inbox and user folders or labels of
+  // Gmail and of a Microsoft account granted the import, or the selectable folders of an IMAP
+  // server whose Undo can move the copy to a trustworthy Trash. Drafts, All Mail and Trash are
+  // left out.
+  // Undo trashes a copy already made, which needs no import grant.
+  func copyFolders(importing: Bool = true) async -> [GmailLabel] {
     // A connection no window has opened reads its saved folders.
-    var saved = published?.imap
-    if saved == nil { saved = try? await read(displayOnly: true).1.imap }
-    guard let state = saved, state.capabilities?.moves == true else { return [] }
+    var saved = published
+    if saved == nil { saved = try? await read(displayOnly: true).1 }
+    guard let imap else {
+      guard takesCopies, let labels = saved?.labels else { return [] }
+      if importing, let graph, await !graph.transport.importsMIME() { return [] }
+      return [GmailLabel(id: "INBOX", name: "INBOX")] + labels
+    }
+    guard let state = saved?.imap, state.capabilities?.moves == true else { return [] }
     // A Trash chosen at setup counts as Trash even without its LIST attribute.
     let folders = state.folders.resolving(imap.transport.imapChoices)
     guard folders.unique("trash") != nil else { return [] }
     return folders.filter {
       $0.selectable && Set($0.roles).isDisjoint(with: ["drafts", "all", "trash"])
-    }.map(\.name)
+    }.map { GmailLabel(id: $0.name, name: $0.name) }
   }
 
   // Undo can still move a copy out of this folder into Trash.
   func trashes(_ folder: String) async -> Bool {
-    await copyFolders().contains { $0.utf8.elementsEqual(folder.utf8) }
+    await copyFolders(importing: false).contains { $0.id.utf8.elementsEqual(folder.utf8) }
   }
 
-  func copyMark(_ folder: String) async throws -> Transfer.Mark {
-    guard let imap else { throw MailboxFailure.invalidated }
+  func copyMark(_ folder: String, messageID: String) async throws -> Transfer.Mark {
+    if let graph {
+      // A folder Microsoft no longer has is a definite refusal.
+      guard let held = try await graph.copies(messageID, in: folder) else {
+        throw TransferFailure.refused
+      }
+      return .init(held: held)
+    }
+    guard let imap else {
+      let reader = try gmail
+      // Gmail may merge an import with a message it already holds under the same Message-ID, and
+      // a search must be able to name it, so either refuses the move before anything is copied.
+      let labels = folder == "INBOX" ? [] : try await reader.labels().map(\.id)
+      guard Self.gmailSearchable(messageID), folder == "INBOX" || labels.contains(folder) else {
+        throw TransferFailure.refused
+      }
+      let history = try await reader.profile().historyId
+      guard try await !reader.holds(messageID) else { throw TransferFailure.refused }
+      return .init(history: history)
+    }
     let selection: IMAPReader.Selection = try await imap.session { session in
       // A folder the server no longer lists is a definite refusal, not a retry.
       guard
@@ -120,9 +179,30 @@ extension MailboxWorker {
     return .init(uidValidity: selection.uidValidity, uidNext: selection.uidNext)
   }
 
-  // Our copy is a Message-ID match at or above the mark. A renumbered folder proves nothing.
-  func findCopy(_ folder: String, messageID: String, mark: Transfer.Mark) async throws -> UInt32? {
-    guard let imap else { throw MailboxFailure.invalidated }
+  // Our copy is a Message-ID match the mark does not account for. A renumbered folder or lost
+  // Gmail history proves nothing.
+  func findCopy(_ folder: String, messageID: String, mark: Transfer.Mark) async throws
+    -> Transfer.Copy?
+  {
+    if let graph {
+      guard let held = mark.held else { throw TransferFailure.renumbered }
+      guard let found = try await graph.copies(messageID, in: folder) else {
+        throw MailboxFailure.unavailable
+      }
+      let ours = found.filter { !held.contains($0) }
+      guard ours.count <= 1 else { throw TransferFailure.renumbered }
+      return ours.first.map(Transfer.Copy.graph)
+    }
+    guard let imap else {
+      guard let history = mark.history,
+        let copies = try await gmail.added(after: history, messageID: messageID),
+        copies.count <= 1
+      else { throw TransferFailure.renumbered }
+      return copies.first.map(Transfer.Copy.gmail)
+    }
+    guard let uidValidity = mark.uidValidity, let uidNext = mark.uidNext else {
+      throw TransferFailure.renumbered
+    }
     // A refused search proves nothing about an earlier APPEND: leave the move unresolved.
     let matches: IMAPReader.Matches
     do {
@@ -131,15 +211,39 @@ extension MailboxWorker {
       throw MailboxFailure.unavailable
     }
     try matches.validate(limit: 2)
-    guard matches.uidValidity == mark.uidValidity else { throw TransferFailure.renumbered }
-    return matches.uids.filter { $0 >= mark.uidNext }.min()
+    guard matches.uidValidity == uidValidity else { throw TransferFailure.renumbered }
+    return matches.uids.filter { $0 >= uidNext }.min().map(Transfer.Copy.uid)
   }
 
-  // The read state, star and received date come along; labels and the Thread stay behind.
-  func appendCopy(_ bytes: Data, to folder: String, of message: InboxMessage, mark: Transfer.Mark)
-    async throws -> UInt32?
-  {
-    guard let imap else { throw MailboxFailure.invalidated }
+  // The read state, star and received date come along where the destination keeps them; labels
+  // and the Thread stay behind.
+  func appendCopy(
+    _ bytes: Data, to folder: String, of message: InboxMessage, messageID: String,
+    mark: Transfer.Mark
+  ) async throws -> Transfer.Copy? {
+    if let graph {
+      guard bytes.count <= Self.graphImportLimit,
+        let id = try await graph.importCopy(bytes, into: folder)
+      else { throw TransferFailure.refused }
+      return .graph(id)
+    }
+    guard let imap else {
+      var labels = [folder]
+      if message.unread { labels.append("UNREAD") }
+      if message.labels.contains("STARRED") { labels.append("STARRED") }
+      guard let copy = try await gmail.importCopy(bytes, labels: labels) else {
+        throw TransferFailure.refused
+      }
+      // Gmail may merge an import with a message it already held that its search missed, and
+      // name that one, so the reply counts only as a message added after the mark.
+      guard let history = mark.history,
+        try await gmail.added(after: history, messageID: messageID)?.contains(copy) == true
+      else { throw TransferFailure.renumbered }
+      return .gmail(copy)
+    }
+    guard let uidValidity = mark.uidValidity, let uidNext = mark.uidNext else {
+      throw TransferFailure.renumbered
+    }
     var flags = [IMAPRequest.Flag]()
     if !message.unread { flags.append(.seen) }
     if message.labels.contains("STARRED") { flags.append(.flagged) }
@@ -150,41 +254,102 @@ extension MailboxWorker {
     let reply: Receipt = try await imap.session {
       try await $0.read(.append(folder, message: bytes, flags: flags, date: date))
     }
-    guard let uid = reply.uid, reply.uidValidity == mark.uidValidity, uid >= mark.uidNext else {
+    guard let uid = reply.uid, reply.uidValidity == uidValidity, uid >= uidNext else {
       return nil
     }
-    return uid
+    return .uid(uid)
   }
 
-  // Undo queues only the copy this move made, by its UID, for this connection's Trash.
-  func trashCopy(_ uid: UInt32, of transfer: Transfer) async throws {
-    guard let mark = transfer.mark, imap != nil else { throw MailboxFailure.invalidated }
-    let folder = transfer.destination.folder
-    let message = transfer.message
-    let copy = IMAPState.Message(
-      id: "\(mark.uidValidity).\(uid).\(folder)", folder: folder, uidValidity: mark.uidValidity,
-      uid: uid, sender: message.sender, address: message.address, subject: message.subject,
-      preview: message.preview, receivedAt: message.receivedAt, unread: message.unread)
-    try await changeIMAP { state in
-      try state.enqueue(
-        .trash, id: UUID(), message: copy, owner: owner,
-        choices: imap?.transport.imapChoices ?? [:])
+  // Microsoft imports a message unread; a read source makes its copy read too. It repeats safely.
+  func settleCopy(_ copy: Transfer.Copy, of message: InboxMessage) async throws {
+    guard case .graph(let id) = copy, let graph, !message.unread else { return }
+    guard try await graph.request(.readState(message: id, read: true)).status == 200 else {
+      throw MailboxFailure.unavailable
     }
+  }
+
+  // Undo queues only the copy this move made, by its UID or provider ID, for this connection's
+  // Trash. It takes the copy as the destination lists it, so the change names the row a refresh
+  // caches. A copy that is gone, or has left the folder, needs nothing.
+  func trashCopy(_ made: Transfer.Copy, of transfer: Transfer) async throws {
+    let folder = transfer.destination.folder
+    if case .uid(let uid) = made {
+      guard let uidValidity = transfer.mark?.uidValidity, imap != nil else {
+        throw MailboxFailure.invalidated
+      }
+      let message = transfer.message
+      let copy = IMAPState.Message(
+        id: "\(uidValidity).\(uid).\(folder)", folder: folder, uidValidity: uidValidity,
+        uid: uid, sender: message.sender, address: message.address, subject: message.subject,
+        preview: message.preview, receivedAt: message.receivedAt, unread: message.unread)
+      return try await changeIMAP { state in
+        try state.enqueue(
+          .trash, id: UUID(), message: copy, owner: owner,
+          choices: imap?.transport.imapChoices ?? [:])
+      }
+    }
+    let state = try await read().1
+    func cached(_ id: String) -> InboxMessage? {
+      state.messages.first { $0.id == id }
+        ?? state.views?.lazy.compactMap { $0.messages.first { $0.id == id } }.first
+    }
+    let message: InboxMessage?
+    switch made {
+    case .gmail(let copy):
+      guard isGmail else { throw MailboxFailure.invalidated }
+      if let row = cached(copy.id) {
+        message = row
+      } else {
+        message = try await gmail.message(copy.id)
+      }
+      guard message.map({ $0.thread == copy.thread }) != false else {
+        throw MailboxFailure.invalidated
+      }
+    case .graph(let id):
+      guard let graph else { throw MailboxFailure.invalidated }
+      if roles.isEmpty { roles = try await graph.discover() }
+      if let row = cached(id) {
+        message = row
+      } else {
+        message = try await graph.changed([id], view: folder, roles: roles).first
+      }
+    case .uid: throw MailboxFailure.invalidated
+    }
+    guard let message else { return }
+    try await update { state in
+      try state.validate(message)
+      state.pending =
+        (state.pending ?? []) + [
+          Pending(id: UUID(), owner: owner, message: message, action: .init(GmailAction.trash))
+        ]
+    }
+  }
+
+  // A Message-ID that a Gmail search names exactly.
+  static func gmailSearchable(_ id: String) -> Bool {
+    id.wholeMatch(of: #/[A-Za-z0-9._%+=-]+@[A-Za-z0-9._%+=-]+/#) != nil
   }
 }
 
-// The source side: Gmail serves a message's original bytes.
+// The source side: Gmail and Microsoft serve a message's original bytes, and IMAP its source.
 extension MailboxWorker {
-  nonisolated var readsSource: Bool { graph == nil && imap == nil && mailbox is any GmailSource }
+  nonisolated var readsSource: Bool {
+    imap != nil ? mailbox is any IMAPBodyStore : mailbox is any GmailSource
+  }
+
+  // Reads its messages' bytes and, once a copy is made, can move the source to its own Trash.
+  func sendsCopies() -> Bool { readsSource && moves(published?.imap).trash }
 
   public func transfer(
     _ row: Row, in inbox: Inbox, to target: MailboxWorker, folder: String
   ) async throws -> UUID {
     let folders = await target.copyFolders()
+    // Once the copy is made, the source must be able to go to its own Trash.
     guard readsSource, target.takesCopies, target.scope.account == scope.account,
       target.scope.connection.id != scope.connection.id, target.owner.profile == owner.profile,
       (target.scope.profile ?? owner.profile) == owner.profile,
-      folders.contains(where: { $0.utf8.elementsEqual(folder.utf8) }), !row.message.isDraft
+      folders.contains(where: { $0.id.utf8.elementsEqual(folder.utf8) }), !row.message.isDraft,
+      sendsCopies()
     else { throw MailboxFailure.invalidated }
     try validate(row, in: inbox)
     let destination = Transfer.Destination(
@@ -198,7 +363,8 @@ extension MailboxWorker {
         // Search and history rows of a message still in the Inbox resolve as well as cached ones.
         guard let message = row.current(in: state),
           message.inView("INBOX"), !message.isDraft,
-          state.pending?.contains(where: { $0.message.id == message.id }) != true
+          state.pending?.contains(where: { $0.message.id == message.id }) != true,
+          state.imap?.pending?.contains(where: { $0.message.id == message.id }) != true
         else { throw MailboxFailure.invalidated }
         let item = Transfer(id: id, owner: owner, message: message, destination: destination)
         guard item.valid else { throw MailboxFailure.invalidated }
@@ -211,20 +377,25 @@ extension MailboxWorker {
     return id
   }
 
-  // Before an APPEND could have been sent, Undo drops the move. After the copy, it restores the
+  // Before a copy could have been sent, Undo drops the move. After the copy, it restores the
   // source from Trash and queues our copy for the destination's Trash. Nothing is expunged.
   func permitsTransferUndo(_ id: UUID) async -> Bool {
     if let done = moved[id] {
       guard let target = TransferPeers.shared.worker(done.transfer.destination),
         target.receives(done.transfer.destination)
       else { return false }
+      if imap != nil, !done.restored,
+        (try? await read().1.imap?.permits(done.trash, original: done.transfer.message)) != true
+      {
+        return false
+      }
       return await target.trashes(done.transfer.destination.folder)
     }
     return (try? await read().1.transfers?.contains { $0.id == id && $0.mark == nil }) == true
   }
 
   func undoTransfer(_ id: UUID) async throws {
-    guard let done = moved[id] else {
+    guard var done = moved[id] else {
       try await update { state in
         guard let index = state.transfers?.firstIndex(where: { $0.id == id && $0.mark == nil })
         else { throw MailboxFailure.invalidated }
@@ -237,17 +408,26 @@ extension MailboxWorker {
     guard let target = TransferPeers.shared.worker(transfer.destination),
       target.receives(transfer.destination), await target.trashes(transfer.destination.folder)
     else { throw MailboxFailure.unavailable }
-    try await update { state in
-      try state.validate(transfer.message)
-      state.pending =
-        (state.pending ?? []) + [
-          Pending(
-            id: UUID(), owner: owner, message: transfer.message,
-            action: .init(kind: .restore, add: ["INBOX"], remove: ["TRASH"]))
-        ]
+    if !done.restored {
+      try await update { state in
+        if var current = state.imap {
+          _ = try current.undo(done.trash, original: transfer.message, owner: owner, spam: false)
+          state = current.snapshot()
+          return
+        }
+        try state.validate(transfer.message)
+        state.pending =
+          (state.pending ?? []) + [
+            Pending(
+              id: UUID(), owner: owner, message: transfer.message,
+              action: .init(kind: .restore, add: ["INBOX"], remove: ["TRASH"]))
+          ]
+      }
+      // A failure below leaves the Undo available, and it then only trashes the copy.
+      done.restored = true
+      moved[id] = done
     }
-    // A failure here leaves the Undo available: a second restore of a restored message is a no-op.
-    try await target.trashCopy(done.uid, of: transfer)
+    try await target.trashCopy(done.copy, of: transfer)
     moved[id] = nil
   }
 
@@ -290,7 +470,7 @@ extension MailboxWorker {
       } catch is CancellationError {
         throw CancellationError()
       } catch {
-        // The attempt is recorded. The next reconnect reconciles before any new APPEND.
+        // The attempt is recorded. The next reconnect reconciles before any new copy.
       }
     }
   }
@@ -313,56 +493,86 @@ extension MailboxWorker {
     }
   }
 
+  // Each attempt reads the source again, through its own provider. The bytes stay in memory.
+  private func sourceBytes(_ message: InboxMessage) async throws -> Data {
+    guard imap != nil else {
+      guard let source = mailbox as? any GmailSource else { throw MailboxFailure.invalidated }
+      return try await source.source(id: message.id)
+    }
+    guard let store = mailbox as? any IMAPBodyStore, let original = IMAPState.message(message)
+    else { throw MailboxFailure.invalidated }
+    let id = IMAPMessageID(
+      scope: scope, folder: original.folder, uidValidity: original.uidValidity, uid: original.uid)
+    return try await store.source().read(id).bytes
+  }
+
   private func run(_ transfer: Transfer, into target: MailboxWorker) async throws {
     let destination = transfer.destination
     guard target.receives(destination) else { return try await refuse(transfer) }
     var item = transfer
     item.attempts += 1
     try await replace(transfer, with: item)
-    guard let source = mailbox as? any GmailSource else { throw MailboxFailure.invalidated }
-    let bytes = try await source.source(id: item.message.id)
+    let bytes = try await sourceBytes(item.message)
     guard let messageID = Self.transferID(bytes) else { return try await refuse(item) }
     let folder = destination.folder
-    var uid: UInt32?
+    var copy: Transfer.Copy?
     do {
       if let mark = item.mark {
-        uid = try await target.findCopy(folder, messageID: messageID, mark: mark)
+        copy = try await target.findCopy(folder, messageID: messageID, mark: mark)
       } else {
         let marked = item
-        item.mark = try await target.copyMark(folder)
+        item.mark = try await target.copyMark(folder, messageID: messageID)
         try await replace(marked, with: item)
       }
       guard let mark = item.mark else { throw MailboxFailure.invalidated }
-      if uid == nil {
-        uid = try await target.appendCopy(bytes, to: folder, of: item.message, mark: mark)
-        if uid == nil { uid = try await target.findCopy(folder, messageID: messageID, mark: mark) }
+      if copy == nil {
+        copy = try await target.appendCopy(
+          bytes, to: folder, of: item.message, messageID: messageID, mark: mark)
+        if copy == nil {
+          copy = try await target.findCopy(folder, messageID: messageID, mark: mark)
+        }
       }
     } catch TransferFailure.renumbered {
       let renumbered = item
       item.blocked = true
       return try await replace(renumbered, with: item)
-    } catch IMAPFailure.missingFolder, IMAPFailure.rejected {
-      // A definite refusal: the server took nothing, and the source stays where it was.
+    } catch IMAPFailure.missingFolder, IMAPFailure.rejected, TransferFailure.refused {
+      // A definite refusal: the destination took nothing, and the source stays where it was.
       return try await refuse(item)
     }
-    guard let uid else { throw MailboxFailure.unavailable }
+    guard let copy else { throw MailboxFailure.unavailable }
+    try await target.settleCopy(copy, of: item.message)
+    let trash = UUID()
     try await update { state in
       guard let index = state.transfers?.firstIndex(of: item) else {
         throw MailboxFailure.invalidated
       }
       state.transfers?.remove(at: index)
+      if var current = state.imap {
+        guard
+          let original = current.cache(item.message.imapFolder)?.messages.first(where: {
+            $0.id == item.message.id
+          }) ?? IMAPState.message(item.message)
+        else { throw MailboxFailure.invalidated }
+        try current.enqueue(
+          .trash, id: trash, message: original, owner: owner,
+          choices: imap?.transport.imapChoices ?? [:])
+        current.transfers = state.transfers
+        state = current.snapshot()
+        return
+      }
       let message = state.messages.first(where: item.message.identifies) ?? item.message
       try state.validate(message)
       state.pending =
         (state.pending ?? []) + [
-          Pending(id: UUID(), owner: owner, message: message, action: .init(GmailAction.trash))
+          Pending(id: trash, owner: owner, message: message, action: .init(GmailAction.trash))
         ]
     }
-    moved[item.id] = (item, uid)
+    moved[item.id] = .init(transfer: item, copy: copy, trash: trash)
     refusalOrigins[item.id] = nil
   }
 
-  // Exactly one Message-ID that an IMAP search can carry; otherwise no copy can be proven ours.
+  // Exactly one Message-ID that a provider search can carry; otherwise no copy can be proven ours.
   static func transferID(_ bytes: Data) -> String? {
     guard let raw = (try? MIMEMessage(bytes: bytes))?.headers.messageId,
       let id = MIMEHeaders.unfolded(raw)?.trimmingCharacters(in: .whitespaces), isMessageID(id)
@@ -373,5 +583,48 @@ extension MailboxWorker {
         != nil, bare.count <= 300
     else { return nil }
     return bare
+  }
+}
+
+extension IMAPState {
+  // The IMAP message an Inbox row names: its ID is UIDVALIDITY, UID and folder.
+  static func message(_ row: InboxMessage) -> Message? {
+    let parts = row.id.split(separator: ".", maxSplits: 2)
+    guard parts.count == 3, let validity = UInt32(parts[0]), let uid = UInt32(parts[1]) else {
+      return nil
+    }
+    let message = Message(
+      id: row.id, folder: String(parts[2]), uidValidity: validity, uid: uid, sender: row.sender,
+      address: row.address, subject: row.subject, preview: row.preview,
+      receivedAt: row.receivedAt, unread: row.unread)
+    return message.valid ? message : nil
+  }
+}
+
+// Microsoft as a destination. Graph's import is a beta API that only the vault calls.
+extension GraphReader {
+  // This folder's messages with the Message-ID, at most nine. Nil when the folder is gone.
+  func copies(_ messageID: String, in folder: String) async throws -> [String]? {
+    let quoted = "internetMessageId eq '<\(messageID.replacing("'", with: "''"))>'"
+    guard let filter = quoted.addingPercentEncoding(withAllowedCharacters: .alphanumerics) else {
+      throw MailboxFailure.unavailable
+    }
+    let reply = try await request(
+      .read(Self.root + Self.path(folder) + "/messages?$select=id&$top=10&$filter=" + filter))
+    if reply.status == 404 { return nil }
+    let page: Page<ID> = try decode(reply)
+    guard page.next == nil, page.value.count < 10, page.value.allSatisfy({ Self.valid($0.id) })
+    else { throw MailboxFailure.unavailable }
+    return page.value.map(\.id)
+  }
+
+  // Nil is a definite refusal: Microsoft imported nothing.
+  func importCopy(_ bytes: Data, into folder: String) async throws -> String? {
+    let reply = try await request(
+      .importMIME(folder: Self.roles[folder] ?? folder, message: bytes))
+    if [400, 404, 413].contains(reply.status) { return nil }
+    let value: ID = try decode(reply, status: 201)
+    guard Self.valid(value.id) else { throw MailboxFailure.unavailable }
+    return value.id
   }
 }

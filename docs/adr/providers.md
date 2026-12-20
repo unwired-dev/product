@@ -50,7 +50,14 @@ transaction.
 - **What moves.** The original bytes move unchanged: headers, body and
   attachments, including 8-bit content that is not UTF-8. Read state and the
   star become the destination's `\Seen` and `\Flagged` flags, and the received
-  date becomes its `INTERNALDATE`. Labels, categories, other folder
+  date becomes its `INTERNALDATE`. Gmail takes the read state and star as its
+  `UNREAD` and `STARRED` labels, and its date from the message's `Date` header,
+  the one date its import accepts besides the moment of import. Microsoft
+  takes the read state; Unwired shows no star for Microsoft mail, so none
+  comes along. Its received date is the moment of the move, because the
+  import cannot set one, while the sent date comes from the `Date` header.
+  Microsoft takes messages of at most 3 MB, within Graph's 4 MB request
+  limit; a larger one is refused. Labels, categories, other folder
   memberships and the Thread stay with the source
   ([ADR 0009](#adr-0009-keep-thread-identity-scoped-to-one-mailbox-connection)).
   So do product-owned state such as Pins. Drafts are not offered.
@@ -66,6 +73,24 @@ transaction.
   `Message-ID` and a UID at or above the recorded `UIDNEXT`, or when the
   server's `APPENDUID` names it. A copy the destination already held, such as
   the same message delivered to both accounts, is never mistaken for it.
+  The other destinations follow the same rule
+  ([#4392](https://github.com/unwired-dev/product/issues/4392)):
+  - **Gmail** imports the bytes with `messages.import`, which the existing
+    `gmail.modify` grant covers. Before the import the action records Gmail's
+    history ID. A copy counts as this move's only when Gmail's history lists it
+    as added after that ID with the same `Message-ID`; the import's reply names
+    which one, and a reply naming any other message stops the move. Gmail may
+    merge an import with a message it already holds
+    under the same `Message-ID`, so a Gmail account that holds one anywhere,
+    Spam and Trash included, refuses the move before anything is imported. So
+    does a `Message-ID` a Gmail search cannot name exactly. History Gmail no
+    longer keeps proves nothing, as a changed `UIDVALIDITY` does.
+  - **Microsoft** imports the bytes into the folder with Graph's `importMime`,
+    which makes a delivered, non-draft message without sending it. Before the
+    import the action records the IDs of the folder's messages with the same
+    `Message-ID`. A copy counts as this move's only when the import's reply
+    names it, or it is the one such message in the folder that the record
+    does not name.
 - **Failure and partial copies.** An interrupted or ambiguous attempt
   reconciles before it retries: if the destination holds this move's copy, it
   is not appended again and the source is trashed once. A changed
@@ -78,10 +103,10 @@ transaction.
   usable `Message-ID`) appends nothing, returns the message and reports the
   failure. Only the source queue waits on a blocked move; the destination's
   queue continues.
-- **Undo.** Until an APPEND may have been sent, Undo removes the queued move
+- **Undo.** Until a copy may have been sent, Undo removes the queued move
   without a provider call. After the move completes, Undo queues the source
   message's return from Trash, then queues this move's copy, named by its
-  recorded UID, for the destination's Trash. It never touches another copy,
+  recorded UID or provider message ID, for the destination's Trash. It never touches another copy,
   and nothing is expunged. While a copy is being made, Undo is unavailable.
 - **Privacy.** The bytes travel from the device to the destination provider
   over that connection's authenticated TLS session. They never reach Convex
@@ -98,9 +123,29 @@ transaction.
   ([ADR 0011](#adr-0011-preserve-provider-native-mail-adapters)): the source
   reads original bytes and the destination accepts a byte-exact APPEND with
   flags and date, and can move the copy to a trustworthy Trash for Undo. A
-  destination's Drafts, All Mail and Trash are not offered. Gmail sources and IMAP destinations, such as iCloud, ship
-  first. Gmail and Microsoft destinations and IMAP and Microsoft sources follow
-  in [#4392](https://github.com/unwired-dev/product/issues/4392).
+  destination's Drafts, All Mail and Trash are not offered. Every source
+  reads the original bytes through its own provider: Gmail's raw format,
+  Microsoft's MIME from `GET /messages/{id}/$value`, and the IMAP message
+  source. An IMAP source keeps the move in its own encrypted document and
+  goes to its Trash through the IMAP action queue once the copy is proven.
+  Destinations are IMAP folders, Gmail's Inbox and user labels, and a
+  Microsoft account's Inbox and own folders.
+- **Microsoft destinations (owner decision, 2026-12-20).** Graph's
+  `importMime` is a beta API: Microsoft does not support beta APIs in
+  production, offers it only in its global cloud and may change it. Only one
+  vault adapter calls it, so its v1.0 successor replaces one address. It needs
+  the delegated `Mail-Advanced.ReadWrite` scope, which only a tenant
+  administrator can grant and which personal Microsoft accounts cannot hold.
+  Sign-in and reauthorization keep asking for the same scopes as before, so
+  nothing they do changes or fails. A work or school connection without the
+  scope asks Microsoft for it at most once per app session, by refreshing its
+  tokens without a prompt; this succeeds only once an administrator has
+  consented for the app. A refusal leaves the saved tokens and mail access as
+  they were. A refresh keeps the scope once granted, and drops it without a
+  prompt if the administrator withdraws it. A Microsoft connection's folders
+  are offered as destinations only while its tokens hold the scope and
+  `Mail.ReadWrite`, so a personal account's never are. Undo of a finished move
+  trashes the copy with `Mail.ReadWrite` alone.
 
 ## ADR 0031: Refresh On-Premises Exchange Connection OAuth authorization on device
 

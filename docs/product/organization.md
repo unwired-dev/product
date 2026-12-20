@@ -48,7 +48,7 @@ Interruption and protection terms are defined in the [privacy and sync glossary]
 - Each **Mail View** badge shows the selected mailbox scope's unread-Thread count capped at 99+; a Thread counts once in each matching view when any of its messages is unread
 - One global **Mail View** configuration applies across all mailboxes; changing the selected mailbox changes only the view's message scope
 - **Mail View** configuration is a **Mail Workflow Preference** synchronized through **Private Sync**
-- The selected mailbox and **Mail View** are transient device-local navigation state; a new application session starts in Unified Inbox with Important selected
+- The selected mailbox and **Mail View** are transient device-local navigation state; a new application session starts in Unified Inbox with the **All Messages Mail View** selected, as the approved Inbox frames show
 - The interface uses an Apple-native, content-first visual system that respects the device's System, Light, or Dark appearance preference and renders coherently in either appearance
 - Mail lists and reading surfaces use a flat hierarchy with separators rather than nested cards; typography prioritizes sender, subject, and preview in that order
 - By default, each Thread-list row presents sender and time first, subject second, and a single-line preview plus only essential attachment, pin, Category, and source-connection status third; existing density and zero-through-three-line preview preferences preserve that hierarchy and retain each person's saved choice

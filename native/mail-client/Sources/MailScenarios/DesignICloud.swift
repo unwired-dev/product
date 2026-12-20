@@ -2,8 +2,9 @@ import Foundation
 import MailDomain
 
 /// The Personal Profile's iCloud mailbox in the Mac design frames: an IMAP server with an Inbox,
-/// Family and Trash that accepts moved messages. Kept in memory; only the provider is simulated.
-public actor DesignICloud: IMAPTransport, GmailHistoryStore {
+/// Family and Trash that accepts moved messages and serves its own messages' sources, so they can
+/// move to Gmail. Kept in memory; only the provider is simulated.
+public actor DesignICloud: IMAPTransport, GmailHistoryStore, IMAPBodyStore, MessageSource {
   public nonisolated let scope: MailboxScope
   public nonisolated let isIMAP = true
   public nonisolated let imapChoices: [String: String] = [:]
@@ -67,6 +68,25 @@ public actor DesignICloud: IMAPTransport, GmailHistoryStore {
   }
 
   public func closeIMAP(_ session: IMAPSession.ID) {}
+
+  public func source() -> any MessageSource { self }
+  public func validate() {}
+
+  public func read(_ message: IMAPMessageID) throws(MailboxFailure) -> MIMEInput {
+    guard message.scope == scope,
+      let row = inbox.first(where: { $0["uid"] as? Int == Int(message.uid) }),
+      let id = row["messageId"] as? String, let subject = row["subject"] as? String
+    else { throw .unavailable }
+    let bytes = Data(
+      "Message-ID: \(id)\r\nFrom: \(row["address"] ?? "")\r\nSubject: \(subject)\r\n\r\n\r\n".utf8)
+    do { return try MIMEInput(message: message, bytes: bytes) } catch { throw .unavailable }
+  }
+
+  public func save(name: String, bytes: Data, message: String, protecting: Set<String>)
+    throws(MailboxFailure) -> String
+  { throw .unavailable }
+
+  public func discard(_ file: String) {}
 
   public func imap(_ request: IMAPRequest, session: IMAPSession.ID?) async throws -> Data {
     func json(_ value: [String: Any]) throws -> Data {
