@@ -1083,8 +1083,9 @@ announced and the window keeps its latest Undo. A change the person makes while
 the read is saved and sent waits for it, so the read's commits cannot make that
 change stale. After 2 seconds counts only time with the app active, and returning
 starts it again. An opening ends once it marks or sees the message read, in any
-window; selecting the open message again keeps it, so Mark as Unread stands. The synthetic pilot has no stored choice and
-marks immediately; its design, fixture and performance mailboxes keep their
+window. Selecting the open message again keeps it, so Mark as Unread stands.
+The interactive synthetic pilot follows the choice in Reading for the rest
+of the session. Its design, fixture and performance mailboxes keep their
 seeded read state.
 
 [Invitation responses](../../native/mail-client/Sources/MailEngine/Reader/InvitationResponses.swift)

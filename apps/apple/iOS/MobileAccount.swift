@@ -1218,10 +1218,15 @@
             case .reading:
               #if REGISTRATION
                 let model = session.markReadSettings(for: account.account)
+                let readingProfiles = profiles(account)
               #else
                 let model = sampleReading
+                // The pilot mailbox worker opens Personal messages under "personal".
+                let readingProfiles = profiles(account).map {
+                  (id: $0.id == "default" ? "personal" : $0.id, name: $0.name)
+                }
               #endif
-              ReadingSettings(profiles: profiles(account), model: model, regular: regular)
+              ReadingSettings(profiles: readingProfiles, model: model, regular: regular)
             case .profiles:
               group(Page.profiles.title) {
                 ForEach(profiles(account), id: \.id) { profile in
