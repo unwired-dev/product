@@ -109,6 +109,7 @@ public final class PrivateInboxStore: Sendable {
 
   struct Staging: Sendable {
     let temporary: URL
+    var other: PrivateInboxStore?
     var recoveryKeyExports: URL {
       temporary.appending(path: "RecoveryKeyExports", directoryHint: .isDirectory)
     }
@@ -178,6 +179,8 @@ public final class PrivateInboxStore: Sendable {
       mailExportStaging, attachments,
     ]
     #if os(iOS)
+      // A rollback to Expo can leave previews behind in the original directory.
+      if let other = staging.other { urls += [other.mailExportStaging, other.attachments] }
       // expo-print's rendered PDFs are staged here before Export as PDF.
       urls.append(URL.cachesDirectory.appending(path: "Print", directoryHint: .isDirectory))
     #endif

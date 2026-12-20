@@ -121,6 +121,29 @@ extension PrivateInboxTests {
     try #require(identifier == "dev.unwired.storage-probe.StorageHost")
     // Keychain items can outlive an install. Distinguish an unreadable registration from
     // an empty one with an orphaned mailbox key. Neither may be reset to admit a writer.
+    #if os(iOS)
+      let selection = DeviceKeychain(service: identifier + ".swift-storage")
+      let cache = URL.applicationSupportDirectory.appending(path: identifier + ".swift").appending(
+        path: "PrivateInbox")
+      try #require(!FileManager.default.fileExists(atPath: cache.path))
+      do {
+        try selection.insert(Data([0]), account: "separate")
+        defer {
+          try? selection.remove("separate")
+          try? FileManager.default.removeItem(at: cache)
+        }
+        let previews = cache.appending(path: "attachments")
+        try FileManager.default.createDirectory(at: previews, withIntermediateDirectories: true)
+        try Data([1]).write(to: previews.appending(path: "preview"))
+        await #expect(throws: AppleSession.StartupFailure.keychain) {
+          try await AppleSession(
+            window: { nil }, signedOut: { Issue.record("Opened an unselected account") },
+            withdrawNotifications: { _ in })
+        }
+        #expect(!AppleSession.canSeparate)
+        #expect(!FileManager.default.fileExists(atPath: previews.path))
+      }
+    #endif
     let malformed = Data([1])
     for (service, account, failure) in [
       (".google-registration", "registration", AppleSession.StartupFailure.registration),
@@ -148,7 +171,6 @@ extension PrivateInboxTests {
       try #require(!FileManager.default.fileExists(atPath: legacy.path))
       let registration = DeviceKeychain(service: identifier + ".google-registration")
       let database = DeviceKeychain(service: identifier + ".private-inbox.database")
-      let selection = DeviceKeychain(service: identifier + ".swift-storage")
       let receipt = try JSONEncoder().encode(
         SavedRegistration(
           deployment: "https://previous.invalid", clientID: "previous",
@@ -174,6 +196,10 @@ extension PrivateInboxTests {
       #expect(try selection.read("separate") == nil)
       try #require(AppleSession.canSeparate)
       try await AppleSession.useSeparateStorage()
+      // A rollback can leave a plaintext export after the storage choice was saved.
+      let export = original.mailExportStaging
+      try FileManager.default.createDirectory(at: export, withIntermediateDirectories: true)
+      try Data([1]).write(to: export.appending(path: "message"))
     #endif
     let adapter = try await AppleSession(window: { nil }, withdrawNotifications: { _ in })
     #expect(try adapter.state() == .signedOut(nil))
@@ -184,8 +210,7 @@ extension PrivateInboxTests {
       #expect(try registration.read("registration") == receipt)
       #expect(try Data(contentsOf: file) == before)
       #expect(try original.openDraftDocument(owner: "synthetic").document == document)
-      let cache = URL.applicationSupportDirectory.appending(path: identifier + ".swift").appending(
-        path: "PrivateInbox")
+      #expect(!FileManager.default.fileExists(atPath: export.path))
       #expect(!FileManager.default.fileExists(atPath: cache.path))
     #endif
   }

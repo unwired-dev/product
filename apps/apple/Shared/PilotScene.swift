@@ -234,12 +234,13 @@ import SwiftUI
         guard adapter == nil, mobile.startupFailure != nil else { return }
         do {
           try await AppleSession.useSeparateStorage()
+          AppleSession.withdrawNotifications(nil)
           mobile.startupFailure = nil
           reactivate()
         } catch {
           guard adapter == nil else { return }
           guard UIApplication.shared.isProtectedDataAvailable else { mobile.lock(); return }
-          mobile.openFailed(.keychain, signedOut: false)
+          mobile.openFailed(.keychain, signedOut: mobile.state == .signedOut(nil))
           reporting.record(SessionFailure.unavailable)
         }
       }

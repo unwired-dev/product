@@ -49,8 +49,9 @@ mail without clearing the Keychain registration.
 
 On iPhone and iPad, **Use Separate Storage** is available after a failed open
 and before a writer is admitted. Confirming starts sign-in in a separate
-directory with separate Keychain services. The original account, Drafts and
-Outbox stay in place. The new store cannot display or send those messages.
+directory with separate Keychain services. The app clears prior notifications and the badge.
+Startup clears temporary exports and previews from both stores, including after
+a rollback. The original account, Drafts and Outbox stay in place. The new store cannot display or send those messages.
 Check Sent before sending again. The decision persists across launches. A
 compatible legacy build still opens the original store, including its pending
 sends. Never restore an old queue over the new one.
