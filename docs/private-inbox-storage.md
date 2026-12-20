@@ -778,12 +778,17 @@ exercise the same sandbox boundary as the Mac application. The probe host also
 holds network client and server entitlements for the loopback fixtures, and both
 probe hosts run the tests that require an entitled Keychain host.
 A plain `swift test` runner has no application Keychain entitlement; use the
-hosted suite. The runner owns a fresh iOS 27 Simulator for each mobile run
-(`ios` selects iPhone, `ipad` selects iPad), retries recognized
-infrastructure failure or zero-test success once, rejects test failures, and
-cleans up its Simulator and build directory. Results remain under
-`artifacts/private-inbox/`. The Mobile CI native job runs the iPhone suite and
-uploads its evidence. Run all three hosts for [Swift Gmail qualification](architecture/swift-client-architecture.md#gmail-beta-qualification).
+hosted suite. The runner retries the build once if SwiftPM times out downloading
+a binary target. Other build failures stop the run.
+
+Each mobile attempt uses a fresh iOS 27 Simulator (`ios` selects iPhone,
+`ipad` selects iPad). If Xcode loses the booted destination before tests start,
+the runner reuses the build and tries once more on a new Simulator. The same
+single retry covers a missing testmanagerd socket, a CoreSimulator disconnect
+or a successful exit with zero tests. Test failures are final. The runner
+removes its Simulators and build directory and keeps the logs and results in
+`artifacts/private-inbox/`. The Native storage checks job runs the iPhone suite
+and uploads its evidence. Run all three hosts for [Swift Gmail qualification](architecture/swift-client-architecture.md#gmail-beta-qualification).
 
 The existing mobile XCTest journey now marks a message read, terminates the app,
 relaunches the packaged binary and verifies the restored read state on iPhone and
