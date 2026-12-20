@@ -404,9 +404,9 @@
         unavailable = false
         guard let runtime = installation.runtime else { return }
         do {
-          guard let adapter = session.adapter, case .account(let active) = installation.state else {
-            return
-          }
+          guard let adapter = session.adapter, case .account(let active) = installation.state,
+            let reading = session.markReadSettings(for: active.account)
+          else { return }
           let connections = try runtime.workers.map { worker in
             let identity = try adapter.identity(in: worker.scope)
             let mailbox = active.mailboxes.first { $0.id == worker.scope.connection.id }
@@ -415,7 +415,7 @@
               providerLabel: session.providerName(mailbox, address: identity.address),
               previousAliases: identity.previousAliases,
               assistance: session.assistance,
-              readOnOpen: ReadOnOpen(PreferenceStore(adapter, account: worker.scope.account))
+              readOnOpen: reading.readOnOpen
             ) {}
           }
           guard let first = runtime.workers.first else { return }
@@ -439,7 +439,7 @@
             let offline: @Sendable () -> any RemoteImages = { OfflineImages() }
             scene = MobileScene(
               connections: mailboxes, drafts: Self.drafts, outbox: nil, catalog: catalog,
-              pins: Self.pins, settings: Self.mode != nil, savePDF: saveMessagePDF,
+              pins: Self.pins, settings: true, savePDF: saveMessagePDF,
               transfer: Self.mode == nil ? nil : offline)
             if settings { scene?.account = true }
             if Self.mode == "offer" { offer = .gmail }

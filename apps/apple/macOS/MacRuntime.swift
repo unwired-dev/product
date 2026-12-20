@@ -86,7 +86,8 @@ import Observation
                     provider: "mailProviders." + $0.provider,
                     needsSignIn: false)
                 }),
-            startupProfile: "personal", places: storage.places, collections: storage)
+            startupProfile: "personal", places: storage.places, reading: sampleReading,
+            collections: storage)
           // The populated frames show two Saved Searches in Personal.
           if MacInboxFixture.seedsDrafts(for: scopes), let saved = created.collections["personal"],
             (try? await saved.searches())?.isEmpty == true
@@ -197,6 +198,9 @@ import Observation
           mail.synchronizeCollections()
           return
         }
+        guard let reading = session.markReadSettings(for: account) else {
+          throw MailboxFailure.invalidated
+        }
         let windows = try adapter.macWindows(account: account)
         let profiles = MacProfiles(list, accounts: accounts, catalog: UnwiredMac.shared.catalog) {
           [weak self] in
@@ -209,7 +213,7 @@ import Observation
           return InboxConnection(
             address: try windows.address(worker.scope), worker: worker,
             assistance: session.assistance,
-            readOnOpen: ReadOnOpen(PreferenceStore(adapter, account: account))
+            readOnOpen: reading.readOnOpen
           ) {
             session.activate()
           }
@@ -219,7 +223,7 @@ import Observation
           MacMail(
             refresh: refresh, connections: connections, identities: windows.identities,
             profiles: profiles, startupProfile: "default",
-            places: windows.places,
+            places: windows.places, reading: reading,
             collections: try adapter.collections(account: account), assistance: session.assistance))
         refresh.drafts.adopt(unsaved)
         unsaved = []
@@ -275,6 +279,7 @@ import Observation
   let connections: [InboxConnection]
   let senders: MacSenders
   let profiles: MacProfiles
+  let reading: MarkReadSettings?
   private let fallback: String
   private var startupKey: String {
     "dev.unwired.preference.startup-profile:" + refresh.accountID
@@ -296,7 +301,8 @@ import Observation
   fileprivate init(
     refresh: RefreshCoordinator, connections: [InboxConnection], identities: [MacIdentity],
     profiles: MacProfiles,
-    startupProfile: String, places: MacWindowPlaces, collections: any CollectionOperations,
+    startupProfile: String, places: MacWindowPlaces, reading: MarkReadSettings?,
+    collections: any CollectionOperations,
     assistance: AssistanceSettings? = nil
   ) {
     collectionOperations = collections
@@ -305,6 +311,7 @@ import Observation
     senders = MacSenders(
       connections: connections, identities: identities, outbox: refresh.outbox)
     self.profiles = profiles
+    self.reading = reading
     fallback = startupProfile
     self.places = places
     self.assistance = assistance

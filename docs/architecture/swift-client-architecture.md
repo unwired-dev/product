@@ -243,8 +243,16 @@ File transfers release the session gate during network waits and recheck the loc
 revision before saving. A conflicting write defers that step while other files
 continue. Registration commands wait for restoration to finish.
 
+[MarkReadSettings](../../native/mail-client/Sources/MailPresentation/MarkReadSettings.swift)
+shares each Profile’s Mark as Read choice across the account’s windows on iPhone,
+iPad and Mac. It shows an edit immediately, retries a refused local write only on
+**Try Again**, and shows pending publication until Private Sync settles it. The
+[next opening](#message-actions) waits for admitted local edits to that Profile
+before reading the saved choice. It never waits for publication. Concurrent edits to this
+field alone follow the [Mark as Read amendment](../adr/product-sync.md#amendment--2026-12-20-mark-as-read).
+
 Different fields merge independently. Under [ADR 0022](../adr/product-sync.md#adr-0022-save-workflow-preferences-offline-with-explicit-conflicts),
-a divergent edit keeps both choices locally. Resolving it requires the latest
+a divergent edit normally keeps both choices locally. Resolving it requires the latest
 pair of choices, including for preview length. Only the chosen value and timestamp travel inside the encrypted
 record. A [Profile](../adr/profiles.md) name, color or icon can likewise conflict.
 Uncontested fields still publish. Resolving a conflict requires saving against the
@@ -878,6 +886,20 @@ The next selection takes it only when ready. A view that displayed mail is
 never reused. The [Mac benchmark](../native-journeys.md#swift-mac-warm-cache-comparison)
 measures the cost across both connections.
 
+The interactive iPhone pilot includes a [Reading UI test](../../apps/apple/Tests/PilotReadingTests.swift).
+Generate the project with `--testing` alone. On a fresh iPhone simulator the
+test opens the same unread message twice, first with Personal set to Manually
+and then to Immediately. It checks the Inbox row after each opening. Run it
+with the [native validation guide](../agents/native-validation.md) and the
+simulator's UDID in `DEVICE_ID`.
+
+```sh
+mise exec -- zsh scripts/with-native-build-lock.zsh xcodebuild \
+  -project apps/apple/PilotTesting.xcodeproj -scheme PilotReadingTests \
+  -destination "id=$DEVICE_ID" -derivedDataPath "$PWD/apps/apple/DerivedData" \
+  -onlyUsePackageVersionsFromResolvedFile -parallel-testing-enabled NO test
+```
+
 When you build or restyle a screen, compare it with its frame after the first
 layout pass, before you add behavior and tests. Render its preview, or capture
 the pilot, at the frame's size in Light and Dark. Run
@@ -1037,6 +1059,10 @@ alternative before offering a protected, subject-named copy to the
 system Save to Files panel. Closing the panel removes the copy. Startup
 clears abandoned files from the same directory as the maintained client.
 
+Settings → Reading on Mac also controls Message Zoom and Fit Wide Messages.
+Mac keeps WebKit’s page zoom and uses the same isolated layout as iPhone and
+iPad to fit wide messages.
+
 On iPhone and iPad, Message Zoom scales only the displayed formatted document.
 It stays dimmed for plain text and after a WebKit fallback. Changing or closing
 the selection drops that window’s override. Use for All Messages stores the
@@ -1071,9 +1097,11 @@ announced and the window keeps its latest Undo. A change the person makes while
 the read is saved and sent waits for it, so the read's commits cannot make that
 change stale. After 2 seconds counts only time with the app active, and returning
 starts it again. An opening ends once it marks or sees the message read, in any
-window; selecting the open message again keeps it, so Mark as Unread stands. The synthetic pilot has no stored choice and
-marks immediately; its design, fixture and performance mailboxes keep their
-seeded read state.
+window. Selecting the open message again keeps it, so Mark as Unread stands.
+The interactive synthetic pilot follows the choice in Reading for the rest
+of the session. On iPhone and iPad, open Settings from the mailbox menu or
+command palette. Design, fixture and performance mailboxes keep their seeded
+read state.
 
 [Invitation responses](../../native/mail-client/Sources/MailEngine/Reader/InvitationResponses.swift)
 use the [maintained revision key](../invitation-responses.md). Swift preserves

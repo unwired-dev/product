@@ -179,6 +179,27 @@ sharing = { 'UIFileSharingEnabled' => true, 'LSSupportsOpeningDocumentsInPlace' 
     end
   end
 end
+
+# Only the interactive pilot changes the read state of the seeded mail.
+if mobile
+  # Regeneration replaces the project file but keeps shared schemes on disk.
+  FileUtils.rm_f(Xcodeproj::XCScheme.shared_data_dir(project.path) + 'PilotReadingTests.xcscheme')
+elsif testing
+  app = project.targets.find { |target| target.name == 'UnwiredMobile' }
+  tests = project.new_target(:ui_test_bundle, 'PilotReadingTests', :ios, '27.0')
+  tests.add_dependency(app)
+  tests.add_file_references([project.main_group.new_file('Tests/PilotReadingTests.swift')])
+  tests.build_configurations.each do |config|
+    config.build_settings.merge!({
+      'PRODUCT_BUNDLE_IDENTIFIER' => 'dev.unwired.mock.pilot.reading-tests',
+      'TEST_TARGET_NAME' => app.name, 'GENERATE_INFOPLIST_FILE' => 'YES',
+      'TARGETED_DEVICE_FAMILY' => '1', 'SWIFT_VERSION' => '6.0'
+    })
+  end
+  scheme = Xcodeproj::XCScheme.new
+  scheme.configure_with_targets(app, tests, launch_target: true)
+  scheme.save_as(project.path, tests.name)
+end
 project.save
 
 # Use the vault's dependency pins for both SwiftPM and Xcode.

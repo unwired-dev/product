@@ -8,6 +8,143 @@ import Testing
 
 @testable import PrivateInbox
 
+@Test(.timeLimit(.minutes(1))) @MainActor func markReadRetriesLocallyAndFollowsTheProfile()
+  async throws
+{
+  let sync = ScenarioPreferences.Sync()
+  let phone = ScenarioPreferences(sync: sync)
+  let account = MacInboxFixture.personal.scope.account
+  let store = PreferenceStore(phone, account: account)
+  let settings = MarkReadSettings(store)
+  let primary = settings.row("default")
+  let work = settings.row("work")
+  await settings.refresh()
+  #expect(primary.choice == .immediately && work.choice == .immediately)
+  #expect(try phone.open(.reading, account: account.id).document == nil)
+
+  phone.refuseSave = true
+  work.choose(.manually)
+  #expect(work.choice == .manually)
+  try await waitUntil { work.failed }
+  #expect(work.choice == .immediately && !work.waiting)
+  phone.refuseSave = false
+  phone.offline = true
+  work.retry()
+  try await waitUntil { work.waiting }
+  #expect(!work.failed && work.choice == .manually)
+
+  let reopened = PreferenceStore(phone, account: account)
+  let restored = MarkReadSettings(reopened).row("work")
+  await restored.load()
+  #expect(restored.choice == .manually && restored.waiting)
+  #expect(try await ReadOnOpen(reopened).choice("work") == .manually)
+  #expect(try await ReadOnOpen(reopened).choice("default") == .immediately)
+  phone.offline = false
+  try await reopened.synchronize(.reading, profile: "work")
+  await restored.load()
+  #expect(!restored.waiting)
+  let mac = PreferenceStore(ScenarioPreferences(sync: sync), account: account)
+  try await mac.synchronize(.reading, profile: "work")
+  #expect(try await ReadOnOpen(mac).choice("work") == .manually)
+  #expect(try await ReadOnOpen(mac).choice("default") == .immediately)
+}
+
+@Test(.timeLimit(.minutes(1))) @MainActor func markReadKeepsAnEditDuringARefusedSave()
+  async throws
+{
+  let phone = ScenarioPreferences()
+  let store = PreferenceStore(phone, account: MacInboxFixture.personal.scope.account)
+  let row = MarkReadSettings(store).row("work")
+  await row.load()
+  phone.beforeSave = {
+    phone.beforeSave = nil
+    row.choose(.afterTwoSeconds)
+    throw SyncFailure.rejected
+  }
+  row.choose(.manually)
+  try await waitUntil { try await ReadOnOpen(store).choice("work") == .afterTwoSeconds }
+  try await waitUntil { !row.waiting }
+  #expect(!row.failed && row.choice == .afterTwoSeconds)
+}
+
+@Test(.timeLimit(.minutes(1))) @MainActor func markReadOpeningWaitsForTheLastLocalEdit()
+  async throws
+{
+  let phone = ScenarioPreferences()
+  let settings = MarkReadSettings(
+    PreferenceStore(phone, account: MacInboxFixture.personal.scope.account))
+  let row = settings.row("work")
+  await row.load()
+  var held: CheckedContinuation<Void, Never>?
+  phone.beforeSave = {
+    phone.beforeSave = nil
+    await withCheckedContinuation { held = $0 }
+  }
+  row.choose(.afterTwoSeconds)
+  try await waitUntil { held != nil }
+  row.choose(.manually)
+  let opening = Task.immediate { try await settings.readOnOpen.choice("work") }
+  held?.resume()
+  #expect(try await opening.value == .manually)
+}
+
+@Test(.timeLimit(.minutes(1))) @MainActor func markReadLoadSurvivesClosingAnotherWindow()
+  async throws
+{
+  let phone = ScenarioPreferences()
+  let row = MarkReadSettings(
+    PreferenceStore(phone, account: MacInboxFixture.personal.scope.account)
+  ).row("work")
+  var held = [CheckedContinuation<Void, Never>]()
+  phone.beforeAcquire = { await withCheckedContinuation { held.append($0) } }
+  let first = Task { await row.load() }
+  try await waitUntil { held.count == 1 }
+  let second = Task { await row.load() }
+  try await waitUntil { held.count == 2 }
+  second.cancel()
+  for continuation in held { continuation.resume() }
+  await first.value
+  await second.value
+  #expect(row.loaded && !row.unavailable)
+}
+
+@Test(.timeLimit(.minutes(1))) @MainActor func markReadRefusalReconcilesAConcurrentRefresh()
+  async throws
+{
+  let phone = ScenarioPreferences()
+  let store = PreferenceStore(phone, account: MacInboxFixture.personal.scope.account)
+  let row = MarkReadSettings(store).row("work")
+  try await store.selection(.markRead, profile: "work", setting: .markRead(.afterTwoSeconds))
+  await row.load()
+  #expect(row.waiting)
+  try await store.synchronize(.reading, profile: "work")
+  phone.refuseSave = true
+  row.choose(.manually)
+  await row.load()
+  try await waitUntil { row.failed && !row.waiting }
+  #expect(row.choice == .afterTwoSeconds)
+}
+
+// A later edit can reach Private Sync first. Equal stamps use the greater JSON string.
+@Test(arguments: [99.0, 100.0, 101.0]) @MainActor func markReadConvergesAcrossDevices(
+  manualAt: Double
+) async throws {
+  let sync = ScenarioPreferences.Sync()
+  let account = MacInboxFixture.personal.scope.account
+  let phone = PreferenceStore(ScenarioPreferences(sync: sync), account: account, now: { manualAt })
+  let mac = PreferenceStore(ScenarioPreferences(sync: sync), account: account, now: { 100 })
+  try await phone.selection(.markRead, profile: "work", setting: .markRead(.manually))
+  try await mac.selection(.markRead, profile: "work", setting: .markRead(.afterTwoSeconds))
+  try await mac.synchronize(.reading, profile: "work")
+  try await phone.synchronize(.reading, profile: "work")
+  try await mac.synchronize(.reading, profile: "work")
+  for store in [phone, mac] {
+    let choice = try await store.selection(.markRead, profile: "work")
+    #expect(choice.competing == nil && !choice.pending)
+    #expect(choice.choice == .markRead(manualAt < 100 ? .afterTwoSeconds : .manually))
+  }
+}
+
 @Test @MainActor func onlyProtectedDataDenialRequestsDeviceUnlock() {
   let locked = MobileSession(protectedDataAvailable: false) {
     Issue.record("A locked device must not read the installation")
@@ -23,6 +160,26 @@ import Testing
 }
 
 #if os(macOS)
+  import AppKit
+
+  @Test(.timeLimit(.minutes(1))) @MainActor func markReadMenuKeepsOneDetailWhenHighlightMoves()
+    async throws
+  {
+    _ = NSApplication.shared
+    let store = PreferenceStore(
+      ScenarioPreferences(), account: MacInboxFixture.personal.scope.account)
+    let row = MarkReadSettings(store).row("work")
+    await row.load()
+    let choices = MacMarkReadMenu.Choices(
+      row: row, catalog: InterfaceCatalog(), detail: .systemBrown)
+    let menu = choices.menu
+    let titles = menu.items.map { $0.attributedTitle?.string }
+    for item in menu.items { choices.menu(menu, willHighlight: item) }
+    #expect(menu.items.map { $0.attributedTitle?.string } == titles)
+    menu.performActionForItem(at: 1)
+    try await waitUntil { try await ReadOnOpen(store).choice("work") == .afterTwoSeconds }
+  }
+
   #if DEBUG
     @Test @MainActor func emptyPilotKeepsWorkDraftAndCheckpointOutOfPersonal() async throws {
       final class PilotVault: DraftFixture {

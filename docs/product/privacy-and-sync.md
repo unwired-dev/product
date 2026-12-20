@@ -110,5 +110,5 @@ replaces these defaults for the focused release.
 - **Device-Local Preferences** save without network access
 - **Mail Workflow Preferences** save locally while offline and visibly remain pending until their Private Sync updates complete, except the global notification switch, category eligibility, and per-connection notification policy: their **Notification Rule** save contract requires connectivity and fails closed so an uncertain remote write leaves no background-eligible rules cache
 - Non-overlapping offline preference changes merge by field
-- A **Preference Conflict** preserves both values for explicit user resolution rather than choosing by device clock, upload order, or device identity
+- A **Preference Conflict** preserves both values for explicit user resolution. For [Mark as Read alone](../adr/product-sync.md#amendment--2026-12-20-mark-as-read), the later timestamp wins. At equal timestamps, devices keep the lexicographically greater JSON-encoded choice.
 - Conflicting signatures and templates may preserve the competing value as a conflict copy

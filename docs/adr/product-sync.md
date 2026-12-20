@@ -127,3 +127,14 @@ The Compose preference slice uses the same account-scoped pending queue and fiel
 The Reading preference slice uses the same field-level contract for global read-state behavior, global Read Receipt policies, and each per-connection override. Removing an override is itself a field edit whose synchronized value means “use the global policy,” so concurrent changes to a different connection or policy still merge without losing either device's intent. Opening Reading Settings without an edit performs no remote write, and foreground activation asks `ReadingPreferenceStore` to retry pending synchronization through `AccountView`.
 
 The Swipe preference slice uses the same account-scoped local pending contract for the ordered leading actions, ordered trailing actions, and full-swipe toggle. A conflict on one edge preserves both complete ordered assignments, while changes to the other edge or the toggle continue to merge independently.
+
+### Amendment — 2026-12-20: Mark as Read
+
+For [#4443](https://github.com/unwired-dev/product/issues/4443) the owner approved
+one exception to explicit conflict resolution. When devices independently change
+the same Mail Profile's **Mark as Read** timing, the later timestamp wins. At
+equal timestamps the lexicographically greater JSON-encoded choice wins, as in
+the maintained clients. This keeps all three clients in agreement regardless of
+which device publishes first, at the cost of letting clock skew decide between
+offline choices. The exception applies only to `markRead` in the reading record.
+All other conflict rules, including those for Read Receipts, stay in force.

@@ -859,6 +859,9 @@ and reaches the Profile's other Trusted Devices, and the footer adds “Waiting 
 other devices.” until Private Sync publishes a choice made here. Until the stored choice is read,
 opening marks nothing; signed out, or when storage cannot read it, opening marks immediately. A
 choice storage refuses shows that it was not saved, with **Try Again**.
+If two devices change the same Profile’s timing while offline, the
+[later choice wins](adr/product-sync.md#amendment--2026-12-20-mark-as-read).
+For equal timestamps the greater JSON-encoded choice wins.
 
 The reader shows these actions as SF Symbol buttons in Liquid Glass toolbar groups
 with the action's name as their accessibility label. On the Mac, a fixed toolbar

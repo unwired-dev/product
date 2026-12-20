@@ -363,7 +363,12 @@ private struct DesktopSettings: View {
   @AppStorage("interfaceLanguage") private var language = ""
   @State private var startup = ""
   @State private var chosenProfile: String?
-  private let sections = ["mailboxes", "profiles", "language"]
+  @AppStorage("UnwiredMessageZoom") private var zoom = 100
+  @AppStorage("UnwiredFitWideMessages") private var fitWide = true
+  private let sections = [
+    ("mailboxes", "at"), ("profiles", "rectangle.stack.person.crop"),
+    ("reading", "text.book.closed"), ("language", "translate"),
+  ]
   private var colors: MailColors { MailColors(scheme: scheme) }
 
   private func title(_ key: String) -> String { catalog.text("settings.destinations." + key) }
@@ -390,7 +395,8 @@ private struct DesktopSettings: View {
 
   /// The frames' Settings group: a heading, one card of 40pt rows and an optional footer.
   private func group<Rows: View>(
-    _ heading: String, footer: String? = nil, @ViewBuilder rows: () -> Rows
+    _ heading: String, footer: String? = nil, separator: Alignment = .bottom,
+    @ViewBuilder rows: () -> Rows
   ) -> some View {
     VStack(alignment: .leading, spacing: 8) {
       Text(heading).font(.subheadline.weight(.semibold)).foregroundStyle(colors.secondary)
@@ -400,8 +406,11 @@ private struct DesktopSettings: View {
         Group(subviews: rows()) { rows in
           ForEach(rows) { row in
             row.frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
-              .overlay(alignment: .bottom) {
-                if row.id != rows.last?.id { Color.primary.opacity(0.1).frame(height: 1) }
+              .overlay(alignment: separator) {
+                if row.id != rows.last?.id {
+                  (selection == "reading" ? colors.separator : Color.primary.opacity(0.1))
+                    .frame(height: 1)
+                }
               }
           }
         }
@@ -550,6 +559,51 @@ private struct DesktopSettings: View {
     return symbol?.withSymbolConfiguration(.init(paletteColors: [fill])) ?? NSImage()
   }
 
+  @ViewBuilder private func readingGroups(_ mail: MacMail) -> some View {
+    group(catalog.text("reading.appText")) {
+      HStack {
+        Text(catalog.text("reading.textSize"))
+        Spacer()
+        Text(catalog.text("reading.followsSystem_mac")).foregroundStyle(colors.secondary)
+      }
+    }
+    // The Mac Reading frames put the rule above Message zoom.
+    group(
+      catalog.text("reading.received"), footer: catalog.text("reading.footer_mac"), separator: .top
+    ) {
+      let percent = MessageZoom(zoom).percent
+      choice(
+        catalog.text("reading.zoom_mac"),
+        value: catalog.text("reading.percent", values: ["value": percent.formatted()]),
+        selection: Binding(get: { percent }, set: { zoom = $0 })
+      ) {
+        ForEach(MessageZoom.levels, id: \.self) { value in
+          Text(catalog.text("reading.percent", values: ["value": value.formatted()])).tag(value)
+        }
+      }
+      HStack {
+        let title = catalog.text("reading.fitWide_mac")
+        Text(title).accessibilityHidden(true)
+        Spacer()
+        // The Light switch brightens its tint against the card.
+        Toggle(title, isOn: $fitWide).labelsHidden().toggleStyle(.switch)
+          .tint(scheme == .light ? colors.accent.mix(with: .black, by: 0.125) : colors.accent)
+      }.frame(minHeight: 44)
+    }
+    if let model = mail.reading {
+      VStack(alignment: .leading, spacing: MailSpacing.s) {
+        group(catalog.text("message.markRead")) {
+          ForEach(mail.profiles.list, id: \.id) { profile in
+            MarkReadRow(
+              name: mail.profiles.name(profile.id), row: model.row(profile.id), catalog: catalog)
+          }
+        }
+        MarkReadFooter(rows: mail.profiles.list.map { model.row($0.id) }, catalog: catalog)
+          .font(.subheadline).foregroundStyle(colors.secondary).padding(.leading, MailSpacing.m)
+      }
+    }
+  }
+
   @ViewBuilder private var groups: some View {
     if selection == "language" {
       group(catalog.text("language.title"), footer: catalog.text("language.detail")) {
@@ -570,6 +624,8 @@ private struct DesktopSettings: View {
     } else if let mail {
       if selection == "profiles" {
         profileGroups(mail)
+      } else if selection == "reading" {
+        readingGroups(mail)
       } else {
         let connections = mail.profiles.list.flatMap { profile in
           mail.connections.filter { mail.profile($0) == profile.id }
@@ -610,14 +666,11 @@ private struct DesktopSettings: View {
           .background(colors.quiet, in: .rect(cornerRadius: 6)).padding(.bottom, 20)
           ForEach(
             sections.filter {
-              search.isEmpty || title($0).localizedStandardContains(search)
+              search.isEmpty || title($0.0).localizedStandardContains(search)
             },
-            id: \.self
-          ) { name in
-            row(
-              name,
-              name == "profiles"
-                ? "rectangle.stack.person.crop" : name == "language" ? "translate" : "at")
+            id: \.0
+          ) { name, symbol in
+            row(name, symbol)
           }
         }.padding(.horizontal, 16).padding(.top, -2)
       }
@@ -628,7 +681,8 @@ private struct DesktopSettings: View {
     } detail: {
       ScrollView {
         VStack(spacing: 8) { groups }
-          .padding(.leading, 20).padding(.trailing, 24).padding(.top, 12).padding(.bottom, 24)
+          .padding(.leading, selection == "reading" ? MailSpacing.m : 20)
+          .padding(.trailing, 24).padding(.top, 12).padding(.bottom, 24)
       }
       .background(colors.content.ignoresSafeArea())
       .navigationTitle(title(selection))

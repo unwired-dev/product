@@ -98,12 +98,25 @@
     let selection: Binding<Value>
     let regular: Bool
     @ViewBuilder let options: Options
+    var body: some View {
+      SettingsMenu(title: title, value: value, regular: regular) {
+        Picker(title, selection: selection) { options }
+      }
+    }
+  }
+
+  /// A choice with a detail line uses menu actions because Picker drops the detail.
+  struct SettingsMenu<Options: View>: View {
+    let title: String
+    let value: String
+    let regular: Bool
+    @ViewBuilder let options: Options
     @Environment(\.isEnabled) private var enabled
     private let colors = AccountColors()
 
     var body: some View {
       Menu {
-        Picker(title, selection: selection) { options }
+        options
       } label: {
         HStack(spacing: regular ? 14 : 12) {
           Text(value).font(regular ? .subheadline.weight(.semibold) : .body)

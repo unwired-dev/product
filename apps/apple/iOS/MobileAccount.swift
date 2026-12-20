@@ -311,6 +311,8 @@
   }
 
   private struct ReadingSettings: View {
+    let profiles: [(id: String, name: String)]
+    let model: MarkReadSettings?
     let regular: Bool
     @AppStorage("UnwiredMessageZoom") private var zoom = 100
     @AppStorage("UnwiredFitWideMessages") private var fitWide = true
@@ -318,13 +320,13 @@
 
     var body: some View {
       let device = UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone"
-      VStack(alignment: .leading, spacing: regular ? 20 : 24) {
+      VStack(alignment: .leading, spacing: regular ? 22 : 24) {
         accountGroup(text("reading.appText"), regular: regular) {
           LabeledContent(text("reading.textSize")) {
             Text(text("reading.followsSystem")).foregroundStyle(colors.secondary)
           }.settingsRow(regular: regular)
         }
-        VStack(alignment: .leading, spacing: regular ? 8 : 10) {
+        VStack(alignment: .leading, spacing: regular ? 9 : 10) {
           accountGroup(text("reading.received"), regular: regular) {
             LabeledContent(text("reading.zoom_" + device)) {
               let percent = MessageZoom(zoom).percent
@@ -343,7 +345,24 @@
               .tint(colors.accent).frame(minHeight: regular ? 51 : 56)
           }
           Text(text("reading.footer_" + device)).font(regular ? .footnote : .subheadline)
+            .lineHeight(.multiple(factor: regular ? 16 / 13 : 18.2 / 15))
             .foregroundStyle(colors.secondary).padding(.horizontal, regular ? 14 : 16)
+        }
+        if let model {
+          VStack(alignment: .leading, spacing: regular ? 9 : 10) {
+            accountGroup(text("message.markRead"), regular: regular) {
+              ForEach(profiles, id: \.id) { profile in
+                if profile.id != profiles.first?.id { Divider() }
+                MarkReadRow(
+                  name: profile.name, row: model.row(profile.id), catalog: catalog, regular: regular
+                )
+              }
+            }
+            MarkReadFooter(rows: profiles.map { model.row($0.id) }, catalog: catalog)
+              .lineHeight(.multiple(factor: regular ? 16 / 13 : 18.2 / 15))
+              .font(regular ? .footnote : .subheadline)
+              .foregroundStyle(colors.secondary).padding(.horizontal, regular ? 14 : MailSpacing.l)
+          }
         }
       }
     }
@@ -1196,7 +1215,18 @@
             switch page {
             case .account: devices(account)
             case .mailboxes: emailAccounts(account)
-            case .reading: ReadingSettings(regular: regular)
+            case .reading:
+              #if REGISTRATION
+                let model = session.markReadSettings(for: account.account)
+                let readingProfiles = profiles(account)
+              #else
+                let model = sampleReading
+                // The pilot mailbox worker opens Personal messages under "personal".
+                let readingProfiles = profiles(account).map {
+                  (id: $0.id == "default" ? "personal" : $0.id, name: $0.name)
+                }
+              #endif
+              ReadingSettings(profiles: readingProfiles, model: model, regular: regular)
             case .profiles:
               group(Page.profiles.title) {
                 ForEach(profiles(account), id: \.id) { profile in

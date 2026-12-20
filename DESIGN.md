@@ -933,6 +933,19 @@ decides for what cannot be customized in a provided control:
   [macOS](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3448-740),
   [iPadOS](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3452-152135) and
   [iOS](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3452-144628).
+- **Swift Mark as Read menus:** the owner [approved the native presentation](https://github.com/unwired-dev/product/issues/4443#issuecomment-7891470990)
+  in Light and Dark on 2026-12-20. The choice order, wording, descriptions and
+  selected check follow the frames on all three platforms.
+  - On Mac (2550:226203 and 2550:226544), AppKit controls the menu's translucent
+    background. Over Reading it measures about #FAFAFA in Light and #434343 in
+    Dark, where the frames draw #F4F4F4 and #1A1A1A.
+  - On iPhone (2551:23364 and 2551:23588) and iPad (2551:23857 and 2551:24489),
+    the system chooses the menu's width and position, title weight, detail
+    color and checkmark styling. The descriptions wrap to two lines. On the
+    reference devices the iPhone menu opens upward at about 251 × 254pt and
+    the iPad menu measures about 225 × 233pt. The frames show 320 × 184pt and
+    320 × 152pt respectively. On iPad the check alone marks the selection
+    where the frames also fill the row.
 - **iPhone and iPad From menu text:** the system draws the menu's heading and detail
   lines in its own greys, where the frames (iPad 100:50506 and 100:51009, iPhone
   131:81975 and 131:82059) use `text/secondary`. No API colors them there

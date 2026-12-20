@@ -249,7 +249,7 @@ import MailDomain
     try await vault.acquirePreferences(account: account, profile: profile)
     defer { vault.endPreferences() }
     let local = try await vault.open(field.file, account: account)
-    var document = try WorkflowPreferences(local.document, profile: profile)
+    var document = try WorkflowPreferences(local.document, profile: profile, file: field.file)
     if let choice {
       guard field.decode(choice.value) == choice else { throw SyncFailure.rejected }
       let current = document.fields[field.key]
@@ -280,7 +280,8 @@ import MailDomain
     case .quietEnd: fallback = .quietEnd(QuietSchedule().end)
     }
     return Selection(
-      choice: field.decode(stored?["value"]) ?? fallback, pending: stored?["base"] != nil,
+      choice: field.decode(stored?["value"]) ?? fallback,
+      pending: field == .markRead ? stored?["unpublished"] != nil : stored?["base"] != nil,
       competing: field.decode((stored?["conflict"] as? Object)?["value"]))
   }
 
@@ -330,7 +331,7 @@ import MailDomain
         publish = try rules.merge(remote?.document)
         next = try rules.encoded()
       } else {
-        var document = try WorkflowPreferences(local.document, profile: profile)
+        var document = try WorkflowPreferences(local.document, profile: profile, file: file)
         let change = try document.merge(remote?.document)
         publish = change.publish
         if let sending = change.sending, sending != local.document {
@@ -419,7 +420,7 @@ private struct WorkflowPreferences {
   var profiles: [Object]
   var fields: Fields
 
-  init(_ text: String?, profile: String) throws {
+  init(_ text: String?, profile: String, file: PreferenceFile = .inbox) throws {
     self.profile = profile
     let document = try text.map { try Self.object($0) } ?? ["profiles": [Object]()]
     guard let profiles = document["profiles"] as? [Object],
@@ -427,6 +428,16 @@ private struct WorkflowPreferences {
     else { throw SyncFailure.rejected }
     self.profiles = profiles.filter { $0["profile"] as? String != profile }
     fields = try profiles.first { $0["profile"] as? String == profile }.map(Self.checked) ?? [:]
+    // An earlier Swift build could have recorded an explicit conflict. The maintained
+    // clients compare timestamps for this field and use only unpublished for pending edits.
+    if file == .reading, let old = fields["markRead"], old["base"] != nil {
+      if let other = old["conflict"] as? Object, try Self.newer(other, than: old) {
+        fields["markRead"] = Self.plain(other)
+      } else {
+        fields["markRead"] = Self.plain(old)
+        fields["markRead"]?["unpublished"] = true
+      }
+    }
   }
 
   mutating func select(_ id: String) throws {
@@ -472,8 +483,17 @@ private struct WorkflowPreferences {
     if conflict == nil, let old, (old["value"] as? NSObject)?.isEqual(value) == true { return }
     let base: Any = conflict ?? old?["base"] ?? old.map(Self.plain) ?? NSNull()
     let last = max(old?["at"] as? Double ?? 0, conflict?["at"] as? Double ?? 0)
-    fields[key] = ["value": value, "at": max(at, last + 1), "base": base, "unpublished": true]
-    if conflict == nil { fields[key]?["sent"] = old?["sent"] }
+    fields[key] = ["value": value, "at": max(at, last + 1), "unpublished": true]
+    if key != "markRead" {
+      fields[key]?["base"] = base
+      if conflict == nil { fields[key]?["sent"] = old?["sent"] }
+    }
+  }
+
+  private static func newer(_ incoming: Object, than local: Object) throws -> Bool {
+    let ours = local["at"] as? Double ?? 0
+    let theirs = incoming["at"] as? Double ?? 0
+    return try theirs > ours || (theirs == ours && json(plain(incoming)) > json(plain(local)))
   }
 
   // An acknowledged write whose local save failed settles on the next pull. Keep competing
@@ -507,13 +527,9 @@ private struct WorkflowPreferences {
             fields[key] = local
             continue
           }
-        } else {
-          let ours = plain["at"] as? Double ?? 0
-          let theirs = incoming["at"] as? Double ?? 0
-          if try theirs > ours || (theirs == ours && Self.json(incoming) > Self.json(plain)) {
-            fields[key] = incoming
-            continue
-          }
+        } else if try Self.newer(incoming, than: plain) {
+          fields[key] = incoming
+          continue
         }
       }
       // A newer edit can arrive while this push is in flight. Record the exact choice

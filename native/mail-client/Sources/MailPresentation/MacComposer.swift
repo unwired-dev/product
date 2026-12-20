@@ -758,12 +758,6 @@
     }
   }
 
-  private struct MenuAnchor: NSViewRepresentable {
-    let view: NSView
-    func makeNSView(context: Context) -> NSView { view }
-    func updateNSView(_ view: NSView, context: Context) {}
-  }
-
   /// The From menu. SwiftUI's menu ignores a color on its heading and keeps a second line's on the
   /// highlighted row, and `NSMenuItem.subtitle` takes none, so attributed titles draw both.
   final class MacSenderChoices: NSObject, NSMenuDelegate {
@@ -793,49 +787,15 @@
         item.state =
           model.draft.connection == sender.connection && model.draft.from == sender.address
           ? .on : .off
-        item.onStateImage = Self.check
+        item.onStateImage = MacMenuLabel.check
         item.attributedTitle = title(sender, highlighted: false)
       }
     }
 
-    /// The frame's thin check. AppKit draws a symbol in its own heavier weight, so this is an image.
-    /// Its 7pt width, without the symbol's margins, also starts the text where the frame does.
-    private static let check: NSImage = {
-      let symbol = NSImage(systemSymbolName: "checkmark", accessibilityDescription: nil)?
-        .withSymbolConfiguration(.init(pointSize: 8.5, weight: .regular))
-      let image = NSImage(size: NSSize(width: 7, height: 10), flipped: false) { _ in
-        guard let symbol else { return false }
-        symbol.draw(
-          in: NSRect(origin: NSPoint(x: -1, y: (10 - symbol.size.height) / 2), size: symbol.size))
-        return true
-      }
-      image.isTemplate = true
-      return image
-    }()
-
     private func title(_ sender: Draft.Sender, highlighted: Bool) -> NSAttributedString {
-      // The frame's rows are 40pt, and the addresses start 4pt after the heading.
-      func paragraph(_ height: CGFloat) -> NSParagraphStyle {
-        let style = NSMutableParagraphStyle()
-        style.firstLineHeadIndent = 4
-        style.headIndent = 4
-        style.minimumLineHeight = height
-        return style
-      }
-      let title = NSMutableAttributedString(
-        string: sender.address,
-        attributes: [.font: NSFont.menuFont(ofSize: 13), .paragraphStyle: paragraph(18)])
-      if let line = model.senderMenu?.detail(sender) {
-        title.append(
-          NSAttributedString(
-            string: "\n" + line,
-            attributes: [
-              .font: NSFont.systemFont(ofSize: 11),
-              .foregroundColor: highlighted ? .selectedMenuItemTextColor : detail,
-              .paragraphStyle: paragraph(16), .baselineOffset: 1,
-            ]))
-      }
-      return title
+      MacMenuLabel.title(
+        sender.address, line: model.senderMenu?.detail(sender), detail: detail,
+        highlighted: highlighted)
     }
 
     // AppKit turns only text without its own color white on the highlight.

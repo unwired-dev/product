@@ -33,7 +33,7 @@ public struct ReadOnOpen {
     }
   }
 
-  /// Without storage, as in the synthetic pilot, opening marks immediately.
+  /// A fixed choice for readers without a preference store.
   public static let immediately = ReadOnOpen { _ in .immediately }
 }
 

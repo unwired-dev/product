@@ -2360,6 +2360,14 @@ the accessibility names for unread rows and actions, and the body in WebKit.
    two requests and two effects. Compare with the nine checkpoints in the
    [worker replay](architecture/swift-client-architecture.md#compare-archive-across-restarts).
 
+### Swift iPhone Mark as Read
+
+Run the [Reading UI test](architecture/swift-client-architecture.md#signed-inbox-pilot)
+on a fresh iPhone Simulator with the interactive pilot. Set Personal to
+**Manually**, open **Lisbon weekend — final plan** for longer than two seconds
+and return to the Inbox. The row stays unread. Set Personal to **Immediately**
+and open the same message again. The row is now read.
+
 ### Swift Mac warm-cache comparison
 
 Use the Mac [mock signing setup](macos-client.md#verification) on the reference
