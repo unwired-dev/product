@@ -106,24 +106,26 @@ func mailColorsMatchTheSharedTheme(scheme: ColorScheme) throws {
   #expect(scale.flatMap { Double($0) } == Double(MailScale.ipadList))
 }
 
-/// The Mac's text styles draw the sizes and weights of theme.ts's macOS ramp.
-@Test func macTypeMatchesTheSharedTheme() throws {
-  let shared = try ramp("macos")
-  let context = EnvironmentValues().fontResolutionContext
-  let styles: KeyValuePairs<String, Font> = [
-    "title3Emphasized": MailType.standard.title3Emphasized, "body": MailType.standard.body,
-    "subheadline": MailType.standard.subheadline, "caption1Emphasized": .caption.weight(.medium),
-  ]
-  let weights: [String: Font.Weight] = ["400": .regular, "500": .medium, "600": .semibold]
-  for (name, font) in styles {
-    let (expected, actual) = (try #require(shared[name]), font.resolve(in: context))
-    #expect(expected.size == actual.pointSize, "macos.\(name)")
-    // Resolving rounds a weight, so the expected one is resolved too.
-    let weight = Font.body.weight(try #require(weights[expected.weight])).resolve(in: context)
-      .weight
-    #expect(weight == actual.weight, "macos.\(name)")
+#if os(macOS)
+  /// The Mac's text styles draw the sizes and weights of theme.ts's macOS ramp.
+  @Test func macTypeMatchesTheSharedTheme() throws {
+    let shared = try ramp("macos")
+    let context = EnvironmentValues().fontResolutionContext
+    let styles: KeyValuePairs<String, Font> = [
+      "title3Emphasized": MailType.standard.title3Emphasized, "body": MailType.standard.body,
+      "subheadline": MailType.standard.subheadline, "caption1Emphasized": .caption.weight(.medium),
+    ]
+    let weights: [String: Font.Weight] = ["400": .regular, "500": .medium, "600": .semibold]
+    for (name, font) in styles {
+      let (expected, actual) = (try #require(shared[name]), font.resolve(in: context))
+      #expect(expected.size == actual.pointSize, "macos.\(name)")
+      // Resolving rounds a weight, so the expected one is resolved too.
+      let weight = Font.body.weight(try #require(weights[expected.weight])).resolve(in: context)
+        .weight
+      #expect(weight == actual.weight, "macos.\(name)")
+    }
   }
-}
+#endif
 
 /// Each iPad list size is the size of the iOS text style that stands for it.
 @Test func ipadListTypeMatchesTheSharedTheme() throws {
