@@ -927,16 +927,12 @@ decides for what a provided control draws itself:
 - **Alert cards:** the system's two-button alert has leading text and Cancel beside
   the action, on a card about 260pt wide on the Mac and 320pt on iPhone and iPad.
   The frames, such as Remove Profile (467:56241, 469:23549), center the text and
-  stack the buttons. No API changes the card. The proposed frames for this entry
-  and the next two wait on the Review pages for
+  stack the buttons. No API changes the card. The owner approved the system's
+  card and the From menu's system greys below on 2026-12-20. Their frames are on the
+  Review pages for
   [macOS](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3448-740),
   [iPadOS](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3452-152135) and
   [iOS](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3452-144628).
-- **Mac and iPad sidebar:** `NavigationSplitView` draws the sidebar flush with the
-  window's edges, with Hide Sidebar in a glass circle. The Inbox frames
-  (2756:2173, 2756:2271, 70:10332, 70:10711) draw an inset glass panel, which no
-  SwiftUI or AppKit option gives
-  ([#4411](https://github.com/unwired-dev/product/issues/4411)).
 - **From menu text:** the system draws the menu's heading and detail lines in its own
   greys, about #BBBABA and #808080 on the Light Mac menu and #6A6A6A and #A6A6A6 in
   Dark, where the frames (Mac 89:17826 and 89:35194, iPad 100:50506 and
