@@ -66,11 +66,15 @@ struct DesktopContent: View {
           }
         }
       } else {
-        ContentUnavailableView {
-          Label(catalog.text("native.inboxUnavailable"), systemImage: "lock")
-        } actions: {
-          Button(catalog.text("common.retry")) { MacRuntime.shared.start() }
-        }
+        #if REGISTRATION
+          MacSetup(host: host, registration: MacRuntime.shared.registration)
+        #else
+          ContentUnavailableView {
+            Label(catalog.text("native.inboxUnavailable"), systemImage: "lock")
+          } actions: {
+            Button(catalog.text("common.retry")) { MacRuntime.shared.start() }
+          }
+        #endif
       }
     }
     .onChange(of: current.map(ObjectIdentifier.init), initial: true) { host.connect(current) }

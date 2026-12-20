@@ -2,6 +2,7 @@ import AppleAdapters
 import Foundation
 import MailDomain
 import MailEngine
+import MailPresentation
 import Testing
 
 @testable import PrivateInbox
@@ -884,6 +885,9 @@ extension PrivateInboxTests {
       Issue.record("Missing pending account")
       return
     }
+    let (_, reopened, _) = fixture.device(reopening: store)
+    #expect(session.pendingDevice)
+    #expect(MacRegistration { try reopened.state() } == .setup(.account(session)))
     trusted.session?.tokenExpiresAt = 0
     await #expect(throws: SessionFailure.staleAuthentication) {
       try await creator.devices(for: session.account)

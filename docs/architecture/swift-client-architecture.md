@@ -156,7 +156,19 @@ Build both schemes as above. Check each app's Info.plist for the configured
 `<reversed-client-ID>:/oauth2callback` to the SDK for state validation.
 This configuration adds Sign in with Apple entitlements. Each activation
 rechecks the saved session, including after unlocking. An activation during
-another command waits for it to finish. The [mobile host](#iphone-and-ipad-interactions) presents registration. The Mac host has no registration screen.
+another command waits for it to finish. The [mobile host](#iphone-and-ipad-interactions)
+and [Mac host](../../apps/apple/macOS/MacSetup.swift) present registration.
+
+On Mac, [the launch decision](../../native/mail-client/Sources/MailPresentation/MacRegistration.swift)
+uses the saved registration independently of Inbox workers. Only an empty
+registration starts at Welcome. A failed read offers Retry, and a pending
+removal resumes only that operation. One Inbox window owns setup and presents
+Apple or Google sign-in. A Pending Device can check for approval or use its
+Recovery Key. An admitted account without a mailbox can confirm its first
+Recovery Key and grant Gmail access separately. Once a mailbox is connected,
+the normal Mac windows open against the matching account and mailbox scopes.
+The internal Gmail build does not offer new IMAP or Microsoft connections here.
+
 This configuration cannot run with the synthetic pilot.
 Regenerate without the flag to return to the ordinary configuration.
 
@@ -1721,6 +1733,7 @@ accepts rollout and [#4300](https://github.com/unwired-dev/product/issues/4300) 
 | Ledger entry              | Last consumers to check                                                                                                                 | Shared owner and evidence to keep                                                                                                                                                                                                                                                                     |
 | ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | iPhone and iPad           | Expo Router, mobile account, Inbox and composer hosts, native journeys and release plugins                                              | [Swift scene owners and fallback inventory](#iphone-and-ipad-interactions). Keep notification, route, interrupted edit, layout and accessibility coverage.                                                                                                                                            |
+| Mac registration          | React Native macOS `registration-onboarding.tsx` and `registration-gate.tsx`                                                            | [Mac setup](#product-sign-in-and-removal) uses SessionCoordinator and the same vault. Signed startup, pending-device and Gmail replay tests protect the routing decisions. Keep both maintained hosts and their tests for rollback through #4294 and retirement under #4295.                          |
 | Mac desktop               | React Native macOS `window.tsx`, desktop composer routing, `AppDelegate.mm`, command, sidebar, text editor, file drop and print bridges | [AppKit windows](#mac-windows-and-commands) and shared presentation cover independent selection and editor handoff. Keep the Pod and Metro builds, `verify-native.ts` and `WindowTests.swift` for fallback through #4300 and #4294. #4295 owns removal.                                               |
 | Reader actions            | Both maintained invitation cards, unsubscribe banners, Outbox rows and native print and export bridges                                  | [Message actions](#message-actions). Keep malformed input, interrupted response, confirmation, Undo, cancellation and connection replacement tests.                                                                                                                                                   |
 | On-device assistance      | Both maintained readers, composers, Settings and the qualification runner                                                               | [Shared session and Apple providers](#on-device-assistance-and-translation). Keep consent, stale result, input privacy, installed-language and Undo checks.                                                                                                                                           |

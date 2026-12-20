@@ -220,6 +220,12 @@ extension UnwiredMac: NSMenuItemValidation {
   }
 
   func validateMenuItem(_ item: NSMenuItem) -> Bool {
+    #if REGISTRATION
+      if MacRuntime.shared.mail == nil {
+        if item.action == #selector(showSettings) { return false }
+        if let command = item.representedObject as? String, command != "showInbox" { return false }
+      }
+    #endif
     guard let name = item.representedObject as? String else { return true }
     guard NSApp.modalWindow == nil, NSApp.keyWindow?.sheetParent == nil, key?.blocked != true else {
       return false
