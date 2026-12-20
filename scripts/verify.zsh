@@ -19,7 +19,7 @@ if [[ $mode == check ]]; then
       *.swift) run_check xcrun swift-format lint --strict "./$file" ;;
       *.zsh) run_check zsh -n "./$file" ;;
       *.sh) run_check bash -n "./$file" ;;
-      *.md|*.js|*.mjs|*.ts|*.tsx|*.json|*.yml|*.yaml|*.toml) format+=("./$file") ;;
+      *.md|*.js|*.jsx|*.mjs|*.cjs|*.ts|*.tsx|*.mts|*.cts|*.json|*.jsonc|*.yml|*.yaml|*.toml) format+=("./$file") ;;
     esac
   done
   if (( ${#format} )); then run_check pnpm exec oxfmt --check "${format[@]}"; fi
@@ -58,7 +58,7 @@ if [[ $selection != *'skip-client=true'* ]]; then
   run_check ruby apps/apple/check-graph.rb
   run_check swift test --package-path native/mail-client --force-resolved-versions
   run_check ruby apps/apple/check-archives.rb
-  run_check swift test --package-path native/private-inbox --filter ErrorReportingTests
+  run_check zsh scripts/test-reporting.zsh
 else
   print 'Skipped Swift client (unaffected)'
 fi

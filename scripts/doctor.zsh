@@ -12,6 +12,9 @@ if [[ -n $missing ]]; then
 else
   print 'Project tools installed.'
 fi
+if ! gem list -i xcodeproj -v 1.28.1 >/dev/null; then
+  problem 'Missing xcodeproj 1.28.1. Run mise exec -- gem install xcodeproj -v 1.28.1 --no-document.'
+fi
 
 if [[ ! -x node_modules/.bin/turbo ]] || ! cmp -s pnpm-lock.yaml node_modules/.pnpm/lock.yaml; then
   problem 'Workspace dependencies missing or stale. Run mise run bootstrap.'

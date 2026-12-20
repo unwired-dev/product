@@ -56,16 +56,19 @@ test('bootstrap installs strictly, builds Graft only on request and preserves ed
 test('doctor explains missing setup and reports optional settings without exposing values', (t) => {
   const { run, write } = fixture(t);
   write('mise', '#!/bin/sh\necho ruby\n', 0o755);
+  write('gem', '#!/bin/sh\nexit 1\n', 0o755);
   write('.env.local', 'UNWIRED_DEVELOPMENT_TEAM=private-value\n');
   const missing = run('doctor');
   assert.equal(missing.status, 1);
   assert.match(missing.stderr, /mise install.*ruby/u);
   assert.match(missing.stderr, /dependencies.*mise run bootstrap/u);
+  assert.match(missing.stderr, /gem install xcodeproj/u);
   assert.match(missing.stderr, /Package\.resolved.*mise run bootstrap/u);
   assert.match(missing.stdout, /UNWIRED_DEVELOPMENT_TEAM set/u);
   assert.doesNotMatch(`${missing.stdout}${missing.stderr}`, /private-value/u);
 
   write('mise', '#!/bin/sh\nexit 0\n', 0o755);
+  write('gem', '#!/bin/sh\nexit 0\n', 0o755);
   write('node_modules/.bin/turbo', '', 0o755);
   write('pnpm-lock.yaml', 'deps');
   write('node_modules/.pnpm/lock.yaml', 'deps');

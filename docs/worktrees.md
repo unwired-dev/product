@@ -7,6 +7,8 @@ strict peer checks. It seeds the ignored `native/mail-client/Package.resolved` f
 copy and move it aside before retrying. To also build the optional
 [Graft cache](../README.md#local-development), use `mise run bootstrap -- --graft`.
 
+Install the project generator once with
+`mise exec -- gem install xcodeproj -v 1.28.1 --no-document`.
 Run `mise run doctor` before validation. Missing tools, missing or stale workspace
 dependencies and mismatched or absent Swift pins fail the check. It reports only
 whether optional app settings are set in the shell or root `.env.local`.
