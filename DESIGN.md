@@ -933,13 +933,9 @@ decides for what cannot be customized in a provided control:
   [macOS](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3448-740),
   [iPadOS](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3452-152135) and
   [iOS](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3452-144628).
-- **From menu text:** the system draws the menu's heading and detail lines in its own
-  greys, about #BBBABA and #808080 on the Light Mac menu and #6A6A6A and #A6A6A6 in
-  Dark, where the frames (Mac 89:17826 and 89:35194, iPad 100:50506 and
-  100:51009, iPhone 131:81975 and 131:82059) use `text/secondary`. SwiftUI cannot
-  color the heading, and on the Mac a colored detail line keeps its color on the
-  highlighted row. The system also places the Mac menu, about 5pt further left and
-  6pt lower against From than the frames, and draws its Dark background lighter
+- **iPhone and iPad From menu text:** the system draws the menu's heading and detail
+  lines in its own greys, where the frames (iPad 100:50506 and 100:51009, iPhone
+  131:81975 and 131:82059) use `text/secondary`. No API colors them there
   ([#4395](https://github.com/unwired-dev/product/issues/4395)).
 - **iPhone neutral device symbol:** the app draws SF Symbol
   `laptopcomputer.and.iphone` as the system does, with the laptop cut away
@@ -999,7 +995,9 @@ decides for what cannot be customized in a provided control:
   #1A1A1A. `NSMenu` has no setting for its background: its other appearances draw the same
   glass, and over black it is still #202020. The owner approved this on 2026-12-20
   ([#4395](https://github.com/unwired-dev/product/issues/4395#issuecomment-7885184542)).
-  The heading, the line under each address, the check and the place below From follow the frame.
+  `NSMenu` also fixes the height of the heading's row, so the addresses sit 4pt lower than in
+  the frames (89:17826, 89:35194), and it highlights the row under the pointer. The colors,
+  width, rows, check and place below From follow the frames.
 - **Swift Mac Settings pop-ups:** the system pop-up draws its value in the regular weight
   directly beside its up-down chevron, where the Settings frames (33:5246, 34:6366) draw
   it in Medium, 12pt before the disc. SwiftUI's pop-up ignores both settings, and the
