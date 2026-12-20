@@ -11,10 +11,12 @@
     private let store: PilotDraftStore
     private let draftScopes: [MailboxScope]
     private let mailboxes: [(scope: MailboxScope, address: String)]
+    private let aliases: [MailboxScope.Connection.ID: [String]]
 
-    public init(mailboxes: [(scope: MailboxScope, address: String)], draftScopes: [MailboxScope])
-      throws
-    {
+    public init(
+      mailboxes: [(scope: MailboxScope, address: String)], draftScopes: [MailboxScope],
+      aliases: [MailboxScope.Connection.ID: [String]]
+    ) throws {
       guard let account = mailboxes.first?.scope.account,
         draftScopes.allSatisfy({ $0.account == account }),
         mailboxes.allSatisfy({ draftScopes.contains($0.scope) })
@@ -24,6 +26,7 @@
       accountID = account.id
       store = try PilotDraftStore(owner: account.id)
       self.mailboxes = mailboxes
+      self.aliases = aliases
     }
 
     public func open(_ file: MailCollection) async throws -> StoredPreferences {
@@ -116,7 +119,9 @@
         generation: mailbox.scope.generation, provider: .gmail, access: .verified)
     }
 
-    public func aliases(_ mailbox: DeliveryMailbox) -> [String] { [] }
+    public func aliases(_ mailbox: DeliveryMailbox) -> [String] {
+      aliases[mailbox.connection] ?? []
+    }
     public func rememberAliases(_ current: [String], for mailbox: DeliveryMailbox) -> [String] {
       current
     }

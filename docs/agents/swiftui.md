@@ -29,10 +29,31 @@ write it.
 
 ## Appearance and layout
 
-- **Design values:** colors come from `MailColors`. Text uses Apple's text styles
-  as DESIGN.md names them, so it follows Dynamic Type. Each padding, spacing,
-  size and corner radius comes from DESIGN.md or the approved frame. If neither
-  gives a value, use the system default and record the gap in the PR.
+- **Design values:** colors come from
+  [`MailColors`](../../native/mail-client/Sources/MailPresentation/MailColors.swift).
+  Text uses Apple's text styles as DESIGN.md names them, so it follows Dynamic
+  Type. Each padding, spacing, size and corner radius comes from DESIGN.md or the
+  approved frame. If neither gives a value, use the system default and record the
+  gap in the PR.
+- **Tokens:** write a spacing or corner radius that `theme.ts` names as
+  `MailSpacing.m` or `MailRadius.control`, and a mailbox list's type as
+  `MailType`, from
+  [`MailTokens`](../../native/mail-client/Sources/MailPresentation/MailTokens.swift).
+  Add a token there with its first use. `theme.ts` holds the value, and
+  `ThemeTests` fails when the two differ.
+- **No token:** keep the number when only the value matches and not the role, for
+  a size (control height, column width, symbol), an optical adjustment or a value
+  from a single frame. Never round a frame's value to a token. Put a look that
+  repeats in a `ButtonStyle`, `LabelStyle` or `ViewModifier` built from tokens,
+  and leave the size, shape and color of system controls to the system.
+- **Settings rows:** build an iPhone or iPad Settings page from
+  [`SettingsRows`](../../apps/apple/iOS/SettingsRows.swift): `accountGroup` for a
+  card, `SettingsRow` for a row with a trailing value or control, `Disclosure` at
+  the end of a row that opens a page, and `PopUp` for a choice. Another control,
+  such as a `Toggle`, takes `.settingsRow(regular:)` for its height. The account
+  card and the mailbox providers keep the smaller chevron their frames draw.
+- **Touch targets:** on iPhone and iPad, give a control shorter than 44pt
+  `.touchTarget(height:)` instead of making it taller.
 - **Text size:** a line that can hold a sender, an address or a file name keeps
   `lineLimit(1)` only below the accessibility sizes
   (`dynamicTypeSize.isAccessibilitySize`). On the Mac, `dynamicTypeSize` and

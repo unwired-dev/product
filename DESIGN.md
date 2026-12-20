@@ -928,18 +928,14 @@ decides for what cannot be customized in a provided control:
   the action, on a card about 260pt wide on the Mac and 320pt on iPhone and iPad.
   The frames, such as Remove Profile (467:56241, 469:23549), center the text and
   stack the buttons. No API changes the card. The owner approved the system's
-  card and the From menu's system greys below on 2026-12-20. Their frames are on the
+  card and the iPhone and iPad From menu's system greys below on 2026-12-20. Their frames are on the
   Review pages for
   [macOS](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3448-740),
   [iPadOS](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3452-152135) and
   [iOS](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3452-144628).
-- **From menu text:** the system draws the menu's heading and detail lines in its own
-  greys, about #BBBABA and #808080 on the Light Mac menu and #6A6A6A and #A6A6A6 in
-  Dark, where the frames (Mac 89:17826 and 89:35194, iPad 100:50506 and
-  100:51009, iPhone 131:81975 and 131:82059) use `text/secondary`. SwiftUI cannot
-  color the heading, and on the Mac a colored detail line keeps its color on the
-  highlighted row. The system also places the Mac menu, about 5pt further left and
-  6pt lower against From than the frames, and draws its Dark background lighter
+- **iPhone and iPad From menu text:** the system draws the menu's heading and detail
+  lines in its own greys, where the frames (iPad 100:50506 and 100:51009, iPhone
+  131:81975 and 131:82059) use `text/secondary`. No API colors them there
   ([#4395](https://github.com/unwired-dev/product/issues/4395)).
 - **iPhone neutral device symbol:** the app draws SF Symbol
   `laptopcomputer.and.iphone` as the system does, with the laptop cut away
@@ -953,6 +949,9 @@ decides for what cannot be customized in a provided control:
   between full-width strokes
   ([#3603](https://github.com/unwired-dev/product/issues/3603)).
 
+- **Swift Mac list divider:** the split view draws the line between the list and the
+  reader. In Dark it is `#3D3D3D`, where the frames show `#353535`
+  ([#4411](https://github.com/unwired-dev/product/issues/4411)).
 - **Search scope control:** the iPhone search frames draw it 36pt high. The
   Swift client uses the system's segmented control, which is 32pt high, in a
   44pt row. Its right edge follows the result rows at x386, where the frames
@@ -994,13 +993,29 @@ decides for what cannot be customized in a provided control:
   ([#4380](https://github.com/unwired-dev/product/issues/4380)). The reader's More menu
   (2550:235208, 2550:236050) keeps it for the same reason
   ([#4381](https://github.com/unwired-dev/product/issues/4381)).
+- **Swift Mac From menu:** in Dark, the system menu's glass takes its color from what is
+  behind it, about #383838 over the composer, where the From menu frame (1954:105800) draws
+  #1A1A1A. `NSMenu` has no setting for its background: its other appearances draw the same
+  glass, and over black it is still #202020. The owner approved this on 2026-12-20
+  ([#4395](https://github.com/unwired-dev/product/issues/4395#issuecomment-7885184542)).
+  The same glass in Light, about #FDFDFD over the white window for the frame's #F8F8F8
+  (1954:105700), is kept under that approval.
+  `NSMenu` also sets a minimum height for the heading's row, so the heading sits 3pt, the
+  addresses 4pt and the lines under them 5pt lower than in the frames (89:17826, 89:35194),
+  it draws the menu's edge
+  and shadow, darker and longer than the frames do, and it highlights the row under the
+  pointer. **Manage Sending Identities…** and its separator are left out until
+  [#4430](https://github.com/unwired-dev/product/issues/4430) adds the Mac Settings page
+  they open. The text colors, width, rows, check and place below From follow the frames.
 - **Swift Mac Settings pop-ups:** the system pop-up draws its value in the regular weight
   directly beside its up-down chevron, where the Settings frames (33:5246, 34:6366) draw
   it in Medium, 12pt before the disc. SwiftUI's pop-up ignores both settings, and the
   [native component rule](docs/agents/native-components.md#native-behavior-and-design)
   keeps its own size ([#4380](https://github.com/unwired-dev/product/issues/4380)).
 - **Swift Mac composer:** the New Message window's controls keep the place the system gives
-  them in its 52pt title bar, 2pt left of and 3pt above the frames (528:66294, 528:66454).
+  them in its 52pt title bar. Against the frames (528:66294, 528:66454), the window buttons
+  sit 2pt left and 3pt higher, the title 2pt left and 2pt higher, and the other controls
+  2pt higher.
   The format bar draws its text mark and list symbols at one size in their natural
   proportions, so Bold is about 2pt shorter, and Italic about 2pt narrower and shorter,
   than the frames, which fit each symbol to a 16pt box.

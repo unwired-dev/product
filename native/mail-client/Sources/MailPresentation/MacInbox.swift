@@ -16,9 +16,10 @@
     public init() {}
 
     public func body(content: Content) -> some View {
-      content.background(MailColors(scheme: scheme).panel, in: Capsule())
+      let colors = MailColors(scheme: scheme)
+      content.background(colors.panel, in: Capsule())
         .glassEffect()
-        .shadow(color: .black.opacity(scheme == .light ? 0.08 : 0.30), radius: 4, y: 2)
+        .shadow(color: colors.smallGlassShadow, radius: 4, y: 2)
     }
   }
 
@@ -63,7 +64,7 @@
           Text(String(name.prefix(1)).uppercased()).font(.system(size: 11, weight: .semibold))
             .accessibilityHidden(true)
         }
-      }.foregroundStyle(.white).frame(width: size, height: size)
+      }.foregroundStyle(MailColors.brandOnDeep).frame(width: size, height: size)
         .background(MailColors(scheme: scheme).profile(color ?? "graphite"), in: Circle())
     }
   }
@@ -84,13 +85,13 @@
         inbox.showProfiles(frame)
         open = false
       } label: {
-        HStack(spacing: 8) {
+        HStack(spacing: MailSpacing.s) {
           MacProfileAvatar(name: name, icon: details?.icon, color: details?.color, size: 22)
           Text(name).fontWeight(.semibold).lineLimit(1)
           Spacer(minLength: 0)
           Image(systemName: "chevron.down").font(.system(size: 10))
             .foregroundStyle(colors.secondary).accessibilityHidden(true)
-        }.padding(.horizontal, 8).frame(height: 28)
+        }.padding(.horizontal, MailSpacing.s).frame(height: 28)
           .contentShape(Rectangle())
       }
       .buttonStyle(SwitcherStyle(open: open, colors: colors))
@@ -121,7 +122,7 @@
     func makeBody(configuration: Configuration) -> some View {
       configuration.label.background(
         open || configuration.isPressed ? colors.selection : colors.quiet,
-        in: .rect(cornerRadius: 6))
+        in: .rect(cornerRadius: MailRadius.control))
     }
   }
 
@@ -153,12 +154,12 @@
             Text(catalog.text("commands.open"))
             Spacer(minLength: 0)
           }
-          Text(catalog.text("commands.shortcut")).font(.system(size: 10, weight: .medium))
+          Text(catalog.text("commands.shortcut")).font(.caption.weight(.medium))
             .padding(.horizontal, 6).frame(minWidth: 29, minHeight: 17)
             .background(MailColors(scheme: scheme).quiet, in: .rect(cornerRadius: 5))
         }
-        .font(.system(size: 13)).foregroundStyle(MailColors(scheme: scheme).secondary)
-        .padding(.leading, 14).padding(.trailing, 8)
+        .font(.body).foregroundStyle(MailColors(scheme: scheme).secondary)
+        .padding(.leading, 14).padding(.trailing, MailSpacing.s)
         .frame(width: compact ? 75 : width, height: compact ? 32 : height)
       }
       .buttonStyle(.plain).modifier(MacControlGlass()).help(catalog.text("commands.openPalette"))
@@ -227,9 +228,7 @@
     let connections: [InboxConnection]
     public let outgoing: MacOutgoing?
     let catalog: InterfaceCatalog
-    private let sendable: [MailboxScope.Connection.ID]
-    public var defaultSender: MailboxScope.Connection.ID?
-    private let profileAddresses: [String]
+    private let senders: MacSenders
     private(set) var destination: Destination
     /// The connection the destination lists: its mailbox, or All Inboxes for the combined views.
     private var listed: InboxConnection {
@@ -243,6 +242,9 @@
     /// The folders whose last read failed, which the sidebar marks in place of their counts.
     private(set) var failedFolders: [MailboxScope.Connection.ID: Set<String>] = [:]
     private(set) var searches: [SavedSearch] = []
+    public internal(set) var sidebarShown = true
+    /// Whether the window was last wide enough for the sidebar.
+    @ObservationIgnored var wide: Bool?
     var collapsed: Set<String> = []
     private var archiveMailbox: MailboxScope? {
       guard let scope = selectedID?.thread.scope else { return nil }
@@ -285,8 +287,8 @@
             .foregroundStyle(colors.scheme == .light ? colors.ink : colors.primary)
         }
         .fontWeight(.semibold).foregroundStyle(colors.primary)
-        .padding(.leading, 16).padding(.trailing, 20).frame(minHeight: 48)
-        .modifier(MacControlGlass()).padding(.horizontal, 16)
+        .padding(.leading, MailSpacing.l).padding(.trailing, MailSpacing.xl).frame(minHeight: 48)
+        .modifier(MacControlGlass()).padding(.horizontal, MailSpacing.l)
       }
     }
     public var compose: () -> Void = {}
@@ -395,8 +397,10 @@
       _ kind: Draft.Response.Kind, selection: MailboxProjection.ID,
       transfer: @escaping @Sendable () -> any RemoteImages
     ) async throws -> (Draft, MessageReader) {
-      guard let coordinator = model.window, let address = receivingAddress, selectedID == selection,
-        let message = selectedMessage, sendable.contains(selection.thread.scope.connection.id)
+      let scope = selection.thread.scope
+      await senders.loaded(scope)
+      guard let coordinator = model.window, selectedID == selection,
+        let message = selectedMessage, let mailbox = senders.sender(of: scope.connection.id)
       else { throw DraftFailure.stale }
       let reader = try await coordinator.presentation(selection, transfer: transfer)
       guard coordinator === model.window, selectedID == selection,
@@ -405,11 +409,12 @@
           || (allows(.forward) && reader.attachmentInventoryComplete
             && reader.body.canForwardAsText)
       else { await reader.close(); throw DraftFailure.unavailable }
-      let sender = Draft.Sender(connection: selection.thread.scope.connection.id, address: address)
-      let draft = sender.response(
+      let recognized = senders.recognized(in: profile)
+      let draft = mailbox.receiving(headers, among: recognized).response(
         kind, message: message.id, thread: message.thread,
         subject: message.subject, headers: headers, received: message.receivedAt,
-        readable: reader.body.plainText, identities: profileAddresses, files: reader.attachments)
+        readable: reader.body.plainText, identities: recognized.map(\.address),
+        files: reader.attachments)
       return (draft, reader)
     }
     public var printMessage: () -> Void = {}
@@ -418,9 +423,7 @@
 
     public init?(
       profile: String, connections: [InboxConnection],
-      sendable: [MailboxScope.Connection.ID]? = nil,
-      defaultSender: MailboxScope.Connection.ID? = nil, profileAddresses: [String]? = nil,
-      outgoing: MacOutgoing? = nil, restoring place: MacPlace? = nil
+      senders: MacSenders? = nil, outgoing: MacOutgoing? = nil, restoring place: MacPlace? = nil
     ) {
       let account = connections.first?.workers.first?.scope.account
       guard !profile.isEmpty, outgoing == nil || outgoing?.profile == profile,
@@ -435,9 +438,7 @@
       self.profile = profile
       self.outgoing = outgoing
       catalog = outgoing?.catalog ?? InterfaceCatalog()
-      self.sendable = sendable ?? connections.compactMap { $0.workers.first?.scope.connection.id }
-      self.defaultSender = defaultSender
-      self.profileAddresses = profileAddresses ?? connections.map(\.address)
+      self.senders = senders ?? MacSenders(connections: connections)
       let items = [InboxConnection(readOnlyInboxes: connections)] + connections
       self.connections = items
       let saved = place?.profile == profile ? place : nil
@@ -525,9 +526,9 @@
 
     private var mailbox: MailboxScope.Connection.ID? { destination.scope?.connection.id }
 
-    public var sender: MailboxScope.Connection.ID? {
-      if outgoing?.folder == nil, let mailbox { return sendable.contains(mailbox) ? mailbox : nil }
-      return defaultSender ?? sendable.first
+    public var sender: Draft.Sender? {
+      if outgoing?.folder == nil, let mailbox { return senders.sender(of: mailbox) }
+      return senders.defaultSender(in: profile)
     }
 
     var noMailboxes: Bool { connections[0].workers.isEmpty }
@@ -666,7 +667,7 @@
       case .drafts: outgoing != nil
       case .reply, .replyAll, .forward:
         model.body != nil
-          && selectedID.map { sendable.contains($0.thread.scope.connection.id) } == true
+          && selectedID.flatMap { senders.sender(of: $0.thread.scope.connection.id) } != nil
           && selectedMessage?.draft != true
           && (command != .forward || model.body?.canForwardAsText == true)
       case .toggleRead: model.selected.map(model.canMarkRead) == true
@@ -759,9 +760,11 @@
             )
             .frame(maxWidth: 260).multilineTextAlignment(.center)
             Button(action: manageProfiles) {
-              Text(catalog.text("profiles.manage")).padding(.horizontal, 12).frame(height: 28)
-                .background(colors.quiet, in: .rect(cornerRadius: 6)).contentShape(Rectangle())
-            }.buttonStyle(.plain).foregroundStyle(colors.primary).padding(.top, 20)
+              Text(catalog.text("profiles.manage")).padding(.horizontal, MailSpacing.m)
+                .frame(height: 28)
+                .background(colors.quiet, in: .rect(cornerRadius: MailRadius.control))
+                .contentShape(Rectangle())
+            }.buttonStyle(.plain).foregroundStyle(colors.primary).padding(.top, MailSpacing.xl)
           }.padding(.top, 44).frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .foregroundStyle(colors.secondary).background(colors.content.ignoresSafeArea())
@@ -789,10 +792,11 @@
           } icon: {
             Image(systemName: "gearshape").foregroundStyle(colors.ink).accessibilityHidden(true)
           }
-          .padding(.horizontal, 8).frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+          .padding(.horizontal, MailSpacing.s)
+          .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
           .contentShape(Rectangle())
         }.buttonStyle(.plain)
-      }.foregroundStyle(colors.primary).padding(.horizontal, 16).padding(.bottom, 18)
+      }.foregroundStyle(colors.primary).padding(.horizontal, MailSpacing.l).padding(.bottom, 18)
     }
   }
 #endif

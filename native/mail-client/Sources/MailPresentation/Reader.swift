@@ -196,17 +196,8 @@ struct Reader<Document: View>: View {
           }
         }
       }
+      .background { if compact { ReaderBack(label: backLabel, count: unreadCount) } }
       .toolbar {
-        if compact {
-          ToolbarItem(placement: .topBarLeading) {
-            Text(model.unread.formatted(.number.locale(catalog.locale))).font(
-              .subheadline.weight(.semibold)
-            )
-            .foregroundStyle(colors.content).frame(minWidth: 22, minHeight: 22)
-            .background(colors.primary, in: Capsule())
-            .accessibilityLabel(catalog.text("inbox.unread", count: model.unread))
-          }
-        }
         ToolbarItem(placement: compact ? .bottomBar : narrow ? .topBarLeading : .topBarTrailing) {
           archive
         }
@@ -274,6 +265,22 @@ struct Reader<Document: View>: View {
       }
     #endif
   }
+
+  #if os(iOS)
+    private var unreadCount: String? {
+      let unread = model.unread
+      return unread == 0
+        ? nil
+        : unread > 99
+          ? catalog.text("message.unreadOver", count: 99)
+          : unread.formatted(.number.locale(catalog.locale))
+    }
+
+    private var backLabel: String {
+      model.unread == 0
+        ? catalog.text("message.back") : catalog.text("message.backUnread", count: model.unread)
+    }
+  #endif
 
   @ViewBuilder private func messageBody(_ body: ReaderBody) -> some View {
     if let rich = body.rich, !fallback {
@@ -361,20 +368,102 @@ struct Reader<Document: View>: View {
 }
 
 #if os(iOS)
+  extension View {
+    /// Extends a control of this height to a 44pt touch target without changing the layout.
+    public func touchTarget(height: CGFloat) -> some View {
+      let reach = max(0, (44 - height) / 2)
+      return padding(.vertical, reach).contentShape(.rect).padding(.vertical, -reach)
+    }
+  }
+
   /// The approved banner capsule is 28pt tall, or 32pt on iPad. Its touch target stays 44pt.
   private struct BannerButton: ButtonStyle {
     let compact: Bool
     let colors: MailColors
 
     func makeBody(configuration: Configuration) -> some View {
-      let reach: CGFloat = compact ? 8 : 6
       configuration.label
         .foregroundStyle(colors.primary)
         .padding(.horizontal, compact ? 12 : 13.8).padding(.vertical, 4)
         .frame(minHeight: compact ? 28 : 32)
         .background(colors.track, in: .capsule)
         .opacity(configuration.isPressed ? 0.6 : 1)
-        .padding(.vertical, reach).contentShape(.rect).padding(.vertical, -reach)
+        .touchTarget(height: compact ? 28 : 32)
+    }
+  }
+#endif
+
+#if os(iOS)
+  /// Shows the mailbox's unread count on a disk beside the system Back's chevron, as Mail does. A
+  /// toolbar button in its place would end the swipe back, which UIKit offers only with its own Back.
+  private struct ReaderBack: UIViewControllerRepresentable {
+    let label: String
+    let count: String?
+
+    func makeUIViewController(context: Context) -> Controller { Controller() }
+
+    func updateUIViewController(_ controller: Controller, context: Context) {
+      let typeSize = context.environment.dynamicTypeSize
+      guard controller.back.accessibilityLabel != label || controller.typeSize != typeSize
+      else { return }
+      controller.typeSize = typeSize
+      // The bar does not redraw an item whose image changes, so each change takes a new one.
+      let back = UIBarButtonItem(title: "", style: .plain, target: nil, action: nil)
+      back.accessibilityLabel = label
+      back.image = count.map { disk($0, traits: controller.traitCollection) }
+      controller.back = back
+    }
+
+    /// Drawn in its own colors, because the bar would tint a template and its glass would show
+    /// through the number. The disk grows with the text size until it fills the bar's 44pt button.
+    private func disk(_ count: String, traits: UITraitCollection) -> UIImage {
+      let scale = min(
+        UIFontMetrics(forTextStyle: .subheadline).scaledValue(for: 15, compatibleWith: traits) / 15,
+        1.6)
+      let font = UIFont.monospacedDigitSystemFont(ofSize: 15 * scale, weight: .semibold)
+      let text = count.size(withAttributes: [.font: font])
+      let height = (22 * scale).rounded()
+      let size = CGSize(width: max(height, ceil(text.width + 10 * scale)), height: height)
+      let asset = UIImageAsset()
+      for (scheme, style) in [(ColorScheme.light, UIUserInterfaceStyle.light), (.dark, .dark)] {
+        let colors = MailColors(scheme: scheme)
+        let image = UIGraphicsImageRenderer(size: size).image { _ in
+          UIColor(colors.primary).setFill()
+          UIBezierPath(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: height / 2)
+            .fill()
+          count.draw(
+            at: CGPoint(x: (size.width - text.width) / 2, y: (size.height - text.height) / 2),
+            withAttributes: [.font: font, .foregroundColor: UIColor(colors.content)])
+        }
+        asset.register(
+          image.withRenderingMode(.alwaysOriginal),
+          with: traits.modifyingTraits { $0.userInterfaceStyle = style })
+      }
+      return asset.image(with: traits)
+    }
+
+    final class Controller: UIViewController {
+      var typeSize: DynamicTypeSize?
+      var back = UIBarButtonItem() {
+        didSet { if beneath?.backBarButtonItem === oldValue { beneath?.backBarButtonItem = back } }
+      }
+      private weak var beneath: UINavigationItem?
+
+      override func viewIsAppearing(_ animated: Bool) {
+        super.viewIsAppearing(animated)
+        // Back belongs to the screen beneath.
+        guard let screens = navigationController?.viewControllers, screens.count > 1 else { return }
+        beneath = screens[screens.count - 2].navigationItem
+        beneath?.backBarButtonItem = back
+      }
+
+      // The list also leads to Settings, whose Back shows no count.
+      override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        // A reader that replaced this one has already set its own.
+        if beneath?.backBarButtonItem === back { beneath?.backBarButtonItem = nil }
+        beneath = nil
+      }
     }
   }
 #endif

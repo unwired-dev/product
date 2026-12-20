@@ -26,7 +26,7 @@
           header
         }
         MacFormatBar(model: model, catalog: catalog, linking: $linking)
-          .padding(.leading, placement == .window ? 17 : 24)
+          .padding(.leading, placement == .window ? 17 : MailSpacing.xxl)
         if placement == .window { rule }
         MacComposerBody(
           model: model, catalog: catalog, inset: placement == .window ? 20 : 12, linking: $linking
@@ -40,10 +40,11 @@
             Spacer()
             MacSendButton(model: model, catalog: catalog)
           }
-          .padding(.leading, 24).padding(.trailing, 16).padding(.top, 8).padding(.bottom, 12)
+          .padding(.leading, MailSpacing.xxl).padding(.trailing, MailSpacing.l)
+          .padding(.top, MailSpacing.s).padding(.bottom, MailSpacing.m)
         }
       }
-      .font(.system(size: 13)).foregroundStyle(colors.primary)
+      .font(.body).foregroundStyle(colors.primary)
       .disabled(model.busy)
       .background(colors.content)
       .onExitCommand { if placement == .dock { perform(.close) } }
@@ -84,7 +85,7 @@
     }
 
     private var header: some View {
-      HStack(spacing: 8) {
+      HStack(spacing: MailSpacing.s) {
         title
         if model.canExpand {
           MacBarButton(label("openInWindow"), symbol: "arrow.up.left.and.arrow.down.right") {
@@ -93,7 +94,7 @@
         }
         MacBarButton(label("discardDraft"), symbol: "trash") { model.confirmingDiscard = true }
       }
-      .padding(.leading, 32).padding(.trailing, 16).padding(.top, 10).padding(.bottom, 2)
+      .padding(.leading, 32).padding(.trailing, MailSpacing.l).padding(.top, 10).padding(.bottom, 2)
     }
 
     private var titleBar: some View {
@@ -149,11 +150,14 @@
         .frame(width: 32, height: 28)
         .background(
           on || configuration.isPressed ? colors.selection : hovered ? colors.quiet : .clear,
-          in: .rect(cornerRadius: 6)
+          in: .rect(cornerRadius: MailRadius.control)
         )
         // Not by fill alone, so that a control that is on also shows without color.
         .overlay {
-          if on { RoundedRectangle(cornerRadius: 6).strokeBorder(colors.ink, lineWidth: 2) }
+          if on {
+            RoundedRectangle(cornerRadius: MailRadius.control)
+              .strokeBorder(colors.ink, lineWidth: 2)
+          }
         }
         .opacity(enabled ? 1 : 0.35).contentShape(Rectangle())
         .onHover { hovered = enabled && $0 }
@@ -189,7 +193,7 @@
     ]
 
     var body: some View {
-      HStack(spacing: 4) {
+      HStack(spacing: MailSpacing.xs) {
         Group {
           MacTextStyleMenu(model: model, catalog: catalog)
           separator
@@ -219,7 +223,7 @@
           .keyboardShortcut("a", modifiers: [.command, .shift])
         if !model.templates.isEmpty { templates }
       }
-      .padding(.trailing, 16).padding(.vertical, 4)
+      .padding(.trailing, MailSpacing.l).padding(.vertical, MailSpacing.xs)
       .accessibilityElement(children: .contain).accessibilityLabel(label("formatting"))
     }
 
@@ -278,7 +282,8 @@
           Image(systemName: "chevron.up.chevron.down").font(.system(size: 9))
             .foregroundStyle(MailColors(scheme: scheme).secondary).accessibilityHidden(true)
         }
-        .padding(.leading, 8).padding(.trailing, 6).frame(height: 28).contentShape(Rectangle())
+        .padding(.leading, MailSpacing.s).padding(.trailing, 6).frame(height: 28)
+        .contentShape(Rectangle())
       }
       .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
       .accessibilityLabel(catalog.text("drafts.textStyle")).accessibilityValue(name(kind))
@@ -347,10 +352,10 @@
       VStack(alignment: .leading, spacing: 10) {
         row("text", $text)
         row("destination", $destination, prompt: label("placeholder")).focused($focused)
-        Text(label(invalid ? "invalid" : "hint")).font(.system(size: 11))
+        Text(label(invalid ? "invalid" : "hint")).font(.subheadline)
           .foregroundStyle(invalid ? colors.destructive : caption)
           .fixedSize(horizontal: false, vertical: true)
-        HStack(spacing: 8) {
+        HStack(spacing: MailSpacing.s) {
           Spacer()
           if !link.destination.isEmpty {
             Button(label("remove"), role: .destructive) { finish(link.text, nil) }
@@ -360,7 +365,7 @@
             .buttonStyle(MacFilledStyle(tone: .primary)).disabled(target == nil)
         }
       }
-      .font(.system(size: 13)).padding(14).frame(width: 340)
+      .font(.body).padding(14).frame(width: 340)
       .background(colors.panel.opacity(0.92))
       .onSubmit(apply).onExitCommand(perform: close)
       .onAppear { focused = true }
@@ -372,14 +377,14 @@
 
     private func row(_ name: String, _ value: Binding<String>, prompt: String = "") -> some View {
       let colors = MailColors(scheme: scheme)
-      return HStack(spacing: 8) {
+      return HStack(spacing: MailSpacing.s) {
         Text(label(name)).foregroundStyle(caption).frame(width: 36, alignment: .leading)
           .accessibilityHidden(true)
         TextField(
           label(name), text: value, prompt: Text(prompt).foregroundStyle(colors.secondary)
         )
-        .textFieldStyle(.plain).padding(.horizontal, 8).frame(height: 26)
-        .background(colors.quiet, in: .rect(cornerRadius: 6))
+        .textFieldStyle(.plain).padding(.horizontal, MailSpacing.s).frame(height: 26)
+        .background(colors.quiet, in: .rect(cornerRadius: MailRadius.control))
       }
     }
   }
@@ -421,7 +426,7 @@
           ComposerNotice(model: model, catalog: catalog)
         }
         .textFieldStyle(.plain)
-        .padding(.horizontal, 32).padding(.top, inset).padding(.bottom, 12)
+        .padding(.horizontal, 32).padding(.top, inset).padding(.bottom, MailSpacing.m)
       }
       .onGeometryChange(for: CGFloat.self) {
         $0.size.height
@@ -454,12 +459,12 @@
       ScrollView {
         VStack(alignment: .leading, spacing: 0) {
           if let files = draft.attachments, !files.isEmpty {
-            MacFlow(spacing: 8, lineSpacing: 8) {
+            MacFlow(spacing: MailSpacing.s, lineSpacing: MailSpacing.s) {
               ForEach(files, id: \.id) { file in
                 MacAttachment(file: file, catalog: catalog) { model.remove(file) }
               }
             }
-            .padding(.bottom, 12)
+            .padding(.bottom, MailSpacing.m)
           }
           MacFieldRow(title: label("subject"), catalog: catalog) {
             TextField(
@@ -476,12 +481,12 @@
             }
           }
           if model.needsRecipient {
-            Text(label("recipient.required")).font(.system(size: 11))
+            Text(label("recipient.required")).font(.subheadline)
               .foregroundStyle(MailColors(scheme: scheme).secondary)
-              .padding(.leading, 72).padding(.bottom, 8)
+              .padding(.leading, 72).padding(.bottom, MailSpacing.s)
           }
         }
-        .padding(.horizontal, 24)
+        .padding(.horizontal, MailSpacing.xxl)
         .onGeometryChange(for: CGFloat.self) {
           $0.size.height
         } action: {
@@ -505,7 +510,7 @@
       let colors = MailColors(scheme: scheme)
       VStack(spacing: 0) {
         colors.separator.frame(height: 1)
-        HStack(alignment: .top, spacing: 8) {
+        HStack(alignment: .top, spacing: MailSpacing.s) {
           Text(catalog.text("drafts.fieldLabel", values: ["field": title]))
             .foregroundStyle(colors.secondary).lineLimit(1).minimumScaleFactor(0.8)
             .frame(width: 64, height: 35, alignment: .trailing).accessibilityHidden(true)
@@ -545,8 +550,8 @@
       let name = label("fields." + role.rawValue.lowercased())
       MacFieldRow(title: name, catalog: catalog) {
         VStack(alignment: .leading, spacing: 0) {
-          HStack(spacing: 8) {
-            MacFlow(spacing: 8, lineSpacing: 8, fillsLast: true) {
+          HStack(spacing: MailSpacing.s) {
+            MacFlow(spacing: MailSpacing.s, lineSpacing: MailSpacing.s, fillsLast: true) {
               ForEach(people, id: \.address) { token($0, field: name) }
               entry(name)
             }
@@ -564,7 +569,7 @@
           }
           if let notice = model.notices[role] {
             Text(label(notice == .duplicate ? "recipient.duplicate" : "recipient.invalid"))
-              .font(.system(size: 11)).foregroundStyle(colors.secondary).padding(.bottom, 8)
+              .font(.subheadline).foregroundStyle(colors.secondary).padding(.bottom, MailSpacing.s)
           }
         }
       }
@@ -619,8 +624,10 @@
         Text(person.name ?? (wraps ? person.address.wrappable : person.address))
           .lineLimit(wraps ? nil : 1).truncationMode(.middle)
           .foregroundStyle(selected ? colors.accentOnFill : colors.primary)
-          .padding(.horizontal, 8).frame(minHeight: 20)
-          .background(selected ? colors.accent : colors.quiet, in: .rect(cornerRadius: 6))
+          .padding(.horizontal, MailSpacing.s).frame(minHeight: 20)
+          .background(
+            selected ? colors.accent : colors.quiet, in: .rect(cornerRadius: MailRadius.control)
+          )
           .contentShape(Rectangle())
       }
       .buttonStyle(.plain).focusable(false).help(person.address)
@@ -676,14 +683,14 @@
 
     var body: some View {
       let colors = MailColors(scheme: scheme)
-      HStack(spacing: 8) {
-        HStack(spacing: 8) {
+      HStack(spacing: MailSpacing.s) {
+        HStack(spacing: MailSpacing.s) {
           Image(systemName: "doc").font(.system(size: 12)).foregroundStyle(colors.secondary)
             .accessibilityHidden(true)
           VStack(alignment: .leading, spacing: 0) {
             Text(verbatim: typeSize.isAccessibilitySize ? file.name.breakable : file.name)
               .fontWeight(.semibold).truncationMode(.middle).frame(minHeight: 16)
-            Text(detail).font(.system(size: 11)).foregroundStyle(colors.secondary)
+            Text(detail).font(.subheadline).foregroundStyle(colors.secondary)
               .frame(height: 14)
           }
           .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
@@ -693,29 +700,41 @@
           catalog.text("drafts.assets.removeLabel", values: ["name": file.name]),
           symbol: "xmark", size: 16, action: remove)
       }
-      .padding(.leading, 10).padding(.trailing, 4).frame(minHeight: 42)
-      .background(colors.quiet, in: .rect(cornerRadius: 10))
+      .padding(.leading, 10).padding(.trailing, MailSpacing.xs).frame(minHeight: 42)
+      .background(colors.quiet, in: .rect(cornerRadius: MailRadius.card))
     }
   }
 
   private struct MacSenderMenu: View {
     let model: ComposerModel
     let catalog: InterfaceCatalog
+    @State private var anchor = NSView()
+    // The menu keeps only weak references to its target and delegate.
+    @State private var choices: MacSenderChoices?
     @Environment(\.colorScheme) private var scheme
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
       let colors = MailColors(scheme: scheme)
       let draft = model.draft
-      Menu {
-        ForEach(model.senders, id: \.choiceID) { sender in
-          Toggle(
-            sender.address,
-            isOn: Binding(
-              get: { draft.connection == sender.connection && draft.from == sender.address },
-              set: { _ in model.choose(sender) }))
+      let name = catalog.text("drafts.sendFrom", values: ["address": draft.from])
+      let open = {
+        let choices = MacSenderChoices(model: model, detail: NSColor(colors.secondary))
+        self.choices = choices
+        // AppKit draws the menu 5pt above this point. The frame leaves 2pt below From. Where
+        // AppKit would cut the menu off, it opens above if there is more room.
+        let height = choices.menu.size.height
+        var top: CGFloat = -7
+        if let window = anchor.window, let screen = window.screen?.visibleFrame {
+          let from = window.convertToScreen(anchor.convert(anchor.bounds, to: nil))
+          let below = from.minY - screen.minY
+          if below < height + 2, screen.maxY - from.maxY > below {
+            top = anchor.bounds.maxY + 2 + height - 5
+          }
         }
-      } label: {
+        choices.menu.popUp(positioning: nil, at: NSPoint(x: 0, y: top), in: anchor)
+      }
+      Button(action: open) {
         HStack(spacing: 6) {
           Text(catalog.text("drafts.fromLabel")).foregroundStyle(colors.secondary)
           Text(verbatim: typeSize.isAccessibilitySize ? draft.from.wrappable : draft.from)
@@ -723,11 +742,113 @@
           Image(systemName: "chevron.up.chevron.down").font(.system(size: 10))
             .foregroundStyle(colors.secondary).accessibilityHidden(true)
         }
-        .padding(.leading, 10).padding(.trailing, 8).frame(minHeight: 28)
-        .background(colors.quiet, in: .rect(cornerRadius: 6)).contentShape(Rectangle())
+        .padding(.leading, 10).padding(.trailing, MailSpacing.s).frame(minHeight: 28)
+        .background(colors.quiet, in: .rect(cornerRadius: MailRadius.control))
+        .contentShape(Rectangle())
       }
-      .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
-      .accessibilityLabel(catalog.text("drafts.sendFrom", values: ["address": draft.from]))
+      .buttonStyle(.plain)
+      .background { MenuAnchor(view: anchor) }
+      // VoiceOver announces a control that opens a menu, not a plain button.
+      .accessibilityRepresentation {
+        Menu(name) {
+        } primaryAction: {
+          open()
+        }
+      }
+    }
+  }
+
+  private struct MenuAnchor: NSViewRepresentable {
+    let view: NSView
+    func makeNSView(context: Context) -> NSView { view }
+    func updateNSView(_ view: NSView, context: Context) {}
+  }
+
+  /// The From menu. SwiftUI's menu ignores a color on its heading and keeps a second line's on the
+  /// highlighted row, and `NSMenuItem.subtitle` takes none, so attributed titles draw both.
+  final class MacSenderChoices: NSObject, NSMenuDelegate {
+    let menu = NSMenu()
+    private let model: ComposerModel
+    private let detail: NSColor
+
+    init(model: ComposerModel, detail: NSColor) {
+      self.model = model
+      self.detail = detail
+      super.init()
+      menu.delegate = self
+      menu.minimumWidth = 240
+      let profile = model.senderMenu?.profile() ?? ""
+      let heading = NSMenuItem.sectionHeader(title: profile)
+      heading.attributedTitle = NSAttributedString(
+        string: profile,
+        attributes: [
+          .font: NSFont.systemFont(ofSize: 11, weight: .semibold), .foregroundColor: detail,
+        ])
+      menu.addItem(heading)
+      for sender in model.senders {
+        let item = menu.addItem(
+          withTitle: sender.address, action: #selector(choose(_:)), keyEquivalent: "")
+        item.target = self
+        item.representedObject = sender
+        item.state =
+          model.draft.connection == sender.connection && model.draft.from == sender.address
+          ? .on : .off
+        item.onStateImage = Self.check
+        item.attributedTitle = title(sender, highlighted: false)
+      }
+    }
+
+    /// The frame's thin check. AppKit draws a symbol in its own heavier weight, so this is an image.
+    /// Its 7pt width, without the symbol's margins, also starts the text where the frame does.
+    private static let check: NSImage = {
+      let symbol = NSImage(systemSymbolName: "checkmark", accessibilityDescription: nil)?
+        .withSymbolConfiguration(.init(pointSize: 8.5, weight: .regular))
+      let image = NSImage(size: NSSize(width: 7, height: 10), flipped: false) { _ in
+        guard let symbol else { return false }
+        symbol.draw(
+          in: NSRect(origin: NSPoint(x: -1, y: (10 - symbol.size.height) / 2), size: symbol.size))
+        return true
+      }
+      image.isTemplate = true
+      return image
+    }()
+
+    private func title(_ sender: Draft.Sender, highlighted: Bool) -> NSAttributedString {
+      // The frame's rows are 40pt, and the addresses start 4pt after the heading.
+      func paragraph(_ height: CGFloat) -> NSParagraphStyle {
+        let style = NSMutableParagraphStyle()
+        style.firstLineHeadIndent = 4
+        style.headIndent = 4
+        style.minimumLineHeight = height
+        return style
+      }
+      let title = NSMutableAttributedString(
+        string: sender.address,
+        attributes: [.font: NSFont.menuFont(ofSize: 13), .paragraphStyle: paragraph(18)])
+      if let line = model.senderMenu?.detail(sender) {
+        title.append(
+          NSAttributedString(
+            string: "\n" + line,
+            attributes: [
+              .font: NSFont.systemFont(ofSize: 11),
+              .foregroundColor: highlighted ? .selectedMenuItemTextColor : detail,
+              .paragraphStyle: paragraph(16), .baselineOffset: 1,
+            ]))
+      }
+      return title
+    }
+
+    // AppKit turns only text without its own color white on the highlight.
+    func menu(_ menu: NSMenu, willHighlight item: NSMenuItem?) {
+      for row in menu.items {
+        guard let sender = row.representedObject as? Draft.Sender else { continue }
+        row.attributedTitle = title(sender, highlighted: row === item)
+      }
+    }
+
+    @objc private func choose(_ item: NSMenuItem) {
+      guard let sender = item.representedObject as? Draft.Sender else { return }
+      model.choose(sender)
     }
   }
 
@@ -748,8 +869,11 @@
         }
       configuration.label.fontWeight(tone == .primary ? .semibold : .regular)
         .foregroundStyle(foreground)
-        .padding(.horizontal, 12).frame(height: 28)
-        .background(tone == .primary ? colors.accent : colors.quiet, in: .rect(cornerRadius: 6))
+        .padding(.horizontal, MailSpacing.m).frame(height: 28)
+        .background(
+          tone == .primary ? colors.accent : colors.quiet,
+          in: .rect(cornerRadius: MailRadius.control)
+        )
         .compositingGroup().opacity(!enabled ? 0.4 : configuration.isPressed ? 0.8 : 1)
         .contentShape(Rectangle()).fixedSize()
     }

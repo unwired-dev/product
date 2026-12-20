@@ -274,13 +274,11 @@ private struct InboxBar: View {
     }
     .padding(16)
     .background {
-      GeometryReader { bounds in
-        LinearGradient(
-          colors: [.clear, MailColors(scheme: scheme).content], startPoint: .top,
-          endPoint: .bottom
-        )
-        .padding(.leading, bounds.size.width > 900 ? 252 : 0)
-      }.allowsHitTesting(false)
+      LinearGradient(
+        colors: [.clear, MailColors(scheme: scheme).content], startPoint: .top,
+        endPoint: .bottom
+      )
+      .padding(.leading, inbox.sidebarShown ? 252 : 0).allowsHitTesting(false)
     }
   }
 }
@@ -621,11 +619,12 @@ private struct DesktopSettings: View {
               name == "profiles"
                 ? "rectangle.stack.person.crop" : name == "language" ? "translate" : "at")
           }
-        }.padding(.leading, 16).padding(.trailing, 8).padding(.top, -2)
+        }.padding(.horizontal, 16).padding(.top, -2)
       }
       .toolbar(removing: .sidebarToggle)
       .onChange(of: selection) { search = "" }
-      .navigationSplitViewColumnWidth(224)
+      .sidebarPanel()
+      .navigationSplitViewColumnWidth(232)
     } detail: {
       ScrollView {
         VStack(spacing: 8) { groups }
@@ -640,6 +639,7 @@ private struct DesktopSettings: View {
         }.sharedBackgroundVisibility(.hidden)
       }
     }
+    .windowButtons(at: CGPoint(x: 24, y: 22))
     .foregroundStyle(colors.primary)
   }
 }

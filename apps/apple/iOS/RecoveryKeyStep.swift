@@ -34,7 +34,9 @@
             heading
             keyWell
             actions
-            if let notice { line(text(notice.rawValue), color: .white.opacity(0.8)) }
+            if let notice {
+              line(text(notice.rawValue), color: MailColors.brandOnDeep.opacity(0.8))
+            }
             field
             if let failure = confirmation.failure {
               line(text(failure.rawValue), color: MailColors(scheme: .dark).destructive)
@@ -52,7 +54,7 @@
       }
       .ignoresSafeArea(.container, edges: regular ? .vertical : [])
       .background(MailColors.brandDeep.ignoresSafeArea())
-      .foregroundStyle(.white).tint(.white).privacySensitive()
+      .foregroundStyle(MailColors.brandOnDeep).tint(MailColors.brandOnDeep).privacySensitive()
       // The surface is dark in both appearances, so the status bar and keyboard are too.
       .preferredColorScheme(.dark)
       .onChange(of: phase) { if phase != .active { confirmation.entry = "" } }
@@ -62,12 +64,13 @@
       Image(systemName: "key").font(.system(size: 20)).accessibilityHidden(true)
         .frame(width: 56, height: 56)
         .background(
-          .white.opacity(regular ? 0.08 : 0.1), in: .rect(cornerRadius: regular ? 14 : 16))
+          regular ? MailColors.brandWell : MailColors.brandOnDeep.opacity(0.1),
+          in: .rect(cornerRadius: regular ? 14 : 16))
       FilledText(
         text: catalog.text("privateSync.recovery-key.title"),
         style: regular ? .title2 : .largeTitle,
         font: .systemFont(ofSize: regular ? 25 : 34, weight: regular ? .regular : .bold),
-        color: .white, isHeader: true)
+        color: MailColors.brandOnDeep, isHeader: true)
       Text(text("detail")).font(bodyFont)
         .lineHeight(.multiple(factor: regular ? 18.0 / 15 : 22.0 / 17)).opacity(0.8)
         .fixedSize(horizontal: false, vertical: true)
@@ -106,7 +109,7 @@
       // swiftlint:disable:next accessibility_trait_for_button
       TextField(
         "", text: $confirmation.entry,
-        prompt: Text(text("label")).foregroundStyle(.white.opacity(0.6))
+        prompt: Text(text("label")).foregroundStyle(MailColors.brandOnDeep.opacity(0.6))
       )
       .accessibilityLabel(text("label")).accessibilityHint(text("prompt")).font(bodyFont)
       .textInputAutocapitalization(.characters).autocorrectionDisabled()
@@ -178,7 +181,8 @@
   struct FilledText: UIViewRepresentable {
     let text: String
     let style: UIFont.TextStyle
-    let font: UIFont
+    /// The style's size without its leading when nil, so that `lineHeight` is exact.
+    var font: UIFont?
     var lineHeight: CGFloat?
     let color: Color
     var isHeader = false
@@ -193,7 +197,10 @@
       let metrics = UIFontMetrics(forTextStyle: style)
       let traits = UITraitCollection(
         preferredContentSizeCategory: .init(context.environment.dynamicTypeSize))
-      let font = metrics.scaledFont(for: font, compatibleWith: traits)
+      let font =
+        font.map { metrics.scaledFont(for: $0, compatibleWith: traits) }
+        ?? .systemFont(
+          ofSize: UIFont.preferredFont(forTextStyle: style, compatibleWith: traits).pointSize)
       let paragraph = NSMutableParagraphStyle()
       paragraph.lineBreakStrategy = []
       var attributes: [NSAttributedString.Key: Any] = [
@@ -228,12 +235,14 @@
         )
         .multilineTextAlignment(.center).padding(.horizontal, 8)
         .foregroundStyle(
-          !primary ? .white : enabled ? MailColors.brandDeep : MailColors.brandDisabledInk
+          !primary
+            ? MailColors.brandOnDeep
+            : enabled ? MailColors.brandDeep : MailColors.brandDisabledInk
         )
         .frame(maxWidth: .infinity, minHeight: height)
         .background(
           primary
-            ? enabled ? .white : MailColors.brandDisabledFill
+            ? enabled ? MailColors.brandOnDeep : MailColors.brandDisabledFill
             : regular ? MailColors.brandWell : MailColors.brandAction,
           in: .rect(cornerRadius: regular ? 7 : height / 2)
         )

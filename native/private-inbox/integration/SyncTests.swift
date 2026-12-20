@@ -1142,7 +1142,8 @@ extension PrivateInboxTests {
     let original = try vault.drafts(account: fixture.account)
     #expect(try original.defaultSenders()["default"]?.connection == local.id.rawValue)
     #if os(macOS)
-      #expect(try original.sendingIdentities().first { $0.chosen }?.id == local.id.rawValue)
+      let chosen = try original.sendingIdentities().first { $0.chosen != nil }
+      #expect(chosen?.id == local.id.rawValue && chosen?.chosen == address)
     #endif
 
     // Restoration tolerates an unreadable record. It must still withdraw the old sender.

@@ -31,7 +31,10 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
     // Like the system's own segment labels, these keep one size at every text size.
     let font = UIFont.systemFont(ofSize: 15)
     control.setTitleTextAttributes(
-      [.foregroundColor: UIColor.white, .font: UIFont.systemFont(ofSize: 15, weight: .semibold)],
+      [
+        .foregroundColor: UIColor(MailColors(scheme: .light).accentOnFill),
+        .font: UIFont.systemFont(ofSize: 15, weight: .semibold),
+      ],
       for: .selected)
     control.setTitleTextAttributes(
       [.foregroundColor: UIColor.label.withAlphaComponent(0.85), .font: font], for: .normal)
@@ -87,7 +90,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
       let fieldWidth: CGFloat = 460
       let colors = MailColors(scheme: scheme)
       let filtered = scene.filtering && !scene.searching
-      let spacing: CGFloat = compact ? 12 : 8
+      let spacing: CGFloat = compact ? MailSpacing.m : MailSpacing.s
       // Center Search alone, or the summary and Search together when filtering.
       let beforeSearch = scene.searching ? 0 : filterWidth + spacing
       let leading = (windowWidth - fieldWidth) / 2 - (filtered ? beforeSearch / 2 : beforeSearch)
@@ -112,7 +115,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
                 .regular.tint(colors.glassTint), in: Circle())
           }
         } else {
-          HStack(spacing: 8) {
+          HStack(spacing: MailSpacing.s) {
             Image(systemName: "magnifyingglass").font(.subheadline).foregroundStyle(
               colors.secondary
             )
@@ -129,7 +132,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
             .autocorrectionDisabled().textInputAutocapitalization(.never)
             .commandHeader(scene)
           }
-          .padding(.horizontal, 16).frame(
+          .padding(.horizontal, MailSpacing.l).frame(
             maxWidth: compact ? .infinity : fieldWidth, minHeight: diameter
           )
           .glassEffect(.regular.tint(colors.glassTint))
@@ -153,16 +156,17 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
         }
       }
       .buttonStyle(.plain).tint(colors.ink).foregroundStyle(colors.ink)
-      .padding(.leading, compact ? 28 : max(scene.sidebarWidth + 20, leading))
-      .padding(.trailing, compact ? 28 : 16)
-      .padding(.bottom, focused ? 12 : max(-6, (compact ? 28 : 18) - bottomInset))
+      .padding(.leading, compact ? 28 : max(scene.sidebarWidth + MailSpacing.xl, leading))
+      .padding(.trailing, compact ? 28 : MailSpacing.l)
+      .padding(.bottom, focused ? MailSpacing.m : max(-6, (compact ? 28 : 18) - bottomInset))
       .background {
         LinearGradient(
           colors: [.clear, colors.content.opacity(0.94), colors.content],
           startPoint: .top, endPoint: .bottom
         )
         .padding(.leading, compact ? 0 : scene.sidebarWidth)
-        .padding(.top, compact ? -60 : -16).ignoresSafeArea(edges: .bottom).allowsHitTesting(false)
+        .padding(.top, compact ? -60 : -16).ignoresSafeArea(edges: .bottom)
+        .allowsHitTesting(false)
       }
     }
 
@@ -441,7 +445,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
           if !composer { KeyCap(scene.catalog.text("commands.shortcut")) }
         }
         .font(.subheadline).foregroundStyle(colors.secondary)
-        .padding(.leading, composer ? 13 : 14).padding(.trailing, 8)
+        .padding(.leading, composer ? 13 : 14).padding(.trailing, MailSpacing.s)
         .frame(width: compactReader ? 200 : nil)
         .frame(
           maxWidth: scene.compact ? nil : (scene.account ? 300 : 278),
@@ -731,7 +735,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
 
     private func commandField(_ rows: [Command]) -> some View {
       // The iPhone picker's field centres ⌘ in a 26pt box 12pt in, with the chip 8pt after it.
-      HStack(spacing: moving ? 8 : 12) {
+      HStack(spacing: moving ? MailSpacing.s : MailSpacing.m) {
         Image(systemName: "command").font(.footnote).foregroundStyle(
           scene.compact ? colors.secondary : colors.primary
         )
@@ -739,7 +743,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
         .padding(.trailing, scene.compact || composer ? 0 : 10)
         let placeholder = scene.catalog.text(
           moving ? "commands.chooseMailbox" : "commands.placeholder")
-        HStack(spacing: 8) {
+        HStack(spacing: MailSpacing.s) {
           if moving {
             Text(scene.catalog.text("commands.moveChip")).font(.subheadline.weight(.semibold))
               .foregroundStyle(colors.accentOnFill).lineLimit(1).fixedSize()
@@ -767,8 +771,8 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
         }
       }
       .font(scene.compact ? .body : .subheadline)
-      .padding(.leading, moving ? 12 : 16)
-      .padding(.trailing, scene.compact ? 16 : 4)
+      .padding(.leading, moving ? MailSpacing.m : MailSpacing.l)
+      .padding(.trailing, scene.compact ? MailSpacing.l : MailSpacing.xs)
       .frame(minHeight: 44)
       .foregroundStyle(colors.primary)
     }
@@ -781,8 +785,8 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
           .accessibilityHidden(true)
         Text(scene.catalog.text("commands.moveChip")).font(.system(size: 13, weight: .semibold))
           .foregroundStyle(colors.accentOnFill).lineLimit(1).fixedSize()
-          .padding(.horizontal, 8).frame(minHeight: 20)
-          .background(colors.accent, in: .rect(cornerRadius: 6))
+          .padding(.horizontal, MailSpacing.s).frame(minHeight: 20)
+          .background(colors.accent, in: .rect(cornerRadius: MailRadius.control))
         TextField(
           placeholder, text: $query, prompt: Text(placeholder).foregroundStyle(colors.secondary)
         )
@@ -791,19 +795,20 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
         .onSubmit { if rows.indices.contains(highlight) { run(rows[highlight]) } }
         // The Mac draws the caret in the primary text colour.
         .tint(colors.primary)
-        .padding(.leading, 8)
+        .padding(.leading, MailSpacing.s)
         // The key cap is drawn at the Mac's size inside a 44pt touch area.
         Button(action: escape) {
           Text(scene.catalog.text("commands.keys.escape")).font(.system(size: 10, weight: .medium))
             .foregroundStyle(colors.secondary).frame(minWidth: 29, minHeight: 17)
             .background(colors.quiet, in: .rect(cornerRadius: 5))
-            .padding(.horizontal, 8).frame(minHeight: 44).contentShape(Rectangle())
+            .padding(.horizontal, MailSpacing.s).frame(minHeight: 44).contentShape(Rectangle())
         }
-        .buttonStyle(.plain).padding(.horizontal, -8)
+        .buttonStyle(.plain).padding(.horizontal, -MailSpacing.s)
         .accessibilityLabel(scene.catalog.text("commands.backLabel"))
         .keyboardShortcut(.cancelAction)
       }
-      .font(.system(size: 13)).padding(.leading, 14).padding(.trailing, 8).frame(minHeight: 44)
+      .font(.system(size: 13)).padding(.leading, 14).padding(.trailing, MailSpacing.s)
+      .frame(minHeight: 44)
       .foregroundStyle(colors.primary)
     }
 
@@ -814,7 +819,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
     }
 
     private var macSeparator: some View {
-      colors.separator.frame(height: 1).padding(.horizontal, 8).frame(height: 9)
+      colors.separator.frame(height: 1).padding(.horizontal, MailSpacing.s).frame(height: 9)
     }
 
     private func macHint(_ key: String, _ action: String, width: CGFloat) -> some View {
@@ -829,37 +834,38 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
     /// The Mac Move picker's panel, with rows tall enough to touch.
     private func macPanel(_ rows: [Command]) -> some View {
       VStack(alignment: .leading, spacing: 0) {
-        HStack(spacing: 8) {
+        HStack(spacing: MailSpacing.s) {
           Button(action: escape) {
-            HStack(spacing: 4) {
+            HStack(spacing: MailSpacing.xs) {
               Image(systemName: "chevron.left").font(.system(size: 10)).frame(width: 14)
                 .accessibilityHidden(true)
               Text(scene.catalog.text("commands.back"))
             }
-            .padding(.horizontal, 8).frame(height: 24)
-            .background(colors.quiet, in: .rect(cornerRadius: 6))
+            .padding(.horizontal, MailSpacing.s).frame(height: 24)
+            .background(colors.quiet, in: .rect(cornerRadius: MailRadius.control))
             .frame(minHeight: 44).contentShape(Rectangle())
           }
-          .buttonStyle(.plain).padding(.vertical, -8)
+          .buttonStyle(.plain).padding(.vertical, -MailSpacing.s)
           .accessibilityLabel(scene.catalog.text("commands.backLabel"))
           Text(scene.catalog.text("commands.moveOne")).fontWeight(.semibold)
           Spacer(minLength: 0)
           Text(inbox.selected?.message.subject ?? "").font(.system(size: 11))
             .foregroundStyle(colors.secondary).padding(.trailing, 6)
         }
-        .lineLimit(1).padding(.horizontal, 4).frame(height: 28)
+        .lineLimit(1).padding(.horizontal, MailSpacing.xs).frame(height: 28)
         macSeparator
         ScrollViewReader { reader in
           ScrollView {
             VStack(alignment: .leading, spacing: 0) {
               if rows.isEmpty {
                 Text(scene.catalog.text("commands.noneFound")).foregroundStyle(colors.secondary)
-                  .frame(height: 44).padding(.horizontal, 8)
+                  .frame(height: 44).padding(.horizontal, MailSpacing.s)
               }
               ForEach(rows.enumerated(), id: \.element.key) { i, row in
                 if i == 0 || rows[i - 1].group != row.group {
                   Text(row.group).lineLimit(1).font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(colors.secondary).padding(.horizontal, 10).padding(.top, 4)
+                    .foregroundStyle(colors.secondary).padding(.horizontal, 10)
+                    .padding(.top, MailSpacing.xs)
                     .frame(maxWidth: .infinity, minHeight: 26, alignment: .leading)
                 }
                 let selected = i == highlight
@@ -884,7 +890,9 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
                 .allowsHitTesting(row.hint == nil).hoverEffectDisabled(row.hint != nil)
                 .accessibilityAddTraits(selected ? .isSelected : [])
                 .foregroundStyle(selected ? colors.accentOnFill : colors.primary)
-                .background(selected ? colors.accent : .clear, in: .rect(cornerRadius: 6))
+                .background(
+                  selected ? colors.accent : .clear, in: .rect(cornerRadius: MailRadius.control)
+                )
                 .id(row.key)
               }
             }
@@ -895,7 +903,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
           }
         }
         macSeparator
-        HStack(spacing: 16) {
+        HStack(spacing: MailSpacing.l) {
           macHint("arrows", "select", width: 28)
           macHint("return", "move", width: 42)
           macHint("escape", "back", width: 29)
@@ -922,14 +930,14 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
                 }
                 Text(row.group).font(.footnote.weight(.semibold)).foregroundStyle(colors.secondary)
                   .lineLimit(1).frame(maxWidth: .infinity, minHeight: 18, alignment: .leading)
-                  .padding(.horizontal, compact ? 14 : 12).padding(.top, 10).padding(
-                    .bottom, compact ? 2 : 4)
+                  .padding(.horizontal, compact ? 14 : MailSpacing.m).padding(.top, 10).padding(
+                    .bottom, compact ? 2 : MailSpacing.xs)
               }
               let selected = showsSelection && i == highlight
               Button {
                 run(row)
               } label: {
-                HStack(spacing: compact ? 12 : 10) {
+                HStack(spacing: compact ? MailSpacing.m : 10) {
                   // The picker's folder symbols are a step smaller than the commands', as drawn.
                   let symbolFont: Font =
                     moving ? .subheadline : (compact ? .body : .subheadline)
@@ -958,12 +966,15 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
                     )
                     .font(.caption)
                   } else if !compact, let shortcut = row.shortcut {
-                    Text(shortcut).foregroundStyle(selected ? .white : colors.secondary).padding(
-                      .trailing, 4)
+                    Text(shortcut).foregroundStyle(
+                      selected ? colors.accentOnFill : colors.secondary
+                    ).padding(
+                      .trailing, MailSpacing.xs)
                   }
                 }
                 .font(compact ? .body : .subheadline)
-                .padding(.horizontal, compact ? 12 : 10).frame(minHeight: 44).contentShape(
+                .padding(.horizontal, compact ? MailSpacing.m : 10).frame(minHeight: 44)
+                .contentShape(
                   Rectangle())
               }
               // A row with a hint is not a control; it is dimmed above instead of disabled.
@@ -971,16 +982,18 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
               .accessibilityRemoveTraits(row.hint == nil ? [] : .isButton)
               .allowsHitTesting(row.hint == nil).hoverEffectDisabled(row.hint != nil)
               .accessibilityAddTraits(selected ? .isSelected : [])
-              .foregroundStyle(selected ? .white : colors.primary)
+              .foregroundStyle(selected ? colors.accentOnFill : colors.primary)
               .background(selected ? colors.accent : .clear, in: .rect(cornerRadius: 10))
               .id(row.key)
             }
-          }.padding(.horizontal, 8).padding(.top, moving ? 0 : compact ? 2 : 8)
-            .onGeometryChange(for: CGFloat.self) {
-              $0.size.height
-            } action: {
-              contentHeight = $0
-            }
+          }.padding(.horizontal, MailSpacing.s).padding(
+            .top, moving ? 0 : compact ? 2 : MailSpacing.s
+          )
+          .onGeometryChange(for: CGFloat.self) {
+            $0.size.height
+          } action: {
+            contentHeight = $0
+          }
         }
         // The picker hugs its rows, as its frames show, within the 678pt panel less its 142pt of
         // field, header and grabber.
@@ -1001,7 +1014,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
                 .accessibilityHidden(true)
               Text(scene.catalog.text("commands.back")).lineLimit(1)
             }
-            .padding(.leading, 8).padding(.trailing, 12).frame(minHeight: 44)
+            .padding(.leading, MailSpacing.s).padding(.trailing, MailSpacing.m).frame(minHeight: 44)
             .background(colors.quiet, in: Capsule()).contentShape(Rectangle())
           }
           .buttonStyle(.plain).accessibilityLabel(scene.catalog.text("commands.backLabel"))
@@ -1010,7 +1023,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
           Spacer(minLength: 0)
         }
         .font(.subheadline).foregroundStyle(colors.primary)
-        .padding(.horizontal, 12).padding(.top, 6).padding(.bottom, 4)
+        .padding(.horizontal, MailSpacing.m).padding(.top, 6).padding(.bottom, MailSpacing.xs)
         colors.rule.frame(height: 1).padding(.horizontal, 22).padding(.vertical, 6)
       }
     }
@@ -1018,13 +1031,14 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
     private func panel(_ rows: [Command]) -> some View {
       VStack(spacing: 0) {
         if scene.compact {
-          HStack(spacing: 12) {
+          HStack(spacing: MailSpacing.m) {
             field(rows).background(colors.commandField, in: Capsule())
             Button(scene.catalog.text("common.cancel")) { scene.palette = false }.keyboardShortcut(
               moving ? nil : .cancelAction
             )
             .foregroundStyle(colors.ink).frame(minHeight: 44)
-          }.padding(.leading, 16).padding(.trailing, 12).padding(.vertical, 4)
+          }.padding(.leading, MailSpacing.l).padding(.trailing, MailSpacing.m).padding(
+            .vertical, MailSpacing.xs)
         }
         if moving { pickerHeader }
         results(rows)
@@ -1035,15 +1049,14 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
           colors.rule.frame(height: 1).padding(.horizontal, 18)
           HStack(spacing: 6) {
             KeyCap(scene.catalog.text("commands.keys.arrows"))
-            Text(scene.catalog.text("commands.keys.select")).padding(.trailing, 12)
+            Text(scene.catalog.text("commands.keys.select")).padding(.trailing, MailSpacing.m)
             KeyCap(scene.catalog.text("commands.keys.return"))
-            Text(scene.catalog.text("commands.keys.run")).padding(.trailing, 12)
+            Text(scene.catalog.text("commands.keys.run")).padding(.trailing, MailSpacing.m)
             KeyCap(scene.catalog.text("commands.keys.escape"))
             Text(scene.catalog.text("commands.keys.close"))
             Spacer()
-          }.font(.caption).foregroundStyle(colors.secondary).padding(.horizontal, 20).padding(
-            .top, 6
-          ).padding(.bottom, 15)
+          }.font(.caption).foregroundStyle(colors.secondary).padding(.horizontal, MailSpacing.xl)
+            .padding(.top, 6).padding(.bottom, 15)
         }
       }
     }
@@ -1052,7 +1065,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
       let rows = commands
       let enabled = rows.indices.filter { rows[$0].action != nil }
       ZStack(alignment: .topLeading) {
-        Color.black.opacity(scene.compact ? (scheme == .dark ? 0.4 : 0.22) : 0.001)
+        (scene.compact ? colors.scrim : .black.opacity(0.001))
           .ignoresSafeArea().onTapGesture { scene.palette = false }
         if scene.compact {
           panel(rows)
@@ -1060,7 +1073,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
             .background {
               UnevenRoundedRectangle(bottomLeadingRadius: 32, bottomTrailingRadius: 32)
                 .fill(colors.content).ignoresSafeArea(edges: .top)
-                .shadow(color: .black.opacity(0.18), radius: 15, y: 10)
+                .shadow(color: colors.iphonePaletteShadow, radius: 15, y: 10)
             }
         } else {
           let width = min(460, max(0, size.width - 16))
@@ -1076,14 +1089,14 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
             : composer && contentHeight > 0 ? contentHeight + 47 : 658
           // The Mac picker's 301pt field grows from the input's leading edge; its 36pt capsule,
           // centred in the 44pt row, sits 6pt above the panel.
-          VStack(alignment: .leading, spacing: macPicker ? 2 : 8 - inset) {
+          VStack(alignment: .leading, spacing: macPicker ? 2 : MailSpacing.s - inset) {
             field(rows)
               .frame(width: min(macPicker ? 301 : anchor?.width ?? 278, width))
               .background {
                 if macPicker {
                   // The Mac's 36pt field with its glass and focus ring, as MacControlGlass draws it.
                   colors.panel.frame(height: 36).clipShape(Capsule()).glassEffect()
-                    .shadow(color: .black.opacity(scheme == .light ? 0.08 : 0.30), radius: 4, y: 2)
+                    .shadow(color: colors.smallGlassShadow, radius: 4, y: 2)
                     .overlay {
                       Capsule().strokeBorder(colors.focusRing, lineWidth: 3).padding(-3)
                     }
@@ -1092,7 +1105,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
                     .glassEffect(.regular.tint(colors.glassTint))
                     .overlay {
                       Capsule().stroke(
-                        colors.accent.opacity(scheme == .dark ? 0.28 : 0.32), lineWidth: 3
+                        colors.focusRing, lineWidth: 3
                       )
                       .padding(.leading, -2).padding(.trailing, composer ? -2 : -10)
                       .padding(.vertical, -2)
@@ -1103,15 +1116,16 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
               macPanel(rows)
                 .frame(width: width, height: min(limit, available), alignment: .top)
                 .background(
-                  colors.panel.opacity(scheme == .light ? 0.6 : 0.9), in: .rect(cornerRadius: 12)
+                  colors.panel.opacity(scheme == .light ? 0.6 : 0.9),
+                  in: .rect(cornerRadius: MailRadius.menu)
                 )
-                .glassEffect(in: .rect(cornerRadius: 12))
-                .shadow(color: .black.opacity(scheme == .light ? 0.06 : 0.30), radius: 8, y: 6)
+                .glassEffect(in: .rect(cornerRadius: MailRadius.menu))
+                .shadow(color: colors.macPaletteShadow, radius: 8, y: 6)
             } else {
               panel(rows)
                 .frame(width: width, height: min(limit, available))
                 .glassEffect(.regular.tint(colors.glassTint), in: .rect(cornerRadius: 14))
-                .shadow(color: .black.opacity(0.12), radius: 12, y: 6)
+                .shadow(color: colors.ipadPaletteShadow, radius: 12, y: 6)
             }
           }.offset(x: x, y: y - inset)
         }
