@@ -407,27 +407,32 @@ struct Reader<Document: View>: View {
       controller.back = back
     }
 
-    /// The bar tints the disk, and its glass shows through the number. The disk grows with the
-    /// text size until it fills the bar's 44pt button.
+    /// Drawn in its own colors, because the bar would tint a template and its glass would show
+    /// through the number. The disk grows with the text size until it fills the bar's 44pt button.
     private func disk(_ count: String, traits: UITraitCollection) -> UIImage {
       let scale = min(
         UIFontMetrics(forTextStyle: .subheadline).scaledValue(for: 15, compatibleWith: traits) / 15,
         1.6)
-      let attributes: [NSAttributedString.Key: Any] = [
-        .font: UIFont.monospacedDigitSystemFont(ofSize: 15 * scale, weight: .semibold)
-      ]
-      let text = count.size(withAttributes: attributes)
+      let font = UIFont.monospacedDigitSystemFont(ofSize: 15 * scale, weight: .semibold)
+      let text = count.size(withAttributes: [.font: font])
       let height = (22 * scale).rounded()
       let size = CGSize(width: max(height, ceil(text.width + 10 * scale)), height: height)
-      return UIGraphicsImageRenderer(size: size).image { context in
-        UIBezierPath(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: height / 2)
-          .fill()
-        context.cgContext.setBlendMode(.clear)
-        count.draw(
-          at: CGPoint(x: (size.width - text.width) / 2, y: (size.height - text.height) / 2),
-          withAttributes: attributes)
+      let asset = UIImageAsset()
+      for (scheme, style) in [(ColorScheme.light, UIUserInterfaceStyle.light), (.dark, .dark)] {
+        let colors = MailColors(scheme: scheme)
+        let image = UIGraphicsImageRenderer(size: size).image { _ in
+          UIColor(colors.primary).setFill()
+          UIBezierPath(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: height / 2)
+            .fill()
+          count.draw(
+            at: CGPoint(x: (size.width - text.width) / 2, y: (size.height - text.height) / 2),
+            withAttributes: [.font: font, .foregroundColor: UIColor(colors.content)])
+        }
+        asset.register(
+          image.withRenderingMode(.alwaysOriginal),
+          with: traits.modifyingTraits { $0.userInterfaceStyle = style })
       }
-      .withRenderingMode(.alwaysTemplate)
+      return asset.image(with: traits)
     }
 
     final class Controller: UIViewController {
