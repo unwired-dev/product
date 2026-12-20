@@ -19,6 +19,12 @@ if $PROGRAM_NAME == __FILE__
   abort 'Missing app privacy manifest' unless main.fetch('privacyManifest')
   rights = main.fetch('entitlements')
   mac = inventory.dig('build', 'platform') == 'macos'
+  unless mac
+    info = JSON.parse(IO.popen(['plutil', '-convert', 'json', '-o', '-', "#{app}/Info.plist"], &:read))
+    orientations = info['UISupportedInterfaceOrientations~ipad'] || info['UISupportedInterfaceOrientations']
+    required = %w[Portrait PortraitUpsideDown LandscapeLeft LandscapeRight].map { |side| "UIInterfaceOrientation#{side}" }
+    abort 'Missing iPad multitasking orientations' unless orientations.is_a?(Array) && (required - orientations).empty?
+  end
   identifier = mac ? 'com.apple.application-identifier' : 'application-identifier'
   apns = mac ? 'com.apple.developer.aps-environment' : 'aps-environment'
   abort 'Unexpected signing entitlements' unless rights.is_a?(Hash) &&
