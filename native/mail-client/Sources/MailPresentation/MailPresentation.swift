@@ -269,8 +269,8 @@ import Observation
         }
       } catch {
         guard !Task.isCancelled else { return }
-        if case MailboxFailure.invalidated = error, let row = self?.selected,
-          await window.refreshIfSuperseded(row)
+        if let failure = error as? MailboxFailure, failure == .invalidated || failure == .conflict,
+          let row = self?.selected, await window.refreshIfSuperseded(row)
         {
           return
         }
