@@ -1417,8 +1417,8 @@ the aliases this Mac remembers. A reply waits only for the first read to end. Fr
 
 The Mac's From menu is an `NSMenu`, `MacSenderChoices` in
 [MacComposer.swift](../../native/mail-client/Sources/MailPresentation/MacComposer.swift),
-because SwiftUI's `Menu` ignores a color on a section heading or a second line and places
-itself. Attributed titles give both lines `text/secondary`, and the menu's delegate turns
+because SwiftUI's `Menu` ignores a color on a section heading, keeps a second line's
+color on the highlighted row and places itself. Attributed titles give both lines `text/secondary`, and the menu's delegate turns
 the highlighted row's second line white, which AppKit does only for text without its own
 color. The menu opens 2pt below From, or 2pt above it when it does not fit below and there
 is more room above.

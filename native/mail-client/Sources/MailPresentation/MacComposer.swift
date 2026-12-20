@@ -756,8 +756,8 @@
     func updateNSView(_ view: NSView, context: Context) {}
   }
 
-  /// The From menu. SwiftUI's menu ignores a color on its heading and second lines, and
-  /// `NSMenuItem.subtitle` takes none, so attributed titles draw both.
+  /// The From menu. SwiftUI's menu ignores a color on its heading and keeps a second line's on the
+  /// highlighted row, and `NSMenuItem.subtitle` takes none, so attributed titles draw both.
   final class MacSenderChoices: NSObject, NSMenuDelegate {
     let menu = NSMenu()
     private let model: ComposerModel
