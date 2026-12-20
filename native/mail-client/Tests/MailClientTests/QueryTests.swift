@@ -1934,6 +1934,7 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
   }
 
   @Test @MainActor func macFromMenuKeepsItsSecondLinesReadableAndChoosesTheAlias() async throws {
+    _ = NSApplication.shared  // Dispatch menu actions even when this test runs alone.
     let vault = DeliveryFixture()
     let repository = vault.reopen().repository
     let draft = try vault.draft()
