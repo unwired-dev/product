@@ -52,8 +52,8 @@ write it.
   the end of a row that opens a page, and `PopUp` for a choice. Another control,
   such as a `Toggle`, takes `.settingsRow(regular:)` for its height. The account
   card and the mailbox providers keep the smaller chevron their frames draw.
-- **Touch targets:** give a control shorter than 44pt `.touchTarget(height:)`
-  instead of making it taller.
+- **Touch targets:** on iPhone and iPad, give a control shorter than 44pt
+  `.touchTarget(height:)` instead of making it taller.
 - **Text size:** a line that can hold a sender, an address or a file name keeps
   `lineLimit(1)` only below the accessibility sizes
   (`dynamicTypeSize.isAccessibilitySize`). On the Mac, `dynamicTypeSize` and
