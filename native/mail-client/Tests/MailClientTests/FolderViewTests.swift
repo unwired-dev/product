@@ -1,0 +1,136 @@
+#if os(macOS)
+  import Foundation
+  import MailDomain
+  @testable import MailEngine
+  @testable import MailPresentation
+  import Testing
+
+  // Opening a label in a window saves its view and reads it, as React Native's `openView` does,
+  // so the Mac sidebar counts it.
+  @Suite(.timeLimit(.minutes(1))) @MainActor struct FolderViewTests {
+    private func window(_ worker: MailboxWorker, folder: String) throws -> MacInbox {
+      let inbox = try #require(
+        MacInbox(
+          profile: "personal", connections: [InboxConnection(address: "a", worker: worker) {}]))
+      inbox.go(.mailbox(worker.scope, folder: folder))
+      return inbox
+    }
+
+    @Test func gmailLabelSavesItsViewAndCountsIt() async throws {
+      let store = Gmail(count: 2)
+      // Outside the Inbox and before the first listing, so only the label's own listing finds it.
+      await store.change(["3"], to: ["Label_2", "UNREAD"], event: "messagesAdded")
+      let worker = await store.worker()
+      try await worker.refresh(allowBackfill: { false })
+      await store.failListing("Label_2")
+      let id = worker.scope.connection.id
+      let inbox = try window(worker, folder: "Label_2")
+      let watch = Task { await inbox.observe() }
+      // A failed read marks the label, keeps the Inbox current and leaves saved rows readable.
+      try await waitUntil { inbox.failedFolders[id] == ["Label_2"] }
+      #expect(Set(inbox.model.snapshot?.rows.map(\.message.id) ?? []) == ["1", "2"])
+      #expect(inbox.model.snapshot?.coverage.first?.syncFailure == nil)
+
+      // The saved view waits for the next synchronization.
+      await store.failListing(nil)
+      try await worker.refresh(allowBackfill: { false })
+      try await waitUntil {
+        inbox.unread[id]?["Label_2"] == 3 && inbox.failedFolders[id]?.isEmpty == true
+      }
+      #expect(Set(inbox.model.snapshot?.rows.map(\.message.id) ?? []) == ["1", "2", "3"])
+
+      // Later synchronizations keep it current.
+      await store.change(["4"], to: ["Label_2", "UNREAD"], event: "messagesAdded")
+      try await worker.refresh(allowBackfill: { false })
+      try await waitUntil { inbox.unread[id]?["Label_2"] == 4 }
+      watch.cancel()
+      await watch.value
+
+      // Offline, the saved view still lists and counts without asking Gmail.
+      await store.useCache(true)
+      let reads = await store.labelReads
+      let offline = try window(worker, folder: "Label_2")
+      let reopened = Task { await offline.observe() }
+      try await waitUntil { offline.unread[id]?["Label_2"] == 4 }
+      #expect(offline.model.snapshot?.rows.count == 4)
+      #expect(await store.labelReads == reads)
+      reopened.cancel()
+      await reopened.value
+    }
+
+    // The open read joins a refresh under way instead of synchronizing beside it.
+    @Test func gmailLabelOpenedDuringARefreshJoinsIt() async throws {
+      let store = Gmail(count: 2)
+      await store.change(["3"], to: ["Label_2", "UNREAD"], event: "messagesAdded")
+      let worker = await store.worker()
+      try await worker.refresh(allowBackfill: { false })
+      let (entered, enter) = AsyncStream.makeStream(of: Void.self)
+      let (gate, release) = AsyncStream.makeStream(of: Void.self)
+      await store.beforeLabels {
+        enter.yield()
+        for await _ in gate { break }
+      }
+      let refresh = Task { try await worker.refresh(allowBackfill: { false }) }
+      for await _ in entered { break }
+      let id = worker.scope.connection.id
+      let inbox = try window(worker, folder: "Label_2")
+      let watch = Task { await inbox.observe() }
+      try await waitUntil {
+        try await store.read().document?.contains(#""label":"Label_2""#) == true
+      }
+      release.finish()
+      try await refresh.value
+      try await waitUntil { inbox.unread[id]?["Label_2"] == 3 }
+      // The held refresh reads the labels again after the view's save overtakes it. Nothing else
+      // reads them: the open read joined that refresh.
+      #expect(await store.labelReads == 3)
+      #expect(inbox.model.snapshot?.coverage.first?.syncFailure == nil)
+      watch.cancel()
+      await watch.value
+    }
+
+    @Test func gmailViewsStayWithinTheLimit() async throws {
+      let store = Gmail(count: 1)
+      let labels = (1...9).map { #"{"id":"Label_\#($0)","name":"L\#($0)","type":"user"}"# }
+      await store.failLabels(
+        GmailReply(status: 200, body: #"{"labels":[\#(labels.joined(separator: ","))]}"#))
+      let worker = await store.worker()
+      try await worker.refresh(allowBackfill: { false })
+      let inbox = try await worker.open(profile: "personal")
+      for index in 1...8 { _ = try await worker.folder("Label_\(index)", in: inbox) }
+      // Reopening a saved view makes it the most recent, so the limit evicts another one.
+      _ = try await worker.folder("Label_1", in: inbox)
+      _ = try await worker.folder("Label_9", in: inbox)
+      let views = try #require(await worker.published?.views?.map(\.label))
+      #expect(views == ["Label_9", "Label_1"] + (3...8).reversed().map { "Label_\($0)" })
+      await worker.close(inbox)
+    }
+
+    @Test func microsoftFolderSavesItsViewAndCountsIt() async throws {
+      let store = try Outlook()
+      defer { Task { await store.close() } }
+      let worker = MailboxWorker(mailbox: store, profile: "personal")
+      let subscription = try await worker.open(profile: "personal")
+      try await worker.refresh()
+      let labels = await worker.published?.labels
+      let travel = try #require(labels?.first { $0.path?.last == "Travel" }?.id)
+      await worker.close(subscription)
+      try await store.command("trip")
+      let id = worker.scope.connection.id
+      let inbox = try window(worker, folder: travel)
+      let watch = Task { await inbox.observe() }
+      defer { watch.cancel() }
+      try await waitUntil { inbox.unread[id]?[travel] == 1 }
+      #expect(inbox.model.snapshot?.rows.map(\.message.subject) == ["Trip"])
+      // Joins the open read, which goes on to Travel's delta round after its first listing.
+      try await worker.refresh()
+
+      // A later synchronization that cannot read it marks it and keeps its saved rows.
+      try await store.command("failTravel")
+      try await worker.refresh()
+      try await waitUntil { inbox.failedFolders[id] == [travel] }
+      #expect(inbox.model.snapshot?.rows.map(\.message.subject) == ["Trip"])
+      #expect(inbox.unread[id]?[travel] == 1)
+    }
+  }
+#endif

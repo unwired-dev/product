@@ -102,6 +102,8 @@ public actor MailboxWorker {
   public private(set) var searchLimited = false
   var roles: GraphReader.Roles = [:]
   private var failedFolders = Set<String>()
+  // A pilot's scripted provider answers no listing or history, so its seeded views stand in.
+  private let readsOpenedViews: Bool
   private let categoryEdits = WaitLine()
   private var historyRun = GraphReader.HistoryRun()
   let owner: MailboxOwner
@@ -249,9 +251,10 @@ public actor MailboxWorker {
     mailbox: some MailboxStore, profile: String,
     arrived: @escaping @Sendable ([InboxMessage]) async -> Void = { _ in },
     now: @escaping @Sendable () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) },
-    transferPeer: Bool = true
+    transferPeer: Bool = true, readsOpenedViews: Bool = true
   ) {
     self.mailbox = mailbox
+    self.readsOpenedViews = readsOpenedViews
     if let transport = mailbox as? any GraphTransport, transport.isMicrosoft {
       graph = GraphReader(transport: transport, reads: reads)
     } else {
@@ -1062,6 +1065,7 @@ public actor MailboxWorker {
       try await synchronizeGraph(graph, started: started)
       return
     }
+    failedFolders.removeAll()
     var restarts = 0
     var catalog: [GmailLabel]?
     while true {
@@ -1072,7 +1076,15 @@ public actor MailboxWorker {
           guard !base.cacheOnly else { throw MailboxFailure.unavailable }
           if catalog == nil { catalog = try await gmail.labels() }
           if let catalog { state.adopt(catalog) }
-          let step = try await gmail.advance(&state, initial: base.document == nil)
+          let step = try await gmail.advance(
+            &state, initial: base.document == nil, skipping: failedFolders)
+          if let failed = step.failed {
+            // A single unavailable view leaves its saved rows readable.
+            failedFolders.insert(failed)
+            let (current, saved) = try await read(displayOnly: true)
+            publish(saved, revision: current.revision, cacheOnly: current.cacheOnly)
+            break
+          }
           if step.restart {
             restarts += 1
             guard restarts <= 2 else { throw MailboxFailure.unavailable }
@@ -1350,9 +1362,13 @@ actor ReadScheduler {
     bodies.removeValue(forKey: id)?.task.cancel()
   }
 
-  func refresh(_ operation: @escaping @Sendable () async throws -> Void) async throws {
+  /// Joins the refresh under way unless `joining` is false: then a new one runs after it, as a
+  /// finished refresh stays joinable until its first caller resumes.
+  func refresh(joining: Bool = true, _ operation: @escaping @Sendable () async throws -> Void)
+    async throws
+  {
     try Task.checkCancellation()
-    if let current, current.join() { return try await current.value() }
+    if joining, let current, current.join() { return try await current.value() }
     // Abandoned work can still be committing. Never run beside it.
     let abandoned = current?.task
     let active = speculative?.task
@@ -1425,6 +1441,14 @@ extension MailboxWorker {
           }
         }
         let view = views[0]
+        // A view opened since this synchronization began may have evicted this one. Keep it out.
+        if requested == nil, view != "INBOX",
+          state.views?.contains(where: { $0.label == view }) != true
+        {
+          views.removeFirst()
+          if views.isEmpty { return }
+          continue
+        }
         let step: (done: Bool, arrivals: [InboxMessage])
         do {
           step = try await graph.advance(
@@ -1480,14 +1504,7 @@ extension MailboxWorker {
       let (base, saved, coverage) = try await savedState(
         .folder(connection: scope.connection.id, name: label), in: inbox)
       guard !coverage.dropped, label != "INBOX" else { throw MailboxFailure.invalidated }
-      if !base.cacheOnly && saved.views?.contains(where: { $0.label == label }) != true {
-        try await update(expectedRevision: base.revision.number) { state in
-          guard let historyId = state.checkpoint.historyId else { throw MailboxFailure.invalidated }
-          let view = InboxState.View(
-            label: label, messages: [], listing: .init(historyId: historyId, seen: []))
-          state.views = [view] + (state.views ?? []).prefix(7)
-        }
-      }
+      if !base.cacheOnly && saved.views?.first?.label != label { try await saveView(label) }
       if !base.cacheOnly { try await synchronize() }
       let (_, state, route) = try await savedState(
         .folder(connection: scope.connection.id, name: label), in: inbox)
@@ -1509,6 +1526,46 @@ extension MailboxWorker {
     else { throw MailboxFailure.unavailable }
     return view.messages.map(state.project).filter { $0.inView(label) }.map {
       Row(window: inbox.id, message: $0, folder: label)
+    }
+  }
+
+  // The opened view becomes the most recently used, so the limit evicts another one. Gmail lists a
+  // new view from the history already applied, Microsoft from its own delta round.
+  private func saveView(_ label: String) async throws {
+    let view = MailView.folder(connection: scope.connection.id, name: label)
+    let roles = Set(roles.values)
+    try await update { state in
+      guard label != "INBOX", state.route(view, roles: roles, choices: [:]) == [label] else {
+        throw MailboxFailure.invalidated
+      }
+      let views = state.views ?? []
+      var opened = views.first { $0.label == label }
+      if opened == nil, state.isGraph {
+        opened = .init(label: label, messages: [])
+      } else if opened == nil {
+        guard let historyId = state.checkpoint.historyId else { throw MailboxFailure.invalidated }
+        opened = .init(label: label, messages: [], listing: .init(historyId: historyId, seen: []))
+      }
+      guard let opened else { throw MailboxFailure.invalidated }
+      state.views = [opened] + views.filter { $0.label != label }.prefix(7)
+    }
+  }
+
+  /// Saves an opened Gmail label's or Microsoft folder's view and reads it from the provider, as
+  /// the React Native client's `openView` does. Later synchronizations keep it current.
+  func openView(_ label: String, in inbox: Inbox) async throws {
+    guard readsOpenedViews, imap == nil else { return }
+    let (base, saved, coverage) = try await savedState(
+      .folder(connection: scope.connection.id, name: label), in: inbox)
+    guard !base.cacheOnly, !coverage.dropped else { return }
+    if saved.views?.first?.label != label { try await saveView(label) }
+    // One synchronization at a time. A refresh already under way may have passed its views.
+    for pass in 0...1 {
+      try await reads.refresh(joining: pass == 0) { try await self.synchronize() }
+      guard !failedFolders.contains(label),
+        let view = try await read(displayOnly: true).1.views?.first(where: { $0.label == label }),
+        view.listing != nil || (graph != nil && view.checkpoint == nil)
+      else { return }
     }
   }
 

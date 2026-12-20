@@ -954,12 +954,14 @@
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
     defer { try? FileManager.default.removeItem(at: directory) }
     var accounts = [InboxConnection]()
+    var mailboxes = [Mailbox]()
     for name in ["one", "two"] {
       let url = directory.appending(path: name)
       try JSONEncoder().encode(Mailbox.File(revision: 0, document: seed.document)).write(to: url)
       let owner = scope(.init(stringLiteral: name))
       let provider = ArchiveTranscript(scope: owner, target: "132", replies: [.ok])
       let mailbox = Mailbox(scope: owner, provider: provider, url: url)
+      mailboxes.append(mailbox)
       let worker = MailboxWorker(mailbox: mailbox, profile: "personal")
       let subscription = try await worker.open(profile: "personal")
       let row = try #require(try await snapshot(subscription).rows.first { $0.message.id == "132" })
@@ -983,7 +985,12 @@
     #expect(inbox.showingArchive && inbox.selectedID == nil)
     let archive = Task { await inbox.observe() }
     defer { archive.cancel() }
-    try await waitUntil { inbox.place != nil }
+    // Opening the Archive reads it from the provider, whose history reports 132 again.
+    try await waitUntil {
+      let saved = try await mailboxes[1].read()
+      return saved.document?.contains("synchronizedAt") == true
+        && inbox.model.snapshot?.coverage.first?.revision == saved.revision.number
+    }
     let rows = try #require(inbox.model.snapshot?.rows)
     #expect(rows.map(\.message.id) == ["132"])
     let archived = try #require(rows.first?.id)

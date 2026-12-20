@@ -1271,12 +1271,19 @@ Archive; Saved Searches follow. Each section collapses per window. The engine co
 each mailbox's unread mail in the coverage of every list, so the sidebar keeps the
 counts of the mailboxes the window last listed: each Inbox counts its saved mail, and a
 Gmail label or Microsoft folder its saved view, as the React Native sidebar does; All
-Mail, Spam, Trash, Archive and IMAP folders show none. The Swift clients do not save a
-label's view yet ([#4475](https://github.com/unwired-dev/product/issues/4475)), so a
-label shows a count only when another client or the pilot saved its view. A folder whose
+Mail, Spam, Trash, Archive and IMAP folders show none. Opening a Gmail label, Gmail's
+Archive or a Microsoft folder lists its saved rows first, then saves its view as the
+most recently opened and reads it from the provider unless the connection is cache-only,
+as React Native's `openView` does
+([#4475](https://github.com/unwired-dev/product/issues/4475)). The read is a
+synchronization of the connection, so it joins a refresh under way rather than running
+beside it. Each synchronization keeps the saved views current, at most eight. Unlike React
+Native, the engine does not yet keep a view a window shows beyond those eight, and a Microsoft
+synchronization reorders the views it reads
+([#4480](https://github.com/unwired-dev/product/issues/4480)). A folder whose
 last read failed shows a warning triangle in place of its count until a later list or
-synchronization reads it, and the next Inbox synchronization clears every mark. Gmail
-labels have no such mark until their views are saved. An IMAP section lists the
+synchronization reads it, keeps its saved rows readable, and the next Inbox
+synchronization clears every mark. An IMAP section lists the
 selectable folders, with or without MOVE, less the Inbox and the folders Favorites
 lists ([#4402](https://github.com/unwired-dev/product/issues/4402)). The window place
 keeps the view in the maintained `MailViewSchema`, which has no Saved Search, so a window
@@ -1316,8 +1323,9 @@ For a populated comparison, run the signed Mac pilot with
 `UNWIRED_MAC_DESIGN=1`. Its Personal Profile also has the frames' iCloud
 mailbox, an in-memory IMAP server whose Inbox and Family folders take moved
 messages, and the Gmail alias the From menu frames show. Its Gmail Inbox has nine unread
-messages, and Travel a saved view with two, as the frames' sidebar counts. Set
-`UNWIRED_MAC_APPEARANCE=light` or
+messages, and Travel a saved view with two, as the frames' sidebar counts. The pilot's
+scripted Gmail answers no listing or history, so its workers keep the seeded views
+instead of reading an opened label. Set `UNWIRED_MAC_APPEARANCE=light` or
 `UNWIRED_MAC_APPEARANCE=dark` to change only the pilot’s appearance.
 Select Ana Kovač’s Lisbon message in Personal, open
 a second window and switch it to Work. For the palette’s No Selection state,
