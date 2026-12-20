@@ -783,9 +783,24 @@
         item.state =
           model.draft.connection == sender.connection && model.draft.from == sender.address
           ? .on : .off
+        item.onStateImage = Self.check
         item.attributedTitle = title(sender, highlighted: false)
       }
     }
+
+    /// The frame's thin check. AppKit draws a symbol in its own heavier weight, so this is an image.
+    private static let check: NSImage = {
+      let symbol = NSImage(systemSymbolName: "checkmark", accessibilityDescription: nil)?
+        .withSymbolConfiguration(.init(pointSize: 9, weight: .regular))
+      let image = NSImage(size: NSSize(width: 9, height: 10), flipped: false) { _ in
+        guard let symbol else { return false }
+        symbol.draw(
+          in: NSRect(origin: NSPoint(x: 0, y: (10 - symbol.size.height) / 2), size: symbol.size))
+        return true
+      }
+      image.isTemplate = true
+      return image
+    }()
 
     private func title(_ sender: Draft.Sender, highlighted: Bool) -> NSAttributedString {
       let title = NSMutableAttributedString(
@@ -799,6 +814,12 @@
               .foregroundColor: highlighted ? .selectedMenuItemTextColor : detail,
             ]))
       }
+      // The frame starts the addresses 4pt after the heading, where AppKit aligns the two.
+      let indent = NSMutableParagraphStyle()
+      indent.firstLineHeadIndent = 4
+      indent.headIndent = 4
+      title.addAttribute(
+        .paragraphStyle, value: indent, range: NSRange(location: 0, length: title.length))
       return title
     }
 

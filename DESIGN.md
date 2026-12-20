@@ -975,6 +975,12 @@ These frame sizes differ from the device on purpose. Here the system wins:
   ([#4380](https://github.com/unwired-dev/product/issues/4380)). The reader's More menu
   (2550:235208, 2550:236050) keeps it for the same reason
   ([#4381](https://github.com/unwired-dev/product/issues/4381)).
+- **Swift Mac From menu:** in Dark, the system menu's glass takes its color from what is
+  behind it, about #383838 over the composer, where the From menu frame (1954:105800) draws
+  #1A1A1A. `NSMenu` has no setting for its background: its other appearances draw the same
+  glass, and over black it is still #202020. The owner approved this on 2026-12-20
+  ([#4395](https://github.com/unwired-dev/product/issues/4395#issuecomment-7885184542)).
+  The heading, the line under each address, the check and the place below From follow the frame.
 - **Swift Mac Settings pop-ups:** the system pop-up draws its value in the regular weight
   directly beside its up-down chevron, where the Settings frames (33:5246, 34:6366) draw
   it in Medium, 12pt before the disc. SwiftUI's pop-up ignores both settings, and the
