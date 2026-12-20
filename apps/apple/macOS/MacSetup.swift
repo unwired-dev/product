@@ -25,6 +25,9 @@
         switch registration {
         case .opening:
           Welcome(opening: true) {}
+        case .inbox(let account) where MacRuntime.shared.mail != nil:
+          AccountSetup(host: host, account: account, colors: colors, perform: perform)
+            .id(account.account)
         case .unavailable, .inbox:
           ContentUnavailableView {
             Label(text("native.inboxUnavailable"), systemImage: "lock")
@@ -95,16 +98,17 @@
           _ = try await session.perform(in: host.window) { coordinator in
             // Restoration can finish while this command waits for the session gate.
             guard host.window.isVisible, UnwiredMac.shared.inboxes.first === host,
-              case .setup(let expected) = registration, try session.adapter?.state() == expected
+              MacRegistration(read: { try session.adapter?.state() }) == registration
             else { throw SessionFailure.cancelled }
             return try await action(coordinator)
           }
         } catch SessionFailure.cancelled {
           return
         } catch SyncFailure.rejected {
-          if case .setup(.account(let account)) = registration {
-            failure =
-              account.pendingDevice ? "recovery.rejected" : "recoveryKeyConfirmation.mismatch"
+          if case .setup(.account(let account)) = registration, account.pendingDevice {
+            failure = "recovery.rejected"
+          } else {
+            failure = "recoveryKeyConfirmation.mismatch"
           }
         } catch {
           failure = "registration.setupFailed"
@@ -279,20 +283,36 @@
     }
 
     var body: some View {
-      ScrollView {
-        VStack(alignment: .leading, spacing: MailSpacing.xl) {
-          if account.pendingDevice {
-            pending
-          } else {
-            connect
+      VStack(spacing: 0) {
+        if !account.pendingDevice, !account.mailboxes.isEmpty {
+          // A first Gmail grant can arrive before the key has been saved. Keep the
+          // Inbox usable and the same confirmation within reach in its original window.
+          if let recoveryKey {
+            DisclosureGroup(text("privateSync.recovery-key.title")) {
+              VStack(alignment: .leading, spacing: MailSpacing.m) {
+                backup(recoveryKey)
+                if let notice { Text(text(notice)).foregroundStyle(colors.secondary) }
+              }.frame(width: 420)
+            }.padding(MailSpacing.m)
           }
-          if let notice { Text(text(notice)).foregroundStyle(colors.secondary) }
-          removal
+        } else {
+          ScrollView {
+            VStack(alignment: .leading, spacing: MailSpacing.xl) {
+              if account.pendingDevice {
+                pending
+              } else {
+                connect
+              }
+              if let notice { Text(text(notice)).foregroundStyle(colors.secondary) }
+              removal
+            }
+            .font(.body).foregroundStyle(colors.primary)
+            .frame(width: 420, alignment: .leading).padding(.vertical, 74)
+            .frame(maxWidth: .infinity)
+          }
         }
-        .font(.body).foregroundStyle(colors.primary)
-        .frame(width: 420, alignment: .leading).padding(.vertical, 74)
-        .frame(maxWidth: .infinity)
       }
+      .onChange(of: host.registering) { if !host.registering { loadPrompt() } }
       .onChange(of: MacRuntime.shared.setupRevision, initial: true) { loadPrompt() }
       .onReceive(
         NotificationCenter.default.publisher(
@@ -392,32 +412,34 @@
           perform { try await $0.authorize(.gmail, chooseAccount: true) }
         }.buttonStyle(SetupButton(width: 420))
       }
-      if let key = recoveryKey {
-        group("privateSync.recovery-key") {
-          Text(key).font(.title3.weight(.medium)).multilineTextAlignment(.center)
-            .privacySensitive().padding(.vertical, MailSpacing.s)
-        }
-        HStack {
-          Button(text("recoveryKeyConfirmation.copy")) {
-            notice =
-              RecoveryKeyOutput.copy(key)
-              ? "recoveryKeyConfirmation.copied" : "recoveryKeyConfirmation.copyFailed"
-          }
-          Button(text("recoveryKeyConfirmation.print")) {
-            RecoveryKeyOutput.printKey(
-              text("recoveryKeyConfirmation.file", ["recoveryKey": key]), in: host.window)
-          }
-        }.buttonStyle(SetupButton())
-        VStack(alignment: .leading, spacing: 6) {
-          field("recoveryKeyConfirmation.label")
-          caption("recoveryKeyConfirmation.prompt")
-        }
-        action("recoveryKeyConfirmation.confirm") {
-          let suffix = entry
-          entry = ""
-          perform { try await $0.synchronize(.confirmBackup(suffix), for: account.account) }
-        }.disabled(entry.isEmpty)
+      if let recoveryKey { backup(recoveryKey) }
+    }
+
+    @ViewBuilder private func backup(_ key: String) -> some View {
+      group("privateSync.recovery-key") {
+        Text(key).font(.title3.weight(.medium)).multilineTextAlignment(.center)
+          .privacySensitive().padding(.vertical, MailSpacing.s)
       }
+      HStack {
+        Button(text("recoveryKeyConfirmation.copy")) {
+          notice =
+            RecoveryKeyOutput.copy(key)
+            ? "recoveryKeyConfirmation.copied" : "recoveryKeyConfirmation.copyFailed"
+        }
+        Button(text("recoveryKeyConfirmation.print")) {
+          RecoveryKeyOutput.printKey(
+            text("recoveryKeyConfirmation.file", ["recoveryKey": key]), in: host.window)
+        }
+      }.buttonStyle(SetupButton())
+      VStack(alignment: .leading, spacing: 6) {
+        field("recoveryKeyConfirmation.label")
+        caption("recoveryKeyConfirmation.prompt")
+      }
+      action("recoveryKeyConfirmation.confirm") {
+        let suffix = entry
+        entry = ""
+        perform { try await $0.synchronize(.confirmBackup(suffix), for: account.account) }
+      }.disabled(entry.isEmpty)
     }
 
     private func field(_ key: String) -> some View {

@@ -167,6 +167,8 @@ Apple or Google sign-in. A Pending Device can check for approval or use its
 Recovery Key. An admitted account without a mailbox can confirm its first
 Recovery Key and grant Gmail access separately. Once a mailbox is connected,
 the normal Mac windows open against the matching account and mailbox scopes.
+If the first Recovery Key is still unconfirmed, the first Inbox keeps a
+collapsible reminder while focused. It never blocks access to mail.
 The internal Gmail build does not offer new IMAP or Microsoft connections here.
 
 This configuration cannot run with the synthetic pilot.

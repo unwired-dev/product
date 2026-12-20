@@ -115,14 +115,15 @@ import Testing
   }
   #expect(MacRegistration { try adapter.state() } == .setup(.account(signedIn)))
   let account = signedIn.account
-  let recovery = try #require(adapter.backupPrompt(account: account).recovery)
-  _ = try await session.synchronize(.confirmBackup(String(recovery.suffix(4))), for: account)
   let grant = try await session.authorize(.gmail)
   guard case .account(let connected) = grant else {
     Issue.record("Missing Gmail connection")
     return
   }
   #expect(MacRegistration { try adapter.state() } == .inbox(connected))
+  let recovery = try #require(adapter.firstRecoveryKey(account: account))
+  _ = try await session.synchronize(.confirmBackup(String(recovery.suffix(4))), for: account)
+  #expect(try adapter.firstRecoveryKey(account: account) == nil)
   let connection = try #require(adapter.localMailboxes().connections.first).id
   let profile = "default"
   func worker(_ adapter: AppleSession) throws -> MailboxWorker {

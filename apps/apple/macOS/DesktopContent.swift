@@ -54,6 +54,11 @@ struct DesktopContent: View {
             // The bar's own 16pt padding leaves 12pt between the notice and Search.
             VStack(spacing: -4) {
               if host.composer == nil {
+                #if REGISTRATION
+                  if case .inbox = MacRuntime.shared.registration {
+                    MacSetup(host: host, registration: MacRuntime.shared.registration)
+                  }
+                #endif
                 inbox.outgoing?.refusal(colors: MailColors(scheme: scheme))
                 inbox.changeToast(colors: MailColors(scheme: scheme))
               }
