@@ -471,9 +471,9 @@ visual report flags the missing screenshots. The build job has a 35-minute timeo
 timeout; the journey step has a separate 38-minute limit for harness
 compilation (skipped on cache hit), one simulator startup, its settle wait and
 its journey, including the bounded infrastructure retry. The storage job has a
-50-minute timeout; its native integration step has a 40-minute limit, including
-the bounded infrastructure retry and cleanup. Superseded runs and runs for closed
-pull requests are cancelled.
+75-minute timeout. Its 65-minute native integration step allows one SwiftPM
+binary download retry, one fresh-simulator retry and cleanup. Superseded runs
+and runs for closed pull requests are cancelled.
 Logs and XCTest result bundles, including screenshots, run ownership, simulator
 IDs, exit results and, for the journeys, host load, are uploaded with seven-day retention, including on failure,
 as `expo-native-<interaction|visual>-<device>-<run id>-<attempt>`,

@@ -15,16 +15,49 @@ import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 
-const attempt = ['boot', 'test-without-building'];
+const summary = (count) =>
+  `Test run with ${count} tests in 4 suites passed after 1 second.`;
+const lost = `xcodebuild: error: Unable to find a device matching the provided destination specifier:
+    { platform:iOS Simulator, id:owned-1 }
+The requested device could not be found because no available devices matched the request.`;
+const timeout = `xcodebuild: error: Could not resolve package dependencies:
+  failed downloading 'https://github.com/getsentry/sentry-cocoa/releases/download/9.30.2/Sentry.xcframework.zip' which is required by binary target 'Sentry': downloadError("The request timed out.")`;
 
-for (const [count, code, buildCode, expectedExit, expectedAttempts] of [
-  [55, 0, 0, 0, attempt],
-  [56, 0, 0, 0, attempt],
-  [0, 0, 0, 1, [...attempt, ...attempt]],
-  [56, 65, 0, 1, attempt],
-  [56, 0, 65, 1, []],
+// Each build entry is its error output (empty on success). Each run gives its output and exit code.
+const success = [summary(56), 0];
+const empty = [summary(0), 0];
+for (const [name, builds, runs, expectedExit] of [
+  ['accepts a positive test count', [''], [[summary(55), 0]], 0],
+  ['passes on the first attempt', [''], [success], 0],
+  ['limits zero-test retries', [''], [empty, empty], 1],
+  [
+    'rejects a failed exit despite a passing summary',
+    [''],
+    [[summary(56), 65]],
+    1,
+  ],
+  ['does not retry a compile error', ['compile error'], [], 1],
+  [
+    'replaces a lost simulator without rebuilding',
+    [''],
+    [[lost, 70], success],
+    0,
+  ],
+  [
+    'never retries a test failure alongside destination loss',
+    [''],
+    [[`Expectation failed\n${lost}`, 65]],
+    1,
+  ],
+  [
+    'retries a timed-out binary download before boot',
+    [timeout, ''],
+    [success],
+    0,
+  ],
+  ['stops after two binary download timeouts', [timeout, timeout], [], 1],
 ]) {
-  test(`private Inbox runner: ${count} completed tests, build exit ${buildCode}, test exit ${code}`, (t) => {
+  test(`private Inbox runner: ${name}`, (t) => {
     mkdirSync(path.join(root, 'scratchpad'), { recursive: true });
     const directory = mkdtempSync(
       path.join(root, 'scratchpad/private-inbox-runner-'),
@@ -62,13 +95,25 @@ const base = ${JSON.stringify(directory)};
 const command = path.basename(process.argv[1]);
 const args = process.argv.slice(2);
 if (command === 'df') console.log('Filesystem Blocks Used Available Capacity Mounted\\ndisk 99999999 0 99999999 0% /');
-if (command === 'xcrun' && args[1] === 'create') console.log('owned-' + Date.now());
-const action = args.find((arg) => ['boot', 'build-for-testing', 'test-without-building'].includes(arg));
-if (action) fs.appendFileSync(path.join(base, 'actions'), action + '\\n');
-if (action === 'build-for-testing') process.exit(${buildCode});
+const actions = path.join(base, 'actions');
+const prior = fs.existsSync(actions) ? fs.readFileSync(actions, 'utf8').trim().split('\\n') : [];
+const record = (value) => fs.appendFileSync(actions, value + '\\n');
+if (command === 'xcrun') {
+  if (args[1] === 'create') console.log('owned-' + (1 + prior.filter(a => a.startsWith('boot ')).length));
+  if (['boot', 'delete'].includes(args[1])) record(args[1] + ' ' + args[2]);
+}
 if (command === 'xcodebuild') {
-  console.log('Test run with ${count} tests in 4 suites passed after 1 second.');
-  process.exit(${code});
+  if (args.includes('build-for-testing')) {
+    record('build');
+    const error = ${JSON.stringify(builds)}[prior.length];
+    if (error) console.error(error);
+    process.exit(error === '' ? 0 : 65);
+  }
+  if (!args.includes('test-without-building')) process.exit(1);
+  record(args[args.indexOf('-destination') + 1]);
+  const [output, code] = ${JSON.stringify(runs)}[prior.filter(a => a.startsWith('platform=')).length];
+  console.log(output);
+  process.exit(code);
 }
 if (command === 'node') {
   const directory = args[1];
@@ -106,7 +151,14 @@ if (command === 'node') {
     assert.equal(result.status, expectedExit, result.stdout + result.stderr);
     assert.deepEqual(
       readFileSync(path.join(directory, 'actions'), 'utf8').trim().split('\n'),
-      ['build-for-testing', ...expectedAttempts],
+      [
+        ...builds.map(() => 'build'),
+        ...runs.flatMap((_, index) => [
+          `boot owned-${index + 1}`,
+          `platform=iOS Simulator,id=owned-${index + 1}`,
+          `delete owned-${index + 1}`,
+        ]),
+      ],
     );
   });
 }
