@@ -33,7 +33,7 @@
           Image(systemName: "line.3.horizontal.decrease").accessibilityHidden(true)
             .font(scene.filtering ? .body.weight(.medium) : .title3)
             .scaleEffect(x: 1, y: 1.2)
-            .foregroundStyle(scene.filtering ? .white : colors.primary)
+            .foregroundStyle(scene.filtering ? colors.accentOnFill : colors.primary)
             .frame(width: activeSize, height: activeSize)
             .background(scene.filtering ? colors.accent : .clear, in: Circle())
             .padding(.trailing, wideSummary ? 4 : 0)
@@ -204,7 +204,7 @@
             Button {
               scene.applyFilter(draft)
             } label: {
-              Image(systemName: "checkmark").foregroundStyle(.white)
+              Image(systemName: "checkmark").foregroundStyle(colors.accentOnFill)
                 .frame(width: 44, height: 44).background(colors.accent, in: Circle())
             }.accessibilityLabel(catalog.text("filters.apply"))
           }

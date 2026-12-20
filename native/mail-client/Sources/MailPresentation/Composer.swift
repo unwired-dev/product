@@ -92,12 +92,12 @@ private struct ComposerHost<Guard: View>: ViewModifier {
               height: dock ? dockHeight : nil
             )
             .frame(maxWidth: card ? 874 : nil)
-            .clipShape(.rect(cornerRadius: card ? 18.4 : 0))
+            .clipShape(.rect(cornerRadius: card ? MailRadius.window * MailScale.ipadList : 0))
             #if os(iOS)
               .overlay {
                 if card {
-                  RoundedRectangle(cornerRadius: 18.4)
-                  .strokeBorder(colors.rule, lineWidth: 1.15)
+                  RoundedRectangle(cornerRadius: MailRadius.window * MailScale.ipadList)
+                  .strokeBorder(colors.rule, lineWidth: MailScale.ipadList)
                   .allowsHitTesting(false)
                 }
               }
@@ -300,7 +300,7 @@ extension ComposerModel.Problem {
         tools
         send
       }
-      .labelStyle(.iconOnly).padding(12)
+      .labelStyle(.iconOnly).padding(MailSpacing.m)
     }
 
     private struct CardTool: LabelStyle {
@@ -320,7 +320,7 @@ extension ComposerModel.Problem {
         Text(draft.from.wrappable).foregroundStyle(colors.primary)
       }
       .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-      .padding(.horizontal, 24).padding(.vertical, 6)
+      .padding(.horizontal, MailSpacing.xxl).padding(.vertical, 6)
       .accessibilityHidden(true)
       .overlay { senderMenu(card: true, cover: true).buttonStyle(.plain) }
     }
@@ -342,12 +342,12 @@ extension ComposerModel.Problem {
           sendButton {
             Text(label("send")).fontWeight(.semibold).foregroundStyle(colors.accentOnFill)
               .frame(minWidth: 65.6, minHeight: 32.2)
-              .background(colors.accent, in: .rect(cornerRadius: 6))
+              .background(colors.accent, in: .rect(cornerRadius: MailRadius.control))
               .frame(minHeight: 44).contentShape(Rectangle())
           }.buttonStyle(.plain).opacity(model.sendProblem == nil ? 1 : 0.5)
         }
         .font(.subheadline)
-        .padding(.leading, 24).padding(.trailing, 17)
+        .padding(.leading, MailSpacing.xxl).padding(.trailing, 17)
         .padding(.top, 6).frame(minHeight: 64)
         colors.rule.frame(height: 1)
         if typeSize.isAccessibilitySize {
@@ -431,7 +431,7 @@ extension ComposerModel.Problem {
             }
           }
           .textFieldStyle(.plain)
-          .padding(.horizontal, 20).padding(.vertical, 12)
+          .padding(.horizontal, MailSpacing.xl).padding(.vertical, MailSpacing.m)
         }
         .overlayPreferenceValue(BodyAnchor.self) { anchor in
           if let anchor, let menu = model.slash, !model.busy, !model.question {
@@ -557,8 +557,8 @@ extension ComposerModel.Problem {
             Image(systemName: "chevron.up.chevron.down").font(.caption2).foregroundStyle(
               colors.secondary)
           }
-          .padding(.leading, 12).padding(.trailing, 9).frame(minHeight: 32.2)
-          .background(colors.commandField, in: .rect(cornerRadius: 6))
+          .padding(.leading, MailSpacing.m).padding(.trailing, 9).frame(minHeight: 32.2)
+          .background(colors.commandField, in: .rect(cornerRadius: MailRadius.control))
           .frame(minHeight: 44).contentShape(Rectangle())
         } else if typeSize.isAccessibilitySize {
           // A menu label cuts a long line short, so the address gets its own lines.

@@ -278,7 +278,8 @@ struct CommandPanel: View {
         Image(systemName: "command").font(.system(size: 11)).frame(width: 14)
           .foregroundStyle(colors.primary).accessibilityHidden(true)
         if moving {
-          Text(catalog.text("commands.moveChip")).fontWeight(.semibold).foregroundStyle(.white)
+          Text(catalog.text("commands.moveChip")).fontWeight(.semibold)
+            .foregroundStyle(colors.accentOnFill)
             .padding(.horizontal, 8).padding(.vertical, 2).background(
               colors.accent, in: .rect(cornerRadius: 5))
         }
@@ -366,7 +367,7 @@ struct CommandPanel: View {
       .padding(6)
       .background(colors.panel.opacity(scheme == .light ? 0.6 : 0.9), in: .rect(cornerRadius: 12))
       .glassEffect(in: .rect(cornerRadius: 12))
-      .shadow(color: .black.opacity(scheme == .light ? 0.06 : 0.30), radius: 8, y: 6)
+      .shadow(color: colors.macPaletteShadow, radius: 8, y: 6)
     }
     .font(.system(size: 13, weight: .regular)).buttonStyle(.plain)
     .foregroundStyle(colors.primary)
@@ -428,22 +429,22 @@ struct CommandPanel: View {
           .frame(width: symbol, height: symbol).frame(width: 14)
         Text(entry.title).lineLimit(1).opacity(entry.disabled ? 0.35 : 1)
         if let detail = entry.detail {
-          Text(detail).foregroundStyle(active ? Color.white : colors.secondary)
+          Text(detail).foregroundStyle(active ? colors.accentOnFill : colors.secondary)
         }
         Spacer()
         // The frames use 85% in both appearances, which is below 4.5:1 on the Dark fill.
         Text(entry.hint).font(.system(size: entry.disabled ? 11 : 13))
           .foregroundStyle(
-            active ? .white.opacity(scheme == .light ? 0.85 : 0.91) : colors.secondary)
+            active ? colors.accentOnFill.opacity(scheme == .light ? 0.85 : 0.91) : colors.secondary)
         if entry.picker && !entry.disabled {
           Image(systemName: "chevron.right").font(.system(size: 10)).frame(width: 14)
-            .foregroundStyle(active ? Color.white : colors.secondary)
+            .foregroundStyle(active ? colors.accentOnFill : colors.secondary)
         }
       }
       .padding(.horizontal, 10).frame(height: 28).contentShape(Rectangle())
       .foregroundStyle(
         active
-          ? Color.white
+          ? colors.accentOnFill
           : entry.destructive ? colors.destructive : colors.primary
       )
       .background(

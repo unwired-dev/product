@@ -170,6 +170,7 @@
     "inMailboxThread_other": "In {{mailbox}} · {{count}} messages",
     "back": "Back",
     "backUnread": "Back, {{count}} unread",
+    "unreadOver": "{{count}}+",
     "more": "More",
     "received": "{{date}} UTC",
     "today": "Today, {{time}}",

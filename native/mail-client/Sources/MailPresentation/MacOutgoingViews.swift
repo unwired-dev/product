@@ -441,7 +441,7 @@
 
     func makeBody(configuration: Configuration) -> some View {
       configuration.label.lineLimit(1).fixedSize()
-        .foregroundStyle(selected ? .white : colors.primary)
+        .foregroundStyle(selected ? colors.accentOnFill : colors.primary)
         .padding(.horizontal, 12).padding(.vertical, 4).frame(minHeight: 24)
         .background(selected ? colors.selectedQuiet : colors.quiet, in: .rect(cornerRadius: 6))
         .contentShape(.rect(cornerRadius: 6))

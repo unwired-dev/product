@@ -191,7 +191,7 @@
       return configuration.label
         .font((regular ? Font.subheadline : .footnote).weight(prominent ? .semibold : .regular))
         .foregroundStyle(
-          !enabled ? colors.disabledText : prominent ? .white : colors.primary
+          !enabled ? colors.disabledText : prominent ? colors.accentOnFill : colors.primary
         )
         .padding(.horizontal, 14).padding(.vertical, 4)
         .frame(maxWidth: regular ? nil : .infinity, minHeight: height)
@@ -703,13 +703,13 @@
           if regular {
             VStack(alignment: .leading, spacing: 10) {
               Spacer()
-              Circle().fill(Color(red: 194 / 255, green: 65 / 255, blue: 42 / 255)).frame(
+              Circle().fill(MailColors.brandSeal).frame(
                 width: 14, height: 14)
               Text(text("onboarding.brand.name")).font(.system(size: signInTitleSize))
               Text(text("onboarding.brand.tagline")).font(.subheadline)
-                .foregroundStyle(.white.opacity(0.7))
+                .foregroundStyle(MailColors.brandOnDeep.opacity(0.7))
             }
-            .foregroundStyle(.white)
+            .foregroundStyle(MailColors.brandOnDeep)
             .padding(.horizontal, min(64, proxy.size.width * 0.053))
             .padding(.bottom, min(117, proxy.size.height * 0.15))
             .frame(width: min(460, proxy.size.width * 0.38), alignment: .leading)
@@ -830,7 +830,7 @@
 
     private func approvalButton(_ key: String, action: @escaping () -> Void) -> some View {
       Button(action: action) {
-        Text(text(key)).font(.footnote.weight(.semibold)).foregroundStyle(.white)
+        Text(text(key)).font(.footnote.weight(.semibold)).foregroundStyle(colors.accentOnFill)
           .frame(maxWidth: .infinity, minHeight: regular ? 44 : 50)
           .background(colors.accent, in: .rect(cornerRadius: regular ? 7 : 25))
       }.buttonStyle(.plain)
@@ -1023,9 +1023,9 @@
               Text(verbatim: "MN").font(
                 (detail ? (regular ? .body : .title3) : bodyFont).weight(.semibold)
               )
-              .foregroundStyle(.white)
+              .foregroundStyle(MailColors.brandOnDeep)
             #else
-              Image(systemName: "person.fill").foregroundStyle(.white)
+              Image(systemName: "person.fill").foregroundStyle(MailColors.brandOnDeep)
             #endif
           }.accessibilityHidden(true)
         VStack(alignment: .leading, spacing: 3) {
@@ -2074,7 +2074,7 @@
             .foregroundStyle(chosen ? colors.accent : colors.primary)
             .frame(minWidth: regular ? 32 : 36, minHeight: regular ? 32 : 36)
             .background(
-              chosen ? .white : regular ? colors.quiet : colors.content,
+              chosen ? colors.accentOnFill : regular ? colors.quiet : colors.content,
               in: .rect(cornerRadius: regular ? 7 : 9)
             )
             .overlay {
@@ -2084,13 +2084,13 @@
           VStack(alignment: .leading, spacing: regular ? 2 : 4) {
             Text(text(key + ".name")).fontWeight(regular ? .semibold : .regular)
             Text(detail).font(.footnote)
-              .foregroundStyle(chosen ? .white : colors.secondary)
+              .foregroundStyle(chosen ? colors.accentOnFill : colors.secondary)
           }.frame(maxWidth: .infinity, alignment: .leading)
           if !regular {
             Image(systemName: "chevron.right").font(.caption).foregroundStyle(colors.secondary)
               .accessibilityHidden(true)
           }
-        }.font(bodyFont).foregroundStyle(chosen ? .white : colors.primary)
+        }.font(bodyFont).foregroundStyle(chosen ? colors.accentOnFill : colors.primary)
           .padding(.horizontal, 16).frame(minHeight: regular ? 61 : 66)
           .background(chosen ? colors.accent : .clear).contentShape(Rectangle())
       }.buttonStyle(.plain).accessibilityAddTraits(chosen ? .isSelected : [])
@@ -2329,7 +2329,8 @@
         } label: {
           // The system otherwise picks a dark label on the accent.
           Text(text("imap.signIn")).fontWeight(.semibold)
-            .foregroundStyle(form.setup == nil ? AnyShapeStyle(.primary) : AnyShapeStyle(.white))
+            .foregroundStyle(
+              form.setup == nil ? AnyShapeStyle(.primary) : AnyShapeStyle(colors.accentOnFill))
         }.tint(colors.accent).disabled(form.setup == nil)
       }
     }
@@ -2469,7 +2470,7 @@
         if regular {
           // The frame's glass shows the dimmed page through it. The sheet's own glass does not.
           Color.clear.glassEffect(.regular.tint(colors.glassTint), in: .rect)
-            .overlay(.black.opacity(scheme == .light ? 0.055 : 0))
+            .overlay(colors.sheetGlassShade)
         } else {
           colors.content
         }
@@ -2732,7 +2733,7 @@
         } label: {
           // The system otherwise picks a dark label on the accent.
           Text(text(model.sent ? "aliasVerification.verify" : "aliasVerification.send"))
-            .fontWeight(.semibold).foregroundStyle(.white)
+            .fontWeight(.semibold).foregroundStyle(colors.accentOnFill)
         }.tint(colors.accent).disabled(!enabled)
         if regular || !enabled {
           // The iPhone bar would otherwise wrap the label.

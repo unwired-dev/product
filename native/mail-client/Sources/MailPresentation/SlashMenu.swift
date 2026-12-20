@@ -124,7 +124,9 @@
                   }
                 }
                 .foregroundStyle(
-                  selected ? .white : row.kind == .paragraph ? colors.secondary : colors.primary
+                  selected
+                    ? colors.accentOnFill
+                    : row.kind == .paragraph ? colors.secondary : colors.primary
                 )
                 .frame(minWidth: 25, alignment: .leading).accessibilityHidden(true)
                 Text(row.title)
@@ -133,7 +135,7 @@
               .padding(.horizontal, 17).frame(minHeight: 44).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .foregroundStyle(selected ? .white : colors.primary)
+            .foregroundStyle(selected ? colors.accentOnFill : colors.primary)
             .background(selected ? colors.accent : .clear, in: .rect(cornerRadius: 14))
             .accessibilityLabel(row.announcement(catalog))
             .accessibilityAddTraits(selected ? .isSelected : [])
