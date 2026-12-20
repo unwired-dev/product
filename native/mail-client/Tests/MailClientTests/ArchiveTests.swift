@@ -775,17 +775,26 @@
       try await waitUntil { inbox.selected?.message.id == id || scene.failure }
     }
 
-    // Focusing Search does not go through the route handler.
-    scene.receive(.message(account: "account", connection: connection, epoch: "1", message: "1"))
-    scene.searching = true
-    await (try #require(scene.revealTask)).value
-    #expect(inbox.selection == nil && !scene.failure)
+    // Pause the lookup inside the saved history scan, past the initial cancellation check.
+    func supersede(_ message: String, with action: () -> Void) async throws {
+      let gate = await store.holdNextSegment()
+      defer { gate.open() }
+      scene.failure = false
+      scene.receive(
+        .message(account: "account", connection: connection, epoch: "1", message: message))
+      let lookup = try #require(scene.revealTask)
+      await gate.entered()
+      action()
+      gate.open()
+      await lookup.value
+      #expect(!scene.failure)
+    }
 
-    // Returning to the Inbox while the lookup runs keeps the Inbox.
-    scene.receive(.message(account: "account", connection: connection, epoch: "1", message: "1"))
-    scene.navigate(.inbox)
-    await (try #require(scene.revealTask)).value
-    #expect(inbox.selection == nil && !scene.failure)
+    // Focusing Search does not go through the route handler.
+    try await supersede("1") { scene.searching = true }
+    #expect(inbox.selection == nil)
+    try await supersede("1") { scene.navigate(.inbox) }
+    #expect(inbox.selection == nil)
 
     try await receive(
       .message(account: "account", connection: connection, epoch: "1", message: "1"), "1")
@@ -822,26 +831,17 @@
     #expect(scene.failure && inbox.selection == nil)
     // A listed message opened directly or by a later notification wins over a missing one.
     let newest = try #require(listed.first)
-    for notification in [false, true] {
-      scene.failure = false
+    try await supersede("absent") { inbox.select(newest.id) }
+    #expect(inbox.selection == newest.id)
+    try await supersede("absent") {
       scene.receive(
-        .message(account: "account", connection: connection, epoch: "1", message: "absent"))
-      let lookup = try #require(scene.revealTask)
-      if notification {
-        scene.receive(
-          .message(
-            account: "account", connection: connection, epoch: "1", message: newest.id.message))
-      } else {
-        inbox.select(newest.id)
-      }
-      await lookup.value
-      #expect(inbox.selection == newest.id && !scene.failure)
+        .message(account: "account", connection: connection, epoch: "1", message: newest.id.message)
+      )
     }
+    #expect(inbox.selection == newest.id)
     #expect(inbox.snapshot?.rows.map(\.id) == listed.map(\.id))
-    scene.receive(.message(account: "account", connection: connection, epoch: "1", message: "1"))
-    scene.retire()
-    await (try #require(scene.revealTask)).value
-    #expect(inbox.selection == nil && !scene.failure)
+    try await supersede("1") { scene.retire() }
+    #expect(inbox.selection == nil)
   }
 
   @Test @MainActor func targetedLinksResolveProfilesBeforeMailboxSelection() throws {
