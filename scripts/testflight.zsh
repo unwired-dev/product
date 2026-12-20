@@ -14,9 +14,11 @@ if [[ -n ${RUNNER_TEMP:-} ]]; then
   rm -f "$RUNNER_TEMP/current-testflight-evidence"
 fi
 platform=${1:-}
-if [[ "$platform" != ios && "$platform" != macos && "$platform" != both || $# -gt 2 ||
-      $# -eq 2 && "$2" != --qualification ]]; then
-  print -u2 'Usage: scripts/testflight.zsh ios|macos|both [--qualification]'
+client=${2:---legacy}
+if [[ "$platform" != ios && "$platform" != macos && "$platform" != both || $# -gt 3 ||
+      "$client" != --swift && "$client" != --legacy && "$client" != --qualification ||
+      $# -eq 3 && ( "$client" != --swift || "$3" != --archive-only ) ]]; then
+  print -u2 'Usage: scripts/testflight.zsh ios|macos|both [--legacy | --qualification | --swift [--archive-only]]'
   exit 2
 fi
 # Only an explicit qualification build enables native crash reporting (#3004).
@@ -53,6 +55,7 @@ if [[ ! "$UNWIRED_BUILD_NUMBER" =~ '^[0-9]{12}$' ]]; then
   exit 2
 fi
 export UNWIRED_COMMIT=$(git -C "$root" rev-parse HEAD)
+archive_only=${3:-}
 # Non-ignored source inputs must match the stamped commit.
 if ! changes=$(git -C "$root" status --porcelain --untracked-files=normal); then
   print -u2 'Could not inspect the worktree'
@@ -78,6 +81,12 @@ trap 'cleanup 143; trap - EXIT; exit 143' TERM
 print -r -- "Source: $UNWIRED_COMMIT; build: $UNWIRED_BUILD_NUMBER; channel: $UNWIRED_ERROR_REPORTING_CHANNEL" > "$artifacts/status.txt"
 authentication=(-allowProvisioningUpdates -authenticationKeyPath "${ASC_KEY_PATH:A}"
   -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID")
+internal=$native
+notes=$UNWIRED_ERROR_REPORTING_CHANNEL
+if [[ "$client" == --swift ]]; then
+  internal=true
+  notes=swift
+fi
 cat > "$artifacts/ExportOptions.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -86,8 +95,8 @@ cat > "$artifacts/ExportOptions.plist" <<PLIST
   <key>destination</key><string>upload</string>
   <key>signingStyle</key><string>automatic</string>
   <key>teamID</key><string>$team</string>
-  <!-- A qualification build cannot reach external TestFlight or the App Store. -->
-  <key>testFlightInternalTestingOnly</key><$native/>
+  <key>manageAppVersionAndBuildNumber</key><false/>
+  <key>testFlightInternalTestingOnly</key><$internal/>
 </dict></plist>
 PLIST
 
@@ -115,10 +124,23 @@ upload() {
   local derived_data="$artifacts/$host-DerivedData"
   local source_packages="${UNWIRED_SWIFT_SOURCE_PACKAGES:-$derived_data/SourcePackages}"
   local -a archive_args=(
-    archive -workspace "$workspace" -scheme UnwiredMail -configuration Release
+    archive -configuration Release
     -destination "$destination" -archivePath "$archive"
     -derivedDataPath "$derived_data"
   )
+  local pods="${workspace:h}/Pods" package_host=$host
+  if [[ "$host" == ios ]]; then package_host=mobile; fi
+  if [[ "$client" == --swift ]]; then
+    local scheme=UnwiredMobile
+    if [[ "$host" == macos ]]; then scheme=UnwiredMac; fi
+    archive_args+=(-project "$workspace" -scheme "$scheme" -onlyUsePackageVersionsFromResolvedFile)
+    map="$root/packages/draft-editor/dist/page.sources.json"
+    pods=--swift
+    package_host=apple
+  else
+    archive_args+=(-workspace "$workspace" -scheme UnwiredMail SOURCEMAP_FILE="$map")
+    mkdir -p "${map:h}"
+  fi
   if [[ -n "${UNWIRED_SWIFT_SOURCE_PACKAGES:-}" ]]; then
     archive_args+=(
       -clonedSourcePackagesDirPath "$UNWIRED_SWIFT_SOURCE_PACKAGES"
@@ -127,10 +149,9 @@ upload() {
   fi
   archive_args+=(
     "${authentication[@]}"
-    CODE_SIGN_STYLE=Automatic DEVELOPMENT_TEAM="$team" SOURCEMAP_FILE="$map"
+    CODE_SIGN_STYLE=Automatic DEVELOPMENT_TEAM="$team"
     DEBUG_INFORMATION_FORMAT=dwarf-with-dsym "${@:5}"
   )
-  mkdir -p "${map:h}"
   print -r -- "Archiving: $host" >> "$artifacts/status.txt"
   xcodebuild "${archive_args[@]}" > "$artifacts/$host-archive.log" 2>&1 ||
     report "$artifacts/$host-archive.log"
@@ -149,9 +170,8 @@ upload() {
     fi
     print -r -- "Signed: $host; prepared identity $TESTFLIGHT_IDENTITY_SHA1" >> "$artifacts/status.txt"
   fi
-  local package_host=$host
-  if [[ "$host" == ios ]]; then package_host=mobile; fi
-  local version=$(ruby -rjson -e 'print JSON.parse(File.read(ARGV[0])).fetch("version")' "$root/apps/$package_host/package.json")
+  local version
+  version=$(ruby -rjson -e 'print JSON.parse(File.read(ARGV[0])).fetch("version")' "$root/apps/$package_host/package.json")
   if /usr/libexec/PlistBuddy -c 'Print :UnwiredMockScenario' "$app[1]/$info" >/dev/null 2>&1 ||
     [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app[1]/$info" 2>/dev/null)" != "$UNWIRED_BUILD_NUMBER" ||
        "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app[1]/$info" 2>/dev/null)" != dev.unwired.mail ||
@@ -173,7 +193,7 @@ upload() {
     resources="$app[1]/Contents/Resources"
     executable="$app[1]/Contents/MacOS/UnwiredMail"
   fi
-  if [[ ! -s "$resources/main.jsbundle" || ! -s "$executable" || ! -s "$map" ]]; then
+  if [[ ! -s "$executable" || ! -s "$map" || "$client" != --swift && ! -s "$resources/main.jsbundle" ]]; then
     print -u2 "Refusing to upload $host: missing bundle or native test paths"
     exit 1
   fi
@@ -183,25 +203,30 @@ upload() {
     exit 1
   fi
   rm "$artifacts/$host-native-strings.log"
-  if [[ "$host" == ios ]]; then
+  if [[ "$client" == --swift ]]; then
+    codesign --verify --deep --strict "$app[1]" > "$artifacts/$host-signature.log" 2>&1 || report "$artifacts/$host-signature.log"
+  elif [[ "$host" == ios ]]; then
     pnpm --dir "$root/apps/mobile" exec node scripts/verify-bundle.ts "${map:h}/" > "$artifacts/$host-inspection.log" 2>&1 || report "$artifacts/$host-inspection.log"
   else
     # The Mac archive phase verifies dist; bind that map and bundle to this archive.
     cmp "$map" "$root/apps/macos/dist/main.jsbundle.map" &&
       cmp "$resources/main.jsbundle" "$root/apps/macos/dist/main.jsbundle" || report "$artifacts/$host-inspection.log"
   fi
-  print -r -- "Inspected: $host; production bundle, backend and native test boundary" >> "$artifacts/status.txt"
   # Record the archive's privacy, permission, entitlement and encryption
   # declarations and its shipped cryptography (#1958, #1964).
   node "$tools/archive-inventory.mjs" "$archive" > "$artifacts/$host-inventory.json" 2> "$artifacts/$host-inventory.log" ||
     report "$artifacts/$host-inventory.log"
-  # Record the declared licences of the npm packages in its bundle (#1960).
+  # The editor source list and Metro source map both name their npm inputs.
   # Expo lists bundle sources from the Metro server root, the checkout.
   (builtin cd -q "$root" && node "$tools/licence-inventory.mjs" "$map") > "$artifacts/$host-licences.json" 2> "$artifacts/$host-licences.log" ||
     report "$artifacts/$host-licences.log"
-  # Record the licences of its CocoaPods and resolved Swift packages (#1962).
-  node "$tools/native-licence-inventory.mjs" "${workspace:h}/Pods" "$source_packages" > "$artifacts/$host-native-licences.json" 2> "$artifacts/$host-native-licences.log" ||
+  # Swift packages and, for legacy hosts, CocoaPods.
+  node "$tools/native-licence-inventory.mjs" "$pods" "$source_packages" > "$artifacts/$host-native-licences.json" 2> "$artifacts/$host-native-licences.log" ||
     report "$artifacts/$host-native-licences.log"
+  if [[ "$client" == --swift ]]; then
+    ruby "$tools/check-swift-archive.rb" "$app[1]" "$resources" "$artifacts/$host" "$team" || report "$host Swift inventory"
+  fi
+  print -r -- "Inspected: $host; production bundle, backend and native test boundary" >> "$artifacts/status.txt"
   print -r -- "Inventoried: $host" >> "$artifacts/status.txt"
   # Record what the inventories leave unresolved and the owner submissions the
   # archive still needs (#1971). Findings do not refuse the upload (#669).
@@ -211,6 +236,7 @@ upload() {
   counts=$(node -p 'const { findings, ownerSubmissions } = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")); `${findings.length} unresolved, ${ownerSubmissions.length} owner submissions`' "$artifacts/$host-findings.json") ||
     report "$artifacts/$host-findings.json"
   print -r -- "Findings: $host; $counts" >> "$artifacts/status.txt"
+  if [[ "$archive_only" == --archive-only ]]; then return 0; fi
   xcodebuild -exportArchive -archivePath "$archive" -exportPath "$artifacts/$host-export" \
     -exportOptionsPlist "$artifacts/ExportOptions.plist" "${authentication[@]}" \
     > "$artifacts/$host-upload.log" 2>&1 || report "$artifacts/$host-upload.log"
@@ -219,11 +245,25 @@ upload() {
   if [[ -n ${RUNNER_TEMP:-} ]]; then
     print -r -- "$artifacts" > "$RUNNER_TEMP/current-testflight-evidence"
   fi
-  ruby "$tools/testflight-notes.rb" "$host" "$version" "$UNWIRED_BUILD_NUMBER" "$UNWIRED_COMMIT" "$UNWIRED_ERROR_REPORTING_CHANNEL" > "$artifacts/$host-notes.log" 2>&1 || report "$artifacts/$host-notes.log"
+  ruby "$tools/testflight-notes.rb" "$host" "$version" "$UNWIRED_BUILD_NUMBER" "$UNWIRED_COMMIT" "$notes" > "$artifacts/$host-notes.log" 2>&1 || report "$artifacts/$host-notes.log"
   print -r -- "Test notes updated: $host" >> "$artifacts/status.txt"
   print "Uploaded $host $(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app[1]/$info") ($UNWIRED_BUILD_NUMBER) from $UNWIRED_COMMIT"
 }
 
+if [[ "$client" == --swift ]]; then
+  source "$tools/native-build-lock.zsh"
+  acquire_native_build_lock
+  project="$root/apps/apple/TestFlight.xcodeproj"
+  ruby "$root/apps/apple/create-project.rb" --testflight
+  if [[ "$platform" != macos ]]; then
+    upload ios "$project" 'generic/platform=iOS' Info.plist
+  fi
+  if [[ "$platform" != ios ]]; then
+    upload macos "$project" 'generic/platform=macOS' Contents/Info.plist ARCHS=arm64
+  fi
+  print "TestFlight evidence: $artifacts"
+  exit 0
+fi
 if [[ "$platform" != macos ]]; then
   pnpm --dir "$root" --filter @private-email/mobile native:generate --clean --no-install
   # The Podfile resolves Expo and its autolinking script from its own directory.

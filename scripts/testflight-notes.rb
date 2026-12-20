@@ -61,7 +61,7 @@ class TestFlightNotes < AppStoreConnect
     @host, @version, @number, @commit, @channel = host, version, number, commit, channel
     raise 'Invalid notes platform' unless %w[ios macos].include?(host)
     raise 'Invalid source commit' unless commit.match?(/\A[0-9a-f]{40}\z/)
-    raise 'Invalid reporting channel' unless %w[testflight qualification].include?(channel)
+    raise 'Invalid reporting channel' unless %w[testflight qualification swift].include?(channel)
     super()
   end
 
@@ -94,6 +94,7 @@ class TestFlightNotes < AppStoreConnect
     english = localizations.find { |item| item.fetch('attributes').fetch('locale') == 'en-US' }
     notes = "Source commit: #{@commit}\n#{@host} #{@version} (#{@number})"
     notes += "\nError reporting qualification build for internal testers only (#3004). Not for routine testing or App Store submission." if @channel == 'qualification'
+    notes += "\nSwift client for internal Gmail qualification only (#4282)." if @channel == 'swift'
     if english
       request('Patch', "betaBuildLocalizations/#{english.fetch('id')}", {}, {
         data: { type: 'betaBuildLocalizations', id: english.fetch('id'), attributes: { whatsNew: notes } }

@@ -406,7 +406,11 @@ receiver tests and configured keys do not stand in for these checks.
 
 ### Release symbols
 
-Both maintained hosts ship Hermes. Prepare artifacts from the same signed archive,
+[Swift TestFlight builds](testflight.md#swift-builds-for-internal-testing)
+use `--swift` in both symbol scripts. They require a matching dSYM and send
+only that symbol set. Omit `--bundle` and `--map` for these archives.
+
+Both legacy hosts ship Hermes. Prepare artifacts from the same signed archive,
 using its final bytecode and composed Hermes map, its executable and its matching
 dSYM. Plain Metro maps are refused. This command performs local checks only:
 

@@ -29,8 +29,9 @@ function fixture() {
     mkdirSync(path.dirname(path.join(cwd, file)), { recursive: true });
     writeFileSync(path.join(cwd, file), contents);
   };
-  const hosts = (mobile, macos = mobile) => {
+  const hosts = (apple, mobile = apple, macos = apple) => {
     for (const [host, version] of [
+      ['apple', apple],
       ['mobile', mobile],
       ['macos', macos],
     ]) {
@@ -54,17 +55,7 @@ function fixture() {
   write('pnpm-workspace.yaml', 'packages:\n  - apps/*\n  - packages/*\n');
   write(
     '.changeset/config.json',
-    JSON.stringify({
-      changelog: false,
-      commit: false,
-      fixed: [['@private-email/mobile', '@private-email/macos']],
-      linked: [],
-      access: 'restricted',
-      baseBranch: 'main',
-      updateInternalDependencies: 'patch',
-      ignore: [],
-      privatePackages: { version: true, tag: false },
-    }),
+    readFileSync(path.join(root, '.changeset/config.json')),
   );
   write(
     'packages/convex/package.json',
@@ -92,7 +83,13 @@ function fixture() {
   // Exercise real Changesets; only the GitHub API is a fake boundary.
   writeFileSync(
     path.join(bin, 'pnpm'),
-    `#!/bin/sh\nexec "${process.execPath}" "${path.join(root, 'node_modules/@changesets/cli/bin.js')}" version\n`,
+    `#!/bin/sh
+if [ "$1" = exec ]; then
+  shift
+  exec "node_modules/.bin/$@"
+fi
+[ "$1" = version-packages ] || exit 1
+exec "${process.execPath}" "${path.join(root, 'node_modules/@changesets/cli/bin.js')}" version\n`,
     { mode: 0o755 },
   );
   writeFileSync(
@@ -147,13 +144,23 @@ process.exit(2);
 test('versioning consumes host changesets and gives package-only changesets a shared host patch', () => {
   for (const [changeset, expected] of [
     ['"@private-email/mobile": minor', '0.2.0'],
+    ['"@private-email/macos": patch', '0.1.1'],
+    ['"@private-email/mobile": patch\n"@private-email/macos": minor', '0.2.0'],
+    ['"@private-email/apple": minor', '0.2.0'],
     ['"@private-email/convex": patch', '0.1.1'],
   ]) {
     const f = fixture();
     try {
-      f.write('.changeset/update.md', `---\n${changeset}\n---\nChanges\n`);
+      f.write('.changeset/update.md', `---\n${changeset}\n---\nHost update\n`);
       const result = f.run('release-version.sh');
-      assert.equal(result.status, 0, result.stderr);
+      assert.equal(result.status, 0, result.stdout + result.stderr);
+      assert.equal(f.version('apple'), expected);
+      const notes = f.run('release-github.sh', {}, [`v${expected}`]);
+      assert.equal(notes.status, 0, notes.stderr);
+      const description = changeset.includes('convex')
+        ? 'Release the workspace changes'
+        : 'Host update';
+      assert.equal(notes.release.notes.split(description).length, 2);
       assert.equal(f.version('mobile'), expected);
       assert.equal(f.version('macos'), expected);
       for (const file of ['update.md', 'release-hosts.md']) {
@@ -168,7 +175,7 @@ test('versioning consumes host changesets and gives package-only changesets a sh
 test('stale version planning and unavailable main refs cannot consume changesets or change host versions', () => {
   const f = fixture();
   try {
-    const changeset = '---\n"@private-email/mobile": minor\n---\nChanges\n';
+    const changeset = '---\n"@private-email/mobile": minor\n---\nHost update\n';
     f.write('.changeset/update.md', changeset);
     for (const env of [
       { RELEASE_TEST_MAIN_SHA: 'newer-main' },
@@ -176,6 +183,7 @@ test('stale version planning and unavailable main refs cannot consume changesets
     ]) {
       const result = f.run('release-version.sh', env);
       assert.equal(result.status, 1, result.stdout);
+      assert.equal(f.version('apple'), '0.1.0');
       assert.equal(f.version('mobile'), '0.1.0');
       assert.equal(f.version('macos'), '0.1.0');
       assert.equal(
@@ -196,7 +204,7 @@ test('only a merged version pull request with an untagged shared version reports
     assert.deepEqual(parseJson(result.output), {
       type: 'git-tag',
       tag: 'v0.1.0',
-      packageName: '@private-email/mobile',
+      packageName: '@private-email/apple',
     });
     for (const env of [
       { RELEASE_TEST_UNMERGED: '1' },
@@ -214,10 +222,15 @@ test('only a merged version pull request with an untagged shared version reports
       assert.equal(result.status, 1);
       assert.equal(result.output, '');
     }
-    f.hosts('0.1.0', '0.2.0');
-    result = f.run('release-tag.sh');
-    assert.equal(result.status, 1);
-    assert.equal(result.output, '');
+    for (const versions of [
+      ['0.1.0', '0.2.0'],
+      ['0.1.0', '0.1.0', '0.2.0'],
+    ]) {
+      f.hosts(...versions);
+      result = f.run('release-tag.sh');
+      assert.equal(result.status, 1);
+      assert.equal(result.output, '');
+    }
   } finally {
     f.close();
   }
@@ -227,12 +240,12 @@ test('only a merged version pull request with an untagged shared version reports
 // heading, the bump heading and filler.
 const section = (length) => `\n### Minor Changes\n\n${'x'.repeat(length - 20)}`;
 
-test('the GitHub Release copies the mobile changelog section up to the GitHub body limit and links the changelogs beyond it', () => {
+test('the GitHub Release copies the Apple changelog section up to the GitHub body limit and links the changelog beyond it', () => {
   const f = fixture();
   const changelog = (length) =>
     f.write(
-      'apps/mobile/CHANGELOG.md',
-      `# @private-email/mobile\n\n## 0.2.0\n${section(length)}\n\n## 0.1.0\n\n- Older\n`,
+      'apps/apple/CHANGELOG.md',
+      `# @private-email/apple\n\n## 0.2.0\n${section(length)}\n\n## 0.1.0\n\n- Older\n`,
     );
   try {
     changelog(125_000);
@@ -257,7 +270,7 @@ test('the GitHub Release copies the mobile changelog section up to the GitHub bo
     assert.equal(result.status, 0, result.stderr);
     assert.equal(
       result.release.notes,
-      'The changelog for v0.2.0 is too long for a GitHub Release. Read it in [apps/mobile/CHANGELOG.md](https://github.com/fixture/product/blob/v0.2.0/apps/mobile/CHANGELOG.md) and [apps/macos/CHANGELOG.md](https://github.com/fixture/product/blob/v0.2.0/apps/macos/CHANGELOG.md).',
+      'The changelog for v0.2.0 is too long for a GitHub Release. Read it in [apps/apple/CHANGELOG.md](https://github.com/fixture/product/blob/v0.2.0/apps/apple/CHANGELOG.md).',
     );
 
     result = f.run('release-github.sh', {}, ['v0.3.0']);

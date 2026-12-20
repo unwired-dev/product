@@ -19,6 +19,18 @@ if [ -z "$source_packages" ]; then
   done
   source_packages="$source_parent/SourcePackages"
 fi
+if [ "${1:-}" = --swift ]; then
+  resources="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH"
+  # Use the editor build's own source list for the exact offline page we ship.
+  (cd packages/draft-editor && node --input-type=module - "$resources" <<'JS'
+import { writeFileSync } from 'node:fs';
+import { buildPage } from '@private-email/draft-editor/build';
+const { editorPage } = await import(buildPage());
+writeFileSync(process.argv[2] + '/Editor.html', editorPage);
+JS
+  )
+  exec node scripts/third-party-notices.mjs packages/draft-editor/dist/page.sources.json --swift "$source_packages" "$resources"
+fi
 "${NODE_BINARY:-node}" scripts/third-party-notices.mjs \
   "${SOURCEMAP_FILE:?}" "${PODS_ROOT:?}" "$source_packages" \
   "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH"

@@ -15,6 +15,11 @@ on:
         description: Branch, tag or commit to build; defaults to the dispatched commit
         type: string
         default: ''
+      client:
+        description: Client to upload (Swift is internal testing only)
+        type: choice
+        options: [legacy, swift]
+        default: legacy
       # Dispatch only: nightly and release uploads never qualify native crash reporting.
       qualification:
         description: Internal error reporting qualification build (#3004)
@@ -164,6 +169,7 @@ jobs:
       CI: '1'
       EXPO_NO_TELEMETRY: '1'
       DEVELOPER_DIR: /Applications/Xcode_27.0.app/Contents/Developer
+      SWIFT_CLIENT: ${{ inputs.client == 'swift' && '--swift' || '' }}
     steps:
       - name: Validate host selection
         env:
@@ -185,6 +191,7 @@ jobs:
           cache: pnpm
           cache-dependency-path: pnpm-lock.yaml
       - name: Cache CocoaPods
+        if: inputs.client != 'swift'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/Library/Caches/CocoaPods
@@ -203,7 +210,7 @@ jobs:
       - name: Check native toolchain
         run: |
           xcodebuild -version
-          pod --version
+          if [[ -z "$SWIFT_CLIENT" ]]; then pod --version; fi
           gem install xcodeproj --version 1.28.1 --no-document --install-dir "$RUNNER_TEMP/native-gems"
           echo "GEM_PATH=$RUNNER_TEMP/native-gems:$(ruby -e 'puts Gem.path.join(":")')" >> "$GITHUB_ENV"
           echo "UNWIRED_SWIFT_SOURCE_PACKAGES=$HOME/Library/Caches/unwired-swift-packages" >> "$GITHUB_ENV"
@@ -243,7 +250,7 @@ jobs:
           trap 'rm -f "$ASC_KEY_PATH"; trap - EXIT; exit 130' INT
           trap 'rm -f "$ASC_KEY_PATH"; trap - EXIT; exit 143' TERM
           export TESTFLIGHT_SOURCE_ROOT="$PWD"
-          zsh artifacts/testflight/signing-tools/scripts/testflight-signing.zsh zsh artifacts/testflight/signing-tools/scripts/testflight.zsh "$HOST" $QUALIFICATION
+          zsh artifacts/testflight/signing-tools/scripts/testflight-signing.zsh zsh artifacts/testflight/signing-tools/scripts/testflight.zsh "$HOST" $SWIFT_CLIENT $QUALIFICATION
       # Notes can fail after the build is already on App Store Connect. Still upload symbols.
       - name: Take the PostHog CLI from its build job
         if: ${{ !cancelled() }}
@@ -264,7 +271,7 @@ jobs:
         run: |
           chmod 755 "$RUNNER_TEMP/posthog-cli/posthog-cli"
           node artifacts/testflight/signing-tools/scripts/upload-release-symbols.mjs \
-            --platform "$HOST" \
+            --platform "$HOST" $SWIFT_CLIENT \
             --evidence-path "$RUNNER_TEMP/current-testflight-evidence" \
             --cli "$RUNNER_TEMP/posthog-cli/posthog-cli"
       - name: Upload build status

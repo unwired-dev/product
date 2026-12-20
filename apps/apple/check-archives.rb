@@ -1,3 +1,4 @@
+require_relative '../../scripts/check-swift-archive'
 require 'tmpdir'
 
 # Run after create-project.rb, under the native build lock.
@@ -24,14 +25,7 @@ Dir.mktmpdir('pilot-archives') do |dir|
     binary = scheme == 'UnwiredMac' ? "Contents/MacOS/#{scheme}" : scheme
     abort "Missing #{scheme} executable" unless File.size?("#{app}/#{binary}")
 
-    # Catch linked code, copied fixtures (even renamed) and test bundles.
-    forbidden = /MailScenarios|ArchiveTranscript|archive-v1\.json|pilot-archive-v1|\.xctest/n
-    Dir.glob('**/*', File::FNM_DOTMATCH, base: app).each do |path|
-      file = "#{app}/#{path}"
-      next unless forbidden.match?(path.b) || (File.file?(file) && forbidden.match?(File.binread(file)))
-
-      abort "Test support found in #{scheme}: #{path}"
-    end
+    check_swift_contents(app)
     puts "#{scheme} Release archive excludes MailScenarios and the Archive fixture"
   end
 end

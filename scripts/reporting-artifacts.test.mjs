@@ -24,7 +24,7 @@ const parseManifest = Schema.decodeSync(
       appNamespace: Schema.String,
       appVersion: Schema.String,
       build: Schema.String,
-      chunkId: Schema.String,
+      chunkId: Schema.optional(Schema.String),
       nativeIds: Schema.Array(Schema.String),
       cli: Schema.Struct({ version: Schema.String }),
       qualification: Schema.String,
@@ -182,6 +182,16 @@ test(
       );
       assert.match(manifest.qualification, /pending/u);
       assert.equal(manifest.uploadCommands[0][2], 'https://eu.posthog.com');
+      rmSync(path.join(directory, 'prepared'), { recursive: true });
+      const swift = invocation(directory);
+      swift.splice(swift.indexOf('--bundle'), 4, '--swift');
+      run(process.execPath, [script, ...swift]);
+      const native = parseManifest(
+        readFileSync(path.join(directory, 'prepared/manifest.json'), 'utf8'),
+      );
+      assert.deepEqual(native.nativeIds, manifest.nativeIds);
+      assert.deepEqual(native.uploadCommands, [manifest.uploadCommands[1]]);
+      assert.equal(native.chunkId, undefined);
       rmSync(path.join(directory, 'prepared'), { recursive: true });
       const wrongBuild = spawnSync(
         process.execPath,

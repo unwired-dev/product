@@ -1,5 +1,6 @@
 packages:
   - 'packages/*'
+  - 'apps/apple'
   - 'apps/mobile'
   - 'apps/macos'
 

@@ -368,6 +368,8 @@ importers:
         specifier: 'catalog:'
         version: 7.0.2
 
+  apps/apple: {}
+
   apps/macos:
     dependencies:
       '@private-email/draft-editor':

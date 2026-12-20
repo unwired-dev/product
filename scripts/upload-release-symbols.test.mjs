@@ -188,6 +188,12 @@ test('symbol upload keeps the manifest commands and drops compile-time telemetry
       planned.some((command) => command.includes('--force')),
       false,
     );
+    const swift = manifest(output);
+    swift.uploadCommands.shift();
+    assert.deepEqual(planUploads(swift, output, true), swift.uploadCommands);
+    assert.throws(() => planUploads(swift, output), /expected/u);
+    swift.uploadCommands = [planned[0]];
+    assert.throws(() => planUploads(swift, output, true), /expected/u);
     const forced = manifest(output);
     forced.uploadCommands[0].push('--force', 'true');
     assert.throws(() => planUploads(forced, output), /refused/u);
