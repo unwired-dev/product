@@ -291,7 +291,7 @@
         edit: edit, regular: regular)
     }
 
-    private func version(
+    @ViewBuilder private func version(
       _ device: String, choice: QuietSettings.Choice,
       edit: PreferenceStore.Edit, regular: Bool
     ) -> some View {
@@ -303,13 +303,36 @@
         ["date": date, "time": time])
       let title = text("notifications.version", ["field": name, "device": device])
       let profile: Bool = if case .quietUntil = choice { true } else { false }
-      return SettingsRow(
+      let row = SettingsRow(
         title: title, icon: profile ? "person.crop.rectangle.stack" : nil,
         detail: changed, regular: regular
       ) {
         Text(quietValue(choice, regular: false))
           .fixedSize(horizontal: false, vertical: true)
-          .layoutPriority(1)
+      }
+      if profile && !regular {
+        row.labeledContentStyle(QuietVersionStyle())
+      } else {
+        row
+      }
+    }
+  }
+
+  /// On iPhone the change date wraps before the Profile's Quiet value.
+  private struct QuietVersionStyle: LabeledContentStyle {
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    func makeBody(configuration: Configuration) -> some View {
+      if typeSize.isAccessibilitySize {
+        VStack(alignment: .leading) {
+          configuration.label
+          configuration.content
+        }
+      } else {
+        HStack(spacing: MailSpacing.m) {
+          configuration.label.frame(minWidth: 122, alignment: .leading)
+          configuration.content.layoutPriority(1)
+        }
       }
     }
   }
