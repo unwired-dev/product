@@ -94,6 +94,15 @@ struct DesktopContent: View {
       }
     }
     .onChange(of: current.map(ObjectIdentifier.init), initial: true) { host.connect(current) }
+    .onChange(of: current?.writing.exitFailure, initial: true) {
+      guard let writing = current?.writing, let key = writing.exitFailure,
+        let window = NSApp.keyWindow ?? UnwiredMac.shared.windows.first?.window
+      else { return }
+      writing.exitFailure = nil
+      let alert = NSAlert()
+      alert.messageText = catalog.text(key)
+      alert.beginSheetModal(for: window)
+    }
     .overlayPreferenceValue(MacCommandAnchor.self) { anchor in
       GeometryReader { bounds in
         let source = anchor.map { bounds[$0] }

@@ -229,6 +229,7 @@
     let identities: [WritingSettings.Identity]
     let perform: (SessionCoordinator.SyncCommand) async throws -> Void
     @State private var selected: WritingSettings.Identity?
+    @State private var visible = false
     @State private var original: WritingSettings.Signature?
     @State private var document = SettingsDocument(Draft.paragraphs(""))
     @State private var linking = false
@@ -255,7 +256,7 @@
           if !identities.contains(where: { $0.id == selected?.id }) { select(identities.first) }
         }
         .onChange(of: model.signatureRevision) {
-          if !saving && !dirty { select(selected) }
+          if !saving && !dirty && !failed { select(selected) }
         }
       if let selected, original != nil {
         let title = catalog.text("signatures.edit", values: ["address": selected.address])
@@ -268,7 +269,12 @@
             document = SettingsDocument(Draft.paragraphs(""))
             save()
           }.frame(minHeight: 44)
-        }.disabled(saving).onDisappear { save(exiting: true) }
+        }.disabled(saving)
+          .onAppear { visible = true }
+          .onDisappear {
+            visible = false
+            save()
+          }
       }
       if failed {
         Text(catalog.text("signatures.changeFailed"))
@@ -288,7 +294,7 @@
     }
     private var dirty: Bool { original?.body != value }
 
-    private func save(selecting next: WritingSettings.Identity? = nil, exiting: Bool = false) {
+    private func save(selecting next: WritingSettings.Identity? = nil) {
       guard !saving else { return }
       guard let selected, let original, dirty else {
         if let next { select(next) }
@@ -309,7 +315,7 @@
         } catch {
           select(selected)
           failed = true
-          if exiting { model.exitFailure = "signatures.changeFailed" }
+          if !visible { model.exitFailure = "signatures.changeFailed" }
         }
       }
     }

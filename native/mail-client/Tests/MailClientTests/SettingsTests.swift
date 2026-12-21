@@ -557,8 +557,13 @@ private final class Receiver: URLProtocol, @unchecked Sendable {
     await list.resolve(observed, keeping: observed.remote)
     let current = try #require(list.conflicts.first)
     #expect(current.remote == .previewLines(3))
+    device.offline = true
     await list.resolve(current, keeping: current.remote)
-    #expect(list.conflicts.isEmpty)
+    #expect(list.conflicts.isEmpty && list.pending)
+    device.offline = false
+    try await store.synchronize(.inbox, profile: "work")
+    await list.load()
+    #expect(!list.pending)
     #expect(try await store.selection(.previewLines, profile: "work").choice == .previewLines(3))
   }
 #endif

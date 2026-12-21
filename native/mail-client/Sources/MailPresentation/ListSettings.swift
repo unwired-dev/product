@@ -23,7 +23,7 @@ import Observation
   }
 
   public var choice: PreferenceStore.Choice? { requested ?? saved?.choice }
-  public var pending: Bool { saved?.pending == true }
+  public private(set) var pending = false
   public struct Conflict: Identifiable {
     public let id: String
     public let name: String?
@@ -57,7 +57,9 @@ import Observation
     do {
       let value = try await store.selection(field, profile: profile)
       var differences = [Conflict]()
+      var waiting = false
       func collect(_ id: String, _ name: String?, _ current: PreferenceStore.Selection) {
+        waiting = waiting || current.pending
         if let remote = current.competing {
           differences.append(
             Conflict(
@@ -71,6 +73,7 @@ import Observation
         }
       }
       guard reading == revision else { return }
+      pending = waiting
       conflicts = differences
       saved = value
       failed = refused != nil
@@ -100,9 +103,11 @@ import Observation
         if case .previewLines(let count) = next {
           try await store.setPreviewLines(count)
           saved = try await store.selection(field, profile: profile)
+          pending = saved?.pending == true || pending
         } else {
           saved = try await store.selection(
             field, profile: profile, setting: next)
+          pending = saved?.pending == true
         }
       } catch {
         if writing == revision {
