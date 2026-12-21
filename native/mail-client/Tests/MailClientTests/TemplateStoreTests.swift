@@ -9,6 +9,7 @@ import Testing
   var document: String?
   var revision = 0
   var records = [String: CollectionRecord]()
+  var beforeCommit: (() throws -> Void)?
   var loseReply = false
   var unreadable: [String] = []
 
@@ -25,6 +26,7 @@ import Testing
   func read() -> (revision: Int, document: String?) { (revision, document) }
 
   func commit(_ document: String, expected: Int) throws {
+    try beforeCommit?()
     guard revision == expected else { throw SyncFailure.changed }
     revision += 1
     self.document = document

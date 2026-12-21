@@ -861,18 +861,16 @@
       let title = subject
       Task {
         defer { saving = false }
-        do {
-          let id = try await shelf.save(
-            name: original.name, subject: title, body: body,
-            replacing: removed ? nil : original, recovering: removed ? original : nil)
-          shelf.discard(recovery)
+        let result = await model.saveTemplate(
+          original, in: shelf, subject: title, body: body, removed: removed,
+          replacing: recovery, exited: { exiting || !visible })
+        switch result {
+        case .saved(let id):
           select(shelf.templates.first { $0.id == id }, in: shelf)
           action?()
-        } catch SyncFailure.changed {
-          await shelf.load()
-          recovery = shelf.keep(original, subject: title, body: body, replacing: recovery)
-          if exiting || !visible { model.exitFailure = "templates.notSavedDetail" }
-          if shelf.unavailable {
+        case .failed(let kept, let conflict):
+          recovery = kept
+          if !conflict || shelf.unavailable {
             error = "templates.notSavedDetail"
           } else if let current = shelf.templates.first(where: { $0.id == original.id }) {
             self.original = current
@@ -881,10 +879,6 @@
             removed = true
             error = "templates.removedElsewhere"
           }
-        } catch {
-          recovery = shelf.keep(original, subject: title, body: body, replacing: recovery)
-          if exiting || !visible { model.exitFailure = "templates.notSavedDetail" }
-          self.error = "templates.notSavedDetail"
         }
       }
     }

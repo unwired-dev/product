@@ -649,6 +649,44 @@ private final class Receiver: URLProtocol, @unchecked Sendable {
   }
 #endif
 
+@Test(arguments: [SyncFailure.changed, .rejected], [false, true]) @MainActor
+func templateSaveFailurePreservesTheEditAndAlertsOnlyAfterNavigation(
+  _ failure: SyncFailure, leaveDuringSave: Bool
+) async throws {
+  let vault = TemplateFixture()
+  let settings = WritingSettings(
+    preferences: PreferenceStore(
+      ScenarioPreferences(), account: MacInboxFixture.personal.scope.account),
+    templates: vault.store
+  ) { _, _ in (nil, nil) }
+  let shelf = settings.shelf("work")
+  let initial = try Draft.Template(
+    id: "intro", name: "Intro", subject: "Original", body: Draft.paragraphs("Hello"))
+  try await vault.store.save(initial, profile: "work", replacing: nil)
+  await shelf.load()
+  let original = try #require(shelf.templates.first)
+  let body = Draft.paragraphs("Keep this edit")
+  var visible = true
+  vault.beforeCommit = {
+    visible = !leaveDuringSave
+    throw failure
+  }
+  let result = await settings.saveTemplate(
+    original, in: shelf, subject: "Changed", body: body, removed: false,
+    replacing: nil, exited: { !visible })
+  guard case .failed(let kept, let conflict) = result else {
+    Issue.record("The refused edit was reported as saved")
+    return
+  }
+  #expect(conflict == (failure == .changed))
+  #expect(settings.exitFailure == (leaveDuringSave ? "templates.notSavedDetail" : nil))
+  #expect(shelf.templates == [original])
+  #expect(shelf.unsaved == [kept])
+  #expect(kept.original == original)
+  #expect(kept.subject == "Changed")
+  #expect(kept.body == body)
+}
+
 @Test @MainActor func templateRecoveryPreservesOtherWindowsFailedEdits() throws {
   let store = PreferenceStore(
     ScenarioPreferences(), account: MacInboxFixture.personal.scope.account)

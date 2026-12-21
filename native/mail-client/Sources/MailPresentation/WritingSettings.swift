@@ -110,6 +110,31 @@ import Observation
     return shelf
   }
 
+  public enum TemplateSave {
+    case saved(Draft.Template.ID)
+    case failed(Shelf.Recovery, conflict: Bool)
+  }
+
+  public func saveTemplate(
+    _ original: Draft.Template, in shelf: Shelf, subject: String, body: [Draft.Block],
+    removed: Bool, replacing recovery: Shelf.Recovery?, exited: () -> Bool
+  ) async -> TemplateSave {
+    do {
+      let id = try await shelf.save(
+        name: original.name, subject: subject, body: body,
+        replacing: removed ? nil : original, recovering: removed ? original : nil)
+      shelf.discard(recovery)
+      return .saved(id)
+    } catch {
+      let conflict = error as? SyncFailure == .changed
+      if conflict { await shelf.load() }
+      let kept = shelf.keep(original, subject: subject, body: body, replacing: recovery)
+      // The editor can disappear during either the write or the conflict reload.
+      if exited() { exitFailure = "templates.notSavedDetail" }
+      return .failed(kept, conflict: conflict)
+    }
+  }
+
   public func refresh() async {
     signatureRevision += 1
     for list in lists.values { await list.load() }
