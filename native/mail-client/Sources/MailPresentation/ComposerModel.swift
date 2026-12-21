@@ -23,8 +23,11 @@ import UniformTypeIdentifiers
   // Confirming absence settles older Undo steps for this sender, never a later failed lookup.
   @ObservationIgnored private var confirmedAbsences = [[String]: Int]()
 
-  public func use(_ settings: WritingSettings, profile: String, connections: [InboxConnection]) {
-    signed = { try settings.signed($0, in: connections, pending: $1) }
+  public func use(
+    _ settings: WritingSettings, profile: String, connections: [InboxConnection],
+    isAlias: @escaping (Draft.Sender) -> Bool = { _ in false }
+  ) {
+    signed = { try settings.signed($0, in: connections, pending: $1, isAlias: isAlias) }
     let local = settings.shelf(profile)
     shelf = local
     Task { await local.load() }
@@ -33,7 +36,7 @@ import UniformTypeIdentifiers
       retrySignature()
     } else if draft.signature == nil && draft.signatureEdit == .unedited {
       let sender = Draft.Sender(connection: draft.connection, address: draft.from)
-      signatureUnavailable = (try? settings.signed(sender, in: connections)) == nil
+      signatureUnavailable = (try? signed?(sender, false)) == nil
     }
   }
 

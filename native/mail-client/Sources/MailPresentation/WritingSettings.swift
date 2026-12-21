@@ -81,8 +81,10 @@ import Observation
 
   // Aliases do not inherit their mailbox's primary signature.
   func signed(
-    _ sender: Draft.Sender, in connections: [InboxConnection], pending: Bool = false
+    _ sender: Draft.Sender, in connections: [InboxConnection], pending: Bool = false,
+    isAlias: (Draft.Sender) -> Bool
   ) throws -> Draft.Sender {
+    if !pending && isAlias(sender) { return sender }
     // From can gain a mailbox before the composer has a worker for it.
     guard let mailbox = connections.first(where: { $0.id?.connection.id == sender.connection })
     else { throw SyncFailure.changed }
@@ -97,11 +99,14 @@ import Observation
       signature: try signature(identity).body)
   }
 
-  public func signing(_ draft: Draft, in connections: [InboxConnection]) -> Draft {
+  public func signing(
+    _ draft: Draft, in connections: [InboxConnection],
+    isAlias: (Draft.Sender) -> Bool = { _ in false }
+  ) -> Draft {
     var copy = draft
     let sender = Draft.Sender(connection: draft.connection, address: draft.from)
     if draft.signatureEdit == .unedited {
-      let resolved = try? signed(sender, in: connections)
+      let resolved = try? signed(sender, in: connections, isAlias: isAlias)
       copy.signature = resolved?.signature
       copy.signaturePending = resolved == nil ? true : nil
     }

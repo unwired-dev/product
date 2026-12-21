@@ -418,7 +418,7 @@ import Observation
       // An address that cannot send now still opens, and From explains why Send is blocked.
       guard senders.recognized(in: owner).contains(sender) else { throw DraftFailure.unavailable }
       draft = try await refresh.drafts.create(
-        writing.signing(message, in: connections), profile: owner
+        writing.signing(message, in: connections, isAlias: senders.isAlias), profile: owner
       ).draft
       restoring = false
     }
@@ -443,7 +443,7 @@ import Observation
       for target in targets { target.inbox?.outgoing?.admitted(entry) }
     }
     let catalog = UnwiredMac.shared.catalog
-    composer.use(writing, profile: owner, connections: connections)
+    composer.use(writing, profile: owner, connections: connections, isAlias: senders.isAlias)
     composer.senderMenu = (
       { [profiles] in profiles.name(owner) }, { [senders] in senders.detail($0, catalog: catalog) }
     )

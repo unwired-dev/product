@@ -245,6 +245,65 @@ private let sender = Draft.Sender(
     return model
   }
 
+  @Test @MainActor func defaultAliasStaysUnsignedThroughMailboxAuthorization() async throws {
+    let vault = DeliveryFixture()
+    let scope = vault.server.scope
+    let primary = Draft.Sender(connection: scope.connection.id, address: "from@example.org")
+    let senders = MacSenders(
+      connections: [],
+      identities: [
+        MacIdentity(
+          profile: "personal", id: primary.connection, address: primary.address,
+          available: false, chosen: "alias@example.org")
+      ])
+    let alias = try #require(senders.defaultSender(in: "personal"))
+    let settings = WritingSettings(
+      preferences: PreferenceStore(ScenarioPreferences(), account: scope.account),
+      templates: TemplateFixture().store
+    ) { _, _ in
+      Issue.record("An alias must not read the primary signature")
+      return (nil, nil)
+    }
+    let draft = settings.signing(alias.message(), in: [], isAlias: senders.isAlias)
+    #expect(draft.signaturePending == nil && draft.signature == nil)
+    let pending = settings.signing(primary.message(), in: [], isAlias: senders.isAlias)
+    #expect(pending.signaturePending == true)
+    let model = try await openComposer(vault, draft: draft, senders: [])
+    model.use(settings, profile: "personal", connections: [], isAlias: senders.isAlias)
+    #expect(!model.signatureUnavailable)
+
+    let worker = MailboxWorker(mailbox: vault.server, profile: "personal")
+    let connections = [InboxConnection(address: primary.address, worker: worker) {}]
+    let authorized = MacSenders(
+      connections: connections,
+      identities: [
+        MacIdentity(
+          profile: "personal", id: primary.connection, address: primary.address,
+          chosen: alias.address, previousAliases: [alias.address])
+      ])
+    let session = try await DraftRepository(vault).open(id: draft.id, profile: "personal")
+    let reopened = ComposerModel(session: session, senders: [primary, alias]) { _ in
+      Issue.record("Unexpected Send")
+    }
+    reopened.use(
+      settings, profile: "personal", connections: connections, isAlias: authorized.isAlias)
+    reopened.retrySignature()
+    #expect(!reopened.signatureUnavailable && reopened.draft.signaturePending == nil)
+    #expect(reopened.draft.from == alias.address && reopened.draft.signature == nil)
+
+    // An old primary that later becomes an alias cannot settle a pending primary lookup.
+    authorized.update([
+      MacIdentity(
+        profile: "personal", id: primary.connection, address: alias.address,
+        previousAliases: [primary.address])
+    ])
+    let changed = InboxConnection(address: alias.address, worker: worker) {}
+    #expect(authorized.isAlias(primary))
+    #expect(throws: SyncFailure.changed) {
+      try settings.signed(primary, in: [changed], pending: true, isAlias: authorized.isAlias)
+    }
+  }
+
   @Test @MainActor func senderUndoDoesNotReviveASettledSignatureLookup() async throws {
     let vault = DeliveryFixture()
     let scope = vault.server.scope
