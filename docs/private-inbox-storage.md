@@ -785,7 +785,8 @@ Each mobile attempt uses a fresh iOS 27 Simulator (`ios` selects iPhone,
 `ipad` selects iPad). If Xcode loses the booted destination before tests start,
 the runner reuses the build and tries once more on a new Simulator. The same
 single retry covers a missing testmanagerd socket, a CoreSimulator disconnect
-or a successful exit with zero tests. Test failures are final.
+or a successful exit with zero tests. Once the test run starts, a disconnect
+or an incomplete suite fails the job. Test failures are final.
 
 Simulator setup and Xcode test session startup each have a 12-minute limit.
 If Xcode stalls before the test run starts, the same single retry applies.
@@ -793,6 +794,12 @@ The startup timer stops when tests begin. Xcode still enforces the 120-second
 test allowance. The build, setup, tests and retries share a 50-minute budget,
 leaving time for cleanup and evidence upload. On timeout the runner stops the
 command's process group and cleans up its own Simulator and build directory.
+A permission error during cleanup is recorded separately from the original
+timeout. The runner waits up to two seconds after TERM, sends KILL while it
+still owns the group leader's PID, then allows five seconds to reap the leader
+and confirm the group is gone. An unconfirmed stop blocks a startup retry.
+Simulator shutdown and deletion each have a 90-second limit. Unconfirmed
+cleanup or failed deletion fails the job even when the suite passed.
 
 The Native storage checks job runs the iPhone suite and uploads logs and result
 bundles from `artifacts/private-inbox/` even on failure. Check `progress.log`

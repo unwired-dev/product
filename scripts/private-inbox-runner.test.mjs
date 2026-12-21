@@ -30,9 +30,48 @@ const empty = [summary(0), 0];
 const credential = 'synthetic = $ !\nwith a second line';
 const stalled = ['Writing result bundle at path', null];
 const running = '◇ Test run started.\n◇ Test checksStorage() started.';
-for (const [name, builds, runs, expectedExit, hangBoot] of [
+for (const [name, builds, runs, expectedExit, hangBoot, denial] of [
   ['bounds a stalled boot and deletes its simulator', [''], [], 1, true],
   ['replaces a stalled session once', [''], [stalled, success], 0],
+  [
+    'rechecks a denied group probe before retrying',
+    [''],
+    [stalled, success],
+    0,
+    false,
+    'probe',
+  ],
+  [
+    'preserves the timeout when forced termination races exit',
+    [''],
+    [stalled, success],
+    0,
+    false,
+    'kill',
+  ],
+  [
+    'blocks retry when cleanup cannot be confirmed',
+    [''],
+    [stalled],
+    1,
+    false,
+    'persistent',
+  ],
+  [
+    'does not retry a disconnect after tests start',
+    [''],
+    [[`${running}\nCoreSimulator disconnected`, 65]],
+    1,
+  ],
+  [
+    'fails a passing run if shutdown cleanup is uncertain',
+    [''],
+    [success],
+    1,
+    false,
+    'shutdown',
+  ],
+  ['rejects an incomplete suite even on exit zero', [''], [[running, 0]], 1],
   ['fails after two stalled sessions', [''], [stalled, stalled], 1],
   [
     'does not retry after an assertion and a stall',
@@ -144,6 +183,7 @@ const actions = path.join(base, 'actions');
 const prior = fs.existsSync(actions) ? fs.readFileSync(actions, 'utf8').trim().split('\\n') : [];
 const record = (value) => fs.appendFileSync(actions, value + '\\n');
 if (command === 'xcrun') {
+  if (args[1] === 'shutdown' && ${denial === 'shutdown'}) setInterval(() => {}, 1000);
   if (args[1] === 'bootstatus' && ${Boolean(hangBoot)}) setInterval(() => {}, 1000);
   if (args[1] === 'create') console.log('owned-' + (1 + prior.filter(a => a.startsWith('boot ')).length));
   if (['boot', 'delete'].includes(args[1])) record(args[1] + ' ' + args[2]);
@@ -196,14 +236,7 @@ if (command === 'node') {
     for (const command of ['df', 'ruby', 'node', 'xcrun', 'xcodebuild']) {
       writeFileSync(path.join(bin, command), stub, { mode: 0o755 });
     }
-    writeFileSync(
-      path.join(bin, 'python3'),
-      `#!/bin/zsh -f
-if [[ -n "\${TEST_RUNNER_SYNTHETIC:-}" ]]; then exit 90; fi
-exec /usr/bin/python3 "$@"
-`,
-      { mode: 0o755 },
-    );
+    installWatchdogWrapper(bin, directory, denial);
     const result = spawnSync(
       'zsh',
       ['-f', '-o', 'nobgnice', path.join(integration, 'test.zsh'), 'ios'],
@@ -247,6 +280,16 @@ exec /usr/bin/python3 "$@"
       assert.match(result.stderr, /Failed to delete/u);
     }
     const progress = readFileSync(path.join(probe, 'progress.log'), 'utf8');
+    if (denial) {
+      assert.equal(
+        readFileSync(path.join(directory, 'stage-exit'), 'utf8').trim(),
+        denial === 'shutdown' ? '1' : '124',
+      );
+      assert.match(progress, /cleanup .*PermissionError/u);
+      if (denial === 'persistent' || denial === 'shutdown') {
+        assert.match(progress, /cleanup unconfirmed/u);
+      }
+    }
     if (hangBoot) {
       assert.match(progress, /bootstatus-1 deadline exceeded/u);
     }
@@ -272,4 +315,52 @@ exec /usr/bin/python3 "$@"
       }
     }
   });
+}
+
+function installWatchdogWrapper(bin, directory, denial) {
+  // Keep the real process tree. Inject Darwin's EPERM at the syscall boundary
+  // after delivering KILL so the fault itself cannot strand the fixture.
+  const shutdown = denial === 'shutdown';
+  if (denial) {
+    writeFileSync(
+      path.join(bin, 'deny.py'),
+      `import os, runpy, signal, sys
+sys.argv.pop(0)
+killpg = os.killpg
+mode = "${denial}"
+killed = False
+def deny(group, sig):
+    global mode, killed
+    if sig == signal.SIGKILL:
+        killed = True
+        killpg(group, sig)
+        if mode == "kill":
+            raise PermissionError()
+    elif sig == 0 and killed and mode in ("probe", "persistent", "shutdown"):
+        if mode == "probe":
+            mode = None
+        raise PermissionError()
+    else:
+        killpg(group, sig)
+os.killpg = deny
+runpy.run_path(sys.argv[0], run_name="__main__")
+`,
+    );
+  }
+  writeFileSync(
+    path.join(bin, 'python3'),
+    `#!/bin/zsh -f
+if [[ -n "\${TEST_RUNNER_SYNTHETIC:-}" ]]; then exit 90; fi
+if [[ "$4" == ${shutdown ? 'shutdown-1' : 'test-1'} && -f "${bin}/deny.py" ]]; then
+  ${shutdown ? 'argv[5]=1' : ''}
+  shift 2
+  /usr/bin/python3 -I -S "${bin}/deny.py" "$@"
+  code=$?
+  echo "$code" > "${directory}/stage-exit"
+  exit "$code"
+fi
+exec /usr/bin/python3 "$@"
+`,
+    { mode: 0o755 },
+  );
 }
