@@ -16,9 +16,12 @@ import SwiftUI
     DraftLink.accepts(text: linkText) && DraftLink.destination(destination) != nil
   }
 
-  public init(_ blocks: [Draft.Block]) {
+  private let bodyFont: Font
+
+  public init(_ blocks: [Draft.Block], font: Font = .body) {
+    bodyFont = font
     self.blocks = blocks
-    display = Self.render(blocks)
+    display = Self.render(blocks, font: font)
     selection = .init(insertionPoint: display.endIndex)
   }
 
@@ -32,18 +35,18 @@ import SwiftUI
           style: typing ?? blocks.typingStyle(at: change.range))
       else { return }
       blocks = edited
-      display = Self.render(edited)
+      display = Self.render(edited, font: bodyFont)
     }
   }
 
-  private static func render(_ blocks: [Draft.Block]) -> AttributedString {
+  private static func render(_ blocks: [Draft.Block], font bodyFont: Font) -> AttributedString {
     var result = AttributedString()
     for (index, block) in blocks.enumerated() {
       if index > 0 { result += AttributedString("\n") }
       for span in block.spans ?? [] {
         var run = AttributedString(span.text)
         let marks = span.marks ?? []
-        var font = Font.body
+        var font = bodyFont
         if marks.contains(.bold) { font = font.bold() }
         if marks.contains(.italic) { font = font.italic() }
         run.font = font
@@ -77,7 +80,7 @@ import SwiftUI
       typing = style
     } else {
       blocks = blocks.toggling(mark, in: range)
-      display.transform(updating: &selection) { $0 = Self.render(blocks) }
+      display.transform(updating: &selection) { $0 = Self.render(blocks, font: bodyFont) }
     }
   }
 
@@ -100,7 +103,7 @@ import SwiftUI
         to: removing ? nil : DraftLink.destination(destination))
     else { return }
     blocks = edited
-    display = Self.render(edited)
+    display = Self.render(edited, font: bodyFont)
     selection = .init(insertionPoint: display.endIndex)
   }
 }

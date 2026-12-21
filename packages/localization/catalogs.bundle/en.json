@@ -2269,6 +2269,7 @@
     "signature": "Signature for {{address}}",
     "none": "None",
     "delete": "Delete",
+    "deleteSignature": "Delete Signature",
     "changeFailed": "Your signature change wasn’t saved. Check your connection and try again.",
     "noIdentities": "Add an email account that can send mail to give it a signature."
   },

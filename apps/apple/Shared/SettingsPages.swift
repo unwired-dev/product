@@ -13,7 +13,7 @@
 
     var body: some View {
       let colors = MailColors(scheme: scheme)
-      VStack(alignment: .leading, spacing: regular ? 8 : 10) {
+      VStack(alignment: .leading, spacing: regular ? 8 : 11) {
         #if os(iOS)
           accountGroup(title, regular: regular) { content }
         #else
@@ -49,7 +49,11 @@
         #if os(iOS)
           SettingsRow(title: title, detail: regular ? nil : detail, regular: regular) {
             if let selected {
-              if selected { Image(systemName: "checkmark").accessibilityHidden(true) }
+              if selected {
+                Image(systemName: "checkmark")
+                  .font(regular ? .caption2.weight(.semibold) : .caption.weight(.semibold))
+                  .accessibilityHidden(true)
+              }
             } else {
               Disclosure(value: regular ? detail : nil, regular: regular)
             }
@@ -162,6 +166,75 @@
     }
   }
 
+  #if os(iOS)
+    private func editorFont(regular: Bool) -> Font { regular ? .subheadline : .body }
+    private let actionHeight: CGFloat = 32
+    private let editorPadding: CGFloat = 16
+    private let subjectHeight: CGFloat = 34
+  #else
+    private func editorFont(regular: Bool) -> Font { .body }
+    private let actionHeight: CGFloat = 28
+    private let editorPadding: CGFloat = 14
+    private let subjectHeight: CGFloat = 30
+  #endif
+
+  private struct FormatButton: ButtonStyle {
+    let regular: Bool
+    let colors: MailColors
+
+    func makeBody(configuration: Configuration) -> some View {
+      let height: CGFloat = regular ? 28 : 36
+      configuration.label
+        .font(regular ? .footnote : .subheadline)
+        .foregroundStyle(colors.primary)
+        .frame(width: regular ? 32 : 44, height: height)
+        .background(colors.content, in: .rect(cornerRadius: regular ? 6 : 8))
+        .opacity(configuration.isPressed ? 0.6 : 1)
+        #if os(iOS)
+          .touchTarget(height: height)
+        #endif
+    }
+  }
+
+  private struct EditorAction: ButtonStyle {
+    let colors: MailColors
+    var prominent = false
+    var regular = true
+
+    func makeBody(configuration: Configuration) -> some View {
+      let height: CGFloat = regular ? actionHeight : 50
+      configuration.label
+        .fontWeight(prominent ? .semibold : .regular)
+        .foregroundStyle(
+          configuration.role == .destructive
+            ? colors.destructive : prominent ? colors.accentOnFill : colors.primary
+        )
+        .padding(.horizontal, MailSpacing.m)
+        .frame(maxWidth: regular ? nil : .infinity, minHeight: height)
+        .background(
+          prominent ? colors.accent : colors.quiet,
+          in: .rect(cornerRadius: regular ? MailRadius.row : 25)
+        )
+        .opacity(configuration.isPressed ? 0.6 : 1)
+        #if os(iOS)
+          .touchTarget(height: height)
+        #endif
+    }
+  }
+
+  private struct EditorField: ViewModifier {
+    let colors: MailColors
+    let regular: Bool
+    var signature = false
+
+    func body(content: Content) -> some View {
+      let shape = RoundedRectangle(cornerRadius: regular ? MailRadius.control : 12)
+      content
+        .background(regular || signature ? colors.content : .clear, in: shape)
+        .overlay { if regular { shape.strokeBorder(colors.separator) } }
+    }
+  }
+
   private struct DocumentEditor: View {
     @Bindable var document: SettingsDocument
     let catalog: InterfaceCatalog
@@ -173,10 +246,19 @@
     @Environment(\.colorScheme) private var scheme
     @FocusState private var focused: Bool
 
+    private var minimumHeight: CGFloat {
+      #if os(iOS)
+        if regular { return signature ? 89 : 102 }
+        return signature ? 86 : 158
+      #else
+        return signature ? 78 : 106
+      #endif
+    }
+
     var body: some View {
       let colors = MailColors(scheme: scheme)
       if signature {
-        HStack(spacing: MailSpacing.s) {
+        HStack(spacing: regular ? 5 : MailSpacing.s) {
           ForEach([Draft.Span.Mark.bold, .italic, .underline], id: \.self) { mark in
             Button(catalog.text("drafts.marks." + mark.rawValue), systemImage: mark.rawValue) {
               document.toggle(mark)
@@ -188,18 +270,24 @@
             linking = true
           }
           Spacer()
-        }.labelStyle(.iconOnly).buttonStyle(.borderless)
-          .frame(minHeight: 44)
+        }.labelStyle(.iconOnly).buttonStyle(FormatButton(regular: regular, colors: colors))
+          .padding(.bottom, regular ? 12 : 10)
       }
-      TextEditor(text: $document.text, selection: $document.selection)
-        .focused($focused)
-        .scrollContentBackground(.hidden).accessibilityLabel(label)
-        .padding(MailSpacing.s)
-        .frame(minHeight: regular ? 100 : 138)
-        .background(colors.content, in: .rect(cornerRadius: MailRadius.control))
+      let font = editorFont(regular: regular)
+      let inset: CGFloat = regular ? 6 : signature ? 9 : -5
+      // Size the editor from the formatted text, including wrapped lines at larger text sizes.
+      Text(document.text)
+        .font(font).fixedSize(horizontal: false, vertical: true)
+        .padding(.horizontal, inset + 5).padding(.vertical, signature ? 10 : 12)
+        .frame(maxWidth: .infinity, minHeight: minimumHeight)
+        .hidden()
         .overlay {
-          RoundedRectangle(cornerRadius: MailRadius.control).stroke(colors.separator)
+          TextEditor(text: $document.text, selection: $document.selection)
+            .font(font).focused($focused)
+            .scrollContentBackground(.hidden).accessibilityLabel(label)
+            .padding(.horizontal, inset).padding(.vertical, 3)
         }
+        .modifier(EditorField(colors: colors, regular: regular, signature: signature))
         .onChange(of: focused) { if !focused && !linking { commit() } }
         .alert(
           catalog.text(document.linked ? "drafts.link.edit" : "drafts.link.add"),
@@ -229,6 +317,7 @@
     let identities: [WritingSettings.Identity]
     let perform: (SessionCoordinator.SyncCommand) async throws -> Void
     @State private var selected: WritingSettings.Identity?
+    @Environment(\.colorScheme) private var scheme
     @State private var visible = false
     @State private var original: WritingSettings.Signature?
     @State private var document = SettingsDocument(Draft.paragraphs(""))
@@ -261,20 +350,35 @@
       if let selected, original != nil {
         let title = catalog.text("signatures.edit", values: ["address": selected.address])
         Card(title: title, regular: regular) {
-          DocumentEditor(
-            document: document, catalog: catalog, label: title, regular: regular,
-            signature: true, linking: $linking
-          ) { save() }
-          Button(catalog.text("signatures.delete"), role: .destructive) {
-            document = SettingsDocument(Draft.paragraphs(""))
-            save()
-          }.frame(minHeight: 44)
+          VStack(spacing: 0) {
+            DocumentEditor(
+              document: document, catalog: catalog, label: title, regular: regular,
+              signature: true, linking: $linking
+            ) { save() }
+            if regular {
+              Button(catalog.text("signatures.delete"), role: .destructive, action: delete)
+                .buttonStyle(EditorAction(colors: MailColors(scheme: scheme)))
+                .frame(maxWidth: .infinity, alignment: .trailing).padding(.top, MailSpacing.m)
+            }
+          }.padding(.vertical, regular ? editorPadding : MailSpacing.m)
         }.disabled(saving)
           .onAppear { visible = true }
           .onDisappear {
             visible = false
             save()
           }
+        #if os(iOS)
+          if !regular {
+            accountGroup(nil, regular: false) {
+              Button(role: .destructive, action: delete) {
+                Text(catalog.text("signatures.deleteSignature"))
+                  .foregroundStyle(MailColors(scheme: scheme).destructive)
+                  .frame(maxWidth: .infinity, alignment: .leading)
+                  .settingsRow(regular: false).contentShape(.rect)
+              }.disabled(saving)
+            }.padding(.top, -14)
+          }
+        #endif
       }
       if failed {
         Text(catalog.text("signatures.changeFailed"))
@@ -282,11 +386,17 @@
       }
     }
 
+    private func delete() {
+      document = SettingsDocument(Draft.paragraphs(""), font: editorFont(regular: regular))
+      save()
+    }
+
     private func select(_ identity: WritingSettings.Identity?) {
       selected = identity
       original = identity.flatMap { try? model.signature($0) }
       failed = identity != nil && original == nil
-      document = SettingsDocument(original?.body ?? Draft.paragraphs(""))
+      document = SettingsDocument(
+        original?.body ?? Draft.paragraphs(""), font: editorFont(regular: regular))
     }
 
     private var value: [Draft.Block]? {
@@ -410,37 +520,42 @@
       }
       if let original, let shelf {
         Card(
-          title: catalog.text("templates.edit", values: ["name": original.name]), regular: regular
+          title: catalog.text("templates.edit", values: ["name": original.name]), regular: regular,
+          footer: regular ? nil : catalog.text("templates.hint")
         ) {
-          VStack(alignment: .leading, spacing: MailSpacing.s) {
-            if regular { hint }
-            HStack {
+          VStack(alignment: .leading, spacing: regular ? 11 : 0) {
+            if regular {
+              Text(catalog.text("templates.hint"))
+                #if os(iOS)
+                  .font(.footnote)
+                #else
+                  .font(.subheadline)
+                #endif
+                .foregroundStyle(colors.secondary)
+            }
+            HStack(spacing: MailSpacing.m) {
               Text(catalog.text("templates.subject")).foregroundStyle(colors.secondary)
               TextField(catalog.text("templates.subject"), text: $subject)
                 .textFieldStyle(.plain)
-            }.frame(minHeight: regular ? 32 : 52)
+            }.padding(.horizontal, regular ? 10 : 0).frame(minHeight: regular ? subjectHeight : 52)
+              .modifier(EditorField(colors: colors, regular: regular))
+            if !regular { Divider() }
             DocumentEditor(
               document: document, catalog: catalog,
               label: catalog.text("templates.body", values: ["name": original.name]),
               regular: regular, signature: false, linking: $linking)
-            if !regular { hint }
             if regular {
               ViewThatFits(in: .horizontal) {
-                HStack {
-                  newButton(shelf); link; variables; Spacer(); saveButton
+                HStack(spacing: MailSpacing.s) {
+                  newButton(shelf); link; variables; Spacer(minLength: 0); saveButton
                 }
                 VStack {
                   newButton(shelf); link; variables; saveButton
                 }
               }
-            } else {
-              variables
-              Divider()
-              link
-              Divider()
-              newButton(shelf)
+              .buttonStyle(EditorAction(colors: colors))
             }
-          }.padding(.vertical, MailSpacing.m)
+          }.padding(.vertical, regular ? editorPadding : 0)
         }
         .disabled(saving)
         #if os(macOS)
@@ -473,40 +588,70 @@
         } message: { _ in
           Text(catalog.text("templates.saveQuestionDetail"))
         }
-        if !regular { saveButton }
+        #if os(iOS)
+          if !regular {
+            accountGroup(nil, regular: false) {
+              variables
+              Divider()
+              link
+              Divider()
+              newButton(shelf)
+            }.padding(.top, -12).disabled(saving)
+            saveButton
+          }
+        #endif
       }
       if let error { Text(catalog.text(error)).foregroundStyle(colors.destructive) }
     }
 
-    private var hint: some View {
-      Text(catalog.text("templates.hint")).font(.subheadline).foregroundStyle(colors.secondary)
-    }
     private var saveButton: some View {
       Button(catalog.text("drafts.templates.save")) { save() }
-        .buttonStyle(.borderedProminent).disabled(!dirty || saving)
-        .frame(maxWidth: regular ? nil : .infinity, minHeight: 44)
+        .buttonStyle(EditorAction(colors: colors, prominent: true, regular: regular))
+        .disabled(saving)
     }
+
+    @ViewBuilder private func actionLabel(_ key: String, icon: String) -> some View {
+      let title = catalog.text(key)
+      #if os(iOS)
+        if regular {
+          Text(title)
+        } else {
+          SettingsRow(title: title, icon: icon, regular: false) { EmptyView() }
+        }
+      #else
+        Text(title)
+      #endif
+    }
+
     private func newButton(_ target: WritingSettings.Shelf) -> some View {
-      Button(catalog.text("templates.new"), systemImage: "plus") {
+      Button {
         leave {
           name = ""; creating = target
         }
-      }.frame(minHeight: 44)
+      } label: {
+        actionLabel("templates.new", icon: "plus")
+      }
     }
+
     private var link: some View {
-      Button(catalog.text("templates.addLink"), systemImage: "link") {
+      Button {
         document.beginLink()
         linking = true
-      }.frame(minHeight: 44)
+      } label: {
+        actionLabel("templates.addLink", icon: "link")
+      }
     }
+
     private var variables: some View {
-      Menu(catalog.text("templates.insertVariable"), systemImage: "curlybraces") {
+      Menu {
         ForEach(
           ["First Name", "Full Name", "My Name", "Profile Email", "Today’s Date"], id: \.self
         ) {
           variable in Button(variable) { document.insert(variable) }
         }
-      }.fixedSize().frame(minHeight: 44)
+      } label: {
+        actionLabel("templates.insertVariable", icon: "curlybraces")
+      }
     }
 
     private var dirty: Bool {
@@ -525,13 +670,14 @@
       if let kept = local.unsaved, kept.original.id == item?.id {
         original = kept.original
         subject = kept.subject
-        document = SettingsDocument(kept.body)
+        document = SettingsDocument(kept.body, font: editorFont(regular: regular))
         error = "templates.notSavedDetail"
         return
       }
       original = item
       subject = item?.subject ?? ""
-      document = SettingsDocument(item?.body ?? Draft.paragraphs(""))
+      document = SettingsDocument(
+        item?.body ?? Draft.paragraphs(""), font: editorFont(regular: regular))
       error = nil
     }
 
@@ -551,6 +697,7 @@
 
     private func save(then action: (() -> Void)? = nil, exiting: Bool = false) {
       guard !saving, let original, let shelf else { return }
+      guard dirty || error != nil else { action?(); return }
       saving = true
       let body = document.blocks
       let title = subject

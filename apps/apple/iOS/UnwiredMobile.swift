@@ -2,7 +2,6 @@ import SwiftUI
 
 @main
 struct UnwiredMobile: App {
-  @AppStorage("UnwiredAppearance") private var appearance = "system"
   #if REGISTRATION
     @UIApplicationDelegateAdaptor(BackgroundEvents.self) private var events
     @Environment(\.scenePhase) private var phase
@@ -12,7 +11,6 @@ struct UnwiredMobile: App {
     WindowGroup {
       #if REGISTRATION || PILOT_TESTING
         MobileWindow()
-          .preferredColorScheme(appearance == "dark" ? .dark : appearance == "light" ? .light : nil)
       #else
         EmptyView()
       #endif

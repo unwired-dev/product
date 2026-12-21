@@ -155,6 +155,7 @@
   #endif
 
   struct MobileWindow: View {
+    @AppStorage("UnwiredAppearance") private var appearance = "system"
     @State private var scene: MobileScene?
     @State private var pending: URL?
     @Environment(\.scenePhase) private var phase
@@ -255,6 +256,7 @@
           #endif
         }
       }
+      .preferredColorScheme(appearance == "dark" ? .dark : appearance == "light" ? .light : nil)
       .onOpenURL { url in
         if ["mailto", "unwired-mail"].contains(url.scheme?.lowercased() ?? "") {
           pending = url
