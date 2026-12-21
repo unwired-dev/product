@@ -1315,9 +1315,11 @@ most recently opened and reads it from the provider unless the connection is cac
 as React Native's `openView` does
 ([#4475](https://github.com/unwired-dev/product/issues/4475)). The read is a
 synchronization of the connection, so it joins a refresh under way rather than running
-beside it. Each synchronization keeps the saved views current, at most eight. Unlike React
-Native, the engine does not yet keep a view a window shows beyond those eight, and a Microsoft
-synchronization reorders the views it reads
+beside it. Each connection keeps every Gmail or Microsoft view its windows show and
+fills the remaining places up to eight with the most recently opened views. If windows
+show more than eight distinct views, the next synchronization after a window closes or
+changes views drops any extras. Synchronization updates the saved views without changing
+their opening order
 ([#4480](https://github.com/unwired-dev/product/issues/4480)). A folder whose
 last read failed shows a warning triangle in place of its count until a later list or
 synchronization reads it, keeps its saved rows readable, and the next Inbox

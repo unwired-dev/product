@@ -102,6 +102,9 @@
             if (command === 'folder') graph.deliver({subject:'New plan', folder:graph.createFolder('Projects')})
             if (command === 'failArchive') failingArchive = true
             if (command === 'resumeArchive') failingArchive = false
+            if (command === 'folders') {
+              for (let i = 1; i <= 8; i++) graph.createFolder('Project ' + i)
+            }
             if (command === 'trip') graph.deliver({subject:'Trip', folder:travel})
             if (command === 'failTravel') failingTravel = true
             if (failingArchive && url?.includes('archive') && url.includes('/messages')

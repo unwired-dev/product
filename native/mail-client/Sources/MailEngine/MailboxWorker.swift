@@ -109,6 +109,8 @@ public actor MailboxWorker {
   let owner: MailboxOwner
   private let now: @Sendable () -> Int64
   private var windows: [UUID: AsyncStream<Snapshot>.Continuation] = [:]
+  private var shownViews = [UUID: String]()
+  private let viewOpenings = WaitLine()
   private var bodyObservers = [UUID: @Sendable () -> Void]()
   private var searches = [UUID: UUID]()
   private var undoable = [UUID: Undo]()
@@ -404,6 +406,7 @@ public actor MailboxWorker {
 
   private func close(_ id: UUID) {
     refusals.remove(id)
+    shownViews[id] = nil
     bodyObservers[id] = nil
     windows.removeValue(forKey: id)?.finish()
     searches[id] = nil
@@ -1090,6 +1093,7 @@ public actor MailboxWorker {
             guard restarts <= 2 else { throw MailboxFailure.unavailable }
           }
           if step.done { state.synchronizedAt = max(started, state.synchronizedAt ?? "") }
+          trimViews(&state)
           try await commit(state, over: base)
           await report(step.arrivals)
           if step.done { return }
@@ -1431,6 +1435,7 @@ extension MailboxWorker {
           let catalog = try await graph.catalog(discovered)
           roles = discovered
           views = requested.map { [$0] } ?? (["INBOX"] + (state.views ?? []).map(\.label))
+          if let requested { try promote(requested, in: &state) }
           state.labels = catalog.labels
           state.labelsLimited = catalog.limited ? true : nil
           if let history = state.graphHistory {
@@ -1442,7 +1447,7 @@ extension MailboxWorker {
         }
         let view = views[0]
         // A view opened since this synchronization began may have evicted this one. Keep it out.
-        if requested == nil, view != "INBOX",
+        if view != "INBOX",
           state.views?.contains(where: { $0.label == view }) != true
         {
           views.removeFirst()
@@ -1470,6 +1475,7 @@ extension MailboxWorker {
           state.synchronizedAt = max(started, state.synchronizedAt ?? "")
         }
         failedFolders.remove(view)
+        trimViews(&state)
         try await commit(state, over: base)
         discover = false
         await report(step.arrivals)
@@ -1501,11 +1507,7 @@ extension MailboxWorker {
       return imapRows(cache.messages, state: current, inbox: inbox)
     }
     if graph == nil {
-      let (base, saved, coverage) = try await savedState(
-        .folder(connection: scope.connection.id, name: label), in: inbox)
-      guard !coverage.dropped, label != "INBOX" else { throw MailboxFailure.invalidated }
-      if !base.cacheOnly && saved.views?.first?.label != label { try await saveView(label) }
-      if !base.cacheOnly { try await synchronize() }
+      if try await selectView(label, in: inbox) { try await synchronize() }
       let (_, state, route) = try await savedState(
         .folder(connection: scope.connection.id, name: label), in: inbox)
       guard !route.dropped, let view = state.views?.first(where: { $0.label == label })
@@ -1519,6 +1521,7 @@ extension MailboxWorker {
       ["ARCHIVE", "TRASH", "SPAM", "SENT"].contains(label)
         || published?.labels?.contains(where: { $0.id == label }) == true
     else { throw MailboxFailure.invalidated }
+    shownViews[inbox.id] = label
     let (base, _) = try await read(displayOnly: true)
     if !base.cacheOnly { try await synchronizeGraph(graph, started: "", requested: label) }
     let (_, state) = try await read(displayOnly: true)
@@ -1529,36 +1532,64 @@ extension MailboxWorker {
     }
   }
 
-  // The opened view becomes the most recently used, so the limit evicts another one. Gmail lists a
-  // new view from the history already applied, Microsoft from its own delta round.
-  private func saveView(_ label: String) async throws {
-    let view = MailView.folder(connection: scope.connection.id, name: label)
-    let roles = Set(roles.values)
-    try await update { state in
-      guard label != "INBOX", state.route(view, roles: roles, choices: [:]) == [label] else {
-        throw MailboxFailure.invalidated
+  // Shown views count towards the eight. Only distinct views still in the catalog take a place.
+  private func trimViews(_ state: inout InboxState) {
+    guard let views = state.views, views.count > 8 else { return }
+    let shown = Set(shownViews.values).intersection(views.map(\.label))
+    var spare = 8 - shown.count
+    state.views = views.filter { view in
+      if shown.contains(view.label) { return true }
+      guard spare > 0 else { return false }
+      spare -= 1
+      return true
+    }
+  }
+
+  // Only an explicit open changes recency. Gmail starts at the history already applied,
+  // Microsoft at the start of the folder's own delta round.
+  private func promote(_ label: String, in state: inout InboxState) throws {
+    var views = state.views ?? []
+    let opened: InboxState.View
+    if let index = views.firstIndex(where: { $0.label == label }) {
+      opened = views.remove(at: index)
+    } else if state.isGraph {
+      opened = .init(label: label, messages: [])
+    } else {
+      guard let historyId = state.checkpoint.historyId else { throw MailboxFailure.invalidated }
+      opened = .init(label: label, messages: [], listing: .init(historyId: historyId, seen: []))
+    }
+    state.views = [opened] + views
+  }
+
+  // Protect the selection before suspending. Order only the local saves, leaving the provider
+  // reads free to join a refresh already under way.
+  private func selectView(_ label: String, in inbox: Inbox) async throws -> Bool {
+    guard windows[inbox.id] != nil, label != "INBOX" else { throw MailboxFailure.invalidated }
+    shownViews[inbox.id] = label
+    return try await viewOpenings.run {
+      let view = MailView.folder(connection: scope.connection.id, name: label)
+      let (base, saved, coverage) = try await savedState(view, in: inbox)
+      guard !coverage.dropped else { throw MailboxFailure.invalidated }
+      guard !base.cacheOnly else { return false }
+      if saved.views?.first?.label != label {
+        try await update { state in
+          guard shownViews[inbox.id] == label,
+            state.route(view, roles: Set(roles.values), choices: [:]) == [label]
+          else { throw MailboxFailure.invalidated }
+          try promote(label, in: &state)
+          trimViews(&state)
+        }
       }
-      let views = state.views ?? []
-      var opened = views.first { $0.label == label }
-      if opened == nil, state.isGraph {
-        opened = .init(label: label, messages: [])
-      } else if opened == nil {
-        guard let historyId = state.checkpoint.historyId else { throw MailboxFailure.invalidated }
-        opened = .init(label: label, messages: [], listing: .init(historyId: historyId, seen: []))
-      }
-      guard let opened else { throw MailboxFailure.invalidated }
-      state.views = [opened] + views.filter { $0.label != label }.prefix(7)
+      return true
     }
   }
 
   /// Saves an opened Gmail label's or Microsoft folder's view and reads it from the provider, as
   /// the React Native client's `openView` does. Later synchronizations keep it current.
   func openView(_ label: String, in inbox: Inbox) async throws {
-    guard readsOpenedViews, imap == nil else { return }
-    let (base, saved, coverage) = try await savedState(
-      .folder(connection: scope.connection.id, name: label), in: inbox)
-    guard !base.cacheOnly, !coverage.dropped else { return }
-    if saved.views?.first?.label != label { try await saveView(label) }
+    guard readsOpenedViews, imap == nil, label != "INBOX",
+      try await selectView(label, in: inbox)
+    else { return }
     // One synchronization at a time. A refresh already under way may have passed its views.
     for pass in 0...1 {
       try await reads.refresh(joining: pass == 0) { try await self.synchronize() }

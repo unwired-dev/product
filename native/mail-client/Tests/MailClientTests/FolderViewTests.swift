@@ -89,13 +89,20 @@
       await watch.value
     }
 
-    @Test func gmailViewsStayWithinTheLimit() async throws {
+    private func gmailWithLabels() async throws -> MailboxWorker {
       let store = Gmail(count: 1)
+      // Only the label's view can supply this row.
+      await store.change(["1"], to: ["Label_2", "UNREAD"], event: "messagesAdded")
       let labels = (1...9).map { #"{"id":"Label_\#($0)","name":"L\#($0)","type":"user"}"# }
       await store.failLabels(
         GmailReply(status: 200, body: #"{"labels":[\#(labels.joined(separator: ","))]}"#))
       let worker = await store.worker()
       try await worker.refresh(allowBackfill: { false })
+      return worker
+    }
+
+    @Test func gmailViewsStayWithinTheLimit() async throws {
+      let worker = try await gmailWithLabels()
       let inbox = try await worker.open(profile: "personal")
       for index in 1...8 { _ = try await worker.folder("Label_\(index)", in: inbox) }
       // Reopening a saved view makes it the most recent, so the limit evicts another one.
@@ -104,6 +111,72 @@
       let views = try #require(await worker.published?.views?.map(\.label))
       #expect(views == ["Label_9", "Label_1"] + (3...8).reversed().map { "Label_\($0)" })
       await worker.close(inbox)
+    }
+
+    @Test func gmailKeepsTheLabelInTheOtherWindow() async throws {
+      let worker = try await gmailWithLabels()
+      let others = (1...9).filter { $0 != 2 }.map { "Label_\($0)" }
+      try await checkWindows(worker, showing: "Label_2", opening: others)
+    }
+
+    @Test func microsoftKeepsTheFolderInTheOtherWindow() async throws {
+      let store = try Outlook()
+      defer { Task { await store.close() } }
+      try await store.command("folders")
+      try await store.command("trip")
+      let worker = MailboxWorker(mailbox: store, profile: "personal")
+      try await worker.refresh(allowBackfill: { false })
+      let labels = try #require(await worker.published?.labels)
+      let travel = try #require(labels.first { $0.path?.last == "Travel" }?.id)
+      let others = labels.filter { $0.name.hasPrefix("Project ") }.map(\.id)
+      try #require(others.count == 8)
+      try await checkWindows(worker, showing: travel, opening: others)
+    }
+
+    private func checkWindows(
+      _ worker: MailboxWorker, showing label: String, opening others: [String]
+    ) async throws {
+      let first = try window(worker, folder: label)
+      let watch = Task { await first.observe() }
+      defer { watch.cancel() }
+      let id = worker.scope.connection.id
+      try await waitUntil { first.unread[id]?[label] == 1 }
+      try await worker.refresh(allowBackfill: { false })
+      let second = try await worker.open(profile: "personal")
+      for folder in others { _ = try await worker.folder(folder, in: second) }
+      let expected = Array(others.reversed().prefix(7)) + [label]
+      #expect(await worker.published?.views?.map(\.label) == expected)
+      try await worker.refresh(allowBackfill: { false })
+      #expect(await worker.published?.views?.map(\.label) == expected)
+      try await waitUntil { first.unread[id]?[others[7]] == 0 }
+      #expect(first.model.snapshot?.rows.count == 1)
+
+      watch.cancel()
+      await watch.value
+      _ = try await worker.folder(others[0], in: second)
+      #expect(
+        await worker.published?.views?.map(\.label) == [others[0]] + others.dropFirst().reversed())
+      await worker.close(second)
+    }
+
+    @Test func extraViewsLastUntilTheirFinalWindowCloses() async throws {
+      let worker = try await gmailWithLabels()
+      var windows = [MailboxWorker.Inbox]()
+      for index in 1...9 {
+        let inbox = try await worker.open(profile: "personal")
+        windows.append(inbox)
+        _ = try await worker.folder("Label_\(index)", in: inbox)
+      }
+      let shared = try await worker.open(profile: "personal")
+      _ = try await worker.folder("Label_1", in: shared)
+      await worker.close(windows[0])
+      try await worker.refresh(allowBackfill: { false })
+      #expect(await worker.published?.views?.count == 9)
+      await worker.close(shared)
+      try await worker.refresh(allowBackfill: { false })
+      #expect(
+        await worker.published?.views?.map(\.label) == (2...9).reversed().map { "Label_\($0)" })
+      for inbox in windows.dropFirst() { await worker.close(inbox) }
     }
 
     @Test func microsoftFolderSavesItsViewAndCountsIt() async throws {
