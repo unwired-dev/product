@@ -19,6 +19,17 @@ iPhone and iPad composer.
 [#1793](https://github.com/unwired-dev/product/issues/1793) check Writing tools
 results for changed details on Mac, and on iPhone and iPad.
 
+## Swift composer on iPhone and iPad
+
+With on-device assistance enabled for the current Profile, the sparkles menu
+and the body's slash menu offer the tools below. The preview scrolls with
+the Draft. Its controls follow the last line, stacking when necessary.
+**Cancel** stops work, **Try Again** reuses the captured input and **Close**
+dismisses a failure. A new request replaces the old one. Rewrites compare
+the text and its link destinations in the device's memory. If any detail
+differs, **Keep Original** is prominent. Accepting a result makes one
+undoable edit and leaves Send to the person writing the message.
+
 ## Behavior
 
 - **Rewrite** sits in the composer's **Writing tools** (sparkles) menu with the
@@ -91,22 +102,24 @@ results for changed details on Mac, and on iPhone and iPad.
   suggestion says so. If its only word exceeds the bound, no usable quoted text
   remains and the request is declined. Requests that leave no room for quoted text are declined
   before inference.
-- The result is an ephemeral preview, marked as written on this device, possibly
-  inaccurate and not saved. The Draft is unchanged until **Replace Text** (rewrite
+- The result is an ephemeral preview. The Swift composer marks it **On device**.
+  The maintained hosts also explain that the result may be inaccurate and is
+  not saved. The Draft is unchanged until **Replace Text** (rewrite
   with no differing details; **Use Rewrite with Changes** when details differ)
   or **Use Reply** (reply suggestion). That replaces exactly the captured text as
   one edit that one **Undo** reverts, keeping the capture's own leading and
   trailing whitespace. Line and list formatting is kept where the result keeps the
   line breaks; the inserted text takes the inline style (bold, italic and so on)
   of the text before it, as with Draft translation, because the model returns
-  plain text. The preview says so. Recipients, the sender, the subject, quoted text,
+  plain text. Recipients, the sender, the subject, quoted text,
   attachments, threading and delivery state are never changed. **Keep Original**
   closes the panel.
 - A finished Writing tools result (Rewrite, Proofread, Break into
   Paragraphs, Expand Text, Shorten Text, Make More Friendly and Make More Neutral) is checked mechanically against the
-  captured text, using `checkDetails` from the assistance core. The
-  `packages/mail-core` TypeScript layer owns detail extraction and the equivalence
-  rules; each host renders the review. On Mac the main button takes the accent tint
+  captured text. The maintained hosts use `checkDetails` in `packages/mail-core`.
+  The Swift composer uses [DraftDetailCheck](../native/mail-client/Sources/MailEngine/Assistance/DraftDetailCheck.swift)
+  to compare against the edit the native editor would apply, including link
+  destinations. Each host renders the review. On Mac the main button takes the accent tint
   but no Return key equivalent (#1900). iPad sets the changes out as a table
   with the push buttons in a row; iPhone shows each change as its detail, status and
   a `original → rewrite` line, with **Use Rewrite with Changes** (or **Replace Text**)
@@ -230,10 +243,11 @@ results for changed details on Mac, and on iPhone and iPad.
   Again** asks for the same text again and **Close** dismisses the card; on iPhone the two buttons share the
   card's width. **Proofread**, **Break into Paragraphs**, Suggest Reply and Generate a Draft never ask for
   clarification.
-  **Approved change, not yet shipped** ([#4037](https://github.com/unwired-dev/product/issues/4037)):
-  on iPhone and iPad replace **Try Again** in this state with **Edit Draft**.
-  Return to the original text without submitting it again or changing Undo
-  history. **Close**, other failure states and the Mac card are unchanged.
+  In the [Swift composer](https://github.com/unwired-dev/product/issues/4377)
+  on iPhone and iPad the clarification reads “Draft unchanged. Clarify the
+  original text, then try again.” **Edit Draft** restores editor focus without
+  another request or an Undo entry. **Close** dismisses the card
+  ([#4037](https://github.com/unwired-dev/product/issues/4037)).
 - Send closes any assistance preview and cancels its pending request. Rewrite and
   Suggest Reply wait while Send is pending and become available again if it is refused.
 - When the model cannot run, the Draft is unchanged and the panel says why, with

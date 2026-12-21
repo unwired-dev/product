@@ -600,13 +600,20 @@ final class BodyEditor: NSObject {
         (typedSlash && query.text.isEmpty)
           || model.slash?.query.range.lowerBound == query.range.lowerBound
       else { model?.slash = nil; return }
-      model.slash = SlashMenu(query, catalog: catalog, caret: textView.caretRect(for: end))
+      model.slash = SlashMenu(
+        query, writing: model.writingCommands(removing: query), catalog: catalog,
+        caret: textView.caretRect(for: end))
       if typedSlash && query.text.isEmpty {
         AccessibilityNotification.Announcement(catalog.text("drafts.slashMenu.title")).post()
       }
     }
 
     func textViewDidChangeSelection(_ textView: UITextView) {
+      if let selection, !selection.isEmpty, let indices = Range(NSRange(selection), in: text) {
+        model?.selectedText = hasVisibleText(String(text[indices]))
+      } else {
+        model?.selectedText = nil
+      }
       guard let model, let menu = model.slash,
         text.utf8.elementsEqual(model.draft.body.text.utf8)
       else { return }

@@ -234,6 +234,92 @@ import Testing
 #if os(macOS)
   import AppKit
 
+  @Test(.timeLimit(.minutes(1))) @MainActor func composerKeepsTheCapturedRangeAcrossRetry()
+    async throws
+  {
+    _ = NSApplication.shared
+    let sender = Draft.Sender(connection: "home", address: "me@example.org")
+    var draft = sender.response(
+      .reply, message: "one", subject: "Dinner",
+      headers: ["from": "Pat <pat@example.org>"], received: "Sunday", readable: "When?")
+    draft.body = Draft.paragraphs("A Hello B")
+    let repository = DraftRepository(DraftFixture())
+    _ = try await repository.create(draft, profile: "personal")
+    let editor = try await repository.open(id: draft.id, profile: "personal")
+    let fixture = AssistanceFixture()
+    fixture.allowed = ["personal"]
+    let model = ComposerModel(session: editor, senders: [sender], assistance: fixture.settings) {
+      _ in
+      Issue.record("Unexpected Send")
+    }
+    let session = try #require(model.assistance)
+    let window = NSWindow(
+      contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+    model.editor.mount()
+    let body = model.editor.view
+    window.contentView = body
+    let undo = try #require(body.undoManager)
+
+    func useAndUndo(_ review: AssistanceSession.Review, expecting: String) throws {
+      #expect(model.draft.body == draft.body && !undo.canUndo)
+      model.respond(to: review, with: .apply)
+      #expect(model.draft.body.text == expecting && body.string == expecting)
+      #expect(model.draft.quoted == draft.quoted && model.draft.to == draft.to)
+      let applied = try #require(model.review)
+      #expect(applied.phase == .applied)
+      model.respond(to: applied, with: .undo)
+      #expect(model.draft.body == draft.body && body.string == draft.body.text && !undo.canUndo)
+    }
+
+    session.prompt(at: 2..<7)
+    let prompt = try #require(model.review)
+    fixture.unavailable = .unavailable
+    session.continueDraft(model.draft, from: prompt, prompt: "Ask about parking")
+    await session.task?.value
+    let failure = try #require(model.review)
+    #expect(failure.phase == .failed(.unavailable))
+    session.continueDraft(model.draft, from: prompt, prompt: "Stale prompt")
+    fixture.unavailable = nil
+    body.setSelectedRange(NSRange(location: 0, length: 0))
+    model.respond(to: failure, with: .retry)
+    await session.task?.value
+    #expect(fixture.inputs == [#"{"operation":"generate","prompt":"Ask about parking"}"#])
+    model.respond(to: failure, with: .close)
+    try useAndUndo(#require(model.review), expecting: "A HelloPreview B")
+
+    session.chooseLanguage(selection: 2..<7, body: false)
+    await session.task?.value
+    let chooser = try #require(model.review)
+    let german = try #require(chooser.languages.first)
+    fixture.translationFailure = .unsupportedPair
+    session.continueDraft(model.draft, from: chooser, language: german)
+    await session.task?.value
+    let unsupported = try #require(model.review)
+    #expect(!unsupported.canRetry && unsupported.languages == [german])
+    model.respond(to: unsupported, with: .retry)
+    #expect(session.task == nil && fixture.translations == ["Hello"])
+    fixture.translationFailure = nil
+    session.chooseLanguage(selection: 2..<7, body: false)
+    await session.task?.value
+    session.continueDraft(model.draft, from: chooser, language: german)
+    #expect(session.task == nil)
+    session.continueDraft(model.draft, from: try #require(model.review), language: german)
+    await session.task?.value
+    #expect(fixture.translations == ["Hello", "Hello"])
+    try useAndUndo(#require(model.review), expecting: "A Hallo B")
+
+    model.assist(.reply)
+    await session.task?.value
+    try useAndUndo(#require(model.review), expecting: fixture.answer)
+    session.prompt(at: 0..<0)
+    let old = try #require(model.review)
+    model.edit { $0.subject = "Changed" }
+    session.continueDraft(model.draft, from: old, prompt: "Stale prompt")
+    #expect(session.task == nil && model.review == nil)
+  }
+
   @Test(.timeLimit(.minutes(1))) @MainActor func rewriteFollowsTheOpenEditor() async throws {
     _ = NSApplication.shared
     let sender = Draft.Sender(connection: "home", address: "me@example.org")
@@ -261,12 +347,12 @@ import Testing
     fixture.unavailable = .clarification
     model.assist(.edit(.shorten))
     await session.task?.value
-    let clarification = try #require(model.rewrite)
+    let clarification = try #require(model.review)
     #expect(clarification.phase == .failed(.clarification))
     model.respond(to: clarification, with: .retry)
-    #expect(model.rewrite == clarification && session.task == nil)
+    #expect(model.review == clarification && session.task == nil)
     model.respond(to: clarification, with: .editDraft)
-    #expect(model.rewrite == nil && window.firstResponder === body)
+    #expect(model.review == nil && window.firstResponder === body)
     #expect(fixture.inputs.isEmpty && session.task == nil && !undo.canUndo)
     #expect(model.draft == draft)
     fixture.unavailable = nil
@@ -274,81 +360,81 @@ import Testing
     model.assist(.edit(.shorten))
     let pending = session.task
     try await waitUntil { fixture.pending != nil }
-    let working = try #require(model.rewrite)
+    let working = try #require(model.review)
     model.respond(to: clarification, with: .close)
-    #expect(model.rewrite == working)
+    #expect(model.review == working)
     body.setMarkedText(
       "New", selectedRange: NSRange(location: 3, length: 0),
       replacementRange: NSRange(location: 0, length: body.string.utf16.count))
     model.editor.changed()
     #expect(body.hasMarkedText() && model.draft == draft && !session.enabled)
-    let composing = try #require(model.rewrite)
+    let composing = try #require(model.review)
     #expect(composing.phase == .dropped)
     model.respond(to: composing, with: .retry)
-    #expect(session.task == nil && model.rewrite == composing)
+    #expect(session.task == nil && model.review == composing)
     body.insertText("New text", replacementRange: body.markedRange())
     model.editor.changed()
     #expect(!body.hasMarkedText() && model.draft.body.text == "New text" && session.enabled)
-    #expect(model.rewrite == composing)
+    #expect(model.review == composing)
     fixture.resume()
     await pending?.value
-    let dropped = try #require(model.rewrite)
+    let dropped = try #require(model.review)
     #expect(dropped.phase == .dropped && fixture.cancelled)
     model.respond(to: working, with: .close)
-    #expect(model.rewrite == dropped)
+    #expect(model.review == dropped)
     fixture.holdResponse = false
     body.setSelectedRange(NSRange(location: 3, length: 1))
     model.respond(to: dropped, with: .retry)
-    #expect(model.rewrite == dropped && session.task == nil)
+    #expect(model.review == dropped && session.task == nil)
     body.setSelectedRange(NSRange(location: 3, length: 0))
     model.respond(to: dropped, with: .retry)
     await session.task?.value
-    let ready = try #require(model.rewrite)
-    #expect(ready.tool == .shorten)
+    let ready = try #require(model.review)
+    #expect(ready.kind == .edit(.shorten))
     #expect(fixture.inputs.last == #"{"authoredText":"New text","operation":"shorten"}"#)
     let original = model.draft
     // Finish the typing event before activating the card button.
     if undo.groupingLevel == 1 { undo.endUndoGrouping() }
     model.respond(to: ready, with: .apply)
     #expect(model.draft.body.text == fixture.answer)
-    let applied = try #require(model.rewrite)
+    let applied = try #require(model.review)
     #expect(applied.phase == .applied)
     model.respond(to: applied, with: .undo)
     #expect(model.draft.body == original.body && body.string == "New text")
     model.respond(to: ready, with: .apply)
-    #expect(model.rewrite == nil && model.draft.body == original.body)
+    #expect(model.review == nil && model.draft.body == original.body)
     model.assist(.edit(.friendly))
     await session.task?.value
-    let suggestion = try #require(model.rewrite)
+    let suggestion = try #require(model.review)
     try settings.setEnabled(false, profile: "personal")
     try settings.setEnabled(true, profile: "personal")
     model.respond(to: suggestion, with: .apply)
-    #expect(model.rewrite == nil && model.draft.body == original.body)
+    #expect(model.review == nil && model.draft.body == original.body)
 
     model.assist(.edit(.neutral))
     await session.task?.value
-    let obsolete = try #require(model.rewrite)
+    let obsolete = try #require(model.review)
     // An unsupported native insertion cannot enter the Draft. Returning to the
     // old text must not make the earlier suggestion applicable again.
     body.string = "\u{fffc}"
     model.editor.changed()
-    let rejected = try #require(model.rewrite)
+    let rejected = try #require(model.review)
     #expect(rejected.phase == .dropped && !session.enabled)
     try settings.refresh()
     model.respond(to: rejected, with: .retry)
-    #expect(session.task == nil && model.rewrite == rejected)
+    #expect(session.task == nil && model.review == rejected)
     body.string = original.body.text
     model.editor.changed()
     model.respond(to: obsolete, with: .apply)
     #expect(model.draft.body == original.body)
     body.string = ""
     model.editor.changed()
-    let empty = try #require(model.rewrite)
+    let empty = try #require(model.review)
     #expect(empty.phase == .dropped)
     model.respond(to: empty, with: .retry)
-    #expect(model.rewrite == empty && session.task == nil)
+    #expect(model.review == empty && session.task == nil)
     model.tearDown()
-    #expect(model.rewrite == nil)
+    #expect(model.review == nil)
   }
 
   @Test(.timeLimit(.minutes(1))) @MainActor func assistanceRejectsStaleDraftAndUndo() async throws {

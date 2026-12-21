@@ -768,13 +768,15 @@ form accessories, keyboards, status bar).
   the Mac's card at 1.15×, 23pt beneath the format bar, its marker 12/15 medium
   and its message 17/25. On the Mac a running request shows that card too, with
   its marker, a 16pt activity indicator and its text, and Cancel alone on its row
-  ([#3280](https://github.com/unwired-dev/product/issues/3280)). On iPhone and iPad the
-  results of Generate a Draft…, Suggest Reply and Translate to… use that same
-  tinted card ([iPhone](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3279-3393),
-  [iPad](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3280-7953));
-  until [#4377](https://github.com/unwired-dev/product/issues/4377) builds it, Draft
-  Translate keeps its rimmed panel there. It keeps that panel on the Mac. With an
-  expanded iPad reply, or the iPhone sheet with the keyboard hidden, the card
+  ([#3280](https://github.com/unwired-dev/product/issues/3280)). In the Swift composer on
+  [iPhone](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3556-2448)
+  and [iPad](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3556-10829),
+  every Writing tools request keeps the tinted card through progress, preview
+  and recovery. The language chooser stays available during translation and
+  after an unsupported pair. The whole preview scrolls with the Draft. Actions
+  follow the last line and stack when they no longer fit. Acceptance replaces
+  the card with a neutral Undo notice. The Mac keeps its rimmed Translate panel.
+  With an expanded iPad reply, or the iPhone sheet with the keyboard hidden, the card
   sits in the composer chrome the
   [#3258 frames](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=2832-2)
   draw ([iPhone](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=2832-540)).

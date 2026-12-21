@@ -55,7 +55,11 @@ fallback and nothing is downloaded by the app.
   bar's **Writing tools** menu has a **Translate To** submenu of the same languages,
   enabled while body text is selected; choosing one captures the selection and
   starts that translation. The Draft is unchanged until **Replace Selection**, which replaces exactly
-  the captured selection as one edit that one **Undo** reverts. **Keep Original**
+  the captured selection as one edit that one **Undo** reverts. In the Swift
+  composer on iPhone and iPad the language chooser stays on the tinted card
+  during translation, on the preview and after a failure. Choosing another
+  language uses the original captured text and supersedes the earlier request.
+  **Keep Original**
   closes the panel. When the translation retains the selected line breaks, those
   lines keep their list and block formatting. The inserted text takes the formatting of the text
   before it. The selection's own leading and trailing whitespace is kept around the

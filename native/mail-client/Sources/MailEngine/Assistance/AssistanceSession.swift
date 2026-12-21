@@ -105,63 +105,90 @@ import Observation
   private let mailbox: MailboxScope?
   private let current: @MainActor () -> Bool
 
-  // Only an edit tool can leave a dropped-result or Undo notice. The notice
-  // retains the tool, never the text or the discarded preview.
-  package struct Rewrite: Equatable {
-    package enum Phase: Equatable {
-      case working, failed(AssistanceFailure), preview(Preview), dropped, applied
+  /// The view holds no prompt or source text. Each phase has its own identity so even an
+  /// action left on screen during a transition can affect only its original result.
+  package struct Review: Equatable, Identifiable {
+    package enum Kind: Equatable {
+      case edit(WritingTool), generate, reply, translation(body: Bool)
     }
-
+    package enum Phase: Equatable {
+      case prompt, choosing, working, failed(AssistanceFailure), preview(Preview), dropped, applied
+    }
     package let id = UUID()
-    package let tool: WritingTool
+    package let kind: Kind
     package let phase: Phase
+    package var languages: [TranslationLanguage] = []
+    package var target: TranslationLanguage?
+
+    package var canRetry: Bool {
+      switch phase {
+      case .failed(.clarification), .failed(.ineligible), .failed(.refused), .failed(.language),
+        .failed(.unsupportedPair), .failed(.sameLanguage), .failed(.tooLong), .failed(.image),
+        .failed(.empty):
+        false
+      case .failed, .dropped: true
+      case .preview: target == nil
+      default: false
+      }
+    }
   }
 
-  private var review: Rewrite?
-
-  // A dropped notice has no draft content. Preserve it across rejected native
-  // input, but still require a matching editor for every new request.
+  private var review: Review?
+  @ObservationIgnored private var capture: (selection: Range<Int>, action: DraftAssistance?)?
   var editorCurrent: @MainActor () -> Bool = { true }
 
   fileprivate var canRetainResult: Bool {
     (review?.phase == .dropped || editorCurrent()) && authorized
   }
 
-  package var rewrite: Rewrite? {
+  package var draftReview: Review? {
     if review != nil && !canRetainResult { cancel() }
     return review
-  }
-
-  private func reviewResult(for tool: WritingTool) {
-    switch result {
-    case .working: review = Rewrite(tool: tool, phase: .working)
-    case .failed(let reason): review = Rewrite(tool: tool, phase: .failed(reason))
-    case .preview(let preview): review = Rewrite(tool: tool, phase: .preview(preview))
-    default: review = nil
-    }
   }
 
   package func draftChanged(bodyChanged: Bool) {
     let previous = review
     cancel()
-    guard bodyChanged, let previous else { return }
+    guard bodyChanged, let previous, case .edit = previous.kind else { return }
     switch previous.phase {
-    case .working, .preview: review = Rewrite(tool: previous.tool, phase: .dropped)
+    case .working, .preview: review = Review(kind: previous.kind, phase: .dropped)
     case .dropped: review = previous
-    case .failed, .applied: break
+    default: break
     }
   }
 
-  package func applied(_ tool: WritingTool) {
+  package func applied(_ kind: Review.Kind) {
     guard enabled else { return }
-    review = Rewrite(tool: tool, phase: .applied)
+    review = Review(kind: kind, phase: .applied)
   }
 
   private var result = State.idle {
     didSet {
-      if let tool = review?.tool { reviewResult(for: tool) }
+      if case .idle = result {
+        review = nil
+        capture = nil
+      } else if let previous = review {
+        reviewResult(previous.kind, languages: previous.languages, target: previous.target)
+      }
     }
   }
+
+  private func reviewResult(
+    _ kind: Review.Kind, languages: [TranslationLanguage] = [], target: TranslationLanguage? = nil
+  ) {
+    let phase: Review.Phase
+    switch result {
+    case .working: phase = .working
+    case .failed(let reason): phase = .failed(reason)
+    case .preview(let preview): phase = .preview(preview)
+    case .languages(let list):
+      review = Review(kind: kind, phase: .choosing, languages: list)
+      return
+    case .idle, .available: return
+    }
+    review = Review(kind: kind, phase: phase, languages: languages, target: target)
+  }
+
   @ObservationIgnored private(set) var task: Task<Void, Never>?
 
   fileprivate init(
@@ -176,7 +203,7 @@ import Observation
 
   isolated deinit { task?.cancel() }
 
-  private var authorized: Bool { current() && settings.enabled(profile: profile, mailbox: mailbox) }
+  package var authorized: Bool { current() && settings.enabled(profile: profile, mailbox: mailbox) }
   public var enabled: Bool { editorCurrent() && authorized }
 
   public var state: State {
@@ -237,9 +264,61 @@ import Observation
     request { try .message(subject: subject, body: body, target: target) }
   }
 
-  package func draft(_ draft: Draft, selection: Range<Int>, action: DraftAssistance) {
+  package func prompt(at selection: Range<Int>) {
+    cancel()
+    guard enabled else { return }
+    capture = (selection, nil)
+    review = Review(kind: .generate, phase: .prompt)
+  }
+
+  package func chooseLanguage(selection: Range<Int>, body: Bool) {
+    languages()
+    guard result == .working else { return }
+    capture = (selection, nil)
+    reviewResult(.translation(body: body))
+  }
+
+  package func continueDraft(
+    _ draft: Draft, from displayed: Review, prompt: String? = nil,
+    language: TranslationLanguage? = nil
+  ) {
+    guard let live = draftReview, live.id == displayed.id, let capture, enabled else { return }
+    if let prompt, live.phase == .prompt {
+      self.draft(draft, selection: capture.selection, action: .generate(prompt))
+    } else if let language, case .translation = live.kind, live.languages.contains(language) {
+      self.draft(
+        draft, selection: capture.selection, action: .translate(to: language.code),
+        translation: live)
+    } else if live.canRetry, prompt == nil, language == nil {
+      if let action = capture.action {
+        self.draft(draft, selection: capture.selection, action: action, translation: live)
+      } else if case .translation(let body) = live.kind {
+        chooseLanguage(selection: capture.selection, body: body)
+      }
+    }
+  }
+
+  package func draft(
+    _ draft: Draft, selection: Range<Int>, action: DraftAssistance, translation: Review? = nil
+  ) {
     request { try .draft(draft, selection: selection, action: action) }
-    if case .edit(let tool) = action { reviewResult(for: tool) }
+    guard result != .idle else { return }
+    if case .generate = action, result == .failed(.tooLong) {
+      // Do not retain a refused prompt.
+      capture = nil
+    } else {
+      capture = (selection, action)
+    }
+    switch action {
+    case .edit(let tool): reviewResult(.edit(tool))
+    case .reply: reviewResult(.reply)
+    case .generate: reviewResult(.generate)
+    case .translate(let code):
+      let list = translation?.languages ?? []
+      reviewResult(
+        translation?.kind ?? .translation(body: false), languages: list,
+        target: list.first { $0.code == code })
+    }
   }
 
   private func request(_ capture: () throws -> AssistanceInput) {

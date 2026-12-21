@@ -7,6 +7,12 @@
     struct Row: Equatable {
       let kind: Draft.Block.Kind?
       let title, icon, marker: String
+      var writing: WritingCommand?
+
+      var section: String {
+        if writing != nil { return "drafts.slashMenu.assistance" }
+        return kind == nil ? "drafts.slashMenu.insert" : "drafts.slashMenu.basicBlocks"
+      }
 
       func announcement(_ catalog: InterfaceCatalog) -> String {
         marker.isEmpty
@@ -21,7 +27,8 @@
     var caret: CGRect
     var highlight: Int?
 
-    init?(_ query: SlashQuery, catalog: InterfaceCatalog, caret: CGRect) {
+    init?(_ query: SlashQuery, writing: [WritingCommand], catalog: InterfaceCatalog, caret: CGRect)
+    {
       let blocks: [(Draft.Block.Kind, String, String)] = [
         (.paragraph, "textformat", ""), (.heading1, "H1", "#"), (.heading2, "H2", "##"),
         (.heading3, "H3", "###"), (.bulleted, "list.bullet", "-"),
@@ -36,6 +43,12 @@
         Row(
           kind: nil, title: catalog.text("drafts.slashMenu.attachFile"), icon: "paperclip",
           marker: ""))
+      for command in writing {
+        options.append(
+          Row(
+            kind: nil, title: command.title(catalog, slash: true),
+            icon: command.symbol, marker: "", writing: command))
+      }
       rows = options.filter { query.matches($0.title) }
       guard !rows.isEmpty else { return nil }
       self.query = query
@@ -55,10 +68,17 @@
       slash = nil
       let previous = draft.body
       let row = menu.rows[index]
+      if let command = row.writing, !writingCommands(removing: menu.query).contains(command) {
+        return
+      }
       edit { try menu.query.apply(to: &$0.body, kind: row.kind) }
       guard draft.body != previous else { return }
       editor.replace(body: previous, caret: menu.query.range.lowerBound)
-      if row.kind == nil { picking = true }
+      if let command = row.writing {
+        write(command, slash: true)
+      } else if row.kind == nil {
+        picking = true
+      }
     }
   }
 
@@ -101,15 +121,12 @@
         VStack(spacing: 0) {
           ForEach(menu.rows.indices, id: \.self) { i in
             let row = menu.rows[i]
-            if i == 0 || row.kind == nil {
+            if i == 0 || row.section != menu.rows[i - 1].section {
               if i > 0 { Divider().padding(.vertical, 6) }
-              Text(
-                catalog.text(
-                  row.kind == nil ? "drafts.slashMenu.insert" : "drafts.slashMenu.basicBlocks")
-              )
-              .font(.footnote).foregroundStyle(colors.secondary)
-              .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
-              .padding(.horizontal, 17).accessibilityAddTraits(.isHeader)
+              Text(catalog.text(row.section))
+                .font(.footnote).foregroundStyle(colors.secondary)
+                .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+                .padding(.horizontal, 17).accessibilityAddTraits(.isHeader)
             }
             let selected = menu.highlight == i
             Button {
