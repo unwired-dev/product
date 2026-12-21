@@ -191,6 +191,7 @@
     private func editorFont(regular: Bool) -> Font { regular ? .subheadline : .body }
     private let actionHeight: CGFloat = 32
     private let editorPadding: CGFloat = 16
+    private let templateSpacing: CGFloat = 11
     private let subjectHeight: CGFloat = 34
     private let formatSpacing: CGFloat = 4.6
     private let formatWidth: CGFloat = 32.2
@@ -203,6 +204,7 @@
     private func editorFont(regular: Bool) -> Font { .body }
     private let actionHeight: CGFloat = 28
     private let editorPadding: CGFloat = 14
+    private let templateSpacing: CGFloat = 10
     private let subjectHeight: CGFloat = 30
     private let formatSpacing: CGFloat = 4
     private let formatWidth: CGFloat = 28
@@ -620,7 +622,7 @@
           title: catalog.text("templates.edit", values: ["name": original.name]), regular: regular,
           footer: regular ? nil : catalog.text("templates.hint")
         ) {
-          VStack(alignment: .leading, spacing: regular ? 11 : 0) {
+          VStack(alignment: .leading, spacing: regular ? templateSpacing : 0) {
             if regular {
               Text(catalog.text("templates.hint"))
                 #if os(iOS)
