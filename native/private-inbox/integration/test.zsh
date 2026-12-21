@@ -118,13 +118,15 @@ done
 print 'Built the storage suite'
 
 retryable_session() {
-  # Once any test starts, even a disconnect or a zero exit without a
-  # complete suite is final. Check again after the watchdog closes the log.
-  if grep -Eq 'Test run started|Test Case .* started|◇ Test .* started' "$log"; then
-    return 1
-  elif (( $? != 1 )); then
-    return 1 # Unreadable log.
-  fi
+  # Swift Testing prints the run banner even when it selects zero tests.
+  # Recheck the final log for individual starts and unfinished runs.
+  awk -v result="$result" '
+    /Test Case .* started/ { exit 1 }
+    /◇ Test .* started/ && !/◇ Test run started/ { exit 1 }
+    /Test run started/ { unfinished = 1 }
+    /Test run with 0 tests .*passed/ && result == 0 { unfinished = 0 }
+    END { if (unfinished) exit 1 }
+  ' "$log" || return 1
   if (( result == 124 )); then
     # Preserve the watchdog status even if cleanup failed. Only positive
     # confirmation that the old group is gone permits reusing the build.

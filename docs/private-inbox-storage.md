@@ -785,8 +785,9 @@ Each mobile attempt uses a fresh iOS 27 Simulator (`ios` selects iPhone,
 `ipad` selects iPad). If Xcode loses the booted destination before tests start,
 the runner reuses the build and tries once more on a new Simulator. The same
 single retry covers a missing testmanagerd socket, a CoreSimulator disconnect
-or a successful exit with zero tests. Once the test run starts, a disconnect
-or an incomplete suite fails the job. Test failures are final.
+or a successful exit with zero tests. Swift Testing can print its run banner
+before reporting zero tests. A banner without a completed run, an interruption
+after an individual test starts or a test failure is final.
 
 Simulator setup and Xcode test session startup each have a 12-minute limit.
 If Xcode stalls before the test run starts, the same single retry applies.

@@ -26,7 +26,7 @@ const timeout = `xcodebuild: error: Could not resolve package dependencies:
 
 // Each build entry is its error output (empty on success). Each run gives its output and exit code.
 const success = [summary(56), 0];
-const empty = [summary(0), 0];
+const empty = [`◇ Test run started.\n${summary(0)}`, 0];
 const credential = 'synthetic = $ !\nwith a second line';
 const stalled = ['Writing result bundle at path', null];
 const running = '◇ Test run started.\n◇ Test checksStorage() started.';
@@ -103,6 +103,13 @@ for (const [name, builds, runs, expectedExit, hangBoot, denial] of [
     'reports failed simulator deletion and still cleans DerivedData',
     [''],
     [[summary(56), 'no-delete']],
+    1,
+  ],
+  ['retries a completed zero-test run', [''], [empty, success], 0],
+  [
+    'rejects a zero-test summary after an individual start',
+    [''],
+    [[`${running}\n${summary(0)}`, 0]],
     1,
   ],
   ['limits zero-test retries', [''], [empty, empty], 1],
