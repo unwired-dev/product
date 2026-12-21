@@ -495,6 +495,12 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
               .keyboardShortcut("k").hiddenShortcut()
             Button(scene.catalog.text("commands.search")) { scene.navigate(.search) }
               .keyboardShortcut("f").hiddenShortcut()
+            if UIDevice.current.userInterfaceIdiom == .pad, let target = scene.moveShortcutTarget {
+              Button(scene.catalog.text("commands.move")) {
+                Task { await scene.openMovePicker(for: target) }
+              }
+              .keyboardShortcut("v", modifiers: []).hiddenShortcut()
+            }
           }
         }
         .overlayPreferenceValue(CommandAnchor.self) { sources in
@@ -1131,9 +1137,12 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
         }
       }
       .onAppear {
-        // Every palette starts at the command list, even one that replaces another mid-session.
-        moving = false
-        target = inbox.selection; focused = true
+        let move = scene.requestedMove
+        scene.requestedMove = nil
+        target = move?.target ?? inbox.selection
+        targets = move?.peers ?? []
+        moving = move != nil
+        focused = true
       }
       // Loads again once a change that was saving when the palette opened has finished.
       .task(id: TargetLoad(model: ObjectIdentifier(inbox), target: target, ready: !inbox.saving)) {

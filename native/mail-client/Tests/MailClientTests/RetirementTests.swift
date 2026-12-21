@@ -5,7 +5,7 @@
   // Executable references for the #4267 ledger. Keep the protected outcomes independent
   // of the evidence list so deleting the last scenario cannot also erase the obligation.
   private enum Outcome: String, CaseIterable {
-    case mobileNavigation, incomingLink
+    case mobileNavigation, incomingLink, mobileMoveShortcut
     case unsupportedInvite, responseRecovery, imapAnswer, oneClick, requestUndo, staleReader,
       cancelledExport
     case writerExclusion, latestRollback, incompatibleUpgrade
@@ -103,6 +103,11 @@
         Scenario(
           test: Reference(archive, "func incomingLinkCannotChooseSenderOrSend("),
           covers: [.incomingLink]),
+        Scenario(
+          test: Reference(
+            "\(client)/Tests/MailClientTests/TransferTests.swift",
+            "func mobileMoveShortcutRespectsAvailabilityAndFocus("),
+          covers: [.mobileMoveShortcut]),
       ]),
     Workflow(
       inputs: [

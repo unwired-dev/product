@@ -102,7 +102,10 @@ results never appear in the palette. The vocabulary lives in the
   ([#3446](https://github.com/unwired-dev/product/issues/3446)). On iPad a
   hardware keyboard's V does the same, with the reader beside the list or
   shown alone, where the palette opens as Command-K opens it
-  ([#3824](https://github.com/unwired-dev/product/issues/3824)).
+  ([#3824](https://github.com/unwired-dev/product/issues/3824)). In the Swift
+  iPad client, V leaves typing to the focused text field, composer or palette.
+  It opens no picker when no destination is available
+  ([#4457](https://github.com/unwired-dev/product/issues/4457)).
 - A move into another connection copies the message's original bytes there and
   then moves the source to its Trash, as the
   [provider ADR](adr/providers.md#amendment--2026-12-18-move-to-another-providers-mailbox-connection)
