@@ -96,7 +96,8 @@ public struct MailboxProjection: Sendable {
     package internal(set) var revealed = 0
     public internal(set) var pending = 0
     // A queued change or cross-provider move waits for the person to retry or discard it.
-    package internal(set) var blocked = false
+    package internal(set) var changes = [BlockedChange]()
+    package var blocked: Bool { !changes.isEmpty }
     package internal(set) var destinations = [GmailLabel]()
     /// The labels or folders the mailbox's own sidebar section lists: an IMAP server's selectable
     /// folders, with or without MOVE, less the Inbox and those a Unified Mailbox already lists.

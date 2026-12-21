@@ -528,7 +528,11 @@ when the server lacks IDLE.
 The [action queue](../../native/mail-client/Sources/MailEngine/IMAP/IMAPActions.swift)
 checks the current destination role and the source generation and UID.
 Only a MOVE or COPY whose outcome remains unknown after the receipt
-lookup needs explicit discard.
+lookup needs a decision. Retry checks both folders’ UIDVALIDITY and the
+destination UID against the receipt for that intent. An unproven mapping
+leaves the move stopped. A verified COPYUID lets the worker resume source
+deletion without another COPY. Discard checks for a receipt before dropping
+an unresolved intent.
 The vault keeps the connection generation's latest move reply in memory
 so the originating Profile can settle it after a handle change. A confirmed
 MOVE without a mapping ends Undo. Only an unattempted move or a known
@@ -854,9 +858,20 @@ cannot receive that action. A lost reply leaves the attempt durable for
 reconciliation. Permanent refusal is saved before restoring provider labels
 and projecting the remaining queue. After five attempts, only reconciliation
 or explicit Retry or Discard can release the head. Recovery uses its ID and
-retains the attempt history. The [replays](../../native/mail-client/Tests/MailClientTests/GmailTests.swift)
-exercise these engine commands without adding controls to the pilot UI; the Mac
-controls follow in [#4451](https://github.com/unwired-dev/product/issues/4451).
+retains the attempt history. A manual Retry permits one more attempt.
+Failure, even offline, leaves the original stop in force so Discard is
+immediately available. The [replays](../../native/mail-client/Tests/MailClientTests/GmailTests.swift)
+cover both choices and the queued edits that follow.
+
+The [Mac Inbox](../../native/mail-client/Sources/MailPresentation/RecoveryNotice.swift)
+lists each stopped queue head and cross-provider move for its Profile, even
+in a window listing one folder. The worker publishes the command token,
+operation and subject with the mailbox coverage. Windows share the worker’s
+in-flight state. The notice disables both actions while retrying. Discard
+of a cross-provider move removes only the source’s pending move, so the
+message returns and any destination copy stays in place. See
+[ADR 0015](../adr/providers.md#adr-0015-queue-provider-mail-actions-optimistically)
+and the [approved states](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3608-62410).
 
 Expo and React Native macOS still use [the maintained store](../../packages/mail-core/src/inbox-store.ts)
 and its Gmail reader, history and action modules. Keep both paths and their
@@ -1417,6 +1432,12 @@ messages, and Travel a saved view with two, as the frames' sidebar counts. The p
 scripted Gmail answers no listing or history, so its workers keep the seeded views
 instead of reading an opened label. Set `UNWIRED_MAC_APPEARANCE=light` or
 `UNWIRED_MAC_APPEARANCE=dark` to change only the pilot’s appearance.
+For the [blocked changes](https://github.com/unwired-dev/product/issues/4451),
+set `UNWIRED_MAC_DESIGN` to `recovery-archive`, `recovery-transfer`,
+`recovery-imap` or `recovery-several` for all three. Each mode has a separate
+encrypted mailbox store. Retry on the archive waits six seconds and fails,
+leaving both buttons available. Discard persists across relaunches.
+
 Select Ana Kovač’s Lisbon message in Personal, open
 a second window and switch it to Work. For the palette’s No Selection state,
 launch with `UNWIRED_MAC_DESIGN=no-mail` and press ⌘K in the empty connected

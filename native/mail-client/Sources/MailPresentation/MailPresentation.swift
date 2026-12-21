@@ -29,6 +29,75 @@ import Observation
   @Observable final class Notices { var spamRejected = false }
   var notices = Notices()
   var actionFailed: Bool { notices.spamRejected || failed || snapshot?.needsAttention == true }
+  #if os(macOS)
+    var otherFailure: Bool {
+      if case .attention = snapshot?.syncStatus { return true }
+      return notices.spamRejected || failed
+    }
+
+    private(set) var recoveryReturns = 0
+    private var otherChanges = [MailboxScope: MailboxProjection.Coverage]()
+
+    // A window can narrow its list to one folder. Keep the other connections'
+    // blocked commands reachable without mixing their rows into the query.
+    func observeOtherChanges(profile: String) async {
+      otherChanges = [:]
+      guard let snapshot, let account = workers.first?.scope.account else { return }
+      let listed = Set(snapshot.coverage.map(\.scope))
+      await withTaskGroup(of: Void.self) { group in
+        for worker in peers where worker.scope.account == account && !listed.contains(worker.scope)
+        {
+          group.addTask { [weak self] in
+            guard let inbox = try? await worker.open(profile: profile) else { return }
+            for await value in inbox.snapshots {
+              await self?.receive(value.coverage)
+            }
+            await worker.close(inbox)
+          }
+        }
+      }
+    }
+
+    private func receive(_ value: MailboxProjection.Coverage) {
+      guard !Task.isCancelled else { return }
+      otherChanges[value.scope] = value
+    }
+
+    var recoverySources: [MailboxProjection.Coverage] {
+      guard let snapshot else { return [] }
+      let listed = Set(snapshot.coverage.map(\.scope))
+      return snapshot.coverage
+        + peers.compactMap {
+          listed.contains($0.scope) ? nil : otherChanges[$0.scope]
+        }
+    }
+
+    var blockedChanges: [BlockedChange] { recoverySources.flatMap(\.changes) }
+
+    func canRecover(_ change: BlockedChange) -> Bool {
+      !comparison && change.recovery == nil
+        && recoverySources.contains {
+          $0.scope == change.scope && !$0.cacheOnly && $0.changes.contains(change)
+        }
+    }
+
+    func recover(_ change: BlockedChange, _ action: MailboxWorker.Recovery) {
+      guard canRecover(change), let window,
+        let worker = (workers + peers).first(where: { $0.scope == change.scope })
+      else { return }
+      acknowledgeFailure()
+      Task {
+        do {
+          try await worker.recover(change.token, action)
+        } catch {
+          // A failed retry publishes its own notice. A stale command may already
+          // have settled in another window.
+          if self.window === window && action == .discard { failed = true }
+        }
+        if self.window === window { await window.settleActions(in: change.scope) }
+      }
+    }
+  #endif
   private var archived = false
   func actionRefused() { failed = true }
   private(set) var lastChange = SearchCoordinator.Action.archive
@@ -165,6 +234,19 @@ import Observation
       ) { [weak self] value, ready in
         guard let self, window === coordinator else { return }
         let previous = selected
+        #if os(macOS)
+          // Animate a row returning after a user command, never ordinary sync or a new query.
+          if let before = snapshot, value.rows.count > before.rows.count,
+            before.coverage.flatMap(\.changes).contains(where: { change in
+              change.recovery != nil
+                && !value.coverage.contains { source in
+                  source.changes.contains { $0.id == change.id }
+                }
+            })
+          {
+            recoveryReturns += 1
+          }
+        #endif
         snapshot = value
         if value.refused { failed = true }
         loadedQuery = query

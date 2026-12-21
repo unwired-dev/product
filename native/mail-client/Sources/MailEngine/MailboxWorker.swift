@@ -95,6 +95,8 @@ public actor MailboxWorker {
   let imap: IMAPReader?
   private var settled = Set<String>()
   private var blockedMove: (id: String, token: UUID)?
+  private var recovering = [UUID: Recovery]()
+  private var failedRetries = Set<UUID>()
   // The IMAP head whose provider change is being sent. Its saved attempt is not a stopped change.
   private var sending: String?
   private var movedInto = Set<String>()
@@ -324,11 +326,7 @@ public actor MailboxWorker {
     result.graph = state.isGraph
     result.pending =
       (state.imap?.pending?.count ?? state.pending?.count ?? 0) + (state.transfers?.count ?? 0)
-    // The same heads `Snapshot.blocked` names: they wait for the person.
-    result.blocked =
-      state.transfers?.contains(where: \.isBlocked) == true
-      || state.imap?.pending?.first.map { $0.blocked && $0.id != sending } == true
-      || (state.imap == nil && state.pending?.first.map { $0.count >= 5 } == true)
+    result.changes = blockedChanges(state)
     result.failedFolders = failedFolders
     result.paused = paused || gmailPause != nil
     result.refreshing = refreshing
@@ -475,11 +473,7 @@ public actor MailboxWorker {
           ?? [])
       spamOrigins = spamOrigins.filter { active.contains($0.key) }
     }
-    if let head = folderState?.pending?.first, head.blocked {
-      if blockedMove?.id != head.id { blockedMove = (head.id, UUID()) }
-    } else {
-      blockedMove = nil
-    }
+    failedRetries.formIntersection(progress.changes.map(\.token))
     var imapRoles = [String: String]()
     let resolved = folderState?.folders.resolving(imap?.transport.imapChoices ?? [:])
     for role in ["archive", "trash", "junk", "sent", "drafts"] {
@@ -494,9 +488,7 @@ public actor MailboxWorker {
             Row(window: id, message: row, imap: inbox?.first { $0.id == row.id })
           },
           pending: progress.pending,
-          blocked: blockedMove?.token
-            ?? state.pending?.first.flatMap { $0.count >= 5 ? $0.id : nil }
-            ?? state.transfers?.first(where: \.isBlocked)?.id,
+          blocked: progress.changes.first?.token,
           rejected: rejected, labels: state.labels ?? [],
           labelsLimited: state.labelsLimited == true, graphRoles: Set(roles.values),
           imapRoles: imapRoles, imap: folderState,
@@ -852,8 +844,60 @@ public actor MailboxWorker {
 
   public enum Recovery: Sendable { case retry, discard }
 
+  // A transfer can be stopped alongside the provider queue head. Keep their commands
+  // separate, even when two windows are observing the same worker.
+  private func blockedChanges(_ state: InboxState) -> [BlockedChange] {
+    var changes = [BlockedChange]()
+    func append(_ id: UUID, _ subject: String, _ operation: BlockedChange.Operation) {
+      changes.append(
+        BlockedChange(
+          scope: scope, token: id, subject: subject, operation: operation,
+          recovery: recovering[id], failed: failedRetries.contains(id)))
+    }
+    if let head = state.imap?.pending?.first, head.blocked, head.id != sending,
+      let folder = head.action.destination
+    {
+      if blockedMove?.id != head.id { blockedMove = (head.id, UUID()) }
+      guard let token = blockedMove?.token else { return [] }
+      append(token, head.message.subject, .unconfirmed(from: head.message.folder, to: folder))
+    } else {
+      blockedMove = nil
+    }
+    if state.imap == nil, let head = state.pending?.first, head.count >= 5 {
+      append(
+        head.id, head.message.subject,
+        head.action.kind == .archive ? .archive : .change(head.action.kind.rawValue))
+    }
+    for move in state.transfers ?? [] where move.isBlocked {
+      let target = move.destination
+      append(
+        move.id, move.message.subject, .transfer(target.connection, target.epoch, target.folder))
+    }
+    return changes
+  }
+
+  private func publishRecovery() {
+    guard !windows.isEmpty, let published else { return }
+    publish(
+      published, revision: .init(scope: scope, number: latest.revision), cacheOnly: latest.cacheOnly
+    )
+  }
+
   public func recover(_ id: UUID, _ action: Recovery) async throws {
-    try await ActionQueue.shared.drain(self, recovery: (id, action))
+    guard recovering[id] == nil else { throw MailboxFailure.conflict }
+    recovering[id] = action
+    failedRetries.remove(id)
+    publishRecovery()
+    defer {
+      recovering[id] = nil
+      publishRecovery()
+    }
+    do {
+      try await ActionQueue.shared.drain(self, recovery: (id, action))
+    } catch {
+      if action == .retry { failedRetries.insert(id) }
+      throw error
+    }
   }
 
   /// Called by the connection after intake and on reconnect, including without a window.
@@ -863,25 +907,30 @@ public actor MailboxWorker {
 
   func dispatch(_ recovery: (UUID, Recovery)?) async throws {
     var recovery = recovery
-    if let (id, action) = recovery, try await recoverTransfer(id, action) { recovery = nil }
-    // A move's copy comes first, so its source's Trash change goes out in the same pass.
-    try await dispatchTransfers()
-    if let imap { return try await dispatchIMAP(imap, recovery) }
     if let (id, action) = recovery {
-      try await update { state in
-        guard let head = state.pending?.first, head.id == id, head.count >= 5 else {
-          throw MailboxFailure.invalidated
-        }
-        switch action {
-        case .retry: state.pending?[0].retryFrom = head.attempts.count
-        case .discard: state.pending?[0].refused = true
-        }
+      let (base, state) = try await read()
+      guard !base.cacheOnly else { throw MailboxFailure.unavailable }
+      if let transfer = state.transfers?.first(where: { $0.id == id && $0.isBlocked }) {
+        try await recoverTransfer(transfer, action)
+        // Discard has no follow-up provider work. Another blocked action on
+        // this connection must not turn a successful discard into a failure.
+        if action == .discard { return }
+        recovery = nil
       }
+    } else {
+      // A regular drain also picks up the Trash change queued by a successful copy.
+      try await dispatchTransfers()
     }
+    if let imap { return try await dispatchIMAP(imap, recovery) }
+    // A manual retry authorizes one additional write, never a new automatic budget.
     while true {
       try Task.checkCancellation()
       let (base, state) = try await read()
       publish(state, revision: base.revision, cacheOnly: base.cacheOnly)
+      if let (id, _) = recovery {
+        guard !base.cacheOnly, let head = state.pending?.first, head.id == id, head.count >= 5
+        else { throw MailboxFailure.invalidated }
+      }
       guard !base.cacheOnly else { return }
       guard var head = state.pending?.first else {
         if limitedQueue {
@@ -891,7 +940,6 @@ public actor MailboxWorker {
         return
       }
       var observed = state
-      if let graph, roles.isEmpty { roles = try await graph.discover() }
       let undoSpam = head.action.kind == .restore && head.action.remove == ["SPAM"]
       func membership(_ item: Pending, write: Bool = false) async throws -> [String]? {
         let change = write ? item.action : nil
@@ -907,27 +955,47 @@ public actor MailboxWorker {
       func applied(_ action: Pending.Change, to labels: [String]) -> [String] {
         graph == nil ? action.applied(to: labels) : action.graphApplied(to: labels)
       }
-      var labels = try await membership(head)
+      let discarding = recovery?.1 == .discard
+      var labels: [String]?
+      do {
+        if let graph, roles.isEmpty { roles = try await graph.discover() }
+        labels = try await membership(head)
+      } catch let failure as MailboxFailure {
+        switch failure {
+        case .unavailable, .gmailLimit, .authorizationRequired:
+          guard discarding else { throw failure }
+          // Offline, remove only this overlay. Keep the saved provider state and
+          // replay later edits over it. The next sync picks up a lost reply.
+          try await update { state in
+            guard state.pending?.first == head else { throw MailboxFailure.invalidated }
+            state.pending?.removeFirst()
+          }
+          return
+        default: throw failure
+        }
+      }
       // A message can become a Draft while the queue is offline. Settle
       // through the normal rejection path without sending a modification.
-      if (head.action.kind == .spam || undoSpam) && labels?.contains("DRAFT") == true {
+      if !discarding && (head.action.kind == .spam || undoSpam) && labels?.contains("DRAFT") == true
+      {
         labels = nil
       }
       // Reconcile but don't move mail again after another client has already taken it out of Spam.
       let alreadyRestored = undoSpam && labels?.contains("SPAM") == false
       var catalog: [GmailLabel]?
-      if head.refused != true, !alreadyRestored, let before = labels,
+      if !discarding, head.refused != true, !alreadyRestored, let before = labels,
         applied(head.action, to: before) != before
       {
-        guard head.count < 5 else { throw MailboxFailure.unavailable }
+        guard head.count < 5 || recovery != nil else { throw MailboxFailure.unavailable }
         if graph == nil && !head.action.custom.isEmpty {
           catalog = try await queueRequest { try await $0.labels() }
         }
         if graph != nil || head.action.custom.isSubset(of: (catalog ?? []).map(\.id)) {
-          if head.count > 0 {
+          if head.count > 0 && recovery == nil {
             let delay = Int.random(in: 80...120) << (head.count - 1)
             try await Task.sleep(for: .milliseconds(delay))
           }
+          recovery = nil
           let attempt = Pending.Attempt(id: UUID(), at: now())
           try await update { current in
             guard current.pending?.first == head else { throw MailboxFailure.invalidated }
@@ -949,7 +1017,7 @@ public actor MailboxWorker {
           labels = nil
         }
       }
-      if labels == nil && head.refused != true {
+      if !discarding && labels == nil && head.refused != true {
         try await update { current in
           guard current.pending?.first == head else { throw MailboxFailure.invalidated }
           current.pending?[0].refused = true
@@ -957,6 +1025,7 @@ public actor MailboxWorker {
         head.refused = true
         labels = try await membership(head)
       }
+      recovery = nil
       if head.refused == true && head.quiet != true { rejected = head.id }
       try await update { current in
         guard current.pending?.first == head else { throw MailboxFailure.invalidated }
@@ -982,7 +1051,9 @@ public actor MailboxWorker {
         if let catalog, current.labels == observed.labels { current.adopt(catalog) }
         // Only our requested memberships can supersede an independent refresh.
         // Never revive a row that a newer history page has deleted.
-        if changed && (cached == nil || head.refused == true || alreadyRestored) { return }
+        if changed && (discarding || cached == nil || head.refused == true || alreadyRestored) {
+          return
+        }
         let row = labels.map { provider in
           let message = cached ?? head.message
           return message.withLabels(changed ? applied(head.action, to: message.labels) : provider)
@@ -1786,12 +1857,13 @@ extension MailboxWorker {
 
   private func dispatchIMAP(_ imap: IMAPReader, _ recovery: (UUID, Recovery)?) async throws {
     if let (token, recovery) = recovery {
-      guard let blockedMove, token == blockedMove.token, recovery == .discard else {
-        throw MailboxFailure.invalidated
-      }
-      if let head = try await read().1.imap?.pending?.first, head.id == blockedMove.id,
-        let answer = try await imap.recovered(head)
-      {
+      guard let blockedMove, token == blockedMove.token,
+        let head = try await read().1.imap?.pending?.first, head.id == blockedMove.id, head.blocked
+      else { throw MailboxFailure.invalidated }
+      if recovery == .retry {
+        let answer = try await imap.recheck(head)
+        try await settleIMAP(head, answer)
+      } else if let answer = try await imap.recovered(head) {
         try await settleIMAP(head, answer)
       } else {
         try await changeIMAP { state in

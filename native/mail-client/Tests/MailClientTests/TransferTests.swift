@@ -291,6 +291,8 @@ func mobileMoveShortcutRespectsAvailabilityAndFocus(offersMove: Bool) async thro
   }()
   for _ in 0..<5 { try await source.reconnect() }
   #expect(try await source.read().1.transfers?.first?.isBlocked == true)
+  await #expect(throws: MailboxFailure.unavailable) { try await source.recover(id, .retry) }
+  #expect(await source.savedInbox().coverage.blocked)
   try await source.recover(id, .discard)
   #expect(try await source.read().1.projected.contains { $0.id == "1" })
 }
@@ -711,5 +713,68 @@ private func gmailDestination(account: String) async throws -> (Gmail, MailboxWo
     try await source.reconnect()
     #expect(await gmail.imported["900"]?.labels == ["Label_2", "UNREAD"])
     #expect(try await !source.read().1.projected.contains { $0.id == row.message.id })
+  }
+#endif
+
+#if os(macOS)
+  // Two windows share the stop and its recovery. The folder window lists the other
+  // mailbox, so a change here must not leak the source's rows into that window.
+  @Test(.timeLimit(.minutes(1))) @MainActor
+  func recoveringOneOfSeveralChangesKeepsTheOthers() async throws {
+    let account = UUID().uuidString
+    let gmail = Gmail(count: 2, account: account)
+    let worker = await gmail.worker()
+    try await worker.refresh()
+    let server = IMAPFixture(account: account)
+    await server.allowMoves()
+    let peer = MailboxWorker(mailbox: server, profile: "personal")
+    try await peer.refresh()
+    let (inbox, first) = try await firstRow(worker)
+    var updates = inbox.snapshots.makeAsyncIterator()
+    try await worker.organize(.archive, first, in: inbox)
+    let second = try #require(await updates.next()?.rows.first)
+    await gmail.supplyRaw(second.message.id, original)
+    await server.loseAppend()
+    let transfer = try await worker.transfer(second, in: inbox, to: peer, folder: "Saved")
+    await gmail.failWrites(6)
+    for index in 0..<5 {
+      if index == 1 { await server.resetArchive() }
+      await #expect(throws: MailboxFailure.unavailable) { try await worker.reconnect() }
+    }
+
+    let all = InboxModel(workers: [worker, peer])
+    let other = InboxModel(workers: [peer], peers: [worker, peer])
+    let firstWindow = Task { await all.observe(profile: "personal") }
+    let secondWindow = Task { await other.observe(profile: "personal") }
+    defer { firstWindow.cancel(); secondWindow.cancel() }
+    try await waitUntil { all.blockedChanges.count == 2 && other.snapshot != nil }
+    let observing = Task { await other.observeOtherChanges(profile: "personal") }
+    defer { observing.cancel() }
+    try await waitUntil { other.blockedChanges.count == 2 }
+    let archive = try #require(all.blockedChanges.first { $0.operation == .archive })
+    let move = try #require(other.blockedChanges.first { $0.token == transfer })
+    #expect(archive.subject == first.message.subject)
+    #expect(archive.scope == worker.scope && move.scope == worker.scope)
+    let (gate, release) = AsyncStream.makeStream(of: Void.self)
+    defer { release.finish() }
+    await gmail.duringWrite { for await _ in gate { break } }
+    all.recover(archive, .retry)
+    try await waitUntil { other.blockedChanges.first?.recovery == .retry }
+    #expect(!other.canRecover(archive) && other.canRecover(move))
+    other.recover(archive, .discard)
+    release.finish()
+    try await waitUntil { all.blockedChanges.first?.failed == true }
+    #expect(await gmail.requests == 6)
+    other.recover(move, .discard)
+    try await waitUntil { all.blockedChanges.count == 1 }
+    #expect(all.blockedChanges.first?.token == archive.token)
+    #expect(all.snapshot?.rows.contains { $0.message.id == second.message.id } == true)
+    #expect(await server.appended.count == 1)
+    #expect(other.snapshot?.rows.allSatisfy { $0.id.thread.scope == peer.scope } == true)
+    let failed = try #require(all.blockedChanges.first)
+    #expect(all.canRecover(failed))
+    all.recover(failed, .discard)
+    try await waitUntil { all.blockedChanges.isEmpty && other.blockedChanges.isEmpty }
+    #expect(all.snapshot?.rows.contains { $0.message.id == first.message.id } == true)
   }
 #endif
