@@ -8,6 +8,57 @@ import Testing
 
 @testable import PrivateInbox
 
+@Test(.timeLimit(.minutes(1))) @MainActor
+func quietChoicesRequireTheDisplayedEditsAndConfirmSeparately()
+  async throws
+{
+  let sync = ScenarioPreferences.Sync()
+  let phone = ScenarioPreferences(sync: sync)
+  let account = MacInboxFixture.personal.scope.account
+  let here = PreferenceStore(phone, account: account, device: .iphone, now: { 100 })
+  let mac = PreferenceStore(
+    ScenarioPreferences(sync: sync), account: account, device: .mac, now: { 200 })
+  let model = QuietSettings(store: here, profile: "default", profiles: ["default", "work"]) {}
+  let end = QuietSettings.Row(.quietEnd, profile: "default")
+  let work = QuietSettings.Row(.quietUntil, profile: "work")
+  await model.load()
+  phone.offline = true
+  model.choose(
+    .quietEnd(450), for: end, observed: try #require(model.selection(end)), offline: true)
+  model.choose(
+    .quietUntil(0), for: work, observed: try #require(model.selection(work)), offline: true)
+  #expect(model.waiting(end) && model.waiting(work))
+  try await waitUntil { !model.saving(end) && !model.saving(work) }
+  try await mac.selection(.quietEnd, profile: "default", setting: .quietEnd(420))
+  try await mac.synchronize(.inbox, profile: "default")
+  phone.offline = false
+  try await here.synchronize(.inbox, profile: "default")
+  await model.load()
+  let first = try #require(model.selection(end))
+  #expect(first.choice == .quietEnd(450) && first.competing == .quietEnd(420))
+  #expect(first.edit?.offline == true && first.otherEdit?.device == .mac)
+
+  // Another device changes its mind twice. The pair looks the same but the edit is new.
+  for minutes in [480, 420] {
+    try await mac.selection(.quietEnd, profile: "default", setting: .quietEnd(minutes))
+    try await mac.synchronize(.inbox, profile: "default")
+  }
+  try await here.synchronize(.inbox, profile: "default")
+  model.choose(first.choice, for: end, observed: first, offline: false)
+  try await waitUntil { model.failed }
+  let refreshed = try #require(model.selection(end))
+  #expect(refreshed.otherEdit?.date != first.otherEdit?.date)
+  #expect(refreshed.competing == first.competing)
+  model.choose(refreshed.choice, for: end, observed: refreshed, offline: false)
+  try await waitUntil { !model.waiting(end) }
+  #expect(model.waiting(work))
+  try await mac.synchronize(.inbox, profile: "default")
+  #expect(try await mac.selection(.quietEnd, profile: "default").choice == .quietEnd(450))
+  try await here.synchronize(.inbox, profile: "work")
+  await model.load()
+  #expect(!model.waiting(work))
+}
+
 @Test(.timeLimit(.minutes(1))) @MainActor func markReadRetriesLocallyAndFollowsTheProfile()
   async throws
 {
