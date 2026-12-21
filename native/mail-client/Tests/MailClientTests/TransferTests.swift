@@ -727,22 +727,39 @@ private func gmailDestination(account: String) async throws -> (Gmail, MailboxWo
       await #expect(throws: MailboxFailure.unavailable) { try await source.reconnect() }
     }
     let list = InboxModel(workers: [source])
-    let other = InboxModel(workers: [target], peers: [source])
+    let other = try #require(
+      MacInbox(
+        profile: "personal",
+        connections: [
+          InboxConnection(address: "pat@example.org", worker: source) {},
+          InboxConnection(address: "pat@icloud.com", worker: target) {},
+        ]))
+    other.choose(target.scope)
     let first = Task { await list.observe(profile: "personal") }
-    let second = Task { await other.observe(profile: "personal", observeRecovery: true) }
+    let second = Task { await other.observe() }
     defer { first.cancel(); second.cancel() }
-    try await waitUntil { list.snapshot != nil && !other.blockedChanges.isEmpty }
+    try await waitUntil { list.snapshot != nil && !other.model.blockedChanges.isEmpty }
+    let (gate, release) = AsyncStream.makeStream(of: Void.self)
+    defer { release.finish() }
     if revoked {
       await gmail.failRequests(.deviceRevoked)
     } else {
       await gmail.failWrite(.init(status: 400, body: ""))
+      await gmail.duringWrite { for await _ in gate { break } }
     }
-    other.recover(try #require(other.blockedChanges.first), .retry)
+    other.model.recover(try #require(other.model.blockedChanges.first), .retry)
     if revoked {
-      try await waitUntil { list.snapshot == nil && other.snapshot == nil }
+      try await waitUntil { list.snapshot == nil && other.model.snapshot == nil }
       #expect(await gmail.requests == 5)
     } else {
-      try await waitUntil { other.blockedChanges.isEmpty && other.actionFailed }
+      try await waitUntil { other.model.blockedChanges.first?.recovery == .retry }
+      other.search("is:unread")
+      second.cancel()
+      let replacement = Task { await other.observe() }
+      defer { replacement.cancel() }
+      try await waitUntil { other.model.blockedChanges.first?.recovery == .retry }
+      release.finish()
+      try await waitUntil { other.model.blockedChanges.isEmpty && other.model.otherFailure }
       try await waitUntil { list.snapshot?.rows.first?.message.id == row.message.id }
       #expect(await gmail.requests == 6)
     }

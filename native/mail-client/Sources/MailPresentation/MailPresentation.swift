@@ -26,13 +26,13 @@ import Observation
   private(set) var readerFailed = false
   private var failed = false
   // A queued refusal belongs to this scene even after its query subscription closes.
-  @Observable final class Notices { var spamRejected = false }
+  @Observable final class Notices { var actionRejected = false }
   var notices = Notices()
-  var actionFailed: Bool { notices.spamRejected || failed || snapshot?.needsAttention == true }
+  var actionFailed: Bool { notices.actionRejected || failed || snapshot?.needsAttention == true }
   #if os(macOS)
     var otherFailure: Bool {
       if case .attention = snapshot?.syncStatus { return true }
-      return notices.spamRejected || failed
+      return notices.actionRejected || failed
     }
 
     private(set) var recoveryReturns = 0
@@ -58,7 +58,7 @@ import Observation
         do {
           try await window.recover(change, action)
         } catch is MailboxWorker.RecoveryRefused {
-          if self.window === window { failed = true }
+          notices.actionRejected = true
         } catch {
           // A failed retry publishes its own notice. A stale command may already
           // have settled in another window.
@@ -417,7 +417,7 @@ import Observation
   }
 
   func acknowledgeFailure() {
-    notices.spamRejected = false
+    notices.actionRejected = false
     failed = false
   }
 
@@ -476,7 +476,7 @@ import Observation
       action != .toggleRead || canMarkRead(row), action != .spam || canSpam(row)
     else { return }
     let report: @Sendable () -> Void = { [weak notices] in
-      Task { @MainActor in notices?.spamRejected = true }
+      Task { @MainActor in notices?.actionRejected = true }
     }
     apply(action, in: id.thread.scope) { window in
       try await window.apply(action, to: row, reportSpamFailure: report)

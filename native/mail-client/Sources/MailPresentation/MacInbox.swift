@@ -630,9 +630,12 @@
       if !keepingPending { pending = nil }
       // Leaving the view forgets its summary before the next render.
       model.dismissAssistance()
+      // A delayed provider refusal belongs to this window even after a search edit.
+      let notices = model.notices
       model = InboxModel(
         workers: listed.workers, assistance: listed.assistance, readOnOpen: listed.readOnOpen,
         peers: connections.dropFirst().flatMap(\.workers))
+      model.notices = notices
     }
 
     func go(_ next: Destination) {
