@@ -21,7 +21,11 @@ covered, since journeys assert only what they name.
 Do every step in Light and Dark. On iPad, do every step from a regular window,
 then repeat steps 1–3 and 5–8 from a compact one (Slide Over or a narrow Split
 View). A composer keeps the presentation it opened with until it closes, so
-judge each step by the width the composer opened at.
+judge each step by the width the composer opened at. Where a build cannot do
+what a step needs, record that part as not checked with the reason and test the
+rest: the Swift testing builds keep Drafts in memory and refuse file imports, so
+recovery after relaunch and new files are not checked there, while saving within
+the session and the seeded PDF are.
 
 1. **Open.** Start a New Message from the Inbox, a Reply, Reply All and Forward
    from the reader, and reopen a saved Draft from Drafts. Check the presentation
@@ -35,7 +39,8 @@ judge each step by the width the composer opened at.
    header the defaults need, record that, not a finding.
 3. **Address.** Add recipients to To, Cc and Bcc by typing, by a suggestion and
    by paste, and remove one the way the platform documents. Enter an invalid
-   address. Change **From** to an alias and back. Send stays blocked while the
+   address. Change **From** to another available sender and back, and to a
+   verified alias where the build seeds one. Send stays blocked while the
    Draft cannot send, and says why.
 4. **Write.** Type a subject and a long body, then edit in its middle. Apply every
    formatting command the toolbar, format bar, menus and shortcuts offer, add and
