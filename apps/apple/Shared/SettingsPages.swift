@@ -172,12 +172,16 @@
     private let editorPadding: CGFloat = 16
     private let subjectHeight: CGFloat = 34
     private let formatSpacing = MailSpacing.s
+    private let actionInset: CGFloat = 15
+    private let bodyInset: CGFloat = 10
   #else
     private func editorFont(regular: Bool) -> Font { .body }
     private let actionHeight: CGFloat = 28
     private let editorPadding: CGFloat = 14
     private let subjectHeight: CGFloat = 30
     private let formatSpacing: CGFloat = 5
+    private let actionInset = MailSpacing.m
+    private let bodyInset: CGFloat = 6
   #endif
 
   private struct FormatButton: ButtonStyle {
@@ -190,7 +194,7 @@
         .font(regular ? .footnote : .subheadline)
         .foregroundStyle(colors.primary)
         .frame(width: regular ? 32 : 44, height: height)
-        .background(colors.content, in: .rect(cornerRadius: regular ? 6 : 8))
+        .background(regular ? Color.clear : colors.content, in: .rect(cornerRadius: 8))
         .opacity(configuration.isPressed ? 0.6 : 1)
         #if os(iOS)
           .frame(minWidth: 44)
@@ -203,6 +207,7 @@
     let colors: MailColors
     var prominent = false
     var regular = true
+    var inset = actionInset
 
     func makeBody(configuration: Configuration) -> some View {
       let height: CGFloat = regular ? actionHeight : 50
@@ -212,7 +217,7 @@
           configuration.role == .destructive
             ? colors.destructive : prominent ? colors.accentOnFill : colors.primary
         )
-        .padding(.horizontal, MailSpacing.m)
+        .padding(.horizontal, inset)
         .frame(maxWidth: regular ? nil : .infinity, minHeight: height)
         .background(
           prominent ? colors.accent : colors.quiet,
@@ -271,13 +276,13 @@
           Button(catalog.text("drafts.link.add"), systemImage: "link") {
             document.beginLink()
             linking = true
-          }
+          }.imageScale(regular ? .medium : .small)
           Spacer()
         }.labelStyle(.iconOnly).buttonStyle(FormatButton(regular: regular, colors: colors))
           .padding(.bottom, regular ? 12 : 10)
       }
       let font = editorFont(regular: regular)
-      let inset: CGFloat = regular ? 6 : signature ? 9 : -5
+      let inset: CGFloat = regular ? bodyInset : signature ? 9 : -5
       // Size the editor from the formatted text, including wrapped lines at larger text sizes.
       Text(document.text)
         .font(font).fixedSize(horizontal: false, vertical: true)
@@ -364,6 +369,7 @@
                 .frame(maxWidth: .infinity, alignment: .trailing).padding(.top, MailSpacing.m)
             }
           }.padding(.vertical, regular ? editorPadding : MailSpacing.m)
+            .padding(.horizontal, regular ? 2 : 0)
         }.disabled(saving)
           .onAppear { visible = true }
           .onDisappear {
@@ -538,29 +544,32 @@
                 #endif
                 .foregroundStyle(colors.secondary)
             }
-            HStack(spacing: MailSpacing.m) {
+            HStack(spacing: regular ? MailSpacing.m : 11) {
               Text(catalog.text("templates.subject")).foregroundStyle(colors.secondary)
               TextField(catalog.text("templates.subject"), text: $subject)
                 .textFieldStyle(.plain)
-            }.padding(.horizontal, regular ? 10 : 0).frame(minHeight: regular ? subjectHeight : 52)
-              .modifier(EditorField(colors: colors, regular: regular))
-            if !regular { Divider() }
+            }.padding(.horizontal, regular ? MailSpacing.m : 0).frame(
+              minHeight: regular ? subjectHeight : 52
+            )
+            .modifier(EditorField(colors: colors, regular: regular))
+            if !regular { Divider().padding(.trailing, -MailSpacing.l) }
             DocumentEditor(
               document: document, catalog: catalog,
               label: catalog.text("templates.body", values: ["name": original.name]),
               regular: regular, signature: false, linking: $linking)
             if regular {
               ViewThatFits(in: .horizontal) {
-                HStack(spacing: MailSpacing.s) {
-                  newButton(shelf); link; variables; Spacer(minLength: 0); saveButton
-                }
+                actions(shelf, inset: actionInset)
+                #if os(iOS)
+                  actions(shelf, inset: 11)
+                #endif
                 VStack {
-                  newButton(shelf); link; variables; saveButton
-                }
+                  newButton(shelf); link; variables; saveButton()
+                }.buttonStyle(EditorAction(colors: colors))
               }
-              .buttonStyle(EditorAction(colors: colors))
             }
           }.padding(.vertical, regular ? editorPadding : 0)
+            .padding(.horizontal, regular ? 2 : 0)
         }
         .disabled(saving)
         #if os(macOS)
@@ -601,16 +610,22 @@
               Divider()
               newButton(shelf)
             }.padding(.top, -12).disabled(saving)
-            saveButton
+            saveButton()
           }
         #endif
       }
       if let error { Text(catalog.text(error)).foregroundStyle(colors.destructive) }
     }
 
-    private var saveButton: some View {
+    private func actions(_ shelf: WritingSettings.Shelf, inset: CGFloat) -> some View {
+      HStack(spacing: MailSpacing.s) {
+        newButton(shelf); link; variables; Spacer(minLength: 0); saveButton(inset: inset)
+      }.buttonStyle(EditorAction(colors: colors, inset: inset))
+    }
+
+    private func saveButton(inset: CGFloat = actionInset) -> some View {
       Button(catalog.text("drafts.templates.save")) { save() }
-        .buttonStyle(EditorAction(colors: colors, prominent: true, regular: regular))
+        .buttonStyle(EditorAction(colors: colors, prominent: true, regular: regular, inset: inset))
         .disabled(saving)
     }
 
@@ -621,6 +636,8 @@
           Text(title)
         } else {
           SettingsRow(title: title, icon: icon, regular: false) { EmptyView() }
+            .foregroundStyle(colors.ink)
+            .imageScale(icon == "plus" ? .large : .medium)
         }
       #else
         Text(title)
