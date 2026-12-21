@@ -74,9 +74,8 @@ extension GraphReader {
       state.replaceInbox(rows)
       state.checkpoint = next
     } else {
-      if let index { state.views?.remove(at: index) }
-      state.views =
-        [.init(label: view, messages: rows, checkpoint: next)] + (state.views ?? []).prefix(7)
+      guard let index else { throw MailboxFailure.invalidated }
+      state.views?[index] = .init(label: view, messages: rows, checkpoint: next)
     }
     return (done, arrivals)
   }

@@ -668,6 +668,9 @@ extension SearchCoordinator {
           let inbox = source.inbox
           guard subscribed.insert(inbox.id).inserted else { continue }
           let scope = source.worker.scope
+          if case .unified(let role) = view {
+            await source.worker.retainUnified(role, in: inbox)
+          }
           if filter != nil {
             await source.worker.observeBodies(in: inbox) { sink.yield(.rescan(scope)) }
           }

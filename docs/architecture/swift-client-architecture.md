@@ -433,6 +433,7 @@ maps folder IDs to roles, validates continuations and looks up the current place
 of each changed immutable ID. A folder listing and its delta round share the
 [maintained document format](microsoft-mail.md#synchronization-and-identity).
 A losing revision discards the response. A rejected cursor restarts that folder.
+Each folder, including the Inbox, has its own limit of 200 delta pages per refresh.
 The [history pass](../../native/mail-client/Sources/MailEngine/Graph/GraphHistory.swift)
 uses the worker's encrypted segment writes and keeps the previous pass readable
 during replacement.
@@ -1332,9 +1333,12 @@ most recently opened and reads it from the provider unless the connection is cac
 as React Native's `openView` does
 ([#4475](https://github.com/unwired-dev/product/issues/4475)). The read is a
 synchronization of the connection, so it joins a refresh under way rather than running
-beside it. Each synchronization keeps the saved views current, at most eight. Unlike React
-Native, the engine does not yet keep a view a window shows beyond those eight, and a Microsoft
-synchronization reorders the views it reads
+beside it. Each connection keeps every Gmail or Microsoft view its windows show,
+including the folders shown together in a Unified Mailbox. It fills the remaining
+places up to eight with the most recently opened views. If windows
+show more than eight distinct views, the next synchronization after a window closes or
+changes views drops any extras. Synchronization updates the saved views without changing
+their opening order
 ([#4480](https://github.com/unwired-dev/product/issues/4480)). A folder whose
 last read failed shows a warning triangle in place of its count until a later list or
 synchronization reads it, keeps its saved rows readable, and the next Inbox

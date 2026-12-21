@@ -102,6 +102,11 @@
             if (command === 'folder') graph.deliver({subject:'New plan', folder:graph.createFolder('Projects')})
             if (command === 'failArchive') failingArchive = true
             if (command === 'resumeArchive') failingArchive = false
+            if (command === 'folders' || command === 'manyFolders') {
+              const count = command === 'folders' ? 8 : 200
+              if (command === 'manyFolders') graph.rotateDelta()
+              for (let i = 1; i <= count; i++) graph.createFolder('Project ' + i)
+            }
             if (command === 'trip') graph.deliver({subject:'Trip', folder:travel})
             if (command === 'failTravel') failingTravel = true
             if (failingArchive && url?.includes('archive') && url.includes('/messages')

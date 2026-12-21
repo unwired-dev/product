@@ -27,6 +27,7 @@
     case gmailOfflineRestore, gmailSearchOpen, gmailBodyCache, gmailBodyOwner
     case gmailComposerUndo, gmailClaimRestart, gmailSentReceipt
     case historyExpiry, backfillRestart, moveRecovery, blockedQueue, pageExpiry
+    case gmailWindowViews, graphWindowViews
     case labelRecovery, remoteConsent, sendAuthorization, noResubmission, gmailDelivery
     case originalBytes, attachmentRead, repeatedHeaders, scopedCID, remoteWithdrawal
     case composeResponse, finalEdit, staleSend, editorUndo
@@ -624,6 +625,24 @@
         Scenario(
           test: Reference(drafts, "func lostDraftReplyAndDeleteRaceKeepTheEditAndVersionFloor("),
           covers: [.draftReplay]),
+      ]),
+    Workflow(
+      inputs: [
+        Reference("\(core)/src/inbox-store.ts", "const retainedViews ="),
+        maintained(
+          "gmail-views",
+          "protects concurrent window views and releases only the closing window lease"),
+      ],
+      owner: Reference("\(client)/Sources/MailEngine/MailboxWorker.swift", "func trimViews("),
+      scenarios: [
+        Scenario(
+          test: Reference(
+            "\(client)/Tests/MailClientTests/FolderViewTests.swift",
+            "func gmailKeepsTheLabelInTheOtherWindow("), covers: [.gmailWindowViews]),
+        Scenario(
+          test: Reference(
+            "\(client)/Tests/MailClientTests/FolderViewTests.swift",
+            "func microsoftKeepsTheFolderInTheOtherWindow("), covers: [.graphWindowViews]),
       ]),
     Workflow(
       inputs: [
