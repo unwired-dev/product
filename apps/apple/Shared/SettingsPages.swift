@@ -42,6 +42,18 @@
     }
   }
 
+  private struct CardDivider: View {
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+      #if os(macOS)
+        MailColors(scheme: scheme).separator.frame(height: 1)
+      #else
+        Divider()
+      #endif
+    }
+  }
+
   private struct Choice: View {
     let title: String
     let regular: Bool
@@ -107,7 +119,7 @@
       Card(title: catalog.text("appearance.title"), regular: regular, footer: catalog.text(detail))
       {
         ForEach(["light", "dark", "system"], id: \.self) { value in
-          if value != "light" { Divider() }
+          if value != "light" { CardDivider() }
           Choice(
             title: catalog.text("appearance." + value), regular: regular,
             selected: appearance == value
@@ -299,15 +311,15 @@
       let font = editorFont(regular: regular)
       let inset: CGFloat = regular ? bodyInset : signature ? 9 : -5
       #if os(iOS)
-        let templateInset: CGFloat = signature ? 0 : 3
+        let extraTopInset: CGFloat = signature ? 0 : 3
       #else
-        let templateInset: CGFloat = 0
+        let extraTopInset: CGFloat = 10
       #endif
       // Size the editor from the formatted text, including wrapped lines at larger text sizes.
       Text(document.text)
         .font(font).fixedSize(horizontal: false, vertical: true)
         .padding(.horizontal, inset + 5).padding(.vertical, signature ? 10 : 12)
-        .padding(.top, templateInset)
+        .padding(.top, extraTopInset)
         .frame(maxWidth: .infinity, minHeight: minimumHeight)
         .hidden()
         .overlay {
@@ -315,7 +327,7 @@
             .font(font).focused($focused)
             .scrollContentBackground(.hidden).accessibilityLabel(label)
             .padding(.horizontal, inset).padding(.vertical, 3)
-            .padding(.top, templateInset)
+            .padding(.top, extraTopInset)
         }
         .modifier(EditorField(colors: colors, regular: regular, signature: signature))
         .onChange(of: focused) { if !focused && !linking { commit() } }
@@ -359,7 +371,7 @@
       Card(title: catalog.text("settings.destinations.signatures"), regular: regular) {
         if identities.isEmpty { Text(catalog.text("signatures.noIdentities")).padding(.vertical) }
         ForEach(identities) { identity in
-          if identities.first?.id != identity.id { Divider() }
+          if identities.first?.id != identity.id { CardDivider() }
           let value = try? model.signature(identity)
           let preview = value?.body?.text.split(whereSeparator: \.isNewline).first.map(String.init)
           Choice(
@@ -534,14 +546,14 @@
     private var colors: MailColors { MailColors(scheme: scheme) }
 
     var body: some View {
-      VStack(spacing: regular ? 20 : 24) {
+      VStack(spacing: regular ? stackSpacing : MailSpacing.xxl) {
         ForEach(profiles, id: \.id) { profile in
           let local = model.shelf(profile.id)
           let title =
             profiles.count == 1 ? catalog.text("settings.destinations.templates") : profile.name
           Card(title: title, regular: regular) {
             ForEach(local.templates) { item in
-              if item.id != local.templates.first?.id { Divider() }
+              if item.id != local.templates.first?.id { CardDivider() }
               Choice(
                 title: item.name, regular: regular,
                 detail: item.pending ? catalog.text("markRead.waiting") : nil
