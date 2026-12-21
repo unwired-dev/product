@@ -27,6 +27,7 @@ const timeout = `xcodebuild: error: Could not resolve package dependencies:
 // Each build entry is its error output (empty on success). Each run gives its output and exit code.
 const success = [summary(56), 0];
 const empty = [summary(0), 0];
+const credential = 'synthetic = $ !\nwith a second line';
 const stalled = ['Writing result bundle at path', null];
 const running = '◇ Test run started.\n◇ Test checksStorage() started.';
 for (const [name, builds, runs, expectedExit, hangBoot] of [
@@ -52,7 +53,19 @@ for (const [name, builds, runs, expectedExit, hangBoot] of [
     1,
   ],
   ['accepts a positive test count', [''], [[summary(55), 0]], 0],
-  ['passes on the first attempt', [''], [success], 0],
+  ['forwards credentials only to the test command', [''], [success], 0],
+  [
+    'cleans up without a writable progress log',
+    [''],
+    [[summary(56), 'no-log']],
+    0,
+  ],
+  [
+    'reports failed simulator deletion and still cleans DerivedData',
+    [''],
+    [[summary(56), 'no-delete']],
+    1,
+  ],
   ['limits zero-test retries', [''], [empty, empty], 1],
   [
     'rejects a failed exit despite a passing summary',
@@ -121,6 +134,11 @@ import path from 'node:path';
 const base = ${JSON.stringify(directory)};
 const command = path.basename(process.argv[1]);
 const args = process.argv.slice(2);
+const probe = process.env.UNWIRED_STORAGE_PROBE;
+const testing = command === 'xcodebuild' && args.includes('test-without-building');
+if (process.env.TEST_RUNNER_SYNTHETIC !== (testing ? ${JSON.stringify(credential)} : undefined)) {
+  throw new Error('Incorrect credential forwarding');
+}
 if (command === 'df') console.log('Filesystem Blocks Used Available Capacity Mounted\\ndisk 99999999 0 99999999 0% /');
 const actions = path.join(base, 'actions');
 const prior = fs.existsSync(actions) ? fs.readFileSync(actions, 'utf8').trim().split('\\n') : [];
@@ -129,6 +147,7 @@ if (command === 'xcrun') {
   if (args[1] === 'bootstatus' && ${Boolean(hangBoot)}) setInterval(() => {}, 1000);
   if (args[1] === 'create') console.log('owned-' + (1 + prior.filter(a => a.startsWith('boot ')).length));
   if (['boot', 'delete'].includes(args[1])) record(args[1] + ' ' + args[2]);
+  if (args[1] === 'delete' && ${runs[0]?.[1] === 'no-delete'}) process.exit(1);
 }
 if (command === 'xcodebuild') {
   if (args.includes('build-for-testing')) {
@@ -141,6 +160,15 @@ if (command === 'xcodebuild') {
   record(args[args.indexOf('-destination') + 1]);
   const [output, code] = ${JSON.stringify(runs)}[prior.filter(a => a.startsWith('platform=')).length];
   console.log(output);
+  if (code === 'no-log' || code === 'no-delete') {
+    fs.mkdirSync(path.join(probe, 'DerivedData'));
+    if (code === 'no-log') {
+      const progress = path.join(probe, 'progress.log');
+      fs.unlinkSync(progress);
+      fs.mkdirSync(progress);
+    }
+    process.exit(0);
+  }
   if (code === null) {
     const bundle = args[args.indexOf('-resultBundlePath') + 1];
     fs.mkdirSync(bundle);
@@ -168,6 +196,14 @@ if (command === 'node') {
     for (const command of ['df', 'ruby', 'node', 'xcrun', 'xcodebuild']) {
       writeFileSync(path.join(bin, command), stub, { mode: 0o755 });
     }
+    writeFileSync(
+      path.join(bin, 'python3'),
+      `#!/bin/zsh -f
+if [[ -n "\${TEST_RUNNER_SYNTHETIC:-}" ]]; then exit 90; fi
+exec /usr/bin/python3 "$@"
+`,
+      { mode: 0o755 },
+    );
     const result = spawnSync(
       'zsh',
       ['-f', '-o', 'nobgnice', path.join(integration, 'test.zsh'), 'ios'],
@@ -180,6 +216,7 @@ if (command === 'node') {
           PATH: `${bin}:${process.env.PATH}`,
           RUBY: path.join(bin, 'ruby'),
           UNWIRED_STORAGE_STARTUP_SECONDS: '2',
+          TEST_RUNNER_SYNTHETIC: credential,
         },
         encoding: 'utf8',
         timeout: 45_000,
@@ -201,6 +238,14 @@ if (command === 'node') {
     );
     const artifacts = path.join(directory, 'artifacts/private-inbox');
     const probe = path.join(artifacts, readdirSync(artifacts)[0]);
+    assert.equal(existsSync(path.join(probe, 'DerivedData')), false);
+    if (runs[0]?.[1] === 'no-log') {
+      assert.match(result.stderr, /progress log unavailable/u);
+      return;
+    }
+    if (runs[0]?.[1] === 'no-delete') {
+      assert.match(result.stderr, /Failed to delete/u);
+    }
     const progress = readFileSync(path.join(probe, 'progress.log'), 'utf8');
     if (hangBoot) {
       assert.match(progress, /bootstatus-1 deadline exceeded/u);

@@ -38,22 +38,29 @@ imap_server=''
 smtp_server=''
 dispose_device() {
   [[ -n "$owned_device" ]] || return 0
-  local action
-  for action in shutdown delete; do
-    $stage_runner "$action" 30 0 xcrun simctl "$action" "$owned_device" >/dev/null 2>&1 || true
-  done
+  $stage_runner shutdown 30 0 xcrun simctl shutdown "$owned_device" ||
+    print -u2 'Failed to shut down the storage simulator. Attempting deletion.'
+  $stage_runner delete 30 0 xcrun simctl delete "$owned_device" || {
+    print -u2 "Failed to delete the storage simulator $owned_device"
+    return 1
+  }
   owned_device=''
 }
 cleanup() {
+  local outcome=$?
   for server in "$imap_server" "$smtp_server"; do
     if [[ -n "$server" ]]; then
       kill -TERM "$server" >/dev/null 2>&1 || true
       wait "$server" >/dev/null 2>&1 || true
     fi
   done
-  dispose_device
-  $stage_runner cleanup 120 0 rm -rf "$UNWIRED_STORAGE_PROBE/DerivedData" || true
-  rm -f "$UNWIRED_STORAGE_PROBE/imap/ca.key" "$UNWIRED_STORAGE_PROBE/imap/server.key"
+  dispose_device || outcome=1
+  $stage_runner cleanup 120 0 rm -rf "$UNWIRED_STORAGE_PROBE/DerivedData" || {
+    print -u2 'Failed to remove storage probe DerivedData'
+    outcome=1
+  }
+  rm -f "$UNWIRED_STORAGE_PROBE/imap/ca.key" "$UNWIRED_STORAGE_PROBE/imap/server.key" || outcome=1
+  exit "$outcome"
 }
 trap cleanup EXIT
 trap 'exit 130' INT
@@ -133,6 +140,19 @@ setup_simulator() {
   destination="platform=iOS Simulator,id=$owned_device"
 }
 
+# Pipe NUL-delimited values straight to the child that execs xcodebuild.
+# No credentials in watchdog arguments, environment, temporary files or logs.
+test_command=($xcodebuild)
+if (( $#forwarded )); then
+  test_command=(/bin/zsh -fc '
+    while IFS= read -rd "" name; do
+      IFS= read -rd "" value || exit 1
+      export "$name=$value"
+    done
+    exec "$@"
+  ' storage-test $xcodebuild)
+fi
+
 for attempt in 1 2; do
   result=0
   log="$UNWIRED_STORAGE_PROBE/test-$attempt.log"
@@ -140,12 +160,10 @@ for attempt in 1 2; do
     cat "$UNWIRED_STORAGE_PROBE/progress.log" >&2
     exit 1
   fi
-  (
-    for name in $forwarded; do export $name; done
-    run_stage "test-$attempt" $xcodebuild test-without-building -destination "$destination" \
+  for name in $forwarded; do print -rN -- "$name" "${(P)name}"; done |
+    run_stage "test-$attempt" $test_command test-without-building -destination "$destination" \
       -resultBundlePath "$UNWIRED_STORAGE_PROBE/result-$attempt.xcresult" -parallel-testing-enabled NO \
-      -test-timeouts-enabled YES -maximum-test-execution-time-allowance 120
-  ) > "$log" 2>&1 || result=$?
+      -test-timeouts-enabled YES -maximum-test-execution-time-allowance 120 > "$log" 2>&1 || result=$?
   if grep -Eq 'Expectation failed|Caught error:|recorded an issue|Test run .* failed|Test Case .* failed|XCTAssert[^ ]* failed' "$log"; then
     tail -60 "$log" >&2
     exit 1

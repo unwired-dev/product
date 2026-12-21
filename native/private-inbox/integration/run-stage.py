@@ -12,8 +12,16 @@ from pathlib import Path
 
 def record(event):
     # No command arguments, environment, test parameters or assertion output.
-    with (probe / "progress.log").open("a") as progress:
-        print(datetime.now(timezone.utc).isoformat(), stage, event, file=progress)
+    message = f"{datetime.now(timezone.utc).isoformat()} {stage} {event}"
+    try:
+        with (probe / "progress.log").open("a") as progress:
+            print(message, file=progress)
+    except OSError:
+        # Even a full disk must not prevent simulator or build cleanup.
+        try:
+            os.write(2, f"Storage progress log unavailable. {message}\n".encode())
+        except OSError:
+            pass
 
 
 def stop_group(process):
@@ -45,6 +53,9 @@ def run():
     process = subprocess.Popen(command, start_new_session=True)
     started = False
     try:
+        if log:
+            # Only the exec child consumes the credential pipe.
+            sys.stdin.close()
         while True:
             result = process.poll()
             if log:
