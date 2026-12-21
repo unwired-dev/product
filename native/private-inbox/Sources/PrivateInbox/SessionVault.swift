@@ -17,6 +17,7 @@ import Foundation
     public let providers: [SignInProvider]
     public let pending: Bool
     public let mailboxes: [Mailbox]
+    public let lastMailboxRemoved: Bool
     public let setupReason: String?
   }
 
@@ -139,7 +140,10 @@ import Foundation
               authorizationNeeded: $0.authorizationNeeded == true,
               verified: store.verifiedMailboxes.contains($0.id),
               cached: store.cacheOnlyMailboxes.contains($0.id))
-          }, setupReason: saved.mailboxSetupReason))
+          },
+        // The first grant creates the list. Removing its last connection persists an empty list.
+        lastMailboxRemoved: saved.mailboxes?.isEmpty == true, setupReason: saved.mailboxSetupReason)
+    )
   }
 
   public func checkRevocation() async throws {

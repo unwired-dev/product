@@ -2,6 +2,7 @@ import AppleAdapters
 import Foundation
 import MailDomain
 import MailEngine
+import MailPresentation
 import Testing
 
 @testable import PrivateInbox
@@ -216,6 +217,9 @@ extension PrivateInboxTests {
     let adapter = try await AppleSession(
       window: { nil }, withdrawNotifications: { connection in withdrewAll = connection == nil })
     #expect(try adapter.state() == .signedOut(nil))
+    #expect(MacRegistration { try adapter.state() } == .setup(.signedOut(nil)))
+    #expect(MacRegistration { throw SessionFailure.locked } == .unavailable)
+    #expect(MacRegistration { nil } == .unavailable)
     #expect(try await SessionCoordinator(adapter).restore() == .signedOut(nil))
     #if os(iOS)
       // Restoration must withdraw Expo notifications even without a signed-in reconciler.

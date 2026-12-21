@@ -851,6 +851,12 @@ form accessories, keyboards, status bar).
   ([iPhone](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3259-2670),
   [iPad](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3260-6616),
   [#4378](https://github.com/unwired-dev/product/issues/4378)).
+- **Account setup on Mac** uses the shared sign-in explanation. Signing in starts
+  encrypted sync setup. A new account creates a Recovery Key, and an existing
+  account may need device approval. Recovery Key instructions and confirmation
+  hints use `text/secondary` in both appearances. While account removal is
+  pending, setup shows only Try Again and hides account details and Settings
+  navigation ([owner decision](https://github.com/unwired-dev/product/issues/4488#issuecomment-7905286205)).
 - **Account setup forms on iPhone and iPad:** iCloud Mail opens the IMAP form with
   only Email Address and Password; Sign In appears once both are filled and the
   form names both servers ([iPhone](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3208-284),

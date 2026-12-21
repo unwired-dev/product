@@ -19,7 +19,7 @@
     case offlineConflict, profileSettings, blockedSender, languageFallback, withdrawal, redaction
     case markReadSettings
     case authorizedRecovery, rotationRecovery, revokedRead, profileAssignment
-    case identitySeparation, removalFence, redirectBinding
+    case identitySeparation, removalFence, redirectBinding, macSignIn, macEnrollment, macConsent
     case scopedCommit, lockedStore, restart, singleEffect, passiveDocument, plainFallback
     case imapReset, imapIdle, imapMove, passwordRepair, hiddenBcc, lostAppend, smtpEvidence
     case graphCheckpoint, graphMove, graphSearch, graphFiles, graphBodyCache, graphHandoff,
@@ -477,6 +477,20 @@
         Scenario(
           test: Reference(sync, "func losingAssignmentInvalidatesOldMailAndKeepsWinner("),
           covers: [.profileAssignment])
+      ]),
+    Workflow(
+      inputs: [
+        Reference("apps/macos/src/registration-onboarding.tsx", "function SignedOutPage("),
+        Reference("apps/macos/src/registration-onboarding.tsx", "function FirstMailbox("),
+      ],
+      owner: Reference("apps/apple/macOS/MacSetup.swift", "struct MacSetup: View"),
+      scenarios: [
+        Scenario(
+          test: Reference(sessions, "func freshInstallationReachesSignIn("), covers: [.macSignIn]),
+        Scenario(
+          test: Reference(sync, "func pendingAppleRefreshRenewsExpiredSignInAndCode("),
+          covers: [.macEnrollment]),
+        Scenario(test: gmailBeta, covers: [.macConsent]),
       ]),
     Workflow(
       inputs: [

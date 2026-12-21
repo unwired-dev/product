@@ -2,6 +2,7 @@ import AppleAdapters
 import Foundation
 import MailDomain
 import MailEngine
+import MailPresentation
 import Testing
 
 @testable import PrivateInbox
@@ -696,6 +697,18 @@ extension PrivateInboxTests {
     #expect(try second.loadVault(account.id) == nil)
     await #expect(throws: SessionFailure.unavailable) { try await approval.authorize(.gmail) }
     let expired = try #require(second.saved().product?.trustedDeviceId)
+    let provider = try #require(second.provider as? SyntheticGoogleRegistrationProvider)
+    provider.refreshFailure = RegistrationError.invalidIdentity
+    _ = try await approval.restore()
+    guard case .setup(.account(let stalled)) = MacRegistration(read: { try enrolled.state() })
+    else {
+      Issue.record("Missing pending enrollment")
+      return
+    }
+    #expect(stalled.pendingDevice && stalled.setupReason == "unavailable")
+    provider.refreshFailure = nil
+    _ = try await approval.signIn(stalled.provider)
+    #expect(try second.saved().product?.trustedDeviceId == expired)
     fixture.backend.clock += 900_001
     _ = try await approval.synchronize(for: account)
     #expect(try second.saved().product?.trustedDeviceId != expired)
@@ -884,6 +897,9 @@ extension PrivateInboxTests {
       Issue.record("Missing pending account")
       return
     }
+    let (_, reopened, _) = fixture.device(reopening: store)
+    #expect(session.pendingDevice)
+    #expect(MacRegistration { try reopened.state() } == .setup(.account(session)))
     trusted.session?.tokenExpiresAt = 0
     await #expect(throws: SessionFailure.staleAuthentication) {
       try await creator.devices(for: session.account)
