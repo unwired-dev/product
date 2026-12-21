@@ -382,6 +382,25 @@ private struct ShortcutSheet: View {
   }
 }
 
+func settingsChoice<Value: Hashable, Options: View>(
+  _ title: String, value: String, selection: Binding<Value>, @ViewBuilder options: () -> Options
+) -> some View {
+  HStack {
+    Text(title).accessibilityHidden(true)
+    Spacer()
+    // The closed control shows only the name, without the menu item's symbol.
+    Picker(selection: selection, content: options) {
+      Text(title)
+    } currentValueLabel: {
+      Text(value)
+    }
+    .labelsHidden().fixedSize().buttonStyle(.borderless)
+    .background(alignment: .trailing) {
+      Circle().fill(Color.primary.opacity(0.08)).frame(width: 18, height: 18)
+    }
+  }
+}
+
 private struct DesktopSettings: View {
   let host: DesktopWindow
   let mail: MacMail?
@@ -401,6 +420,10 @@ private struct DesktopSettings: View {
     ("application", [("appearance", "paintbrush"), ("language", "translate")]),
   ]
   private var colors: MailColors { MailColors(scheme: scheme) }
+
+  private var writingOrAppearance: Bool {
+    ["signatures", "templates", "appearance"].contains(selection)
+  }
 
   private func title(_ key: String) -> String { catalog.text("settings.destinations." + key) }
 
@@ -452,25 +475,6 @@ private struct DesktopSettings: View {
     }
   }
 
-  private func choice<Value: Hashable, Options: View>(
-    _ title: String, value: String, selection: Binding<Value>, @ViewBuilder options: () -> Options
-  ) -> some View {
-    HStack {
-      Text(title).accessibilityHidden(true)
-      Spacer()
-      // The closed control shows only the name, without the menu item's symbol.
-      Picker(selection: selection, content: options) {
-        Text(title)
-      } currentValueLabel: {
-        Text(value)
-      }
-      .labelsHidden().fixedSize().buttonStyle(.borderless)
-      .background(alignment: .trailing) {
-        Circle().fill(Color.primary.opacity(0.08)).frame(width: 18, height: 18)
-      }
-    }
-  }
-
   @ViewBuilder private func profileGroups(_ mail: MacMail) -> some View {
     let profiles = mail.profiles
     // A Profile removed elsewhere leaves the first one selected.
@@ -515,7 +519,7 @@ private struct DesktopSettings: View {
       catalog.text("profiles.settings.device"),
       footer: catalog.text("profiles.settings.deviceFooter")
     ) {
-      choice(
+      settingsChoice(
         catalog.text("profiles.startup"), value: profiles.name(startup), selection: $startup
       ) {
         ForEach(profiles.list, id: \.id) { Text(profiles.name($0.id)).tag($0.id) }
@@ -546,7 +550,7 @@ private struct DesktopSettings: View {
           // A rename elsewhere, or another chosen Profile, starts from the listed name.
           .id([profile.id, name]).foregroundStyle(colors.secondary)
         }
-        choice(
+        settingsChoice(
           catalog.text("profiles.color"), value: colorName,
           selection: Binding(get: { color }, set: { restyle(profile.id, color: $0) })
         ) {
@@ -558,7 +562,7 @@ private struct DesktopSettings: View {
             }.tag(each)
           }
         }.disabled(profiles.saving)
-        choice(
+        settingsChoice(
           catalog.text("profiles.icon"), value: iconName,
           selection: Binding(get: { icon }, set: { restyle(profile.id, icon: $0) })
         ) {
@@ -603,7 +607,7 @@ private struct DesktopSettings: View {
       catalog.text("reading.received"), footer: catalog.text("reading.footer_mac"), separator: .top
     ) {
       let percent = MessageZoom(zoom).percent
-      choice(
+      settingsChoice(
         catalog.text("reading.zoom_mac"),
         value: catalog.text("reading.percent", values: ["value": percent.formatted()]),
         selection: Binding(get: { percent }, set: { zoom = $0 })
@@ -640,7 +644,7 @@ private struct DesktopSettings: View {
       AppearancePage(catalog: catalog, regular: true, list: mail?.writing.list("default"))
     } else if selection == "language" {
       group(catalog.text("language.title"), footer: catalog.text("language.detail")) {
-        choice(
+        settingsChoice(
           catalog.text("language.title"),
           value: catalog.languages.first { $0.code == language }?.name
             ?? catalog.text("language.systemDefault"),
@@ -724,7 +728,8 @@ private struct DesktopSettings: View {
             if !rows.isEmpty {
               Text(catalog.text("settings.sections." + section))
                 .font(.subheadline.weight(.semibold)).foregroundStyle(colors.secondary)
-                .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+                .padding(.bottom, 4)
+                .frame(maxWidth: .infinity, minHeight: 28, alignment: .bottomLeading)
                 .padding(.leading, 8).accessibilityAddTraits(.isHeader)
               ForEach(rows, id: \.0) { name, symbol in row(name, symbol) }
             }
@@ -738,7 +743,7 @@ private struct DesktopSettings: View {
     } detail: {
       ScrollView {
         VStack(spacing: 8) { groups }
-          .padding(.leading, selection == "reading" ? MailSpacing.m : 20)
+          .padding(.leading, selection == "reading" || writingOrAppearance ? MailSpacing.m : 20)
           .padding(.trailing, 24).padding(.top, 12).padding(.bottom, 24)
       }
       .background(colors.content.ignoresSafeArea())
@@ -746,7 +751,7 @@ private struct DesktopSettings: View {
       .toolbar {
         ToolbarItem(placement: .navigation) {
           Text(title(selection)).font(.title3.weight(.semibold))
-            .padding(.leading, 16).padding(.top, 12)
+            .padding(.leading, writingOrAppearance ? 8 : 16).padding(.top, 12)
         }.sharedBackgroundVisibility(.hidden)
       }
     }

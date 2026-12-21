@@ -275,6 +275,8 @@
     "saveFailed": "The language wasn’t changed. Choose it again."
   },
   "native": {
+    "previewLines_one": "{{count}} line",
+    "previewLines_other": "{{count}} lines",
     "app": "Unwired Mail",
     "hide": "Hide Unwired Mail",
     "quit": "Quit Unwired Mail",

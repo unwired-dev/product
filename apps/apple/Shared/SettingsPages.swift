@@ -25,7 +25,8 @@
           Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(colors.secondary)
             .frame(height: 24, alignment: .bottom).padding(.leading, MailSpacing.m)
             .accessibilityAddTraits(.isHeader)
-          VStack(spacing: 0) { content }
+          VStack(alignment: .leading, spacing: 0) { content }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, MailSpacing.m)
             .background(colors.quiet, in: .rect(cornerRadius: MailRadius.card))
         #endif
@@ -68,8 +69,11 @@
             Text(title)
             Spacer()
             if let detail { Text(detail).foregroundStyle(MailColors(scheme: scheme).secondary) }
-            if selected != false {
-              Image(systemName: selected == nil ? "chevron.right" : "checkmark")
+            if selected == nil {
+              Image(systemName: "chevron.right").font(.footnote.weight(.semibold))
+                .frame(width: 8).foregroundStyle(.tertiary).accessibilityHidden(true)
+            } else if selected == true {
+              Image(systemName: "checkmark")
                 .foregroundStyle(MailColors(scheme: scheme).secondary).accessibilityHidden(true)
             }
           }.frame(minHeight: 40).contentShape(.rect)
@@ -86,7 +90,7 @@
       switch choice {
       case .density(let value): catalog.text("listDensity." + value.rawValue)
       case .previewLines(0): catalog.text("previewLines.none")
-      case .previewLines(let count): catalog.text("previewLines.lines", count: count)
+      case .previewLines(let count): catalog.text("native.previewLines", count: count)
       default: ""
       }
     }
@@ -135,8 +139,8 @@
               title: catalog.text("previewLines.group"), regular: regular,
               footer: catalog.text("previewLines.footer")
             ) {
-              Picker(
-                catalog.text("previewLines.title"),
+              settingsChoice(
+                catalog.text("previewLines.title"), value: label(.previewLines(list.previewLines)),
                 selection: Binding(
                   get: { list.previewLines }, set: { list.choose(.previewLines($0)) }
                 )
@@ -188,8 +192,8 @@
     private let actionHeight: CGFloat = 28
     private let editorPadding: CGFloat = 14
     private let subjectHeight: CGFloat = 30
-    private let formatSpacing: CGFloat = 5
-    private let formatWidth: CGFloat = 32
+    private let formatSpacing: CGFloat = 4
+    private let formatWidth: CGFloat = 28
     private let formatHeight: CGFloat = 28
     private let actionInset = MailSpacing.m
     private let actionSpacing = MailSpacing.s
@@ -512,6 +516,7 @@
     let profiles: [(id: String, name: String)]
     #if os(macOS)
       let host: DesktopWindow
+      @State private var variableFrame = CGRect.zero
     #endif
     @State private var shelf: WritingSettings.Shelf?
     @State private var original: Draft.Template?
@@ -746,13 +751,22 @@
           actionLabel("templates.insertVariable", icon: "curlybraces")
         }
       #else
-        Menu {
-          ForEach(names, id: \.self) { variable in
-            Button(variable) { document.insert(variable) }
-          }
-        } label: {
-          actionLabel("templates.insertVariable", icon: "curlybraces")
+        let open = {
+          UnwiredMac.shared.showVariables(names, for: document, in: host, above: variableFrame)
         }
+        let title = catalog.text("templates.insertVariable")
+        Button(title, action: open)
+          .onGeometryChange(for: CGRect.self) {
+            $0.frame(in: .global)
+          } action: {
+            variableFrame = $0
+          }
+          .accessibilityRepresentation {
+            Menu(title) {
+            } primaryAction: {
+              open()
+            }
+          }
       #endif
     }
 
