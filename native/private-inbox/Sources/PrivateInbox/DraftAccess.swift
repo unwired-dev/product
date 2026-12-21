@@ -595,14 +595,16 @@ extension DraftAccess {
 
 extension DraftAccess {
   // A default can require renewed authorization and have no active mailbox worker.
-  public func defaultSenders() throws -> [String: (connection: String, address: String)] {
+  public func defaultSenders() throws -> [String: (
+    connection: String, address: String, isAlias: Bool
+  )] {
     struct Preferences: Decodable { let sending: [ProfileSendingRecord]? }
     try validate()
     let saved = try store.saved()
     guard let data = saved.profiles,
       let sending = try JSONDecoder().decode(Preferences.self, from: data).sending
     else { return [:] }
-    var defaults = [String: (connection: String, address: String)]()
+    var defaults = [String: (connection: String, address: String, isAlias: Bool)]()
     for mailbox in saved.connections {
       let profile = try store.profile(of: mailbox, saved: saved)
       guard let identity = sending.first(where: { $0.profile == profile })?.identity,
@@ -612,7 +614,9 @@ extension DraftAccess {
         try store.publishedVault().ring.identifier("mailbox", mailbox.receipt.account)
           == identity.record
       else { continue }
-      defaults[profile] = (mailbox.id, identity.address)
+      defaults[profile] = (
+        mailbox.id, identity.address, identity.address != mailbox.receipt.address
+      )
     }
     return defaults
   }

@@ -202,6 +202,7 @@ struct InboxFilter: Equatable {
   private let transfer: (@Sendable () -> any RemoteImages)?
   private let preferences: PreferenceStore?
   private var defaultSenders: [String: Draft.Sender] = [:]
+  private var defaultAliases: [String: Draft.Sender] = [:]
   private var senderRevisions: [String: String]? = [:]
   public var senderRevision: String? { senderRevisions?[activeProfile] }
   private var aliases: [MailboxScope: [Draft.Sender]] = [:]
@@ -364,6 +365,7 @@ struct InboxFilter: Equatable {
     else { return }
     if outbox == nil {
       defaultSenders[activeProfile] = choice.sender
+      defaultAliases[activeProfile] = nil
     } else {
       synchronize(.chooseSender(scope, address: choice.sender.address, replacing: revision))
     }
@@ -480,8 +482,11 @@ struct InboxFilter: Equatable {
     updateDefaults(defaultSenders, revisions: [:])
   }
 
-  public func updateDefaults(_ values: [String: Draft.Sender], revisions: [String: String]?) {
+  public func updateDefaults(
+    _ values: [String: Draft.Sender], revisions: [String: String]?, aliasProfiles: Set<String> = []
+  ) {
     defaultSenders = values
+    defaultAliases = values.filter { aliasProfiles.contains($0.key) }
     senderRevisions = revisions
     for item in connections {
       let scope = item.worker.scope
@@ -841,12 +846,15 @@ struct InboxFilter: Equatable {
           }
         }
         let profile = connection.profile
+        // All Inboxes can use a synced alias while its mailbox waits for authorization.
+        let alias = defaultAliases[profile]
         let session: DraftSession
         if let id {
           session = try await drafts.open(id: id, profile: profile, restoring: recovering)
         } else {
           guard let draft else { return }
-          let signed = writing?.signing(draft, in: profileMailboxes) ?? draft
+          let signed =
+            writing?.signing(draft, in: profileMailboxes, isAlias: { $0 == alias }) ?? draft
           let value = try await drafts.create(signed, profile: profile)
           session = try await drafts.open(id: value.draft.id, profile: profile)
         }
@@ -859,7 +867,8 @@ struct InboxFilter: Equatable {
           undo = try await outbox.admit(revision, profile: profile)
         }
         if let writing {
-          composer?.use(writing, profile: profile, connections: profileMailboxes)
+          composer?.use(
+            writing, profile: profile, connections: profileMailboxes, isAlias: { $0 == alias })
         }
         composer?.mobileOwner = self
         composer?.onKeepEditing = { [weak self] in self?.pending = nil }

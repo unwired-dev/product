@@ -245,6 +245,58 @@ private let sender = Draft.Sender(
     return model
   }
 
+  @Test(.timeLimit(.minutes(1)), arguments: [false, true]) @MainActor
+  func mobileDefaultSignatureAcrossAuthorization(alias: Bool) async throws {
+    _ = NSApplication.shared
+    let vault = DeliveryFixture()
+    let profile = "personal"
+    let primary = Draft.Sender(connection: "locked", address: "from@example.org")
+    let chosen =
+      alias ? Draft.Sender(connection: primary.connection, address: "alias@example.org") : primary
+    let active = InboxConnection(
+      address: "active@example.org", worker: MailboxWorker(mailbox: vault.server, profile: profile)
+    ) {}
+    let drafts = DraftRepository(vault)
+    let signature = Draft.paragraphs("Thanks")
+    let encoded = String(decoding: try JSONEncoder().encode(signature), as: UTF8.self)
+    let settings = WritingSettings(
+      preferences: PreferenceStore(ScenarioPreferences(), account: vault.server.scope.account),
+      templates: TemplateFixture().store
+    ) { _, address in
+      #expect(!alias && address == primary.address)
+      return (encoded, 1)
+    }
+    func scene(_ connections: [InboxConnection]) -> MobileScene {
+      let scene = MobileScene(
+        connections: connections, drafts: drafts, outbox: nil, catalog: InterfaceCatalog(),
+        writing: settings)
+      scene.updateDefaults([profile: chosen], revisions: [:], aliasProfiles: alias ? [profile] : [])
+      scene.navigate(.allInboxes)
+      return scene
+    }
+    let before = scene([active])
+    before.open()
+    try await waitUntil { !before.opening }
+    let initial = try #require(before.composer)
+    #expect(initial.draft.from == chosen.address && initial.draft.signature == nil)
+    #expect(initial.signatureUnavailable == !alias)
+    #expect((initial.draft.signaturePending == true) == !alias)
+    let id = initial.draft.id
+    before.retire()
+
+    let mailbox = IMAPFixture(account: vault.accountID, connection: primary.connection.rawValue)
+    let unlocked = InboxConnection(
+      address: primary.address, worker: MailboxWorker(mailbox: mailbox, profile: profile)
+    ) {}
+    let after = scene([active, unlocked])
+    defer { after.retire() }
+    after.open(id: id)
+    try await waitUntil { !after.opening }
+    let reopened = try #require(after.composer)
+    #expect(!reopened.signatureUnavailable && reopened.draft.signaturePending == nil)
+    #expect(reopened.draft.signature == (alias ? nil : signature))
+  }
+
   @Test @MainActor func defaultAliasStaysUnsignedThroughMailboxAuthorization() async throws {
     let vault = DeliveryFixture()
     let scope = vault.server.scope

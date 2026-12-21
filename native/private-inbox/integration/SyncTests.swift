@@ -1229,6 +1229,8 @@ extension PrivateInboxTests {
     try store.save(saved)
     let sender = try #require(drafts.defaultSenders()["default"])
     #expect(sender.connection == local.id.rawValue && sender.address == address)
+    #expect(sender.isAlias == alias)
+    #expect(try adapter.defaultSenders(account: active.account)["default"]?.isAlias == alias)
     saved.update(local.id.rawValue) { $0.epoch = "replacement" }
     try store.save(saved)
     #expect(throws: PrivateInboxError.mailboxInvalidated) { try drafts.defaultSenders() }

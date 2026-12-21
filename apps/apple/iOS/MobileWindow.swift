@@ -21,10 +21,13 @@
       private(set) var recoveryKey: String?
       struct Sending: Equatable {
         let values: [String: Draft.Sender]
+        let aliasProfiles: Set<String>
         let revisions: [String: String]
 
         init(_ adapter: AppleSession, account: MailboxScope.Account) throws {
-          values = try adapter.defaultSenders(account: account).mapValues {
+          let defaults = try adapter.defaultSenders(account: account)
+          aliasProfiles = Set(defaults.filter { $0.value.isAlias }.keys)
+          values = defaults.mapValues {
             Draft.Sender(connection: $0.connection, address: $0.address)
           }
           revisions = try adapter.senderRevisions(account: account)
@@ -321,7 +324,9 @@
         .onChange(of: installation.runtime.map(ObjectIdentifier.init), initial: true) { load() }
         .onChange(of: installation.sending) {
           let sending = installation.sending
-          scene?.updateDefaults(sending?.values ?? [:], revisions: sending?.revisions)
+          scene?.updateDefaults(
+            sending?.values ?? [:], revisions: sending?.revisions,
+            aliasProfiles: sending?.aliasProfiles ?? [])
         }
         .onChange(of: installation.ready) { route() }
         .alert(catalog.text("notifications.changeFailed"), isPresented: $notificationFailed) {
@@ -456,7 +461,8 @@
             writing: session.writingSettings(for: active.account, adapter: adapter),
             pins: try installation.pins(for: first.scope.account, using: adapter),
             savePDF: saveMessagePDF, transfer: { AppleRemoteImages() })
-          scene?.updateDefaults(sending.values, revisions: sending.revisions)
+          scene?.updateDefaults(
+            sending.values, revisions: sending.revisions, aliasProfiles: sending.aliasProfiles)
         } catch {
           session.reporting.record(MailboxFailure.unavailable)
           unavailable = true
