@@ -633,7 +633,9 @@ private struct WorkflowPreferences {
           let ownWrite = Self.sameEdit(local["sent"], incoming)
           if ownWrite { local["base"] = incoming }
           if !sameBase && !ownWrite {
-            local["conflict"] = incoming
+            if incoming["deviceKind"] != nil || !Self.sameEdit(local["conflict"], incoming) {
+              local["conflict"] = incoming
+            }
             fields[key] = local
             continue
           }
