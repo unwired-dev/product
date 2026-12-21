@@ -1087,6 +1087,9 @@ decides for what cannot be customized in a provided control:
     and y216 (3556:19467, 3556:19704), respectively.
   - Writing tools is about 250pt wide on iPhone (279:21233, 279:21622) and
     225pt on iPad (295:53030, 295:53643). Both frames draw it 280pt wide.
+    SwiftUI leaves about 21pt between groups where the frames show an 11pt
+    divider. Single-line rows measure 42pt on iPhone and 38pt on iPad
+    against 44pt in the frames.
     **Break into Paragraphs** wraps, and on iPhone with the keyboard open,
     **Make More Neutral** scrolls into view.
 - **Swift Generate a Draft prompt:** the iPhone sheet uses the 156pt detent

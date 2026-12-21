@@ -121,7 +121,9 @@
           if !review.translates || review.target != nil {
             HStack(spacing: MailSpacing.xs) {
               Image(systemName: "cpu").font(.caption)
-                .dynamicTypeSize(...DynamicTypeSize.large).accessibilityHidden(true)
+                .dynamicTypeSize(...DynamicTypeSize.large)
+                .frame(width: regular && type.isAccessibilitySize ? 10.8 : nil)
+                .accessibilityHidden(true)
               Text(review.marker(catalog))
             }
             .font(type.isAccessibilitySize ? .system(size: 18 * type.reviewScale) : .caption)
