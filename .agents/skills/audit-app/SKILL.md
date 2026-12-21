@@ -1,6 +1,6 @@
 ---
 name: audit-app
-description: Audit the running Expo, React Native macOS and Swift apps on the latest main for design differences, broken usage, animation, optimistic UI and debounce faults. Use when asked to audit the app, or when a scheduled or webhook run asks for a post-merge or full audit. Do not use to review a PR or fix a finding.
+description: Audit the running Expo, React Native macOS and Swift apps on the latest main for design differences, broken usage, composer and gesture faults, animation, optimistic UI and debounce faults. Use when asked to audit the app, or when a scheduled or webhook run asks for a post-merge or full audit. Do not use to review a PR or fix a finding.
 ---
 
 # Audit app
@@ -34,6 +34,9 @@ these limits to delegates and linked procedures too.
 4. List every screen and state to visit, per client, platform and appearance.
    For an incremental run, take the screens the change can reach. Record the list
    in the report: each row ends as checked, not checked with a reason, or not ported.
+5. Add the [composer journey](composer.md) on every run, on iPhone, iPad and Mac
+   for each client family with a client in scope: Expo with React Native macOS,
+   and Swift.
 
 ## 2. Build with mock mail
 
@@ -56,11 +59,21 @@ A failed build is a finding. Continue with the clients that built.
 
 Run the selected client’s mock journeys within those limits, then use the
 listed screens as a person would. Open, go back, type, cancel, undo, rotate and
-relaunch. Capture each state in Light and Dark. Look for:
+relaunch. Then run the [composer journey](composer.md) to its last step.
+Capture each state in Light and Dark. Look for:
 
 - **Design:** pair captures with their approved frames and have the
   [design judge](../../../docs/agents/design-judge.md) measure them. Stop at its findings.
 - **Usage:** covered or dead controls, wrong results, lost input, unreadable text.
+- **Gestures:** on every row, message, field and control of a listed screen, use
+  each gesture its platform offers: long press, secondary click with an iPad
+  pointer, right-click and Control-click on the Mac, swipes (row actions, the
+  leading-edge Back, sheet dismissal, pull to refresh), drag and drop, hover,
+  double-click, keyboard shortcuts and menu bar commands. A menu matches the
+  items and order of the docs, such as [context menus](../../../docs/gmail-inbox.md#organizing-mail),
+  and the frames. Each item, gesture and shortcut gives the same result as its
+  button, and a gesture cancelled halfway changes nothing. A gesture the docs or
+  frames call for that does nothing is a finding.
 - **Animation:** review recordings for missing transitions, jumps and stalls.
   Report repeatable simulator symptoms with timestamps. Mark physical-device
   smoothness as not checked unless measured on hardware.
@@ -89,8 +102,8 @@ screen or command that does not exist yet goes under Not ported, with its step o
 ## 5. Report
 
 Write `~/Library/Application Support/unwired-audit/<commit>/REPORT.md` alongside
-the captures outside the temporary checkout with the scope table, then Confirmed,
-Already tracked, Not ported and Not checked. Each confirmed finding has its
+the captures outside the temporary checkout with the scope table and the
+composer matrix, then Confirmed, Already tracked, Not ported and Not checked. Each confirmed finding has its
 severity, client, platform, appearance, steps, expected and actual result, frame
 node and capture path where applicable. Cite the relevant code and label unknown causes.
 
