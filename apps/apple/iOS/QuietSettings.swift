@@ -292,7 +292,7 @@
 
     @ViewBuilder func versions(regular: Bool) -> some View {
       version(otherName, choice: other, edit: otherEdit, regular: regular)
-      Divider()
+      if case .quietUntil = other { Divider() }
       version(
         text("notifications.local_" + device.rawValue), choice: selection.choice,
         edit: edit, regular: regular)
@@ -315,6 +315,7 @@
         detail: changed, regular: regular
       ) {
         Text(quietValue(choice, regular: false, comparing: true))
+          .multilineTextAlignment(.trailing)
           .fixedSize(horizontal: false, vertical: true)
       }
       if profile && !regular {
@@ -353,14 +354,21 @@
     var body: some View {
       HStack(alignment: .top, spacing: regular ? 11 : 10) {
         Image(systemName: regular ? "exclamationmark.triangle.fill" : "clock.arrow.circlepath")
-          .font(regular ? .body : .title3)
+          .font(regular ? .subheadline : .body)
           .foregroundStyle(regular ? colors.warning : colors.secondary)
           .frame(width: regular ? 21 : 24, height: regular ? 21 : 24).accessibilityHidden(true)
         VStack(alignment: .leading, spacing: MailSpacing.m) {
           VStack(alignment: .leading, spacing: 2) {
-            Text(conflict.title).fontWeight(.semibold).foregroundStyle(colors.primary)
-              .lineHeight(.multiple(factor: regular ? 19 / 15 : 22 / 17))
-              .accessibilityAddTraits(.isHeader)
+            if regular {
+              Text(conflict.title).fontWeight(.semibold).foregroundStyle(colors.primary)
+                .lineHeight(.multiple(factor: 19 / 15))
+                .accessibilityAddTraits(.isHeader)
+            } else {
+              FilledText(
+                text: conflict.title, style: .body,
+                font: .systemFont(ofSize: 17, weight: .semibold),
+                lineHeight: 22, color: colors.primary, isHeader: true)
+            }
             Text(text("notifications.conflictDetail")).font(.footnote)
               .lineHeight(.multiple(factor: (regular ? 17 : 18) / 13))
               .foregroundStyle(colors.secondary)
