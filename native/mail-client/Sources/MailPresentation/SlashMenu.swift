@@ -6,7 +6,8 @@
   struct SlashMenu {
     struct Row: Equatable {
       let kind: Draft.Block.Kind?
-      let title, icon, marker: String
+      let title, marker: String
+      var icon: String = ""
       var writing: WritingCommand?
 
       var heading: String? {
@@ -42,17 +43,15 @@
       ]
       var options = blocks.map { kind, icon, marker in
         let key = kind == .paragraph ? "drafts.slashMenu.text" : "drafts.blocks." + kind.rawValue
-        return Row(kind: kind, title: catalog.text(key), icon: icon, marker: marker)
+        return Row(kind: kind, title: catalog.text(key), marker: marker, icon: icon)
       }
       options.append(
         Row(
-          kind: nil, title: catalog.text("drafts.slashMenu.attachFile"), icon: "paperclip",
-          marker: ""))
+          kind: nil, title: catalog.text("drafts.slashMenu.attachFile"), marker: "",
+          icon: "paperclip"))
       for command in writing {
         options.append(
-          Row(
-            kind: nil, title: command.title(catalog),
-            icon: command.symbol, marker: "", writing: command))
+          Row(kind: nil, title: command.title(catalog), marker: "", writing: command))
       }
       rows = options.filter { query.matches($0.title) }
       guard !rows.isEmpty else { return nil }
@@ -151,7 +150,8 @@
                   if row.icon.hasPrefix("H") {
                     Text(verbatim: row.icon).font(.caption.weight(.semibold))
                   } else {
-                    Image(systemName: row.icon).font(.subheadline)
+                    Image(systemName: row.writing?.symbol(in: scheme) ?? row.icon)
+                      .font(.subheadline)
                   }
                 }
                 .foregroundStyle(

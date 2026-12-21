@@ -20,7 +20,7 @@
       }
     }
 
-    var symbol: String {
+    func symbol(in scheme: ColorScheme) -> String {
       switch self {
       case .generate: "square.and.pencil"
       case .reply: "arrowshape.turn.up.left"
@@ -30,7 +30,8 @@
       case .edit(.paragraphs): "text.alignleft"
       case .edit(.expand): "arrow.up.and.down.text.horizontal"
       case .edit(.shorten): "arrow.down.and.line.horizontal.and.arrow.up"
-      case .edit(.friendly): "face.smiling.inverse"
+      // The filled and outlined faces swap appearances in Dark Mode.
+      case .edit(.friendly): scheme == .dark ? "face.smiling" : "face.smiling.inverse"
       case .edit(.neutral): "face.dashed"
       }
     }
@@ -83,6 +84,7 @@
     let catalog: InterfaceCatalog
     @Binding var promptText: String
     let regular: Bool
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
       if model.offersWriting {
@@ -91,7 +93,7 @@
             Section {
               ForEach(group, id: \.self) { command in
                 if command != .reply || model.offersReply {
-                  Button(command.title(catalog), systemImage: command.symbol) {
+                  Button(command.title(catalog), systemImage: command.symbol(in: scheme)) {
                     model.write(command)
                   }.disabled(!available(command))
                 }
