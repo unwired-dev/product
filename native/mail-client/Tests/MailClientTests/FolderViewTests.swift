@@ -119,6 +119,29 @@
       try await checkWindows(worker, showing: "Label_2", opening: others)
     }
 
+    @Test func unifiedArchiveKeepsItsGmailView() async throws {
+      let worker = try await gmailWithLabels()
+      let first = try await worker.open(profile: "personal")
+      _ = try await worker.folder("Label_1", in: first)
+      let browsing = try await worker.open(profile: "personal")
+      _ = try await worker.folder("ARCHIVED", in: browsing)
+      let archive = try window(worker, folder: "ARCHIVED")
+      archive.go(.unified(.archive))
+      let watch = Task { await archive.observe() }
+      defer { watch.cancel() }
+      try await waitUntil { archive.model.snapshot?.rows.count == 1 }
+      // The row is outside the Inbox and its own label has never been opened.
+      for index in 3...9 { _ = try await worker.folder("Label_\(index)", in: browsing) }
+      try await waitUntil { archive.unread[worker.scope.connection.id]?["Label_9"] == 0 }
+      #expect(archive.model.snapshot?.rows.map(\.message.id) == ["1"])
+      watch.cancel()
+      await watch.value
+      _ = try await worker.folder("Label_3", in: browsing)
+      #expect(await worker.published?.views?.contains { $0.label == "ARCHIVED" } == false)
+      await worker.close(first)
+      await worker.close(browsing)
+    }
+
     @Test func microsoftKeepsTheFolderInTheOtherWindow() async throws {
       let store = try Outlook()
       defer { Task { await store.close() } }
@@ -131,6 +154,24 @@
       let others = labels.filter { $0.name.hasPrefix("Project ") }.map(\.id)
       try #require(others.count == 8)
       try await checkWindows(worker, showing: travel, opening: others)
+
+      // All Mail shows all eight saved project folders and the newly opened Travel folder.
+      let all = try window(worker, folder: travel)
+      all.go(.unified(.all))
+      let watch = Task { await all.observe() }
+      defer { watch.cancel() }
+      try await waitUntil { all.model.snapshot != nil }
+      let browsing = try await worker.open(profile: "personal")
+      _ = try await worker.folder(travel, in: browsing)
+      try await waitUntil {
+        all.model.snapshot?.rows.contains { $0.message.subject == "Trip" } == true
+      }
+      #expect(await worker.published?.views?.count == 9)
+      watch.cancel()
+      await watch.value
+      try await worker.refresh(allowBackfill: { false })
+      #expect(await worker.published?.views?.count == 8)
+      await worker.close(browsing)
     }
 
     private func checkWindows(

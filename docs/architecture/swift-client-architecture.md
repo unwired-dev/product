@@ -1315,8 +1315,9 @@ most recently opened and reads it from the provider unless the connection is cac
 as React Native's `openView` does
 ([#4475](https://github.com/unwired-dev/product/issues/4475)). The read is a
 synchronization of the connection, so it joins a refresh under way rather than running
-beside it. Each connection keeps every Gmail or Microsoft view its windows show and
-fills the remaining places up to eight with the most recently opened views. If windows
+beside it. Each connection keeps every Gmail or Microsoft view its windows show,
+including the folders shown together in a Unified Mailbox. It fills the remaining
+places up to eight with the most recently opened views. If windows
 show more than eight distinct views, the next synchronization after a window closes or
 changes views drops any extras. Synchronization updates the saved views without changing
 their opening order

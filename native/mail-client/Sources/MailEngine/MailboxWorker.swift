@@ -109,7 +109,7 @@ public actor MailboxWorker {
   let owner: MailboxOwner
   private let now: @Sendable () -> Int64
   private var windows: [UUID: AsyncStream<Snapshot>.Continuation] = [:]
-  private var shownViews = [UUID: String]()
+  private var shownViews = [UUID: MailView]()
   private let viewOpenings = WaitLine()
   private var bodyObservers = [UUID: @Sendable () -> Void]()
   private var searches = [UUID: UUID]()
@@ -1521,7 +1521,7 @@ extension MailboxWorker {
       ["ARCHIVE", "TRASH", "SPAM", "SENT"].contains(label)
         || published?.labels?.contains(where: { $0.id == label }) == true
     else { throw MailboxFailure.invalidated }
-    shownViews[inbox.id] = label
+    shownViews[inbox.id] = .folder(connection: scope.connection.id, name: label)
     let (base, _) = try await read(displayOnly: true)
     if !base.cacheOnly { try await synchronizeGraph(graph, started: "", requested: label) }
     let (_, state) = try await read(displayOnly: true)
@@ -1532,10 +1532,18 @@ extension MailboxWorker {
     }
   }
 
-  // Shown views count towards the eight. Only distinct views still in the catalog take a place.
+  func retainUnified(_ role: MailView.Role, in inbox: Inbox) {
+    guard imap == nil, windows[inbox.id] != nil else { return }
+    shownViews[inbox.id] = .unified(role)
+  }
+
+  // Resolve unified roles against the current catalog. Microsoft All Mail can show several
+  // folders at once. Only distinct views still in the cache count towards the eight.
   private func trimViews(_ state: inout InboxState) {
     guard let views = state.views, views.count > 8 else { return }
-    let shown = Set(shownViews.values).intersection(views.map(\.label))
+    let roles = Set(roles.values)
+    let folders = shownViews.values.flatMap { state.route($0, roles: roles, choices: [:]) }
+    let shown = Set(folders).intersection(views.map(\.label))
     var spare = 8 - shown.count
     state.views = views.filter { view in
       if shown.contains(view.label) { return true }
@@ -1565,15 +1573,15 @@ extension MailboxWorker {
   // reads free to join a refresh already under way.
   private func selectView(_ label: String, in inbox: Inbox) async throws -> Bool {
     guard windows[inbox.id] != nil, label != "INBOX" else { throw MailboxFailure.invalidated }
-    shownViews[inbox.id] = label
+    let view = MailView.folder(connection: scope.connection.id, name: label)
+    shownViews[inbox.id] = view
     return try await viewOpenings.run {
-      let view = MailView.folder(connection: scope.connection.id, name: label)
       let (base, saved, coverage) = try await savedState(view, in: inbox)
       guard !coverage.dropped else { throw MailboxFailure.invalidated }
       guard !base.cacheOnly else { return false }
       if saved.views?.first?.label != label {
         try await update { state in
-          guard shownViews[inbox.id] == label,
+          guard shownViews[inbox.id] == view,
             state.route(view, roles: Set(roles.values), choices: [:]) == [label]
           else { throw MailboxFailure.invalidated }
           try promote(label, in: &state)
