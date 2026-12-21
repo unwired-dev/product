@@ -785,10 +785,20 @@ Each mobile attempt uses a fresh iOS 27 Simulator (`ios` selects iPhone,
 `ipad` selects iPad). If Xcode loses the booted destination before tests start,
 the runner reuses the build and tries once more on a new Simulator. The same
 single retry covers a missing testmanagerd socket, a CoreSimulator disconnect
-or a successful exit with zero tests. Test failures are final. The runner
-removes its Simulators and build directory and keeps the logs and results in
-`artifacts/private-inbox/`. The Native storage checks job runs the iPhone suite
-and uploads its evidence. Run all three hosts for [Swift Gmail qualification](architecture/swift-client-architecture.md#gmail-beta-qualification).
+or a successful exit with zero tests. Test failures are final.
+
+Simulator setup and Xcode test session startup each have a 12-minute limit.
+If Xcode stalls before the test run starts, the same single retry applies.
+The startup timer stops when tests begin. Xcode still enforces the 120-second
+test allowance. The build, setup, tests and retries share a 50-minute budget,
+leaving time for cleanup and evidence upload. On timeout the runner stops the
+command's process group and cleans up its own Simulator and build directory.
+
+The Native storage checks job runs the iPhone suite and uploads logs and result
+bundles from `artifacts/private-inbox/` even on failure. Check `progress.log`
+for UTC stage times and the last test name, then inspect the matching
+`test-N.log` and `result-N.xcresult`. If Xcode never finished writing a
+bundle, its `Staging` directory may still contain session diagnostics. Run all three hosts for [Swift Gmail qualification](architecture/swift-client-architecture.md#gmail-beta-qualification).
 
 The existing mobile XCTest journey now marks a message read, terminates the app,
 relaunches the packaged binary and verifies the restored read state on iPhone and
