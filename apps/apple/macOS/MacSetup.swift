@@ -361,6 +361,7 @@
           }
         }
         .padding(MailSpacing.xxl).frame(width: 520).frame(minHeight: 329)
+        .presentationBackground { colors.panel.overlay(colors.sheetGlassShade) }
       }
       .onChange(of: host.registering) { if !host.registering { loadPrompt() } }
       .onChange(of: MacRuntime.shared.setupRevision, initial: true) { loadPrompt() }
