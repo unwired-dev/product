@@ -156,7 +156,7 @@
           .fontWeight(regular ? .regular : .semibold).padding(
             .horizontal, regular ? 13.8 : MailSpacing.l
           )
-          .frame(minHeight: regular ? 32.2 : 36)
+          .frame(minWidth: regular ? nil : 93.2, minHeight: regular ? 32.2 : 36)
           .background(colors.quiet, in: .rect(cornerRadius: regular ? 6.9 : 22))
           .touchTarget(height: regular ? 32.2 : 36)
         }.buttonStyle(.plain)
