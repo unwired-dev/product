@@ -83,15 +83,15 @@ import Observation
   func signed(
     _ sender: Draft.Sender, in connections: [InboxConnection], pending: Bool = false
   ) throws -> Draft.Sender {
-    guard
-      let mailbox = connections.first(where: {
-        $0.id?.connection.id == sender.connection && $0.address == sender.address
-      }), let identity = Identity(mailbox)
-    else {
-      // A temporarily missing primary address cannot settle an earlier failed read.
+    // From can gain a mailbox before the composer has a worker for it.
+    guard let mailbox = connections.first(where: { $0.id?.connection.id == sender.connection })
+    else { throw SyncFailure.changed }
+    guard mailbox.address == sender.address else {
+      // A changed primary address cannot settle an earlier failed read.
       if pending { throw SyncFailure.changed }
       return sender
     }
+    guard let identity = Identity(mailbox) else { throw SyncFailure.changed }
     return Draft.Sender(
       connection: sender.connection, address: sender.address,
       signature: try signature(identity).body)

@@ -552,6 +552,19 @@ private final class Receiver: URLProtocol, @unchecked Sendable {
   #expect(missing.signatureUnavailable)
   missing.use(settings, profile: profile, connections: connections)
   #expect(!missing.signatureUnavailable && missing.draft.signature == signature)
+  // The From choices can refresh before the composer's mailbox scopes.
+  let late = try await open(sender.message())
+  let other = Draft.Sender(connection: "other", address: "other@example.org")
+  late.senders.append(other)
+  late.choose(other)
+  #expect(late.signatureUnavailable && late.draft.signaturePending == true)
+  let added = IMAPFixture(account: "account", connection: "other")
+  let mailbox = InboxConnection(
+    address: other.address, worker: MailboxWorker(mailbox: added, profile: profile)
+  ) {}
+  late.use(settings, profile: profile, connections: connections + [mailbox])
+  #expect(!late.signatureUnavailable && late.draft.signature == signature)
+  #expect(late.draft.signaturePending == nil)
   for state: Draft.SignatureEdit? in [.unedited, .edited, .kept, nil] {
     var unsigned = sender.message()
     unsigned.signatureEdit = state

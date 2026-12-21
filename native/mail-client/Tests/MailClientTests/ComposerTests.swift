@@ -2,6 +2,7 @@ import Foundation
 import MailDomain
 @testable import MailEngine
 @testable import MailPresentation
+import MailScenarios
 import Testing
 
 private let sender = Draft.Sender(
@@ -131,14 +132,14 @@ private let sender = Draft.Sender(
   var body = Draft.paragraphs("Hi {First ")
   body[0].spans?[0].marks = [.bold]
   body[0].spans?.append(
-    contentsOf: Draft.paragraphs("Name}\n! {{Full Name}}").flatMap { $0.spans ?? [] })
+    contentsOf: Draft.paragraphs("Name}\n! {{Full Name}} {My Name}").flatMap { $0.spans ?? [] })
   body += Draft.paragraphs("\nRegards")
   let template = try Draft.Template(id: "intro", name: "Intro", subject: "Hello", body: body)
   try forward.insert(template, at: 0)
   #expect(forward.subject == "Fwd: lunch")
-  #expect(forward.body[0].spans?.map(\.text) == ["Hi Mara", "! {{Full Name}}"])
+  #expect(forward.body[0].spans?.map(\.text) == ["Hi Mara", "! {{Full Name}} {My Name}"])
   #expect(forward.body[0].spans?.last?.marks == nil)
-  #expect(forward.body.text == "Hi Mara! {{Full Name}}\n\nRegards")
+  #expect(forward.body.text == "Hi Mara! {{Full Name}} {My Name}\n\nRegards")
   body[1].spans = nil
   #expect(throws: DraftFailure.invalid) {
     try Draft.Template(id: "malformed", name: "Malformed", subject: "", body: body)
@@ -242,6 +243,50 @@ private let sender = Draft.Sender(
       admit: admit)
     model.editor.mount()
     return model
+  }
+
+  @Test @MainActor func senderUndoDoesNotReviveASettledSignatureLookup() async throws {
+    let vault = DeliveryFixture()
+    let scope = vault.server.scope
+    let primary = Draft.Sender(connection: scope.connection.id, address: "from@example.org")
+    let alias = Draft.Sender(connection: primary.connection, address: "alias@example.org")
+    let worker = MailboxWorker(mailbox: vault.server, profile: "personal")
+    let connections = [InboxConnection(address: primary.address, worker: worker) {}]
+    var readable = false
+    let settings = WritingSettings(
+      preferences: PreferenceStore(ScenarioPreferences(), account: scope.account),
+      templates: TemplateFixture().store
+    ) { _, _ in
+      guard readable else { throw SyncFailure.changed }
+      return (nil, nil)
+    }
+    let model = try await openComposer(
+      vault, draft: settings.signing(primary.message(), in: connections), senders: [primary, alias])
+    model.use(settings, profile: "personal", connections: connections)
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 440, height: 500),
+      styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+    window.contentView = model.editor.view
+    let undo = try #require(model.editor.view.undoManager)
+    #expect(model.draft.signaturePending == true)
+    model.choose(alias)
+    #expect(model.draft.signaturePending == nil && !model.signatureUnavailable)
+    model.choose(primary)
+    #expect(model.draft.signaturePending == true)
+    readable = true
+    model.retrySignature()
+    #expect(model.draft.signaturePending == nil && !model.signatureUnavailable)
+    undo.undo()
+    #expect(model.draft.from == primary.address && model.draft.signaturePending == nil)
+    #expect(!model.signatureUnavailable)
+    undo.redo()
+    #expect(model.draft.from == primary.address && model.draft.signaturePending == nil)
+    readable = false
+    model.choose(alias)
+    model.choose(primary)
+    #expect(model.draft.signaturePending == true && model.signatureUnavailable)
   }
 
   // The template menu's rows name their template, so a row inserts it wherever the list puts it.

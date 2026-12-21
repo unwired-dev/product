@@ -23,6 +23,7 @@ import type {
 
 import { slashTools } from '../src/assistance.ts';
 import { createComposerNavigation } from '../src/composer-navigation.ts';
+import { DraftSchema } from '../src/draft-model.ts';
 import {
   acceptRecipient,
   addBodyRecipient,
@@ -1630,6 +1631,14 @@ describe('entering Draft recipients', () => {
     const pending = withSignedSender(started, unreadable);
     expect(pending).not.toHaveProperty('signature');
     expect(pending.signaturePending).toBe(true);
+    const validDraft = Schema.is(DraftSchema);
+    expect(validDraft(pending)).toBe(true);
+    expect(validDraft({ ...pending, signature: home.signature })).toBe(false);
+    for (const signatureEdit of ['edited', 'kept']) {
+      expect(validDraft({ ...pending, signatureEdit })).toBe(false);
+    }
+    const { signatureEdit: _edit, ...legacy } = pending;
+    expect(validDraft(legacy)).toBe(false);
     expect(withIdentitySignature(pending, home)).not.toHaveProperty(
       'signaturePending',
     );

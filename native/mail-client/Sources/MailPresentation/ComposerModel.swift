@@ -20,6 +20,8 @@ import UniformTypeIdentifiers
   var templates: [Draft.Template] { shelf?.templates ?? supplied }
   private var signed: ((Draft.Sender, Bool) throws -> Draft.Sender)?
   private(set) var signatureUnavailable = false
+  // Confirming absence settles older Undo steps for this sender, never a later failed lookup.
+  @ObservationIgnored private var confirmedAbsences = [[String]: Int]()
 
   public func use(_ settings: WritingSettings, profile: String, connections: [InboxConnection]) {
     signed = { try settings.signed($0, in: connections, pending: $1) }
@@ -45,6 +47,9 @@ import UniformTypeIdentifiers
       $0.signaturePending = nil
     }
     signatureUnavailable = draft.signaturePending == true || draft.signature != value.signature
+    if !signatureUnavailable && value.signature == nil {
+      confirmedAbsences[sender.choiceID, default: 0] += 1
+    }
   }
 
   private let admit: (DraftRevision) async throws -> Void
@@ -312,17 +317,20 @@ import UniformTypeIdentifiers
 
   private func undoSender(_ old: Draft, offer: Draft.Sender?) {
     let unavailable = signatureUnavailable
+    let sender = Draft.Sender(connection: old.connection, address: old.from).choiceID
+    let absence = confirmedAbsences[sender]
     editor.view.undoManager?.registerUndo(withTarget: self) { model in
       guard !model.busy, !model.closed, !model.detached else { return }
       model.undoSender(model.draft, offer: model.offered)
+      let settled = old.signaturePending == true && absence != model.confirmedAbsences[sender]
       model.edit {
         $0.connection = old.connection
         $0.from = old.from
         $0.signature = old.signature
         $0.signatureEdit = old.signatureEdit
-        $0.signaturePending = old.signaturePending
+        $0.signaturePending = settled ? nil : old.signaturePending
       }
-      model.signatureUnavailable = unavailable
+      model.signatureUnavailable = unavailable && !settled
       model.offered = offer
     }
   }
