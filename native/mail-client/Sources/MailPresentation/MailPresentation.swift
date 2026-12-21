@@ -32,7 +32,7 @@ import Observation
   #if os(macOS)
     var otherFailure: Bool {
       if case .attention = snapshot?.syncStatus { return true }
-      return notices.actionRejected || failed
+      return notices.actionRejected || failed || snapshot?.recoveryUnavailable == true
     }
 
     private(set) var recoveryReturns = 0

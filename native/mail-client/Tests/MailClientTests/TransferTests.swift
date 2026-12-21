@@ -794,14 +794,30 @@ private func gmailDestination(account: String) async throws -> (Gmail, MailboxWo
     // A folder-scoped Saved Search supplies all workers, then narrows its view.
     let other = InboxModel(workers: [worker, peer], peers: [worker, peer])
     let firstWindow = Task { await all.observe(profile: "personal") }
+    defer { firstWindow.cancel() }
+    try await waitUntil { all.blockedChanges.count == 2 }
+    // The Saved Search can open its listed folder while the other store is locked.
+    await gmail.lock(true)
     let secondWindow = Task {
       await other.observe(
         profile: "personal", view: .folder(connection: peer.scope.connection.id, name: "INBOX"),
         query: "is:unread", observeRecovery: true)
     }
-    defer { firstWindow.cancel(); secondWindow.cancel() }
-    try await waitUntil { all.blockedChanges.count == 2 && other.snapshot != nil }
+    defer { secondWindow.cancel() }
+    try await waitUntil { other.actionFailed }
+    #expect(other.blockedChanges.isEmpty)
+    await gmail.lock(false)
+    await other.reconnect()
     try await waitUntil { other.blockedChanges.count == 2 }
+    #expect(!other.otherFailure)
+    // The same subscription can lose access after opening. Refresh it without a new search.
+    await gmail.lock(true)
+    _ = await worker.savedInbox()
+    try await waitUntil { other.actionFailed && other.blockedChanges.isEmpty }
+    await gmail.lock(false)
+    await other.reconnect()
+    try await waitUntil { all.blockedChanges.count == 2 && other.blockedChanges.count == 2 }
+    #expect(!other.otherFailure)
     let archive = try #require(all.blockedChanges.first { $0.operation == .archive })
     let move = try #require(other.blockedChanges.first { $0.token == transfer })
     #expect(archive.subject == first.message.subject)

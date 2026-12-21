@@ -67,6 +67,7 @@
       "discard": "Discard",
       "retryLabel": "Retry the change to “{{subject}}” in {{mailbox}}",
       "discardLabel": "Discard the change to “{{subject}}” in {{mailbox}}",
+      "announcement": "{{title}}\n{{detail}}",
       "archive": "Couldn’t archive a message",
       "archiveDetail": "{{mailbox}} didn’t confirm archiving “{{subject}}”. Discard shows the message as {{provider}} has it.",
       "retryArchive": "Retrying the archive…",

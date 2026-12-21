@@ -119,6 +119,7 @@ public struct MailboxProjection: Sendable {
   public internal(set) var coverage = [Coverage]()
   // The Mac keeps recovery available across the Profile without widening the list or sync counts.
   package internal(set) var otherConnections = [Coverage]()
+  package var recoveryUnavailable: Bool { otherConnections.contains { $0.failure != nil } }
   package struct Page: Sendable, Equatable {
     let subscription: UUID
     let index: Int
@@ -253,7 +254,7 @@ extension MailboxProjection {
 
   package var needsAttention: Bool {
     if case .attention = syncStatus { return true }
-    return coverage.contains(where: \.blocked)
+    return recoveryUnavailable || coverage.contains(where: \.blocked)
   }
 
   package func canArchive(_ row: Row) -> Bool {

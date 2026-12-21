@@ -28,7 +28,8 @@ public actor SearchCoordinator {
     case rescan(MailboxScope)
     case settled(UUID)
     case snapshot(MailboxWorker.Snapshot)
-    case peer(MailboxProjection.Coverage)
+    case observePeers
+    case peer(MailboxProjection.Coverage, openFailed: Bool = false)
     case older(MailboxProjection.Page)
   }
 
@@ -659,17 +660,8 @@ extension SearchCoordinator {
       // Only a window with recovery notices opens unlisted mailboxes. Other scenes
       // read those folders on demand when the person asks to move a message.
       let unlisted = observeRecovery ? peers + workers.filter { !includes($0, in: view) } : []
-      for worker in unlisted {
-        group.addTask { [profile] in
-          do {
-            let inbox = try await worker.open(profile: profile)
-            for await snapshot in inbox.snapshots { sink.yield(.peer(snapshot.coverage)) }
-            await worker.close(inbox)
-          } catch MailboxFailure.deviceRevoked {
-            sink.yield(.peer(.init(scope: worker.scope, failure: .deviceRevoked)))
-          } catch {}
-        }
-      }
+      var observing = Set<MailboxScope>()
+      if !unlisted.isEmpty { sink.yield(.observePeers) }
       var subscribed = Set<UUID>()
       var pages = max(0, initialPages)
       for await update in updates {
@@ -678,8 +670,29 @@ extension SearchCoordinator {
         let reload: [MailboxScope]
         var changed: MailboxScope?
         switch update {
-        case .peer(let status):
+        case .observePeers:
+          for worker in unlisted {
+            let scope = worker.scope
+            guard observing.insert(scope).inserted else {
+              // An open stream can also lose access to protected storage.
+              if others[scope]?.failure != nil { _ = await worker.savedInbox() }
+              continue
+            }
+            group.addTask { [profile] in
+              do {
+                let inbox = try await worker.open(profile: profile)
+                for await snapshot in inbox.snapshots { sink.yield(.peer(snapshot.coverage)) }
+                await worker.close(inbox)
+              } catch {
+                let failure = error as? MailboxFailure ?? .unavailable
+                sink.yield(.peer(.init(scope: scope, failure: failure), openFailed: true))
+              }
+            }
+          }
+          continue
+        case .peer(let status, let openFailed):
           if status.failure == .deviceRevoked { throw await revoke() }
+          if openFailed { observing.remove(status.scope) }
           others[status.scope] = status
           reload = []
         case .settled(let id):
@@ -787,6 +800,7 @@ extension SearchCoordinator {
   }
 
   public func reconnect() async throws -> [MailboxScope: MailboxFailure] {
+    observer?.yield(.observePeers)
     var failures = [MailboxScope: MailboxFailure]()
     for worker in workers where includes(worker, in: view) {
       try check(request)

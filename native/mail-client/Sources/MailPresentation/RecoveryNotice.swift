@@ -14,7 +14,7 @@
           let text = recoveryText(change)
           guard announcedRecoveries[change.id] != text.title else { continue }
           announcedRecoveries[change.id] = text.title
-          AccessibilityNotification.Announcement(text.title + "\n" + text.detail).post()
+          AccessibilityNotification.Announcement(text.announcement).post()
         }
       }
     }
@@ -29,7 +29,11 @@
       return catalog.text("inbox.statusUpdated", values: ["status": unread, "updated": status])
     }
 
-    func recoveryText(_ change: BlockedChange) -> (title: String, detail: String) {
+    struct RecoveryText {
+      let title, detail, announcement, retryLabel, discardLabel: String
+    }
+
+    func recoveryText(_ change: BlockedChange) -> RecoveryText {
       let source = connections.first { $0.id == change.scope }
       let retrying = change.recovery == .retry
       var values = [
@@ -77,10 +81,14 @@
       if change.operation != .archive {
         if retrying { heading = "retryChange" } else if change.failed { heading = "failedChange" }
       }
-      return (
-        catalog.text("inbox.recovery." + heading, values: values),
-        catalog.text(detail, values: values)
-      )
+      let headline = catalog.text("inbox.recovery." + heading, values: values)
+      let message = catalog.text(detail, values: values)
+      return RecoveryText(
+        title: headline, detail: message,
+        announcement: catalog.text(
+          "inbox.recovery.announcement", values: ["title": headline, "detail": message]),
+        retryLabel: catalog.text("inbox.recovery.retryLabel", values: values),
+        discardLabel: catalog.text("inbox.recovery.discardLabel", values: values))
     }
   }
 
@@ -105,8 +113,8 @@
         .foregroundStyle(retrying ? colors.primary : colors.warning)
         Text(text.detail).foregroundStyle(colors.secondary)
         ViewThatFits(in: .horizontal) {
-          HStack(spacing: MailSpacing.s) { actions }.fixedSize()
-          VStack(alignment: .leading, spacing: MailSpacing.s) { actions }
+          HStack(spacing: MailSpacing.s) { actions(text) }.fixedSize()
+          VStack(alignment: .leading, spacing: MailSpacing.s) { actions(text) }
         }
         .disabled(!inbox.model.canRecover(change))
       }
@@ -121,14 +129,12 @@
       )
     }
 
-    @ViewBuilder private var actions: some View {
-      let mailbox = inbox.title(of: change.scope) ?? inbox.catalog.text("inbox.title")
-      let values = ["subject": change.subject, "mailbox": mailbox]
+    @ViewBuilder private func actions(_ text: MacInbox.RecoveryText) -> some View {
       Button(inbox.catalog.text("inbox.recovery.retry")) { inbox.model.recover(change, .retry) }
-        .accessibilityLabel(inbox.catalog.text("inbox.recovery.retryLabel", values: values))
+        .accessibilityLabel(text.retryLabel)
         .buttonStyle(RecoveryButton(colors: colors))
       Button(inbox.catalog.text("inbox.recovery.discard")) { inbox.model.recover(change, .discard) }
-        .accessibilityLabel(inbox.catalog.text("inbox.recovery.discardLabel", values: values))
+        .accessibilityLabel(text.discardLabel)
         .buttonStyle(RecoveryButton(colors: colors))
     }
   }

@@ -65,6 +65,28 @@
     }
   }
 
+  @Test @MainActor func recoverySpeaksTheStateAndNamesASubjectlessMessage() async throws {
+    let window = Window()
+    defer { window.close() }
+    let worker = await Gmail(count: 1).worker()
+    let mailbox = InboxConnection(address: "pat@example.org", worker: worker) {}
+    let outgoing = try window.outgoing()
+    let inbox = try #require(
+      MacInbox(profile: "personal", connections: [mailbox], outgoing: outgoing))
+    let change = BlockedChange(
+      scope: worker.scope, token: UUID(), subject: "", operation: .archive,
+      recovery: nil, failed: true)
+    let text = inbox.recoveryText(change)
+    #expect(text.retryLabel == "Retry the change to “No subject” in Gmail · pat@example.org")
+    #expect(text.discardLabel == "Discard the change to “No subject” in Gmail · pat@example.org")
+    #expect(text.announcement.hasPrefix("Still couldn’t archive a message\n"))
+    #expect(text.announcement.contains("“No subject”"))
+    #expect(
+      text.announcement
+        == outgoing.catalog.text(
+          "inbox.recovery.announcement", values: ["title": text.title, "detail": text.detail]))
+  }
+
   @Test @MainActor func macDraftsShowOverdueRemindersBeforeUpcomingOnes() async throws {
     let window = Window()
     defer { window.close() }
