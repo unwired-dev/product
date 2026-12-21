@@ -19,13 +19,13 @@ covered, since journeys assert only what they name.
 ## Steps
 
 Do every step in Light and Dark. On iPad, do every step from a regular window,
-then repeat steps 1–3 and 5–8 from a compact one (Slide Over or a narrow Split
-View). A composer keeps the presentation it opened with until it closes, so
-judge each step by the width the composer opened at. Where a build cannot do
-what a step needs, record that part as not checked with the reason and test the
-rest: the Swift iPhone and iPad testing builds keep Drafts in memory and refuse file imports, so
-recovery after relaunch and new files are not checked there, while saving within
-the session and the seeded PDF are.
+then repeat every step from a compact one (Slide Over or a narrow Split View). A
+composer keeps the presentation it opened with until it closes, so judge each
+step by the width the composer opened at. Where a build cannot do what a step
+needs, record that part as not checked with the reason and test the rest: the
+Swift iPhone and iPad testing builds keep Drafts in memory and refuse file
+imports, so recovery after relaunch and new files are not checked there, while
+saving within the session and the seeded PDF are.
 
 1. **Open.** Start a New Message from the Inbox, a Reply, Reply All and Forward
    from the reader, and reopen a saved Draft from Drafts. Check the presentation
