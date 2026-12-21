@@ -204,6 +204,9 @@
     "dark": "Dark",
     "system": "System",
     "detail": "System follows macOS. Increase Contrast and Reduce Transparency apply in every choice.",
+    "conflict": "Another device has a different message list setting. Choose which to keep.",
+    "local": "On this device — {{value}}",
+    "remote": "On the other device — {{value}}",
     "iosDetail": "System follows iOS. Increase Contrast and Reduce Transparency apply in every choice."
   },
   "reading": {

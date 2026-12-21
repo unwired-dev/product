@@ -24,7 +24,31 @@ import Observation
 
   public var choice: PreferenceStore.Choice? { requested ?? saved?.choice }
   public var pending: Bool { saved?.pending == true }
-  public var competing: PreferenceStore.Choice? { saved?.competing }
+  public struct Conflict: Identifiable {
+    public let id: String
+    public let name: String?
+    public let local, remote: PreferenceStore.Choice
+    fileprivate let observed: PreferenceStore.Selection
+  }
+
+  public private(set) var conflicts = [Conflict]()
+  public private(set) var resolving = false
+
+  public func resolve(_ conflict: Conflict, keeping choice: PreferenceStore.Choice) async {
+    guard !resolving, choice == conflict.local || choice == conflict.remote else { return }
+    resolving = true
+    defer { resolving = false }
+    do {
+      try await store.selection(
+        field, profile: conflict.id, setting: choice, resolving: conflict.observed)
+      await load()
+      try? await store.synchronize(.inbox, profile: conflict.id)
+      await load()
+    } catch {
+      await load()
+      failed = true
+    }
+  }
 
   public func load() async {
     guard requested == nil else { return }
@@ -32,7 +56,22 @@ import Observation
     let reading = revision
     do {
       let value = try await store.selection(field, profile: profile)
+      var differences = [Conflict]()
+      func collect(_ id: String, _ name: String?, _ current: PreferenceStore.Selection) {
+        if let remote = current.competing {
+          differences.append(
+            Conflict(
+              id: id, name: name, local: current.choice, remote: remote, observed: current))
+        }
+      }
+      collect(profile, nil, value)
+      if field == .previewLines {
+        for other in try store.profiles() where other.id != profile {
+          collect(other.id, other.name, try await store.selection(field, profile: other.id))
+        }
+      }
       guard reading == revision else { return }
+      conflicts = differences
       saved = value
       failed = refused != nil
     } catch {
@@ -45,7 +84,7 @@ import Observation
   }
 
   public func choose(_ next: PreferenceStore.Choice) {
-    guard saved != nil else { return }
+    guard saved != nil, conflicts.isEmpty, !resolving else { return }
     let idle = requested == nil
     revision += 1
     requested = next
@@ -63,8 +102,7 @@ import Observation
           saved = try await store.selection(field, profile: profile)
         } else {
           saved = try await store.selection(
-            field, profile: profile, setting: next,
-            resolving: competing == nil ? nil : saved)
+            field, profile: profile, setting: next)
         }
       } catch {
         if writing == revision {

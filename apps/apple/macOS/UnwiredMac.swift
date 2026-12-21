@@ -38,10 +38,8 @@ final class UnwiredMac: NSObject, NSApplicationDelegate, NSWindowRestoration {
   func applicationWillFinishLaunching(_ notification: Notification) {
     Self.applyAppearance(UserDefaults.standard.string(forKey: "UnwiredAppearance"))
     #if PILOT_TESTING
-      switch ProcessInfo.processInfo.environment["UNWIRED_MAC_APPEARANCE"] {
-      case "light": NSApp.appearance = NSAppearance(named: .aqua)
-      case "dark": NSApp.appearance = NSAppearance(named: .darkAqua)
-      default: break
+      if let override = ProcessInfo.processInfo.environment["UNWIRED_MAC_APPEARANCE"] {
+        Self.applyAppearance(override)
       }
     #endif
     NSWindow.allowsAutomaticWindowTabbing = false
@@ -149,7 +147,7 @@ final class UnwiredMac: NSObject, NSApplicationDelegate, NSWindowRestoration {
 
   func showProfiles() {
     let host = settingsWindow
-    host.settingsSection = "profiles"
+    host.showSettingsSection("profiles")
     host.show()
   }
 }

@@ -85,6 +85,19 @@ import Testing
     #expect(item["bcc"] as? [[String: String]] == [["address": "changed@example.org"]])
     #expect(item["subject"] as? String == "Edited")
     #expect(item["pending"] == nil)
+    vault.records["intro"] = ("intro", 2, 2, #"{"template":null,"write":"peer-delete"}"#)
+    try await store.synchronize(profile: "work")
+    #expect(try await store.templates(profile: "work").isEmpty)
+    let copy = try Draft.Template(id: "copy", name: "Intro", subject: "Edited", body: edit.body)
+    await #expect(throws: SyncFailure.changed) {
+      try await store.save(copy, profile: "home", replacing: nil, recovering: latest)
+    }
+    try await store.save(copy, profile: "work", replacing: nil, recovering: latest)
+    try await store.synchronize(profile: "work")
+    let recovered = try #require(vault.records["copy"]?.content)
+    for address in ["sam@example.org", "cc@example.org", "changed@example.org"] {
+      #expect(recovered.contains(address))
+    }
     vault.owner = "other"
     await #expect(throws: SyncFailure.changed) { try await store.templates(profile: "work") }
     await #expect(throws: SyncFailure.changed) { try await store.synchronize(profile: "work") }

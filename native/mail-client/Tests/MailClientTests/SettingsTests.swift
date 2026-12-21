@@ -533,3 +533,32 @@ private final class Receiver: URLProtocol, @unchecked Sendable {
     #expect(try device.open(.reading, account: "account").document == nil)
   }
 #endif
+
+#if os(macOS)
+  @Test @MainActor func previewLengthRequiresTheObservedWorkProfileConflict() async throws {
+    let device = ScenarioPreferences()
+    device.profiles = [("work", "Work", nil, nil, false, nil)]
+    let account = MacInboxFixture.personal.scope.account
+    let store = PreferenceStore(device, account: account)
+    let list = WritingSettings(sample: store).list("default")
+    func conflict(_ remote: Int, at revision: Int) async throws {
+      let document = """
+        {"profiles":[{"profile":"work","fields":{
+          "previewLines":{"value":1,"at":2,"base":null,"conflict":{"value":\(remote),"at":4}}
+        }}]}
+        """
+      _ = try await device.save(.inbox, account: account.id, revision: revision, document: document)
+    }
+    try await conflict(2, at: 0)
+    await list.load()
+    let observed = try #require(list.conflicts.first)
+    #expect(observed.name == "Work" && observed.remote == .previewLines(2))
+    try await conflict(3, at: 1)
+    await list.resolve(observed, keeping: observed.remote)
+    let current = try #require(list.conflicts.first)
+    #expect(current.remote == .previewLines(3))
+    await list.resolve(current, keeping: current.remote)
+    #expect(list.conflicts.isEmpty)
+    #expect(try await store.selection(.previewLines, profile: "work").choice == .previewLines(3))
+  }
+#endif

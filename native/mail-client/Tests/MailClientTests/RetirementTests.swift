@@ -17,7 +17,7 @@
     case combinedWake, staleNotification, executionExpiry, alertPrivacy, badgeCoverage,
       reminderOwnership
     case offlineConflict, profileSettings, blockedSender, languageFallback, withdrawal, redaction
-    case markReadSettings
+    case markReadSettings, signatureRevision, templateRecipients, previewRetry
     case authorizedRecovery, rotationRecovery, revokedRead, profileAssignment
     case identitySeparation, removalFence, redirectBinding, macSignIn, macEnrollment, macConsent
     case scopedCommit, lockedStore, restart, singleEffect, passiveDocument, plainFallback
@@ -415,6 +415,30 @@
         Scenario(
           test: Reference(settings, "func markReadRetriesLocallyAndFollowsTheProfile("),
           covers: [.markReadSettings])
+      ]),
+    Workflow(
+      inputs: ["mobile", "macos"].flatMap { host in
+        [
+          Reference("apps/\(host)/src/signature-settings.tsx", "function SignatureSettings("),
+          Reference("apps/\(host)/src/template-settings.tsx", "function TemplateSettings("),
+          Reference("apps/\(host)/src/appearance-settings.tsx", "function AppearanceSettings("),
+        ]
+      },
+      owner: Reference(
+        "\(client)/Sources/MailPresentation/WritingSettings.swift", "class WritingSettings"),
+      scenarios: [
+        Scenario(
+          test: Reference(
+            sync, "func defaultSenderRequiresTheDisplayedMailboxAndCurrentProfileChoice("),
+          covers: [.signatureRevision]),
+        Scenario(
+          test: Reference(
+            "\(client)/Tests/MailClientTests/TemplateStoreTests.swift",
+            "func preservesRecipientsAndRejectsStaleOrForeignEdits("), covers: [.templateRecipients]
+        ),
+        Scenario(
+          test: Reference(settings, "func previewLengthRetriesWithoutChangingReading("),
+          covers: [.previewRetry]),
       ]),
     Workflow(
       inputs: [

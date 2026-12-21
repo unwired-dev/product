@@ -34,6 +34,7 @@ import Observation
     return value
   }
   public private(set) var signatureRevision = 0
+  public var exitFailure: String?
 
   public init(
     preferences: PreferenceStore, templates: TemplateStore,
@@ -143,13 +144,14 @@ import Observation
     }
 
     public func save(
-      name: String, subject: String, body: [Draft.Block], replacing original: Draft.Template?
+      name: String, subject: String, body: [Draft.Block], replacing original: Draft.Template?,
+      recovering removed: Draft.Template? = nil
     ) async throws -> Draft.Template.ID {
       let value = try Draft.Template(
         id: original?.id ?? .unique(), name: name,
         subject: subject, body: body)
       if let store {
-        try await store.save(value, profile: profile, replacing: original)
+        try await store.save(value, profile: profile, replacing: original, recovering: removed)
       } else if let original {
         guard let index = templates.firstIndex(of: original) else { throw SyncFailure.changed }
         templates[index] = value

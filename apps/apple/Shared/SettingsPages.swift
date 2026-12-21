@@ -73,6 +73,15 @@
     let catalog: InterfaceCatalog
     let regular: Bool
     let list: ListSettings?
+    private func label(_ choice: PreferenceStore.Choice) -> String {
+      switch choice {
+      case .density(let value): catalog.text("listDensity." + value.rawValue)
+      case .previewLines(0): catalog.text("previewLines.none")
+      case .previewLines(let count): catalog.text("previewLines.lines", count: count)
+      default: ""
+      }
+    }
+
     @AppStorage("UnwiredAppearance") private var appearance = "system"
     @Environment(\.colorScheme) private var scheme
 
@@ -124,16 +133,24 @@
                 )
               ) {
                 ForEach(0...3, id: \.self) { count in
-                  Text(
-                    count == 0
-                      ? catalog.text("previewLines.none")
-                      : catalog.text("previewLines.lines", count: count)
-                  ).tag(count)
+                  Text(label(.previewLines(count))).tag(count)
                 }
               }.frame(minHeight: 40)
             }
           #endif
-        }.disabled(list.choice == nil).task { await list.load() }
+        }.disabled(list.choice == nil || !list.conflicts.isEmpty || list.resolving)
+          .task { await list.load() }
+        ForEach(list.conflicts) { conflict in
+          Card(title: conflict.name ?? catalog.text("appearance.title"), regular: regular) {
+            Text(catalog.text("appearance.conflict"))
+            Button(catalog.text("appearance.local", values: ["value": label(conflict.local)])) {
+              Task { await list.resolve(conflict, keeping: conflict.local) }
+            }
+            Button(catalog.text("appearance.remote", values: ["value": label(conflict.remote)])) {
+              Task { await list.resolve(conflict, keeping: conflict.remote) }
+            }
+          }.disabled(list.resolving)
+        }
         if list.failed {
           Text(catalog.text("markRead.saveFailed"))
           Button(catalog.text("common.retry"), action: list.retry)
@@ -251,7 +268,7 @@
             document = SettingsDocument(Draft.paragraphs(""))
             save()
           }.frame(minHeight: 44)
-        }.disabled(saving).onDisappear { save() }
+        }.disabled(saving).onDisappear { save(exiting: true) }
       }
       if failed {
         Text(catalog.text("signatures.changeFailed"))
@@ -271,7 +288,7 @@
     }
     private var dirty: Bool { original?.body != value }
 
-    private func save(selecting next: WritingSettings.Identity? = nil) {
+    private func save(selecting next: WritingSettings.Identity? = nil, exiting: Bool = false) {
       guard !saving else { return }
       guard let selected, let original, dirty else {
         if let next { select(next) }
@@ -290,8 +307,9 @@
             failed = false
           }
         } catch {
-          if let latest = try? model.signature(selected) { self.original = latest }
+          select(selected)
           failed = true
+          if exiting { model.exitFailure = "signatures.changeFailed" }
         }
       }
     }
@@ -302,6 +320,9 @@
     let catalog: InterfaceCatalog
     let regular: Bool
     let profiles: [(id: String, name: String)]
+    #if os(macOS)
+      let host: DesktopWindow
+    #endif
     @State private var shelf: WritingSettings.Shelf?
     @State private var original: Draft.Template?
     @State private var document = SettingsDocument(Draft.paragraphs(""))
@@ -359,6 +380,12 @@
             select(first, in: local)
           }
         }
+        for profile in profiles {
+          guard !Task.isCancelled else { return }
+          let local = model.shelf(profile.id)
+          await local.refresh()
+          if original == nil, let first = local.templates.first { select(first, in: local) }
+        }
       }
       .onChange(of: shelf?.templates) {
         guard let original, let shelf, !dirty, !saving else { return }
@@ -410,7 +437,21 @@
           }.padding(.vertical, MailSpacing.m)
         }
         .disabled(saving)
-        .onDisappear { if dirty { save() } }
+        #if os(macOS)
+          .onAppear { host.leaveTemplate = leave }
+          .onDisappear { host.leaveTemplate = nil }
+        #else
+          .onDisappear {
+            guard dirty, !saving else { return }
+            if error == nil {
+              save(exiting: true)
+            } else {
+              // An exit never authorizes replacing a peer edit or recreating a deletion.
+              let base = shelf.unsaved?.original ?? original
+              shelf.unsaved = (base, subject, document.blocks)
+            }
+          }
+        #endif
         .alert(
           catalog.text("templates.saveQuestion", values: ["name": original.name]),
           isPresented: Binding(get: { next != nil }, set: { if !$0 { next = nil } }),
@@ -468,6 +509,7 @@
     }
 
     private func leave(_ action: @escaping () -> Void) {
+      guard !saving else { return }
       if dirty { next = action } else { action() }
     }
 
@@ -501,7 +543,7 @@
       }
     }
 
-    private func save(then action: (() -> Void)? = nil) {
+    private func save(then action: (() -> Void)? = nil, exiting: Bool = false) {
       guard !saving, let original, let shelf else { return }
       saving = true
       let body = document.blocks
@@ -511,13 +553,14 @@
         do {
           let id = try await shelf.save(
             name: original.name, subject: title, body: body,
-            replacing: removed ? nil : original)
+            replacing: removed ? nil : original, recovering: removed ? original : nil)
           shelf.unsaved = nil
           select(shelf.templates.first { $0.id == id }, in: shelf)
           action?()
         } catch SyncFailure.changed {
           await shelf.load()
           shelf.unsaved = (original, title, body)
+          if exiting { model.exitFailure = "templates.notSavedDetail" }
           if shelf.unavailable {
             error = "templates.notSavedDetail"
           } else if let current = shelf.templates.first(where: { $0.id == original.id }) {
@@ -529,6 +572,7 @@
           }
         } catch {
           shelf.unsaved = (original, title, body)
+          if exiting { model.exitFailure = "templates.notSavedDetail" }
           self.error = "templates.notSavedDetail"
         }
       }

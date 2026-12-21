@@ -386,9 +386,10 @@ private struct DesktopSettings: View {
   @AppStorage("UnwiredMessageZoom") private var zoom = 100
   @AppStorage("UnwiredFitWideMessages") private var fitWide = true
   private let sections = [
-    ("mailboxes", "at"), ("profiles", "rectangle.stack.person.crop"),
-    ("reading", "text.book.closed"), ("signatures", "signature"), ("templates", "doc.on.doc"),
-    ("appearance", "paintbrush"), ("language", "translate"),
+    ("accounts", [("mailboxes", "at"), ("profiles", "rectangle.stack.person.crop")]),
+    ("mail", [("reading", "text.book.closed")]),
+    ("composing", [("signatures", "signature"), ("templates", "doc.on.doc")]),
+    ("application", [("appearance", "paintbrush"), ("language", "translate")]),
   ]
   private var colors: MailColors { MailColors(scheme: scheme) }
 
@@ -397,7 +398,7 @@ private struct DesktopSettings: View {
   /// Matches the Inbox sidebar's rows, whose selection stays quiet while focused.
   private func row(_ name: String, _ symbol: String) -> some View {
     Button {
-      selection = name
+      host.showSettingsSection(name)
     } label: {
       HStack(spacing: 8) {
         // The Language symbol is wider than the 16pt icon slot.
@@ -662,7 +663,7 @@ private struct DesktopSettings: View {
       } else if selection == "templates" {
         TemplatesPage(
           model: mail.writing, catalog: catalog, regular: true,
-          profiles: mail.profiles.list.map { ($0.id, mail.profiles.name($0.id)) }
+          profiles: mail.profiles.list.map { ($0.id, mail.profiles.name($0.id)) }, host: host
         )
         .id(ObjectIdentifier(mail))
       } else if selection == "profiles" {
@@ -707,13 +708,17 @@ private struct DesktopSettings: View {
           }
           .padding(.horizontal, 8).frame(height: 28)
           .background(colors.quiet, in: .rect(cornerRadius: 6)).padding(.bottom, 20)
-          ForEach(
-            sections.filter {
+          ForEach(sections, id: \.0) { section, items in
+            let rows = items.filter {
               search.isEmpty || title($0.0).localizedStandardContains(search)
-            },
-            id: \.0
-          ) { name, symbol in
-            row(name, symbol)
+            }
+            if !rows.isEmpty {
+              Text(catalog.text("settings.sections." + section))
+                .font(.subheadline.weight(.semibold)).foregroundStyle(colors.secondary)
+                .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+                .padding(.leading, 8).accessibilityAddTraits(.isHeader)
+              ForEach(rows, id: \.0) { name, symbol in row(name, symbol) }
+            }
           }
         }.padding(.horizontal, 16).padding(.top, -2)
       }

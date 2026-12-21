@@ -186,7 +186,10 @@ private struct TemplateDocument: Codable, Equatable {
     }
   }
 
-  public func save(_ template: Draft.Template, profile: String, replacing original: Draft.Template?)
+  public func save(
+    _ template: Draft.Template, profile: String, replacing original: Draft.Template?,
+    recovering removed: Draft.Template? = nil
+  )
     async throws
   {
     guard template.id.rawValue.utf16.count <= 200, !profile.isEmpty else {
@@ -206,9 +209,16 @@ private struct TemplateDocument: Codable, Equatable {
       } else if current != nil || document.base(template.id) != nil {
         throw SyncFailure.changed
       }
+      if let removed {
+        guard original == nil, removed.account == account, removed.source?.profile == profile,
+          !document.templates.contains(where: { $0.id == removed.id }),
+          document.base(removed.id)?.template == nil
+        else { throw SyncFailure.changed }
+      }
+      let recipients = current ?? removed?.source
       let stored = StoredTemplate(
         id: template.id, profile: profile, name: template.name, subject: template.subject,
-        body: template.body, to: current?.to, cc: current?.cc, bcc: current?.bcc,
+        body: template.body, to: recipients?.to, cc: recipients?.cc, bcc: recipients?.bcc,
         conflict: current?.conflict)
       if let index { document.templates[index] = stored } else { document.templates.append(stored) }
     }

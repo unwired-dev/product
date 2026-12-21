@@ -66,6 +66,16 @@ import SwiftUI
 
   var shortcuts = false
   var settingsSection = "mailboxes"
+  @ObservationIgnored var leaveTemplate: ((@escaping () -> Void) -> Void)?
+
+  func showSettingsSection(_ section: String) {
+    guard section != settingsSection else { return }
+    if let leaveTemplate {
+      leaveTemplate { [weak self] in self?.settingsSection = section }
+    } else {
+      settingsSection = section
+    }
+  }
 
   init(_ kind: Kind, title: String, token: UUID) {
     self.kind = kind
@@ -392,6 +402,10 @@ import SwiftUI
     #endif
     guard !blocked else { return false }
     palette = false
+    if let leaveTemplate {
+      leaveTemplate { sender.close() }
+      return false
+    }
     guard composer != nil else { return true }
     Task {
       if await finishDraft(returning: kind == .composer) { sender.close() }
