@@ -18,7 +18,7 @@ import UniformTypeIdentifiers
   private let supplied: [Draft.Template]
   private(set) var shelf: WritingSettings.Shelf?
   var templates: [Draft.Template] { shelf?.templates ?? supplied }
-  private var signed: ((Draft.Sender, Bool) throws -> Draft.Sender)?
+  private var signed: ((Draft.Sender, Bool) throws -> WritingSettings.Lookup)?
   private(set) var signatureUnavailable = false
   // Confirming absence settles older Undo steps for this sender, never a later failed lookup.
   @ObservationIgnored private var confirmedAbsences = [[String]: Int]()
@@ -46,11 +46,12 @@ import UniformTypeIdentifiers
     guard let value = try? signed(sender, draft.signaturePending == true) else { return }
     guard draft.signatureEdit == .unedited, draft.signature == nil else { return }
     edit {
-      $0.signature = value.signature
+      $0.signature = value.sender.signature
       $0.signaturePending = nil
     }
-    signatureUnavailable = draft.signaturePending == true || draft.signature != value.signature
-    if !signatureUnavailable && value.signature == nil {
+    signatureUnavailable =
+      draft.signaturePending == true || draft.signature != value.sender.signature
+    if !signatureUnavailable && value.confirmedAbsent {
       confirmedAbsences[sender.choiceID, default: 0] += 1
     }
   }
@@ -298,8 +299,8 @@ import UniformTypeIdentifiers
 
   func choose(_ sender: Draft.Sender) {
     guard draft.connection != sender.connection || draft.from != sender.address else { return }
-    let resolved = try? signed?(sender, false) ?? sender
-    let sender = resolved ?? sender
+    let resolved = try? signed?(sender, false) ?? (sender: sender, confirmedAbsent: false)
+    let sender = resolved?.sender ?? sender
     let old = draft
     let offer = offered
     edit {
@@ -310,6 +311,9 @@ import UniformTypeIdentifiers
       }
     }
     if draft.connection == sender.connection && draft.from == sender.address {
+      if resolved?.confirmedAbsent == true {
+        confirmedAbsences[sender.choiceID, default: 0] += 1
+      }
       undoSender(old, offer: offer)
       signatureUnavailable = resolved == nil && draft.signatureEdit == .unedited
       offered =

@@ -8,4 +8,4 @@
 
 Edit signatures and templates in Swift Settings, use them when composing, and choose the app appearance and message list layout.
 
-Try Again remembers when a sender has no signature, so reopening the draft in Swift leaves it unsigned.
+When Try Again or switching back to a sender confirms there’s no signature, Undo and Redo keep that result so reopening the draft leaves it unsigned.

@@ -79,24 +79,28 @@ import Observation
     }
   }
 
-  // Aliases do not inherit their mailbox's primary signature.
+  // An unsigned alias does not confirm that a primary signature is absent.
+  typealias Lookup = (sender: Draft.Sender, confirmedAbsent: Bool)
+
   func signed(
     _ sender: Draft.Sender, in connections: [InboxConnection], pending: Bool = false,
     isAlias: (Draft.Sender) -> Bool
-  ) throws -> Draft.Sender {
-    if !pending && isAlias(sender) { return sender }
+  ) throws -> Lookup {
+    if !pending && isAlias(sender) { return (sender, false) }
     // From can gain a mailbox before the composer has a worker for it.
     guard let mailbox = connections.first(where: { $0.id?.connection.id == sender.connection })
     else { throw SyncFailure.changed }
     guard mailbox.address == sender.address else {
       // A changed primary address cannot settle an earlier failed read.
       if pending { throw SyncFailure.changed }
-      return sender
+      return (sender, false)
     }
     guard let identity = Identity(mailbox) else { throw SyncFailure.changed }
-    return Draft.Sender(
-      connection: sender.connection, address: sender.address,
-      signature: try signature(identity).body)
+    let body = try signature(identity).body
+    return (
+      Draft.Sender(connection: sender.connection, address: sender.address, signature: body),
+      body == nil
+    )
   }
 
   public func signing(
@@ -107,7 +111,7 @@ import Observation
     let sender = Draft.Sender(connection: draft.connection, address: draft.from)
     if draft.signatureEdit == .unedited {
       let resolved = try? signed(sender, in: connections, isAlias: isAlias)
-      copy.signature = resolved?.signature
+      copy.signature = resolved?.sender.signature
       copy.signaturePending = resolved == nil ? true : nil
     }
     return copy

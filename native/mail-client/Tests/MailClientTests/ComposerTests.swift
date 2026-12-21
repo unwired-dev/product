@@ -353,12 +353,15 @@ private let sender = Draft.Sender(
     ])
     let changed = InboxConnection(address: alias.address, worker: worker) {}
     #expect(authorized.isAlias(primary))
+    let unsigned = try settings.signed(primary, in: [changed], isAlias: authorized.isAlias)
+    #expect(!unsigned.confirmedAbsent)
     #expect(throws: SyncFailure.changed) {
       try settings.signed(primary, in: [changed], pending: true, isAlias: authorized.isAlias)
     }
   }
 
-  @Test @MainActor func senderUndoDoesNotReviveASettledSignatureLookup() async throws {
+  @Test(arguments: [false, true]) @MainActor
+  func senderUndoDoesNotReviveASettledSignatureLookup(retry: Bool) async throws {
     let vault = DeliveryFixture()
     let scope = vault.server.scope
     let primary = Draft.Sender(connection: scope.connection.id, address: "from@example.org")
@@ -386,10 +389,13 @@ private let sender = Draft.Sender(
     #expect(model.draft.signaturePending == true)
     model.choose(alias)
     #expect(model.draft.signaturePending == nil && !model.signatureUnavailable)
+    readable = !retry
     model.choose(primary)
-    #expect(model.draft.signaturePending == true)
-    readable = true
-    model.retrySignature()
+    if retry {
+      #expect(model.draft.signaturePending == true)
+      readable = true
+      model.retrySignature()
+    }
     #expect(model.draft.signaturePending == nil && !model.signatureUnavailable)
     undo.undo()
     #expect(model.draft.from == primary.address && model.draft.signaturePending == nil)
