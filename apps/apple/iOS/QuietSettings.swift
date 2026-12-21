@@ -48,7 +48,8 @@
               }
               let store = PreferenceStore(adapter, account: account, device: device)
             #else
-              let store = try await QuietSample.store(account: account, device: device)
+              let store = try await QuietSample.store(
+                account: account, profile: profile, device: device)
             #endif
             model = QuietSettings(
               store: store, profile: profile, profiles: profiles.map(\.id)
@@ -247,7 +248,9 @@
         Text(text("notifications.quietDetail", ["profile": name]))
       }
       if end.map({ $0 > now }) ?? true {
-        Button(text("notifications.endQuiet")) { choose(Date(timeIntervalSince1970: 0)) }
+        Button(text("notifications.endQuiet"), role: .destructive) {
+          choose(Date(timeIntervalSince1970: 0))
+        }
       }
     }
   }
@@ -371,7 +374,9 @@
   enum QuietSample {
     static var selected: String? { UserDefaults.standard.string(forKey: "QuietFixture") }
 
-    static func store(account: MailboxScope.Account, device: PreferenceStore.Device) async throws
+    static func store(
+      account: MailboxScope.Account, profile: String, device: PreferenceStore.Device
+    ) async throws
       -> PreferenceStore
     {
       let sync = ScenarioPreferences.Sync()
@@ -388,8 +393,8 @@
         calendar.nextDate(
           after: .now, matching: DateComponents(hour: 8, weekday: 2),
           matchingPolicy: .nextTime) ?? .now
-      try await local.selection(.quietEnabled, profile: "default", setting: .quietEnabled(true))
-      try await local.synchronize(.inbox, profile: "default")
+      try await local.selection(.quietEnabled, profile: profile, setting: .quietEnabled(true))
+      try await local.synchronize(.inbox, profile: profile)
       if selected == "profile" || selected == "schedule" || selected == "menu" || selected == nil {
         try await mac.selection(
           .quietUntil, profile: "work",
@@ -397,12 +402,12 @@
         try await mac.synchronize(.inbox, profile: "work")
       }
       if selected == "schedule" {
-        try await mac.selection(.quietEnd, profile: "default", setting: .quietEnd(420))
-        try await mac.synchronize(.inbox, profile: "default")
+        try await mac.selection(.quietEnd, profile: profile, setting: .quietEnd(420))
+        try await mac.synchronize(.inbox, profile: profile)
       }
       if ["pending", "schedule", "confirmed"].contains(selected ?? "") {
         try await local.selection(
-          .quietEnd, profile: "default", setting: .quietEnd(450), offline: true)
+          .quietEnd, profile: profile, setting: .quietEnd(450), offline: true)
       }
       if ["pending", "profile", "confirmed"].contains(selected ?? "") {
         try await local.selection(
@@ -410,7 +415,7 @@
       }
       here.offline = selected == "pending"
       if !here.offline {
-        for id in ["default", "work"] { try await local.synchronize(.inbox, profile: id) }
+        for id in [profile, "work"] { try await local.synchronize(.inbox, profile: id) }
       }
       return PreferenceStore(here, account: account, device: device)
     }
