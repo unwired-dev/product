@@ -925,8 +925,11 @@ These frame sizes differ from the device on purpose. Here the system wins, as th
 [native component rule](docs/agents/native-components.md#native-behavior-and-design)
 decides for what cannot be customized in a provided control:
 
-- **[Mac Inbox retry](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3608-65810):**
-  SwiftUI’s small progress indicator keeps its system size and spinning motion.
+- **Mac Inbox retry** ([Light](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3608-65810)
+  and [Dark](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3608-66232)):
+  SwiftUI’s small progress indicator keeps its system size, gray spokes and
+  spinning motion. The frames use `text/secondary` for the spokes. On macOS
+  27.3 the spinner ignores `tint` and `foregroundStyle` in both appearances.
   The two capsule buttons keep native press and keyboard focus behavior.
 - **iPad Move picker:** by the owner's decision of 2026-12-19
   ([#4391](https://github.com/unwired-dev/product/issues/4391)), the iPad
