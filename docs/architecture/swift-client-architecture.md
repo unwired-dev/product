@@ -169,8 +169,8 @@ authenticate again without replacing the enrollment. Before the first mailbox
 connection, an admitted account can confirm its first
 Recovery Key and grant Gmail access separately. Once a mailbox is connected,
 the normal Mac windows open against the matching account and mailbox scopes.
-If the first Recovery Key is still unconfirmed, the first Inbox keeps a
-collapsible reminder while focused. It never blocks access to mail. Removing
+If the first Recovery Key is still unconfirmed, the focused first Inbox offers
+a key button beside New Message. It opens a dismissible backup sheet. Removing
 the last mailbox keeps the Inbox runtime available for local Drafts and recovery.
 The internal Gmail build does not offer new IMAP or Microsoft connections here.
 

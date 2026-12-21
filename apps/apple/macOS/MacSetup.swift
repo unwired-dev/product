@@ -45,7 +45,7 @@
           setup(state)
         }
       }
-      .background(colors.content)
+      .background(MacRuntime.shared.mail == nil ? colors.content : Color.clear)
       .ignoresSafeArea(.container, edges: .top)
       .disabled(busy)
       .overlay {
@@ -177,7 +177,7 @@
       HStack(spacing: MailSpacing.m) {
         Image(systemName: icon).font(.body).opacity(0.7).accessibilityHidden(true)
         Text(text("onboarding.welcome." + key)).opacity(0.85)
-      }.padding(.bottom, 14)
+      }.frame(minHeight: 20).padding(.bottom, 14)
     }
   }
 
@@ -296,6 +296,7 @@
     @State private var entry = ""
     @State private var removing: Removal?
     @State private var notice: String?
+    @State private var showingBackup = false
     private var provider: [String: String] {
       ["provider": text("providers." + account.provider.rawValue)]
     }
@@ -305,13 +306,15 @@
         if case .inbox = MacRuntime.shared.registration {
           // A first Gmail grant can arrive before the key has been saved. Keep the
           // Inbox usable and the same confirmation within reach in its original window.
-          if let recoveryKey {
-            DisclosureGroup(text("privateSync.recovery-key.title")) {
-              VStack(alignment: .leading, spacing: MailSpacing.m) {
-                backup(recoveryKey)
-                if let notice { Text(text(notice)).foregroundStyle(colors.secondary) }
-              }.frame(width: 420)
-            }.padding(MailSpacing.m)
+          if recoveryKey != nil {
+            let label = text("privateSync.recovery-key.title")
+            Button {
+              showingBackup = true
+            } label: {
+              Label(label, systemImage: "key").labelStyle(.iconOnly)
+                .frame(width: 40, height: 40).contentShape(Circle())
+            }
+            .help(label).buttonStyle(.plain).foregroundStyle(colors.ink).modifier(MacControlGlass())
           }
         } else {
           ScrollView {
@@ -335,18 +338,37 @@
           }
         }
       }
+      .sheet(
+        isPresented: $showingBackup,
+        onDismiss: {
+          entry = ""; notice = nil
+        }
+      ) {
+        VStack(alignment: .leading, spacing: MailSpacing.m) {
+          HStack {
+            Text(text("privateSync.recovery-key.title")).font(.title3.weight(.semibold))
+            Spacer()
+            Button(text("common.cancel")) { showingBackup = false }.keyboardShortcut(.cancelAction)
+          }
+          if let recoveryKey {
+            Text(text("recoveryKeyConfirmation.detail")).foregroundStyle(colors.secondary)
+            backup(recoveryKey)
+            if let notice { Text(text(notice)).foregroundStyle(colors.secondary) }
+          }
+        }
+        .padding(MailSpacing.xxl).frame(width: 520).frame(minHeight: 329)
+      }
       .onChange(of: host.registering) { if !host.registering { loadPrompt() } }
       .onChange(of: MacRuntime.shared.setupRevision, initial: true) { loadPrompt() }
       .onReceive(
-        NotificationCenter.default.publisher(
-          for: NSWindow.didBecomeKeyNotification, object: host.window)
-      ) { _ in
-        loadPrompt()
+        NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)
+      ) { event in
+        if ownsFocus(event) { loadPrompt() }
       }
       .onReceive(
-        NotificationCenter.default.publisher(
-          for: NSWindow.didResignKeyNotification, object: host.window)
-      ) { _ in
+        NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)
+      ) { event in
+        guard ownsFocus(event) else { return }
         code = nil
         recoveryKey = nil
         entry = ""
@@ -356,8 +378,16 @@
       }
     }
 
+    private func ownsFocus(_ event: Notification) -> Bool {
+      guard let window = event.object as? NSWindow else { return false }
+      return window === host.window || (showingBackup && window === host.window.attachedSheet)
+    }
+
     private func loadPrompt() {
-      guard host.window.isKeyWindow, UnwiredMac.shared.inboxes.first === host,
+      guard
+        host.window.isKeyWindow
+          || (showingBackup && host.window.attachedSheet?.isKeyWindow == true),
+        UnwiredMac.shared.inboxes.first === host,
         let adapter = ApplicationSession.shared.adapter,
         (try? adapter.state()) == .account(account)
       else { code = nil; recoveryKey = nil; return }
@@ -381,8 +411,9 @@
       Text(text("registration.account", provider)).foregroundStyle(colors.secondary)
       if let code {
         group("privateSync.enrollment-pending") {
-          Text(code).font(.title2.weight(.medium)).multilineTextAlignment(.center)
-            .privacySensitive().padding(.vertical, MailSpacing.s)
+          Text(code).font(.system(size: 20, weight: .medium)).lineHeight(.multiple(factor: 26 / 20))
+            .multilineTextAlignment(.center).privacySensitive()
+            .padding(.horizontal, MailSpacing.m).padding(.vertical, MailSpacing.s)
         }
       }
       action("enrollment.check") {
@@ -396,13 +427,14 @@
         notice = nil
         perform { try await $0.synchronize(.recover(key), for: account.account) }
       }
-      HStack(alignment: .top, spacing: MailSpacing.s) {
+      HStack(alignment: .top, spacing: 5) {
         Image(systemName: "info.circle").font(.system(size: 18.75))
-          .foregroundStyle(colors.accent).accessibilityHidden(true)
+          .foregroundStyle(colors.ink).accessibilityHidden(true)
         Text(text("recovery.lost")).lineHeight(.multiple(factor: 17 / 13))
       }
       .frame(maxWidth: .infinity, alignment: .leading)
-      .padding(MailSpacing.m).background(colors.quiet, in: .rect(cornerRadius: MailRadius.card))
+      .padding(.horizontal, MailSpacing.m).padding(.vertical, 10)
+      .background(colors.quiet, in: .rect(cornerRadius: MailRadius.card))
     }
 
     @ViewBuilder private var connect: some View {
@@ -422,7 +454,7 @@
           Image(systemName: "envelope").frame(width: 28, height: 28)
             .background(colors.quiet, in: .rect(cornerRadius: MailRadius.control))
             .accessibilityHidden(true)
-          VStack(alignment: .leading, spacing: 2) {
+          VStack(alignment: .leading, spacing: 0) {
             Text(text("onboarding.providers.gmail.name")).fontWeight(.semibold)
             Text(text("onboarding.providers.gmail.detail")).font(.subheadline)
               .foregroundStyle(colors.secondary)
@@ -441,9 +473,13 @@
     }
 
     @ViewBuilder private func backup(_ key: String) -> some View {
-      group("privateSync.recovery-key") {
-        Text(key).font(.title3.weight(.medium)).multilineTextAlignment(.center)
-          .privacySensitive().padding(.vertical, MailSpacing.s)
+      let value = Text(key).font(.title3.weight(.medium)).multilineTextAlignment(.center)
+        .privacySensitive().padding(.vertical, MailSpacing.s).padding(.horizontal, MailSpacing.m)
+      if showingBackup {
+        value.frame(maxWidth: .infinity)
+          .background(colors.quiet, in: .rect(cornerRadius: MailRadius.card))
+      } else {
+        group("privateSync.recovery-key") { value }
       }
       HStack {
         Button(text("recoveryKeyConfirmation.copy")) {
@@ -453,9 +489,10 @@
         }
         Button(text("recoveryKeyConfirmation.print")) {
           RecoveryKeyOutput.printKey(
-            text("recoveryKeyConfirmation.file", ["recoveryKey": key]), in: host.window)
+            text("recoveryKeyConfirmation.file", ["recoveryKey": key]),
+            in: showingBackup ? host.window.attachedSheet ?? host.window : host.window)
         }
-      }.buttonStyle(SetupButton())
+      }.buttonStyle(SetupButton()).frame(maxWidth: .infinity)
       VStack(alignment: .leading, spacing: 6) {
         field("recoveryKeyConfirmation.label")
           .background(colors.quiet, in: .rect(cornerRadius: MailRadius.card))
@@ -464,17 +501,23 @@
       action("recoveryKeyConfirmation.confirm") {
         let suffix = entry
         entry = ""
+        guard !suffix.isEmpty else { notice = "recoveryKeyConfirmation.mismatch"; return }
+        showingBackup = false
+        notice = nil
         perform { try await $0.synchronize(.confirmBackup(suffix), for: account.account) }
-      }.disabled(entry.isEmpty)
+      }.disabled(showingBackup && entry.isEmpty)
     }
 
     private func field(_ key: String) -> some View {
-      SecureField(text(key), text: $entry).textFieldStyle(.plain)
-        .padding(.horizontal, MailSpacing.m).frame(minHeight: 28)
+      SecureField(
+        text(key), text: $entry, prompt: Text(text(key)).foregroundStyle(colors.secondary)
+      )
+      .textFieldStyle(.plain)
+      .padding(.horizontal, MailSpacing.m).frame(minHeight: 28)
     }
 
     private func caption(_ key: String) -> some View {
-      Text(text(key)).font(.subheadline).foregroundStyle(colors.secondary)
+      Text(text(key)).font(.subheadline).tracking(-0.1).foregroundStyle(colors.secondary)
         .lineHeight(.multiple(factor: 13 / 11))
         .padding(.horizontal, MailSpacing.m)
     }

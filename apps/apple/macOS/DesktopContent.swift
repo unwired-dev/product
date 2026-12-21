@@ -54,16 +54,19 @@ struct DesktopContent: View {
             // The bar's own 16pt padding leaves 12pt between the notice and Search.
             VStack(spacing: -4) {
               if host.composer == nil {
-                #if REGISTRATION
-                  if case .inbox = MacRuntime.shared.registration {
-                    MacSetup(host: host, registration: MacRuntime.shared.registration)
-                  }
-                #endif
                 inbox.outgoing?.refusal(colors: MailColors(scheme: scheme))
                 inbox.changeToast(colors: MailColors(scheme: scheme))
               }
               // Collapsed, not removed, so an open composer keeps the search text.
               InboxBar(inbox: inbox, catalog: catalog).id(ObjectIdentifier(inbox))
+                .overlay(alignment: .trailing) {
+                  #if REGISTRATION
+                    if host.composer == nil, case .inbox = MacRuntime.shared.registration {
+                      MacSetup(host: host, registration: MacRuntime.shared.registration)
+                        .padding(.trailing, 68)
+                    }
+                  #endif
+                }
                 .disabled(host.composer != nil).accessibilityHidden(host.composer != nil)
                 .opacity(host.composer == nil ? 1 : 0).allowsHitTesting(host.composer == nil)
                 .frame(height: host.composer == nil ? nil : 0, alignment: .bottom)
