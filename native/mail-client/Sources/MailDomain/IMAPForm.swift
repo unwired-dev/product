@@ -102,7 +102,7 @@ public struct IMAPForm: Sendable, Equatable {
   }
 
   // The dot-atom address the vault and TypeScript's sendableAddress accept.
-  private static func sendable(_ address: String) -> Bool {
+  package static func sendable(_ address: String) -> Bool {
     address.utf8.count <= 320
       && address.wholeMatch(
         of:

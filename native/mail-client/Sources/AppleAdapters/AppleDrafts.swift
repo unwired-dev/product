@@ -63,11 +63,11 @@ extension AppleSession {
   }
 
   public func defaultSenders(account: MailboxScope.Account) throws -> [String: (
-    connection: MailboxScope.Connection.ID, address: String
+    connection: MailboxScope.Connection.ID, address: String, isAlias: Bool
   )] {
     try read {
       try vault.drafts(account: account.id).defaultSenders().mapValues {
-        (try Self.connection($0.connection), $0.address)
+        (try Self.connection($0.connection), $0.address, $0.isAlias)
       }
     }
   }

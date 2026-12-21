@@ -868,20 +868,26 @@ export const withSender = (
   mailbox: Pick<MailboxConnection, 'id' | 'address'>,
 ): Draft => ({ ...draft, connection: mailbox.id, from: mailbox.address });
 
+const identitySignature = (
+  identity: Pick<MailboxConnection, 'signature' | 'signatureUnreadable'>,
+): Pick<Draft, 'signature' | 'signaturePending' | 'signatureEdit'> => ({
+  ...(identity.signature === undefined
+    ? {}
+    : { signature: identity.signature }),
+  ...(identity.signatureUnreadable && !identity.signature
+    ? { signaturePending: true }
+    : {}),
+  signatureEdit: 'unedited',
+});
+
 // The Draft with `identity`'s signature, or without one when it has none, counted as unedited: a
 // new Draft's, or the one Replace Signature, Remove Signature or Try Again puts in.
 export const withIdentitySignature = (
   draft: Draft,
-  identity: Pick<MailboxConnection, 'signature'>,
+  identity: Pick<MailboxConnection, 'signature' | 'signatureUnreadable'>,
 ): Draft => {
-  const { signature: _, ...unsigned } = draft;
-  return {
-    ...unsigned,
-    ...(identity.signature === undefined
-      ? {}
-      : { signature: identity.signature }),
-    signatureEdit: 'unedited',
-  };
+  const { signature: _, signaturePending: _pending, ...unsigned } = draft;
+  return { ...unsigned, ...identitySignature(identity) };
 };
 
 // The Draft sending from `mailbox` instead, with its signature following From: an unedited one
@@ -889,7 +895,10 @@ export const withIdentitySignature = (
 // be unedited, stays. Choosing the current sender again changes nothing.
 export const withSignedSender = (
   draft: Draft,
-  mailbox: Pick<MailboxConnection, 'id' | 'address' | 'signature'>,
+  mailbox: Pick<
+    MailboxConnection,
+    'id' | 'address' | 'signature' | 'signatureUnreadable'
+  >,
 ): Draft => {
   if (draft.connection === mailbox.id && draft.from === mailbox.address) {
     return draft;
@@ -941,7 +950,7 @@ export const withEditedSignature = (
     return undefined;
   }
   const kept = /\S/u.test(plainText(signature));
-  const { signature: _, ...unsigned } = draft;
+  const { signature: _, signaturePending: _pending, ...unsigned } = draft;
   return {
     ...unsigned,
     ...(kept ? { signature } : {}),
@@ -1016,6 +1025,29 @@ export const signatureOffers = (opening: Draft) => {
     get: (draft: Draft) => offers.get(draft),
     set: (draft: Draft, offer: string | undefined) => {
       offers.set(draft, offer);
+    },
+    // A confirmed absence settles a lookup, not a user edit. Undo and Redo must
+    // retain their steps without reviving that lookup for the same sender.
+    confirmAbsent: (history: History<Draft>): History<Draft> => {
+      const { connection, from } = history.present;
+      const settle = (draft: Draft) => {
+        if (
+          !draft.signaturePending ||
+          draft.connection !== connection ||
+          draft.from !== from
+        ) {
+          return draft;
+        }
+        const { signaturePending: _, ...settled } = draft;
+        offers.set(settled, undefined);
+        return settled;
+      };
+      return {
+        ...history,
+        past: history.past.map(settle),
+        present: settle(history.present),
+        future: history.future.map(settle),
+      };
     },
     carry,
     // Carries the banners from `previous` into `next`. A history remade in place, by a rebind or an
@@ -3918,8 +3950,8 @@ export function createDrafts(
       if (!usable) {
         return undefined;
       }
-      const signature = signed
-        ? listed.find(({ id }) => id === mailbox.id)?.signature
+      const identity = signed
+        ? listed.find(({ id }) => id === mailbox.id)
         : undefined;
       const created: { id?: string } = {};
       try {
@@ -3936,8 +3968,7 @@ export function createDrafts(
               bcc: [],
               subject: '',
               body: emptyDocument,
-              ...(signature === undefined ? {} : { signature }),
-              signatureEdit: 'unedited',
+              ...identitySignature(identity ?? {}),
               updatedAt: now,
             },
           ];

@@ -103,6 +103,7 @@ export function DraftSignature({
   offered,
   editable,
   onChange,
+  onConfirmAbsent = onChange,
   onMove,
   onSettle,
   onUndo,
@@ -120,6 +121,8 @@ export function DraftSignature({
   readonly onChange: (next: Draft, word?: boolean) => void;
   // A caret move other than past typed text, which ends the typing step.
   readonly onMove: () => void;
+  // Editors with Draft history settle this lookup without recording an edit.
+  readonly onConfirmAbsent?: (next: Draft) => void;
   // Replace, Remove or Keep answered the banner a From change raised.
   readonly onSettle: () => void;
   // Command-Z, or with Shift Redo, through the Draft's history; without it the signature has no
@@ -158,35 +161,46 @@ export function DraftSignature({
       shownText.current = signatureText;
     }
   }, [signatureText]);
-  // The Try Again whose read adds the connection's signature, if the Draft still awaits one, and
-  // once read while the Draft was paused, the signature it read.
+  // Keep the result of Try Again while editing is paused, including a confirmed absence.
   const wanted = useRef<{
     readonly connection: string;
-    readonly signature?: MailboxConnection['signature'];
+    readonly result?: MailboxConnection;
   }>(undefined);
   const { choice, unread, shown } = signatureArea(draft, identity, offered);
   useEffect(() => {
     const latest = getDraft();
     // What a read kept while the Draft was paused stays its result, whatever Settings did since.
-    const signature = wanted.current?.signature ?? identity?.signature;
+    const result = wanted.current?.result ?? identity;
     if (
       wanted.current?.connection !== latest.connection ||
-      signature === undefined ||
       latest.connection !== identity?.id ||
+      result === undefined ||
+      result.signatureUnreadable ||
+      (result.signature === undefined && !latest.signaturePending) ||
       !wantsSignature(latest, offered)
     ) {
       return;
     }
     if (editable) {
       wanted.current = undefined;
-      onChange(withIdentitySignature(latest, { signature }));
-      // The added signature answers the From change, so later edits raise no banner.
+      const commit =
+        result.signature === undefined ? onConfirmAbsent : onChange;
+      commit(withIdentitySignature(latest, result));
+      // The read answers the From change, so later edits raise no banner.
       onSettle();
     } else {
       // Read while the Draft is paused: kept, past the attempt, until the Draft can change again.
-      wanted.current = { connection: latest.connection, signature };
+      wanted.current = { connection: latest.connection, result };
     }
-  }, [identity, editable, getDraft, onChange, onSettle, offered]);
+  }, [
+    identity,
+    editable,
+    getDraft,
+    onChange,
+    onConfirmAbsent,
+    onSettle,
+    offered,
+  ]);
   // Reads the signatures again. Only this read adds one: the registration it publishes renders
   // before the next task, so a signature changed later in Settings never reaches this Draft.
   const retry = async () => {

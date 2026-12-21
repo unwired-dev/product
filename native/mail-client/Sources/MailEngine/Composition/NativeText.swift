@@ -75,7 +75,7 @@ extension Array where Element == Draft.Block {
     return try replacing(change.range, with: Draft.paragraphs(change.inserted), mode: .typing).body
   }
 
-  func change(to input: String, replacing range: NSRange?) throws -> (
+  package func change(to input: String, replacing range: NSRange?) throws -> (
     range: Range<Int>, inserted: String
   )? {
     let old = text

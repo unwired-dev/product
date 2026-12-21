@@ -27,12 +27,19 @@ final class UnwiredMac: NSObject, NSApplicationDelegate, NSWindowRestoration {
     app.run()
   }
 
+  static func applyAppearance(_ value: String?) {
+    switch value {
+    case "light": NSApp.appearance = NSAppearance(named: .aqua)
+    case "dark": NSApp.appearance = NSAppearance(named: .darkAqua)
+    default: NSApp.appearance = nil
+    }
+  }
+
   func applicationWillFinishLaunching(_ notification: Notification) {
+    Self.applyAppearance(UserDefaults.standard.string(forKey: "UnwiredAppearance"))
     #if PILOT_TESTING
-      switch ProcessInfo.processInfo.environment["UNWIRED_MAC_APPEARANCE"] {
-      case "light": NSApp.appearance = NSAppearance(named: .aqua)
-      case "dark": NSApp.appearance = NSAppearance(named: .darkAqua)
-      default: break
+      if let override = ProcessInfo.processInfo.environment["UNWIRED_MAC_APPEARANCE"] {
+        Self.applyAppearance(override)
       }
     #endif
     NSWindow.allowsAutomaticWindowTabbing = false
@@ -78,6 +85,14 @@ final class UnwiredMac: NSObject, NSApplicationDelegate, NSWindowRestoration {
 
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
     guard !quitting, !windows.contains(where: { $0.blocked }) else { return .terminateCancel }
+    for host in windows {
+      if let leave = host.leaveTemplate {
+        // Resume Quit only after Save succeeds or the user explicitly discards the edit.
+        host.show()
+        leave { Task { @MainActor in sender.terminate(nil) } }
+        return .terminateCancel
+      }
+    }
     windows.forEach { $0.savePlace() }
     guard windows.contains(where: { $0.composer != nil }) else { return .terminateNow }
     quitting = true
@@ -90,7 +105,7 @@ final class UnwiredMac: NSObject, NSApplicationDelegate, NSWindowRestoration {
       quitting = false
       sender.reply(
         toApplicationShouldTerminate: ready
-          && windows.allSatisfy { !$0.blocked && $0.composer == nil })
+          && windows.allSatisfy { !$0.blocked && $0.composer == nil && $0.leaveTemplate == nil })
     }
     return .terminateLater
   }
@@ -140,7 +155,7 @@ final class UnwiredMac: NSObject, NSApplicationDelegate, NSWindowRestoration {
 
   func showProfiles() {
     let host = settingsWindow
-    host.settingsSection = "profiles"
+    host.showSettingsSection("profiles")
     host.show()
   }
 }

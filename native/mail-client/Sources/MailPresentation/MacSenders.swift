@@ -76,6 +76,14 @@
       }
     }
 
+    /// The default alias can still open a Draft while its mailbox has no worker.
+    public func isAlias(_ sender: Draft.Sender) -> Bool {
+      guard let identity = identities.first(where: { $0.id == sender.connection }),
+        identity.address != sender.address
+      else { return false }
+      return identity.chosen == sender.address || remembered(identity).contains(sender)
+    }
+
     /// The mailbox's own address, if it can send.
     func sender(of connection: MailboxScope.Connection.ID) -> Draft.Sender? {
       identities.first { $0.id == connection && $0.available }.map(primary)

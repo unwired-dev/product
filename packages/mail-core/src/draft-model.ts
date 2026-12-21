@@ -84,9 +84,17 @@ export const DraftSchema = Schema.Struct({
   signatureEdit: Schema.optionalKey(
     Schema.Literals(['unedited', 'edited', 'kept']),
   ),
+  // The sender's signature could not be read when this Draft took its From address.
+  signaturePending: Schema.optionalKey(Schema.Literal(true)),
   // Milliseconds since 1970 of the last edit.
   updatedAt: Schema.Finite,
-});
+}).check(
+  Schema.makeFilter(
+    (draft) =>
+      draft.signaturePending === undefined ||
+      (draft.signatureEdit === 'unedited' && draft.signature === undefined),
+  ),
+);
 export type Draft = typeof DraftSchema.Type;
 const equivalentDraft = Schema.toEquivalence(DraftSchema);
 export const sameContent = (

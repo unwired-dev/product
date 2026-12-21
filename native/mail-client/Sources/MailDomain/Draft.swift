@@ -146,6 +146,8 @@ public struct Draft: Codable, Equatable, Sendable {
   public var response: Response?
   public var quoted, signature: [Block]?
   public var signatureEdit: SignatureEdit?
+  // Only an unanswered lookup may add a signature when reopening an unsigned Draft.
+  package var signaturePending: Bool?
   public var updatedAt: Double
 
   public init(connection: MailboxScope.Connection.ID, from: String, updatedAt: Double) {
@@ -172,6 +174,8 @@ public struct Draft: Codable, Equatable, Sendable {
       !body.isEmpty, body.allSatisfy({ $0.valid(tables: true, images: true) }),
       quoted?.isEmpty != true,
       quoted?.allSatisfy({ $0.valid(tables: false, images: true) }) != false,
+      signaturePending == nil
+        || (signaturePending == true && signatureEdit == .unedited && signature == nil),
       signature?.isEmpty != true,
       signature?.allSatisfy({ $0.valid(tables: false, images: false) }) != false
     else { throw DraftFailure.invalid }

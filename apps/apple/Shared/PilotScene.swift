@@ -12,6 +12,9 @@ import SwiftUI
   #endif
 
   // Mock Settings has no registration or network. Its choices last for this pilot session.
+  let sampleWriting = WritingSettings(
+    sample:
+      PreferenceStore(ScenarioPreferences(), account: MacInboxFixture.personal.scope.account))
   let sampleReading = MarkReadSettings(
     PreferenceStore(ScenarioPreferences(), account: MacInboxFixture.personal.scope.account))
 
@@ -20,7 +23,36 @@ import SwiftUI
 
   @MainActor func pilotConnections() async throws -> [InboxConnection] {
     if let workers { return try await workers.value }
-    let pending = Task { try await bootstrap() }
+    let pending = Task {
+      let connections = try await bootstrap()
+      #if os(iOS)
+        let settings =
+          Bundle.main.object(forInfoDictionaryKey: "UnwiredMobileFixtures") as? String == "settings"
+      #else
+        let settings = ProcessInfo.processInfo.environment["UNWIRED_MAC_DESIGN"] == "1"
+      #endif
+      if settings {
+        if let sender = connections.compactMap(WritingSettings.Identity.init).first {
+          try await sampleWriting.save(
+            Draft.paragraphs("Mara Novak\nProduct designer · +420 602 123 456\nnovak.studio"),
+            for: sender, replacing: nil
+          ) { _ in }
+        }
+        let shelf = sampleWriting.shelf("personal")
+        for (name, subject, body) in [
+          ("Lease follow-up", "Lease follow-up", "Hi {First Name},\nThank you for your time."),
+          (
+            "Invoice reminder", "Invoice {number} — friendly reminder",
+            "Hi {First Name},\nJust a quick reminder that invoice {number} was due on {date}. You can pay it here: payment link.\nThank you!"
+          ),
+          ("Out of Office", "Out of Office", "Thank you for your message."),
+        ] {
+          _ = try await shelf.save(
+            name: name, subject: subject, body: Draft.paragraphs(body), replacing: nil)
+        }
+      }
+      return connections
+    }
     workers = pending
     do { return try await pending.value } catch {
       workers = nil
@@ -197,6 +229,19 @@ import SwiftUI
     private(set) var adapter: AppleSession?
     private var coordinator: SessionCoordinator?
     private static let logger = Logger(subsystem: "dev.unwired.mail", category: "startup")
+    private var writing: (account: MailboxScope.Account, model: WritingSettings)?
+
+    func writingSettings(for account: MailboxScope.Account, adapter: AppleSession)
+      -> WritingSettings
+    {
+      if let writing, writing.account == account { return writing.model }
+      let model = WritingSettings(
+        preferences: PreferenceStore(adapter, account: account),
+        templates: TemplateStore(adapter, account: account), signature: adapter.signature)
+      writing = (account, model)
+      return model
+    }
+
     private var reading: (account: MailboxScope.Account, model: MarkReadSettings)?
 
     func markReadSettings(for account: MailboxScope.Account) -> MarkReadSettings? {
@@ -276,6 +321,7 @@ import SwiftUI
       }
       guard case .account(let session) = state, !session.pendingDevice else {
         reading = nil
+        writing = nil
         assistance?.retire()
         assistance = nil
         return
@@ -373,6 +419,13 @@ import SwiftUI
           let account = session.account
           if restoring {
             try? await PreferenceStore(adapter, account: account).retryPending()
+            let model = writingSettings(for: account, adapter: adapter)
+            for profile in ["default"]
+              + ((try? adapter.profiles(account: account.id)) ?? []).map(\.id)
+            {
+              _ = model.shelf(profile)
+            }
+            Task { await model.refresh() }
             if let reading, reading.account == account { await reading.model.refresh() }
           }
           let stores = try stores(session, adapter)

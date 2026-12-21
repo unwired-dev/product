@@ -98,6 +98,38 @@ extension UnwiredMac: NSMenuItemValidation {
     return false
   }
 
+  func showVariables(
+    _ names: [TemplateVariable], for document: SettingsDocument, in host: DesktopWindow,
+    above frame: CGRect
+  ) {
+    guard let view = host.window.contentView else { return }
+    let menu = NSMenu()
+    menu.autoenablesItems = false
+    menu.minimumWidth = 240
+    let style = NSMutableParagraphStyle()
+    style.minimumLineHeight = 22
+    for name in names {
+      let item = menu.addItem(
+        withTitle: name.label, action: #selector(insertVariable(_:)), keyEquivalent: "")
+      item.target = self
+      item.representedObject = (document, name.id)
+      item.attributedTitle = NSAttributedString(
+        string: name.label,
+        attributes: [.font: NSFont.menuFont(ofSize: 13), .paragraphStyle: style])
+    }
+    // AppKit draws the top edge 5pt above the supplied point. Leave 6pt above the action row.
+    menu.popUp(
+      positioning: nil, at: NSPoint(x: frame.minX, y: frame.minY - menu.size.height - 1),
+      in: view)
+  }
+
+  @objc private func insertVariable(_ item: NSMenuItem) {
+    guard let (document, token) = item.representedObject as? (SettingsDocument, String) else {
+      return
+    }
+    document.insert(token)
+  }
+
   /// The reader's More menu, level with the trailing edge of its toolbar group.
   func showMore(in host: DesktopWindow, below frame: CGRect) {
     let menu = NSMenu()

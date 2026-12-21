@@ -255,6 +255,27 @@ func quietChoicesRequireTheDisplayedEditsAndConfirmSeparately()
   #expect(row.loaded && !row.unavailable)
 }
 
+@Test(.timeLimit(.minutes(1))) @MainActor func listLoadSurvivesClosingAnotherWindow()
+  async throws
+{
+  let device = ScenarioPreferences()
+  let settings = WritingSettings(
+    sample: PreferenceStore(device, account: MacInboxFixture.personal.scope.account))
+  var held = [CheckedContinuation<Void, Never>]()
+  device.beforeAcquire = { await withCheckedContinuation { held.append($0) } }
+  let inbox = Task { await settings.list("default").load() }
+  try await waitUntil { held.count == 1 }
+  let appearance = Task { await settings.list("default").load() }
+  try await waitUntil { held.count == 2 }
+  appearance.cancel()
+  device.beforeAcquire = nil
+  for continuation in held { continuation.resume() }
+  await inbox.value
+  await appearance.value
+  let list = settings.list("default")
+  #expect(list.choice != nil && !list.failed)
+}
+
 @Test(.timeLimit(.minutes(1))) @MainActor func markReadRefusalReconcilesAConcurrentRefresh()
   async throws
 {
@@ -635,4 +656,305 @@ private final class Receiver: URLProtocol, @unchecked Sendable {
   #expect(deleted.deletion == .complete && !deleted.enabled)
   try restarted.setEnabled(true, observed: deleted)
   #expect(try restarted.state().deletion == .idle)
+}
+
+@Test @MainActor func reopeningRetriesOnlyAnUnansweredSignatureLookup() async throws {
+  let profile = "personal"
+  let vault = DeliveryFixture()
+  let worker = MailboxWorker(mailbox: vault.server, profile: profile)
+  let scope = vault.server.scope
+  let sender = Draft.Sender(connection: scope.connection.id, address: "from@example.org")
+  let connections = [InboxConnection(address: sender.address, worker: worker) {}]
+  let signature = Draft.paragraphs("Thanks")
+  let encoded = String(decoding: try JSONEncoder().encode(signature), as: UTF8.self)
+  var readable = false
+  let settings = WritingSettings(
+    preferences: PreferenceStore(ScenarioPreferences(), account: scope.account),
+    templates: TemplateFixture().store
+  ) { _, _ in
+    guard readable else { throw SyncFailure.changed }
+    return (encoded, 1)
+  }
+  func open(_ draft: Draft) async throws -> ComposerModel {
+    let drafts = DraftRepository(vault)
+    _ = try await drafts.create(draft, profile: profile)
+    let session = try await drafts.open(id: draft.id, profile: profile)
+    let model = ComposerModel(session: session, senders: [sender]) { _ in
+      Issue.record("Unexpected Send")
+    }
+    model.use(settings, profile: profile, connections: connections)
+    return model
+  }
+  let missing = try await open(settings.signing(sender.message(), in: connections))
+  #expect(missing.signatureUnavailable && missing.draft.signature == nil)
+  let pending = settings.signing(sender.message(), in: connections)
+  readable = true
+  let restored = try await open(pending)
+  #expect(!restored.signatureUnavailable && restored.draft.signature == signature)
+  #expect(restored.draft.signaturePending == nil && restored.draft.signatureEdit == .unedited)
+  #expect(try await restored.session.save().draft.signature == signature)
+  missing.use(settings, profile: profile, connections: [])
+  #expect(missing.signatureUnavailable && missing.draft.signaturePending == true)
+  missing.retrySignature()
+  #expect(missing.signatureUnavailable)
+  missing.use(settings, profile: profile, connections: connections)
+  #expect(!missing.signatureUnavailable && missing.draft.signature == signature)
+  // The From choices can refresh before the composer's mailbox scopes.
+  let late = try await open(sender.message())
+  let other = Draft.Sender(connection: "other", address: "other@example.org")
+  late.senders.append(other)
+  late.choose(other)
+  #expect(late.signatureUnavailable && late.draft.signaturePending == true)
+  let added = IMAPFixture(account: "account", connection: "other")
+  let mailbox = InboxConnection(
+    address: other.address, worker: MailboxWorker(mailbox: added, profile: profile)
+  ) {}
+  late.use(settings, profile: profile, connections: connections + [mailbox])
+  #expect(!late.signatureUnavailable && late.draft.signature == signature)
+  #expect(late.draft.signaturePending == nil)
+  for state: Draft.SignatureEdit? in [.unedited, .edited, .kept, nil] {
+    var unsigned = sender.message()
+    unsigned.signatureEdit = state
+    let model = try await open(unsigned)
+    #expect(model.draft == unsigned)
+  }
+}
+
+@Test @MainActor func settingsDocumentUsesTheCaretBetweenIdenticalCharacters() {
+  var body = Draft.paragraphs("a")
+  body[0].spans?[0].marks = [.bold]
+  body[0].spans?.append(Draft.Span("a"))
+  let editor = SettingsDocument(body)
+  editor.selection = .init(
+    insertionPoint: editor.text.characters.index(after: editor.text.startIndex))
+  editor.text = AttributedString("aaa")
+  #expect(editor.blocks.first?.spans?.map(\.text) == ["aa", "a"])
+  #expect(editor.blocks.first?.spans?.first?.marks == [.bold])
+  #expect(editor.blocks.first?.spans?.last?.marks == nil)
+}
+
+@Test @MainActor func settingsTypingStyleFollowsTypingButNotACaretMove() {
+  var body = Draft.paragraphs("ab\nplain")
+  body[0].spans?[0].link = "https://example.test/"
+  let editor = SettingsDocument(body)
+  editor.selection = .init(
+    insertionPoint: editor.text.characters.index(after: editor.text.startIndex))
+  editor.toggle(.bold)
+  editor.text = AttributedString("axb\nplain")
+  editor.selection = .init(
+    insertionPoint: editor.text.characters.index(editor.text.startIndex, offsetBy: 2))
+  editor.text = AttributedString("axyb\nplain")
+  #expect(editor.blocks[0].spans?[1].marks == [.bold])
+  #expect(editor.blocks[0].spans?[1].text == "xy")
+  #expect(editor.blocks[0].spans?[1].link == "https://example.test/")
+  editor.selection = .init(insertionPoint: editor.text.endIndex)
+  editor.text = AttributedString("axyb\nplain!")
+  #expect(editor.blocks[1] == Draft.paragraphs("plain!")[0])
+}
+
+@Test @MainActor func settingsDocumentKeepsFormattingWhenInsertingAndReopening() throws {
+  let editor = SettingsDocument(Draft.paragraphs("Hello"))
+  editor.selection = .init(range: editor.text.startIndex..<editor.text.endIndex)
+  editor.toggle(.bold)
+  #expect(editor.blocks.first?.spans?.first?.marks == [.bold])
+  editor.selection = .init(insertionPoint: editor.text.endIndex)
+  editor.insert("First Name")
+  #expect(editor.blocks.text == "Hello{First Name}")
+  editor.selection = .init(range: editor.text.startIndex..<editor.text.endIndex)
+  editor.beginLink()
+  editor.destination = "https://example.test/"
+  editor.applyLink()
+  let text = String(decoding: try JSONEncoder().encode(editor.blocks), as: UTF8.self)
+  let restored = try Draft.signature(from: text)
+  #expect(restored.first?.spans?.first?.link == "https://example.test/")
+  #expect(restored.first?.spans?.first?.marks == [.bold])
+  #expect(throws: DraftFailure.invalid) {
+    try Draft.signature(from: #"[{"kind":"paragraph","spans":[],"extra":1}]"#)
+  }
+}
+
+#if os(macOS)
+  @Test(.timeLimit(.minutes(1))) @MainActor func previewLengthRetriesWithoutChangingReading()
+    async throws
+  {
+    let device = ScenarioPreferences()
+    let store = PreferenceStore(device, account: MacInboxFixture.personal.scope.account)
+    let list = WritingSettings(sample: store).list("default")
+    await list.load()
+    #expect(list.previewLines == 1)
+    device.refuseSave = true
+    list.choose(.previewLines(3))
+    #expect(list.previewLines == 3)
+    try await waitUntil { list.failed }
+    #expect(list.previewLines == 1)
+    device.refuseSave = false
+    list.retry()
+    try await waitUntil {
+      try await store.selection(.previewLines, profile: "default").choice == .previewLines(3)
+    }
+    #expect(try device.open(.reading, account: "account").document == nil)
+  }
+#endif
+
+#if os(macOS)
+  @Test @MainActor func previewLengthRequiresTheObservedWorkProfileConflict() async throws {
+    let device = ScenarioPreferences()
+    device.profiles = [("work", "Work", nil, nil, false, nil)]
+    let account = MacInboxFixture.personal.scope.account
+    let store = PreferenceStore(device, account: account)
+    let settings = WritingSettings(sample: store)
+    let list = settings.list("default")
+    let work = settings.list("work")
+    func conflict(_ remote: Int, at revision: Int) async throws {
+      let document = """
+        {"profiles":[{"profile":"work","fields":{
+          "previewLines":{"value":1,"at":2,"base":null,"conflict":{"value":\(remote),"at":4}}
+        }}]}
+        """
+      _ = try await device.save(.inbox, account: account.id, revision: revision, document: document)
+    }
+    try await conflict(2, at: 0)
+    await work.load()
+    await list.load()
+    let observed = try #require(list.conflicts.first)
+    #expect(observed.name == "Work" && observed.remote == .previewLines(2))
+    try await conflict(3, at: 1)
+    await list.resolve(observed, keeping: observed.remote)
+    let current = try #require(list.conflicts.first)
+    #expect(current.remote == .previewLines(3))
+    device.offline = true
+    await list.resolve(current, keeping: current.remote)
+    #expect(list.conflicts.isEmpty && list.pending)
+    #expect(list.previewLines == 1)
+    #expect(work.previewLines == 3)
+    device.offline = false
+    try await store.synchronize(.inbox, profile: "work")
+    await list.load()
+    #expect(!list.pending)
+    #expect(try await store.selection(.previewLines, profile: "work").choice == .previewLines(3))
+  }
+
+  @Test(.timeLimit(.minutes(1))) @MainActor func macPreviewUsesTheProfileUntilSettingsChangesAll()
+    async throws
+  {
+    let device = ScenarioPreferences()
+    device.profiles = [("work", "Work", nil, nil, false, nil)]
+    let store = PreferenceStore(device, account: MacInboxFixture.personal.scope.account)
+    try await store.selection(.previewLines, profile: "default", setting: .previewLines(2))
+    let settings = WritingSettings(sample: store)
+    let appearance = settings.list("default")
+    let inbox = settings.list("work")
+    await appearance.load()
+    await inbox.load()
+    #expect(inbox.previewLines == 2)
+    try await store.selection(.previewLines, profile: "work", setting: .previewLines(3))
+    await inbox.load()
+    #expect(inbox.previewLines == 3)
+    #expect(appearance.previewLines == 2)
+    device.refuseSave = true
+    appearance.choose(.previewLines(0))
+    #expect(inbox.previewLines == 0)
+    try await waitUntil { appearance.failed }
+    #expect(inbox.previewLines == 3 && appearance.previewLines == 2)
+    device.refuseSave = false
+    appearance.retry()
+    try await waitUntil {
+      try await store.selection(.previewLines, profile: "work").choice == .previewLines(0)
+        && inbox.previewLines == 0
+    }
+    try await waitUntil { settings.requestedPreview == nil }
+    #expect(appearance.previewLines == 0 && inbox.previewLines == 0)
+  }
+#endif
+
+@Test(arguments: [SyncFailure.changed, .rejected], [false, true]) @MainActor
+func templateSaveFailurePreservesTheEditAndAlertsOnlyAfterNavigation(
+  _ failure: SyncFailure, leaveDuringSave: Bool
+) async throws {
+  let vault = TemplateFixture()
+  let settings = WritingSettings(
+    preferences: PreferenceStore(
+      ScenarioPreferences(), account: MacInboxFixture.personal.scope.account),
+    templates: vault.store
+  ) { _, _ in (nil, nil) }
+  let shelf = settings.shelf("work")
+  let initial = try Draft.Template(
+    id: "intro", name: "Intro", subject: "Original", body: Draft.paragraphs("Hello"))
+  try await vault.store.save(initial, profile: "work", replacing: nil)
+  await shelf.load()
+  let original = try #require(shelf.templates.first)
+  let body = Draft.paragraphs("Keep this edit")
+  var visible = true
+  vault.beforeCommit = {
+    visible = !leaveDuringSave
+    throw failure
+  }
+  let result = await settings.saveTemplate(
+    original, in: shelf, subject: "Changed", body: body, removed: false,
+    replacing: nil, exited: { !visible })
+  guard case .failed(let kept, let conflict) = result else {
+    Issue.record("The refused edit was reported as saved")
+    return
+  }
+  #expect(conflict == (failure == .changed))
+  #expect(settings.exitFailure == (leaveDuringSave ? "templates.notSavedDetail" : nil))
+  #expect(shelf.templates == [original])
+  #expect(shelf.unsaved == [kept])
+  #expect(kept.original == original)
+  #expect(kept.subject == "Changed")
+  #expect(kept.body == body)
+}
+
+@Test @MainActor func interruptedTemplateEditSurvivesMailboxReplacementWithoutOverwriting()
+  async throws
+{
+  let store = PreferenceStore(
+    ScenarioPreferences(), account: MacInboxFixture.personal.scope.account)
+  let settings = WritingSettings(sample: store)
+  let shelf = settings.shelf("work")
+  let body = Draft.paragraphs("Hello")
+  _ = try await shelf.save(name: "Intro", subject: "Original", body: body, replacing: nil)
+  let original = try #require(shelf.templates.first)
+  let edited = Draft.paragraphs("Unsaved text")
+  shelf.interrupted(original, subject: original.subject, body: body, replacing: nil, saving: false)
+  shelf.interrupted(original, subject: "Saving", body: edited, replacing: nil, saving: true)
+  #expect(shelf.unsaved.isEmpty)
+  shelf.interrupted(original, subject: "Mine", body: edited, replacing: nil, saving: false)
+  _ = try await shelf.save(name: original.name, subject: "Peer", body: body, replacing: original)
+  await settings.refresh()
+  let reopened = settings.shelf("work")
+  let kept = try #require(reopened.unsaved.first)
+  #expect(kept.original == original && kept.subject == "Mine" && kept.body == edited)
+  #expect(reopened.templates.first?.subject == "Peer")
+  #expect(settings.shelf("default").unsaved.isEmpty)
+  #expect(WritingSettings(sample: store).shelf("work").unsaved.isEmpty)
+  let result = await settings.saveTemplate(
+    kept.original, in: reopened, subject: kept.subject, body: kept.body, removed: false,
+    replacing: kept, exited: { false })
+  guard case .failed(_, conflict: true) = result else {
+    Issue.record("The recovered edit bypassed the original revision")
+    return
+  }
+  #expect(reopened.templates.first?.subject == "Peer")
+  #expect(reopened.unsaved == [kept])
+}
+
+@Test @MainActor func templateRecoveryPreservesOtherWindowsFailedEdits() throws {
+  let store = PreferenceStore(
+    ScenarioPreferences(), account: MacInboxFixture.personal.scope.account)
+  let shelf = WritingSettings(sample: store).shelf("work")
+  let body = Draft.paragraphs("Hello")
+  let first = try Draft.Template(id: "intro", name: "Intro", subject: "", body: body)
+  let second = try Draft.Template(id: "reply", name: "Reply", subject: "", body: body)
+  let kept = shelf.keep(first, subject: "First window", body: body, replacing: nil)
+  let other = shelf.keep(second, subject: "Second window", body: body, replacing: nil)
+  shelf.discard(nil)
+  #expect(shelf.unsaved == [kept, other])
+
+  let peer = try Draft.Template(id: "intro", name: "Intro", subject: "Changed", body: body)
+  let retry = shelf.keep(peer, subject: "Revised", body: body, replacing: kept)
+  #expect(retry.original == first)
+  shelf.discard(kept)
+  shelf.discard(other)
+  #expect(shelf.unsaved == [retry])
 }

@@ -91,6 +91,26 @@ private struct ProfileState {
     if !conflicts.isEmpty { fields["conflicts"] = conflicts }
   }
 
+  @MainActor mutating func markUnreadable(
+    _ id: String, revision: Double, store: RegistrationStore
+  ) throws {
+    let ring = try store.publishedVault().ring
+    for connection in try store.saved().connections {
+      let record = try ring.identifier("mailbox", connection.receipt.account)
+      guard try ring.identifier("mailbox-signature", record) == id else { continue }
+      var failed = state["unreadableSignatures"] as? [Fields] ?? []
+      let known = state["signatures"] as? [Fields] ?? []
+      guard
+        !(failed + known).contains(where: {
+          $0["record"] as? String == record && ($0["updatedAt"] as? Double ?? 0) > revision
+        })
+      else { continue }
+      failed.removeAll { $0["record"] as? String == record }
+      failed.append(["record": record, "updatedAt": revision])
+      state["unreadableSignatures"] = failed
+    }
+  }
+
   // Merge against the latest registration after each network wait, including CAS replies.
   @MainActor static func learn(_ rows: [StoredPayload], store: RegistrationStore) throws -> Bool {
     var current = try ProfileState(store.saved().profiles)
@@ -108,6 +128,11 @@ private struct ProfileState {
       })
     for (row, value) in zip(rows, values) {
       guard var fields = value as? Fields else {
+        if row.payloadIdentifier.hasPrefix("mailbox-signature.") {
+          try markUnreadable(row.payloadIdentifier, revision: row.updatedAt, store: store)
+          changed = true
+          continue
+        }
         // The opaque identifier cannot tell us which Profile lost its default.
         // Retain each version and revision so an older record cannot restore it.
         if row.payloadIdentifier.hasPrefix("profile-sending."),
@@ -122,10 +147,11 @@ private struct ProfileState {
       }
       let kind = fields.removeValue(forKey: "kind") as? String
       let definition = kind == "profile"
+      let signature = kind == "signature"
       let sending = kind == "sending"
       fields["updatedAt"] = row.updatedAt
       let key = sending ? "profile" : definition ? "id" : "record"
-      guard sending || Self.valid(fields, definition: definition),
+      guard sending || signature || Self.valid(fields, definition: definition),
         let id = fields[key] as? String, !id.isEmpty,
         let version = fields["version"] as? Int, version > 0
       else {
@@ -133,13 +159,33 @@ private struct ProfileState {
         continue
       }
       var items = definition ? definitions : owners
+      if signature { items = state["signatures"] as? [Fields] ?? [] }
       if sending { items = state["sending"] as? [Fields] ?? [] }
-      if let index = items.firstIndex(where: { $0[key] as? String == id }) {
-        let known = items[index]
-        guard version >= (known["version"] as? Int ?? 0) else {
+      let index = items.firstIndex(where: { $0[key] as? String == id })
+      let known = index.map { items[$0] }
+      guard version >= (known?["version"] as? Int ?? 0) else {
+        readable = false
+        continue
+      }
+      if signature {
+        // A replay must not make an older cached signature look current again.
+        var failed = state["unreadableSignatures"] as? [Fields] ?? []
+        guard row.updatedAt >= (known?["updatedAt"] as? Double ?? 0),
+          !failed.contains(where: {
+            $0["record"] as? String == id && ($0["updatedAt"] as? Double ?? 0) > row.updatedAt
+          })
+        else {
           readable = false
           continue
         }
+        let count = failed.count
+        failed.removeAll { $0["record"] as? String == id }
+        if failed.count != count {
+          state["unreadableSignatures"] = failed.isEmpty ? nil : failed
+          changed = true
+        }
+      }
+      if let index, let known {
         if definition, fields["name"] != nil {
           // A refresh of the same revision cannot settle an unanswered write.
           if known["sent"] != nil, version == known["version"] as? Int,
@@ -154,7 +200,9 @@ private struct ProfileState {
       } else {
         items.append(fields)
       }
-      if sending {
+      if signature {
+        state["signatures"] = items
+      } else if sending {
         state["sending"] = items
       } else if definition {
         definitions = items
@@ -163,12 +211,14 @@ private struct ProfileState {
       }
       changed = true
     }
-    if changed {
-      state["profiles"] = definitions
-      state["owners"] = owners
-      try store.recordProfiles(state)
-    }
+    if changed { try persist(store) }
     return readable
+  }
+
+  @MainActor mutating func persist(_ store: RegistrationStore) throws {
+    state["profiles"] = definitions
+    state["owners"] = owners
+    try store.recordProfiles(state)
   }
 }
 
@@ -180,6 +230,8 @@ extension SavedRegistration {
     let profile = try ProfileState(profiles)
     var fields = profile.state
     fields["sending"] = nil
+    fields["signatures"] = nil
+    fields["unreadableSignatures"] = nil
     let owned = Set(profile.owners.compactMap { $0["profile"] as? String })
     let definitions = profile.definitions.compactMap { definition -> [String: Any]? in
       let removing = definition["pendingRemoval"] != nil
@@ -251,6 +303,18 @@ extension SessionVault {
     for prefix in ["profile.", "mailbox-profile.", "profile-sending."] {
       try await pages(prefix) { rows in
         if try !ProfileState.learn(rows, store: store) { readable = false }
+      }
+    }
+    var failures = [(String, Double)]()
+    try await pages("mailbox-signature.", unreadable: { failures.append(($0, $1)) }) { rows in
+      _ = try ProfileState.learn(rows, store: store)
+      if !failures.isEmpty {
+        var current = try ProfileState(store.saved().profiles)
+        for (id, revision) in failures {
+          try current.markUnreadable(id, revision: revision, store: store)
+        }
+        try current.persist(store)
+        failures.removeAll()
       }
     }
     // A bad definition must not hide a readable owner on a later page.
@@ -363,6 +427,57 @@ extension SessionVault {
     }
   }
 
+  public func signature(
+    _ connection: String, account: String, epoch: String, generation: String, address: String
+  ) throws -> (text: String?, revision: Double?) {
+    let state = try profileState(account).state
+    guard let mailbox = try store.saved().connection(connection),
+      let sender = try drafts(account: account).sender(connection), sender.epoch == epoch,
+      sender.generation == generation, sender.address == address
+    else { throw WriteFailure.changed }
+    let record = try store.publishedVault().ring.identifier("mailbox", mailbox.receipt.account)
+    let known = (state["signatures"] as? [ProfileState.Fields])?.first {
+      $0["record"] as? String == record
+    }
+    let matches = known?["epoch"] as? String == epoch && known?["address"] as? String == address
+    let revision = known?["updatedAt"] as? Double
+    if let failed = (state["unreadableSignatures"] as? [ProfileState.Fields])?.first(where: {
+      $0["record"] as? String == record
+    }), matches || revision != failed["updatedAt"] as? Double {
+      throw WriteFailure.changed
+    }
+    return (matches ? known?["signature"] as? String : nil, revision)
+  }
+
+  public func chooseSignature(
+    _ connection: String, account: String, epoch: String, generation: String, address: String,
+    text: String?, replacing revision: Double?, descriptorRevision: Double
+  ) async throws {
+    let saved = try store.saved()
+    guard let mailbox = saved.connection(connection),
+      try signature(
+        connection, account: account, epoch: epoch, generation: generation,
+        address: address
+      ).revision == revision
+    else { throw WriteFailure.changed }
+    let record = try store.publishedVault().ring.identifier("mailbox", mailbox.receipt.account)
+    let state = try ProfileState(saved.profiles)
+    let current = (state.state["signatures"] as? [ProfileState.Fields])?.first {
+      $0["record"] as? String == record
+    }
+    var value: ProfileState.Fields = [
+      "kind": "signature", "record": record, "epoch": epoch, "address": address,
+    ]
+    value["signature"] = text
+    guard
+      try await commitProfiles(
+        [(value, current)],
+        checks: [
+          ["payloadIdentifier": record, "expectedUpdatedAt": descriptorRevision]
+        ])
+    else { throw WriteFailure.changed }
+  }
+
   private func commitProfiles(
     _ records: [(ProfileState.Fields, ProfileState.Fields?)],
     checks: [ProfileState.Fields] = []
@@ -375,7 +490,9 @@ extension SessionVault {
     var expected = [String: EncryptedPayload]()
     for (fields, current) in records {
       var value = fields
-      value["version"] = (current?["version"] as? Int ?? 0) + 1
+      let previous = current?["version"] as? Int ?? 0
+      guard previous < Int.max else { throw WriteFailure.changed }
+      value["version"] = previous + 1
       var sealed = try store.sealProfileRecord(value)
       guard let id = sealed["payloadIdentifier"] as? String,
         let payload = sealed["encryptedPayload"]

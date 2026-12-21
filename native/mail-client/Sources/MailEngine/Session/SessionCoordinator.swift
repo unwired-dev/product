@@ -335,6 +335,7 @@ extension SessionCoordinator {
     case confirmRevocation(String, proposal: String, settled: @MainActor (Bool) -> Void = { _ in })
     case cancelRevocation(proposal: String)
     case move(MailboxScope.Connection, from: String, to: String)
+    case signature(MailboxScope, address: String, body: [Draft.Block]?, replacing: Double?)
     case chooseSender(MailboxScope, address: String, replacing: String?)
   }
 
@@ -402,7 +403,7 @@ extension SessionCoordinator {
         }
       case .refresh where current.pendingDevice && current.provider == .google:
         try await reconfirm(.google)
-      case .chooseSender(let scope, _, _):
+      case .chooseSender(let scope, _, _), .signature(let scope, _, _, _):
         guard !current.pendingDevice, scope.account == account else {
           throw SessionFailure.invalidIdentity
         }
@@ -419,7 +420,7 @@ extension SessionCoordinator {
         try await sync.synchronize(command)
       } catch SessionFailure.staleAuthentication {
         switch command {
-        case .confirmRevocation, .chooseSender, .replaceRecoveryKey: break
+        case .confirmRevocation, .signature, .chooseSender, .replaceRecoveryKey: break
         case .refresh where current.pendingDevice && current.provider == .apple: break
         default: throw SessionFailure.staleAuthentication
         }

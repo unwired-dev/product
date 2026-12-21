@@ -264,7 +264,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
             set: { scene.account = $0 }
           )
         ) {
-          account().commandsOverlay(scene, sheet: true)
+          account().writingFailure(scene, cover: true).commandsOverlay(scene, sheet: true)
         }
         .sheet(isPresented: $scene.draftList) { DraftList(scene: scene) }
         .task(id: phase == .active && !scene.account ? scene.connection.profileBookmark : nil) {
@@ -317,6 +317,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
         .alert(scene.catalog.text("message.openFailed"), isPresented: $scene.failure) {
           Button(scene.catalog.text("common.ok")) {}
         }
+        .writingFailure(scene, cover: false)
         .commandsOverlay(scene, sheet: false)
         .environment(scene)
     }
@@ -482,6 +483,19 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
           }
         }
         .padding(.vertical, -inset)
+    }
+
+    fileprivate func writingFailure(_ scene: MobileScene, cover: Bool) -> some View {
+      alert(
+        scene.writing?.exitFailure.map { scene.catalog.text($0) } ?? "",
+        isPresented: Binding(
+          get: { scene.presentsSettingsCover == cover && scene.writing?.exitFailure != nil },
+          set: {
+            if !$0 && scene.presentsSettingsCover == cover { scene.writing?.exitFailure = nil }
+          })
+      ) {
+        Button(scene.catalog.text("common.ok")) {}
+      }
     }
 
     func commandsOverlay(_ scene: MobileScene, sheet: Bool) -> some View {

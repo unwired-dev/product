@@ -21,10 +21,13 @@
       private(set) var recoveryKey: String?
       struct Sending: Equatable {
         let values: [String: Draft.Sender]
+        let aliasProfiles: Set<String>
         let revisions: [String: String]
 
         init(_ adapter: AppleSession, account: MailboxScope.Account) throws {
-          values = try adapter.defaultSenders(account: account).mapValues {
+          let defaults = try adapter.defaultSenders(account: account)
+          aliasProfiles = Set(defaults.filter { $0.value.isAlias }.keys)
+          values = defaults.mapValues {
             Draft.Sender(connection: $0.connection, address: $0.address)
           }
           revisions = try adapter.senderRevisions(account: account)
@@ -154,6 +157,33 @@
     }
   #endif
 
+  // A window override also updates an already-presented full-screen Settings cover.
+  private struct WindowAppearance: UIViewRepresentable {
+    @AppStorage("UnwiredAppearance") private var appearance = "system"
+
+    final class Anchor: UIView {
+      var style: UIUserInterfaceStyle = .unspecified {
+        didSet { apply() }
+      }
+
+      override func didMoveToWindow() {
+        super.didMoveToWindow()
+        apply()
+      }
+
+      private func apply() {
+        guard let window, window.overrideUserInterfaceStyle != style else { return }
+        window.overrideUserInterfaceStyle = style
+      }
+    }
+
+    func makeUIView(context: Context) -> Anchor { Anchor() }
+
+    func updateUIView(_ view: Anchor, context: Context) {
+      view.style = appearance == "dark" ? .dark : appearance == "light" ? .light : .unspecified
+    }
+  }
+
   struct MobileWindow: View {
     @State private var scene: MobileScene?
     @State private var pending: URL?
@@ -237,6 +267,7 @@
           } sheetGuard: {
             ComposerSheetGuard(close: $0)
           }
+          .environment(scene.writing?.list(scene.activeProfile))
           .id(ObjectIdentifier(scene))
         } else if unavailable && unlocked {
           inboxUnavailable
@@ -254,6 +285,7 @@
           #endif
         }
       }
+      .background(WindowAppearance())
       .onOpenURL { url in
         if ["mailto", "unwired-mail"].contains(url.scheme?.lowercased() ?? "") {
           pending = url
@@ -292,7 +324,9 @@
         .onChange(of: installation.runtime.map(ObjectIdentifier.init), initial: true) { load() }
         .onChange(of: installation.sending) {
           let sending = installation.sending
-          scene?.updateDefaults(sending?.values ?? [:], revisions: sending?.revisions)
+          scene?.updateDefaults(
+            sending?.values ?? [:], revisions: sending?.revisions,
+            aliasProfiles: sending?.aliasProfiles ?? [])
         }
         .onChange(of: installation.ready) { route() }
         .alert(catalog.text("notifications.changeFailed"), isPresented: $notificationFailed) {
@@ -424,9 +458,11 @@
             connections: connections, drafts: runtime.drafts, outbox: runtime.outbox,
             catalog: session.catalog,
             preferences: PreferenceStore(adapter, account: first.scope.account),
+            writing: session.writingSettings(for: active.account, adapter: adapter),
             pins: try installation.pins(for: first.scope.account, using: adapter),
             savePDF: saveMessagePDF, transfer: { AppleRemoteImages() })
-          scene?.updateDefaults(sending.values, revisions: sending.revisions)
+          scene?.updateDefaults(
+            sending.values, revisions: sending.revisions, aliasProfiles: sending.aliasProfiles)
         } catch {
           session.reporting.record(MailboxFailure.unavailable)
           unavailable = true
@@ -439,7 +475,7 @@
             let offline: @Sendable () -> any RemoteImages = { OfflineImages() }
             scene = MobileScene(
               connections: mailboxes, drafts: Self.drafts, outbox: nil, catalog: catalog,
-              pins: Self.pins, settings: true, savePDF: saveMessagePDF,
+              writing: sampleWriting, pins: Self.pins, settings: true, savePDF: saveMessagePDF,
               transfer: Self.mode == nil ? nil : offline)
             if settings { scene?.account = true }
             if Self.mode == "offer" { offer = .gmail }
