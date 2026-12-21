@@ -567,3 +567,23 @@ private final class Receiver: URLProtocol, @unchecked Sendable {
     #expect(try await store.selection(.previewLines, profile: "work").choice == .previewLines(3))
   }
 #endif
+
+@Test @MainActor func templateRecoveryPreservesOtherWindowsFailedEdits() throws {
+  let store = PreferenceStore(
+    ScenarioPreferences(), account: MacInboxFixture.personal.scope.account)
+  let shelf = WritingSettings(sample: store).shelf("work")
+  let body = Draft.paragraphs("Hello")
+  let first = try Draft.Template(id: "intro", name: "Intro", subject: "", body: body)
+  let second = try Draft.Template(id: "reply", name: "Reply", subject: "", body: body)
+  let kept = shelf.keep(first, subject: "First window", body: body, replacing: nil)
+  let other = shelf.keep(second, subject: "Second window", body: body, replacing: nil)
+  shelf.discard(nil)
+  #expect(shelf.unsaved == [kept, other])
+
+  let peer = try Draft.Template(id: "intro", name: "Intro", subject: "Changed", body: body)
+  let retry = shelf.keep(peer, subject: "Revised", body: body, replacing: kept)
+  #expect(retry.original == first)
+  shelf.discard(kept)
+  shelf.discard(other)
+  #expect(shelf.unsaved == [retry])
+}

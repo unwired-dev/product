@@ -171,11 +171,13 @@
     private let actionHeight: CGFloat = 32
     private let editorPadding: CGFloat = 16
     private let subjectHeight: CGFloat = 34
+    private let formatSpacing = MailSpacing.s
   #else
     private func editorFont(regular: Bool) -> Font { .body }
     private let actionHeight: CGFloat = 28
     private let editorPadding: CGFloat = 14
     private let subjectHeight: CGFloat = 30
+    private let formatSpacing: CGFloat = 5
   #endif
 
   private struct FormatButton: ButtonStyle {
@@ -191,6 +193,7 @@
         .background(colors.content, in: .rect(cornerRadius: regular ? 6 : 8))
         .opacity(configuration.isPressed ? 0.6 : 1)
         #if os(iOS)
+          .frame(minWidth: 44)
           .touchTarget(height: height)
         #endif
     }
@@ -258,7 +261,7 @@
     var body: some View {
       let colors = MailColors(scheme: scheme)
       if signature {
-        HStack(spacing: regular ? 5 : MailSpacing.s) {
+        HStack(spacing: formatSpacing) {
           ForEach([Draft.Span.Mark.bold, .italic, .underline], id: \.self) { mark in
             Button(catalog.text("drafts.marks." + mark.rawValue), systemImage: mark.rawValue) {
               document.toggle(mark)
@@ -449,6 +452,7 @@
     @State private var saving = false
     @State private var next: (() -> Void)?
     @State private var removed = false
+    @State private var recovery: WritingSettings.Shelf.Recovery?
     @State private var error: String?
     @Environment(\.colorScheme) private var scheme
     private var colors: MailColors { MailColors(scheme: scheme) }
@@ -486,11 +490,12 @@
         if let shelf, !profiles.contains(where: { model.shelf($0.id) === shelf }) {
           self.shelf = nil
           original = nil
+          recovery = nil
         }
         for profile in profiles {
           let local = model.shelf(profile.id)
           await local.load()
-          if let kept = local.unsaved, !dirty {
+          if let kept = local.unsaved.first, !dirty, recovery == nil {
             select(kept.original, in: local)
           } else if original == nil, let first = local.templates.first {
             select(first, in: local)
@@ -504,7 +509,7 @@
         }
       }
       .onChange(of: shelf?.templates) {
-        guard let original, let shelf, !dirty, !saving else { return }
+        guard let original, let shelf, !dirty, recovery == nil, !saving else { return }
         select(shelf.templates.first { $0.id == original.id } ?? shelf.templates.first, in: shelf)
       }
       .alert(
@@ -564,12 +569,11 @@
         #else
           .onDisappear {
             guard dirty, !saving else { return }
-            if error == nil {
-              save(exiting: true)
-            } else {
+            if let recovery {
               // An exit never authorizes replacing a peer edit or recreating a deletion.
-              let base = shelf.unsaved?.original ?? original
-              shelf.unsaved = (base, subject, document.blocks)
+              shelf.keep(original, subject: subject, body: document.blocks, replacing: recovery)
+            } else {
+              save(exiting: true)
             }
           }
         #endif
@@ -580,7 +584,7 @@
         ) { action in
           Button(catalog.text("drafts.saveAction")) { save(then: action) }
           Button(catalog.text("drafts.dontSave"), role: .destructive) {
-            shelf.unsaved = nil
+            shelf.discard(recovery)
             select(shelf.templates.first { $0.id == original.id }, in: shelf)
             action()
           }
@@ -667,7 +671,8 @@
     private func select(_ item: Draft.Template?, in local: WritingSettings.Shelf) {
       shelf = local
       removed = false
-      if let kept = local.unsaved, kept.original.id == item?.id {
+      recovery = local.unsaved.first { $0.original.id == item?.id }
+      if let kept = recovery {
         original = kept.original
         subject = kept.subject
         document = SettingsDocument(kept.body, font: editorFont(regular: regular))
@@ -697,7 +702,7 @@
 
     private func save(then action: (() -> Void)? = nil, exiting: Bool = false) {
       guard !saving, let original, let shelf else { return }
-      guard dirty || error != nil else { action?(); return }
+      guard dirty || recovery != nil else { action?(); return }
       saving = true
       let body = document.blocks
       let title = subject
@@ -707,12 +712,12 @@
           let id = try await shelf.save(
             name: original.name, subject: title, body: body,
             replacing: removed ? nil : original, recovering: removed ? original : nil)
-          shelf.unsaved = nil
+          shelf.discard(recovery)
           select(shelf.templates.first { $0.id == id }, in: shelf)
           action?()
         } catch SyncFailure.changed {
           await shelf.load()
-          shelf.unsaved = (original, title, body)
+          recovery = shelf.keep(original, subject: title, body: body, replacing: recovery)
           if exiting { model.exitFailure = "templates.notSavedDetail" }
           if shelf.unavailable {
             error = "templates.notSavedDetail"
@@ -724,7 +729,7 @@
             error = "templates.removedElsewhere"
           }
         } catch {
-          shelf.unsaved = (original, title, body)
+          recovery = shelf.keep(original, subject: title, body: body, replacing: recovery)
           if exiting { model.exitFailure = "templates.notSavedDetail" }
           self.error = "templates.notSavedDetail"
         }

@@ -115,8 +115,29 @@ import Observation
     public private(set) var unavailable = false
     public private(set) var loaded = false
     private var reading = 0
-    // Keep an unsuccessful exit save with its original version until this account signs out.
-    public var unsaved: (original: Draft.Template, subject: String, body: [Draft.Block])?
+    // Windows share a shelf. A retry or discard consumes only the exact edit it displayed.
+    public struct Recovery: Equatable {
+      public let original: Draft.Template
+      public let subject: String
+      public let body: [Draft.Block]
+    }
+
+    public private(set) var unsaved = [Recovery]()
+
+    @discardableResult
+    public func keep(
+      _ original: Draft.Template, subject: String, body: [Draft.Block],
+      replacing previous: Recovery?
+    ) -> Recovery {
+      let edit = Recovery(original: previous?.original ?? original, subject: subject, body: body)
+      discard(previous)
+      if !unsaved.contains(edit) { unsaved.append(edit) }
+      return edit
+    }
+
+    public func discard(_ edit: Recovery?) {
+      if let edit { unsaved.removeAll { $0 == edit } }
+    }
 
     fileprivate init(profile: String, store: TemplateStore?) {
       self.profile = profile
