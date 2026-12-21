@@ -384,8 +384,8 @@ content.
   `radius.settingsDetail`, as their reference frames draw them. Mac and iPad keep `radius.card` groups.
 - iPhone sheets have 34pt top corners. A floating sheet also rounds its bottom
   corners, concentric with the screen's; the system sheet draws both.
-- iPad popovers, such as Filters, are system popovers and keep the iOS corner
-  radius. They are drawn without an arrow.
+- Regular-width iPad popovers, such as Filters, are system popovers and keep
+  the iOS corner radius. They are drawn without an arrow.
 - iPad Sign In's deep brand panel uses `radius.brandPanel`, and the iPad's
   centred setup sheet, as Add a Mailbox draws it, `radius.ipadSheet`:
   the shared sheet's 22pt at the iPad's 1.15.
@@ -1092,10 +1092,12 @@ decides for what cannot be customized in a provided control:
   The [iPhone](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=1235-281)
   and [iPad](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=1235-980)
   template editors use a native popover anchored above the action row.
-  The iPad uses the same arrowless presentation as Filters. The iPhone
-  keeps the system arrow. The system shifts the popover inward at a window edge.
-  The five supported variables use 56pt rows. On narrow iPads,
-  Save Template moves to the next line to keep the 15pt button insets
+  In regular-width iPad windows the arrowless popover meets the top of
+  Insert Variable with no gap. Compact iPad windows and iPhone keep the
+  system arrow. The system shifts the popover inward at a window edge.
+  The five supported variables use 56pt rows. When a regular-width iPad
+  window cannot fit all four actions, Save Template moves to the next
+  line to keep the 15pt button insets
   ([#4373](https://github.com/unwired-dev/product/issues/4373#issuecomment-7911672102)).
 - **Swift template editor paragraphs on iPhone and iPad**
   The iPhone frames (134:101786, 134:109956, 1235:281 and 1235:482) put
@@ -1176,7 +1178,7 @@ app follows under the issue named:
   popover. On iPhone it opens above the toolbar, centred on More, where the I2
   frame overlaps the toolbar's trailing end; the popover there also keeps a
   13 pt band at its bottom edge and sits its content about 6 pt higher
-  (#3103). On iPad it sits 13 pt below More, as every arrowless popover does,
+  (#3103). On iPad it sits 13 pt below More,
   where P2 draws 17 pt, keeps UIKit's 10 pt margin from the window's trailing
   edge, where P2 draws 16 pt, and at the default text size its Use … for All
   Messages title scales down to stay on one line in the system capsule's
