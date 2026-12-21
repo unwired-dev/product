@@ -267,17 +267,19 @@
     var fill: Color?
     var width: CGFloat?
     var height: CGFloat = 28
+    var inSheet = false
     @Environment(\.colorScheme) private var scheme
     @Environment(\.isEnabled) private var enabled
 
     func makeBody(configuration: Configuration) -> some View {
       let colors = MailColors(scheme: scheme)
       configuration.label
-        .font(fill == nil ? .body : .body.weight(.semibold))
+        .font(fill == nil || inSheet ? .body : .body.weight(.semibold))
         .foregroundStyle(
           enabled ? (fill == nil ? colors.primary : colors.accentOnFill) : colors.disabledText
         )
-        .padding(.horizontal, 14).frame(width: width).frame(minHeight: height)
+        .padding(.horizontal, inSheet ? MailSpacing.m : 14)
+        .frame(width: width).frame(minHeight: height)
         .background(
           enabled ? (fill ?? colors.quiet) : colors.disabledFill,
           in: .rect(cornerRadius: MailRadius.control)
@@ -307,7 +309,7 @@
           // A first Gmail grant can arrive before the key has been saved. Keep the
           // Inbox usable and the same confirmation within reach in its original window.
           if recoveryKey != nil {
-            let label = text("privateSync.recovery-key.title")
+            let label = text("recoveryKeyConfirmation.title")
             Button {
               showingBackup = true
             } label: {
@@ -346,13 +348,15 @@
       ) {
         VStack(alignment: .leading, spacing: MailSpacing.m) {
           HStack {
-            Text(text("privateSync.recovery-key.title")).font(.title3.weight(.semibold))
+            Text(text("recoveryKeyConfirmation.title")).font(.title3.weight(.semibold))
             Spacer()
-            Button(text("common.cancel")) { showingBackup = false }.keyboardShortcut(.cancelAction)
+            Button(text("common.cancel")) { showingBackup = false }
+              .controlSize(.small).keyboardShortcut(.cancelAction)
           }
+          .frame(minHeight: 20)
           if let recoveryKey {
             Text(text("recoveryKeyConfirmation.detail")).foregroundStyle(colors.secondary)
-            backup(recoveryKey)
+            backup(recoveryKey, inSheet: true)
             if let notice { Text(text(notice)).foregroundStyle(colors.secondary) }
           }
         }
@@ -411,8 +415,9 @@
       Text(text("registration.account", provider)).foregroundStyle(colors.secondary)
       if let code {
         group("privateSync.enrollment-pending") {
-          Text(code).font(.system(size: 20, weight: .medium)).lineHeight(.multiple(factor: 26 / 20))
-            .multilineTextAlignment(.center).privacySensitive()
+          Text(code).font(.system(size: 20, weight: .medium)).tracking(0.3)
+            .lineHeight(.multiple(factor: 26 / 20)).multilineTextAlignment(.center)
+            .privacySensitive().frame(maxWidth: 360)
             .padding(.horizontal, MailSpacing.m).padding(.vertical, MailSpacing.s)
         }
       }
@@ -469,17 +474,18 @@
           perform { try await $0.authorize(.gmail, chooseAccount: true) }
         }.buttonStyle(SetupButton(width: 420))
       }
-      if let recoveryKey { backup(recoveryKey) }
+      if let recoveryKey { backup(recoveryKey, inSheet: false) }
     }
 
-    @ViewBuilder private func backup(_ key: String) -> some View {
-      let value = Text(key).font(.title3.weight(.medium)).multilineTextAlignment(.center)
-        .privacySensitive().padding(.vertical, MailSpacing.s).padding(.horizontal, MailSpacing.m)
-      if showingBackup {
-        value.frame(maxWidth: .infinity)
+    @ViewBuilder private func backup(_ key: String, inSheet: Bool) -> some View {
+      let value = Text(key).font(.title3.weight(inSheet ? .semibold : .medium))
+        .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+        .privacySensitive().padding(.horizontal, MailSpacing.m)
+      if inSheet {
+        value.frame(maxWidth: .infinity, minHeight: 52)
           .background(colors.quiet, in: .rect(cornerRadius: MailRadius.card))
       } else {
-        group("privateSync.recovery-key") { value }
+        group("privateSync.recovery-key") { value.padding(.vertical, MailSpacing.s) }
       }
       HStack {
         Button(text("recoveryKeyConfirmation.copy")) {
@@ -490,36 +496,38 @@
         Button(text("recoveryKeyConfirmation.print")) {
           RecoveryKeyOutput.printKey(
             text("recoveryKeyConfirmation.file", ["recoveryKey": key]),
-            in: showingBackup ? host.window.attachedSheet ?? host.window : host.window)
+            in: inSheet ? host.window.attachedSheet ?? host.window : host.window)
         }
-      }.buttonStyle(SetupButton()).frame(maxWidth: .infinity)
-      VStack(alignment: .leading, spacing: 6) {
-        field("recoveryKeyConfirmation.label")
+      }.buttonStyle(SetupButton(inSheet: inSheet)).frame(maxWidth: .infinity)
+      VStack(alignment: .leading, spacing: inSheet ? MailSpacing.m : 6) {
+        field("recoveryKeyConfirmation.label", inset: inSheet ? MailSpacing.s : MailSpacing.m)
           .background(colors.quiet, in: .rect(cornerRadius: MailRadius.card))
-        caption("recoveryKeyConfirmation.prompt")
+        caption("recoveryKeyConfirmation.prompt", inset: inSheet ? 0 : MailSpacing.m)
       }
-      action("recoveryKeyConfirmation.confirm") {
+      action("recoveryKeyConfirmation.confirm", inSheet: inSheet) {
         let suffix = entry
         entry = ""
         guard !suffix.isEmpty else { notice = "recoveryKeyConfirmation.mismatch"; return }
         showingBackup = false
         notice = nil
         perform { try await $0.synchronize(.confirmBackup(suffix), for: account.account) }
-      }.disabled(showingBackup && entry.isEmpty)
+      }
+      .disabled(inSheet && entry.isEmpty)
+      .padding(.top, inSheet ? MailSpacing.s : 0)
     }
 
-    private func field(_ key: String) -> some View {
+    private func field(_ key: String, inset: CGFloat = MailSpacing.m) -> some View {
       SecureField(
         text(key), text: $entry, prompt: Text(text(key)).foregroundStyle(colors.secondary)
       )
       .textFieldStyle(.plain)
-      .padding(.horizontal, MailSpacing.m).frame(minHeight: 28)
+      .padding(.horizontal, inset).frame(minHeight: 28)
     }
 
-    private func caption(_ key: String) -> some View {
+    private func caption(_ key: String, inset: CGFloat = MailSpacing.m) -> some View {
       Text(text(key)).font(.subheadline).tracking(-0.1).foregroundStyle(colors.secondary)
         .lineHeight(.multiple(factor: 13 / 11))
-        .padding(.horizontal, MailSpacing.m)
+        .padding(.horizontal, inset)
     }
 
     private func group(_ key: String, @ViewBuilder content: () -> some View) -> some View {
@@ -532,9 +540,13 @@
       }
     }
 
-    private func action(_ key: String, _ action: @escaping () -> Void) -> some View {
-      Button(text(key), action: action).buttonStyle(SetupButton(fill: colors.accent))
-        .frame(maxWidth: .infinity, alignment: .trailing)
+    private func action(_ key: String, inSheet: Bool = false, _ action: @escaping () -> Void)
+      -> some View
+    {
+      Button(text(key), action: action).buttonStyle(
+        SetupButton(fill: colors.accent, inSheet: inSheet)
+      )
+      .frame(maxWidth: .infinity, alignment: .trailing)
     }
 
     private var removal: some View {
