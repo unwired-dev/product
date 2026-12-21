@@ -39,17 +39,20 @@ public struct AccountSession: Sendable, Equatable {
   public let providers: Set<ProductProvider>
   public let pendingDevice: Bool
   public let mailboxes: [SessionMailbox]
+  public let lastMailboxRemoved: Bool
   public let setupReason: String?
 
   public init(
     id: String, provider: ProductProvider, providers: Set<ProductProvider>,
-    pendingDevice: Bool, mailboxes: [SessionMailbox], setupReason: String?
+    pendingDevice: Bool, mailboxes: [SessionMailbox], lastMailboxRemoved: Bool = false,
+    setupReason: String?
   ) {
     account = .init(id: id)
     self.provider = provider
     self.providers = providers
     self.pendingDevice = pendingDevice
     self.mailboxes = mailboxes
+    self.lastMailboxRemoved = lastMailboxRemoved
     self.setupReason = setupReason
   }
 }

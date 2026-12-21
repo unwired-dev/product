@@ -59,6 +59,14 @@ struct DesktopContent: View {
               }
               // Collapsed, not removed, so an open composer keeps the search text.
               InboxBar(inbox: inbox, catalog: catalog).id(ObjectIdentifier(inbox))
+                .overlay(alignment: .trailing) {
+                  #if REGISTRATION
+                    if host.composer == nil, case .inbox = MacRuntime.shared.registration {
+                      MacSetup(host: host, registration: MacRuntime.shared.registration)
+                        .padding(.trailing, 68)
+                    }
+                  #endif
+                }
                 .disabled(host.composer != nil).accessibilityHidden(host.composer != nil)
                 .opacity(host.composer == nil ? 1 : 0).allowsHitTesting(host.composer == nil)
                 .frame(height: host.composer == nil ? nil : 0, alignment: .bottom)
@@ -66,11 +74,21 @@ struct DesktopContent: View {
           }
         }
       } else {
-        ContentUnavailableView {
-          Label(catalog.text("native.inboxUnavailable"), systemImage: "lock")
-        } actions: {
-          Button(catalog.text("common.retry")) { MacRuntime.shared.start() }
-        }
+        #if REGISTRATION
+          if host.kind == .inbox, current == nil {
+            MacSetup(host: host, registration: MacRuntime.shared.registration)
+              .onAppear { host.window.toolbar = NSToolbar() }
+              .onDisappear { host.window.toolbar = nil }
+          } else {
+            Color.clear
+          }
+        #else
+          ContentUnavailableView {
+            Label(catalog.text("native.inboxUnavailable"), systemImage: "lock")
+          } actions: {
+            Button(catalog.text("common.retry")) { MacRuntime.shared.start() }
+          }
+        #endif
       }
     }
     .onChange(of: current.map(ObjectIdentifier.init), initial: true) { host.connect(current) }

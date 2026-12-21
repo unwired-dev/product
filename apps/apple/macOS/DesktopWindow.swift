@@ -16,6 +16,9 @@ import SwiftUI
   private var catalog: InterfaceCatalog { app.catalog }
   private weak var origin: DesktopWindow?
   private(set) var profile: String?
+  #if REGISTRATION
+    var registering = false
+  #endif
   private var working = false
   private var closed = false
   private var preservingPlace = false
@@ -384,6 +387,9 @@ import SwiftUI
   }
 
   func windowShouldClose(_ sender: NSWindow) -> Bool {
+    #if REGISTRATION
+      if registering { return false }
+    #endif
     guard !blocked else { return false }
     palette = false
     guard composer != nil else { return true }

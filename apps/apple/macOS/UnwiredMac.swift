@@ -66,6 +66,11 @@ final class UnwiredMac: NSObject, NSApplicationDelegate, NSWindowRestoration {
     guard let token = UUID(uuidString: identifier.rawValue),
       !shared.windows.contains(where: { $0.token == token })
     else { return completionHandler(nil, nil) }
+    #if REGISTRATION
+      if case .setup = MacRuntime.shared.registration, !shared.inboxes.isEmpty {
+        return completionHandler(nil, nil)
+      }
+    #endif
     completionHandler(shared.make(.inbox, token: token).window, nil)
   }
 

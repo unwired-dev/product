@@ -159,20 +159,34 @@ import Observation
   #endif
 
   #if REGISTRATION
+    private(set) var registration = MacRegistration.opening
+    // A renewed code or confirmed backup need not change the account snapshot.
+    private(set) var setupRevision = 0
+
     private func update() {
       let session = ApplicationSession.shared
+      registration = MacRegistration { try session.adapter?.state() }
+      guard case .inbox(let current) = registration else {
+        replaceMail(nil)
+        if case .setup(let state) = registration {
+          switch state {
+          case .account: setupRevision += 1
+          case .signedOut, .interrupted, .removing: unsaved = []
+          }
+          // AppKit can restore several old Inbox windows. Only one may enter setup or
+          // inherit the newly connected account.
+          for host in UnwiredMac.shared.inboxes.dropFirst() { host.window.close() }
+        }
+        return
+      }
       do {
         guard let refresh = session.refresh, let adapter = session.adapter,
-          case .account(let current) = try adapter.state(), !current.pendingDevice,
           refresh.matches(
             account: current.account, scopes: try session.stores(current, adapter).map(\.scope))
         else {
+          // A grant publishes the new account before activation creates its workers.
+          if UnwiredMac.shared.inboxes.first?.registering == true { registration = .opening }
           replaceMail(nil)
-          // A locked account keeps the text for its next runtime. A signed-out one does not.
-          switch try? session.adapter?.state() {
-          case .account, nil: break
-          default: unsaved = []
-          }
           return
         }
         // A failed Draft publication stays local until a later activation or reconnect.
