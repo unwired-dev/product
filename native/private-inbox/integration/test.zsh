@@ -1,6 +1,18 @@
 #!/bin/zsh
 set -euo pipefail
 root=${0:A:h:h:h:h}
+stage_runner=(python3 -I -S "${0:A:h}/run-stage.py")
+SECONDS=0
+# Leave cleanup and upload time inside the verification step and job limits.
+readonly verification_limit=3000
+startup=${UNWIRED_STORAGE_STARTUP_SECONDS:-720}
+[[ "$startup" == <1-720> ]] || exit 2
+run_stage() {
+  local stage=$1
+  shift
+  $stage_runner "$stage" "$(( verification_limit - SECONDS ))" "$startup" "$@"
+}
+
 platform=${1:-ios}
 case "$platform" in
   ios) device_type=iPhone-18-Pro ;;
@@ -8,7 +20,7 @@ case "$platform" in
   macos) ;;
   *) print -u2 'Expected ios, ipad or macos'; exit 2 ;;
 esac
-# TEST_RUNNER_ variables a caller forwards, such as credentials, reach only xcodebuild.
+# Only the supervised test command receives forwarded TEST_RUNNER_ credentials.
 forwarded=(${(k)parameters[(I)TEST_RUNNER_*]})
 for name in $forwarded; do typeset +x $name; done
 (( $(df -k "$root" | awk 'NR == 2 {print $4}') >= 6 * 1024 * 1024 ))
@@ -24,6 +36,14 @@ fi
 owned_device=''
 imap_server=''
 smtp_server=''
+dispose_device() {
+  [[ -n "$owned_device" ]] || return 0
+  local action
+  for action in shutdown delete; do
+    $stage_runner "$action" 30 0 xcrun simctl "$action" "$owned_device" >/dev/null 2>&1 || true
+  done
+  owned_device=''
+}
 cleanup() {
   for server in "$imap_server" "$smtp_server"; do
     if [[ -n "$server" ]]; then
@@ -31,11 +51,8 @@ cleanup() {
       wait "$server" >/dev/null 2>&1 || true
     fi
   done
-  if [[ -n "$owned_device" ]]; then
-    xcrun simctl shutdown "$owned_device" >/dev/null 2>&1 || true
-    xcrun simctl delete "$owned_device" >/dev/null 2>&1 || true
-  fi
-  rm -rf "$UNWIRED_STORAGE_PROBE/DerivedData"
+  dispose_device
+  $stage_runner cleanup 120 0 rm -rf "$UNWIRED_STORAGE_PROBE/DerivedData" || true
   rm -f "$UNWIRED_STORAGE_PROBE/imap/ca.key" "$UNWIRED_STORAGE_PROBE/imap/server.key"
 }
 trap cleanup EXIT
@@ -65,7 +82,7 @@ if [[ "$platform" != macos ]]; then
   export UNWIRED_SMTP_TLS_TEST_PORTS=$(cat "$UNWIRED_STORAGE_PROBE/imap/smtp-ports")
   [[ "$UNWIRED_SMTP_TLS_TEST_PORTS" == <1-65535>,<1-65535>,<1-65535> ]]
 fi
-"${RUBY:-ruby}" "$root/native/private-inbox/integration/create-project.rb" "$platform"
+run_stage project "${RUBY:-ruby}" "$root/native/private-inbox/integration/create-project.rb" "$platform"
 xcodebuild=(xcodebuild -project "$UNWIRED_STORAGE_PROBE/StorageProbe.xcodeproj" -scheme StorageProbe
   -onlyUsePackageVersionsFromResolvedFile -derivedDataPath "$UNWIRED_STORAGE_PROBE/DerivedData")
 destination='platform=macOS'
@@ -74,7 +91,7 @@ destination='platform=macOS'
 # keeping the first log and reusing this probe's package checkouts.
 log="$UNWIRED_STORAGE_PROBE/build.log"
 for attempt in 1 2; do
-  if $xcodebuild build-for-testing -destination "$destination" ARCHS="$(uname -m)" > "$log" 2>&1; then
+  if run_stage "build-$attempt" $xcodebuild build-for-testing -destination "$destination" ARCHS="$(uname -m)" > "$log" 2>&1; then
     break
   fi
   if (( attempt == 2 )) || ! grep -Eq 'failed downloading .* required by binary target .*downloadError\("The request timed out\."\)' "$log"; then
@@ -93,26 +110,46 @@ lost_destination() {
     ! grep -Eq 'Test run started|Test Case .* started' "$log"
 }
 
-for attempt in 1 2; do
-  if [[ "$platform" != macos ]]; then
-    owned_device=$(xcrun simctl create "Private Inbox ${UNWIRED_STORAGE_PROBE:t}" "com.apple.CoreSimulator.SimDeviceType.$device_type" com.apple.CoreSimulator.SimRuntime.iOS-27-0)
-    xcrun simctl boot "$owned_device"
-    xcrun simctl bootstatus "$owned_device" -b
-    # Only this run's disposable simulator trusts the generated synthetic CA.
-    xcrun simctl keychain "$owned_device" add-root-cert "$UNWIRED_STORAGE_PROBE/imap/ca.pem"
-    if [[ -n "${UNWIRED_STANDARDS_CA:-}" ]]; then
-      xcrun simctl keychain "$owned_device" add-root-cert "$UNWIRED_STANDARDS_CA"
-    fi
-    destination="platform=iOS Simulator,id=$owned_device"
+simulator() {
+  local remaining=$(( simulator_deadline - SECONDS ))
+  if [[ "$1" == bootstatus ]] && (( startup < remaining )); then
+    remaining=$startup
   fi
+  $stage_runner "$1-$attempt" "$remaining" 0 xcrun simctl "$@"
+}
+
+setup_simulator() {
+  local simulator_deadline=$(( SECONDS + 720 ))
+  (( simulator_deadline <= verification_limit )) || simulator_deadline=$verification_limit
+  owned_device=$(simulator create "Private Inbox ${UNWIRED_STORAGE_PROBE:t}" "com.apple.CoreSimulator.SimDeviceType.$device_type" com.apple.CoreSimulator.SimRuntime.iOS-27-0) || return 1
+  [[ -n "$owned_device" ]] || return 1
+  simulator boot "$owned_device" || return 1
+  simulator bootstatus "$owned_device" -b || return 1
+  # Only this run's disposable simulator trusts the generated synthetic CA.
+  simulator keychain "$owned_device" add-root-cert "$UNWIRED_STORAGE_PROBE/imap/ca.pem" || return 1
+  if [[ -n "${UNWIRED_STANDARDS_CA:-}" ]]; then
+    simulator keychain "$owned_device" add-root-cert "$UNWIRED_STANDARDS_CA" || return 1
+  fi
+  destination="platform=iOS Simulator,id=$owned_device"
+}
+
+for attempt in 1 2; do
   result=0
   log="$UNWIRED_STORAGE_PROBE/test-$attempt.log"
+  if [[ "$platform" != macos ]] && ! setup_simulator > "$UNWIRED_STORAGE_PROBE/simulator-$attempt.log" 2>&1; then
+    cat "$UNWIRED_STORAGE_PROBE/progress.log" >&2
+    exit 1
+  fi
   (
     for name in $forwarded; do export $name; done
-    $xcodebuild test-without-building -destination "$destination" \
+    run_stage "test-$attempt" $xcodebuild test-without-building -destination "$destination" \
       -resultBundlePath "$UNWIRED_STORAGE_PROBE/result-$attempt.xcresult" -parallel-testing-enabled NO \
       -test-timeouts-enabled YES -maximum-test-execution-time-allowance 120
   ) > "$log" 2>&1 || result=$?
+  if grep -Eq 'Expectation failed|Caught error:|recorded an issue|Test run .* failed|Test Case .* failed|XCTAssert[^ ]* failed' "$log"; then
+    tail -60 "$log" >&2
+    exit 1
+  fi
   if (( result == 0 )) && grep -Eq 'Test run with [1-9][0-9]* tests .* passed' "$log"; then
     if [[ -n "$imap_server" ]]; then
       kill -TERM "$imap_server" "$smtp_server"
@@ -126,17 +163,17 @@ for attempt in 1 2; do
     print "Private Inbox integration evidence: $UNWIRED_STORAGE_PROBE"
     exit 0
   fi
-  if [[ "$platform" != macos && "$attempt" == 1 ]] &&
-    ! grep -Eq 'Expectation failed|Caught error:|recorded an issue|Test run .* failed|Test Case .* failed|XCTAssert[^ ]* failed' "$log" && {
+  # Exit 124 is reserved for a watchdog expiry before tests started.
+  if [[ "$platform" != macos && "$attempt" == 1 ]] && (( SECONDS < verification_limit )) && {
       (( result == 0 )) || lost_destination ||
+        { (( result == 124 )) && ! grep -Eq 'Test run started|Test Case .* started|◇ Test .* started' "$log"; } ||
         grep -Eqi 'testmanagerd.*(socket.*(missing|not found|failed|unavailable)|failed to (connect|establish)|connection.*(invalid|interrupted|lost))|CoreSimulator.*(disconnected|connection.*invalid|service.*invalid)' "$log"
     }; then
     print -u2 'Storage test infrastructure failure. Retrying once on a fresh simulator.'
-    xcrun simctl shutdown "$owned_device" >/dev/null 2>&1 || true
-    xcrun simctl delete "$owned_device" >/dev/null 2>&1 || true
-    owned_device=''
+    dispose_device
     continue
   fi
   tail -60 "$log" >&2
+  tail -10 "$UNWIRED_STORAGE_PROBE/progress.log" >&2
   exit 1
 done

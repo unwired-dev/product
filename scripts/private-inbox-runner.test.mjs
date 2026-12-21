@@ -6,6 +6,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
@@ -26,7 +27,30 @@ const timeout = `xcodebuild: error: Could not resolve package dependencies:
 // Each build entry is its error output (empty on success). Each run gives its output and exit code.
 const success = [summary(56), 0];
 const empty = [summary(0), 0];
-for (const [name, builds, runs, expectedExit] of [
+const stalled = ['Writing result bundle at path', null];
+const running = '◇ Test run started.\n◇ Test checksStorage() started.';
+for (const [name, builds, runs, expectedExit, hangBoot] of [
+  ['bounds a stalled boot and deletes its simulator', [''], [], 1, true],
+  ['replaces a stalled session once', [''], [stalled, success], 0],
+  ['fails after two stalled sessions', [''], [stalled, stalled], 1],
+  [
+    'does not retry after an assertion and a stall',
+    [''],
+    [['Expectation failed', null]],
+    1,
+  ],
+  [
+    'lets a running test finish beyond the startup deadline',
+    [''],
+    [[running, 'slow']],
+    0,
+  ],
+  [
+    'rejects a passing summary after an assertion failure',
+    [''],
+    [[`Expectation failed\n${summary(56)}`, 0]],
+    1,
+  ],
   ['accepts a positive test count', [''], [[summary(55), 0]], 0],
   ['passes on the first attempt', [''], [success], 0],
   ['limits zero-test retries', [''], [empty, empty], 1],
@@ -84,12 +108,15 @@ for (const [name, builds, runs, expectedExit] of [
     for (const entry of [integration, bin, home]) {
       mkdirSync(entry, { recursive: true });
     }
-    cpSync(
-      path.join(root, 'native/private-inbox/integration/test.zsh'),
-      path.join(integration, 'test.zsh'),
-    );
+    for (const file of ['test.zsh', 'run-stage.py']) {
+      cpSync(
+        path.join(root, 'native/private-inbox/integration', file),
+        path.join(integration, file),
+      );
+    }
     const stub = `#!${process.execPath}
 import fs from 'node:fs';
+import { spawn } from 'node:child_process';
 import path from 'node:path';
 const base = ${JSON.stringify(directory)};
 const command = path.basename(process.argv[1]);
@@ -99,6 +126,7 @@ const actions = path.join(base, 'actions');
 const prior = fs.existsSync(actions) ? fs.readFileSync(actions, 'utf8').trim().split('\\n') : [];
 const record = (value) => fs.appendFileSync(actions, value + '\\n');
 if (command === 'xcrun') {
+  if (args[1] === 'bootstatus' && ${Boolean(hangBoot)}) setInterval(() => {}, 1000);
   if (args[1] === 'create') console.log('owned-' + (1 + prior.filter(a => a.startsWith('boot ')).length));
   if (['boot', 'delete'].includes(args[1])) record(args[1] + ' ' + args[2]);
 }
@@ -113,7 +141,16 @@ if (command === 'xcodebuild') {
   record(args[args.indexOf('-destination') + 1]);
   const [output, code] = ${JSON.stringify(runs)}[prior.filter(a => a.startsWith('platform=')).length];
   console.log(output);
-  process.exit(code);
+  if (code === null) {
+    const bundle = args[args.indexOf('-resultBundlePath') + 1];
+    fs.mkdirSync(bundle);
+    fs.writeFileSync(path.join(bundle, 'partial'), 'session pending');
+    const child = spawn(process.execPath, ['-e', 'process.on("SIGTERM", () => {}); setInterval(() => {}, 1000)']);
+    fs.appendFileSync(path.join(base, 'children'), child.pid + '\\n');
+    setInterval(() => {}, 1000);
+  } else if (code === 'slow') {
+    setTimeout(() => console.log('${summary(56)}'), 3000);
+  } else process.exit(code);
 }
 if (command === 'node') {
   const directory = args[1];
@@ -142,9 +179,10 @@ if (command === 'node') {
           ZDOTDIR: home,
           PATH: `${bin}:${process.env.PATH}`,
           RUBY: path.join(bin, 'ruby'),
+          UNWIRED_STORAGE_STARTUP_SECONDS: '2',
         },
         encoding: 'utf8',
-        timeout: 20_000,
+        timeout: 45_000,
       },
     );
     assert.ifError(result.error);
@@ -153,6 +191,7 @@ if (command === 'node') {
       readFileSync(path.join(directory, 'actions'), 'utf8').trim().split('\n'),
       [
         ...builds.map(() => 'build'),
+        ...(hangBoot ? ['boot owned-1', 'delete owned-1'] : []),
         ...runs.flatMap((_, index) => [
           `boot owned-${index + 1}`,
           `platform=iOS Simulator,id=owned-${index + 1}`,
@@ -160,5 +199,32 @@ if (command === 'node') {
         ]),
       ],
     );
+    const artifacts = path.join(directory, 'artifacts/private-inbox');
+    const probe = path.join(artifacts, readdirSync(artifacts)[0]);
+    const progress = readFileSync(path.join(probe, 'progress.log'), 'utf8');
+    if (hangBoot) {
+      assert.match(progress, /bootstatus-1 deadline exceeded/u);
+    }
+    if (runs[0]?.[1] === 'slow') {
+      assert.match(progress, /test-1 test started checksStorage/u);
+    }
+    const stalls = runs.flatMap(([, code], index) =>
+      code === null ? [index + 1] : [],
+    );
+    for (const attempt of stalls) {
+      assert.ok(
+        progress.includes(`test-${attempt} test session startup timed out`),
+      );
+      assert.ok(
+        existsSync(path.join(probe, `result-${attempt}.xcresult/partial`)),
+      );
+      assert.ok(existsSync(path.join(probe, `test-${attempt}.log`)));
+    }
+    if (stalls.length > 0) {
+      const children = readFileSync(path.join(directory, 'children'), 'utf8');
+      for (const pid of children.trim().split('\n')) {
+        assert.throws(() => process.kill(Number(pid), 0), { code: 'ESRCH' });
+      }
+    }
   });
 }
