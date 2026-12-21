@@ -620,7 +620,8 @@ extension SearchCoordinator {
 
   package func observe(
     _ view: MailView, pins: Set<MailboxProjection.PinID>, query: String = "",
-    initialPages: Int = 0, openResult: @MainActor @Sendable () -> MailboxProjection.ID?,
+    initialPages: Int = 0, observeRecovery: Bool = false,
+    openResult: @MainActor @Sendable () -> MailboxProjection.ID?,
     show: @MainActor @Sendable (MailboxProjection, Bool) -> Void
   ) async throws {
     guard observer == nil else { throw MailboxFailure.conflict }
@@ -655,22 +656,20 @@ extension SearchCoordinator {
     try await withThrowingTaskGroup(of: Void.self) { group in
       defer { group.cancelAll() }
       var others = [MailboxScope: MailboxProjection.Coverage]()
-      let unlisted = peers + workers.filter { !includes($0, in: view) }
-      #if os(macOS)
-        // Keep these subscriptions out of sources: a narrowed folder must never show
-        // another connection's rows. Device removal still invalidates every window.
-        for worker in unlisted {
-          group.addTask { [profile] in
-            do {
-              let inbox = try await worker.open(profile: profile)
-              for await snapshot in inbox.snapshots { sink.yield(.peer(snapshot.coverage)) }
-              await worker.close(inbox)
-            } catch MailboxFailure.deviceRevoked {
-              sink.yield(.peer(.init(scope: worker.scope, failure: .deviceRevoked)))
-            } catch {}
-          }
+      // Only a window with recovery notices opens unlisted mailboxes. Other scenes
+      // read those folders on demand when the person asks to move a message.
+      let unlisted = observeRecovery ? peers + workers.filter { !includes($0, in: view) } : []
+      for worker in unlisted {
+        group.addTask { [profile] in
+          do {
+            let inbox = try await worker.open(profile: profile)
+            for await snapshot in inbox.snapshots { sink.yield(.peer(snapshot.coverage)) }
+            await worker.close(inbox)
+          } catch MailboxFailure.deviceRevoked {
+            sink.yield(.peer(.init(scope: worker.scope, failure: .deviceRevoked)))
+          } catch {}
         }
-      #endif
+      }
       var subscribed = Set<UUID>()
       var pages = max(0, initialPages)
       for await update in updates {

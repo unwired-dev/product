@@ -729,7 +729,7 @@ private func gmailDestination(account: String) async throws -> (Gmail, MailboxWo
     let list = InboxModel(workers: [source])
     let other = InboxModel(workers: [target], peers: [source])
     let first = Task { await list.observe(profile: "personal") }
-    let second = Task { await other.observe(profile: "personal") }
+    let second = Task { await other.observe(profile: "personal", observeRecovery: true) }
     defer { first.cancel(); second.cancel() }
     try await waitUntil { list.snapshot != nil && !other.blockedChanges.isEmpty }
     if revoked {
@@ -780,7 +780,7 @@ private func gmailDestination(account: String) async throws -> (Gmail, MailboxWo
     let secondWindow = Task {
       await other.observe(
         profile: "personal", view: .folder(connection: peer.scope.connection.id, name: "INBOX"),
-        query: "is:unread")
+        query: "is:unread", observeRecovery: true)
     }
     defer { firstWindow.cancel(); secondWindow.cancel() }
     try await waitUntil { all.blockedChanges.count == 2 && other.snapshot != nil }

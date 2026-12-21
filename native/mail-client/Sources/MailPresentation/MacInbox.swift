@@ -567,7 +567,7 @@
       }
       await current.observe(
         profile: profile, view: view, pins: pins ?? [], query: text,
-        initialPages: pending?.pages ?? 0
+        initialPages: pending?.pages ?? 0, observeRecovery: true
       ) { [weak self] value in
         // A replaced model's last projection belongs to the view it showed.
         guard let self, model === current else { return nil }
