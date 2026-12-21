@@ -221,6 +221,38 @@ import Testing
   #expect(sink.mail.count == 2)
 }
 
+@Test @MainActor func quietConflictsKeepBothPeriodsAndPermitTheGap() async throws {
+  let sink = NotificationFixture()
+  let policy = sink.policy(DraftFixture())
+  let row = InboxMessage(
+    id: "m", thread: "t", sender: "", address: "from@example.org",
+    subject: "private", preview: "", receivedAt: "", labels: ["INBOX", "UNREAD"],
+    recipients: nil, attachment: nil, list: nil)
+  let day = Calendar.current.startOfDay(for: .now)
+  func expectDelivery(_ times: [Int], start: (Int, Int), end: (Int, Int), allowed: Set<Int>)
+    async throws
+  {
+    sink.rules.local = #"""
+      {"profiles":[{"profile":"personal","fields":{
+        "quietEnabled":{"value":true,"at":1},
+        "quietStart":{"value":\#(start.0 * 60),"at":1,"conflict":{"value":\#(start.1 * 60),"at":2}},
+        "quietEnd":{"value":\#(end.0 * 60),"at":1,"conflict":{"value":\#(end.1 * 60),"at":2}}
+      }}]}
+      """#
+    for hour in times {
+      let instant = try #require(
+        Calendar.current.date(bySettingHour: hour, minute: 0, second: 0, of: day))
+      sink.submissionTimes = [instant]
+      let count = sink.mail.count
+      await policy.arrived([row], in: sink.scope)
+      #expect(sink.mail.count == count + (allowed.contains(hour) ? 1 : 0))
+    }
+  }
+  try await expectDelivery(
+    [9, 10, 13, 17, 18], start: (9, 17), end: (10, 18), allowed: [10, 13, 18])
+  try await expectDelivery([21, 22, 7, 8, 12], start: (21, 22), end: (7, 8), allowed: [8, 12])
+}
+
 @Test @MainActor func badgeWaitsForCountedProfilesAndClearsWhenDisabled() async {
   let sink = NotificationFixture()
   let policy = sink.policy(DraftFixture())

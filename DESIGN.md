@@ -850,8 +850,8 @@ form accessories, keyboards, status bar).
   version has a row with its device and time. Until the person chooses, a
   notification is held back when
   [either version would hold it back](docs/adr/profiles.md#amendment--2026-12-18-unresolved-quiet-conflicts)
-  ([iPhone](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3259-2670),
-  [iPad](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3260-6616),
+  ([iPhone](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3558-7092),
+  [iPad](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3558-19608),
   [#4378](https://github.com/unwired-dev/product/issues/4378)).
 - **Account setup on Mac** uses the shared sign-in explanation. Signing in starts
   encrypted sync setup. A new account creates a Recovery Key, and an existing
@@ -921,6 +921,22 @@ decides for what cannot be customized in a provided control:
   sizes. Its rows are 44pt tall for touch. Its text keeps the Mac's fixed 13pt
   and 11pt and does not follow Dynamic Type or the iPad type rule below.
 
+- **Swift Notifications on iPhone and iPad:** Q1–Q4 in
+  [iPhone Quiet](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3558-7092)
+  and [iPad Quiet](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3558-19608)
+  draw a time with an up-down chevron. SwiftUI’s compact `DatePicker` draws
+  its own time capsule and opens the system time picker. It and the switches
+  keep their system size and motion. The Quiet Schedule switch row uses the
+  approved minimum height of 86pt on iPhone and compact-width iPad, and 61pt
+  on regular-width iPad. It omits the shared `settingsRow` padding so its
+  description and **Waiting to sync** can share that space. The row grows
+  when the text needs more room. The Profile row’s `Menu` keeps the system’s
+  anchor, size, spacing, leading checkmark and opening motion.
+  SwiftUI hides the source row while the menu is open and draws the
+  explanation as a section heading above the destructive End Quiet action in
+  [iPhone N1](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3244-2934)
+  and [iPad N1](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3247-6348).
+  Dates and times follow the device’s region and clock preference.
 - **iPad Settings height:** frames whose Settings sidebar lists more rows than
   the screen holds are drawn 912pt tall, or 880pt for Storage & Export, to show
   the whole list. On the device the sidebar scrolls.
