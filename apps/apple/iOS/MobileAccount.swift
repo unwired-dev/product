@@ -1216,7 +1216,8 @@
         .id(profile)
       } else {
         ScrollView {
-          VStack(alignment: .leading, spacing: regular ? 20 : 24) {
+          let groupSpacing: CGFloat = page == .appearance ? 20.7 : 20
+          VStack(alignment: .leading, spacing: regular ? groupSpacing : 24) {
             switch page {
             case .account: devices(account)
             case .mailboxes: emailAccounts(account)

@@ -1092,8 +1092,9 @@ decides for what cannot be customized in a provided control:
   The [iPhone](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=1235-281)
   and [iPad](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=1235-980)
   template editors use a native popover anchored above the action row.
-  The system draws the arrow and corners and shifts the popover inward at a
-  window edge. The five supported variables use 56pt rows. On narrow iPads,
+  The iPad uses the same arrowless presentation as Filters. The iPhone
+  keeps the system arrow. The system shifts the popover inward at a window edge.
+  The five supported variables use 56pt rows. On narrow iPads,
   Save Template moves to the next line to keep the 15pt button insets
   ([#4373](https://github.com/unwired-dev/product/issues/4373#issuecomment-7911672102)).
 - **Swift template editor paragraphs on iPhone and iPad**

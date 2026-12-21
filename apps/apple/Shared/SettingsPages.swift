@@ -13,7 +13,12 @@
 
     var body: some View {
       let colors = MailColors(scheme: scheme)
-      VStack(alignment: .leading, spacing: regular ? 8 : 11) {
+      #if os(iOS)
+        let spacing: CGFloat = regular ? 9.2 : 11
+      #else
+        let spacing = MailSpacing.s
+      #endif
+      VStack(alignment: .leading, spacing: spacing) {
         #if os(iOS)
           accountGroup(title, regular: regular) { content }
         #else
@@ -471,6 +476,8 @@
           // Anchor the popover to the leading edge of the action, above the button row.
           Color.clear.frame(width: 300, height: 1)
             .popover(isPresented: $presented, arrowEdge: .bottom) {
+              // SwiftUI still centers the content above the 13pt arrow inset on iPad.
+              let adjustment: CGFloat = regular ? 6.5 : 0
               ScrollView {
                 VStack(spacing: 0) {
                   ForEach(names, id: \.self) { name in
@@ -483,10 +490,13 @@
                         .padding(.horizontal, MailSpacing.l).contentShape(.rect)
                     }.buttonStyle(.plain)
                   }
-                }.padding(.vertical, MailSpacing.s)
+                }
+                .padding(.top, MailSpacing.s + adjustment)
+                .padding(.bottom, MailSpacing.s - adjustment)
               }
               .scrollBounceBehavior(.basedOnSize)
               .frame(width: 300, height: 296)
+              .attachPopoverAboveSource(regular)
               .presentationCompactAdaptation(.popover)
             }
             .padding(.leading, regular ? 0 : -MailSpacing.l)

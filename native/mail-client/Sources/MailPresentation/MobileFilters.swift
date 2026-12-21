@@ -87,23 +87,34 @@
     }
   }
 
+  extension View {
+    /// Place the iPad popover directly above its source, without a toolbar gap.
+    public func attachPopoverAboveSource(_ enabled: Bool) -> some View {
+      background { if enabled { ArrowlessPopover(above: true, gap: 0) } }
+    }
+  }
+
   // SwiftUI exposes the arrow edge but cannot hide the arrow. As in the Expo popover,
   // UIKit centers an arrowless presentation on its source rect beside the toolbar.
   struct ArrowlessPopover: UIViewControllerRepresentable {
     let above: Bool
+    var gap: CGFloat = 13
     var reader: UIView?
     func makeUIViewController(context: Context) -> PlacementController {
       let controller = PlacementController()
+      controller.gap = gap
       controller.reader = reader
       controller.above = above
       return controller
     }
     func updateUIViewController(_ controller: PlacementController, context: Context) {
+      controller.gap = gap
       controller.reader = reader
       controller.above = above
     }
 
     final class PlacementController: UIViewController {
+      var gap: CGFloat = 13
       weak var reader: UIView?
       var above = true {
         didSet {
@@ -165,7 +176,7 @@
         let height = popover.presentedViewController.preferredContentSize.height
         guard !anchor.isNull, height > 0 else { return }
         let rect = CGRect(
-          x: anchor.minX, y: above ? anchor.minY - 13 - height : anchor.maxY + 13,
+          x: anchor.minX, y: above ? anchor.minY - gap - height : anchor.maxY + gap,
           width: anchor.width, height: height)
         guard rect != popover.sourceRect || !popover.permittedArrowDirections.isEmpty else {
           return
