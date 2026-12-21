@@ -36,23 +36,25 @@ undoable edit and leaves Send to the person writing the message.
   other actions listed below, which is unavailable while sending. With text
   selected it rewrites the selection; with nothing selected it rewrites the whole
   authored body. It is disabled while that text is blank.
-- The Writing tools menu groups its items as the approved design does:
-  **Generate a Draft…**, **Rewrite** and **Suggest Reply**;
-  **Proofread** and **Break into Paragraphs**; **Translate** (**Translate To** on
-  Mac); **Expand Text** and **Shorten Text**; **Make More Friendly** and
-  **Make More Neutral**. Each of these text tools captures text and is enabled like
-  **Rewrite**, and its review panel carries its own title. **Proofread** corrects
-  only spelling, grammar and punctuation; **Break into Paragraphs** only splits the
-  text into paragraphs; **Expand Text** and **Shorten Text** change its length;
-  the tone tools change only its tone.
+- The Writing tools menu starts with **Generate a Draft…**, **Rewrite** and
+  **Suggest Reply**, followed by **Proofread** and **Break into Paragraphs**.
+  Translation has its own group, labelled **Translate to…** in the Swift
+  composer on iPhone and iPad, **Translate** in Expo and **Translate To** on
+  Mac. The last two groups are **Expand Text** and **Shorten Text**, then
+  **Make More Friendly** and **Make More Neutral**. The editing tools capture
+  text and become available like **Rewrite**. Each has its own review title.
+  **Proofread** corrects only spelling, grammar and punctuation. **Break into
+  Paragraphs** only splits the text into paragraphs. **Expand Text** and
+  **Shorten Text** change its length. The tone tools change only its tone.
 - The body's **Slash Command Menu** also lists the Writing tools that apply at the
   slash query, in the same groups after Insert. Choosing one removes the query and
   runs it as the menu item does
   ([#2687](https://github.com/unwired-dev/product/issues/2687) on iPhone and iPad,
   [#2791](https://github.com/unwired-dev/product/issues/2791) on the Mac).
-  **Translate to…** translates the whole authored body, where the menu item reads only
-  a selection ([#3217](https://github.com/unwired-dev/product/issues/3217) on iPhone
-  and iPad, [#2999](https://github.com/unwired-dev/product/issues/2999) on the Mac).
+  The slash command **Translate to…** translates the whole authored body.
+  The Writing tools action translates only the selection
+  ([#3217](https://github.com/unwired-dev/product/issues/3217) on iPhone and
+  iPad, [#2999](https://github.com/unwired-dev/product/issues/2999) on the Mac).
 - On regular-width iPad, choosing a text tool takes the composer over the whole
   window, as **Expand** does, so its progress, review and outcome show full screen
   without dimming; **Collapse** returns it

@@ -11,11 +11,11 @@
       [.translate], [.edit(.expand), .edit(.shorten)], [.edit(.friendly), .edit(.neutral)],
     ]
 
-    func title(_ catalog: InterfaceCatalog, slash: Bool = false) -> String {
+    func title(_ catalog: InterfaceCatalog) -> String {
       switch self {
       case .generate: catalog.text("assistance.generate")
       case .reply: catalog.text("assistance.suggestReply")
-      case .translate: catalog.text(slash ? "drafts.slashMenu.translate" : "translation.translate")
+      case .translate: catalog.text("drafts.slashMenu.translate")
       case .edit(let tool): catalog.text("assistance." + tool.rawValue)
       }
     }

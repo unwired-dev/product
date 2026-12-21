@@ -46,7 +46,7 @@
       for command in writing {
         options.append(
           Row(
-            kind: nil, title: command.title(catalog, slash: true),
+            kind: nil, title: command.title(catalog),
             icon: command.symbol, marker: "", writing: command))
       }
       rows = options.filter { query.matches($0.title) }

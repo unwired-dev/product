@@ -49,21 +49,22 @@ fallback and nothing is downloaded by the app.
   device, may be inaccurate and is not saved. **Dismiss** (**Show Original** on Mac)
   forgets it. It is never
   stored, synchronized or written into mail.
-- In a Draft, **Translate** in the formatting toolbar (on iPhone and iPad, in its
-  **Writing tools** menu) is enabled while body text is selected. It captures the
-  selected text without list markers and opens a review panel. On Mac, the format
-  bar's **Writing tools** menu has a **Translate To** submenu of the same languages,
-  enabled while body text is selected; choosing one captures the selection and
-  starts that translation. The Draft is unchanged until **Replace Selection**, which replaces exactly
-  the captured selection as one edit that one **Undo** reverts. In the Swift
-  composer on iPhone and iPad the language chooser stays on the tinted card
+- In a Draft on iPhone and iPad, the **Writing tools** menu offers **Translate to…**
+  in Swift and **Translate** in Expo. The action is enabled while body text is
+  selected. It captures the selection without list markers and opens a review
+  panel. On Mac, the format bar's **Writing tools** menu has a **Translate To**
+  submenu of the same languages, enabled while body text is selected. Choosing
+  one captures the selection and starts that translation. The Draft is unchanged
+  until **Replace Selection**, which replaces exactly the captured selection
+  as one edit that one **Undo** reverts. In the Swift composer on iPhone and
+  iPad the language chooser stays on the tinted card
   during translation, on the preview and after a failure. Choosing another
   language uses the original captured text and supersedes the earlier request.
-  **Keep Original**
-  closes the panel. When the translation retains the selected line breaks, those
-  lines keep their list and block formatting. The inserted text takes the formatting of the text
-  before it. The selection's own leading and trailing whitespace is kept around the
-  translation, so neighbouring words stay separated. Recipients, the subject,
+  **Keep Original** closes the panel. When the translation retains the selected
+  line breaks, those lines keep their list and block formatting. The inserted text
+  takes the formatting of the text before it. The translation keeps the
+  selection's leading and trailing whitespace so neighbouring words stay
+  separated. Recipients, the subject,
   attachments and delivery state are never changed.
 - **Translate to…** in the body's [Slash Command Menu](drafts.md#composing) translates
   the whole authored body, without the slash query or quoted history: on iPhone and
@@ -98,9 +99,9 @@ fallback and nothing is downloaded by the app.
   offered except for an unsupported pair or the same language. A device that
   reports no languages says that translation is unavailable.
 
-**Translate**, in the reader and the composer, appears only while
-[Mail Assistance Enablement](message-summaries.md#mail-assistance-enablement) is on;
-turning it off cancels a pending translation and forgets a shown one.
+The reader and composer offer translation only while
+[Mail Assistance Enablement](message-summaries.md#mail-assistance-enablement) is on.
+Turning it off cancels a pending translation and forgets a shown one.
 
 ## Native binding
 
