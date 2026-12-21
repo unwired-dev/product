@@ -339,6 +339,37 @@ describe('synchronizing Drafts through Product Sync', () => {
     expect(mac.draft(id)).toStrictEqual(kept);
   });
 
+  it('syncs a pending lookup only for an unedited Draft without a signature', async () => {
+    expect.hasAssertions();
+    const server = createSyntheticProductSync();
+    const phone = await device(server);
+    const mac = await device(server);
+    const id = present(await phone.drafts.create(alex), 'a new Draft');
+    const pending = {
+      ...write(phone.draft(id), 'Hello'),
+      signatureEdit: 'unedited',
+      signaturePending: true,
+    } satisfies Draft;
+    await phone.drafts.update(pending, phone.draft(id));
+    await phone.drafts.sync();
+    await mac.drafts.sync();
+    expect(mac.draft(id).signaturePending).toBe(true);
+
+    const { signatureEdit: _, ...legacy } = pending;
+    const invalid: Draft[] = [
+      legacy,
+      { ...pending, signatureEdit: 'edited' },
+      { ...pending, signatureEdit: 'kept' },
+      {
+        ...pending,
+        signature: [{ kind: 'paragraph', spans: [{ text: 'Alex' }] }],
+      },
+    ];
+    for (const draft of invalid) {
+      await expect(phone.drafts.journal(draft)).resolves.toBe(false);
+    }
+  });
+
   it('lets a client predating the signature edit state read a Draft with a kept signature, and asks before replacing it after that client saves the Draft', async () => {
     expect.hasAssertions();
     const server = createSyntheticProductSync();
