@@ -326,6 +326,9 @@ styles) so the file stays editable.
   and 44pt on iPhone and iPad, with 8pt dead zones between adjacent touch targets
   (12pt between From and Send on iPad compose;
   [iPad Touch Targets](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=2806-213516)).
+  The [iPad Signatures toolbar](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=101-56528)
+  is an [owner-approved exception](https://github.com/unwired-dev/product/issues/4373#issuecomment-7911672102).
+  Its 32.2pt-wide buttons have 4.6pt gaps and retain 44pt of vertical touch reach.
 
 ## Elevation & Depth
 
@@ -1085,6 +1088,14 @@ decides for what cannot be customized in a provided control:
   iPad. Its bottom follows the frames within 1.5pt, so its top sits up to 2.5pt
   higher and the gap above it from the line before is that much shorter
   ([#3540](https://github.com/unwired-dev/product/issues/3540)).
+- **Swift Insert Variable on iPhone and iPad**
+  The [iPhone](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=1235-281)
+  and [iPad](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=1235-980)
+  template editors use a native popover anchored above the action row.
+  The system draws the arrow and corners and shifts the popover inward at a
+  window edge. The five supported variables use 56pt rows. On narrow iPads,
+  Save Template moves to the next line to keep the 15pt button insets
+  ([#4373](https://github.com/unwired-dev/product/issues/4373#issuecomment-7911672102)).
 - **Swift template editor paragraphs on iPhone and iPad**
   The iPhone frames (134:101786, 134:109956, 1235:281 and 1235:482) put
   paragraph starts 32pt below the preceding line. The iPad frames (101:56934,

@@ -171,8 +171,12 @@
     private let actionHeight: CGFloat = 32
     private let editorPadding: CGFloat = 16
     private let subjectHeight: CGFloat = 34
-    private let formatSpacing = MailSpacing.s
+    private let formatSpacing: CGFloat = 4.6
+    private let formatWidth: CGFloat = 32.2
+    private let formatHeight: CGFloat = 27.6
     private let actionInset: CGFloat = 15
+    private let actionSpacing: CGFloat = 9.2
+    private let stackSpacing = MailSpacing.xl
     private let bodyInset: CGFloat = 10
   #else
     private func editorFont(regular: Bool) -> Font { .body }
@@ -180,7 +184,11 @@
     private let editorPadding: CGFloat = 14
     private let subjectHeight: CGFloat = 30
     private let formatSpacing: CGFloat = 5
+    private let formatWidth: CGFloat = 32
+    private let formatHeight: CGFloat = 28
     private let actionInset = MailSpacing.m
+    private let actionSpacing = MailSpacing.s
+    private let stackSpacing = MailSpacing.s
     private let bodyInset: CGFloat = 6
   #endif
 
@@ -189,15 +197,14 @@
     let colors: MailColors
 
     func makeBody(configuration: Configuration) -> some View {
-      let height: CGFloat = regular ? 28 : 36
+      let height: CGFloat = regular ? formatHeight : 36
       configuration.label
         .font(regular ? .footnote : .subheadline)
         .foregroundStyle(colors.primary)
-        .frame(width: regular ? 32 : 44, height: height)
+        .frame(width: regular ? formatWidth : 44, height: height)
         .background(regular ? Color.clear : colors.content, in: .rect(cornerRadius: 8))
         .opacity(configuration.isPressed ? 0.6 : 1)
         #if os(iOS)
-          .frame(minWidth: 44)
           .touchTarget(height: height)
         #endif
     }
@@ -207,7 +214,6 @@
     let colors: MailColors
     var prominent = false
     var regular = true
-    var inset = actionInset
 
     func makeBody(configuration: Configuration) -> some View {
       let height: CGFloat = regular ? actionHeight : 50
@@ -217,7 +223,7 @@
           configuration.role == .destructive
             ? colors.destructive : prominent ? colors.accentOnFill : colors.primary
         )
-        .padding(.horizontal, inset)
+        .padding(.horizontal, actionInset)
         .frame(maxWidth: regular ? nil : .infinity, minHeight: height)
         .background(
           prominent ? colors.accent : colors.quiet,
@@ -266,7 +272,7 @@
     var body: some View {
       let colors = MailColors(scheme: scheme)
       if signature {
-        HStack(spacing: formatSpacing) {
+        HStack(spacing: regular ? formatSpacing : MailSpacing.s) {
           ForEach([Draft.Span.Mark.bold, .italic, .underline], id: \.self) { mark in
             Button(catalog.text("drafts.marks." + mark.rawValue), systemImage: mark.rawValue) {
               document.toggle(mark)
@@ -447,6 +453,48 @@
     }
   }
 
+  #if os(iOS)
+    private struct VariablePicker<Label: View>: View {
+      let names: [String]
+      let regular: Bool
+      let insert: (String) -> Void
+      @ViewBuilder let label: Label
+      @State private var presented = false
+
+      var body: some View {
+        Button {
+          presented = true
+        } label: {
+          label
+        }
+        .background(alignment: .topLeading) {
+          // Anchor the popover to the leading edge of the action, above the button row.
+          Color.clear.frame(width: 300, height: 1)
+            .popover(isPresented: $presented, arrowEdge: .bottom) {
+              ScrollView {
+                VStack(spacing: 0) {
+                  ForEach(names, id: \.self) { name in
+                    Button {
+                      presented = false
+                      insert(name)
+                    } label: {
+                      Text(name).font(.body.weight(.semibold))
+                        .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+                        .padding(.horizontal, MailSpacing.l).contentShape(.rect)
+                    }.buttonStyle(.plain)
+                  }
+                }.padding(.vertical, MailSpacing.s)
+              }
+              .scrollBounceBehavior(.basedOnSize)
+              .frame(width: 300, height: 296)
+              .presentationCompactAdaptation(.popover)
+            }
+            .padding(.leading, regular ? 0 : -MailSpacing.l)
+        }
+      }
+    }
+  #endif
+
   struct TemplatesPage: View {
     let model: WritingSettings
     let catalog: InterfaceCatalog
@@ -494,7 +542,11 @@
                 .frame(minHeight: 44)
             }
             if local.loaded && (shelf !== local || original == nil) {
-              newButton(local).frame(minHeight: 44)
+              newButton(local)
+                #if os(iOS)
+                  .foregroundStyle(colors.ink)
+                #endif
+                .frame(minHeight: 44)
             }
           }.disabled(saving)
         }
@@ -566,12 +618,19 @@
               regular: regular, signature: false, linking: $linking)
             if regular {
               ViewThatFits(in: .horizontal) {
-                actions(shelf, inset: actionInset)
+                HStack(spacing: actionSpacing) {
+                  editingActions(shelf); Spacer(minLength: 0); saveButton()
+                }.buttonStyle(EditorAction(colors: colors))
                 #if os(iOS)
-                  actions(shelf, inset: 11)
+                  VStack(alignment: .trailing, spacing: MailSpacing.xl) {
+                    HStack(spacing: actionSpacing) {
+                      editingActions(shelf)
+                    }.frame(maxWidth: .infinity, alignment: .leading)
+                    saveButton()
+                  }.buttonStyle(EditorAction(colors: colors))
                 #endif
-                VStack {
-                  newButton(shelf); link; variables; saveButton()
+                VStack(spacing: stackSpacing) {
+                  editingActions(shelf); saveButton()
                 }.buttonStyle(EditorAction(colors: colors))
               }
             }
@@ -624,15 +683,15 @@
       if let error { Text(catalog.text(error)).foregroundStyle(colors.destructive) }
     }
 
-    private func actions(_ shelf: WritingSettings.Shelf, inset: CGFloat) -> some View {
-      HStack(spacing: MailSpacing.s) {
-        newButton(shelf); link; variables; Spacer(minLength: 0); saveButton(inset: inset)
-      }.buttonStyle(EditorAction(colors: colors, inset: inset))
+    @ViewBuilder private func editingActions(_ shelf: WritingSettings.Shelf) -> some View {
+      newButton(shelf)
+      link
+      variables
     }
 
-    private func saveButton(inset: CGFloat = actionInset) -> some View {
+    private func saveButton() -> some View {
       Button(catalog.text("drafts.templates.save")) { save() }
-        .buttonStyle(EditorAction(colors: colors, prominent: true, regular: regular, inset: inset))
+        .buttonStyle(EditorAction(colors: colors, prominent: true, regular: regular))
         .disabled(saving)
     }
 
@@ -670,16 +729,21 @@
       }
     }
 
-    private var variables: some View {
-      Menu {
-        ForEach(
-          ["First Name", "Full Name", "My Name", "Profile Email", "Today’s Date"], id: \.self
-        ) {
-          variable in Button(variable) { document.insert(variable) }
+    @ViewBuilder private var variables: some View {
+      let names = ["First Name", "Full Name", "My Name", "Profile Email", "Today’s Date"]
+      #if os(iOS)
+        VariablePicker(names: names, regular: regular, insert: document.insert) {
+          actionLabel("templates.insertVariable", icon: "curlybraces")
         }
-      } label: {
-        actionLabel("templates.insertVariable", icon: "curlybraces")
-      }
+      #else
+        Menu {
+          ForEach(names, id: \.self) { variable in
+            Button(variable) { document.insert(variable) }
+          }
+        } label: {
+          actionLabel("templates.insertVariable", icon: "curlybraces")
+        }
+      #endif
     }
 
     private var dirty: Bool {
