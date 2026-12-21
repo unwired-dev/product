@@ -1093,7 +1093,11 @@ decides for what cannot be customized in a provided control:
   from the [Light](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=279-22011)
   and [Dark](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=279-22357)
   frames. With the keyboard open, the system places its top at y369 on an
-  iPhone 16 Pro, 9pt above the frame, and dims the composer behind it. The
+  iPhone 16 Pro, 9pt above the frame, and dims the composer behind it.
+  The inset sheet scales content to 386/402 of its original width. Keep
+  the system headline and subheadline styles so they follow Dynamic Type.
+  At the default text size, the 17pt title appears at about 16.3pt and the
+  15pt prompt and Generate label at about 14.4pt. The
   420 × 156pt iPad popover aligns with the Writing tools button, 3.5pt left of
   the frames (295:54256, 295:54824). Both show Generate disabled until the
   prompt has text, as [Draft assistance](docs/draft-assistance.md#behavior)

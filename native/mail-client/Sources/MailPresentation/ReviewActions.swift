@@ -10,7 +10,6 @@
     let regular: Bool
     @Environment(\.colorScheme) private var scheme
     @Environment(\.dynamicTypeSize) private var type
-    @ScaledMetric(relativeTo: .body) private var largeLabel: CGFloat = 13.4
     private var colors: MailColors { MailColors(scheme: scheme) }
 
     private struct Action: Identifiable {
@@ -82,7 +81,7 @@
         model.respond(to: review, with: action.id)
       } label: {
         Text(catalog.text(action.key))
-          .font(type.isAccessibilitySize ? .system(size: largeLabel) : .subheadline)
+          .font(type.isAccessibilitySize ? .system(size: 22 * type.reviewScale) : .subheadline)
           .fontWeight(regular && !action.primary ? .regular : .semibold)
           .lineHeight(
             .multiple(factor: type.isAccessibilitySize ? 28 / 22 : regular ? 18 / 15 : 20 / 15)

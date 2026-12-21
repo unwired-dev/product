@@ -161,12 +161,15 @@
         VStack(spacing: regular ? MailSpacing.s : 10) {
           HStack {
             Label(catalog.text("assistance.generatePromptTitle"), systemImage: "sparkles")
-              .font(.headline).accessibilityAddTraits(.isHeader)
+              .font(.headline).imageScale(.small)
+              .foregroundStyle(colors.primary).accessibilityAddTraits(.isHeader)
             Spacer()
             Button {
               model.respond(to: review, with: .close)
             } label: {
-              Image(systemName: "xmark").frame(width: 32, height: 32)
+              Image(systemName: "xmark")
+                .font(regular ? .caption : .title3).foregroundStyle(colors.primary)
+                .frame(width: 32, height: 32)
                 .background(colors.quiet, in: .circle)
                 .padding(6).contentShape(.rect).padding(-6)
                 .accessibilityLabel(catalog.text("assistance.closeGenerate"))

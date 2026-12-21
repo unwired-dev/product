@@ -94,6 +94,14 @@
     }
   }
 
+  extension DynamicTypeSize {
+    /// The accessibility frames specify the marker and actions relative to 28pt body text.
+    var reviewScale: CGFloat {
+      let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(self))
+      return UIFont.preferredFont(forTextStyle: .body, compatibleWith: traits).pointSize / 28
+    }
+  }
+
   /// In the same scroll view as the editor, so the final action always follows the final line.
   struct DraftReview: View {
     let model: ComposerModel
@@ -102,7 +110,6 @@
     let regular: Bool
     @Environment(\.colorScheme) private var scheme
     @Environment(\.dynamicTypeSize) private var type
-    @ScaledMetric(relativeTo: .body) private var largeMarker: CGFloat = 11
     private var colors: MailColors { MailColors(scheme: scheme) }
 
     var body: some View {
@@ -117,7 +124,7 @@
                 .dynamicTypeSize(...DynamicTypeSize.large).accessibilityHidden(true)
               Text(review.marker(catalog))
             }
-            .font(type.isAccessibilitySize ? .system(size: largeMarker) : .caption)
+            .font(type.isAccessibilitySize ? .system(size: 18 * type.reviewScale) : .caption)
             .fontWeight(regular ? .medium : .semibold)
             .lineHeight(
               .multiple(factor: type.isAccessibilitySize ? 23 / 18 : regular ? 15 / 12 : 16 / 12)
