@@ -9,9 +9,14 @@
       let title, icon, marker: String
       var writing: WritingCommand?
 
-      var section: String {
-        if writing != nil { return "drafts.slashMenu.assistance" }
+      var heading: String? {
+        if writing != nil { return nil }
         return kind == nil ? "drafts.slashMenu.insert" : "drafts.slashMenu.basicBlocks"
+      }
+
+      func startsGroup(after previous: Row) -> Bool {
+        guard let writing, let prior = previous.writing else { return heading != previous.heading }
+        return !WritingCommand.groups.contains { $0.contains(writing) && $0.contains(prior) }
       }
 
       func announcement(_ catalog: InterfaceCatalog) -> String {
@@ -121,12 +126,21 @@
         VStack(spacing: 0) {
           ForEach(menu.rows.indices, id: \.self) { i in
             let row = menu.rows[i]
-            if i == 0 || row.section != menu.rows[i - 1].section {
-              if i > 0 { Divider().padding(.vertical, 6) }
-              Text(catalog.text(row.section))
-                .font(.footnote).foregroundStyle(colors.secondary)
-                .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
-                .padding(.horizontal, 17).accessibilityAddTraits(.isHeader)
+            if i == 0 || row.startsGroup(after: menu.rows[i - 1]) {
+              if i > 0 {
+                if row.writing != nil {
+                  colors.separator.frame(height: 1).padding(.horizontal, MailSpacing.s)
+                    .padding(.vertical, 5)
+                } else {
+                  Divider().padding(.vertical, 6)
+                }
+              }
+              if let heading = row.heading {
+                Text(catalog.text(heading))
+                  .font(.footnote).foregroundStyle(colors.secondary)
+                  .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+                  .padding(.horizontal, 17).accessibilityAddTraits(.isHeader)
+              }
             }
             let selected = menu.highlight == i
             Button {

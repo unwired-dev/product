@@ -30,7 +30,7 @@
       case .edit(.paragraphs): "text.alignleft"
       case .edit(.expand): "arrow.up.and.down.text.horizontal"
       case .edit(.shorten): "arrow.down.and.line.horizontal.and.arrow.up"
-      case .edit(.friendly): "face.smiling"
+      case .edit(.friendly): "face.smiling.inverse"
       case .edit(.neutral): "face.dashed"
       }
     }
@@ -110,8 +110,10 @@
           Color.clear.frame(width: regular ? 420 : nil, height: regular ? 20 : nil)
             .allowsHitTesting(false)
             .popover(item: prompt, arrowEdge: .top) { review in
-              GeneratePrompt(model: model, catalog: catalog, review: review, text: $promptText)
-                .background { if regular { ArrowlessPopover(above: false) } }
+              GeneratePrompt(
+                model: model, catalog: catalog, review: review, regular: regular, text: $promptText
+              )
+              .background { if regular { ArrowlessPopover(above: false) } }
             }
         }
       }
@@ -139,6 +141,7 @@
     let model: ComposerModel
     let catalog: InterfaceCatalog
     let review: AssistanceSession.Review
+    let regular: Bool
     @Binding var text: String
     @FocusState private var focused: Bool
     @Environment(\.dynamicTypeSize) private var type
@@ -151,8 +154,9 @@
 
     var body: some View {
       let colors = MailColors(scheme: scheme)
+      // The compact sheet scales its contents down inside the system's side insets.
       ScrollView {
-        VStack(spacing: MailSpacing.s) {
+        VStack(spacing: regular ? MailSpacing.s : 10) {
           HStack {
             Label(catalog.text("assistance.generatePromptTitle"), systemImage: "sparkles")
               .font(.headline).accessibilityAddTraits(.isHeader)
@@ -182,7 +186,7 @@
           Button(action: generate) {
             Text(catalog.text("assistance.generateAction"))
               .font(.subheadline.weight(.semibold)).foregroundStyle(colors.accentOnFill)
-              .padding(.horizontal, 18).frame(minWidth: 104, minHeight: 36)
+              .padding(.horizontal, 18).frame(minWidth: regular ? 104 : 108, minHeight: 36)
               .background(colors.accent, in: .capsule).touchTarget(height: 36)
           }.buttonStyle(.plain)
             .disabled(!hasVisibleText(text))

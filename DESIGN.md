@@ -1074,6 +1074,11 @@ decides for what cannot be customized in a provided control:
   slot cuts the sides off the `translate` symbol; the app draws the whole symbol at
   the slot's width. The owner accepted it on 2026-11-30
   ([#3217](https://github.com/unwired-dev/product/issues/3217)).
+- **Swift composer preview text:** on iPhone, SwiftUI can move one word to
+  the last line to avoid leaving a single word there. In the E2, L2 and
+  accessibility samples for [#4377](https://github.com/unwired-dev/product/issues/4377),
+  the last lines include “these languages”, “on Thursday” and “the rent”.
+  The line count, line spacing and positions of the actions stay the same.
 - **Swift composer menus:** the owner [approved the system menus](https://github.com/unwired-dev/product/issues/4377#issuecomment-7917168567)
   on iPhone and iPad on 2026-12-21. SwiftUI controls their position, width,
   row typography and scrolling above the keyboard.

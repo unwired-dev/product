@@ -113,7 +113,8 @@
           if !review.languages.isEmpty { languages }
           if !review.translates || review.target != nil {
             HStack(spacing: MailSpacing.xs) {
-              Image(systemName: "cpu").accessibilityHidden(true)
+              Image(systemName: "cpu").font(.caption)
+                .dynamicTypeSize(...DynamicTypeSize.large).accessibilityHidden(true)
               Text(review.marker(catalog))
             }
             .font(type.isAccessibilitySize ? .system(size: largeMarker) : .caption)
@@ -137,13 +138,19 @@
 
     private var applied: some View {
       HStack(spacing: MailSpacing.s) {
-        if !regular { Image(systemName: "checkmark.circle.fill").accessibilityHidden(true) }
+        if !regular {
+          Image(systemName: "checkmark.circle.fill")
+            .font(.caption).foregroundStyle(colors.secondary).accessibilityHidden(true)
+        }
         Text(review.message(catalog)).frame(maxWidth: .infinity, alignment: .leading)
         Button {
           model.respond(to: review, with: .undo)
         } label: {
           HStack(spacing: 6) {
-            if !regular { Image(systemName: "arrow.uturn.backward").accessibilityHidden(true) }
+            if !regular {
+              Image(systemName: "arrow.uturn.backward")
+                .font(.caption).foregroundStyle(colors.ink).accessibilityHidden(true)
+            }
             Text(catalog.text("drafts.undo"))
           }
           .fontWeight(regular ? .regular : .semibold).padding(
@@ -160,12 +167,28 @@
       .background(colors.quiet, in: .rect(cornerRadius: MailRadius.menu))
     }
 
+    private var languageLabel: AttributedString {
+      guard let target = review.target else {
+        return AttributedString(catalog.text("translation.target"))
+      }
+      var label = AttributedString(
+        catalog.text("translation.targetLabel", values: ["language": target.name]))
+      if let language = label.range(of: target.name) {
+        label.foregroundColor = colors.secondary
+        label[language].foregroundColor = colors.primary
+        // Widen the ordinary space before the value without fixing the word order.
+        if language.lowerBound > label.startIndex {
+          let previous = label.characters.index(before: language.lowerBound)
+          if label.characters[previous] == " " {
+            label[previous..<language.lowerBound].kern = regular ? 2.9 : 2
+          }
+        }
+      }
+      return label
+    }
+
     private var languages: some View {
-      let title =
-        review.target.map {
-          catalog.text("translation.targetLabel", values: ["language": $0.name])
-        } ?? catalog.text("translation.target")
-      return Menu {
+      Menu {
         ForEach(review.languages, id: \.code) { language in
           Button {
             model.assistance?.continueDraft(model.draft, from: review, language: language)
@@ -178,9 +201,10 @@
           }.disabled(review.target == language)
         }
       } label: {
-        HStack(spacing: regular ? 9 : 6) {
-          Text(title)
-          Image(systemName: "chevron.up.chevron.down").font(.caption).accessibilityHidden(true)
+        HStack(spacing: regular ? 6.9 : 6) {
+          Text(languageLabel)
+          Image(systemName: "chevron.up.chevron.down")
+            .font(.caption).foregroundStyle(colors.secondary).accessibilityHidden(true)
         }
         .font(.subheadline).padding(.horizontal, MailSpacing.m)
         .frame(minHeight: regular ? 32.2 : 34)
