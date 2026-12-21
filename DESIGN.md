@@ -326,6 +326,9 @@ styles) so the file stays editable.
   and 44pt on iPhone and iPad, with 8pt dead zones between adjacent touch targets
   (12pt between From and Send on iPad compose;
   [iPad Touch Targets](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=2806-213516)).
+  The [iPad Signatures toolbar](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=101-56528)
+  is an [owner-approved exception](https://github.com/unwired-dev/product/issues/4373#issuecomment-7911672102).
+  Its 32.2pt-wide buttons have 4.6pt gaps and retain 44pt of vertical touch reach.
 
 ## Elevation & Depth
 
@@ -381,8 +384,8 @@ content.
   `radius.settingsDetail`, as their reference frames draw them. Mac and iPad keep `radius.card` groups.
 - iPhone sheets have 34pt top corners. A floating sheet also rounds its bottom
   corners, concentric with the screen's; the system sheet draws both.
-- iPad popovers, such as Filters, are system popovers and keep the iOS corner
-  radius. They are drawn without an arrow.
+- Regular-width iPad popovers, such as Filters, are system popovers and keep
+  the iOS corner radius. They are drawn without an arrow.
 - iPad Sign In's deep brand panel uses `radius.brandPanel`, and the iPad's
   centred setup sheet, as Add a Mailbox draws it, `radius.ipadSheet`:
   the shared sheet's 22pt at the iPad's 1.15.
@@ -850,8 +853,8 @@ form accessories, keyboards, status bar).
   version has a row with its device and time. Until the person chooses, a
   notification is held back when
   [either version would hold it back](docs/adr/profiles.md#amendment--2026-12-18-unresolved-quiet-conflicts)
-  ([iPhone](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3259-2670),
-  [iPad](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3260-6616),
+  ([iPhone](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3558-7092),
+  [iPad](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3558-19608),
   [#4378](https://github.com/unwired-dev/product/issues/4378)).
 - **Account setup on Mac** uses the shared sign-in explanation. Signing in starts
   encrypted sync setup. A new account creates a Recovery Key, and an existing
@@ -921,6 +924,22 @@ decides for what cannot be customized in a provided control:
   sizes. Its rows are 44pt tall for touch. Its text keeps the Mac's fixed 13pt
   and 11pt and does not follow Dynamic Type or the iPad type rule below.
 
+- **Swift Notifications on iPhone and iPad:** Q1–Q4 in
+  [iPhone Quiet](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3558-7092)
+  and [iPad Quiet](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3558-19608)
+  draw a time with an up-down chevron. SwiftUI’s compact `DatePicker` draws
+  its own time capsule and opens the system time picker. It and the switches
+  keep their system size and motion. The Quiet Schedule switch row uses the
+  approved minimum height of 86pt on iPhone and compact-width iPad, and 61pt
+  on regular-width iPad. It omits the shared `settingsRow` padding so its
+  description and **Waiting to sync** can share that space. The row grows
+  when the text needs more room. The Profile row’s `Menu` keeps the system’s
+  anchor, size, spacing, leading checkmark and opening motion.
+  SwiftUI hides the source row while the menu is open and draws the
+  explanation as a section heading above the destructive End Quiet action in
+  [iPhone N1](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3244-2934)
+  and [iPad N1](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3247-6348).
+  Dates and times follow the device’s region and clock preference.
 - **iPad Settings height:** frames whose Settings sidebar lists more rows than
   the screen holds are drawn 912pt tall, or 880pt for Storage & Export, to show
   the whole list. On the device the sidebar scrolls.
@@ -1118,6 +1137,25 @@ decides for what cannot be customized in a provided control:
   iPad. Its bottom follows the frames within 1.5pt, so its top sits up to 2.5pt
   higher and the gap above it from the line before is that much shorter
   ([#3540](https://github.com/unwired-dev/product/issues/3540)).
+- **Swift Insert Variable on iPhone and iPad**
+  The [iPhone](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=1235-281)
+  and [iPad](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=1235-980)
+  template editors use a native popover anchored above the action row.
+  In regular-width iPad windows the arrowless popover meets the top of
+  Insert Variable with no gap. Compact iPad windows and iPhone keep the
+  system arrow. The system shifts the popover inward at a window edge.
+  The five supported variables use 56pt rows. When a regular-width iPad
+  window cannot fit all four actions, Save Template moves to the next
+  line to keep the 15pt button insets
+  ([#4373](https://github.com/unwired-dev/product/issues/4373#issuecomment-7911672102)).
+- **Swift template editor paragraphs on iPhone and iPad**
+  The iPhone frames (134:101786, 134:109956, 1235:281 and 1235:482) put
+  paragraph starts 32pt below the preceding line. The iPad frames (101:56934,
+  101:57130, 1235:980 and 1235:1276) use 27–28pt. SwiftUI’s attributed
+  `TextEditor` keeps the normal line spacing of 22pt on iPhone and 20pt on
+  iPad. The [iOS 27 probe](docs/agents/native-components.md#what-the-system-draws)
+  found that the editor ignores UIKit paragraph spacing
+  ([#4373](https://github.com/unwired-dev/product/issues/4373)).
 - **Mac template editor paragraphs:** the #1714 M1 frames (Light 1235:1643,
   Dark 1235:1911) draw the template body's 16pt lines with 8pt between
   paragraphs. The body is the native text view that Signatures and the composer
@@ -1189,7 +1227,7 @@ app follows under the issue named:
   popover. On iPhone it opens above the toolbar, centred on More, where the I2
   frame overlaps the toolbar's trailing end; the popover there also keeps a
   13 pt band at its bottom edge and sits its content about 6 pt higher
-  (#3103). On iPad it sits 13 pt below More, as every arrowless popover does,
+  (#3103). On iPad it sits 13 pt below More,
   where P2 draws 17 pt, keeps UIKit's 10 pt margin from the window's trailing
   edge, where P2 draws 16 pt, and at the default text size its Use … for All
   Messages title scales down to stay on one line in the system capsule's

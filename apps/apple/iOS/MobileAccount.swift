@@ -504,7 +504,11 @@
     @State private var emptyRecovery = false
     @AccessibilityFocusState private var recoveryError: Bool
     @State private var deleting = false
-    @State private var page: Page?
+    #if PILOT_TESTING
+      @State private var page: Page? = QuietSample.selected == nil ? nil : .notifications
+    #else
+      @State private var page: Page?
+    #endif
     @State private var query = ""
     @State private var languageOverride = catalog.override
     @State private var trusted: [TrustedDeviceSummary]?
@@ -941,7 +945,8 @@
     }
 
     private enum Page: String, Hashable {
-      case account, mailboxes, profiles, reading, notifications, privacy, language
+      case account, mailboxes, profiles, reading, signatures, templates, notifications, appearance,
+        privacy, language
       var title: String { text("settings.destinations." + rawValue) }
       var icon: String {
         switch self {
@@ -949,6 +954,9 @@
         case .mailboxes: "at"
         case .profiles: "person.crop.rectangle.stack"
         case .reading: "text.book.closed"
+        case .signatures: "signature"
+        case .templates: "doc.on.doc"
+        case .appearance: "paintbrush"
         case .notifications: "bell"
         case .privacy: "hand.raised"
         case .language: "translate"
@@ -1145,8 +1153,9 @@
     private func destinations(_ account: AccountSession) -> some View {
       let sections: [(String, [Page])] = [
         ("accounts", [.mailboxes, .profiles]), ("mail", [.reading]),
+        ("composing", [.signatures, .templates]),
         ("automation", [.notifications]),
-        ("application", [.language, .privacy]),
+        ("application", [.appearance, .language, .privacy]),
       ]
       return ScrollView {
         VStack(alignment: .leading, spacing: 10) {
@@ -1211,10 +1220,36 @@
         .id(profile)
       } else {
         ScrollView {
-          VStack(alignment: .leading, spacing: regular ? 20 : 24) {
+          let groupSpacing: CGFloat = page == .appearance ? 20.7 : 20
+          VStack(alignment: .leading, spacing: regular ? groupSpacing : 24) {
             switch page {
             case .account: devices(account)
             case .mailboxes: emailAccounts(account)
+            case .appearance:
+              AppearancePage(
+                catalog: catalog, regular: regular,
+                list: writing(account)?.list(scene?.activeProfile ?? "default"))
+            case .signatures:
+              if let model = writing(account) {
+                SignaturesPage(
+                  model: model, catalog: catalog, regular: regular,
+                  identities: scene?.signatureIdentities ?? []
+                ) { command in
+                  #if REGISTRATION
+                    guard let window = anchor.window else { throw SessionFailure.unavailable }
+                    _ = try await session.perform(in: window) {
+                      try await $0.synchronize(command, for: account.account)
+                    }
+                  #endif
+                }.id(ObjectIdentifier(model))
+              }
+            case .templates:
+              if let model = writing(account) {
+                TemplatesPage(
+                  model: model, catalog: catalog, regular: regular,
+                  profiles: templateProfiles(account)
+                ).id(ObjectIdentifier(model))
+              }
             case .reading:
               #if REGISTRATION
                 let model = session.markReadSettings(for: account.account)
@@ -1263,6 +1298,23 @@
           if languageOverride == code { Image(systemName: "checkmark").accessibilityHidden(true) }
         }.frame(minHeight: 52).contentShape(Rectangle())
       }.accessibilityAddTraits(languageOverride == code ? .isSelected : [])
+    }
+
+    private func writing(_ account: AccountSession) -> WritingSettings? {
+      #if REGISTRATION
+        guard let adapter = session.adapter else { return nil }
+        return session.writingSettings(for: account.account, adapter: adapter)
+      #else
+        return sampleWriting
+      #endif
+    }
+
+    private func templateProfiles(_ account: AccountSession) -> [(id: String, name: String)] {
+      #if REGISTRATION
+        profiles(account)
+      #else
+        profiles(account).map { ($0.id == "default" ? "personal" : $0.id, $0.name) }
+      #endif
     }
 
     private func profiles(_ account: AccountSession) -> [(id: String, name: String)] {
@@ -2744,10 +2796,6 @@
     let profile: String
     let profiles: [(id: String, name: String)]
     let regular: Bool
-    @State private var schedule = PreferenceStore.QuietSchedule()
-    @State private var loaded = false
-    @State private var saving = false
-    @State private var interruptions = [String: PreferenceStore.Choice]()
     @Environment(\.scenePhase) private var phase
     @Environment(\.colorScheme) private var scheme
     @Environment(\.openURL) private var openURL
@@ -2766,48 +2814,16 @@
 
     var body: some View {
       ScrollView {
-        VStack(alignment: .leading, spacing: regular ? 20 : 24) {
+        VStack(alignment: .leading, spacing: regular ? 22 : 24) {
           accountGroup(text("notifications.onThisDevice"), regular: regular) {
             authorization
             Divider()
             deviceChoices
           }
-          accountGroup(text("notifications.quietSchedule"), regular: regular) {
-            Toggle(isOn: setting(\.enabled)) {
-              HStack(spacing: 12) {
-                if !regular {
-                  Image(systemName: "clock").foregroundStyle(AccountColors().ink)
-                    .frame(minWidth: 24).accessibilityHidden(true)
-                }
-                VStack(alignment: .leading, spacing: 4) {
-                  Text(text("notifications.quietSchedule"))
-                  Text(text("notifications.quietScheduleDetail"))
-                    .font(.footnote).foregroundStyle(AccountColors().secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                }
-              }
-            }.frame(minHeight: regular ? 61 : 86)
-            Divider()
-            time(text("notifications.starts"), \.start)
-            Divider()
-            time(text("notifications.ends"), \.end)
-          }.disabled(!allowed || !loaded || saving)
-          accountGroup(text("notifications.interruptions"), regular: regular) {
-            ForEach(profiles, id: \.id) { item in
-              if item.id != profiles.first?.id { Divider() }
-              LabeledContent {
-                interruption(item.id).foregroundStyle(AccountColors().secondary)
-              } label: {
-                HStack(spacing: 12) {
-                  Image(systemName: "person.crop.rectangle.stack")
-                    .font(regular ? .caption2 : .body)
-                    .foregroundStyle(AccountColors().ink).frame(minWidth: regular ? 20 : 24)
-                    .accessibilityHidden(true)
-                  Text(item.name)
-                }
-              }.settingsRow(regular: regular).privacySensitive()
-            }
-          }
+          QuietGroups(
+            account: account.account, profile: profile, profiles: profiles, regular: regular,
+            allowed: allowed, failed: $failed
+          ).id(profiles.map(\.id))
           #if REGISTRATION
             accountGroup(text("notifications.perMailbox"), regular: regular) {
               if scopes.isEmpty { Text(text("notifications.noMailboxes")).padding(.vertical) }
@@ -2832,7 +2848,6 @@
             if phase == .active {
               permission = await UNUserNotificationCenter.current().notificationSettings()
                 .authorizationStatus
-              await loadPreferences()
             }
           }
           .onChange(of: allowed) { reconcile() }
@@ -2846,7 +2861,6 @@
         #else
           .onAppear {
             permission = .authorized
-            if !loaded { schedule.enabled = true; loaded = true }
           }
         #endif
         .alert(text("notifications.changeFailed"), isPresented: $failed) {
@@ -2902,104 +2916,6 @@
         }.settingsRow(regular: regular)
       }.disabled(!allowed)
     }
-
-    @ViewBuilder private func interruption(_ id: String) -> some View {
-      #if REGISTRATION
-        if case .quietUntil(let until) = interruptions[id] {
-          if let until {
-            let end = Date(timeIntervalSince1970: until / 1000)
-            if end > .now {
-              let time = end.formatted(
-                .dateTime.weekday(regular ? .abbreviated : .wide).hour().minute())
-              Text(text("notifications.quietUntil", ["time": time]))
-            } else {
-              Text(text("notifications.notify"))
-            }
-          } else {
-            Text(text("notifications.quiet"))
-          }
-        } else {
-          Text("—")
-        }
-      #else
-        if id == "work" {
-          Text(text("notifications.quietUntil", ["time": regular ? "Mon 8:00" : "Monday 8:00"]))
-        } else {
-          Text(text("notifications.notify"))
-        }
-      #endif
-    }
-
-    // A fixed date and zone keep every local minute selectable, even on a clock-change day.
-    private func time(_ title: String, _ key: WritableKeyPath<PreferenceStore.QuietSchedule, Int>)
-      -> some View
-    {
-      let minutes = setting(key)
-      let clock = Calendar(identifier: .gregorian)
-      let date = Binding<Date>(
-        get: { Date(timeIntervalSince1970: Double(minutes.wrappedValue * 60)) },
-        set: {
-          let time = clock.dateComponents(in: .gmt, from: $0)
-          if let hour = time.hour, let minute = time.minute {
-            minutes.wrappedValue = hour * 60 + minute
-          }
-        })
-      return DatePicker(title, selection: date, displayedComponents: .hourAndMinute)
-        .environment(\.timeZone, .gmt).datePickerStyle(.compact)
-        .settingsRow(regular: regular)
-    }
-
-    private func setting<V>(_ key: WritableKeyPath<PreferenceStore.QuietSchedule, V>) -> Binding<V>
-    {
-      Binding(
-        get: { schedule[keyPath: key] },
-        set: { value in
-          guard loaded, !saving else { return }
-          let prior = schedule
-          var updated = prior
-          updated[keyPath: key] = value
-          guard updated != schedule else { return }
-          #if REGISTRATION
-            saving = true
-            Task {
-              defer { saving = false }
-              do {
-                guard let adapter = ApplicationSession.shared.adapter else {
-                  throw SessionFailure.unavailable
-                }
-                let store = PreferenceStore(adapter, account: account.account)
-                try await store.editSchedule(profile: profile, from: prior, to: updated)
-                schedule = updated
-                reconcile()
-                try? await store.synchronize(.inbox, profile: profile)
-                await loadPreferences()
-                reconcile()
-              } catch { await loadPreferences(); failed = true }
-            }
-          #else
-            schedule = updated
-          #endif
-        })
-    }
-
-    #if REGISTRATION
-      private func loadPreferences() async {
-        guard !Task.isCancelled else { return }
-        loaded = false
-        do {
-          guard let adapter = ApplicationSession.shared.adapter else {
-            throw SessionFailure.unavailable
-          }
-          let store = PreferenceStore(adapter, account: account.account)
-          schedule = try await store.quietSchedule(profile: profile)
-          for item in profiles {
-            let selection = try await store.selection(.quietUntil, profile: item.id)
-            interruptions[item.id] = selection.competing == nil ? selection.choice : nil
-          }
-          loaded = true
-        } catch { if !Task.isCancelled { failed = true } }
-      }
-    #endif
 
     private func reconcile() {
       #if REGISTRATION

@@ -1627,8 +1627,14 @@ describe('entering Draft recipients', () => {
     expect(swapped.signatureEdit).toBe('unedited');
     expect(signatureChoice(started, work)).toBeUndefined();
     expect(withSignedSender(started, unsigned)).not.toHaveProperty('signature');
-    expect(withSignedSender(started, unreadable)).not.toHaveProperty(
-      'signature',
+    const pending = withSignedSender(started, unreadable);
+    expect(pending).not.toHaveProperty('signature');
+    expect(pending.signaturePending).toBe(true);
+    expect(withIdentitySignature(pending, home)).not.toHaveProperty(
+      'signaturePending',
+    );
+    expect(withSignedSender(pending, unsigned)).not.toHaveProperty(
+      'signaturePending',
     );
 
     // An edited signature stays, and the change offers replacing or removing it.

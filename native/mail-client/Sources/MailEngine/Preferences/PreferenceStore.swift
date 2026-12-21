@@ -3,6 +3,8 @@ import MailDomain
 
 // Bound to the account that opened Settings. Never infer the owner from a later session.
 @MainActor public struct PreferenceStore {
+  public static let inboxChanged = Notification.Name("PreferenceStore.inboxChanged")
+
   public struct QuietSchedule: Equatable, Sendable {
     public var enabled = false
     public var start = 22 * 60
@@ -20,7 +22,7 @@ import MailDomain
     }
   }
 
-  public enum Field: Equatable {
+  public enum Field: Hashable, Sendable {
     case density, groupByThread, previewLines, markRead, hiddenSuggestion(String)
     case quietEnabled, quietStart, quietEnd, quietUntil
 
@@ -66,32 +68,61 @@ import MailDomain
     }
   }
 
-  public struct Selection: Sendable {
+  /// Only the device kind travels inside the encrypted Quiet field. Older edits lack it.
+  public enum Device: String, Sendable { case iphone, ipad, mac }
+
+  public struct Edit: Equatable, Sendable {
+    public let device: Device?
+    public let date: Date
+    public let offline: Bool
+
+    fileprivate init?(_ record: Object?) {
+      guard let at = record?["at"] as? Double else { return nil }
+      device = (record?["deviceKind"] as? String).flatMap(Device.init)
+      date = Date(timeIntervalSince1970: at / 1000)
+      offline = record?["offline"] as? Bool == true
+    }
+  }
+
+  public struct Selection: Equatable, Sendable {
+    public let edit: Edit?
+    public let otherEdit: Edit?
     public let choice: Choice
     public let pending: Bool
     public let competing: Choice?
+
+    /// Confirmation removes the local pending and offline markers while a control can
+    /// still be open. A conflict decision always requires the exact displayed pair.
+    public func acceptsEdit(from displayed: Self) -> Bool {
+      self == displayed
+        || (displayed.pending && !pending && displayed.competing == nil && competing == nil
+          && choice == displayed.choice && edit?.date == displayed.edit?.date)
+    }
   }
 
   let vault: any PreferenceOperations
   let account: String
   let now: () -> Double
+  private let device: Device?
 
   public init(
     _ vault: any PreferenceOperations, account: MailboxScope.Account,
+    device: Device? = nil,
     now: @escaping () -> Double = { (Date().timeIntervalSince1970 * 1000).rounded(.down) }
   ) {
     self.vault = vault
     self.account = account.id
     self.now = now
+    self.device = device
   }
 
   // Independent fields let edits to different controls merge across devices.
-  private static func schedule(_ fields: Fields) throws -> QuietSchedule {
+  private static func schedule(_ fields: Fields, competing: Bool = false) throws -> QuietSchedule {
     var schedule = QuietSchedule()
     for field in [Field.quietEnabled, .quietStart, .quietEnd] {
       guard let record = fields[field.key] else { continue }
-      guard record["conflict"] == nil else { throw SyncFailure.changed }
-      switch field.decode(record["value"]) {
+      let version = try version(record, competing: competing)
+      switch field.decode(version["value"]) {
       case .quietEnabled(let value): schedule.enabled = value
       case .quietStart(let value): schedule.start = value
       case .quietEnd(let value): schedule.end = value
@@ -99,6 +130,12 @@ import MailDomain
       }
     }
     return schedule
+  }
+
+  private static func version(_ record: Object, competing: Bool) throws -> Object {
+    guard competing, let conflict = record["conflict"] else { return record }
+    guard let other = conflict as? Object else { throw SyncFailure.rejected }
+    return other
   }
 
   public func quietSchedule(profile: String) async throws -> QuietSchedule {
@@ -114,25 +151,42 @@ import MailDomain
     let local = try await vault.open(.inbox, account: account)
     var document = try WorkflowPreferences(local.document, profile: profile)
     guard try Self.schedule(document.fields) == old else { throw SyncFailure.changed }
+    for (field, changed) in [
+      (Field.quietEnabled, new.enabled != old.enabled), (.quietStart, new.start != old.start),
+      (.quietEnd, new.end != old.end),
+    ] where changed && document.fields[field.key]?["conflict"] != nil {
+      throw SyncFailure.changed
+    }
     guard (0..<1440).contains(new.start), (0..<1440).contains(new.end) else {
       throw SyncFailure.rejected
     }
     if new.enabled != old.enabled {
-      document.choose(Field.quietEnabled.key, value: new.enabled, at: now())
+      document.choose(Field.quietEnabled.key, value: new.enabled, at: now(), device: device)
     }
-    if new.start != old.start { document.choose(Field.quietStart.key, value: new.start, at: now()) }
-    if new.end != old.end { document.choose(Field.quietEnd.key, value: new.end, at: now()) }
+    if new.start != old.start {
+      document.choose(Field.quietStart.key, value: new.start, at: now(), device: device)
+    }
+    if new.end != old.end {
+      document.choose(Field.quietEnd.key, value: new.end, at: now(), device: device)
+    }
     try await vault.save(
       .inbox, account: account, revision: local.revision, document: document.encoded())
+    NotificationCenter.default.post(name: Self.inboxChanged, object: vault)
   }
 
   private static func permitsInterruption(_ fields: Fields, at instant: Date) -> Bool {
-    guard let schedule = try? schedule(fields), !schedule.contains(instant) else { return false }
-    if let field = fields[Field.quietUntil.key] {
-      guard field["conflict"] == nil,
-        case .quietUntil(let end?) = Field.quietUntil.decode(field["value"]),
-        end <= instant.timeIntervalSince1970 * 1000
+    // A competing version substitutes *all* disputed fields together. Mixing endpoints
+    // would silence the gap between two disjoint schedules.
+    for competing in [false, true] {
+      guard let schedule = try? schedule(fields, competing: competing),
+        !schedule.contains(instant)
       else { return false }
+      if let field = fields[Field.quietUntil.key] {
+        guard let version = try? version(field, competing: competing),
+          case .quietUntil(let end?) = Field.quietUntil.decode(version["value"]),
+          end <= instant.timeIntervalSince1970 * 1000
+        else { return false }
+      }
     }
     return true
   }
@@ -242,7 +296,7 @@ import MailDomain
 
   @discardableResult public func selection(
     _ field: Field, profile: String, setting choice: Choice? = nil,
-    resolving observed: Selection? = nil
+    resolving observed: Selection? = nil, offline: Bool = false
   )
     async throws -> Selection
   {
@@ -252,18 +306,56 @@ import MailDomain
     var document = try WorkflowPreferences(local.document, profile: profile, file: field.file)
     if let choice {
       guard field.decode(choice.value) == choice else { throw SyncFailure.rejected }
-      let current = document.fields[field.key]
-      if current?["conflict"] != nil || observed != nil {
-        guard let observed, observed.competing != nil,
-          field.decode(current?["value"]) == observed.choice,
-          field.decode((current?["conflict"] as? Object)?["value"]) == observed.competing
-        else { throw SyncFailure.changed }
+      let current = try Self.selection(field, in: document)
+      if let observed {
+        guard current.acceptsEdit(from: observed) else { throw SyncFailure.changed }
+      } else if current.competing != nil {
+        throw SyncFailure.changed
       }
-      document.choose(field.key, value: choice.value, at: now())
+      switch field {
+      case .quietEnabled, .quietStart, .quietEnd, .quietUntil:
+        document.choose(field.key, value: choice.value, at: now(), device: device, offline: offline)
+      default:
+        document.choose(field.key, value: choice.value, at: now())
+      }
       try await vault.save(
         field.file, account: account, revision: local.revision, document: document.encoded())
+      if field.file == .inbox {
+        NotificationCenter.default.post(name: Self.inboxChanged, object: vault)
+      }
     }
+    return try Self.selection(field, in: document)
+  }
+
+  /// Read the schedule and all Profile interruptions from one local revision.
+  public func quietSelections(profile: String, profiles: [String]) async throws
+    -> (schedule: [Field: Selection], interruptions: [String: Selection])
+  {
+    let local = try await localPreferences(.inbox, profile: profile)
+    var document = try WorkflowPreferences(local.document, profile: profile)
+    var schedule = [Field: Selection]()
+    for field in [Field.quietEnabled, .quietStart, .quietEnd] {
+      schedule[field] = try Self.selection(field, in: document)
+    }
+    var interruptions = [String: Selection]()
+    for id in profiles {
+      if id != document.profile { try document.select(id) }
+      interruptions[id] = try Self.selection(.quietUntil, in: document)
+    }
+    return (schedule, interruptions)
+  }
+
+  private static func selection(_ field: Field, in document: WorkflowPreferences) throws
+    -> Selection
+  {
     let stored = document.fields[field.key]
+    let conflict = stored?["conflict"] as? Object
+    if stored?["conflict"] != nil {
+      guard field.decode(conflict?["value"]) != nil, Edit(conflict) != nil else {
+        throw SyncFailure.rejected
+      }
+    }
+    if stored != nil, field.decode(stored?["value"]) == nil { throw SyncFailure.rejected }
     let fallback: Choice
     switch field {
     case .density: fallback = .density(.comfortable)
@@ -280,6 +372,7 @@ import MailDomain
     case .quietEnd: fallback = .quietEnd(QuietSchedule().end)
     }
     return Selection(
+      edit: Edit(stored), otherEdit: Edit(conflict),
       choice: field.decode(stored?["value"]) ?? fallback,
       pending: field == .markRead ? stored?["unpublished"] != nil : stored?["base"] != nil,
       competing: field.decode((stored?["conflict"] as? Object)?["value"]))
@@ -317,7 +410,24 @@ import MailDomain
     if changed { throw SyncFailure.changed }
   }
 
+  // Settings, restoration and background refresh create separate stores. A pull must
+  // not confirm a reverted Quiet edit while an earlier push can still overwrite it.
+  // Only network synchronization queues here. Local reads and edits stay independent.
+  private static var inboxSyncs = [[String]: (line: WaitLine, callers: Int)]()
+
   public func synchronize(_ file: PreferenceFile, profile: String) async throws {
+    guard file == .inbox else { return try await exchange(file, profile: profile) }
+    let key = [account, profile]
+    let line = Self.inboxSyncs[key]?.line ?? WaitLine()
+    Self.inboxSyncs[key, default: (line, 0)].callers += 1
+    defer {
+      Self.inboxSyncs[key]?.callers -= 1
+      if Self.inboxSyncs[key]?.callers == 0 { Self.inboxSyncs[key] = nil }
+    }
+    try await line.run { try await exchange(file, profile: profile) }
+  }
+
+  private func exchange(_ file: PreferenceFile, profile: String) async throws {
     for _ in 0..<5 {
       try Task.checkCancellation()
       // The session gate protects local access. Network waits must allow other commands.
@@ -371,7 +481,9 @@ import MailDomain
   {
     try await vault.acquirePreferences(account: account, profile: profile)
     defer { vault.endPreferences() }
-    return try await vault.save(file, account: account, revision: revision, document: document)
+    let saved = try await vault.save(file, account: account, revision: revision, document: document)
+    if file == .inbox { NotificationCenter.default.post(name: Self.inboxChanged, object: vault) }
+    return saved
   }
 }
 
@@ -474,20 +586,33 @@ private struct WorkflowPreferences {
   }
 
   static func plain(_ field: Object) -> Object {
-    field.filter { $0.key == "value" || $0.key == "at" }
+    field.filter { $0.key == "value" || $0.key == "at" || $0.key == "deviceKind" }
   }
 
-  mutating func choose(_ key: String, value: Any, at: Double) {
+  mutating func choose(
+    _ key: String, value: Any, at: Double,
+    device: PreferenceStore.Device? = nil, offline: Bool = false
+  ) {
     let old = fields[key]
     let conflict = old?["conflict"] as? Object
     if conflict == nil, let old, (old["value"] as? NSObject)?.isEqual(value) == true { return }
     let base: Any = conflict ?? old?["base"] ?? old.map(Self.plain) ?? NSNull()
     let last = max(old?["at"] as? Double ?? 0, conflict?["at"] as? Double ?? 0)
     fields[key] = ["value": value, "at": max(at, last + 1), "unpublished": true]
+    if let device { fields[key]?["deviceKind"] = device.rawValue }
+    if offline { fields[key]?["offline"] = true }
     if key != "markRead" {
       fields[key]?["base"] = base
       if conflict == nil { fields[key]?["sent"] = old?["sent"] }
     }
+  }
+
+  // The maintained clients republish fields with just their value and timestamp.
+  // Dropping the optional device kind does not create another edit.
+  private static func sameEdit(_ record: Any?, _ incoming: Object) -> Bool {
+    guard let field = record as? Object else { return false }
+    return field["at"] as? Double == incoming["at"] as? Double
+      && (field["value"] as? NSObject)?.isEqual(incoming["value"]) == true
   }
 
   private static func newer(_ incoming: Object, than local: Object) throws -> Bool {
@@ -512,18 +637,22 @@ private struct WorkflowPreferences {
       guard var local = fields[key] else { fields[key] = incoming; continue }
       let plain = Self.plain(local)
       if let incoming {
-        let equal = NSDictionary(dictionary: plain).isEqual(to: incoming)
-        if equal { fields[key] = incoming; continue }
+        if Self.sameEdit(plain, incoming) {
+          fields[key] = incoming["deviceKind"] == nil ? plain : incoming
+          continue
+        }
         if let base = local["base"], !key.hasPrefix("hiddenSuggestion:") {
           if (plain["value"] as? NSObject)?.isEqual(incoming["value"]) == true {
             fields[key] = incoming
             continue
           }
-          let sameBase = (base as? NSDictionary)?.isEqual(to: incoming) == true
-          let ownWrite = (local["sent"] as? NSDictionary)?.isEqual(to: incoming) == true
+          let sameBase = Self.sameEdit(base, incoming)
+          let ownWrite = Self.sameEdit(local["sent"], incoming)
           if ownWrite { local["base"] = incoming }
           if !sameBase && !ownWrite {
-            local["conflict"] = incoming
+            if incoming["deviceKind"] != nil || !Self.sameEdit(local["conflict"], incoming) {
+              local["conflict"] = incoming
+            }
             fields[key] = local
             continue
           }

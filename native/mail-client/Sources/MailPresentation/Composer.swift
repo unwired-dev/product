@@ -177,6 +177,11 @@ struct ComposerSignature: View {
             }
           }), axis: .vertical)
     }
+    if model.signatureUnavailable {
+      Text(label("signature.unreadable"))
+      Button(catalog.text("common.retry")) { model.retrySignature() }
+        .accessibilityLabel(label("signature.retryLabel"))
+    }
     if let offer = model.offered {
       Text(label("signature.kept"))
       Button(label(offer.signature == nil ? "signature.remove" : "signature.replace")) {
@@ -308,8 +313,13 @@ extension ComposerModel.Problem {
       if regular { writingTools }
       Button(label("assets.attachFile"), systemImage: "paperclip") { model.picking = true }
       Menu(label("actions"), systemImage: "ellipsis") {
-        if !model.templates.isEmpty {
+        if !model.templates.isEmpty || model.shelf?.unavailable == true {
           Menu(label("templates.menu")) {
+            if let shelf = model.shelf, shelf.unavailable {
+              Section(label("templates.unavailable")) {
+                Button(label("templates.tryAgain")) { Task { await shelf.load() } }
+              }
+            }
             ForEach(model.templates) { template in
               Button(template.name) { model.insert(template) }
             }

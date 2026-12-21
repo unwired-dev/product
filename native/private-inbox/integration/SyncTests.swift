@@ -1101,6 +1101,53 @@ extension PrivateInboxTests {
     #expect(try editing.profile(local.id.rawValue) == "default")
     #expect(try editing.defaultSenders()["default"]?.address == address)
     _ = try await mailbox.read()
+    // A signature, like the default, must not invalidate an open Draft's access.
+    let signature = Draft.paragraphs("Thanks,\nMara")
+    let add = SessionCoordinator.SyncCommand.signature(
+      scope, address: address, body: signature, replacing: nil)
+    _ = try await session.synchronize(add, for: account)
+    let stored = try adapter.signature(scope, address: address)
+    #expect(try Draft.signature(from: #require(stored.text)) == signature)
+    #expect(try editing.profile(local.id.rawValue) == "default")
+    await #expect(throws: SyncFailure.changed) {
+      try await session.synchronize(add, for: account)
+    }
+    _ = try await session.synchronize(
+      .signature(scope, address: address, body: nil, replacing: stored.revision), for: account)
+    #expect(try adapter.signature(scope, address: address).text == nil)
+    let current = try #require(
+      fixture.backend.records[account.id]?.values.first {
+        $0.payloadIdentifier.hasPrefix("mailbox-signature.")
+      })
+    let key = current.payloadIdentifier
+    let stale = try fixture.row(
+      store.sealProfileRecord([
+        "kind": "signature", "record": local.record, "epoch": #require(local.epoch),
+        "address": address, "version": 1, "signature": #require(stored.text),
+      ]))
+    // The next revision is unreadable. Neither an older revision nor a lower
+    // version with a recent timestamp can make the cached signature usable.
+    let revision = stale.updatedAt + 1
+    let vault = SessionVault(store)
+    func refresh(_ payload: EncryptedPayload, at time: Double) async throws {
+      fixture.backend.records[account.id]?[key] = StoredPayload(
+        payloadIdentifier: key, encryptedPayload: payload, updatedAt: time)
+      try await vault.refreshProfiles()
+    }
+    try await refresh(stale.encryptedPayload, at: revision)
+    #expect(try adapter.signature(scope, address: address).text == nil)
+    let otherPayload = try #require(
+      fixture.backend.records[account.id]?.values.first {
+        $0.payloadIdentifier.hasPrefix("profile-sending.")
+      })
+    try await refresh(otherPayload.encryptedPayload, at: revision)
+    #expect(throws: SessionFailure.unavailable) { try adapter.signature(scope, address: address) }
+    try await refresh(current.encryptedPayload, at: current.updatedAt)
+    #expect(throws: SessionFailure.unavailable) { try adapter.signature(scope, address: address) }
+    try await refresh(stale.encryptedPayload, at: revision + 1)
+    #expect(throws: SessionFailure.unavailable) { try adapter.signature(scope, address: address) }
+    try await refresh(current.encryptedPayload, at: revision)
+    #expect(try adapter.signature(scope, address: address).text == nil)
     let saved = try #require(adapter.defaultSenders(account: account)["default"])
     #expect(saved.connection == local.id && saved.address == address)
     // Another device changed the default after Settings opened. Don't overwrite its choice.
@@ -1182,6 +1229,8 @@ extension PrivateInboxTests {
     try store.save(saved)
     let sender = try #require(drafts.defaultSenders()["default"])
     #expect(sender.connection == local.id.rawValue && sender.address == address)
+    #expect(sender.isAlias == alias)
+    #expect(try adapter.defaultSenders(account: active.account)["default"]?.isAlias == alias)
     saved.update(local.id.rawValue) { $0.epoch = "replacement" }
     try store.save(saved)
     #expect(throws: PrivateInboxError.mailboxInvalidated) { try drafts.defaultSenders() }
@@ -1472,8 +1521,8 @@ extension PrivateInboxTests {
     let (otherStore, secondAdapter, second) = fixture.device(cache: caches[1])
     _ = try await second.signIn(.google)
     _ = try await second.synchronize(.recover(key), for: account)
-    let a = PreferenceStore(adapter, account: account)
-    let b = PreferenceStore(secondAdapter, account: account)
+    let a = PreferenceStore(adapter, account: account, device: .iphone)
+    let b = PreferenceStore(secondAdapter, account: account, device: .mac)
     // Notification Settings can open while another scene holds registration.
     try adapter.beginCommand()
     let waiting = Task { try await a.quietSchedule(profile: "default") }
@@ -1612,11 +1661,47 @@ extension PrivateInboxTests {
     try await b.synchronize(.inbox, profile: work)
     try await a.synchronize(.inbox, profile: work)
     let scheduleConflict = try await a.selection(.quietEnd, profile: work)
+    #expect(scheduleConflict.edit?.device == .iphone)
+    #expect(scheduleConflict.otherEdit?.device == .mac)
     #expect(
       scheduleConflict.choice == .quietEnd(540) && scheduleConflict.competing == .quietEnd(600))
     try await a.selection(
       .quietEnd, profile: work, setting: .quietEnd(600), resolving: scheduleConflict)
     try await a.synchronize(.inbox, profile: work)
+    try await b.synchronize(.inbox, profile: work)
+    #expect(try await b.selection(.quietEnd, profile: work).choice == .quietEnd(600))
+
+    // Two pending rows survive reopening the protected cache without connectivity.
+    fixture.backend.offline = true
+    try await a.selection(.quietEnd, profile: work, setting: .quietEnd(450), offline: true)
+    try await a.selection(.quietUntil, profile: work, setting: .quietUntil(0), offline: true)
+    let (_, offlineAdapter, restarted) = fixture.device(reopening: store, cache: caches[0])
+    let offline = PreferenceStore(offlineAdapter, account: account, device: .iphone)
+    let rows = try await offline.quietSelections(profile: work, profiles: [work, "default"])
+    #expect(rows.schedule[.quietEnd]?.pending == true)
+    #expect(rows.schedule[.quietStart]?.pending == false)
+    #expect(rows.interruptions[work]?.pending == true)
+    #expect(rows.interruptions["default"]?.pending == false)
+    try await b.selection(.quietUntil, profile: work, setting: .quietUntil(8_000_000_000_000))
+    fixture.backend.offline = false
+    try await b.synchronize(.inbox, profile: work)
+    _ = try await restarted.restore()
+    try await offline.synchronize(.inbox, profile: work)
+    let quietMerge = try await offline.quietSelections(profile: work, profiles: [work])
+    #expect(quietMerge.schedule[.quietEnd]?.pending == false)
+    let disputed = try #require(quietMerge.interruptions[work])
+    #expect(disputed.edit?.offline == true && disputed.edit?.device == .iphone)
+    #expect(disputed.otherEdit?.device == .mac && disputed.otherEdit?.date != nil)
+    #expect(
+      disputed.choice == .quietUntil(0) && disputed.competing == .quietUntil(8_000_000_000_000))
+    try await offline.selection(
+      .quietUntil, profile: work, setting: disputed.choice, resolving: disputed)
+    try await offline.synchronize(.inbox, profile: work)
+    try await b.synchronize(.inbox, profile: work)
+    let confirmed = try await b.quietSelections(profile: work, profiles: [work])
+    #expect(confirmed.interruptions[work]?.choice == .quietUntil(0))
+    #expect(confirmed.interruptions[work]?.pending == false)
+    #expect(confirmed.schedule[.quietEnd]?.choice == .quietEnd(450))
     try await b.synchronize(.inbox, profile: "default")
     try await a.synchronize(.inbox, profile: "default")
     let (_, reopened, _) = fixture.device(reopening: store, cache: caches[0])

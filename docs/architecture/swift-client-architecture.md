@@ -248,6 +248,25 @@ The Settings service below shares the same session gate.
 
 ### Settings, language and diagnostics
 
+[WritingSettings](../../native/mail-client/Sources/MailPresentation/WritingSettings.swift)
+shares the signed-in account’s Settings with its composers. Signatures belong to
+sendable primary addresses and use the encrypted mailbox signature record.
+Saving checks the displayed revision and mailbox generation. A new message or
+change of sender can apply a signature without replacing one the person edited.
+[TemplateStore](../../native/mail-client/Sources/MailEngine/Composition/TemplateStore.swift)
+opens the encrypted Mail Template collection by Profile, preserves recipients
+when editing and retries pending writes on activation. A concurrent edit can
+produce a conflict copy. The Settings editor keeps failed exit saves in memory
+for that account. On Mac, replacing mailbox workers keeps the template editor
+attached to the same account. If the editor disappears during a refresh, its
+Profile retains the edit and original revision for an explicit save.
+
+Appearance follows the device or overrides it locally with the existing
+`UnwiredAppearance` preference. Each window reads its Profile's Inbox settings.
+On Mac a Profile without a preview length follows the default Profile. Choosing
+a length in Settings updates all Profiles. A window closing cannot cancel
+another window's shared read.
+
 [PreferenceStore](../../native/mail-client/Sources/MailEngine/Preferences/PreferenceStore.swift)
 binds account-wide preview length and per-Profile Inbox, reading, hidden suggestion and
 [blocked sender](../../native/mail-client/Sources/MailEngine/Preferences/BlockedSenders.swift)
@@ -270,8 +289,12 @@ field alone follow the [Mark as Read amendment](../adr/product-sync.md#amendment
 
 Different fields merge independently. Under [ADR 0022](../adr/product-sync.md#adr-0022-save-workflow-preferences-offline-with-explicit-conflicts),
 a divergent edit normally keeps both choices locally. Resolving it requires the latest
-pair of choices, including for preview length. Only the chosen value and timestamp travel inside the encrypted
-record. A [Profile](../adr/profiles.md) name, color or icon can likewise conflict.
+pair of choices, including for preview length. The encrypted record carries the chosen value and timestamp.
+New Quiet edits also include the device kind (`iphone`, `ipad` or `mac`) inside that
+field. Whether the editing device was offline stays local. Older fields without a
+kind appear as **Other Device** when they conflict. A client that republishes
+only the value and timestamp leaves the edit unchanged. A [Profile](../adr/profiles.md)
+name, color or icon can likewise conflict.
 Uncontested fields still publish. Resolving a conflict requires saving against the
 latest pair of choices. Choosing a Profile name, color or icon, also the same one again,
 settles only that field. Editing a Profile keeps open mail
@@ -975,7 +998,12 @@ delivery or access to personal files.
 
 The same testing flag accepts `settings`, `pending`, `signin`, `connect` and `recovery`.
 Each has its own mock bundle identifier. Settings starts over the populated
-Inbox and uses sample devices and connections. Pending shows the design
+Inbox and uses sample devices and connections. In the Settings pilot, launch
+with `-QuietFixture pending`, `schedule`, `profile`, `expired`, `confirmed` or
+`menu` to open Notifications with two waiting rows, competing schedule ends,
+competing Work Quiet values, two expired Work end times, confirmed edits or
+an active Work Quiet period. The two simulated devices use the same preference
+merge as registered devices. Each launch starts the selected scenario again. Pending shows the design
 example’s approval code and the empty Recovery Key field. Recovery shows the
 design example’s first Recovery Key; enter `9GFA` to open the Inbox. These builds do
 not contact an identity provider, request notification permission or submit
@@ -1528,8 +1556,17 @@ If the provider already accepted the message, Sent filing and uncertain
 delivery checks continue against that mailbox without resending.
 Notifications separates device authorization from mailbox choices. On
 iPhone and iPad, the active Profile owns the Quiet Schedule. The start,
-end and switch sync independently. A window checks the schedule it showed
-before saving an edit so it cannot silently replace another window's change.
+end and switch sync independently. A Profile row opens its Quiet menu.
+[QuietSettings](../../native/mail-client/Sources/MailPresentation/QuietSettings.swift)
+reads all rows from one local revision. An edited row shows **Waiting to sync**
+until a matching pull or a confirmed write, even across an offline restart.
+When two devices change the same field, compare the devices, values and edit
+times above and inside its group. Either Keep action checks the displayed edits
+before saving the choice for all devices. A stale choice reloads the latest pair.
+[ADR 0050](../adr/profiles.md#amendment--2026-12-18-unresolved-quiet-conflicts)
+applies to both new mail and reminders. Each version uses its own values for
+all contested fields and the merged values elsewhere. Either can hold an alert
+back, leaving the gap between disjoint schedules open.
 Settings waits for local registration access. Private Sync releases that
 access during network requests and checks the initiating trusted device
 before accepting a result or handling revocation. A successful pull saves
@@ -1547,10 +1584,8 @@ decides whether a failed request keeps or drops the key on screen.
 iPhone and iPad, and
 [StorageModel](../../native/mail-client/Sources/MailPresentation/StorageModel.swift)
 holds its logic.
-[#4378](https://github.com/unwired-dev/product/issues/4378) adds the
-pending and conflicting Quiet states, and
-[#4373](https://github.com/unwired-dev/product/issues/4373) the Signatures, Templates
-and Appearance destinations. Both block the
+The remaining [Settings qualification](https://github.com/unwired-dev/product/issues/4373)
+blocks the
 [cutover](https://github.com/unwired-dev/product/issues/4294). While a device is pending,
 the approval code is available only in the active scene. Leaving the scene
 clears the Recovery Key entry. Sign In keeps the native Back control when
