@@ -410,7 +410,24 @@ import MailDomain
     if changed { throw SyncFailure.changed }
   }
 
+  // Settings, restoration and background refresh create separate stores. A pull must
+  // not confirm a reverted Quiet edit while an earlier push can still overwrite it.
+  // Only network synchronization queues here. Local reads and edits stay independent.
+  private static var inboxSyncs = [[String]: (line: WaitLine, callers: Int)]()
+
   public func synchronize(_ file: PreferenceFile, profile: String) async throws {
+    guard file == .inbox else { return try await exchange(file, profile: profile) }
+    let key = [account, profile]
+    let line = Self.inboxSyncs[key]?.line ?? WaitLine()
+    Self.inboxSyncs[key, default: (line, 0)].callers += 1
+    defer {
+      Self.inboxSyncs[key]?.callers -= 1
+      if Self.inboxSyncs[key]?.callers == 0 { Self.inboxSyncs[key] = nil }
+    }
+    try await line.run { try await exchange(file, profile: profile) }
+  }
+
+  private func exchange(_ file: PreferenceFile, profile: String) async throws {
     for _ in 0..<5 {
       try Task.checkCancellation()
       // The session gate protects local access. Network waits must allow other commands.

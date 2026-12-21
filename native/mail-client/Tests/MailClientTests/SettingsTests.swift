@@ -11,15 +11,65 @@ import Testing
 // The maintained Inbox publisher keeps only value and at, even for unknown fields.
 @MainActor private func republishWithCompactDensity(
   _ phone: ScenarioPreferences, account: String, endEditedAt: Int
-) throws {
+) async throws {
   let before = try phone.pull(.inbox, account: account, profile: "default")
   let other = """
     {"profile":"default","fields":{"quietEnd":{"value":420,"at":\(endEditedAt)},
     "density":{"value":"compact","at":300}}}
     """
   #expect(
-    try phone.push(
+    try await phone.push(
       .inbox, account: account, profile: "default", document: other, over: before))
+}
+
+@Test(.timeLimit(.minutes(1))) @MainActor
+func quietOffSurvivesAnEarlierOnPublishFinishingLast() async throws {
+  let sync = ScenarioPreferences.Sync()
+  let phone = ScenarioPreferences(sync: sync)
+  let account = MacInboxFixture.personal.scope.account
+  let store = PreferenceStore(phone, account: account, device: .iphone)
+  let row = QuietSettings.Row(.quietEnabled, profile: "default")
+  try await store.selection(row.field, profile: row.profile, setting: .quietEnabled(false))
+  try await store.synchronize(.inbox, profile: row.profile)
+  var reconciliations = 0
+  let model = QuietSettings(store: store, profile: row.profile, profiles: [row.profile]) {
+    reconciliations += 1
+  }
+  await model.load()
+
+  let first = Gate()
+  defer { first.open() }
+  phone.beforePush = {
+    phone.beforePush = nil
+    try await first.hold()
+  }
+  model.choose(
+    .quietEnabled(true), for: row, observed: try #require(model.selection(row)), offline: false)
+  await first.entered()
+  model.choose(
+    .quietEnabled(false), for: row, observed: try #require(model.selection(row)), offline: false)
+  try await waitUntil { !model.saving(row) }
+
+  // A background refresh uses a separate store. Neither it nor the second edit can
+  // confirm Off against the old remote copy while On can still land.
+  let refresh = Task.immediate {
+    try await PreferenceStore(phone, account: account).synchronize(.inbox, profile: row.profile)
+  }
+  try await store.synchronize(.inbox, profile: "work")
+  let local = try await store.selection(row.field, profile: row.profile)
+  #expect(local.pending && local.choice == .quietEnabled(false))
+  #expect(model.waiting(row) && model.value(row) == .quietEnabled(false))
+
+  first.open()
+  try await refresh.value
+  // Both edits reconcile once after saving locally and once after synchronization.
+  try await waitUntil { reconciliations == 4 }
+  #expect(!model.waiting(row))
+  #expect(!model.failed && model.value(row) == .quietEnabled(false))
+  let mac = PreferenceStore(ScenarioPreferences(sync: sync), account: account)
+  try await mac.synchronize(.inbox, profile: row.profile)
+  let published = try await mac.selection(row.field, profile: row.profile)
+  #expect(published.choice == .quietEnabled(false) && published.edit == local.edit)
 }
 
 @Test(.timeLimit(.minutes(1))) @MainActor
@@ -42,7 +92,7 @@ func quietEditsSurviveConfirmationAndAnOlderClientsUnrelatedPublish() async thro
   #expect(!model.failed && model.waiting(end) && model.value(end) == .quietEnd(450))
 
   phone.offline = false
-  try republishWithCompactDensity(phone, account: account.id, endEditedAt: 100)
+  try await republishWithCompactDensity(phone, account: account.id, endEditedAt: 100)
   try await store.synchronize(.inbox, profile: "default")
   let confirmed = try await store.selection(.quietEnd, profile: "default")
   #expect(!confirmed.pending && confirmed.competing == nil && confirmed.choice == .quietEnd(450))
@@ -80,7 +130,7 @@ func quietChoicesRequireTheDisplayedEditsAndConfirmSeparately()
   #expect(first.edit?.offline == true && first.otherEdit?.device == .mac)
 
   // An older client can republish the same competing edit without its device kind.
-  try republishWithCompactDensity(phone, account: account.id, endEditedAt: 200)
+  try await republishWithCompactDensity(phone, account: account.id, endEditedAt: 200)
   try await here.synchronize(.inbox, profile: "default")
   #expect(try await here.selection(.quietEnd, profile: "default") == first)
 

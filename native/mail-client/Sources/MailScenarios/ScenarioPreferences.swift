@@ -11,6 +11,7 @@ import MailDomain
   public var offline = false
   public var refuseSave = false
   public var beforeAcquire: (() async -> Void)?
+  public var beforePush: (() async throws -> Void)?
   public var beforeSave: (() async throws -> Void)?
   private var local = [PreferenceFile: StoredPreferences]()
 
@@ -42,7 +43,8 @@ import MailDomain
   public func push(
     _ file: PreferenceFile, account: String, profile: String, document: String,
     over previous: PublishedPreferences?
-  ) throws -> Bool {
+  ) async throws -> Bool {
+    try await beforePush?()
     guard !offline else { throw SyncFailure.rejected }
     let key = file.rawValue + ":" + profile
     guard sync.records[key]?.version == previous?.version else { return false }
