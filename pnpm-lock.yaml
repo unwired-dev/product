@@ -34,8 +34,8 @@ catalogs:
       specifier: 2.5.0
       version: 2.5.0
     '@noble/hashes':
-      specifier: 2.5.0
-      version: 2.5.0
+      specifier: 2.5.1
+      version: 2.5.1
     '@rajzik/oxfmt-config':
       specifier: ^4.0.4
       version: 4.0.4
@@ -90,6 +90,9 @@ catalogs:
     '@types/node':
       specifier: ^24.19.4
       version: 24.19.5
+    convex:
+      specifier: ^1.51.1
+      version: 1.51.2
     dependency-cruiser:
       specifier: ^18.9.1
       version: 18.9.1
@@ -770,7 +773,7 @@ importers:
         version: 4.0.3
       '@exodus/bytes':
         specifier: 'catalog:'
-        version: 1.16.0(@noble/hashes@2.5.0)
+        version: 1.16.0(@noble/hashes@2.5.1)
       '@noble/ciphers':
         specifier: 'catalog:'
         version: 2.5.0
@@ -779,7 +782,7 @@ importers:
         version: 2.5.0
       '@noble/hashes':
         specifier: 'catalog:'
-        version: 2.5.0
+        version: 2.5.1
       '@private-email/contracts':
         specifier: workspace:*
         version: link:../contracts
@@ -2345,6 +2348,10 @@ packages:
 
   '@noble/hashes@2.5.0':
     resolution: {integrity: sha512-SJV8dKyHXdSX3YveupF9LGoP5fzCZVsB0uC9m30zc0b3/K6yElQq4VKAaCnw06yr2/sznoE7FrBBFRVtiUi7nA==}
+    engines: {node: '>= 20.19.0'}
+
+  '@noble/hashes@2.5.1':
+    resolution: {integrity: sha512-mhnBGOEFngMqupzVZ3fN0kiDrb5SMM9mXnG3FE4FlUSR+wRlaUr1P5GGvTc7aaiZfW5ZtDwPMILuy7IyNpIE4g==}
     engines: {node: '>= 20.19.0'}
 
   '@nodable/entities@3.1.0':
@@ -8465,9 +8472,9 @@ snapshots:
       '@eslint/core': 1.2.1
       levn: 0.4.1
 
-  '@exodus/bytes@1.16.0(@noble/hashes@2.5.0)':
+  '@exodus/bytes@1.16.0(@noble/hashes@2.5.1)':
     optionalDependencies:
-      '@noble/hashes': 2.5.0
+      '@noble/hashes': 2.5.1
 
   '@expo/cli@58.1.26(@expo/dom-webview@58.0.2)(@expo/metro-runtime@58.0.19)(expo-constants@58.0.16)(expo-font@58.0.12(expo@58.1.4)(react-native@0.88.2(@babel/core@7.29.7)(@react-native-community/cli@20.2.0(typescript@7.0.2))(@react-native/metro-config@0.88.2(@babel/core@7.29.7))(@types/react@19.3.0)(react@19.3.0))(react@19.3.0))(expo-router@58.1.1)(expo@58.1.4)(react-dom@19.3.0(react@19.3.0))(react-native@0.88.2(@babel/core@7.29.7)(@react-native-community/cli@20.2.0(typescript@7.0.2))(@react-native/metro-config@0.88.2(@babel/core@7.29.7))(@types/react@19.3.0)(react@19.3.0))(react@19.3.0)(typescript@7.0.2)':
     dependencies:
@@ -9227,6 +9234,8 @@ snapshots:
 
   '@noble/hashes@2.5.0': {}
 
+  '@noble/hashes@2.5.1': {}
+
   '@nodable/entities@3.1.0': {}
 
   '@nodelib/fs.scandir@2.1.5':
@@ -9934,7 +9943,7 @@ snapshots:
       nullthrows: 1.1.1
       open: 7.4.2
       serve-static: 1.16.3
-      ws: 7.5.13
+      ws: 7.5.15
     transitivePeerDependencies:
       - bufferutil
       - supports-color
@@ -9951,7 +9960,7 @@ snapshots:
       nullthrows: 1.1.1
       open: 8.4.2
       serve-static: 1.16.3
-      ws: 7.5.13
+      ws: 7.5.15
     transitivePeerDependencies:
       - bufferutil
       - supports-color
