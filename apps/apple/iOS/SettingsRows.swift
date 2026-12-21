@@ -38,6 +38,11 @@
     @ViewBuilder let value: Value
     private let colors = AccountColors()
 
+    private var iconFont: Font {
+      guard regular else { return .body }
+      return icon == "paperclip" || icon == "person.crop.rectangle.stack" ? .caption2 : .subheadline
+    }
+
     var body: some View {
       LabeledContent {
         value.foregroundStyle(colors.secondary)
@@ -45,7 +50,7 @@
         HStack(spacing: regular ? 12 : 14) {
           if let icon {
             Image(systemName: icon)
-              .font(regular ? (icon == "paperclip" ? .caption2 : .subheadline) : .body)
+              .font(iconFont)
               .foregroundStyle(colors.ink).frame(width: regular ? 20 : 22)
               .accessibilityHidden(true)
           }
