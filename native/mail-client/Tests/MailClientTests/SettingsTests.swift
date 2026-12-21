@@ -108,6 +108,27 @@ import Testing
   #expect(row.loaded && !row.unavailable)
 }
 
+@Test(.timeLimit(.minutes(1))) @MainActor func listLoadSurvivesClosingAnotherWindow()
+  async throws
+{
+  let device = ScenarioPreferences()
+  let settings = WritingSettings(
+    sample: PreferenceStore(device, account: MacInboxFixture.personal.scope.account))
+  var held = [CheckedContinuation<Void, Never>]()
+  device.beforeAcquire = { await withCheckedContinuation { held.append($0) } }
+  let inbox = Task { await settings.list("default").load() }
+  try await waitUntil { held.count == 1 }
+  let appearance = Task { await settings.list("default").load() }
+  try await waitUntil { held.count == 2 }
+  appearance.cancel()
+  device.beforeAcquire = nil
+  for continuation in held { continuation.resume() }
+  await inbox.value
+  await appearance.value
+  let list = settings.list("default")
+  #expect(list.choice != nil && !list.failed)
+}
+
 @Test(.timeLimit(.minutes(1))) @MainActor func markReadRefusalReconcilesAConcurrentRefresh()
   async throws
 {
@@ -621,7 +642,9 @@ private final class Receiver: URLProtocol, @unchecked Sendable {
     device.profiles = [("work", "Work", nil, nil, false, nil)]
     let account = MacInboxFixture.personal.scope.account
     let store = PreferenceStore(device, account: account)
-    let list = WritingSettings(sample: store).list("default")
+    let settings = WritingSettings(sample: store)
+    let list = settings.list("default")
+    let work = settings.list("work")
     func conflict(_ remote: Int, at revision: Int) async throws {
       let document = """
         {"profiles":[{"profile":"work","fields":{
@@ -631,6 +654,7 @@ private final class Receiver: URLProtocol, @unchecked Sendable {
       _ = try await device.save(.inbox, account: account.id, revision: revision, document: document)
     }
     try await conflict(2, at: 0)
+    await work.load()
     await list.load()
     let observed = try #require(list.conflicts.first)
     #expect(observed.name == "Work" && observed.remote == .previewLines(2))
@@ -641,11 +665,45 @@ private final class Receiver: URLProtocol, @unchecked Sendable {
     device.offline = true
     await list.resolve(current, keeping: current.remote)
     #expect(list.conflicts.isEmpty && list.pending)
+    #expect(list.previewLines == 1)
+    #expect(work.previewLines == 3)
     device.offline = false
     try await store.synchronize(.inbox, profile: "work")
     await list.load()
     #expect(!list.pending)
     #expect(try await store.selection(.previewLines, profile: "work").choice == .previewLines(3))
+  }
+
+  @Test(.timeLimit(.minutes(1))) @MainActor func macPreviewUsesTheProfileUntilSettingsChangesAll()
+    async throws
+  {
+    let device = ScenarioPreferences()
+    device.profiles = [("work", "Work", nil, nil, false, nil)]
+    let store = PreferenceStore(device, account: MacInboxFixture.personal.scope.account)
+    try await store.selection(.previewLines, profile: "default", setting: .previewLines(2))
+    let settings = WritingSettings(sample: store)
+    let appearance = settings.list("default")
+    let inbox = settings.list("work")
+    await appearance.load()
+    await inbox.load()
+    #expect(inbox.previewLines == 2)
+    try await store.selection(.previewLines, profile: "work", setting: .previewLines(3))
+    await inbox.load()
+    #expect(inbox.previewLines == 3)
+    #expect(appearance.previewLines == 2)
+    device.refuseSave = true
+    appearance.choose(.previewLines(0))
+    #expect(inbox.previewLines == 0)
+    try await waitUntil { appearance.failed }
+    #expect(inbox.previewLines == 3 && appearance.previewLines == 2)
+    device.refuseSave = false
+    appearance.retry()
+    try await waitUntil {
+      try await store.selection(.previewLines, profile: "work").choice == .previewLines(0)
+        && inbox.previewLines == 0
+    }
+    try await waitUntil { settings.requestedPreview == nil }
+    #expect(appearance.previewLines == 0 && inbox.previewLines == 0)
   }
 #endif
 
@@ -685,6 +743,40 @@ func templateSaveFailurePreservesTheEditAndAlertsOnlyAfterNavigation(
   #expect(kept.original == original)
   #expect(kept.subject == "Changed")
   #expect(kept.body == body)
+}
+
+@Test @MainActor func interruptedTemplateEditSurvivesMailboxReplacementWithoutOverwriting()
+  async throws
+{
+  let store = PreferenceStore(
+    ScenarioPreferences(), account: MacInboxFixture.personal.scope.account)
+  let settings = WritingSettings(sample: store)
+  let shelf = settings.shelf("work")
+  let body = Draft.paragraphs("Hello")
+  _ = try await shelf.save(name: "Intro", subject: "Original", body: body, replacing: nil)
+  let original = try #require(shelf.templates.first)
+  let edited = Draft.paragraphs("Unsaved text")
+  shelf.interrupted(original, subject: original.subject, body: body, replacing: nil, saving: false)
+  shelf.interrupted(original, subject: "Saving", body: edited, replacing: nil, saving: true)
+  #expect(shelf.unsaved.isEmpty)
+  shelf.interrupted(original, subject: "Mine", body: edited, replacing: nil, saving: false)
+  _ = try await shelf.save(name: original.name, subject: "Peer", body: body, replacing: original)
+  await settings.refresh()
+  let reopened = settings.shelf("work")
+  let kept = try #require(reopened.unsaved.first)
+  #expect(kept.original == original && kept.subject == "Mine" && kept.body == edited)
+  #expect(reopened.templates.first?.subject == "Peer")
+  #expect(settings.shelf("default").unsaved.isEmpty)
+  #expect(WritingSettings(sample: store).shelf("work").unsaved.isEmpty)
+  let result = await settings.saveTemplate(
+    kept.original, in: reopened, subject: kept.subject, body: kept.body, removed: false,
+    replacing: kept, exited: { false })
+  guard case .failed(_, conflict: true) = result else {
+    Issue.record("The recovered edit bypassed the original revision")
+    return
+  }
+  #expect(reopened.templates.first?.subject == "Peer")
+  #expect(reopened.unsaved == [kept])
 }
 
 @Test @MainActor func templateRecoveryPreservesOtherWindowsFailedEdits() throws {

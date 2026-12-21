@@ -257,9 +257,15 @@ change of sender can apply a signature without replacing one the person edited.
 opens the encrypted Mail Template collection by Profile, preserves recipients
 when editing and retries pending writes on activation. A concurrent edit can
 produce a conflict copy. The Settings editor keeps failed exit saves in memory
-for that account. Appearance follows the device or overrides it locally with
-the existing `UnwiredAppearance` preference. Mobile list density and Mac
-preview length use the synchronized Inbox preferences below.
+for that account. On Mac, replacing mailbox workers keeps the template editor
+attached to the same account. If the editor disappears during a refresh, its
+Profile retains the edit and original revision for an explicit save.
+
+Appearance follows the device or overrides it locally with the existing
+`UnwiredAppearance` preference. Each window reads its Profile's Inbox settings.
+On Mac a Profile without a preview length follows the default Profile. Choosing
+a length in Settings updates all Profiles. A window closing cannot cancel
+another window's shared read.
 
 [PreferenceStore](../../native/mail-client/Sources/MailEngine/Preferences/PreferenceStore.swift)
 binds account-wide preview length and per-Profile Inbox, reading, hidden suggestion and

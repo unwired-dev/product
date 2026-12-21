@@ -678,7 +678,8 @@ private struct DesktopSettings: View {
           model: mail.writing, catalog: catalog, regular: true,
           profiles: mail.profiles.list.map { ($0.id, mail.profiles.name($0.id)) }, host: host
         )
-        .id(ObjectIdentifier(mail))
+        // Mailbox moves replace the workers, but the account still owns this edit.
+        .id(ObjectIdentifier(mail.writing))
       } else if selection == "profiles" {
         profileGroups(mail)
       } else if selection == "reading" {

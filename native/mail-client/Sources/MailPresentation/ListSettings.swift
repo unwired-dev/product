@@ -4,6 +4,7 @@ import Observation
 /// Mobile changes the selected Profile's density. Mac changes preview length in all Profiles.
 @Observable public final class ListSettings {
   private let store: PreferenceStore
+  @ObservationIgnored private weak var owner: WritingSettings?
   private let profile: String
   private let field: PreferenceStore.Field
   private var saved: PreferenceStore.Selection?
@@ -12,7 +13,8 @@ import Observation
   private var revision = 0
   public private(set) var failed = false
 
-  init(store: PreferenceStore, profile: String) {
+  init(store: PreferenceStore, profile: String, owner: WritingSettings) {
+    self.owner = owner
     self.store = store
     self.profile = profile
     #if os(macOS)
@@ -22,7 +24,10 @@ import Observation
     #endif
   }
 
-  public var choice: PreferenceStore.Choice? { requested ?? saved?.choice }
+  public var choice: PreferenceStore.Choice? {
+    if field == .previewLines, let preview = owner?.requestedPreview { return preview }
+    return requested ?? saved?.choice
+  }
   public private(set) var pending = false
   public struct Conflict: Identifiable {
     public let id: String
@@ -41,19 +46,29 @@ import Observation
     do {
       try await store.selection(
         field, profile: conflict.id, setting: choice, resolving: conflict.observed)
-      await load()
+      await reloadAfterEdit()
       try? await store.synchronize(.inbox, profile: conflict.id)
-      await load()
+      await reloadAfterEdit()
     } catch {
-      await load()
+      await reloadAfterEdit()
       failed = true
     }
+  }
+
+  private func reloadAfterEdit() async {
+    await load()
+    if field == .previewLines { await owner?.refreshPreviews(except: self) }
   }
 
   public func load() async {
     guard requested == nil else { return }
     revision += 1
     let reading = revision
+    // A window can close while another window still depends on this read.
+    await Task { await read(reading) }.value
+  }
+
+  private func read(_ reading: Int) async {
     do {
       let value = try await store.selection(field, profile: profile)
       var differences = [Conflict]()
@@ -67,7 +82,7 @@ import Observation
         }
       }
       collect(profile, nil, value)
-      if field == .previewLines {
+      if field == .previewLines && profile == "default" {
         for other in try store.profiles() where other.id != profile {
           collect(other.id, other.name, try await store.selection(field, profile: other.id))
         }
@@ -78,7 +93,7 @@ import Observation
       saved = value
       failed = refused != nil
     } catch {
-      if reading == revision && !Task.isCancelled { failed = true }
+      if reading == revision { failed = true }
     }
   }
 
@@ -91,6 +106,7 @@ import Observation
     let idle = requested == nil
     revision += 1
     requested = next
+    if field == .previewLines { owner?.requestedPreview = next }
     refused = nil
     failed = false
     if idle { Task { await save() } }
@@ -102,6 +118,7 @@ import Observation
       do {
         if case .previewLines(let count) = next {
           try await store.setPreviewLines(count)
+          await owner?.refreshPreviews(except: self)
           saved = try await store.selection(field, profile: profile)
           pending = saved?.pending == true || pending
         } else {
@@ -115,7 +132,10 @@ import Observation
           failed = true
         }
       }
-      if writing == revision { requested = nil }
+      if writing == revision {
+        requested = nil
+        if field == .previewLines { owner?.requestedPreview = nil }
+      }
     }
     if field == .previewLines {
       for target in ["default"] + ((try? store.profiles()) ?? []).map(\.id) {
@@ -124,7 +144,7 @@ import Observation
     } else {
       try? await store.synchronize(.inbox, profile: profile)
     }
-    await load()
+    await reloadAfterEdit()
   }
 
   public var previewLines: Int {

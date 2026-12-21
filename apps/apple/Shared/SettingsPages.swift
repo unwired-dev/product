@@ -677,7 +677,14 @@
         .disabled(saving)
         #if os(macOS)
           .onAppear { host.templateExit = pendingExit }
-          .onDisappear { host.templateExit = nil }
+          .onDisappear {
+            host.templateExit = nil
+            // A temporary loss of the runtime can remove the page without asking to leave.
+            guard let original = self.original, let shelf = self.shelf else { return }
+            shelf.interrupted(
+              original, subject: subject, body: document.blocks, replacing: recovery, saving: saving
+            )
+          }
         #else
           .onDisappear {
             guard dirty, !saving else { return }

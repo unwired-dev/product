@@ -25,14 +25,19 @@ import Observation
   @ObservationIgnored private var lists = [String: ListSettings]()
 
   public func list(_ profile: String) -> ListSettings {
-    #if os(macOS)
-      let profile = "default"
-    #endif
     if let value = lists[profile] { return value }
-    let value = ListSettings(store: preferences, profile: profile)
+    let value = ListSettings(store: preferences, profile: profile, owner: self)
     lists[profile] = value
     return value
   }
+
+  // The Mac Settings picker writes every Profile. Open Inbox windows keep separate reads.
+  var requestedPreview: PreferenceStore.Choice?
+
+  func refreshPreviews(except source: ListSettings) async {
+    for list in lists.values where list !== source { await list.load() }
+  }
+
   public private(set) var signatureRevision = 0
   public var exitFailure: String?
 
@@ -156,6 +161,15 @@ import Observation
     }
 
     public private(set) var unsaved = [Recovery]()
+
+    /// Losing the editor is not consent to overwrite a newer template or recreate a deletion.
+    public func interrupted(
+      _ original: Draft.Template, subject: String, body: [Draft.Block],
+      replacing previous: Recovery?, saving: Bool
+    ) {
+      guard !saving, subject != original.subject || body != original.body else { return }
+      keep(original, subject: subject, body: body, replacing: previous)
+    }
 
     @discardableResult
     public func keep(
