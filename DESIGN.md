@@ -1074,7 +1074,16 @@ decides for what cannot be customized in a provided control:
   slot cuts the sides off the `translate` symbol; the app draws the whole symbol at
   the slot's width. The owner accepted it on 2026-11-30
   ([#3217](https://github.com/unwired-dev/product/issues/3217)).
-- **Writing tools card buttons:** on iPhone and iPad the card's actions, such as
+- **Swift Generate a Draft prompt:** the iPhone sheet uses the 156pt detent
+  from the [Light](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=279-22011)
+  and [Dark](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=279-22357)
+  frames. With the keyboard open, the system places its top at y369 on an
+  iPhone 16 Pro, 9pt above the frame, and dims the composer behind it. The
+  420 × 156pt iPad popover aligns with the Writing tools button, 3.5pt left of
+  the frames (295:54256, 295:54824). Both show Generate disabled until the
+  prompt has text, as [Draft assistance](docs/draft-assistance.md#behavior)
+  requires. Neither offers prompt history.
+- **Expo Writing tools card buttons:** on iPhone and iPad the card's actions, such as
   Edit Draft and Close, are SwiftUI buttons at the system's size, shape, fill and
   label type: about 50pt tall with a regular 17pt label, where the iPhone frames
   draw 44pt capsules with 15/20 semibold labels and the iPad frames 32.2pt
