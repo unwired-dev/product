@@ -160,9 +160,14 @@
       ScrollView {
         VStack(spacing: regular ? MailSpacing.s : 10) {
           HStack {
-            Label(catalog.text("assistance.generatePromptTitle"), systemImage: "sparkles")
-              .font(.headline).imageScale(.small)
-              .foregroundStyle(colors.primary).accessibilityAddTraits(.isHeader)
+            Label {
+              Text(catalog.text("assistance.generatePromptTitle"))
+                .foregroundStyle(colors.primary)
+            } icon: {
+              Image(systemName: "sparkles").imageScale(.small)
+                .foregroundStyle(scheme == .light ? colors.ink : colors.primary)
+            }
+            .font(.headline).accessibilityAddTraits(.isHeader)
             Spacer()
             Button {
               model.respond(to: review, with: .close)
