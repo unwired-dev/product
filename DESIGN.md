@@ -927,7 +927,8 @@ decides for what cannot be customized in a provided control:
   draw a time with an up-down chevron. SwiftUI’s compact `DatePicker` draws
   its own time capsule and opens the system time picker. It and the switches
   keep their system size and motion. The Profile row’s `Menu` keeps the
-  system’s anchor, spacing, checkmark placement and opening motion in
+  system’s anchor, size, spacing, leading checkmark and opening motion. Its
+  explanation is a section heading above the destructive End Quiet action in
   [iPhone N1](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3244-2934)
   and [iPad N1](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3247-6348).
   Dates and times follow the device’s region and clock preference.

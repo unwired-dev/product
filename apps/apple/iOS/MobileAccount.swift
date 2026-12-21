@@ -2766,7 +2766,7 @@
 
     var body: some View {
       ScrollView {
-        VStack(alignment: .leading, spacing: regular ? 20 : 24) {
+        VStack(alignment: .leading, spacing: regular ? 22 : 24) {
           accountGroup(text("notifications.onThisDevice"), regular: regular) {
             authorization
             Divider()

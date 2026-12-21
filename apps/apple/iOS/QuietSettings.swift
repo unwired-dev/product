@@ -25,7 +25,7 @@
     }
 
     var body: some View {
-      VStack(alignment: .leading, spacing: regular ? 20 : 24) {
+      VStack(alignment: .leading, spacing: regular ? 22 : 24) {
         if let model {
           let schedule = [
             Row(.quietEnabled, profile: profile), Row(.quietStart, profile: profile),
@@ -86,13 +86,13 @@
 
     private func group(_ title: String, rows: [Row], model: QuietSettings) -> some View {
       let conflicts = rows.filter { model.selection($0)?.competing != nil }
-      return VStack(alignment: .leading, spacing: regular ? 20 : 23) {
+      return VStack(alignment: .leading, spacing: regular ? 22 : 24) {
         ForEach(conflicts) { row in
           if let conflict = conflict(row, model: model) {
             QuietConflictCard(conflict: conflict, regular: regular) { choice in
               model.choose(choice, for: row, observed: conflict.selection, offline: offline)
             }.disabled(model.saving(row))
-              .padding(.top, regular ? -11 : -14)
+              .padding(.top, regular ? -13 : -14)
           }
         }
         accountGroup(text(title), regular: regular) {
@@ -244,12 +244,14 @@
         }
       } header: {
         Text(text("notifications.quiet"))
-      } footer: {
-        Text(text("notifications.quietDetail", ["profile": name]))
       }
       if end.map({ $0 > now }) ?? true {
-        Button(text("notifications.endQuiet"), role: .destructive) {
-          choose(Date(timeIntervalSince1970: 0))
+        Section {
+          Button(text("notifications.endQuiet"), role: .destructive) {
+            choose(Date(timeIntervalSince1970: 0))
+          }
+        } header: {
+          Text(text("notifications.quietDetail", ["profile": name]))
         }
       }
     }
@@ -307,6 +309,7 @@
       ) {
         Text(quietValue(choice, regular: false))
           .fixedSize(horizontal: false, vertical: true)
+          .layoutPriority(1)
       }
     }
   }
@@ -326,11 +329,13 @@
         VStack(alignment: .leading, spacing: MailSpacing.m) {
           VStack(alignment: .leading, spacing: 2) {
             Text(conflict.title).fontWeight(.semibold).foregroundStyle(colors.primary)
+              .lineHeight(.multiple(factor: regular ? 19 / 15 : 22 / 17))
               .accessibilityAddTraits(.isHeader)
             Text(text("notifications.conflictDetail")).font(.footnote)
               .lineHeight(.multiple(factor: (regular ? 17 : 18) / 13))
               .foregroundStyle(colors.secondary)
           }.fixedSize(horizontal: false, vertical: true)
+            .frame(minHeight: regular ? 38 : nil, alignment: .topLeading)
           if regular {
             VStack(alignment: .leading, spacing: 9) { actions }
           } else {
@@ -341,7 +346,7 @@
           }
         }.frame(maxWidth: .infinity, alignment: .leading)
       }
-      .padding(.horizontal, MailSpacing.l).padding(.vertical, regular ? 14 : 16)
+      .padding(.horizontal, MailSpacing.l).padding(.vertical, regular ? 15 : 16)
       .background(colors.quiet, in: .rect(cornerRadius: regular ? 12 : 22))
     }
 
