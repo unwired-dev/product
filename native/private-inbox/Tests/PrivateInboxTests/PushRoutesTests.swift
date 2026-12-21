@@ -107,7 +107,9 @@ extension PrivateInboxTests {
     #expect(try await store.authorizeGmail()["kind"] == "connected")
     let id = MailboxConnection.id(subject: subject)
     let expiration = 1_000_000_000.0
-    google.gmailResponse = watch(historyId: "4242", expiration: expiration)
+    // More than 12 consecutive digits cannot occur in a hyphenated device or mailbox UUID.
+    let historyId = "4242424242424242"
+    google.gmailResponse = watch(historyId: historyId, expiration: expiration)
 
     // Without a configured topic or an APNs registration, nothing reaches the relay or Gmail.
     try await store.routeMailboxes(device: nil, topic: topic, now: 0)
@@ -133,7 +135,7 @@ extension PrivateInboxTests {
     #expect(
       relay.requests[1].args["gmailIdentityToken"] as? String == "synthetic-id-token-" + subject)
     #expect(relay.requests[1].args["opaqueConnectionId"] as? String == relayConnection)
-    #expect(relay.requests[2].args["historyId"] as? String == "4242")
+    #expect(relay.requests[2].args["historyId"] as? String == historyId)
     #expect(relay.requests[2].args["opaqueConnectionId"] as? String == relayConnection)
     // The watch covers the Inbox alone, published to the configured topic.
     #expect(
@@ -151,7 +153,7 @@ extension PrivateInboxTests {
     // The device keeps the opaque route and expiry, never Gmail's history ID or identity token.
     let record = String(decoding: try #require(try keys.read("registration")), as: UTF8.self)
     #expect(record.contains(route))
-    #expect(!record.contains("4242"))
+    #expect(!record.contains(historyId))
     #expect(!record.contains("synthetic-id-token"))
 
     // A current route needs nothing more.
