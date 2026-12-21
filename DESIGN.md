@@ -1074,6 +1074,16 @@ decides for what cannot be customized in a provided control:
   slot cuts the sides off the `translate` symbol; the app draws the whole symbol at
   the slot's width. The owner accepted it on 2026-11-30
   ([#3217](https://github.com/unwired-dev/product/issues/3217)).
+- **Swift composer menus:** the owner [approved the system menus](https://github.com/unwired-dev/product/issues/4377#issuecomment-7917168567)
+  on iPhone and iPad on 2026-12-21. SwiftUI controls their position, width,
+  row typography and scrolling above the keyboard.
+  - The language chooser opens over its button at y189 on iPhone and y179 on
+    iPad. The T1 frames put it below the button at y231 (3556:14233, 3556:14440)
+    and y216 (3556:19467, 3556:19704), respectively.
+  - Writing tools is about 250pt wide on iPhone (279:21233, 279:21622) and
+    225pt on iPad (295:53030, 295:53643). Both frames draw it 280pt wide.
+    **Break into Paragraphs** wraps, and on iPhone with the keyboard open,
+    **Make More Neutral** scrolls into view.
 - **Swift Generate a Draft prompt:** the iPhone sheet uses the 156pt detent
   from the [Light](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=279-22011)
   and [Dark](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=279-22357)
