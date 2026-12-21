@@ -23,7 +23,7 @@ then repeat steps 1–3 and 5–8 from a compact one (Slide Over or a narrow Spl
 View). A composer keeps the presentation it opened with until it closes, so
 judge each step by the width the composer opened at. Where a build cannot do
 what a step needs, record that part as not checked with the reason and test the
-rest: the Swift testing builds keep Drafts in memory and refuse file imports, so
+rest: the Swift iPhone and iPad testing builds keep Drafts in memory and refuse file imports, so
 recovery after relaunch and new files are not checked there, while saving within
 the session and the seeded PDF are.
 
