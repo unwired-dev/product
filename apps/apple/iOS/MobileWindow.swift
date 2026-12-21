@@ -154,8 +154,34 @@
     }
   #endif
 
-  struct MobileWindow: View {
+  // A window override also updates an already-presented full-screen Settings cover.
+  private struct WindowAppearance: UIViewRepresentable {
     @AppStorage("UnwiredAppearance") private var appearance = "system"
+
+    final class Anchor: UIView {
+      var style: UIUserInterfaceStyle = .unspecified {
+        didSet { apply() }
+      }
+
+      override func didMoveToWindow() {
+        super.didMoveToWindow()
+        apply()
+      }
+
+      private func apply() {
+        guard let window, window.overrideUserInterfaceStyle != style else { return }
+        window.overrideUserInterfaceStyle = style
+      }
+    }
+
+    func makeUIView(context: Context) -> Anchor { Anchor() }
+
+    func updateUIView(_ view: Anchor, context: Context) {
+      view.style = appearance == "dark" ? .dark : appearance == "light" ? .light : .unspecified
+    }
+  }
+
+  struct MobileWindow: View {
     @State private var scene: MobileScene?
     @State private var pending: URL?
     @Environment(\.scenePhase) private var phase
@@ -256,7 +282,7 @@
           #endif
         }
       }
-      .preferredColorScheme(appearance == "dark" ? .dark : appearance == "light" ? .light : nil)
+      .background(WindowAppearance())
       .onOpenURL { url in
         if ["mailto", "unwired-mail"].contains(url.scheme?.lowercased() ?? "") {
           pending = url
