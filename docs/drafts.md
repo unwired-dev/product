@@ -611,8 +611,8 @@ A signature changed in Settings reaches only new Drafts and later From changes.
 A connection whose signature this device cannot read is marked
 `signatureUnreadable` rather than shown as having none. A Draft created or
 switched to that identity with an unedited signature records `signaturePending`.
-The Swift composer retries that lookup on reopen and clears the marker once it
-reads the signature or confirms there is none. It leaves earlier unsigned Drafts
+Try Again clears the marker once it reads the signature or confirms there is
+none. The Swift composer also retries that lookup on reopen. It leaves earlier unsigned Drafts
 without the marker unchanged, since they may predate the first signature.
 
 On the Mac, iPhone and iPad a New Message, reply or forward starts with its From identity's

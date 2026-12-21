@@ -1937,6 +1937,48 @@ describe('composing Drafts', () => {
     );
   });
 
+  it('clears the pending lookup when Try Again confirms there is no signature', async () => {
+    expect.hasAssertions();
+    const registration = account({
+      ...connected([]),
+      mailboxes: JSON.stringify([
+        {
+          id: alex,
+          address: 'alex@example.invalid',
+          state: 'connected',
+          signatureUnreadable: true,
+        },
+      ]),
+    });
+    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+    const drafts = createDrafts(storage.native, registration, undefined, {
+      signed: true,
+    });
+    await render(
+      <App
+        drafts={drafts}
+        registration={registration}
+        refreshInbox={async (load) => {
+          registration.change(connected(['alex@example.invalid']));
+          await load();
+        }}
+      />,
+    );
+    await press('New Message');
+    expect(draftsOf(drafts.getSnapshot())[0]?.signaturePending).toBe(true);
+    await press('Try Again to add your signature');
+    await fireEvent.changeText(screen.getByLabelText('Subject'), 'Unsigned');
+    await saveAndClose();
+    // Swift must not attach a signature configured after the person saved this Draft.
+    const [saved] = draftsOf(drafts.getSnapshot());
+    expect(saved).toMatchObject({
+      subject: 'Unsigned',
+      signatureEdit: 'unedited',
+    });
+    expect(saved).not.toHaveProperty('signaturePending');
+    expect(saved).not.toHaveProperty('signature');
+  });
+
   it("starts a Draft with its From identity's signature and follows From changes", async () => {
     expect.hasAssertions();
     const signed = (
