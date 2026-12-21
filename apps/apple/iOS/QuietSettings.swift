@@ -127,7 +127,9 @@
     Date(timeIntervalSince1970: Double(minutes * 60))
   }
 
-  private func quietValue(_ value: PreferenceStore.Choice, regular: Bool) -> String {
+  private func quietValue(
+    _ value: PreferenceStore.Choice, regular: Bool, comparing: Bool = false
+  ) -> String {
     switch value {
     case .quietEnabled(let enabled):
       return text(enabled ? "notifications.enabled" : "notifications.disabled")
@@ -138,7 +140,12 @@
     case .quietUntil(let until):
       guard let until else { return text("notifications.quiet") }
       let end = Date(timeIntervalSince1970: until / 1000)
-      guard end > .now else { return text("notifications.notify") }
+      if end <= .now {
+        guard comparing, until > 0 else { return text("notifications.notify") }
+        let time = end.formatted(
+          .dateTime.day().month().year().hour().minute().locale(interfaceLocale))
+        return text("notifications.quietUntil", ["time": time])
+      }
       let time = end.formatted(
         .dateTime.weekday(regular ? .abbreviated : .wide).hour().minute().locale(interfaceLocale))
       return text("notifications.quietUntil", ["time": time])
@@ -307,7 +314,7 @@
         title: title, icon: profile ? "person.crop.rectangle.stack" : nil,
         detail: changed, regular: regular
       ) {
-        Text(quietValue(choice, regular: false))
+        Text(quietValue(choice, regular: false, comparing: true))
           .fixedSize(horizontal: false, vertical: true)
       }
       if profile && !regular {
@@ -423,10 +430,13 @@
           matchingPolicy: .nextTime) ?? .now
       try await local.selection(.quietEnabled, profile: profile, setting: .quietEnabled(true))
       try await local.synchronize(.inbox, profile: profile)
-      if selected == "profile" || selected == "schedule" || selected == "menu" || selected == nil {
+      let expired = selected == "expired"
+      if selected == "profile" || selected == "schedule" || selected == "menu" || selected == nil
+        || expired
+      {
         try await mac.selection(
           .quietUntil, profile: "work",
-          setting: .quietUntil(monday.timeIntervalSince1970 * 1000))
+          setting: .quietUntil(expired ? stamp + 3_600_000 : monday.timeIntervalSince1970 * 1000))
         try await mac.synchronize(.inbox, profile: "work")
       }
       if selected == "schedule" {
@@ -437,9 +447,10 @@
         try await local.selection(
           .quietEnd, profile: profile, setting: .quietEnd(450), offline: true)
       }
-      if ["pending", "profile", "confirmed"].contains(selected ?? "") {
+      if ["pending", "profile", "confirmed", "expired"].contains(selected ?? "") {
         try await local.selection(
-          .quietUntil, profile: "work", setting: .quietUntil(0), offline: true)
+          .quietUntil, profile: "work", setting: .quietUntil(expired ? stamp + 7_200_000 : 0),
+          offline: true)
       }
       here.offline = selected == "pending"
       if !here.offline {

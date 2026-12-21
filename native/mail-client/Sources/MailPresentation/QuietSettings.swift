@@ -62,7 +62,7 @@ import Observation
   /// Compare the exact two edits that were displayed, even when their values recur.
   public func choose(_ choice: Choice, for row: Row, observed: Selection, offline: Bool) {
     guard !saving(row) else { return }
-    guard saved[row] == observed else { failed = true; return }
+    guard saved[row]?.acceptsEdit(from: observed) == true else { failed = true; return }
     writing[row] = choice
     Task {
       do {

@@ -90,6 +90,14 @@ import MailDomain
     public let choice: Choice
     public let pending: Bool
     public let competing: Choice?
+
+    /// Confirmation removes the local pending and offline markers while a control can
+    /// still be open. A conflict decision always requires the exact displayed pair.
+    public func acceptsEdit(from displayed: Self) -> Bool {
+      self == displayed
+        || (displayed.pending && !pending && displayed.competing == nil && competing == nil
+          && choice == displayed.choice && edit?.date == displayed.edit?.date)
+    }
   }
 
   let vault: any PreferenceOperations
@@ -300,7 +308,7 @@ import MailDomain
       guard field.decode(choice.value) == choice else { throw SyncFailure.rejected }
       let current = try Self.selection(field, in: document)
       if let observed {
-        guard current == observed else { throw SyncFailure.changed }
+        guard current.acceptsEdit(from: observed) else { throw SyncFailure.changed }
       } else if current.competing != nil {
         throw SyncFailure.changed
       }
@@ -582,6 +590,14 @@ private struct WorkflowPreferences {
     }
   }
 
+  // The maintained clients republish fields with just their value and timestamp.
+  // Dropping the optional device kind does not create another edit.
+  private static func sameEdit(_ record: Any?, _ incoming: Object) -> Bool {
+    guard let field = record as? Object else { return false }
+    return field["at"] as? Double == incoming["at"] as? Double
+      && (field["value"] as? NSObject)?.isEqual(incoming["value"]) == true
+  }
+
   private static func newer(_ incoming: Object, than local: Object) throws -> Bool {
     let ours = local["at"] as? Double ?? 0
     let theirs = incoming["at"] as? Double ?? 0
@@ -604,15 +620,17 @@ private struct WorkflowPreferences {
       guard var local = fields[key] else { fields[key] = incoming; continue }
       let plain = Self.plain(local)
       if let incoming {
-        let equal = NSDictionary(dictionary: plain).isEqual(to: incoming)
-        if equal { fields[key] = incoming; continue }
+        if Self.sameEdit(plain, incoming) {
+          fields[key] = incoming["deviceKind"] == nil ? plain : incoming
+          continue
+        }
         if let base = local["base"], !key.hasPrefix("hiddenSuggestion:") {
           if (plain["value"] as? NSObject)?.isEqual(incoming["value"]) == true {
             fields[key] = incoming
             continue
           }
-          let sameBase = (base as? NSDictionary)?.isEqual(to: incoming) == true
-          let ownWrite = (local["sent"] as? NSDictionary)?.isEqual(to: incoming) == true
+          let sameBase = Self.sameEdit(base, incoming)
+          let ownWrite = Self.sameEdit(local["sent"], incoming)
           if ownWrite { local["base"] = incoming }
           if !sameBase && !ownWrite {
             local["conflict"] = incoming

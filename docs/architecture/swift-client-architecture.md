@@ -273,7 +273,9 @@ a divergent edit normally keeps both choices locally. Resolving it requires the 
 pair of choices, including for preview length. The encrypted record carries the chosen value and timestamp.
 New Quiet edits also include the device kind (`iphone`, `ipad` or `mac`) inside that
 field. Whether the editing device was offline stays local. Older fields without a
-kind appear as **Other Device** when they conflict. A [Profile](../adr/profiles.md) name, color or icon can likewise conflict.
+kind appear as **Other Device** when they conflict. A client that republishes
+only the value and timestamp leaves the edit unchanged. A [Profile](../adr/profiles.md)
+name, color or icon can likewise conflict.
 Uncontested fields still publish. Resolving a conflict requires saving against the
 latest pair of choices. Choosing a Profile name, color or icon, also the same one again,
 settles only that field. Editing a Profile keeps open mail
@@ -978,9 +980,10 @@ delivery or access to personal files.
 The same testing flag accepts `settings`, `pending`, `signin`, `connect` and `recovery`.
 Each has its own mock bundle identifier. Settings starts over the populated
 Inbox and uses sample devices and connections. In the Settings pilot, launch
-with `-QuietFixture pending`, `schedule`, `profile` or `confirmed` to open
-Notifications with two waiting rows, competing end times, competing Work Quiet
-values or confirmed edits. The two simulated devices use the same preference
+with `-QuietFixture pending`, `schedule`, `profile`, `expired`, `confirmed` or
+`menu` to open Notifications with two waiting rows, competing schedule ends,
+competing Work Quiet values, two expired Work end times, confirmed edits or
+an active Work Quiet period. The two simulated devices use the same preference
 merge as registered devices. Each launch starts the selected scenario again. Pending shows the design
 example’s approval code and the empty Recovery Key field. Recovery shows the
 design example’s first Recovery Key; enter `9GFA` to open the Inbox. These builds do

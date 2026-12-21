@@ -9,6 +9,41 @@ import Testing
 @testable import PrivateInbox
 
 @Test(.timeLimit(.minutes(1))) @MainActor
+func quietEditsSurviveConfirmationAndAnOlderClientsUnrelatedPublish() async throws {
+  let phone = ScenarioPreferences()
+  let account = MacInboxFixture.personal.scope.account
+  let store = PreferenceStore(phone, account: account, device: .iphone, now: { 100 })
+  let model = QuietSettings(store: store, profile: "default", profiles: ["default"]) {}
+  let end = QuietSettings.Row(.quietEnd, profile: "default")
+  try await store.selection(.quietEnd, profile: "default", setting: .quietEnd(420), offline: true)
+  await model.load()
+  let displayed = try #require(model.selection(end))
+  #expect(displayed.pending && displayed.edit?.offline == true)
+  try await store.synchronize(.inbox, profile: "default")
+  await model.load()
+  #expect(!model.waiting(end))
+  phone.offline = true
+  model.choose(.quietEnd(450), for: end, observed: displayed, offline: true)
+  try await waitUntil { !model.saving(end) }
+  #expect(!model.failed && model.waiting(end) && model.value(end) == .quietEnd(450))
+
+  // The maintained Inbox publisher keeps only value and at, even for unknown fields.
+  phone.offline = false
+  let before = try phone.pull(.inbox, account: account.id, profile: "default")
+  let other = """
+    {"profile":"default","fields":{"quietEnd":{"value":420,"at":100},
+    "density":{"value":"compact","at":200}}}
+    """
+  #expect(
+    try phone.push(
+      .inbox, account: account.id, profile: "default", document: other, over: before))
+  try await store.synchronize(.inbox, profile: "default")
+  let confirmed = try await store.selection(.quietEnd, profile: "default")
+  #expect(!confirmed.pending && confirmed.competing == nil && confirmed.choice == .quietEnd(450))
+  #expect(try await store.selection(.density, profile: "default").choice == .density(.compact))
+}
+
+@Test(.timeLimit(.minutes(1))) @MainActor
 func quietChoicesRequireTheDisplayedEditsAndConfirmSeparately()
   async throws
 {

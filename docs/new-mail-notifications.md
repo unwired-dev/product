@@ -24,7 +24,9 @@ Open a Profile under **Profile Interruptions** to choose how long it stays
 quiet or to end Quiet. An edited row shows **Waiting to sync** until Private
 Sync confirms that field, even after reopening Mail offline. Edits to different
 fields merge automatically. If two devices change the same field, compare the
-values and edit times, then choose which to keep everywhere. Until you choose,
+values and edit times, then choose which to keep everywhere. If a Quiet period
+has already ended, the comparison shows its original end date and time.
+Until you choose,
 either version can silence an alert. For example, 09:00–10:00 and 17:00–18:00
 silence both periods and leave the hours between them open.
 
