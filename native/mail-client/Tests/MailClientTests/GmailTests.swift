@@ -482,13 +482,14 @@ func blockedActionResumesTheTailAfterRecovery(recovery: MailboxWorker.Recovery) 
   #expect(await gmail.effects == (recovery == .discard ? 1 : 2))
 }
 
-@Test func offlineRetryStillAllowsDiscardWithoutSendingAnotherArchive() async throws {
+@Test(arguments: [true, false])
+func offlineRetryStillAllowsDiscardWithoutSendingAnotherArchive(offline: Bool) async throws {
   let gmail = Gmail(count: 1)
   let worker = await gmail.worker()
   try await worker.refresh()
   let inbox = try await worker.open(profile: "personal")
   let row = try #require(try await snapshot(inbox).rows.first)
-  try await worker.organize(.archive, row, in: inbox)
+  let undo = try await worker.archive(row, in: inbox)
   await gmail.failWrites(5)
   for _ in 0..<5 {
     await #expect(throws: MailboxFailure.unavailable) { try await worker.reconnect() }
@@ -499,11 +500,37 @@ func blockedActionResumesTheTailAfterRecovery(recovery: MailboxWorker.Recovery) 
   let stopped = try await snapshot(inbox)
   #expect(stopped.blocked == id && stopped.rows.isEmpty)
   #expect(stopped.coverage.changes.first?.failed == true)
+  if !offline { await gmail.failRequests(nil) }
   try await worker.recover(id, .discard)
   let restored = try await snapshot(inbox)
   #expect(restored.pending == 0 && restored.rows.first?.message.id == row.message.id)
   await gmail.failRequests(nil)
+  await #expect(throws: MailboxFailure.invalidated) { try await worker.undo(undo, in: inbox) }
   try await worker.reconnect()
+  #expect(await gmail.requests == 5)
+}
+
+@Test func discardRechecksMembershipWhenRefreshEvictsTheMessage() async throws {
+  let gmail = Gmail(count: 1)
+  let worker = await gmail.worker()
+  try await worker.refresh()
+  let inbox = try await worker.open(profile: "personal")
+  let row = try #require(try await snapshot(inbox).rows.first)
+  _ = try await worker.archive(row, in: inbox)
+  await gmail.failWrites(5)
+  for _ in 0..<5 {
+    await #expect(throws: MailboxFailure.unavailable) { try await worker.reconnect() }
+  }
+  let id = try #require(try await snapshot(inbox).blocked)
+  // The provider still has the message. A newer first page wins the discard's first commit.
+  await gmail.duringCommit {
+    await gmail.change((2...205).map(String.init), to: ["INBOX"], event: "messagesAdded")
+    await gmail.expire()
+    do { try await worker.refresh(allowBackfill: { false }) } catch { Issue.record(error) }
+  }
+  try await worker.recover(id, .discard)
+  let settled = try await snapshot(inbox)
+  #expect(settled.pending == 0 && settled.rows.first?.message.id == "205")
   #expect(await gmail.requests == 5)
 }
 

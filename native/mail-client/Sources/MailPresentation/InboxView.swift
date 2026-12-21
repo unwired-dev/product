@@ -934,13 +934,8 @@ struct MailWindow<Document: View, Settings: View>: View {
             #endif
           }
           #if os(macOS)
-            .onChange(of: notices, initial: true) { previous, current in
-              guard active == .key, let desktop else { return }
-              for change in current where change.recovery != .discard {
-                if previous == current || !previous.contains(change) {
-                  AccessibilityNotification.Announcement(desktop.recoveryText(change).detail).post()
-                }
-              }
+            .onChange(of: notices, initial: true) {
+              if active == .key { desktop?.announceRecoveryChanges() }
             }
             .onChange(of: model.selection) { if let id = model.selection { proxy.scrollTo(id) } }
             .overlay {

@@ -655,10 +655,11 @@ extension SearchCoordinator {
     try await withThrowingTaskGroup(of: Void.self) { group in
       defer { group.cancelAll() }
       var others = [MailboxScope: MailboxProjection.Coverage]()
+      let unlisted = peers + workers.filter { !includes($0, in: view) }
       #if os(macOS)
         // Keep these subscriptions out of sources: a narrowed folder must never show
         // another connection's rows. Device removal still invalidates every window.
-        for worker in peers {
+        for worker in unlisted {
           group.addTask { [profile] in
             do {
               let inbox = try await worker.open(profile: profile)
@@ -752,7 +753,7 @@ extension SearchCoordinator {
         guard parts.count == shown.count else { continue }
         current = MailboxProjection(
           parts: shown.compactMap { parts[$0.scope] }, subscription: token, pages: pages)
-        current.otherConnections = peers.compactMap { others[$0.scope] }
+        current.otherConnections = unlisted.compactMap { others[$0.scope] }
         // Paging can bring the open message into the list. Keep tracking the listed row's
         // revision without also publishing it outside the list.
         if let message = held.first,

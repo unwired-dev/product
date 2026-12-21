@@ -255,6 +255,8 @@
     }
     private var pending: MacPlace.Selection?
     private(set) var model: InboxModel
+    // A search replaces the list and its model, but the window already spoke these states.
+    @ObservationIgnored var announcedRecoveries = [BlockedChange.ID: String]()
     private(set) var query = ""
     public private(set) var searchRequest = 0
     public var updatedAt: Date?

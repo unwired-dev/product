@@ -4,6 +4,21 @@
   import SwiftUI
 
   extension MacInbox {
+    func announceRecoveryChanges() {
+      for source in model.recoverySources {
+        let visible = Set(source.changes.map(\.id))
+        announcedRecoveries = announcedRecoveries.filter {
+          $0.key.scope != source.scope || visible.contains($0.key)
+        }
+        for change in source.changes where change.recovery != .discard {
+          let text = recoveryText(change)
+          guard announcedRecoveries[change.id] != text.title else { continue }
+          announcedRecoveries[change.id] = text.title
+          AccessibilityNotification.Announcement(text.title + "\n" + text.detail).post()
+        }
+      }
+    }
+
     func recoverySubtitle(unread: String) -> String {
       let changes = model.blockedChanges
       let waiting = changes.count { $0.recovery != .retry }

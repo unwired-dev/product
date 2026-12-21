@@ -717,8 +717,8 @@ private func gmailDestination(account: String) async throws -> (Gmail, MailboxWo
 #endif
 
 #if os(macOS)
-  @Test(.timeLimit(.minutes(1))) @MainActor
-  func recoveryFromAnotherMailboxWithdrawsEveryWindowOnRevocation() async throws {
+  @Test(.timeLimit(.minutes(1)), arguments: [true, false]) @MainActor
+  func recoveryFromAnotherMailboxHandlesRefusalAndRevocation(revoked: Bool) async throws {
     let (gmail, source, _, target) = try await connections()
     let (inbox, row) = try await firstRow(source)
     try await source.organize(.archive, row, in: inbox)
@@ -732,10 +732,20 @@ private func gmailDestination(account: String) async throws -> (Gmail, MailboxWo
     let second = Task { await other.observe(profile: "personal") }
     defer { first.cancel(); second.cancel() }
     try await waitUntil { list.snapshot != nil && !other.blockedChanges.isEmpty }
-    await gmail.failRequests(.deviceRevoked)
+    if revoked {
+      await gmail.failRequests(.deviceRevoked)
+    } else {
+      await gmail.failWrite(.init(status: 400, body: ""))
+    }
     other.recover(try #require(other.blockedChanges.first), .retry)
-    try await waitUntil { list.snapshot == nil && other.snapshot == nil }
-    #expect(await gmail.requests == 5)
+    if revoked {
+      try await waitUntil { list.snapshot == nil && other.snapshot == nil }
+      #expect(await gmail.requests == 5)
+    } else {
+      try await waitUntil { other.blockedChanges.isEmpty && other.actionFailed }
+      try await waitUntil { list.snapshot?.rows.first?.message.id == row.message.id }
+      #expect(await gmail.requests == 6)
+    }
   }
 
   // Two windows share the stop and its recovery. The folder window lists the other
@@ -764,9 +774,14 @@ private func gmailDestination(account: String) async throws -> (Gmail, MailboxWo
     }
 
     let all = InboxModel(workers: [worker, peer])
-    let other = InboxModel(workers: [peer], peers: [worker, peer])
+    // A folder-scoped Saved Search supplies all workers, then narrows its view.
+    let other = InboxModel(workers: [worker, peer], peers: [worker, peer])
     let firstWindow = Task { await all.observe(profile: "personal") }
-    let secondWindow = Task { await other.observe(profile: "personal") }
+    let secondWindow = Task {
+      await other.observe(
+        profile: "personal", view: .folder(connection: peer.scope.connection.id, name: "INBOX"),
+        query: "is:unread")
+    }
     defer { firstWindow.cancel(); secondWindow.cancel() }
     try await waitUntil { all.blockedChanges.count == 2 && other.snapshot != nil }
     try await waitUntil { other.blockedChanges.count == 2 }

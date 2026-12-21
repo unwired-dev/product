@@ -470,7 +470,7 @@ import Observation
     // Earlier synthetic caches have Lisbon read or archived, Revolut unread and no attachments.
     let empty = design == "no-mail"
     let recovery = MacRecoveryFixture(rawValue: design)
-    let cache = recovery.map { $0.rawValue + "-v2" } ?? (empty ? "no-mail-v2" : "v7")
+    let cache = recovery.map { $0.rawValue + "-v3" } ?? (empty ? "no-mail-v2" : "v7")
     let name = identifier + ".design-" + cache
     let directory = URL.applicationSupportDirectory.appending(path: name)
     try await createDirectory(directory)

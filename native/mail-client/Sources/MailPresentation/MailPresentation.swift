@@ -57,6 +57,8 @@ import Observation
       Task {
         do {
           try await window.recover(change, action)
+        } catch is MailboxWorker.RecoveryRefused {
+          if self.window === window { failed = true }
         } catch {
           // A failed retry publishes its own notice. A stale command may already
           // have settled in another window.

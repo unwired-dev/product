@@ -95,7 +95,12 @@ public actor MailboxWorker {
   let imap: IMAPReader?
   private var settled = Set<String>()
   private var blockedMove: (id: String, token: UUID)?
-  private var recovering = [UUID: Recovery]()
+  private struct RecoveryAttempt {
+    let action: Recovery
+    let intent: UUID
+    var refused = false
+  }
+  private var recovering = [UUID: RecoveryAttempt]()
   private var failedRetries = Set<UUID>()
   // The IMAP head whose provider change is being sent. Its saved attempt is not a stopped change.
   private var sending: String?
@@ -225,9 +230,16 @@ public actor MailboxWorker {
 
   func takeRefusal(in inbox: Inbox) -> Bool { refusals.remove(inbox.id) != nil }
 
+  private func invalidateUndo(for id: UUID) {
+    undoable = undoable.filter { !$0.value.items.contains { $0.id == id } }
+  }
+
   var rejected: UUID? {
     didSet {
       if let rejected {
+        if let token = recovering.first(where: { $0.value.intent == rejected })?.key {
+          recovering[token]?.refused = true
+        }
         if let origin = spamOrigins.removeValue(forKey: rejected) {
           if let report = origin.report {
             report()
@@ -239,7 +251,7 @@ public actor MailboxWorker {
         if let origin = refusalOrigins.removeValue(forKey: rejected) {
           refusals.formUnion(windows[origin] != nil ? [origin] : Set(windows.keys))
         }
-        undoable = undoable.filter { !$0.value.items.contains { $0.id == rejected } }
+        invalidateUndo(for: rejected)
       }
     }
   }
@@ -843,6 +855,7 @@ public actor MailboxWorker {
   }
 
   public enum Recovery: Sendable { case retry, discard }
+  package struct RecoveryRefused: Error {}
 
   // A transfer can be stopped alongside the provider queue head. Keep their commands
   // separate, even when two windows are observing the same worker.
@@ -852,7 +865,7 @@ public actor MailboxWorker {
       changes.append(
         BlockedChange(
           scope: scope, token: id, subject: subject, operation: operation,
-          recovery: recovering[id], failed: failedRetries.contains(id)))
+          recovery: recovering[id]?.action, failed: failedRetries.contains(id)))
     }
     if let head = state.imap?.pending?.first, head.blocked, head.id != sending,
       let folder = head.action.destination
@@ -885,7 +898,9 @@ public actor MailboxWorker {
 
   public func recover(_ id: UUID, _ action: Recovery) async throws {
     guard recovering[id] == nil else { throw MailboxFailure.conflict }
-    recovering[id] = action
+    // IMAP exposes an opaque window token even when the intent's own ID is a UUID.
+    let intent = blockedMove.flatMap { $0.token == id ? UUID(uuidString: $0.id) : nil }
+    recovering[id] = .init(action: action, intent: intent ?? id)
     failedRetries.remove(id)
     publishRecovery()
     defer {
@@ -894,10 +909,16 @@ public actor MailboxWorker {
     }
     do {
       try await ActionQueue.shared.drain(self, recovery: (id, action))
+    } catch MailboxFailure.deviceRevoked {
+      throw MailboxFailure.deviceRevoked
     } catch {
+      if recovering[id]?.refused == true { throw RecoveryRefused() }
       if action == .retry { failedRetries.insert(id) }
       throw error
     }
+    // The original subscription may no longer exist. Report this command's
+    // permanent refusal to its caller even if a later head was also refused.
+    if recovering[id]?.refused == true { throw RecoveryRefused() }
   }
 
   /// Called by the connection after intake and on reconnect, including without a window.
@@ -970,6 +991,7 @@ public actor MailboxWorker {
             guard state.pending?.first == head else { throw MailboxFailure.invalidated }
             state.pending?.removeFirst()
           }
+          invalidateUndo(for: head.id)
           return
         default: throw failure
         }
@@ -1025,9 +1047,10 @@ public actor MailboxWorker {
         head.refused = true
         labels = try await membership(head)
       }
-      recovery = nil
-      if head.refused == true && head.quiet != true { rejected = head.id }
-      try await update { current in
+      let refusal =
+        !discarding && head.refused == true
+        && (head.quiet != true || recovering[head.id] != nil)
+      let settled = try await update(rejection: refusal ? head.id : nil) { current in
         guard current.pending?.first == head else { throw MailboxFailure.invalidated }
         func target(in state: InboxState) -> GmailHistory.Change? {
           let id = head.message.id
@@ -1045,21 +1068,25 @@ public actor MailboxWorker {
         let changed = latest != target(in: observed)
         // Eviction and a deletion already folded into history both leave no
         // target. Recheck membership before applying a potentially stale reply.
-        if latest == nil && (changed || current.checkpoint != observed.checkpoint) { return }
+        if latest == nil && (changed || current.checkpoint != observed.checkpoint) { return false }
         let cached = latest?.message
         defer { current.pending?.removeFirst() }
         if let catalog, current.labels == observed.labels { current.adopt(catalog) }
         // Only our requested memberships can supersede an independent refresh.
         // Never revive a row that a newer history page has deleted.
         if changed && (discarding || cached == nil || head.refused == true || alreadyRestored) {
-          return
+          return true
         }
         let row = labels.map { provider in
           let message = cached ?? head.message
           return message.withLabels(changed ? applied(head.action, to: message.labels) : provider)
         }
         current.apply([head.message.id], rows: row.map { [$0] } ?? [])
+        return true
       }
+      if !settled { continue }
+      if discarding { invalidateUndo(for: head.id) }
+      recovery = nil
     }
   }
 
