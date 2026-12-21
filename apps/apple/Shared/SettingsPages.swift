@@ -283,10 +283,16 @@
       }
       let font = editorFont(regular: regular)
       let inset: CGFloat = regular ? bodyInset : signature ? 9 : -5
+      #if os(iOS)
+        let templateInset: CGFloat = signature ? 0 : 3
+      #else
+        let templateInset: CGFloat = 0
+      #endif
       // Size the editor from the formatted text, including wrapped lines at larger text sizes.
       Text(document.text)
         .font(font).fixedSize(horizontal: false, vertical: true)
         .padding(.horizontal, inset + 5).padding(.vertical, signature ? 10 : 12)
+        .padding(.top, templateInset)
         .frame(maxWidth: .infinity, minHeight: minimumHeight)
         .hidden()
         .overlay {
@@ -294,6 +300,7 @@
             .font(font).focused($focused)
             .scrollContentBackground(.hidden).accessibilityLabel(label)
             .padding(.horizontal, inset).padding(.vertical, 3)
+            .padding(.top, templateInset)
         }
         .modifier(EditorField(colors: colors, regular: regular, signature: signature))
         .onChange(of: focused) { if !focused && !linking { commit() } }

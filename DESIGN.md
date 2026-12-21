@@ -1085,6 +1085,14 @@ decides for what cannot be customized in a provided control:
   iPad. Its bottom follows the frames within 1.5pt, so its top sits up to 2.5pt
   higher and the gap above it from the line before is that much shorter
   ([#3540](https://github.com/unwired-dev/product/issues/3540)).
+- **Swift template editor paragraphs on iPhone and iPad**
+  The iPhone frames (134:101786, 134:109956, 1235:281 and 1235:482) put
+  paragraph starts 32pt below the preceding line. The iPad frames (101:56934,
+  101:57130, 1235:980 and 1235:1276) use 27–28pt. SwiftUI’s attributed
+  `TextEditor` keeps the normal line spacing of 22pt on iPhone and 20pt on
+  iPad. The [iOS 27 probe](docs/agents/native-components.md#what-the-system-draws)
+  found that the editor ignores UIKit paragraph spacing
+  ([#4373](https://github.com/unwired-dev/product/issues/4373)).
 - **Mac template editor paragraphs:** the #1714 M1 frames (Light 1235:1643,
   Dark 1235:1911) draw the template body's 16pt lines with 8pt between
   paragraphs. The body is the native text view that Signatures and the composer
