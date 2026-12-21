@@ -621,7 +621,12 @@ final class BodyEditor: NSObject {
       if selection != caret..<caret { model.slash = nil }
     }
 
-    func textViewDidEndEditing(_ textView: UITextView) { model?.slash = nil }
+    func textViewDidBeginEditing(_ textView: UITextView) { model?.editingBody = true }
+
+    func textViewDidEndEditing(_ textView: UITextView) {
+      model?.editingBody = false
+      model?.slash = nil
+    }
   }
 
   struct NativeBody: UIViewRepresentable {

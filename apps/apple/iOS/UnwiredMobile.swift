@@ -31,6 +31,7 @@ struct UnwiredMobile: App {
 #if REGISTRATION
   import BackgroundTasks
   import MailDomain
+  import MailEngine
   import UserNotifications
 
   extension BackgroundEvents: UIApplicationDelegate {
@@ -113,7 +114,10 @@ struct UnwiredMobile: App {
     }
 
     func applicationProtectedDataWillBecomeUnavailable(_ application: UIApplication) {
-      session.mobile.lock(); session.suspend(locked: true)
+      // The window retains its editor across lock, but prompts and previews must not survive it.
+      session.assistance?.cancel()
+      session.mobile.lock()
+      session.suspend(locked: true)
     }
     func applicationProtectedDataDidBecomeAvailable(_ application: UIApplication) {
       session.mobile.unlock()

@@ -477,7 +477,10 @@ extension ComposerModel.Problem {
           .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: review?.id)
         }
         .safeAreaInset(edge: .bottom, alignment: .trailing, spacing: 0) {
-          if !regular, review == nil, model.slash == nil, model.offersWriting {
+          if !regular, model.slash == nil,
+            review == nil || (review?.phase == .applied && model.editingBody),
+            model.offersWriting
+          {
             writingTools.buttonStyle(.glass).buttonBorderShape(.circle)
               .padding(.trailing, MailSpacing.xl).padding(.vertical, MailSpacing.s)
           }

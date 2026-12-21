@@ -248,7 +248,8 @@ import Testing
     let editor = try await repository.open(id: draft.id, profile: "personal")
     let fixture = AssistanceFixture()
     fixture.allowed = ["personal"]
-    let model = ComposerModel(session: editor, senders: [sender], assistance: fixture.settings) {
+    let settings = fixture.settings
+    let model = ComposerModel(session: editor, senders: [sender], assistance: settings) {
       _ in
       Issue.record("Unexpected Send")
     }
@@ -288,6 +289,15 @@ import Testing
     #expect(fixture.inputs == [#"{"operation":"generate","prompt":"Ask about parking"}"#])
     model.respond(to: failure, with: .close)
     try useAndUndo(#require(model.review), expecting: "A HelloPreview B")
+
+    // Lock clears even a finished result before the store starts refusing reads.
+    model.assist(.generate("Confirm dinner"))
+    await session.task?.value
+    let beforeLock = try #require(model.review)
+    settings.cancel()
+    model.respond(to: beforeLock, with: .retry)
+    model.respond(to: beforeLock, with: .apply)
+    #expect(session.task == nil && model.review == nil && model.draft.body == draft.body)
 
     session.chooseLanguage(selection: 2..<7, body: false)
     await session.task?.value

@@ -29,6 +29,7 @@ import UniformTypeIdentifiers
   var picking = false
   #if os(iOS)
     var slash: SlashMenu?
+    var editingBody = false
     // Nil is a caret. A nonempty range can contain only whitespace.
     var selectedText: Bool?
   #else
