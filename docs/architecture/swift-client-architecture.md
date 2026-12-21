@@ -416,6 +416,7 @@ maps folder IDs to roles, validates continuations and looks up the current place
 of each changed immutable ID. A folder listing and its delta round share the
 [maintained document format](microsoft-mail.md#synchronization-and-identity).
 A losing revision discards the response. A rejected cursor restarts that folder.
+Each folder, including the Inbox, has its own limit of 200 delta pages per refresh.
 The [history pass](../../native/mail-client/Sources/MailEngine/Graph/GraphHistory.swift)
 uses the worker's encrypted segment writes and keeps the previous pass readable
 during replacement.

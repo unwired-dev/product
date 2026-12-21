@@ -174,6 +174,33 @@
       await worker.close(browsing)
     }
 
+    @Test func graphRefreshReachesTheLastFolderInAllMail() async throws {
+      let store = try Outlook(messages: 0)
+      defer { Task { await store.close() } }
+      try await store.command("manyFolders")
+      let worker = MailboxWorker(mailbox: store, profile: "personal")
+      try await worker.refresh(allowBackfill: { false })
+      var state = try #require(await worker.published)
+      let labels = try #require(state.labels)
+      let folders = labels.filter { $0.name.hasPrefix("Project ") }.map(\.id)
+      try #require(folders.count == 200)
+      // Seed quiet folders so that each takes just one page after the Inbox.
+      state.views = folders.map { folder in
+        let link = GraphReader.root + "mailFolders/\(folder)/messages/delta?$deltatoken=1"
+        return .init(
+          label: folder, messages: [], checkpoint: .init(kind: "graph-current", link: link))
+      }
+      _ = try await store.commit(
+        document: state.encoded(over: nil), expectedRevision: store.read().revision)
+      let inbox = try await worker.open(profile: "personal")
+      await worker.retainUnified(.all, in: inbox)
+      try await worker.refresh(allowBackfill: { false })
+      let views = try #require(await worker.published?.views)
+      #expect(views.map(\.label) == folders)
+      #expect(views.last?.checkpoint?.link != state.views?.last?.checkpoint?.link)
+      await worker.close(inbox)
+    }
+
     private func checkWindows(
       _ worker: MailboxWorker, showing label: String, opening others: [String]
     ) async throws {

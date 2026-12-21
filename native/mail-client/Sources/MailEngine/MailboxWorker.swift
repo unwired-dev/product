@@ -1424,7 +1424,9 @@ extension MailboxWorker {
   {
     var views = [String]()
     var discover = true, conflicts = 0
-    for _ in 0..<200 {
+    // Bound each delta round separately. All Mail alone can keep more than 200 folders open.
+    var pages = 0
+    while pages < 200 {
       do {
         var (base, state) = try await read()
         guard !base.cacheOnly else { throw MailboxFailure.unavailable }
@@ -1446,6 +1448,7 @@ extension MailboxWorker {
           }
         }
         let view = views[0]
+        defer { if views.first != view { pages = 0 } }
         // A view opened since this synchronization began may have evicted this one. Keep it out.
         if view != "INBOX",
           state.views?.contains(where: { $0.label == view }) != true
@@ -1479,6 +1482,7 @@ extension MailboxWorker {
         try await commit(state, over: base)
         discover = false
         await report(step.arrivals)
+        pages += 1
         if step.done { views.removeFirst() }
         if views.isEmpty { return }
         conflicts = 0
