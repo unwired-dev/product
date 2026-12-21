@@ -831,7 +831,8 @@ struct InboxFilter: Equatable {
       else { return }
     }
     opening = true
-    Task { [self] in
+    // Keep the alias choice that supplied From, even if sync changes the default before creation.
+    Task { [self, defaultAliases] in
       defer { opening = false }
       do {
         if reminder, let id {

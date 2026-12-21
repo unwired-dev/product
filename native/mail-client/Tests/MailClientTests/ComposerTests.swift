@@ -245,8 +245,8 @@ private let sender = Draft.Sender(
     return model
   }
 
-  @Test(.timeLimit(.minutes(1)), arguments: [false, true]) @MainActor
-  func mobileDefaultSignatureAcrossAuthorization(alias: Bool) async throws {
+  @Test(.timeLimit(.minutes(1)), arguments: [false, true], [false, true]) @MainActor
+  func mobileDefaultSignatureAcrossAuthorization(alias: Bool, refresh: Bool) async throws {
     _ = NSApplication.shared
     let vault = DeliveryFixture()
     let profile = "personal"
@@ -276,6 +276,8 @@ private let sender = Draft.Sender(
     }
     let before = scene([active])
     before.open()
+    // Sync changes the default after choosing From but before Draft creation runs.
+    if refresh { before.updateDefaults([profile: active.sender], revisions: [profile: "new"]) }
     try await waitUntil { !before.opening }
     let initial = try #require(before.composer)
     #expect(initial.draft.from == chosen.address && initial.draft.signature == nil)
