@@ -15,7 +15,47 @@ import UniformTypeIdentifiers
 
   let session: DraftSession
   public var senders: [Draft.Sender]
-  let templates: [Draft.Template]
+  private let supplied: [Draft.Template]
+  private(set) var shelf: WritingSettings.Shelf?
+  var templates: [Draft.Template] { shelf?.templates ?? supplied }
+  private var signed: ((Draft.Sender, Bool) throws -> WritingSettings.Lookup)?
+  private(set) var signatureUnavailable = false
+  // Confirming absence settles older Undo steps for this sender, never a later failed lookup.
+  @ObservationIgnored private var confirmedAbsences = [[String]: Int]()
+
+  public func use(
+    _ settings: WritingSettings, profile: String, connections: [InboxConnection],
+    isAlias: @escaping (Draft.Sender) -> Bool = { _ in false }
+  ) {
+    signed = { try settings.signed($0, in: connections, pending: $1, isAlias: isAlias) }
+    let local = settings.shelf(profile)
+    shelf = local
+    Task { await local.load() }
+    if draft.signaturePending == true {
+      signatureUnavailable = true
+      retrySignature()
+    } else if draft.signature == nil && draft.signatureEdit == .unedited {
+      let sender = Draft.Sender(connection: draft.connection, address: draft.from)
+      signatureUnavailable = (try? signed?(sender, false)) == nil
+    }
+  }
+
+  func retrySignature() {
+    guard signatureUnavailable, let signed else { return }
+    let sender = Draft.Sender(connection: draft.connection, address: draft.from)
+    guard let value = try? signed(sender, draft.signaturePending == true) else { return }
+    guard draft.signatureEdit == .unedited, draft.signature == nil else { return }
+    edit {
+      $0.signature = value.sender.signature
+      $0.signaturePending = nil
+    }
+    signatureUnavailable =
+      draft.signaturePending == true || draft.signature != value.sender.signature
+    if !signatureUnavailable && value.confirmedAbsent {
+      confirmedAbsences[sender.choiceID, default: 0] += 1
+    }
+  }
+
   private let admit: (DraftRevision) async throws -> Void
   private struct Handoff {
     let prepare: () async throws -> Bool
@@ -157,7 +197,7 @@ import UniformTypeIdentifiers
     self.session = session
     openedID = session.value.id
     self.senders = senders
-    self.templates = templates
+    supplied = templates
     self.admit = admit
     self.expand = expand
     #if os(macOS)
@@ -261,25 +301,45 @@ import UniformTypeIdentifiers
 
   func choose(_ sender: Draft.Sender) {
     guard draft.connection != sender.connection || draft.from != sender.address else { return }
+    let resolved = try? signed?(sender, false) ?? (sender: sender, confirmedAbsent: false)
+    let sender = resolved?.sender ?? sender
     let old = draft
     let offer = offered
-    edit { $0.changeSender(sender) }
+    edit {
+      $0.changeSender(sender)
+      if resolved == nil && $0.signatureEdit == .unedited {
+        $0.signature = nil
+        $0.signaturePending = true
+      }
+    }
     if draft.connection == sender.connection && draft.from == sender.address {
+      if resolved?.confirmedAbsent == true {
+        confirmedAbsences[sender.choiceID, default: 0] += 1
+      }
       undoSender(old, offer: offer)
-      offered = draft.signatureEdit != .kept && draft.signature != sender.signature ? sender : nil
+      signatureUnavailable = resolved == nil && draft.signatureEdit == .unedited
+      offered =
+        resolved != nil && draft.signatureEdit != .kept && draft.signature != sender.signature
+        ? sender : nil
     }
   }
 
   private func undoSender(_ old: Draft, offer: Draft.Sender?) {
+    let unavailable = signatureUnavailable
+    let sender = Draft.Sender(connection: old.connection, address: old.from).choiceID
+    let absence = confirmedAbsences[sender]
     editor.view.undoManager?.registerUndo(withTarget: self) { model in
       guard !model.busy, !model.closed, !model.detached else { return }
       model.undoSender(model.draft, offer: model.offered)
+      let settled = old.signaturePending == true && absence != model.confirmedAbsences[sender]
       model.edit {
         $0.connection = old.connection
         $0.from = old.from
         $0.signature = old.signature
         $0.signatureEdit = old.signatureEdit
+        $0.signaturePending = settled ? nil : old.signaturePending
       }
+      model.signatureUnavailable = unavailable && !settled
       model.offered = offer
     }
   }

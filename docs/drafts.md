@@ -609,7 +609,13 @@ the identity's signature cannot be read, or when the identity's signature is
 the edited one. A new Draft, Replace and Remove count as unedited.
 A signature changed in Settings reaches only new Drafts and later From changes.
 A connection whose signature this device cannot read is marked
-`signatureUnreadable` rather than shown as having none.
+`signatureUnreadable` rather than shown as having none. A Draft created or
+switched to that identity with an unedited signature records `signaturePending`.
+Try Again clears the marker once it reads the signature or confirms there is
+none. A confirmed absence clears the marker for that sender across Undo and
+Redo without adding an edit. The Swift composer also retries the lookup on
+reopen. It leaves earlier unsigned Drafts without the marker unchanged, since
+they may predate the first signature.
 
 On the Mac, iPhone and iPad a New Message, reply or forward starts with its From identity's
 signature; a reply typed into a notification has none. The composer shows the
@@ -747,8 +753,9 @@ Insert Variable writes First Name, Full Name, My Name, Profile Email or Today’
 Date at the body's caret or over its selection, and Add Link links the selection.
 Save Template stores the changes. New Template, in each Profile's group, asks for a
 name in a sheet and opens an empty template of that Profile once it is stored.
-Choosing another template, New Template, another Settings page or closing Settings
-with unsaved changes asks whether to save them; Cancel stays. The pane reads the
+Choosing another template, New Template, another Settings page, closing Settings
+or quitting the Mac app with unsaved changes asks whether to save them. Cancel
+keeps the editor open. The pane reads the
 templates again after `synchronize` when it opens and when the app becomes active.
 Another device's version replaces an unchanged template; with changes, the editor
 keeps them and Save Template stores them only over the version they were made
@@ -766,8 +773,8 @@ row of New Template, Add Link, Insert Variable and Save Template buttons. New
 Template asks for the name in the system text prompt, and choosing another
 template or New Template with unsaved changes asks Save, Don’t Save or Cancel in
 a system alert. Leaving the destination stores the changes, as the signature
-editor does, and an alert says when that save is refused; the changes then open
-with the template again, until sign-out. Saving keeps the template's own To, Cc
+editor does. An alert reports a refused save even if it started before leaving
+the page. The changes open with the template again until sign-out. Saving keeps the template's own To, Cc
 and Bcc, which Settings does not edit. Signing out discards the kept changes and
 any save still waiting, and the destination left open stores, says and opens
 nothing more; nothing is stored once another Product Account signed in.

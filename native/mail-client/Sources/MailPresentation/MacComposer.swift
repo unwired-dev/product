@@ -221,7 +221,7 @@
         Spacer(minLength: 0)
         MacBarButton(label("assets.attachFile"), symbol: "paperclip") { model.picking = true }
           .keyboardShortcut("a", modifiers: [.command, .shift])
-        if !model.templates.isEmpty { templates }
+        if !model.templates.isEmpty || model.shelf?.unavailable == true { templates }
       }
       .padding(.trailing, MailSpacing.l).padding(.vertical, MailSpacing.xs)
       .accessibilityElement(children: .contain).accessibilityLabel(label("formatting"))
@@ -240,6 +240,11 @@
 
     private var templates: some View {
       Menu {
+        if let shelf = model.shelf, shelf.unavailable {
+          Section(label("templates.unavailable")) {
+            Button(label("templates.tryAgain")) { Task { await shelf.load() } }
+          }
+        }
         ForEach(model.templates) { template in
           Button(template.name) { model.insert(template) }
         }
@@ -439,7 +444,8 @@
     /// Whether anything follows the body in its page.
     private var extras: Bool {
       let draft = model.draft
-      return draft.signature != nil || draft.quoted != nil || model.offered != nil
+      return model.signatureUnavailable || draft.signature != nil || draft.quoted != nil
+        || model.offered != nil
         || model.notice != nil || !draft.body.supportsNativeEditing
     }
   }

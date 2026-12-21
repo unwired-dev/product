@@ -248,6 +248,25 @@ The Settings service below shares the same session gate.
 
 ### Settings, language and diagnostics
 
+[WritingSettings](../../native/mail-client/Sources/MailPresentation/WritingSettings.swift)
+shares the signed-in account’s Settings with its composers. Signatures belong to
+sendable primary addresses and use the encrypted mailbox signature record.
+Saving checks the displayed revision and mailbox generation. A new message or
+change of sender can apply a signature without replacing one the person edited.
+[TemplateStore](../../native/mail-client/Sources/MailEngine/Composition/TemplateStore.swift)
+opens the encrypted Mail Template collection by Profile, preserves recipients
+when editing and retries pending writes on activation. A concurrent edit can
+produce a conflict copy. The Settings editor keeps failed exit saves in memory
+for that account. On Mac, replacing mailbox workers keeps the template editor
+attached to the same account. If the editor disappears during a refresh, its
+Profile retains the edit and original revision for an explicit save.
+
+Appearance follows the device or overrides it locally with the existing
+`UnwiredAppearance` preference. Each window reads its Profile's Inbox settings.
+On Mac a Profile without a preview length follows the default Profile. Choosing
+a length in Settings updates all Profiles. A window closing cannot cancel
+another window's shared read.
+
 [PreferenceStore](../../native/mail-client/Sources/MailEngine/Preferences/PreferenceStore.swift)
 binds account-wide preview length and per-Profile Inbox, reading, hidden suggestion and
 [blocked sender](../../native/mail-client/Sources/MailEngine/Preferences/BlockedSenders.swift)
@@ -1565,8 +1584,8 @@ decides whether a failed request keeps or drops the key on screen.
 iPhone and iPad, and
 [StorageModel](../../native/mail-client/Sources/MailPresentation/StorageModel.swift)
 holds its logic.
-[#4373](https://github.com/unwired-dev/product/issues/4373) adds the Signatures, Templates
-and Appearance destinations before the
+The remaining [Settings qualification](https://github.com/unwired-dev/product/issues/4373)
+blocks the
 [cutover](https://github.com/unwired-dev/product/issues/4294). While a device is pending,
 the approval code is available only in the active scene. Leaving the scene
 clears the Recovery Key entry. Sign In keeps the native Back control when

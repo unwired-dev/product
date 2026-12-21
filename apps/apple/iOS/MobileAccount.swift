@@ -945,7 +945,8 @@
     }
 
     private enum Page: String, Hashable {
-      case account, mailboxes, profiles, reading, notifications, privacy, language
+      case account, mailboxes, profiles, reading, signatures, templates, notifications, appearance,
+        privacy, language
       var title: String { text("settings.destinations." + rawValue) }
       var icon: String {
         switch self {
@@ -953,6 +954,9 @@
         case .mailboxes: "at"
         case .profiles: "person.crop.rectangle.stack"
         case .reading: "text.book.closed"
+        case .signatures: "signature"
+        case .templates: "doc.on.doc"
+        case .appearance: "paintbrush"
         case .notifications: "bell"
         case .privacy: "hand.raised"
         case .language: "translate"
@@ -1149,8 +1153,9 @@
     private func destinations(_ account: AccountSession) -> some View {
       let sections: [(String, [Page])] = [
         ("accounts", [.mailboxes, .profiles]), ("mail", [.reading]),
+        ("composing", [.signatures, .templates]),
         ("automation", [.notifications]),
-        ("application", [.language, .privacy]),
+        ("application", [.appearance, .language, .privacy]),
       ]
       return ScrollView {
         VStack(alignment: .leading, spacing: 10) {
@@ -1215,10 +1220,36 @@
         .id(profile)
       } else {
         ScrollView {
-          VStack(alignment: .leading, spacing: regular ? 20 : 24) {
+          let groupSpacing: CGFloat = page == .appearance ? 20.7 : 20
+          VStack(alignment: .leading, spacing: regular ? groupSpacing : 24) {
             switch page {
             case .account: devices(account)
             case .mailboxes: emailAccounts(account)
+            case .appearance:
+              AppearancePage(
+                catalog: catalog, regular: regular,
+                list: writing(account)?.list(scene?.activeProfile ?? "default"))
+            case .signatures:
+              if let model = writing(account) {
+                SignaturesPage(
+                  model: model, catalog: catalog, regular: regular,
+                  identities: scene?.signatureIdentities ?? []
+                ) { command in
+                  #if REGISTRATION
+                    guard let window = anchor.window else { throw SessionFailure.unavailable }
+                    _ = try await session.perform(in: window) {
+                      try await $0.synchronize(command, for: account.account)
+                    }
+                  #endif
+                }.id(ObjectIdentifier(model))
+              }
+            case .templates:
+              if let model = writing(account) {
+                TemplatesPage(
+                  model: model, catalog: catalog, regular: regular,
+                  profiles: templateProfiles(account)
+                ).id(ObjectIdentifier(model))
+              }
             case .reading:
               #if REGISTRATION
                 let model = session.markReadSettings(for: account.account)
@@ -1267,6 +1298,23 @@
           if languageOverride == code { Image(systemName: "checkmark").accessibilityHidden(true) }
         }.frame(minHeight: 52).contentShape(Rectangle())
       }.accessibilityAddTraits(languageOverride == code ? .isSelected : [])
+    }
+
+    private func writing(_ account: AccountSession) -> WritingSettings? {
+      #if REGISTRATION
+        guard let adapter = session.adapter else { return nil }
+        return session.writingSettings(for: account.account, adapter: adapter)
+      #else
+        return sampleWriting
+      #endif
+    }
+
+    private func templateProfiles(_ account: AccountSession) -> [(id: String, name: String)] {
+      #if REGISTRATION
+        profiles(account)
+      #else
+        profiles(account).map { ($0.id == "default" ? "personal" : $0.id, $0.name) }
+      #endif
     }
 
     private func profiles(_ account: AccountSession) -> [(id: String, name: String)] {

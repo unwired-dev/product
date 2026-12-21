@@ -127,6 +127,30 @@ extension AppleSession: PrivateSyncOperations {
   public func senderRevisions(account: MailboxScope.Account) throws -> [String: String] {
     try read { try vault.senderRevisions(account: account.id) }
   }
+  public func signature(_ scope: MailboxScope, address: String) throws -> (
+    text: String?, revision: Double?
+  ) {
+    guard let epoch = scope.connection.epoch else { throw SyncFailure.changed }
+    return try read {
+      try vault.signature(
+        scope.connection.id.rawValue, account: scope.account.id, epoch: epoch,
+        generation: scope.generation, address: address)
+    }
+  }
+
+  public func chooseSignature(
+    _ scope: MailboxScope, address: String, text: String?, replacing: Double?,
+    descriptorRevision: Double
+  ) async throws {
+    guard let epoch = scope.connection.epoch else { throw SyncFailure.changed }
+    try await run {
+      try await vault.chooseSignature(
+        scope.connection.id.rawValue, account: scope.account.id,
+        epoch: epoch, generation: scope.generation, address: address, text: text,
+        replacing: replacing, descriptorRevision: descriptorRevision)
+    }
+  }
+
   public func chooseSender(
     _ scope: MailboxScope, address: String, descriptorRevision: Double,
     replacing: String?

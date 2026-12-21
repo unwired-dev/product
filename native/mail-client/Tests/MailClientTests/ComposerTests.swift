@@ -2,6 +2,7 @@ import Foundation
 import MailDomain
 @testable import MailEngine
 @testable import MailPresentation
+import MailScenarios
 import Testing
 
 private let sender = Draft.Sender(
@@ -131,14 +132,14 @@ private let sender = Draft.Sender(
   var body = Draft.paragraphs("Hi {First ")
   body[0].spans?[0].marks = [.bold]
   body[0].spans?.append(
-    contentsOf: Draft.paragraphs("Name}\n! {{Full Name}}").flatMap { $0.spans ?? [] })
+    contentsOf: Draft.paragraphs("Name}\n! {{Full Name}} {My Name}").flatMap { $0.spans ?? [] })
   body += Draft.paragraphs("\nRegards")
   let template = try Draft.Template(id: "intro", name: "Intro", subject: "Hello", body: body)
   try forward.insert(template, at: 0)
   #expect(forward.subject == "Fwd: lunch")
-  #expect(forward.body[0].spans?.map(\.text) == ["Hi Mara", "! {{Full Name}}"])
+  #expect(forward.body[0].spans?.map(\.text) == ["Hi Mara", "! {{Full Name}} {My Name}"])
   #expect(forward.body[0].spans?.last?.marks == nil)
-  #expect(forward.body.text == "Hi Mara! {{Full Name}}\n\nRegards")
+  #expect(forward.body.text == "Hi Mara! {{Full Name}} {My Name}\n\nRegards")
   body[1].spans = nil
   #expect(throws: DraftFailure.invalid) {
     try Draft.Template(id: "malformed", name: "Malformed", subject: "", body: body)
@@ -242,6 +243,169 @@ private let sender = Draft.Sender(
       admit: admit)
     model.editor.mount()
     return model
+  }
+
+  @Test(.timeLimit(.minutes(1)), arguments: [false, true], [false, true]) @MainActor
+  func mobileDefaultSignatureAcrossAuthorization(alias: Bool, refresh: Bool) async throws {
+    _ = NSApplication.shared
+    let vault = DeliveryFixture()
+    let profile = "personal"
+    let primary = Draft.Sender(connection: "locked", address: "from@example.org")
+    let chosen =
+      alias ? Draft.Sender(connection: primary.connection, address: "alias@example.org") : primary
+    let active = InboxConnection(
+      address: "active@example.org", worker: MailboxWorker(mailbox: vault.server, profile: profile)
+    ) {}
+    let drafts = DraftRepository(vault)
+    let signature = Draft.paragraphs("Thanks")
+    let encoded = String(decoding: try JSONEncoder().encode(signature), as: UTF8.self)
+    let settings = WritingSettings(
+      preferences: PreferenceStore(ScenarioPreferences(), account: vault.server.scope.account),
+      templates: TemplateFixture().store
+    ) { _, address in
+      #expect(!alias && address == primary.address)
+      return (encoded, 1)
+    }
+    func scene(_ connections: [InboxConnection]) -> MobileScene {
+      let scene = MobileScene(
+        connections: connections, drafts: drafts, outbox: nil, catalog: InterfaceCatalog(),
+        writing: settings)
+      scene.updateDefaults([profile: chosen], revisions: [:], aliasProfiles: alias ? [profile] : [])
+      scene.navigate(.allInboxes)
+      return scene
+    }
+    let before = scene([active])
+    before.open()
+    // Sync changes the default after choosing From but before Draft creation runs.
+    if refresh { before.updateDefaults([profile: active.sender], revisions: [profile: "new"]) }
+    try await waitUntil { !before.opening }
+    let initial = try #require(before.composer)
+    #expect(initial.draft.from == chosen.address && initial.draft.signature == nil)
+    #expect(initial.signatureUnavailable == !alias)
+    #expect((initial.draft.signaturePending == true) == !alias)
+    let id = initial.draft.id
+    before.retire()
+
+    let mailbox = IMAPFixture(account: vault.accountID, connection: primary.connection.rawValue)
+    let unlocked = InboxConnection(
+      address: primary.address, worker: MailboxWorker(mailbox: mailbox, profile: profile)
+    ) {}
+    let after = scene([active, unlocked])
+    defer { after.retire() }
+    after.open(id: id)
+    try await waitUntil { !after.opening }
+    let reopened = try #require(after.composer)
+    #expect(!reopened.signatureUnavailable && reopened.draft.signaturePending == nil)
+    #expect(reopened.draft.signature == (alias ? nil : signature))
+  }
+
+  @Test @MainActor func defaultAliasStaysUnsignedThroughMailboxAuthorization() async throws {
+    let vault = DeliveryFixture()
+    let scope = vault.server.scope
+    let primary = Draft.Sender(connection: scope.connection.id, address: "from@example.org")
+    let senders = MacSenders(
+      connections: [],
+      identities: [
+        MacIdentity(
+          profile: "personal", id: primary.connection, address: primary.address,
+          available: false, chosen: "alias@example.org")
+      ])
+    let alias = try #require(senders.defaultSender(in: "personal"))
+    let settings = WritingSettings(
+      preferences: PreferenceStore(ScenarioPreferences(), account: scope.account),
+      templates: TemplateFixture().store
+    ) { _, _ in
+      Issue.record("An alias must not read the primary signature")
+      return (nil, nil)
+    }
+    let draft = settings.signing(alias.message(), in: [], isAlias: senders.isAlias)
+    #expect(draft.signaturePending == nil && draft.signature == nil)
+    let pending = settings.signing(primary.message(), in: [], isAlias: senders.isAlias)
+    #expect(pending.signaturePending == true)
+    let model = try await openComposer(vault, draft: draft, senders: [])
+    model.use(settings, profile: "personal", connections: [], isAlias: senders.isAlias)
+    #expect(!model.signatureUnavailable)
+
+    let worker = MailboxWorker(mailbox: vault.server, profile: "personal")
+    let connections = [InboxConnection(address: primary.address, worker: worker) {}]
+    let authorized = MacSenders(
+      connections: connections,
+      identities: [
+        MacIdentity(
+          profile: "personal", id: primary.connection, address: primary.address,
+          chosen: alias.address, previousAliases: [alias.address])
+      ])
+    let session = try await DraftRepository(vault).open(id: draft.id, profile: "personal")
+    let reopened = ComposerModel(session: session, senders: [primary, alias]) { _ in
+      Issue.record("Unexpected Send")
+    }
+    reopened.use(
+      settings, profile: "personal", connections: connections, isAlias: authorized.isAlias)
+    reopened.retrySignature()
+    #expect(!reopened.signatureUnavailable && reopened.draft.signaturePending == nil)
+    #expect(reopened.draft.from == alias.address && reopened.draft.signature == nil)
+
+    // An old primary that later becomes an alias cannot settle a pending primary lookup.
+    authorized.update([
+      MacIdentity(
+        profile: "personal", id: primary.connection, address: alias.address,
+        previousAliases: [primary.address])
+    ])
+    let changed = InboxConnection(address: alias.address, worker: worker) {}
+    #expect(authorized.isAlias(primary))
+    let unsigned = try settings.signed(primary, in: [changed], isAlias: authorized.isAlias)
+    #expect(!unsigned.confirmedAbsent)
+    #expect(throws: SyncFailure.changed) {
+      try settings.signed(primary, in: [changed], pending: true, isAlias: authorized.isAlias)
+    }
+  }
+
+  @Test(arguments: [false, true]) @MainActor
+  func senderUndoDoesNotReviveASettledSignatureLookup(retry: Bool) async throws {
+    let vault = DeliveryFixture()
+    let scope = vault.server.scope
+    let primary = Draft.Sender(connection: scope.connection.id, address: "from@example.org")
+    let alias = Draft.Sender(connection: primary.connection, address: "alias@example.org")
+    let worker = MailboxWorker(mailbox: vault.server, profile: "personal")
+    let connections = [InboxConnection(address: primary.address, worker: worker) {}]
+    var readable = false
+    let settings = WritingSettings(
+      preferences: PreferenceStore(ScenarioPreferences(), account: scope.account),
+      templates: TemplateFixture().store
+    ) { _, _ in
+      guard readable else { throw SyncFailure.changed }
+      return (nil, nil)
+    }
+    let model = try await openComposer(
+      vault, draft: settings.signing(primary.message(), in: connections), senders: [primary, alias])
+    model.use(settings, profile: "personal", connections: connections)
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 440, height: 500),
+      styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+    window.contentView = model.editor.view
+    let undo = try #require(model.editor.view.undoManager)
+    #expect(model.draft.signaturePending == true)
+    model.choose(alias)
+    #expect(model.draft.signaturePending == nil && !model.signatureUnavailable)
+    readable = !retry
+    model.choose(primary)
+    if retry {
+      #expect(model.draft.signaturePending == true)
+      readable = true
+      model.retrySignature()
+    }
+    #expect(model.draft.signaturePending == nil && !model.signatureUnavailable)
+    undo.undo()
+    #expect(model.draft.from == primary.address && model.draft.signaturePending == nil)
+    #expect(!model.signatureUnavailable)
+    undo.redo()
+    #expect(model.draft.from == primary.address && model.draft.signaturePending == nil)
+    readable = false
+    model.choose(alias)
+    model.choose(primary)
+    #expect(model.draft.signaturePending == true && model.signatureUnavailable)
   }
 
   // The template menu's rows name their template, so a row inserts it wherever the list puts it.

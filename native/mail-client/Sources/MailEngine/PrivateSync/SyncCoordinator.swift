@@ -38,7 +38,7 @@ import MailDomain
     }
     // A completed trust command must not be retried because of a later mailbox failure.
     switch command {
-    case .refresh, .move, .recover, .chooseSender: break
+    case .refresh, .move, .recover, .signature, .chooseSender: break
     default: return try await trust.perform(command)
     }
     for attempt in 0...1 {
@@ -46,6 +46,7 @@ import MailDomain
         let profiles = ProfileDirectory(vault: vault)
         // A sender choice must validate the published descriptor as it stands.
         // Ordinary reconciliation can republish a different local address.
+        if case .signature = command { return try await profiles.refresh(command) }
         if case .chooseSender = command { return try await profiles.refresh(command) }
         try await reconcile()
         try await profiles.refresh(command)

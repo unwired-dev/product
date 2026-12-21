@@ -59,7 +59,8 @@ import MailDomain
     try Task.checkCancellation()
   }
   public func endPreferences() {}
-  public func profiles(account: String) -> [ProfileDetails] { [] }
+  public var profiles = [ProfileDetails]()
+  public func profiles(account: String) -> [ProfileDetails] { profiles }
   public func editProfile(
     account: String, profile: ProfileDetails, creating: Bool, settling: Set<String>
   ) throws { throw SyncFailure.rejected }

@@ -204,6 +204,9 @@
     "dark": "Dark",
     "system": "System",
     "detail": "System follows macOS. Increase Contrast and Reduce Transparency apply in every choice.",
+    "conflict": "Another device has a different message list setting. Choose which to keep.",
+    "local": "On this device — {{value}}",
+    "remote": "On the other device — {{value}}",
     "iosDetail": "System follows iOS. Increase Contrast and Reduce Transparency apply in every choice."
   },
   "reading": {
@@ -272,6 +275,8 @@
     "saveFailed": "The language wasn’t changed. Choose it again."
   },
   "native": {
+    "previewLines_one": "{{count}} line",
+    "previewLines_other": "{{count}} lines",
     "app": "Unwired Mail",
     "hide": "Hide Unwired Mail",
     "quit": "Quit Unwired Mail",
@@ -2275,6 +2280,7 @@
     "signature": "Signature for {{address}}",
     "none": "None",
     "delete": "Delete",
+    "deleteSignature": "Delete Signature",
     "changeFailed": "Your signature change wasn’t saved. Check your connection and try again.",
     "noIdentities": "Add an email account that can send mail to give it a signature."
   },
@@ -2289,6 +2295,13 @@
     "newNotSaved": "The new template wasn’t saved on this device. Choose New Template to try again.",
     "addLink": "Add Link",
     "insertVariable": "Insert Variable",
+    "variables": {
+      "firstName": "First Name",
+      "fullName": "Full Name",
+      "myName": "My Name",
+      "profileEmail": "Profile Email",
+      "today": "Today’s Date"
+    },
     "saveQuestion": "Do you want to save the changes to “{{name}}”?",
     "saveQuestionDetail": "If you don’t save, your changes are lost.",
     "notSavedDetail": "Your changes are kept here. Choose Save Template to try again.",
