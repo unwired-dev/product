@@ -927,11 +927,11 @@ decides for what cannot be customized in a provided control:
   draw a time with an up-down chevron. SwiftUI’s compact `DatePicker` draws
   its own time capsule and opens the system time picker. It and the switches
   keep their system size and motion. The Quiet Schedule switch row uses the
-  approved minimum height of 86pt on iPhone and 61pt on iPad. It omits the
-  shared `settingsRow` padding so its description and **Waiting to sync** can
-  share that space. The row grows when the text needs more room.
-  The Profile row’s `Menu` keeps the
-  system’s anchor, size, spacing, leading checkmark and opening motion.
+  approved minimum height of 86pt on iPhone and compact-width iPad, and 61pt
+  on regular-width iPad. It omits the shared `settingsRow` padding so its
+  description and **Waiting to sync** can share that space. The row grows
+  when the text needs more room. The Profile row’s `Menu` keeps the system’s
+  anchor, size, spacing, leading checkmark and opening motion.
   SwiftUI hides the source row while the menu is open and draws the
   explanation as a section heading above the destructive End Quiet action in
   [iPhone N1](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3244-2934)
