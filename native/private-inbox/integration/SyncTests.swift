@@ -1521,8 +1521,8 @@ extension PrivateInboxTests {
     let (otherStore, secondAdapter, second) = fixture.device(cache: caches[1])
     _ = try await second.signIn(.google)
     _ = try await second.synchronize(.recover(key), for: account)
-    let a = PreferenceStore(adapter, account: account)
-    let b = PreferenceStore(secondAdapter, account: account)
+    let a = PreferenceStore(adapter, account: account, device: .iphone)
+    let b = PreferenceStore(secondAdapter, account: account, device: .mac)
     // Notification Settings can open while another scene holds registration.
     try adapter.beginCommand()
     let waiting = Task { try await a.quietSchedule(profile: "default") }
@@ -1661,11 +1661,47 @@ extension PrivateInboxTests {
     try await b.synchronize(.inbox, profile: work)
     try await a.synchronize(.inbox, profile: work)
     let scheduleConflict = try await a.selection(.quietEnd, profile: work)
+    #expect(scheduleConflict.edit?.device == .iphone)
+    #expect(scheduleConflict.otherEdit?.device == .mac)
     #expect(
       scheduleConflict.choice == .quietEnd(540) && scheduleConflict.competing == .quietEnd(600))
     try await a.selection(
       .quietEnd, profile: work, setting: .quietEnd(600), resolving: scheduleConflict)
     try await a.synchronize(.inbox, profile: work)
+    try await b.synchronize(.inbox, profile: work)
+    #expect(try await b.selection(.quietEnd, profile: work).choice == .quietEnd(600))
+
+    // Two pending rows survive reopening the protected cache without connectivity.
+    fixture.backend.offline = true
+    try await a.selection(.quietEnd, profile: work, setting: .quietEnd(450), offline: true)
+    try await a.selection(.quietUntil, profile: work, setting: .quietUntil(0), offline: true)
+    let (_, offlineAdapter, restarted) = fixture.device(reopening: store, cache: caches[0])
+    let offline = PreferenceStore(offlineAdapter, account: account, device: .iphone)
+    let rows = try await offline.quietSelections(profile: work, profiles: [work, "default"])
+    #expect(rows.schedule[.quietEnd]?.pending == true)
+    #expect(rows.schedule[.quietStart]?.pending == false)
+    #expect(rows.interruptions[work]?.pending == true)
+    #expect(rows.interruptions["default"]?.pending == false)
+    try await b.selection(.quietUntil, profile: work, setting: .quietUntil(8_000_000_000_000))
+    fixture.backend.offline = false
+    try await b.synchronize(.inbox, profile: work)
+    _ = try await restarted.restore()
+    try await offline.synchronize(.inbox, profile: work)
+    let quietMerge = try await offline.quietSelections(profile: work, profiles: [work])
+    #expect(quietMerge.schedule[.quietEnd]?.pending == false)
+    let disputed = try #require(quietMerge.interruptions[work])
+    #expect(disputed.edit?.offline == true && disputed.edit?.device == .iphone)
+    #expect(disputed.otherEdit?.device == .mac && disputed.otherEdit?.date != nil)
+    #expect(
+      disputed.choice == .quietUntil(0) && disputed.competing == .quietUntil(8_000_000_000_000))
+    try await offline.selection(
+      .quietUntil, profile: work, setting: disputed.choice, resolving: disputed)
+    try await offline.synchronize(.inbox, profile: work)
+    try await b.synchronize(.inbox, profile: work)
+    let confirmed = try await b.quietSelections(profile: work, profiles: [work])
+    #expect(confirmed.interruptions[work]?.choice == .quietUntil(0))
+    #expect(confirmed.interruptions[work]?.pending == false)
+    #expect(confirmed.schedule[.quietEnd]?.choice == .quietEnd(450))
     try await b.synchronize(.inbox, profile: "default")
     try await a.synchronize(.inbox, profile: "default")
     let (_, reopened, _) = fixture.device(reopening: store, cache: caches[0])
