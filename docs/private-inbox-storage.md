@@ -799,8 +799,12 @@ A permission error during cleanup is recorded separately from the original
 timeout. The runner waits up to two seconds after TERM, sends KILL while it
 still owns the group leader's PID, then allows five seconds to reap the leader
 and confirm the group is gone. An unconfirmed stop blocks a startup retry.
-Simulator shutdown and deletion each have a 90-second limit. Unconfirmed
-cleanup or failed deletion fails the job even when the suite passed.
+Simulator shutdown and deletion split the time left until minute 56, with a
+five-minute cap per command. The last four minutes of the verification step
+allow for process termination, DerivedData cleanup and command overhead.
+Unconfirmed cleanup or failed deletion fails the job even when the suite
+passed. If disposal fails before a retry, the runner still cleans the build
+directory and exits without starting another Simulator.
 
 The Native storage checks job runs the iPhone suite and uploads logs and result
 bundles from `artifacts/private-inbox/` even on failure. Check `progress.log`

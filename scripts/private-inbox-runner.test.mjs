@@ -91,7 +91,12 @@ for (const [name, builds, runs, expectedExit, hangBoot, denial] of [
     [[`Expectation failed\n${summary(56)}`, 0]],
     1,
   ],
-  ['accepts a positive test count', [''], [[summary(55), 0]], 0],
+  [
+    'allows slow simulator teardown after a passing suite',
+    [''],
+    [[summary(55), 'slow-teardown']],
+    0,
+  ],
   ['forwards credentials only to the test command', [''], [success], 0],
   [
     'cleans up without a writable progress log',
@@ -103,6 +108,12 @@ for (const [name, builds, runs, expectedExit, hangBoot, denial] of [
     'reports failed simulator deletion and still cleans DerivedData',
     [''],
     [[summary(56), 'no-delete']],
+    1,
+  ],
+  [
+    'stops after one failed deletion before a retry',
+    [''],
+    [[summary(0), 'no-delete']],
     1,
   ],
   ['retries a completed zero-test run', [''], [empty, success], 0],
@@ -207,6 +218,7 @@ if (command === 'xcodebuild') {
   record(args[args.indexOf('-destination') + 1]);
   const [output, code] = ${JSON.stringify(runs)}[prior.filter(a => a.startsWith('platform=')).length];
   console.log(output);
+  if (code === 'slow-teardown') process.exit(0);
   if (code === 'no-log' || code === 'no-delete') {
     fs.mkdirSync(path.join(probe, 'DerivedData'));
     if (code === 'no-log') {
@@ -243,7 +255,7 @@ if (command === 'node') {
     for (const command of ['df', 'ruby', 'node', 'xcrun', 'xcodebuild']) {
       writeFileSync(path.join(bin, command), stub, { mode: 0o755 });
     }
-    installWatchdogWrapper(bin, directory, denial);
+    installWatchdogWrapper(bin, directory, { denial, runs });
     const result = spawnSync(
       'zsh',
       ['-f', '-o', 'nobgnice', path.join(integration, 'test.zsh'), 'ios'],
@@ -324,7 +336,8 @@ if (command === 'node') {
   });
 }
 
-function installWatchdogWrapper(bin, directory, denial) {
+function installWatchdogWrapper(bin, directory, { denial, runs }) {
+  const slowTeardown = runs[0]?.[1] === 'slow-teardown';
   // Keep the real process tree. Inject Darwin's EPERM at the syscall boundary
   // after delivering KILL so the fault itself cannot strand the fixture.
   const shutdown = denial === 'shutdown';
@@ -358,6 +371,10 @@ runpy.run_path(sys.argv[0], run_name="__main__")
     path.join(bin, 'python3'),
     `#!/bin/zsh -f
 if [[ -n "\${TEST_RUNNER_SYNTHETIC:-}" ]]; then exit 90; fi
+# Simulate the hosted Keychain call’s 153s delay on both cleanup commands without sleeping.
+if ${slowTeardown} && [[ "$4" == shutdown-* || "$4" == delete ]]; then
+  argv[5]=$(( $5 - 153 ))
+fi
 if [[ "$4" == ${shutdown ? 'shutdown-1' : 'test-1'} && -f "${bin}/deny.py" ]]; then
   ${shutdown ? 'argv[5]=1' : ''}
   shift 2

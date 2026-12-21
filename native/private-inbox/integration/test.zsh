@@ -38,18 +38,21 @@ imap_server=''
 smtp_server=''
 dispose_device() {
   [[ -n "$owned_device" ]] || return 0
-  # Leave room for slow CoreSimulator calls within the ten-minute cleanup margin.
-  local outcome=0
-  if ! $stage_runner "shutdown-$attempt" 90 0 xcrun simctl shutdown "$owned_device"; then
+  # Split the time through minute 56, leaving four minutes for process stops,
+  # DerivedData cleanup and shell overhead. Cap each simctl call at five minutes.
+  local outcome=0 limit=$(( (verification_limit + 360 - SECONDS) / 2 ))
+  (( limit <= 300 )) || limit=300
+  if ! $stage_runner "shutdown-$attempt" "$limit" 0 xcrun simctl shutdown "$owned_device"; then
     print -u2 'Failed to shut down the storage simulator. Attempting deletion.'
     # Deletion can recover an already stopped device, but cannot prove a
     # timed-out shutdown command and its descendants are gone.
     grep -Eq " shutdown-$attempt (exited |process group stopped)" "$UNWIRED_STORAGE_PROBE/progress.log" || outcome=1
   fi
-  $stage_runner delete 90 0 xcrun simctl delete "$owned_device" || {
+  if ! $stage_runner delete "$limit" 0 xcrun simctl delete "$owned_device"; then
     print -u2 "Failed to delete the storage simulator $owned_device"
-    return 1
-  }
+    outcome=1
+  fi
+  # The exit trap must not spend the disposal budget again after a failed retry setup.
   owned_device=''
   return "$outcome"
 }
@@ -207,7 +210,7 @@ for attempt in 1 2; do
     exit 0
   fi
   if [[ "$platform" != macos && "$attempt" == 1 ]] && (( SECONDS < verification_limit )) && retryable_session; then
-    dispose_device
+    dispose_device || exit 1
     (( SECONDS < verification_limit )) || exit 1
     print -u2 'Storage test infrastructure failure. Retrying once on a fresh simulator.'
     continue
