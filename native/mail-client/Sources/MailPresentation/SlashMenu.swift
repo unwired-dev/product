@@ -6,7 +6,19 @@
   struct SlashMenu {
     struct Row: Equatable {
       let kind: Draft.Block.Kind?
-      let title, icon, marker: String
+      let title, marker: String
+      var icon: String = ""
+      var writing: WritingCommand?
+
+      var heading: String? {
+        if writing != nil { return nil }
+        return kind == nil ? "drafts.slashMenu.insert" : "drafts.slashMenu.basicBlocks"
+      }
+
+      func startsGroup(after previous: Row) -> Bool {
+        guard let writing, let prior = previous.writing else { return heading != previous.heading }
+        return !WritingCommand.groups.contains { $0.contains(writing) && $0.contains(prior) }
+      }
 
       func announcement(_ catalog: InterfaceCatalog) -> String {
         marker.isEmpty
@@ -21,7 +33,8 @@
     var caret: CGRect
     var highlight: Int?
 
-    init?(_ query: SlashQuery, catalog: InterfaceCatalog, caret: CGRect) {
+    init?(_ query: SlashQuery, writing: [WritingCommand], catalog: InterfaceCatalog, caret: CGRect)
+    {
       let blocks: [(Draft.Block.Kind, String, String)] = [
         (.paragraph, "textformat", ""), (.heading1, "H1", "#"), (.heading2, "H2", "##"),
         (.heading3, "H3", "###"), (.bulleted, "list.bullet", "-"),
@@ -30,12 +43,16 @@
       ]
       var options = blocks.map { kind, icon, marker in
         let key = kind == .paragraph ? "drafts.slashMenu.text" : "drafts.blocks." + kind.rawValue
-        return Row(kind: kind, title: catalog.text(key), icon: icon, marker: marker)
+        return Row(kind: kind, title: catalog.text(key), marker: marker, icon: icon)
       }
       options.append(
         Row(
-          kind: nil, title: catalog.text("drafts.slashMenu.attachFile"), icon: "paperclip",
-          marker: ""))
+          kind: nil, title: catalog.text("drafts.slashMenu.attachFile"), marker: "",
+          icon: "paperclip"))
+      for command in writing {
+        options.append(
+          Row(kind: nil, title: command.title(catalog), marker: "", writing: command))
+      }
       rows = options.filter { query.matches($0.title) }
       guard !rows.isEmpty else { return nil }
       self.query = query
@@ -55,10 +72,17 @@
       slash = nil
       let previous = draft.body
       let row = menu.rows[index]
+      if let command = row.writing, !writingCommands(removing: menu.query).contains(command) {
+        return
+      }
       edit { try menu.query.apply(to: &$0.body, kind: row.kind) }
       guard draft.body != previous else { return }
       editor.replace(body: previous, caret: menu.query.range.lowerBound)
-      if row.kind == nil { picking = true }
+      if let command = row.writing {
+        write(command, slash: true)
+      } else if row.kind == nil {
+        picking = true
+      }
     }
   }
 
@@ -101,15 +125,21 @@
         VStack(spacing: 0) {
           ForEach(menu.rows.indices, id: \.self) { i in
             let row = menu.rows[i]
-            if i == 0 || row.kind == nil {
-              if i > 0 { Divider().padding(.vertical, 6) }
-              Text(
-                catalog.text(
-                  row.kind == nil ? "drafts.slashMenu.insert" : "drafts.slashMenu.basicBlocks")
-              )
-              .font(.footnote).foregroundStyle(colors.secondary)
-              .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
-              .padding(.horizontal, 17).accessibilityAddTraits(.isHeader)
+            if i == 0 || row.startsGroup(after: menu.rows[i - 1]) {
+              if i > 0 {
+                if row.writing != nil {
+                  colors.separator.frame(height: 1).padding(.horizontal, MailSpacing.s)
+                    .padding(.vertical, 5)
+                } else {
+                  Divider().padding(.vertical, 6)
+                }
+              }
+              if let heading = row.heading {
+                Text(catalog.text(heading))
+                  .font(.footnote).foregroundStyle(colors.secondary)
+                  .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+                  .padding(.horizontal, 17).accessibilityAddTraits(.isHeader)
+              }
             }
             let selected = menu.highlight == i
             Button {
@@ -120,7 +150,8 @@
                   if row.icon.hasPrefix("H") {
                     Text(verbatim: row.icon).font(.caption.weight(.semibold))
                   } else {
-                    Image(systemName: row.icon).font(.subheadline)
+                    Image(systemName: row.writing?.symbol(in: scheme) ?? row.icon)
+                      .font(.subheadline)
                   }
                 }
                 .foregroundStyle(

@@ -771,13 +771,15 @@ form accessories, keyboards, status bar).
   the Mac's card at 1.15×, 23pt beneath the format bar, its marker 12/15 medium
   and its message 17/25. On the Mac a running request shows that card too, with
   its marker, a 16pt activity indicator and its text, and Cancel alone on its row
-  ([#3280](https://github.com/unwired-dev/product/issues/3280)). On iPhone and iPad the
-  results of Generate a Draft…, Suggest Reply and Translate to… use that same
-  tinted card ([iPhone](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3279-3393),
-  [iPad](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3280-7953));
-  until [#4377](https://github.com/unwired-dev/product/issues/4377) builds it, Draft
-  Translate keeps its rimmed panel there. It keeps that panel on the Mac. With an
-  expanded iPad reply, or the iPhone sheet with the keyboard hidden, the card
+  ([#3280](https://github.com/unwired-dev/product/issues/3280)). In the Swift composer on
+  [iPhone](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3556-2448)
+  and [iPad](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3556-10829),
+  every Writing tools request keeps the tinted card through progress, preview
+  and recovery. The language chooser stays available during translation and
+  after an unsupported pair. The whole preview scrolls with the Draft. Actions
+  follow the last line and stack when they no longer fit. Acceptance replaces
+  the card with a neutral Undo notice. The Mac keeps its rimmed Translate panel.
+  With an expanded iPad reply, or the iPhone sheet with the keyboard hidden, the card
   sits in the composer chrome the
   [#3258 frames](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=2832-2)
   draw ([iPhone](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=2832-540)).
@@ -1075,7 +1077,38 @@ decides for what cannot be customized in a provided control:
   slot cuts the sides off the `translate` symbol; the app draws the whole symbol at
   the slot's width. The owner accepted it on 2026-11-30
   ([#3217](https://github.com/unwired-dev/product/issues/3217)).
-- **Writing tools card buttons:** on iPhone and iPad the card's actions, such as
+- **Swift composer preview text:** on iPhone, SwiftUI can move one word to
+  the last line to avoid leaving a single word there. In the E2, L2 and
+  accessibility samples for [#4377](https://github.com/unwired-dev/product/issues/4377),
+  the last lines include “these languages”, “on Thursday” and “the rent”.
+  The line count, line spacing and positions of the actions stay the same.
+- **Swift composer menus:** the owner [approved the system menus](https://github.com/unwired-dev/product/issues/4377#issuecomment-7917168567)
+  on iPhone and iPad on 2026-12-21. SwiftUI controls their position, width,
+  row typography and scrolling above the keyboard.
+  - The language chooser opens over its button at y189 on iPhone and y179 on
+    iPad. The T1 frames put it below the button at y231 (3556:14233, 3556:14440)
+    and y216 (3556:19467, 3556:19704), respectively.
+  - Writing tools is about 250pt wide on iPhone (279:21233, 279:21622) and
+    225pt on iPad (295:53030, 295:53643). Both frames draw it 280pt wide.
+    SwiftUI leaves about 21pt between groups where the frames show an 11pt
+    divider. Single-line rows measure 42pt on iPhone and 38pt on iPad
+    against 44pt in the frames.
+    **Break into Paragraphs** wraps, and on iPhone with the keyboard open,
+    **Make More Neutral** scrolls into view.
+- **Swift Generate a Draft prompt:** the iPhone sheet uses the 156pt detent
+  from the [Light](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=279-22011)
+  and [Dark](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=279-22357)
+  frames. With the keyboard open, the system places its top at y369 on an
+  iPhone 16 Pro, 9pt above the frame, and dims the composer behind it.
+  The inset sheet scales content to 386/402 of its original width. Keep
+  the system headline and subheadline styles so they follow Dynamic Type.
+  At the default text size, the 17pt title appears at about 16.3pt and the
+  15pt prompt and Generate label at about 14.4pt. The
+  420 × 156pt iPad popover aligns with the Writing tools button, 3.5pt left of
+  the frames (295:54256, 295:54824). Both show Generate disabled until the
+  prompt has text, as [Draft assistance](docs/draft-assistance.md#behavior)
+  requires. Neither offers prompt history.
+- **Expo Writing tools card buttons:** on iPhone and iPad the card's actions, such as
   Edit Draft and Close, are SwiftUI buttons at the system's size, shape, fill and
   label type: about 50pt tall with a regular 17pt label, where the iPhone frames
   draw 44pt capsules with 15/20 semibold labels and the iPad frames 32.2pt

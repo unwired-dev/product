@@ -16,7 +16,9 @@ package struct DraftDetailCheck: Equatable, Sendable {
   package enum Kind: String, Sendable { case link, email, quote, date, time, amount, number }
   package enum Status: String, Sendable { case changed, uncertain, removed, added }
 
-  package struct Change: Equatable, Sendable {
+  package struct Change: Equatable, Sendable, Identifiable {
+    package enum ID: Hashable, Sendable { case original(Int), added(Int) }
+    package let id: ID
     package let kind: Kind
     package let status: Status
     package let original, result, label: String?
@@ -39,19 +41,20 @@ package struct DraftDetailCheck: Equatable, Sendable {
     var matches = Dictionary(grouping: after.indices.reversed()) { after[$0].key }
     var used = Set<Int>()
     var seen = Set<[UInt8]>()
-    var missing = [Detail]()
-    for detail in before {
+    var missing = [Int]()
+    for (index, detail) in before.enumerated() {
       if let index = matches[detail.key]?.popLast() {
         used.insert(index)
         if seen.insert(Array(detail.value.utf8)).inserted { kept.append(detail.value) }
       } else {
-        missing.append(detail)
+        missing.append(index)
       }
     }
     var others = Dictionary(grouping: after.indices.reversed().filter { !used.contains($0) }) {
       after[$0].kind
     }
-    for detail in missing {
+    for occurrence in missing {
+      let detail = before[occurrence]
       var replacement: String?
       var status = Status.removed
       if let index = others[detail.kind]?.popLast() {
@@ -61,13 +64,13 @@ package struct DraftDetailCheck: Equatable, Sendable {
       }
       changes.append(
         Change(
-          kind: detail.kind, status: status, original: detail.value,
+          id: .original(occurrence), kind: detail.kind, status: status, original: detail.value,
           result: replacement, label: detail.label))
     }
     for (index, detail) in after.enumerated() where !used.contains(index) {
       changes.append(
         Change(
-          kind: detail.kind, status: .added, original: nil,
+          id: .added(index), kind: detail.kind, status: .added, original: nil,
           result: detail.value, label: nil))
     }
   }

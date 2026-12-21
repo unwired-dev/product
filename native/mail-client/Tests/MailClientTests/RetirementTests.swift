@@ -32,6 +32,7 @@
     case originalBytes, attachmentRead, repeatedHeaders, scopedCID, remoteWithdrawal
     case composeResponse, finalEdit, staleSend, editorUndo
     case deviceConsent, localInput, stalePreview, installedTranslation, acceptedEdit
+    case capturedRange, hiddenDestination
     case draftRecovery, assetRecovery, draftConflict, deliveryRetention, draftReplay
     case atomicAdmission, syntheticHandoff, answerRetention, encryptedQueue, actionIsolation,
       pendingUndo, scopedSelection
@@ -312,6 +313,14 @@
         Scenario(
           test: Reference(assistance, "func assistanceRejectsStaleDraftAndUndo("),
           covers: [.stalePreview, .acceptedEdit]),
+        Scenario(
+          test: Reference(assistance, "func composerKeepsTheCapturedRangeAcrossRetry("),
+          covers: [.capturedRange, .stalePreview, .acceptedEdit]),
+        Scenario(
+          test: Reference(
+            "\(client)/Tests/MailClientTests/DraftDetailTests.swift",
+            "func rewriteComparesAppliedLinksAndPreservesOccurrences("),
+          covers: [.hiddenDestination]),
         Scenario(
           test: Reference(sync, "func losingAssignmentInvalidatesOldMailAndKeepsWinner("),
           covers: [.deviceConsent]),

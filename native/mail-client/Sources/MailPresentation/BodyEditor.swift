@@ -600,13 +600,20 @@ final class BodyEditor: NSObject {
         (typedSlash && query.text.isEmpty)
           || model.slash?.query.range.lowerBound == query.range.lowerBound
       else { model?.slash = nil; return }
-      model.slash = SlashMenu(query, catalog: catalog, caret: textView.caretRect(for: end))
+      model.slash = SlashMenu(
+        query, writing: model.writingCommands(removing: query), catalog: catalog,
+        caret: textView.caretRect(for: end))
       if typedSlash && query.text.isEmpty {
         AccessibilityNotification.Announcement(catalog.text("drafts.slashMenu.title")).post()
       }
     }
 
     func textViewDidChangeSelection(_ textView: UITextView) {
+      if let selection, !selection.isEmpty, let indices = Range(NSRange(selection), in: text) {
+        model?.selectedText = hasVisibleText(String(text[indices]))
+      } else {
+        model?.selectedText = nil
+      }
       guard let model, let menu = model.slash,
         text.utf8.elementsEqual(model.draft.body.text.utf8)
       else { return }
@@ -614,7 +621,12 @@ final class BodyEditor: NSObject {
       if selection != caret..<caret { model.slash = nil }
     }
 
-    func textViewDidEndEditing(_ textView: UITextView) { model?.slash = nil }
+    func textViewDidBeginEditing(_ textView: UITextView) { model?.editingBody = true }
+
+    func textViewDidEndEditing(_ textView: UITextView) {
+      model?.editingBody = false
+      model?.slash = nil
+    }
   }
 
   struct NativeBody: UIViewRepresentable {

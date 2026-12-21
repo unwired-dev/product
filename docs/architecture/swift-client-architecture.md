@@ -402,9 +402,12 @@ retires the shortcut to undo that replacement.
 The [synthetic cases](../../native/mail-client/Tests/MailClientTests/AssistanceTests.swift)
 and [hosted Keychain check](../../native/private-inbox/integration/SyncTests.swift)
 are separate from [physical qualification](../assistance-qualification.md).
-The interactive menus, review panels and changed-detail presentation belong to
-[#4290](https://github.com/unwired-dev/product/issues/4290) and
-[#4291](https://github.com/unwired-dev/product/issues/4291).
+On iPhone and iPad the [Writing tools menu](../../native/mail-client/Sources/MailPresentation/WritingTools.swift)
+and [slash menu](../../native/mail-client/Sources/MailPresentation/SlashMenu.swift)
+use the same commands. The session keeps the original range and retry input
+until the request ends. The [card](../../native/mail-client/Sources/MailPresentation/DraftReview.swift)
+shares the Draft's scroll view. Changing languages keeps the range, and each
+phase gets a new identity so an earlier button cannot accept a later result.
 Keep both maintained hosts, their TypeScript assistance and translation stores,
 Draft detail checks, bridge, corpus and tests for comparison and rollback through
 [#4295](https://github.com/unwired-dev/product/issues/4295).
@@ -1563,10 +1566,9 @@ decides whether a failed request keeps or drops the key on screen.
 iPhone and iPad, and
 [StorageModel](../../native/mail-client/Sources/MailPresentation/StorageModel.swift)
 holds its logic.
-[#4377](https://github.com/unwired-dev/product/issues/4377) adds the composer's
-assistance results and [#4378](https://github.com/unwired-dev/product/issues/4378) the
-pending and conflicting Quiet states. Those and the remaining
-[#4373](https://github.com/unwired-dev/product/issues/4373) Settings qualification block the
+The pending and conflicting Quiet states in [#4378](https://github.com/unwired-dev/product/issues/4378)
+and the remaining Settings qualification in [#4373](https://github.com/unwired-dev/product/issues/4373)
+block the
 [cutover](https://github.com/unwired-dev/product/issues/4294). While a device is pending,
 the approval code is available only in the active scene. Leaving the scene
 clears the Recovery Key entry. Sign In keeps the native Back control when
