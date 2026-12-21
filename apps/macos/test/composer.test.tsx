@@ -1966,8 +1966,16 @@ describe('composing Drafts', () => {
     );
     await press('New Message');
     expect(draftsOf(drafts.getSnapshot())[0]?.signaturePending).toBe(true);
-    await press('Try Again to add your signature');
     await fireEvent.changeText(screen.getByLabelText('Subject'), 'Unsigned');
+    await fireEvent.changeText(screen.getByLabelText('Message body'), 'Hello');
+    await press('Undo');
+    await press('Try Again to add your signature');
+    // Resolving an empty lookup must leave both sides of the edit history intact.
+    await press('Undo');
+    expect(screen.getByLabelText('Subject')).toHaveProp('value', '');
+    await press('Redo');
+    await press('Redo');
+    expect(screen.getByLabelText('Message body')).toHaveTextContent('Hello');
     await saveAndClose();
     // Swift must not attach a signature configured after the person saved this Draft.
     const [saved] = draftsOf(drafts.getSnapshot());

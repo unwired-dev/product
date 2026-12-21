@@ -114,6 +114,7 @@ export function DraftSignature({
   style,
   input,
   onChange,
+  onConfirmAbsent = onChange,
   onMove,
   onSettle,
   onFocusChange,
@@ -133,6 +134,8 @@ export function DraftSignature({
   readonly onChange: (next: Draft, word?: boolean) => void;
   // A caret move other than past typed text, which ends the typing step.
   readonly onMove: () => void;
+  // Editors with Draft history settle this lookup without recording an edit.
+  readonly onConfirmAbsent?: (next: Draft) => void;
   // Replace, Remove or Keep answered the banner a From change raised.
   readonly onSettle: () => void;
   readonly input?: RefObject<TextInputInstance | null>;
@@ -174,14 +177,24 @@ export function DraftSignature({
     }
     if (editable) {
       wanted.current = undefined;
-      onChange(withIdentitySignature(latest, result));
+      const commit =
+        result.signature === undefined ? onConfirmAbsent : onChange;
+      commit(withIdentitySignature(latest, result));
       // The read answers the From change, so later edits raise no banner.
       onSettle();
     } else {
       // Read while the Draft is paused: kept, past the attempt, until the Draft can change again.
       wanted.current = { connection: latest.connection, result };
     }
-  }, [identity, editable, getDraft, onChange, onSettle, offered]);
+  }, [
+    identity,
+    editable,
+    getDraft,
+    onChange,
+    onConfirmAbsent,
+    onSettle,
+    offered,
+  ]);
   // Reads the signatures again. Only this read adds one: the registration it publishes renders
   // before the next task, so a signature changed later in Settings never reaches this Draft.
   const retry = async () => {

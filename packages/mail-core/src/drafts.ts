@@ -1026,6 +1026,29 @@ export const signatureOffers = (opening: Draft) => {
     set: (draft: Draft, offer: string | undefined) => {
       offers.set(draft, offer);
     },
+    // A confirmed absence settles a lookup, not a user edit. Undo and Redo must
+    // retain their steps without reviving that lookup for the same sender.
+    confirmAbsent: (history: History<Draft>): History<Draft> => {
+      const { connection, from } = history.present;
+      const settle = (draft: Draft) => {
+        if (
+          !draft.signaturePending ||
+          draft.connection !== connection ||
+          draft.from !== from
+        ) {
+          return draft;
+        }
+        const { signaturePending: _, ...settled } = draft;
+        offers.set(settled, undefined);
+        return settled;
+      };
+      return {
+        ...history,
+        past: history.past.map(settle),
+        present: settle(history.present),
+        future: history.future.map(settle),
+      };
+    },
     carry,
     // Carries the banners from `previous` into `next`. A history remade in place, by a rebind or an
     // import, has only new Drafts, each where the one it remade stood, and keeps their banners. A

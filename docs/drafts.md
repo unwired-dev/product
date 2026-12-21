@@ -612,8 +612,10 @@ A connection whose signature this device cannot read is marked
 `signatureUnreadable` rather than shown as having none. A Draft created or
 switched to that identity with an unedited signature records `signaturePending`.
 Try Again clears the marker once it reads the signature or confirms there is
-none. The Swift composer also retries that lookup on reopen. It leaves earlier unsigned Drafts
-without the marker unchanged, since they may predate the first signature.
+none. A confirmed absence clears the marker for that sender across Undo and
+Redo without adding an edit. The Swift composer also retries the lookup on
+reopen. It leaves earlier unsigned Drafts without the marker unchanged, since
+they may predate the first signature.
 
 On the Mac, iPhone and iPad a New Message, reply or forward starts with its From identity's
 signature; a reply typed into a notification has none. The composer shows the

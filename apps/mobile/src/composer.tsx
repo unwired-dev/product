@@ -6891,6 +6891,10 @@ function Editor({
               onUndo={(again) => {
                 travel(again ? redo : undo);
               }}
+              onConfirmAbsent={() => {
+                commitHistory(offers.current.confirmAbsent);
+                update(historyNow.current.present);
+              }}
               onChange={(next, word) => {
                 change(next, word, 'signature');
               }}
