@@ -252,6 +252,37 @@ extension ComposerModel.Problem {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.dynamicTypeSize) private var typeSize
     @FocusState private var field: Draft.Field?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var promptText = ""
+    @State private var scroll = ScrollPosition(edge: .top)
+
+    private var regular: Bool { mobile?.compact == false && placement != .sheet }
+    private var review: AssistanceSession.Review? {
+      guard let review = model.review, review.phase != .prompt else { return nil }
+      return review
+    }
+
+    private var reviewInset: CGFloat {
+      guard let review else { return MailSpacing.m }
+      if regular { return 23 }
+      if case .preview(let preview) = review.phase, preview.details?.changes.isEmpty == false {
+        return MailSpacing.s
+      }
+      return MailSpacing.m
+    }
+
+    private func reviewChanged() {
+      guard let review else { return }
+      switch review.phase {
+      case .working, .prompt: break
+      case .preview:
+        AccessibilityNotification.Announcement(review.marker(catalog)).post()
+      default:
+        AccessibilityNotification.Announcement(review.message(catalog)).post()
+      }
+      if review.phase != .dropped { scroll.scrollTo(edge: .top) }
+    }
+
     private var draft: Draft { model.draft }
     private var title: String { model.title(in: placement, catalog: catalog) }
     private func label(_ name: String) -> String { catalog.text("drafts." + name) }
@@ -269,7 +300,12 @@ extension ComposerModel.Problem {
         }
     }
 
+    private var writingTools: some View {
+      WritingTools(model: model, catalog: catalog, promptText: $promptText, regular: regular)
+    }
+
     @ViewBuilder private var tools: some View {
+      if regular { writingTools }
       Button(label("assets.attachFile"), systemImage: "paperclip") { model.picking = true }
       Menu(label("actions"), systemImage: "ellipsis") {
         if !model.templates.isEmpty {
@@ -377,7 +413,7 @@ extension ComposerModel.Problem {
             if let mobile, UIDevice.current.userInterfaceIdiom == .pad {
               CommandInput(scene: mobile)
             }
-          }.padding(.horizontal)
+          }.padding(.horizontal).frame(minHeight: 44)
             .offset(
               y: mobile?.compact == true && UIDevice.current.userInterfaceIdiom == .pad ? 3 : 0)
         }
@@ -386,6 +422,10 @@ extension ComposerModel.Problem {
           VStack(alignment: .leading, spacing: 10) {
             if !draft.body.supportsNativeEditing {
               Text(label("unsupportedBody"))
+            }
+            if let review {
+              DraftReview(model: model, review: review, catalog: catalog, regular: regular)
+                .transition(.opacity)
             }
             NativeBody(editor: model.editor, label: label("body"))
               .anchorPreference(key: BodyAnchor.self, value: .bounds) { $0 }
@@ -431,8 +471,25 @@ extension ComposerModel.Problem {
             }
           }
           .textFieldStyle(.plain)
-          .padding(.horizontal, MailSpacing.xl).padding(.vertical, MailSpacing.m)
+          .padding(.horizontal, regular && review != nil ? 38 : MailSpacing.xl)
+          .padding(.top, reviewInset)
+          .padding(.bottom, MailSpacing.m)
+          .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: review?.id)
         }
+        .safeAreaInset(edge: .bottom, alignment: .trailing, spacing: 0) {
+          if !regular, model.slash == nil,
+            review == nil || (review?.phase == .applied && model.editingBody),
+            model.offersWriting
+          {
+            writingTools.buttonStyle(.glass).buttonBorderShape(.circle)
+              .padding(.trailing, MailSpacing.xl).padding(.vertical, MailSpacing.s)
+          }
+        }
+        .scrollPosition($scroll)
+        .onChange(of: model.review?.phase == .prompt) {
+          if model.review?.phase != .prompt { promptText = "" }
+        }
+        .onChange(of: review?.id) { reviewChanged() }
         .overlayPreferenceValue(BodyAnchor.self) { anchor in
           if let anchor, let menu = model.slash, !model.busy, !model.question {
             GeometryReader { proxy in

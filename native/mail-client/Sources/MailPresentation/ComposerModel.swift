@@ -29,6 +29,9 @@ import UniformTypeIdentifiers
   var picking = false
   #if os(iOS)
     var slash: SlashMenu?
+    var editingBody = false
+    // Nil is a caret. A nonempty range can contain only whitespace.
+    var selectedText: Bool?
   #else
     /// What the body's selection holds, for the format bar.
     struct BodyFormat: Equatable {
@@ -199,12 +202,12 @@ import UniformTypeIdentifiers
     assistance.cancel()
   }
 
-  var rewrite: AssistanceSession.Rewrite? { assistance?.rewrite }
+  var review: AssistanceSession.Review? { assistance?.draftReview }
 
   enum ReviewAction { case close, editDraft, retry, apply, undo }
 
-  func respond(to displayed: AssistanceSession.Rewrite, with action: ReviewAction) {
-    guard let assistance, let live = rewrite, live.id == displayed.id else { return }
+  func respond(to displayed: AssistanceSession.Review, with action: ReviewAction) {
+    guard let assistance, let live = review, live.id == displayed.id else { return }
     switch (action, live.phase) {
     case (.close, _): assistance.cancel()
     case (.editDraft, .failed(.clarification)):
@@ -214,15 +217,14 @@ import UniformTypeIdentifiers
       #else
         editor.view.becomeFirstResponder()
       #endif
-    case (.retry, .failed(.clarification)), (.retry, .failed(.ineligible)),
-      (.retry, .failed(.refused)), (.retry, .failed(.language)):
-      break
-    case (.retry, .failed), (.retry, .dropped), (.retry, .preview):
-      assist(.edit(live.tool))
+    case (.retry, .dropped):
+      if case .edit(let tool) = live.kind { assist(.edit(tool)) }
+    case (.retry, _):
+      assistance.continueDraft(draft, from: live)
     case (.apply, .preview(let preview)):
       let previous = draft.body
       accept(preview)
-      if draft.body != previous { assistance.applied(live.tool) }
+      if draft.body != previous { assistance.applied(live.kind) }
     case (.undo, .applied):
       guard let undo = editor.view.undoManager, undo.canUndo else { return }
       assistance.cancel()
