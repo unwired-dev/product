@@ -1101,6 +1101,20 @@ extension PrivateInboxTests {
     #expect(try editing.profile(local.id.rawValue) == "default")
     #expect(try editing.defaultSenders()["default"]?.address == address)
     _ = try await mailbox.read()
+    // A signature, like the default, must not invalidate an open Draft's access.
+    let signature = Draft.paragraphs("Thanks,\nMara")
+    let add = SessionCoordinator.SyncCommand.signature(
+      scope, address: address, body: signature, replacing: nil)
+    _ = try await session.synchronize(add, for: account)
+    let stored = try adapter.signature(scope, address: address)
+    #expect(try Draft.signature(from: #require(stored.text)) == signature)
+    #expect(try editing.profile(local.id.rawValue) == "default")
+    await #expect(throws: SyncFailure.changed) {
+      try await session.synchronize(add, for: account)
+    }
+    _ = try await session.synchronize(
+      .signature(scope, address: address, body: nil, replacing: stored.revision), for: account)
+    #expect(try adapter.signature(scope, address: address).text == nil)
     let saved = try #require(adapter.defaultSenders(account: account)["default"])
     #expect(saved.connection == local.id && saved.address == address)
     // Another device changed the default after Settings opened. Don't overwrite its choice.

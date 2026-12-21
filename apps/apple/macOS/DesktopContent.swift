@@ -1,5 +1,6 @@
 import AppKit
 import MailDomain
+import MailEngine
 import MailPresentation
 import SwiftUI
 
@@ -21,6 +22,7 @@ struct DesktopContent: View {
           Group {
             if let inbox = host.inbox {
               inbox.view { IsolatedDocument(rich: $0, fallback: $1, overrideZoom: inbox.zoom) }
+                .environment(current.writing.list(inbox.profile))
                 .task(id: current.version) {
                   await inbox.outgoing?.reload()
                   await inbox.refreshCollections()
@@ -385,7 +387,8 @@ private struct DesktopSettings: View {
   @AppStorage("UnwiredFitWideMessages") private var fitWide = true
   private let sections = [
     ("mailboxes", "at"), ("profiles", "rectangle.stack.person.crop"),
-    ("reading", "text.book.closed"), ("language", "translate"),
+    ("reading", "text.book.closed"), ("signatures", "signature"), ("templates", "doc.on.doc"),
+    ("appearance", "paintbrush"), ("language", "translate"),
   ]
   private var colors: MailColors { MailColors(scheme: scheme) }
 
@@ -623,7 +626,9 @@ private struct DesktopSettings: View {
   }
 
   @ViewBuilder private var groups: some View {
-    if selection == "language" {
+    if selection == "appearance" {
+      AppearancePage(catalog: catalog, regular: true, list: mail?.writing.list("default"))
+    } else if selection == "language" {
       group(catalog.text("language.title"), footer: catalog.text("language.detail")) {
         choice(
           catalog.text("language.title"),
@@ -640,7 +645,27 @@ private struct DesktopSettings: View {
         }
       }
     } else if let mail {
-      if selection == "profiles" {
+      if selection == "signatures" {
+        SignaturesPage(
+          model: mail.writing, catalog: catalog, regular: true,
+          identities: mail.connections.compactMap(WritingSettings.Identity.init)
+        ) { command in
+          #if REGISTRATION
+            guard let account = mail.connections.first?.id?.account else {
+              throw SessionFailure.unavailable
+            }
+            _ = try await ApplicationSession.shared.perform(in: host.window) {
+              try await $0.synchronize(command, for: account)
+            }
+          #endif
+        }.id(ObjectIdentifier(mail))
+      } else if selection == "templates" {
+        TemplatesPage(
+          model: mail.writing, catalog: catalog, regular: true,
+          profiles: mail.profiles.list.map { ($0.id, mail.profiles.name($0.id)) }
+        )
+        .id(ObjectIdentifier(mail))
+      } else if selection == "profiles" {
         profileGroups(mail)
       } else if selection == "reading" {
         readingGroups(mail)

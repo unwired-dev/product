@@ -862,12 +862,13 @@ extension DraftAccess {
 
 // These documents share Drafts' account, Profile-generation check and offline access rules.
 extension DraftAccess {
-  public enum Collection: Sendable { case searches, pins }
+  public enum Collection: Sendable { case searches, pins, templates }
 
   public func open(_ file: Collection) async throws -> (revision: Int, document: String?) {
     try await local { cache, owner in
       switch file {
       case .searches: try cache.openSavedSearchDocument(owner: owner)
+      case .templates: try cache.openMailTemplateDocument(owner: owner)
       case .pins: try cache.openPinDocument(owner: owner)
       }
     }
@@ -878,6 +879,9 @@ extension DraftAccess {
       switch file {
       case .searches:
         try cache.commitSavedSearchDocument(
+          owner: owner, expectedRevision: expected, document: document)
+      case .templates:
+        try cache.commitMailTemplateDocument(
           owner: owner, expectedRevision: expected, document: document)
       case .pins:
         try cache.commitPinDocument(owner: owner, expectedRevision: expected, document: document)
@@ -891,6 +895,7 @@ extension DraftAccess {
     try await remote { sync in
       switch file {
       case .searches: try await sync.readRecords(SavedSearchRecord.self, known: known)
+      case .templates: try await sync.readRecords(MailTemplateRecord.self, known: known)
       case .pins: try await sync.readRecords(PinsRecord.self, known: known)
       }
     }
@@ -904,6 +909,9 @@ extension DraftAccess {
       case .searches:
         try await sync.writeRecord(
           SavedSearchRecord(id: id, version: version, content: content), expected: expected)
+      case .templates:
+        try await sync.writeRecord(
+          MailTemplateRecord(id: id, version: version, content: content), expected: expected)
       case .pins:
         try await sync.writeRecord(
           PinsRecord(id: id, version: version, content: content), expected: expected)

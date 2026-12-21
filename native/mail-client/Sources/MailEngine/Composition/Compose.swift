@@ -33,13 +33,21 @@ extension Draft {
   }
 
   /// A Mail Template, identified by its stored ID because names can repeat.
-  public struct Template: Identifiable, Sendable {
+  public struct Template: Identifiable, Sendable, Equatable {
     public typealias ID = Identifier<Template>
     public let id: ID
     public let name, subject: String
     public let body: [Block]
 
-    public init(id: ID, name: String, subject: String, body: [Block]) throws {
+    public let pending, conflict: Bool
+    // Keep the original recipients for a conditional save, even though the editor only edits text.
+    var source: StoredTemplate?
+    var account: String?
+
+    public init(
+      id: ID, name: String, subject: String, body: [Block], pending: Bool = false,
+      conflict: Bool = false
+    ) throws {
       guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
         !body.isEmpty, body.allSatisfy({ $0.valid(tables: false, images: false) })
       else { throw DraftFailure.invalid }
@@ -47,6 +55,8 @@ extension Draft {
       self.name = name
       self.subject = subject
       self.body = body
+      self.pending = pending
+      self.conflict = conflict
     }
   }
 

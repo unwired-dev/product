@@ -27,7 +27,16 @@ final class UnwiredMac: NSObject, NSApplicationDelegate, NSWindowRestoration {
     app.run()
   }
 
+  static func applyAppearance(_ value: String?) {
+    switch value {
+    case "light": NSApp.appearance = NSAppearance(named: .aqua)
+    case "dark": NSApp.appearance = NSAppearance(named: .darkAqua)
+    default: NSApp.appearance = nil
+    }
+  }
+
   func applicationWillFinishLaunching(_ notification: Notification) {
+    Self.applyAppearance(UserDefaults.standard.string(forKey: "UnwiredAppearance"))
     #if PILOT_TESTING
       switch ProcessInfo.processInfo.environment["UNWIRED_MAC_APPEARANCE"] {
       case "light": NSApp.appearance = NSAppearance(named: .aqua)

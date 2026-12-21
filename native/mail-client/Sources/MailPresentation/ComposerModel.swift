@@ -15,7 +15,31 @@ import UniformTypeIdentifiers
 
   let session: DraftSession
   public var senders: [Draft.Sender]
-  let templates: [Draft.Template]
+  private let supplied: [Draft.Template]
+  private(set) var shelf: WritingSettings.Shelf?
+  var templates: [Draft.Template] { shelf?.templates ?? supplied }
+  private var signed: ((Draft.Sender) throws -> Draft.Sender)?
+  private(set) var signatureUnavailable = false
+
+  public func use(_ settings: WritingSettings, profile: String, connections: [InboxConnection]) {
+    signed = { try settings.signed($0, in: connections) }
+    let local = settings.shelf(profile)
+    shelf = local
+    Task { await local.load() }
+    if draft.signature == nil && draft.signatureEdit == .unedited {
+      let sender = Draft.Sender(connection: draft.connection, address: draft.from)
+      signatureUnavailable = (try? settings.signed(sender, in: connections)) == nil
+    }
+  }
+
+  func retrySignature() {
+    guard signatureUnavailable, let signed else { return }
+    let sender = Draft.Sender(connection: draft.connection, address: draft.from)
+    guard let value = try? signed(sender) else { return }
+    if draft.signatureEdit == .unedited { edit { $0.signature = value.signature } }
+    signatureUnavailable = false
+  }
+
   private let admit: (DraftRevision) async throws -> Void
   private struct Handoff {
     let prepare: () async throws -> Bool
@@ -154,7 +178,7 @@ import UniformTypeIdentifiers
     self.session = session
     openedID = session.value.id
     self.senders = senders
-    self.templates = templates
+    supplied = templates
     self.admit = admit
     self.expand = expand
     #if os(macOS)
@@ -259,16 +283,22 @@ import UniformTypeIdentifiers
 
   func choose(_ sender: Draft.Sender) {
     guard draft.connection != sender.connection || draft.from != sender.address else { return }
+    let resolved = try? signed?(sender) ?? sender
+    let sender = resolved ?? sender
     let old = draft
     let offer = offered
     edit { $0.changeSender(sender) }
     if draft.connection == sender.connection && draft.from == sender.address {
       undoSender(old, offer: offer)
-      offered = draft.signatureEdit != .kept && draft.signature != sender.signature ? sender : nil
+      signatureUnavailable = resolved == nil && draft.signatureEdit == .unedited
+      offered =
+        resolved != nil && draft.signatureEdit != .kept && draft.signature != sender.signature
+        ? sender : nil
     }
   }
 
   private func undoSender(_ old: Draft, offer: Draft.Sender?) {
+    let unavailable = signatureUnavailable
     editor.view.undoManager?.registerUndo(withTarget: self) { model in
       guard !model.busy, !model.closed, !model.detached else { return }
       model.undoSender(model.draft, offer: model.offered)
@@ -278,6 +308,7 @@ import UniformTypeIdentifiers
         $0.signature = old.signature
         $0.signatureEdit = old.signatureEdit
       }
+      model.signatureUnavailable = unavailable
       model.offered = offer
     }
   }

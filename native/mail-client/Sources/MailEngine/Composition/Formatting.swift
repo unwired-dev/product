@@ -6,6 +6,12 @@ package struct DraftLink: Equatable {
   package let range: Range<Int>
   package let text, destination: String
 
+  package init(range: Range<Int>, text: String, destination: String) {
+    self.range = range
+    self.text = text
+    self.destination = destination
+  }
+
   /// Whether a link can show this text: one line with no inline-image placeholder.
   package static func accepts(text: String) -> Bool {
     !text.allSatisfy(\.isWhitespace) && !text.contains(where: \.isNewline)
@@ -185,6 +191,7 @@ extension Array where Element == Draft.Block {
     if text.utf8.elementsEqual(link.text.utf8) { return body }
     guard DraftLink.accepts(text: text) else { throw DraftFailure.invalid }
     var run = body.typingStyle(at: link.range)
+    run.link = destination
     run.text = text
     var blocks = Draft.paragraphs(text)
     blocks[0].spans = [run]

@@ -1,0 +1,164 @@
+import Foundation
+import MailDomain
+import MailEngine
+import Observation
+
+/// Shared by the windows of one account. A Profile's shelf never supplies another Profile.
+@Observable public final class WritingSettings {
+  public struct Identity: Identifiable {
+    public let id: MailboxScope
+    public let address: String
+
+    public init?(_ connection: InboxConnection) {
+      guard connection.canSend, let scope = connection.id else { return nil }
+      id = scope
+      address = connection.address
+    }
+  }
+
+  public typealias Signature = (body: [Draft.Block]?, revision: Double?)
+  private let read: ((MailboxScope, String) throws -> (text: String?, revision: Double?))?
+  private let store: TemplateStore?
+  private var samples = [MailboxScope: Signature]()
+  @ObservationIgnored private var shelves = [String: Shelf]()
+  private let preferences: PreferenceStore
+  @ObservationIgnored private var lists = [String: ListSettings]()
+
+  public func list(_ profile: String) -> ListSettings {
+    #if os(macOS)
+      let profile = "default"
+    #endif
+    if let value = lists[profile] { return value }
+    let value = ListSettings(store: preferences, profile: profile)
+    lists[profile] = value
+    return value
+  }
+  public private(set) var signatureRevision = 0
+
+  public init(
+    preferences: PreferenceStore, templates: TemplateStore,
+    signature: @escaping (MailboxScope, String) throws -> (text: String?, revision: Double?)
+  ) {
+    self.preferences = preferences
+    read = signature
+    store = templates
+  }
+
+  /// Mock Mail Sessions have no registration.
+  public init(sample: PreferenceStore) {
+    preferences = sample
+    read = nil
+    store = nil
+  }
+
+  public func signature(_ identity: Identity) throws -> Signature {
+    guard let read else { return samples[identity.id] ?? (nil, nil) }
+    let value = try read(identity.id, identity.address)
+    return (try value.text.map(Draft.signature), value.revision)
+  }
+
+  public func save(
+    _ body: [Draft.Block]?, for identity: Identity, replacing revision: Double?,
+    perform: (SessionCoordinator.SyncCommand) async throws -> Void
+  ) async throws {
+    defer { signatureRevision += 1 }
+    if read != nil {
+      try await perform(
+        .signature(
+          identity.id, address: identity.address, body: body,
+          replacing: revision))
+    } else {
+      guard samples[identity.id]?.revision == revision else { throw SyncFailure.changed }
+      samples[identity.id] = (body, (revision ?? 0) + 1)
+    }
+  }
+
+  // Aliases do not inherit their mailbox's primary signature.
+  func signed(_ sender: Draft.Sender, in connections: [InboxConnection]) throws -> Draft.Sender {
+    guard
+      let mailbox = connections.first(where: {
+        $0.id?.connection.id == sender.connection && $0.address == sender.address
+      }), let identity = Identity(mailbox)
+    else { return sender }
+    return Draft.Sender(
+      connection: sender.connection, address: sender.address,
+      signature: try signature(identity).body)
+  }
+
+  public func signing(_ draft: Draft, in connections: [InboxConnection]) -> Draft {
+    var copy = draft
+    let sender = Draft.Sender(connection: draft.connection, address: draft.from)
+    if draft.signatureEdit == .unedited, let signed = try? signed(sender, in: connections) {
+      copy.signature = signed.signature
+    }
+    return copy
+  }
+
+  public func shelf(_ profile: String) -> Shelf {
+    if let shelf = shelves[profile] { return shelf }
+    let shelf = Shelf(profile: profile, store: store)
+    shelves[profile] = shelf
+    return shelf
+  }
+
+  public func refresh() async {
+    signatureRevision += 1
+    for list in lists.values { await list.load() }
+    for shelf in shelves.values { await shelf.refresh() }
+  }
+
+  @Observable public final class Shelf {
+    private let profile: String
+    private let store: TemplateStore?
+    public private(set) var templates = [Draft.Template]()
+    public private(set) var unavailable = false
+    public private(set) var loaded = false
+    private var reading = 0
+    // Keep an unsuccessful exit save with its original version until this account signs out.
+    public var unsaved: (original: Draft.Template, subject: String, body: [Draft.Block])?
+
+    fileprivate init(profile: String, store: TemplateStore?) {
+      self.profile = profile
+      self.store = store
+    }
+
+    public func load() async {
+      reading += 1
+      let request = reading
+      do {
+        let local = try await store?.templates(profile: profile) ?? templates
+        guard request == reading else { return }
+        templates = local
+        loaded = true
+        unavailable = false
+      } catch {
+        if request == reading && !Task.isCancelled { unavailable = true }
+      }
+    }
+
+    public func refresh() async {
+      // A refused publication keeps the local edit pending.
+      try? await store?.synchronize(profile: profile)
+      await load()
+    }
+
+    public func save(
+      name: String, subject: String, body: [Draft.Block], replacing original: Draft.Template?
+    ) async throws -> Draft.Template.ID {
+      let value = try Draft.Template(
+        id: original?.id ?? .unique(), name: name,
+        subject: subject, body: body)
+      if let store {
+        try await store.save(value, profile: profile, replacing: original)
+      } else if let original {
+        guard let index = templates.firstIndex(of: original) else { throw SyncFailure.changed }
+        templates[index] = value
+      } else {
+        templates.append(value)
+      }
+      await load()
+      Task { await refresh() }
+      return value.id
+    }
+  }
+}

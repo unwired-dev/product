@@ -489,3 +489,47 @@ private final class Receiver: URLProtocol, @unchecked Sendable {
   try restarted.setEnabled(true, observed: deleted)
   #expect(try restarted.state().deletion == .idle)
 }
+
+@Test @MainActor func settingsDocumentKeepsFormattingWhenInsertingAndReopening() throws {
+  let editor = SettingsDocument(Draft.paragraphs("Hello"))
+  editor.selection = .init(range: editor.text.startIndex..<editor.text.endIndex)
+  editor.toggle(.bold)
+  #expect(editor.blocks.first?.spans?.first?.marks == [.bold])
+  editor.selection = .init(insertionPoint: editor.text.endIndex)
+  editor.insert("First Name")
+  #expect(editor.blocks.text == "Hello{First Name}")
+  editor.selection = .init(range: editor.text.startIndex..<editor.text.endIndex)
+  editor.beginLink()
+  editor.destination = "https://example.test/"
+  editor.applyLink()
+  let text = String(decoding: try JSONEncoder().encode(editor.blocks), as: UTF8.self)
+  let restored = try Draft.signature(from: text)
+  #expect(restored.first?.spans?.first?.link == "https://example.test/")
+  #expect(restored.first?.spans?.first?.marks == [.bold])
+  #expect(throws: DraftFailure.invalid) {
+    try Draft.signature(from: #"[{"kind":"paragraph","spans":[],"extra":1}]"#)
+  }
+}
+
+#if os(macOS)
+  @Test(.timeLimit(.minutes(1))) @MainActor func previewLengthRetriesWithoutChangingReading()
+    async throws
+  {
+    let device = ScenarioPreferences()
+    let store = PreferenceStore(device, account: MacInboxFixture.personal.scope.account)
+    let list = WritingSettings(sample: store).list("default")
+    await list.load()
+    #expect(list.previewLines == 1)
+    device.refuseSave = true
+    list.choose(.previewLines(3))
+    #expect(list.previewLines == 3)
+    try await waitUntil { list.failed }
+    #expect(list.previewLines == 1)
+    device.refuseSave = false
+    list.retry()
+    try await waitUntil {
+      try await store.selection(.previewLines, profile: "default").choice == .previewLines(3)
+    }
+    #expect(try device.open(.reading, account: "account").document == nil)
+  }
+#endif

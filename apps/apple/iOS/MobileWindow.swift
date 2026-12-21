@@ -237,6 +237,7 @@
           } sheetGuard: {
             ComposerSheetGuard(close: $0)
           }
+          .environment(scene.writing?.list(scene.activeProfile))
           .id(ObjectIdentifier(scene))
         } else if unavailable && unlocked {
           inboxUnavailable
@@ -424,6 +425,7 @@
             connections: connections, drafts: runtime.drafts, outbox: runtime.outbox,
             catalog: session.catalog,
             preferences: PreferenceStore(adapter, account: first.scope.account),
+            writing: session.writingSettings(for: active.account, adapter: adapter),
             pins: try installation.pins(for: first.scope.account, using: adapter),
             savePDF: saveMessagePDF, transfer: { AppleRemoteImages() })
           scene?.updateDefaults(sending.values, revisions: sending.revisions)
@@ -439,7 +441,7 @@
             let offline: @Sendable () -> any RemoteImages = { OfflineImages() }
             scene = MobileScene(
               connections: mailboxes, drafts: Self.drafts, outbox: nil, catalog: catalog,
-              pins: Self.pins, settings: true, savePDF: saveMessagePDF,
+              writing: sampleWriting, pins: Self.pins, settings: true, savePDF: saveMessagePDF,
               transfer: Self.mode == nil ? nil : offline)
             if settings { scene?.account = true }
             if Self.mode == "offer" { offer = .gmail }

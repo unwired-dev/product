@@ -192,6 +192,10 @@ struct InboxFilter: Equatable {
     }
   }
 
+  public let writing: WritingSettings?
+  public var signatureIdentities: [WritingSettings.Identity] {
+    connections.compactMap(WritingSettings.Identity.init)
+  }
   let connections: [InboxConnection]
   let drafts: DraftRepository
   let catalog: InterfaceCatalog
@@ -441,7 +445,7 @@ struct InboxFilter: Equatable {
   public init(
     connections: [InboxConnection], drafts: DraftRepository, outbox: OutboxProcessor?,
     defaultSenders: [String: Draft.Sender] = [:], catalog: InterfaceCatalog,
-    preferences: PreferenceStore? = nil,
+    preferences: PreferenceStore? = nil, writing: WritingSettings? = nil,
     pins: MobilePins = MobilePins(), settings: Bool = false, savePDF: SavePDF? = nil,
     transfer: (@Sendable () -> any RemoteImages)? = nil
   ) {
@@ -450,6 +454,7 @@ struct InboxFilter: Equatable {
     self.pins = pins
     self.savePDF = savePDF
     self.preferences = preferences
+    self.writing = writing
     self.drafts = drafts
     self.outbox = outbox
     hasSettings = outbox != nil || settings
@@ -841,7 +846,8 @@ struct InboxFilter: Equatable {
           session = try await drafts.open(id: id, profile: profile, restoring: recovering)
         } else {
           guard let draft else { return }
-          let value = try await drafts.create(draft, profile: profile)
+          let signed = writing?.signing(draft, in: profileMailboxes) ?? draft
+          let value = try await drafts.create(signed, profile: profile)
           session = try await drafts.open(id: value.draft.id, profile: profile)
         }
         guard !retired else { return }
@@ -851,6 +857,9 @@ struct InboxFilter: Equatable {
         ) { [weak self] revision in
           guard let self, !retired, let outbox else { throw DraftFailure.unavailable }
           undo = try await outbox.admit(revision, profile: profile)
+        }
+        if let writing {
+          composer?.use(writing, profile: profile, connections: profileMailboxes)
         }
         composer?.mobileOwner = self
         composer?.onKeepEditing = { [weak self] in self?.pending = nil }

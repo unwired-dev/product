@@ -87,6 +87,7 @@ import Observation
                     needsSignIn: false)
                 }),
             startupProfile: "personal", places: storage.places, reading: sampleReading,
+            writing: sampleWriting,
             collections: storage)
           // The populated frames show two Saved Searches in Personal.
           if MacInboxFixture.seedsDrafts(for: scopes), let saved = created.collections["personal"],
@@ -226,6 +227,7 @@ import Observation
           }
           return InboxConnection(
             address: try windows.address(worker.scope), worker: worker,
+            canSend: try adapter.identity(in: worker.scope).canSend,
             assistance: session.assistance,
             readOnOpen: reading.readOnOpen
           ) {
@@ -238,6 +240,7 @@ import Observation
             refresh: refresh, connections: connections, identities: windows.identities,
             profiles: profiles, startupProfile: "default",
             places: windows.places, reading: reading,
+            writing: session.writingSettings(for: account, adapter: adapter),
             collections: try adapter.collections(account: account), assistance: session.assistance))
         refresh.drafts.adopt(unsaved)
         unsaved = []
@@ -293,6 +296,7 @@ import Observation
   let connections: [InboxConnection]
   let senders: MacSenders
   let profiles: MacProfiles
+  let writing: WritingSettings
   let reading: MarkReadSettings?
   private let fallback: String
   private var startupKey: String {
@@ -316,6 +320,7 @@ import Observation
     refresh: RefreshCoordinator, connections: [InboxConnection], identities: [MacIdentity],
     profiles: MacProfiles,
     startupProfile: String, places: MacWindowPlaces, reading: MarkReadSettings?,
+    writing: WritingSettings,
     collections: any CollectionOperations,
     assistance: AssistanceSettings? = nil
   ) {
@@ -326,6 +331,7 @@ import Observation
       connections: connections, identities: identities, outbox: refresh.outbox)
     self.profiles = profiles
     self.reading = reading
+    self.writing = writing
     fallback = startupProfile
     self.places = places
     self.assistance = assistance
@@ -411,7 +417,9 @@ import Observation
       let sender = Draft.Sender(connection: message.connection, address: message.from)
       // An address that cannot send now still opens, and From explains why Send is blocked.
       guard senders.recognized(in: owner).contains(sender) else { throw DraftFailure.unavailable }
-      draft = try await refresh.drafts.create(message, profile: owner).draft
+      draft = try await refresh.drafts.create(
+        writing.signing(message, in: connections), profile: owner
+      ).draft
       restoring = false
     }
     let editor = try await refresh.drafts.open(id: draft.id, profile: owner, restoring: restoring)
@@ -435,6 +443,7 @@ import Observation
       for target in targets { target.inbox?.outgoing?.admitted(entry) }
     }
     let catalog = UnwiredMac.shared.catalog
+    composer.use(writing, profile: owner, connections: connections)
     composer.senderMenu = (
       { [profiles] in profiles.name(owner) }, { [senders] in senders.detail($0, catalog: catalog) }
     )

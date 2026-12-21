@@ -253,6 +253,7 @@ struct MailWindow<Document: View, Settings: View>: View {
   #endif
 
   private var colors: MailColors { MailColors(scheme: scheme) }
+  @Environment(ListSettings.self) private var listSettings: ListSettings?
   private var text: MailType { scale == 1 ? .standard : .ipadList }
   /// The selection always names one of `connections`, which a window never changes.
   private var current: InboxConnection {
@@ -371,6 +372,7 @@ struct MailWindow<Document: View, Settings: View>: View {
       }
     }
     .tint(colors.primary)
+    .task(id: listSettings.map(ObjectIdentifier.init)) { await listSettings?.load() }
     #if os(iOS)
       .onReceive(
         NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)
@@ -978,7 +980,15 @@ struct MailWindow<Document: View, Settings: View>: View {
     var strongSender = model.loadedQuery == "" && (message.unread || compact)
     let selected = !compact && model.selection == row.id
     let dot: CGFloat = compact ? 9 : 8 * scale
-    let rowHeight: CGFloat = scale > 1 && !selected && separator ? 69 : 68
+    #if os(iOS)
+      let dense = listSettings?.choice == .density(.compact)
+      let previewLines = type.isAccessibilitySize && !dense ? 2 : 1
+      let rowHeight: CGFloat = dense ? 60 : (scale > 1 && !selected && separator ? 69 : 68)
+    #else
+      let dense = false
+      let previewLines = listSettings?.previewLines ?? 1
+      let rowHeight: CGFloat = previewLines == 0 ? 51 : 68
+    #endif
     var label = catalog.rowLabel(message)
     #if os(iOS)
       if mobile?.searching == true && UIDevice.current.userInterfaceIdiom == .phone {
@@ -1044,11 +1054,13 @@ struct MailWindow<Document: View, Settings: View>: View {
           }
           .frame(minHeight: compact ? 22 : nil)
           resultText(message.subject).frame(minHeight: compact ? 20 : nil)
+            .lineLimit(dense || type.isAccessibilitySize ? nil : 1)
           let preview = resultText(
             message.preview, match: selected ? colors.accentOnFill : colors.primary
           )
           .foregroundStyle(selected ? colors.accentOnFill : colors.secondary)
           .frame(minHeight: compact ? 20 : nil)
+          .lineLimit(previewLines)
           #if os(iOS)
             if mailbox != nil || pinned {
               let layout =
@@ -1068,7 +1080,7 @@ struct MailWindow<Document: View, Settings: View>: View {
               preview
             }
           #else
-            preview
+            if previewLines > 0 { preview }
           #endif
         }
         .font(compact ? .subheadline : text.body)
@@ -1078,8 +1090,10 @@ struct MailWindow<Document: View, Settings: View>: View {
       .fontWeight(.regular)
       .padding(.leading, compact ? 2 : MailSpacing.s * scale)
       .padding(.trailing, compact ? 0 : MailSpacing.m * scale)
-      .padding(.vertical, compact ? MailSpacing.m : 7 * scale)
-      .frame(minHeight: compact ? 97 : rowHeight * scale)
+      .padding(
+        .vertical, compact ? (dense ? MailSpacing.s : MailSpacing.m) : (dense ? 4 : 7) * scale
+      )
+      .frame(minHeight: compact ? (dense ? 82 : 97) : rowHeight * scale)
       .background(
         selected ? colors.accent : .clear,
         in: RoundedRectangle(cornerRadius: MailRadius.row * scale)

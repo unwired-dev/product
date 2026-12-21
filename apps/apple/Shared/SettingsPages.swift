@@ -1,0 +1,537 @@
+#if REGISTRATION || PILOT_TESTING || os(macOS)
+  import MailDomain
+  import MailEngine
+  import MailPresentation
+  import SwiftUI
+
+  private struct Card<Content: View>: View {
+    let title: String
+    let regular: Bool
+    var footer: String?
+    @ViewBuilder let content: Content
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+      let colors = MailColors(scheme: scheme)
+      VStack(alignment: .leading, spacing: regular ? 8 : 10) {
+        #if os(iOS)
+          accountGroup(title, regular: regular) { content }
+        #else
+          Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(colors.secondary)
+            .frame(height: 24, alignment: .bottom).padding(.leading, MailSpacing.m)
+            .accessibilityAddTraits(.isHeader)
+          VStack(spacing: 0) { content }
+            .padding(.horizontal, MailSpacing.m)
+            .background(colors.quiet, in: .rect(cornerRadius: MailRadius.card))
+        #endif
+        if let footer {
+          Text(footer).foregroundStyle(colors.secondary)
+            #if os(iOS)
+              .font(regular ? .footnote : .subheadline).padding(.horizontal, regular ? 14 : 16)
+            #else
+              .font(.subheadline).padding(.leading, MailSpacing.m)
+            #endif
+        }
+      }
+    }
+  }
+
+  private struct Choice: View {
+    let title: String
+    let regular: Bool
+    var detail: String?
+    var selected: Bool?
+    let action: () -> Void
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+      Button(action: action) {
+        #if os(iOS)
+          SettingsRow(title: title, detail: regular ? nil : detail, regular: regular) {
+            if let selected {
+              if selected { Image(systemName: "checkmark").accessibilityHidden(true) }
+            } else {
+              Disclosure(value: regular ? detail : nil, regular: regular)
+            }
+          }
+        #else
+          HStack {
+            Text(title)
+            Spacer()
+            if let detail { Text(detail).foregroundStyle(MailColors(scheme: scheme).secondary) }
+            if selected != false {
+              Image(systemName: selected == nil ? "chevron.right" : "checkmark")
+                .foregroundStyle(MailColors(scheme: scheme).secondary).accessibilityHidden(true)
+            }
+          }.frame(minHeight: 40).contentShape(.rect)
+        #endif
+      }.buttonStyle(.plain).accessibilityAddTraits(selected == true ? .isSelected : [])
+    }
+  }
+
+  struct AppearancePage: View {
+    let catalog: InterfaceCatalog
+    let regular: Bool
+    let list: ListSettings?
+    @AppStorage("UnwiredAppearance") private var appearance = "system"
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+      #if os(iOS)
+        let detail = "appearance.iosDetail"
+      #else
+        let detail = "appearance.detail"
+      #endif
+      Card(title: catalog.text("appearance.title"), regular: regular, footer: catalog.text(detail))
+      {
+        ForEach(["light", "dark", "system"], id: \.self) { value in
+          if value != "light" { Divider() }
+          Choice(
+            title: catalog.text("appearance." + value), regular: regular,
+            selected: appearance == value
+          ) {
+            appearance = value
+            #if os(macOS)
+              UnwiredMac.applyAppearance(value)
+            #endif
+          }
+        }
+      }
+      if let list {
+        Group {
+          #if os(iOS)
+            Card(
+              title: catalog.text("listDensity.title"), regular: regular,
+              footer: catalog.text("listDensity.footer")
+            ) {
+              ForEach([PreferenceStore.Choice.Density.comfortable, .compact], id: \.self) { value in
+                if value == .compact { Divider() }
+                Choice(
+                  title: catalog.text("listDensity." + value.rawValue), regular: regular,
+                  selected: list.choice == .density(value)
+                ) { list.choose(.density(value)) }
+              }
+            }
+          #else
+            Card(
+              title: catalog.text("previewLines.group"), regular: regular,
+              footer: catalog.text("previewLines.footer")
+            ) {
+              Picker(
+                catalog.text("previewLines.title"),
+                selection: Binding(
+                  get: { list.previewLines }, set: { list.choose(.previewLines($0)) }
+                )
+              ) {
+                ForEach(0...3, id: \.self) { count in
+                  Text(
+                    count == 0
+                      ? catalog.text("previewLines.none")
+                      : catalog.text("previewLines.lines", count: count)
+                  ).tag(count)
+                }
+              }.frame(minHeight: 40)
+            }
+          #endif
+        }.disabled(list.choice == nil).task { await list.load() }
+        if list.failed {
+          Text(catalog.text("markRead.saveFailed"))
+          Button(catalog.text("common.retry"), action: list.retry)
+        } else if list.pending {
+          Text(catalog.text("markRead.waiting")).foregroundStyle(
+            MailColors(scheme: scheme).secondary)
+        }
+      }
+    }
+  }
+
+  private struct DocumentEditor: View {
+    @Bindable var document: SettingsDocument
+    let catalog: InterfaceCatalog
+    let label: String
+    let regular: Bool
+    let signature: Bool
+    @Binding var linking: Bool
+    var commit: () -> Void = {}
+    @Environment(\.colorScheme) private var scheme
+    @FocusState private var focused: Bool
+
+    var body: some View {
+      let colors = MailColors(scheme: scheme)
+      if signature {
+        HStack(spacing: MailSpacing.s) {
+          ForEach([Draft.Span.Mark.bold, .italic, .underline], id: \.self) { mark in
+            Button(catalog.text("drafts.marks." + mark.rawValue), systemImage: mark.rawValue) {
+              document.toggle(mark)
+              commit()
+            }
+          }
+          Button(catalog.text("drafts.link.add"), systemImage: "link") {
+            document.beginLink()
+            linking = true
+          }
+          Spacer()
+        }.labelStyle(.iconOnly).buttonStyle(.borderless)
+          .frame(minHeight: 44)
+      }
+      TextEditor(text: $document.text, selection: $document.selection)
+        .focused($focused)
+        .scrollContentBackground(.hidden).accessibilityLabel(label)
+        .padding(MailSpacing.s)
+        .frame(minHeight: regular ? 100 : 138)
+        .background(colors.content, in: .rect(cornerRadius: MailRadius.control))
+        .overlay {
+          RoundedRectangle(cornerRadius: MailRadius.control).stroke(colors.separator)
+        }
+        .onChange(of: focused) { if !focused && !linking { commit() } }
+        .alert(
+          catalog.text(document.linked ? "drafts.link.edit" : "drafts.link.add"),
+          isPresented: $linking
+        ) {
+          TextField(catalog.text("drafts.link.text"), text: $document.linkText)
+          TextField(catalog.text("drafts.link.destination"), text: $document.destination)
+          Button(catalog.text("drafts.link.apply")) {
+            document.applyLink(); commit()
+          }
+          .disabled(!document.validLink)
+          if document.linked {
+            Button(catalog.text("drafts.link.remove"), role: .destructive) {
+              document.applyLink(removing: true)
+              commit()
+            }
+          }
+          Button(catalog.text("common.cancel"), role: .cancel) {}
+        }
+    }
+  }
+
+  struct SignaturesPage: View {
+    let model: WritingSettings
+    let catalog: InterfaceCatalog
+    let regular: Bool
+    let identities: [WritingSettings.Identity]
+    let perform: (SessionCoordinator.SyncCommand) async throws -> Void
+    @State private var selected: WritingSettings.Identity?
+    @State private var original: WritingSettings.Signature?
+    @State private var document = SettingsDocument(Draft.paragraphs(""))
+    @State private var linking = false
+    @State private var failed = false
+    @State private var saving = false
+
+    var body: some View {
+      Card(title: catalog.text("settings.destinations.signatures"), regular: regular) {
+        if identities.isEmpty { Text(catalog.text("signatures.noIdentities")).padding(.vertical) }
+        ForEach(identities) { identity in
+          if identities.first?.id != identity.id { Divider() }
+          let value = try? model.signature(identity)
+          let preview = value?.body?.text.split(whereSeparator: \.isNewline).first.map(String.init)
+          Choice(
+            title: identity.address, regular: regular,
+            detail: preview
+              ?? catalog.text(value == nil ? "drafts.signature.unreadable" : "signatures.none")
+          ) {
+            save(selecting: identity)
+          }
+        }
+      }.disabled(saving)
+        .onChange(of: identities.map(\.id), initial: true) {
+          if !identities.contains(where: { $0.id == selected?.id }) { select(identities.first) }
+        }
+        .onChange(of: model.signatureRevision) {
+          if !saving && !dirty { select(selected) }
+        }
+      if let selected, original != nil {
+        let title = catalog.text("signatures.edit", values: ["address": selected.address])
+        Card(title: title, regular: regular) {
+          DocumentEditor(
+            document: document, catalog: catalog, label: title, regular: regular,
+            signature: true, linking: $linking
+          ) { save() }
+          Button(catalog.text("signatures.delete"), role: .destructive) {
+            document = SettingsDocument(Draft.paragraphs(""))
+            save()
+          }.frame(minHeight: 44)
+        }.disabled(saving).onDisappear { save() }
+      }
+      if failed {
+        Text(catalog.text("signatures.changeFailed"))
+        Button(catalog.text("common.retry")) { if dirty { save() } else { select(selected) } }
+      }
+    }
+
+    private func select(_ identity: WritingSettings.Identity?) {
+      selected = identity
+      original = identity.flatMap { try? model.signature($0) }
+      failed = identity != nil && original == nil
+      document = SettingsDocument(original?.body ?? Draft.paragraphs(""))
+    }
+
+    private var value: [Draft.Block]? {
+      document.blocks.text.allSatisfy(\.isWhitespace) ? nil : document.blocks
+    }
+    private var dirty: Bool { original?.body != value }
+
+    private func save(selecting next: WritingSettings.Identity? = nil) {
+      guard !saving else { return }
+      guard let selected, let original, dirty else {
+        if let next { select(next) }
+        return
+      }
+      saving = true
+      let body = value
+      Task {
+        defer { saving = false }
+        do {
+          try await model.save(body, for: selected, replacing: original.revision, perform: perform)
+          if let next {
+            select(next)
+          } else {
+            self.original = try model.signature(selected)
+            failed = false
+          }
+        } catch {
+          if let latest = try? model.signature(selected) { self.original = latest }
+          failed = true
+        }
+      }
+    }
+  }
+
+  struct TemplatesPage: View {
+    let model: WritingSettings
+    let catalog: InterfaceCatalog
+    let regular: Bool
+    let profiles: [(id: String, name: String)]
+    @State private var shelf: WritingSettings.Shelf?
+    @State private var original: Draft.Template?
+    @State private var document = SettingsDocument(Draft.paragraphs(""))
+    @State private var subject = ""
+    @State private var name = ""
+    @State private var creating: WritingSettings.Shelf?
+    @State private var linking = false
+    @State private var saving = false
+    @State private var next: (() -> Void)?
+    @State private var removed = false
+    @State private var error: String?
+    @Environment(\.colorScheme) private var scheme
+    private var colors: MailColors { MailColors(scheme: scheme) }
+
+    var body: some View {
+      VStack(spacing: regular ? 20 : 24) {
+        ForEach(profiles, id: \.id) { profile in
+          let local = model.shelf(profile.id)
+          let title =
+            profiles.count == 1 ? catalog.text("settings.destinations.templates") : profile.name
+          Card(title: title, regular: regular) {
+            ForEach(local.templates) { item in
+              if item.id != local.templates.first?.id { Divider() }
+              Choice(
+                title: item.name, regular: regular,
+                detail: item.pending ? catalog.text("markRead.waiting") : nil
+              ) {
+                leave { select(item, in: local) }
+              }
+            }
+            if local.unavailable {
+              Text(catalog.text("drafts.templates.unavailable"))
+              Button(catalog.text("common.retry")) { Task { await local.load() } }
+            } else if local.loaded && local.templates.isEmpty {
+              Text(catalog.text("templates.none")).foregroundStyle(colors.secondary)
+                .frame(minHeight: 44)
+            }
+            if local.loaded && (shelf !== local || original == nil) {
+              newButton(local).frame(minHeight: 44)
+            }
+          }.disabled(saving)
+        }
+      }
+      .task(id: profiles.map(\.id)) {
+        if let shelf, !profiles.contains(where: { model.shelf($0.id) === shelf }) {
+          self.shelf = nil
+          original = nil
+        }
+        for profile in profiles {
+          let local = model.shelf(profile.id)
+          await local.load()
+          if let kept = local.unsaved, !dirty {
+            select(kept.original, in: local)
+          } else if original == nil, let first = local.templates.first {
+            select(first, in: local)
+          }
+        }
+      }
+      .onChange(of: shelf?.templates) {
+        guard let original, let shelf, !dirty, !saving else { return }
+        select(shelf.templates.first { $0.id == original.id } ?? shelf.templates.first, in: shelf)
+      }
+      .alert(
+        catalog.text("templates.new"),
+        isPresented: Binding(
+          get: { creating != nil }, set: { if !$0 { creating = nil } }
+        ), presenting: creating
+      ) { target in
+        TextField(catalog.text("drafts.templates.name"), text: $name)
+        Button(catalog.text("templates.new")) { create(in: target) }
+          .disabled(name.allSatisfy(\.isWhitespace))
+        Button(catalog.text("common.cancel"), role: .cancel) {}
+      }
+      if let original, let shelf {
+        Card(
+          title: catalog.text("templates.edit", values: ["name": original.name]), regular: regular
+        ) {
+          VStack(alignment: .leading, spacing: MailSpacing.s) {
+            if regular { hint }
+            HStack {
+              Text(catalog.text("templates.subject")).foregroundStyle(colors.secondary)
+              TextField(catalog.text("templates.subject"), text: $subject)
+                .textFieldStyle(.plain)
+            }.frame(minHeight: regular ? 32 : 52)
+            DocumentEditor(
+              document: document, catalog: catalog,
+              label: catalog.text("templates.body", values: ["name": original.name]),
+              regular: regular, signature: false, linking: $linking)
+            if !regular { hint }
+            if regular {
+              ViewThatFits(in: .horizontal) {
+                HStack {
+                  newButton(shelf); link; variables; Spacer(); saveButton
+                }
+                VStack {
+                  newButton(shelf); link; variables; saveButton
+                }
+              }
+            } else {
+              variables
+              Divider()
+              link
+              Divider()
+              newButton(shelf)
+            }
+          }.padding(.vertical, MailSpacing.m)
+        }
+        .disabled(saving)
+        .onDisappear { if dirty { save() } }
+        .alert(
+          catalog.text("templates.saveQuestion", values: ["name": original.name]),
+          isPresented: Binding(get: { next != nil }, set: { if !$0 { next = nil } }),
+          presenting: next
+        ) { action in
+          Button(catalog.text("drafts.saveAction")) { save(then: action) }
+          Button(catalog.text("drafts.dontSave"), role: .destructive) {
+            shelf.unsaved = nil
+            select(shelf.templates.first { $0.id == original.id }, in: shelf)
+            action()
+          }
+          Button(catalog.text("common.cancel"), role: .cancel) {}
+        } message: { _ in
+          Text(catalog.text("templates.saveQuestionDetail"))
+        }
+        if !regular { saveButton }
+      }
+      if let error { Text(catalog.text(error)).foregroundStyle(colors.destructive) }
+    }
+
+    private var hint: some View {
+      Text(catalog.text("templates.hint")).font(.subheadline).foregroundStyle(colors.secondary)
+    }
+    private var saveButton: some View {
+      Button(catalog.text("drafts.templates.save")) { save() }
+        .buttonStyle(.borderedProminent).disabled(!dirty || saving)
+        .frame(maxWidth: regular ? nil : .infinity, minHeight: 44)
+    }
+    private func newButton(_ target: WritingSettings.Shelf) -> some View {
+      Button(catalog.text("templates.new"), systemImage: "plus") {
+        leave {
+          name = ""; creating = target
+        }
+      }.frame(minHeight: 44)
+    }
+    private var link: some View {
+      Button(catalog.text("templates.addLink"), systemImage: "link") {
+        document.beginLink()
+        linking = true
+      }.frame(minHeight: 44)
+    }
+    private var variables: some View {
+      Menu(catalog.text("templates.insertVariable"), systemImage: "curlybraces") {
+        ForEach(
+          ["First Name", "Full Name", "My Name", "Profile Email", "Today’s Date"], id: \.self
+        ) {
+          variable in Button(variable) { document.insert(variable) }
+        }
+      }.fixedSize().frame(minHeight: 44)
+    }
+
+    private var dirty: Bool {
+      guard let original else { return false }
+      return original.subject != subject || original.body != document.blocks
+    }
+
+    private func leave(_ action: @escaping () -> Void) {
+      if dirty { next = action } else { action() }
+    }
+
+    private func select(_ item: Draft.Template?, in local: WritingSettings.Shelf) {
+      shelf = local
+      removed = false
+      if let kept = local.unsaved, kept.original.id == item?.id {
+        original = kept.original
+        subject = kept.subject
+        document = SettingsDocument(kept.body)
+        error = "templates.notSavedDetail"
+        return
+      }
+      original = item
+      subject = item?.subject ?? ""
+      document = SettingsDocument(item?.body ?? Draft.paragraphs(""))
+      error = nil
+    }
+
+    private func create(in target: WritingSettings.Shelf) {
+      saving = true
+      let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
+      Task {
+        defer { saving = false }
+        do {
+          let id = try await target.save(
+            name: title, subject: "", body: Draft.paragraphs(""),
+            replacing: nil)
+          select(target.templates.first { $0.id == id }, in: target)
+        } catch { self.error = "templates.newNotSaved" }
+      }
+    }
+
+    private func save(then action: (() -> Void)? = nil) {
+      guard !saving, let original, let shelf else { return }
+      saving = true
+      let body = document.blocks
+      let title = subject
+      Task {
+        defer { saving = false }
+        do {
+          let id = try await shelf.save(
+            name: original.name, subject: title, body: body,
+            replacing: removed ? nil : original)
+          shelf.unsaved = nil
+          select(shelf.templates.first { $0.id == id }, in: shelf)
+          action?()
+        } catch SyncFailure.changed {
+          await shelf.load()
+          shelf.unsaved = (original, title, body)
+          if shelf.unavailable {
+            error = "templates.notSavedDetail"
+          } else if let current = shelf.templates.first(where: { $0.id == original.id }) {
+            self.original = current
+            error = "templates.changedElsewhere"
+          } else {
+            removed = true
+            error = "templates.removedElsewhere"
+          }
+        } catch {
+          shelf.unsaved = (original, title, body)
+          self.error = "templates.notSavedDetail"
+        }
+      }
+    }
+  }
+#endif
