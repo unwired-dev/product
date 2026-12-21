@@ -28,6 +28,7 @@ public actor SearchCoordinator {
     case rescan(MailboxScope)
     case settled(UUID)
     case snapshot(MailboxWorker.Snapshot)
+    case peer(MailboxProjection.Coverage)
     case older(MailboxProjection.Page)
   }
 
@@ -653,6 +654,22 @@ extension SearchCoordinator {
     guard !sources.isEmpty else { throw MailboxFailure.unavailable }
     try await withThrowingTaskGroup(of: Void.self) { group in
       defer { group.cancelAll() }
+      var others = [MailboxScope: MailboxProjection.Coverage]()
+      #if os(macOS)
+        // Keep these subscriptions out of sources: a narrowed folder must never show
+        // another connection's rows. Device removal still invalidates every window.
+        for worker in peers {
+          group.addTask { [profile] in
+            do {
+              let inbox = try await worker.open(profile: profile)
+              for await snapshot in inbox.snapshots { sink.yield(.peer(snapshot.coverage)) }
+              await worker.close(inbox)
+            } catch MailboxFailure.deviceRevoked {
+              sink.yield(.peer(.init(scope: worker.scope, failure: .deviceRevoked)))
+            } catch {}
+          }
+        }
+      #endif
       var subscribed = Set<UUID>()
       var pages = max(0, initialPages)
       for await update in updates {
@@ -661,6 +678,10 @@ extension SearchCoordinator {
         let reload: [MailboxScope]
         var changed: MailboxScope?
         switch update {
+        case .peer(let status):
+          if status.failure == .deviceRevoked { throw await revoke() }
+          others[status.scope] = status
+          reload = []
         case .settled(let id):
           refreshes.removeValue(forKey: id)?.resume()
           continue
@@ -731,6 +752,7 @@ extension SearchCoordinator {
         guard parts.count == shown.count else { continue }
         current = MailboxProjection(
           parts: shown.compactMap { parts[$0.scope] }, subscription: token, pages: pages)
+        current.otherConnections = peers.compactMap { others[$0.scope] }
         // Paging can bring the open message into the list. Keep tracking the listed row's
         // revision without also publishing it outside the list.
         if let message = held.first,
@@ -751,6 +773,17 @@ extension SearchCoordinator {
       }
     }
     try check(token)
+  }
+
+  package func recover(_ change: BlockedChange, _ action: MailboxWorker.Recovery) async throws {
+    try check(request)
+    guard let worker = (workers + peers).first(where: { $0.scope == change.scope })
+    else { throw MailboxFailure.invalidated }
+    do {
+      try await worker.recover(change.token, action)
+    } catch MailboxFailure.deviceRevoked {
+      throw await revoke()
+    }
   }
 
   public func reconnect() async throws -> [MailboxScope: MailboxFailure] {

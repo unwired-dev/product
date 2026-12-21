@@ -19,8 +19,8 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore {
   private var rejectCommit = false
   private var rejectToken = false
   private var failures = 0
-  private var offline = false
-  func setOffline(_ value: Bool) { offline = value }
+  private var requestFailure: MailboxFailure?
+  func failRequests(_ failure: MailboxFailure?) { requestFailure = failure }
   private var lost = false
   private var stopped: Int?
   private var history = [Int: [String: Any]]()
@@ -180,7 +180,7 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore {
   func duringWrite(_ action: @Sendable @escaping () async -> Void) { onWrite = action }
 
   func request(_ request: GmailRequest) async throws(MailboxFailure) -> GmailReply {
-    if offline { throw .unavailable }
+    if let requestFailure { throw requestFailure }
     func json(_ data: [String: Any]) -> GmailReply {
       // The fixtures hold only JSON values.
       // swiftlint:disable:next force_try
@@ -494,7 +494,7 @@ func blockedActionResumesTheTailAfterRecovery(recovery: MailboxWorker.Recovery) 
     await #expect(throws: MailboxFailure.unavailable) { try await worker.reconnect() }
   }
   let id = try #require(try await snapshot(inbox).blocked)
-  await gmail.setOffline(true)
+  await gmail.failRequests(.unavailable)
   await #expect(throws: MailboxFailure.unavailable) { try await worker.recover(id, .retry) }
   let stopped = try await snapshot(inbox)
   #expect(stopped.blocked == id && stopped.rows.isEmpty)
@@ -502,7 +502,7 @@ func blockedActionResumesTheTailAfterRecovery(recovery: MailboxWorker.Recovery) 
   try await worker.recover(id, .discard)
   let restored = try await snapshot(inbox)
   #expect(restored.pending == 0 && restored.rows.first?.message.id == row.message.id)
-  await gmail.setOffline(false)
+  await gmail.failRequests(nil)
   try await worker.reconnect()
   #expect(await gmail.requests == 5)
 }

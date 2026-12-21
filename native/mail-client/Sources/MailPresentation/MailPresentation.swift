@@ -36,40 +36,10 @@ import Observation
     }
 
     private(set) var recoveryReturns = 0
-    private var otherChanges = [MailboxScope: MailboxProjection.Coverage]()
-
-    // A window can narrow its list to one folder. Keep the other connections'
-    // blocked commands reachable without mixing their rows into the query.
-    func observeOtherChanges(profile: String) async {
-      otherChanges = [:]
-      guard let snapshot, let account = workers.first?.scope.account else { return }
-      let listed = Set(snapshot.coverage.map(\.scope))
-      await withTaskGroup(of: Void.self) { group in
-        for worker in peers where worker.scope.account == account && !listed.contains(worker.scope)
-        {
-          group.addTask { [weak self] in
-            guard let inbox = try? await worker.open(profile: profile) else { return }
-            for await value in inbox.snapshots {
-              await self?.receive(value.coverage)
-            }
-            await worker.close(inbox)
-          }
-        }
-      }
-    }
-
-    private func receive(_ value: MailboxProjection.Coverage) {
-      guard !Task.isCancelled else { return }
-      otherChanges[value.scope] = value
-    }
 
     var recoverySources: [MailboxProjection.Coverage] {
       guard let snapshot else { return [] }
-      let listed = Set(snapshot.coverage.map(\.scope))
-      return snapshot.coverage
-        + peers.compactMap {
-          listed.contains($0.scope) ? nil : otherChanges[$0.scope]
-        }
+      return snapshot.coverage + snapshot.otherConnections
     }
 
     var blockedChanges: [BlockedChange] { recoverySources.flatMap(\.changes) }
@@ -82,13 +52,11 @@ import Observation
     }
 
     func recover(_ change: BlockedChange, _ action: MailboxWorker.Recovery) {
-      guard canRecover(change), let window,
-        let worker = (workers + peers).first(where: { $0.scope == change.scope })
-      else { return }
+      guard canRecover(change), let window else { return }
       acknowledgeFailure()
       Task {
         do {
-          try await worker.recover(change.token, action)
+          try await window.recover(change, action)
         } catch {
           // A failed retry publishes its own notice. A stale command may already
           // have settled in another window.

@@ -117,6 +117,8 @@ public struct MailboxProjection: Sendable {
   /// A message opened outside the list, as from a notification, from any saved folder.
   package internal(set) var held = [Row]()
   public internal(set) var coverage = [Coverage]()
+  // The Mac keeps recovery available across the Profile without widening the list or sync counts.
+  package internal(set) var otherConnections = [Coverage]()
   package struct Page: Sendable, Equatable {
     let subscription: UUID
     let index: Int

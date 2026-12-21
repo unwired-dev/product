@@ -717,6 +717,27 @@ private func gmailDestination(account: String) async throws -> (Gmail, MailboxWo
 #endif
 
 #if os(macOS)
+  @Test(.timeLimit(.minutes(1))) @MainActor
+  func recoveryFromAnotherMailboxWithdrawsEveryWindowOnRevocation() async throws {
+    let (gmail, source, _, target) = try await connections()
+    let (inbox, row) = try await firstRow(source)
+    try await source.organize(.archive, row, in: inbox)
+    await gmail.failWrites(5)
+    for _ in 0..<5 {
+      await #expect(throws: MailboxFailure.unavailable) { try await source.reconnect() }
+    }
+    let list = InboxModel(workers: [source])
+    let other = InboxModel(workers: [target], peers: [source])
+    let first = Task { await list.observe(profile: "personal") }
+    let second = Task { await other.observe(profile: "personal") }
+    defer { first.cancel(); second.cancel() }
+    try await waitUntil { list.snapshot != nil && !other.blockedChanges.isEmpty }
+    await gmail.failRequests(.deviceRevoked)
+    other.recover(try #require(other.blockedChanges.first), .retry)
+    try await waitUntil { list.snapshot == nil && other.snapshot == nil }
+    #expect(await gmail.requests == 5)
+  }
+
   // Two windows share the stop and its recovery. The folder window lists the other
   // mailbox, so a change here must not leak the source's rows into that window.
   @Test(.timeLimit(.minutes(1))) @MainActor
@@ -748,8 +769,6 @@ private func gmailDestination(account: String) async throws -> (Gmail, MailboxWo
     let secondWindow = Task { await other.observe(profile: "personal") }
     defer { firstWindow.cancel(); secondWindow.cancel() }
     try await waitUntil { all.blockedChanges.count == 2 && other.snapshot != nil }
-    let observing = Task { await other.observeOtherChanges(profile: "personal") }
-    defer { observing.cancel() }
     try await waitUntil { other.blockedChanges.count == 2 }
     let archive = try #require(all.blockedChanges.first { $0.operation == .archive })
     let move = try #require(other.blockedChanges.first { $0.token == transfer })
