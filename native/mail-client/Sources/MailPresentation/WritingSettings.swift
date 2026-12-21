@@ -75,12 +75,18 @@ import Observation
   }
 
   // Aliases do not inherit their mailbox's primary signature.
-  func signed(_ sender: Draft.Sender, in connections: [InboxConnection]) throws -> Draft.Sender {
+  func signed(
+    _ sender: Draft.Sender, in connections: [InboxConnection], pending: Bool = false
+  ) throws -> Draft.Sender {
     guard
       let mailbox = connections.first(where: {
         $0.id?.connection.id == sender.connection && $0.address == sender.address
       }), let identity = Identity(mailbox)
-    else { return sender }
+    else {
+      // A temporarily missing primary address cannot settle an earlier failed read.
+      if pending { throw SyncFailure.changed }
+      return sender
+    }
     return Draft.Sender(
       connection: sender.connection, address: sender.address,
       signature: try signature(identity).body)
@@ -89,8 +95,10 @@ import Observation
   public func signing(_ draft: Draft, in connections: [InboxConnection]) -> Draft {
     var copy = draft
     let sender = Draft.Sender(connection: draft.connection, address: draft.from)
-    if draft.signatureEdit == .unedited, let signed = try? signed(sender, in: connections) {
-      copy.signature = signed.signature
+    if draft.signatureEdit == .unedited {
+      let resolved = try? signed(sender, in: connections)
+      copy.signature = resolved?.signature
+      copy.signaturePending = resolved == nil ? true : nil
     }
     return copy
   }

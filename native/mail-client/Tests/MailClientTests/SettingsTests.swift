@@ -490,6 +490,87 @@ private final class Receiver: URLProtocol, @unchecked Sendable {
   #expect(try restarted.state().deletion == .idle)
 }
 
+@Test @MainActor func reopeningRetriesOnlyAnUnansweredSignatureLookup() async throws {
+  let profile = "personal"
+  let vault = DeliveryFixture()
+  let worker = MailboxWorker(mailbox: vault.server, profile: profile)
+  let scope = vault.server.scope
+  let sender = Draft.Sender(connection: scope.connection.id, address: "from@example.org")
+  let connections = [InboxConnection(address: sender.address, worker: worker) {}]
+  let signature = Draft.paragraphs("Thanks")
+  let encoded = String(decoding: try JSONEncoder().encode(signature), as: UTF8.self)
+  var readable = false
+  let settings = WritingSettings(
+    preferences: PreferenceStore(ScenarioPreferences(), account: scope.account),
+    templates: TemplateFixture().store
+  ) { _, _ in
+    guard readable else { throw SyncFailure.changed }
+    return (encoded, 1)
+  }
+  func open(_ draft: Draft) async throws -> ComposerModel {
+    let drafts = DraftRepository(vault)
+    _ = try await drafts.create(draft, profile: profile)
+    let session = try await drafts.open(id: draft.id, profile: profile)
+    let model = ComposerModel(session: session, senders: [sender]) { _ in
+      Issue.record("Unexpected Send")
+    }
+    model.use(settings, profile: profile, connections: connections)
+    return model
+  }
+  let missing = try await open(settings.signing(sender.message(), in: connections))
+  #expect(missing.signatureUnavailable && missing.draft.signature == nil)
+  let pending = settings.signing(sender.message(), in: connections)
+  readable = true
+  let restored = try await open(pending)
+  #expect(!restored.signatureUnavailable && restored.draft.signature == signature)
+  #expect(restored.draft.signaturePending == nil && restored.draft.signatureEdit == .unedited)
+  #expect(try await restored.session.save().draft.signature == signature)
+  missing.use(settings, profile: profile, connections: [])
+  #expect(missing.signatureUnavailable && missing.draft.signaturePending == true)
+  missing.retrySignature()
+  #expect(missing.signatureUnavailable)
+  missing.use(settings, profile: profile, connections: connections)
+  #expect(!missing.signatureUnavailable && missing.draft.signature == signature)
+  for state: Draft.SignatureEdit? in [.unedited, .edited, .kept, nil] {
+    var unsigned = sender.message()
+    unsigned.signatureEdit = state
+    let model = try await open(unsigned)
+    #expect(model.draft == unsigned)
+  }
+}
+
+@Test @MainActor func settingsDocumentUsesTheCaretBetweenIdenticalCharacters() {
+  var body = Draft.paragraphs("a")
+  body[0].spans?[0].marks = [.bold]
+  body[0].spans?.append(Draft.Span("a"))
+  let editor = SettingsDocument(body)
+  editor.selection = .init(
+    insertionPoint: editor.text.characters.index(after: editor.text.startIndex))
+  editor.text = AttributedString("aaa")
+  #expect(editor.blocks.first?.spans?.map(\.text) == ["aa", "a"])
+  #expect(editor.blocks.first?.spans?.first?.marks == [.bold])
+  #expect(editor.blocks.first?.spans?.last?.marks == nil)
+}
+
+@Test @MainActor func settingsTypingStyleFollowsTypingButNotACaretMove() {
+  var body = Draft.paragraphs("ab\nplain")
+  body[0].spans?[0].link = "https://example.test/"
+  let editor = SettingsDocument(body)
+  editor.selection = .init(
+    insertionPoint: editor.text.characters.index(after: editor.text.startIndex))
+  editor.toggle(.bold)
+  editor.text = AttributedString("axb\nplain")
+  editor.selection = .init(
+    insertionPoint: editor.text.characters.index(editor.text.startIndex, offsetBy: 2))
+  editor.text = AttributedString("axyb\nplain")
+  #expect(editor.blocks[0].spans?[1].marks == [.bold])
+  #expect(editor.blocks[0].spans?[1].text == "xy")
+  #expect(editor.blocks[0].spans?[1].link == "https://example.test/")
+  editor.selection = .init(insertionPoint: editor.text.endIndex)
+  editor.text = AttributedString("axyb\nplain!")
+  #expect(editor.blocks[1] == Draft.paragraphs("plain!")[0])
+}
+
 @Test @MainActor func settingsDocumentKeepsFormattingWhenInsertingAndReopening() throws {
   let editor = SettingsDocument(Draft.paragraphs("Hello"))
   editor.selection = .init(range: editor.text.startIndex..<editor.text.endIndex)

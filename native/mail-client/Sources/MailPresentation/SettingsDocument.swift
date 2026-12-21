@@ -5,9 +5,13 @@ import SwiftUI
 /// Edit only the changed range. Existing block kinds, marks and links survive a round trip.
 @Observable public final class SettingsDocument {
   public private(set) var blocks: [Draft.Block]
-  public var selection = AttributedTextSelection()
+  public var selection = AttributedTextSelection() {
+    didSet {
+      if let typing, range != typing.caret..<typing.caret { self.typing = nil }
+    }
+  }
   private var display: AttributedString
-  private var typing: Draft.Span?
+  private var typing: (caret: Int, style: Draft.Span)?
   private var target: DraftLink?
   public var linkText = ""
   public var destination = ""
@@ -29,11 +33,15 @@ import SwiftUI
     get { display }
     set {
       let input = String(newValue.characters)
-      guard let change = try? blocks.change(to: input, replacing: nil),
+      let selected = range
+      guard let change = try? blocks.change(to: input, replacing: NSRange(selected)) else { return }
+      if change.range != selected { typing = nil }
+      guard
         let edited = try? blocks.typing(
           input, replacing: NSRange(change.range),
-          style: typing ?? blocks.typingStyle(at: change.range))
+          style: typing?.style ?? blocks.typingStyle(at: change.range))
       else { return }
+      typing?.caret = change.range.lowerBound + change.inserted.utf16.count
       blocks = edited
       display = Self.render(edited, font: bodyFont)
     }
@@ -75,9 +83,9 @@ import SwiftUI
   public func toggle(_ mark: Draft.Span.Mark) {
     let range = range
     if range.isEmpty {
-      var style = typing ?? blocks.typingStyle(at: range)
+      var style = typing?.style ?? blocks.typingStyle(at: range)
       style.set(mark, on: style.marks?.contains(mark) != true)
-      typing = style
+      typing = (range.lowerBound, style)
     } else {
       blocks = blocks.toggling(mark, in: range)
       display.transform(updating: &selection) { $0 = Self.render(blocks, font: bodyFont) }
@@ -86,8 +94,10 @@ import SwiftUI
 
   public func insert(_ variable: String) {
     var value = display
-    value.replaceSelection(&selection, with: AttributedString("{\(variable)}"))
+    var next = selection
+    value.replaceSelection(&next, with: AttributedString("{\(variable)}"))
     text = value
+    selection = next
   }
 
   public func beginLink() {
@@ -102,6 +112,7 @@ import SwiftUI
         target, text: removing ? target.text : linkText,
         to: removing ? nil : DraftLink.destination(destination))
     else { return }
+    typing = nil
     blocks = edited
     display = Self.render(edited, font: bodyFont)
     selection = .init(insertionPoint: display.endIndex)

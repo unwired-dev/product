@@ -1115,6 +1115,39 @@ extension PrivateInboxTests {
     _ = try await session.synchronize(
       .signature(scope, address: address, body: nil, replacing: stored.revision), for: account)
     #expect(try adapter.signature(scope, address: address).text == nil)
+    let current = try #require(
+      fixture.backend.records[account.id]?.values.first {
+        $0.payloadIdentifier.hasPrefix("mailbox-signature.")
+      })
+    let key = current.payloadIdentifier
+    let stale = try fixture.row(
+      store.sealProfileRecord([
+        "kind": "signature", "record": local.record, "epoch": #require(local.epoch),
+        "address": address, "version": 1, "signature": #require(stored.text),
+      ]))
+    // The next revision is unreadable. Neither an older revision nor a lower
+    // version with a recent timestamp can make the cached signature usable.
+    let revision = stale.updatedAt + 1
+    let vault = SessionVault(store)
+    func refresh(_ payload: EncryptedPayload, at time: Double) async throws {
+      fixture.backend.records[account.id]?[key] = StoredPayload(
+        payloadIdentifier: key, encryptedPayload: payload, updatedAt: time)
+      try await vault.refreshProfiles()
+    }
+    try await refresh(stale.encryptedPayload, at: revision)
+    #expect(try adapter.signature(scope, address: address).text == nil)
+    let otherPayload = try #require(
+      fixture.backend.records[account.id]?.values.first {
+        $0.payloadIdentifier.hasPrefix("profile-sending.")
+      })
+    try await refresh(otherPayload.encryptedPayload, at: revision)
+    #expect(throws: SessionFailure.unavailable) { try adapter.signature(scope, address: address) }
+    try await refresh(current.encryptedPayload, at: current.updatedAt)
+    #expect(throws: SessionFailure.unavailable) { try adapter.signature(scope, address: address) }
+    try await refresh(stale.encryptedPayload, at: revision + 1)
+    #expect(throws: SessionFailure.unavailable) { try adapter.signature(scope, address: address) }
+    try await refresh(current.encryptedPayload, at: revision)
+    #expect(try adapter.signature(scope, address: address).text == nil)
     let saved = try #require(adapter.defaultSenders(account: account)["default"])
     #expect(saved.connection == local.id && saved.address == address)
     // Another device changed the default after Settings opened. Don't overwrite its choice.

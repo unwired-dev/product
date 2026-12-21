@@ -99,7 +99,8 @@ extension UnwiredMac: NSMenuItemValidation {
   }
 
   func showVariables(
-    _ names: [String], for document: SettingsDocument, in host: DesktopWindow, above frame: CGRect
+    _ names: [TemplateVariable], for document: SettingsDocument, in host: DesktopWindow,
+    above frame: CGRect
   ) {
     guard let view = host.window.contentView else { return }
     let menu = NSMenu()
@@ -109,11 +110,12 @@ extension UnwiredMac: NSMenuItemValidation {
     style.minimumLineHeight = 22
     for name in names {
       let item = menu.addItem(
-        withTitle: name, action: #selector(insertVariable(_:)), keyEquivalent: "")
+        withTitle: name.label, action: #selector(insertVariable(_:)), keyEquivalent: "")
       item.target = self
-      item.representedObject = document
+      item.representedObject = (document, name.id)
       item.attributedTitle = NSAttributedString(
-        string: name, attributes: [.font: NSFont.menuFont(ofSize: 13), .paragraphStyle: style])
+        string: name.label,
+        attributes: [.font: NSFont.menuFont(ofSize: 13), .paragraphStyle: style])
     }
     // AppKit draws the top edge 5pt above the supplied point. Leave 6pt above the action row.
     menu.popUp(
@@ -122,7 +124,10 @@ extension UnwiredMac: NSMenuItemValidation {
   }
 
   @objc private func insertVariable(_ item: NSMenuItem) {
-    (item.representedObject as? SettingsDocument)?.insert(item.title)
+    guard let (document, token) = item.representedObject as? (SettingsDocument, String) else {
+      return
+    }
+    document.insert(token)
   }
 
   /// The reader's More menu, level with the trailing edge of its toolbar group.

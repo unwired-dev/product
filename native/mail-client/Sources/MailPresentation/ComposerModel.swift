@@ -18,15 +18,18 @@ import UniformTypeIdentifiers
   private let supplied: [Draft.Template]
   private(set) var shelf: WritingSettings.Shelf?
   var templates: [Draft.Template] { shelf?.templates ?? supplied }
-  private var signed: ((Draft.Sender) throws -> Draft.Sender)?
+  private var signed: ((Draft.Sender, Bool) throws -> Draft.Sender)?
   private(set) var signatureUnavailable = false
 
   public func use(_ settings: WritingSettings, profile: String, connections: [InboxConnection]) {
-    signed = { try settings.signed($0, in: connections) }
+    signed = { try settings.signed($0, in: connections, pending: $1) }
     let local = settings.shelf(profile)
     shelf = local
     Task { await local.load() }
-    if draft.signature == nil && draft.signatureEdit == .unedited {
+    if draft.signaturePending == true {
+      signatureUnavailable = true
+      retrySignature()
+    } else if draft.signature == nil && draft.signatureEdit == .unedited {
       let sender = Draft.Sender(connection: draft.connection, address: draft.from)
       signatureUnavailable = (try? settings.signed(sender, in: connections)) == nil
     }
@@ -35,9 +38,13 @@ import UniformTypeIdentifiers
   func retrySignature() {
     guard signatureUnavailable, let signed else { return }
     let sender = Draft.Sender(connection: draft.connection, address: draft.from)
-    guard let value = try? signed(sender) else { return }
-    if draft.signatureEdit == .unedited { edit { $0.signature = value.signature } }
-    signatureUnavailable = false
+    guard let value = try? signed(sender, draft.signaturePending == true) else { return }
+    guard draft.signatureEdit == .unedited, draft.signature == nil else { return }
+    edit {
+      $0.signature = value.signature
+      $0.signaturePending = nil
+    }
+    signatureUnavailable = draft.signaturePending == true || draft.signature != value.signature
   }
 
   private let admit: (DraftRevision) async throws -> Void
@@ -283,11 +290,17 @@ import UniformTypeIdentifiers
 
   func choose(_ sender: Draft.Sender) {
     guard draft.connection != sender.connection || draft.from != sender.address else { return }
-    let resolved = try? signed?(sender) ?? sender
+    let resolved = try? signed?(sender, false) ?? sender
     let sender = resolved ?? sender
     let old = draft
     let offer = offered
-    edit { $0.changeSender(sender) }
+    edit {
+      $0.changeSender(sender)
+      if resolved == nil && $0.signatureEdit == .unedited {
+        $0.signature = nil
+        $0.signaturePending = true
+      }
+    }
     if draft.connection == sender.connection && draft.from == sender.address {
       undoSender(old, offer: offer)
       signatureUnavailable = resolved == nil && draft.signatureEdit == .unedited
@@ -307,6 +320,7 @@ import UniformTypeIdentifiers
         $0.from = old.from
         $0.signature = old.signature
         $0.signatureEdit = old.signatureEdit
+        $0.signaturePending = old.signaturePending
       }
       model.signatureUnavailable = unavailable
       model.offered = offer

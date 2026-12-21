@@ -66,7 +66,9 @@ import SwiftUI
 
   var shortcuts = false
   var settingsSection = "mailboxes"
-  @ObservationIgnored var leaveTemplate: ((@escaping () -> Void) -> Void)?
+  typealias TemplateExit = (@escaping () -> Void) -> Void
+  @ObservationIgnored var templateExit: (() -> TemplateExit?)?
+  var leaveTemplate: TemplateExit? { templateExit?() }
 
   func showSettingsSection(_ section: String) {
     guard section != settingsSection else { return }

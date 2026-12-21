@@ -99,6 +99,12 @@ private struct ProfileState {
       let record = try ring.identifier("mailbox", connection.receipt.account)
       guard try ring.identifier("mailbox-signature", record) == id else { continue }
       var failed = state["unreadableSignatures"] as? [Fields] ?? []
+      let known = state["signatures"] as? [Fields] ?? []
+      guard
+        !(failed + known).contains(where: {
+          $0["record"] as? String == record && ($0["updatedAt"] as? Double ?? 0) > revision
+        })
+      else { continue }
       failed.removeAll { $0["record"] as? String == record }
       failed.append(["record": record, "updatedAt": revision])
       state["unreadableSignatures"] = failed
@@ -153,23 +159,33 @@ private struct ProfileState {
         continue
       }
       var items = definition ? definitions : owners
+      if signature { items = state["signatures"] as? [Fields] ?? [] }
+      if sending { items = state["sending"] as? [Fields] ?? [] }
+      let index = items.firstIndex(where: { $0[key] as? String == id })
+      let known = index.map { items[$0] }
+      guard version >= (known?["version"] as? Int ?? 0) else {
+        readable = false
+        continue
+      }
       if signature {
-        items = state["signatures"] as? [Fields] ?? []
-        if var failed = state["unreadableSignatures"] as? [Fields],
-          failed.contains(where: { $0["record"] as? String == id })
-        {
-          failed.removeAll { $0["record"] as? String == id }
+        // A replay must not make an older cached signature look current again.
+        var failed = state["unreadableSignatures"] as? [Fields] ?? []
+        guard row.updatedAt >= (known?["updatedAt"] as? Double ?? 0),
+          !failed.contains(where: {
+            $0["record"] as? String == id && ($0["updatedAt"] as? Double ?? 0) > row.updatedAt
+          })
+        else {
+          readable = false
+          continue
+        }
+        let count = failed.count
+        failed.removeAll { $0["record"] as? String == id }
+        if failed.count != count {
           state["unreadableSignatures"] = failed.isEmpty ? nil : failed
           changed = true
         }
       }
-      if sending { items = state["sending"] as? [Fields] ?? [] }
-      if let index = items.firstIndex(where: { $0[key] as? String == id }) {
-        let known = items[index]
-        guard version >= (known["version"] as? Int ?? 0) else {
-          readable = false
-          continue
-        }
+      if let index, let known {
         if definition, fields["name"] != nil {
           // A refresh of the same revision cannot settle an unanswered write.
           if known["sent"] != nil, version == known["version"] as? Int,

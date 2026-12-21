@@ -2286,6 +2286,13 @@
     "newNotSaved": "The new template wasn’t saved on this device. Choose New Template to try again.",
     "addLink": "Add Link",
     "insertVariable": "Insert Variable",
+    "variables": {
+      "firstName": "First Name",
+      "fullName": "Full Name",
+      "myName": "My Name",
+      "profileEmail": "Profile Email",
+      "today": "Today’s Date"
+    },
     "saveQuestion": "Do you want to save the changes to “{{name}}”?",
     "saveQuestionDetail": "If you don’t save, your changes are lost.",
     "notSavedDetail": "Your changes are kept here. Choose Save Template to try again.",

@@ -476,9 +476,14 @@
     }
   }
 
+  struct TemplateVariable: Identifiable {
+    let id: String
+    let label: String
+  }
+
   #if os(iOS)
     private struct VariablePicker<Label: View>: View {
-      let names: [String]
+      let names: [TemplateVariable]
       let regular: Bool
       let insert: (String) -> Void
       @ViewBuilder let label: Label
@@ -498,12 +503,12 @@
               let adjustment: CGFloat = regular ? 6.5 : 0
               ScrollView {
                 VStack(spacing: 0) {
-                  ForEach(names, id: \.self) { name in
+                  ForEach(names) { name in
                     Button {
                       presented = false
-                      insert(name)
+                      insert(name.id)
                     } label: {
-                      Text(name).font(.body.weight(.semibold))
+                      Text(name.label).font(.body.weight(.semibold))
                         .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
                         .padding(.horizontal, MailSpacing.l).contentShape(.rect)
                     }.buttonStyle(.plain)
@@ -540,6 +545,7 @@
     @State private var creating: WritingSettings.Shelf?
     @State private var linking = false
     @State private var saving = false
+    @State private var visible = false
     @State private var next: (() -> Void)?
     @State private var removed = false
     @State private var recovery: WritingSettings.Shelf.Recovery?
@@ -580,6 +586,8 @@
           }.disabled(saving)
         }
       }
+      .onAppear { visible = true }
+      .onDisappear { visible = false }
       .task(id: profiles.map(\.id)) {
         if let shelf, !profiles.contains(where: { model.shelf($0.id) === shelf }) {
           self.shelf = nil
@@ -668,8 +676,8 @@
         }
         .disabled(saving)
         #if os(macOS)
-          .onAppear { host.leaveTemplate = leave }
-          .onDisappear { host.leaveTemplate = nil }
+          .onAppear { host.templateExit = pendingExit }
+          .onDisappear { host.templateExit = nil }
         #else
           .onDisappear {
             guard dirty, !saving else { return }
@@ -759,7 +767,14 @@
     }
 
     @ViewBuilder private var variables: some View {
-      let names = ["First Name", "Full Name", "My Name", "Profile Email", "Today’s Date"]
+      let names = [
+        TemplateVariable(id: "First Name", label: catalog.text("templates.variables.firstName")),
+        TemplateVariable(id: "Full Name", label: catalog.text("templates.variables.fullName")),
+        TemplateVariable(id: "My Name", label: catalog.text("templates.variables.myName")),
+        TemplateVariable(
+          id: "Profile Email", label: catalog.text("templates.variables.profileEmail")),
+        TemplateVariable(id: "Today’s Date", label: catalog.text("templates.variables.today")),
+      ]
       #if os(iOS)
         VariablePicker(names: names, regular: regular, insert: document.insert) {
           actionLabel("templates.insertVariable", icon: "curlybraces")
@@ -789,9 +804,18 @@
       return original.subject != subject || original.body != document.blocks
     }
 
+    private var needsDecision: Bool { dirty || recovery != nil }
+
+    #if os(macOS)
+      private func pendingExit() -> DesktopWindow.TemplateExit? {
+        guard saving || needsDecision else { return nil }
+        return leave
+      }
+    #endif
+
     private func leave(_ action: @escaping () -> Void) {
       guard !saving else { return }
-      if dirty { next = action } else { action() }
+      if needsDecision { next = action } else { action() }
     }
 
     private func select(_ item: Draft.Template?, in local: WritingSettings.Shelf) {
@@ -822,13 +846,16 @@
             name: title, subject: "", body: Draft.paragraphs(""),
             replacing: nil)
           select(target.templates.first { $0.id == id }, in: target)
-        } catch { self.error = "templates.newNotSaved" }
+        } catch {
+          self.error = "templates.newNotSaved"
+          if !visible { model.exitFailure = "templates.newNotSaved" }
+        }
       }
     }
 
     private func save(then action: (() -> Void)? = nil, exiting: Bool = false) {
       guard !saving, let original, let shelf else { return }
-      guard dirty || recovery != nil else { action?(); return }
+      guard needsDecision else { action?(); return }
       saving = true
       let body = document.blocks
       let title = subject
@@ -844,7 +871,7 @@
         } catch SyncFailure.changed {
           await shelf.load()
           recovery = shelf.keep(original, subject: title, body: body, replacing: recovery)
-          if exiting { model.exitFailure = "templates.notSavedDetail" }
+          if exiting || !visible { model.exitFailure = "templates.notSavedDetail" }
           if shelf.unavailable {
             error = "templates.notSavedDetail"
           } else if let current = shelf.templates.first(where: { $0.id == original.id }) {
@@ -856,7 +883,7 @@
           }
         } catch {
           recovery = shelf.keep(original, subject: title, body: body, replacing: recovery)
-          if exiting { model.exitFailure = "templates.notSavedDetail" }
+          if exiting || !visible { model.exitFailure = "templates.notSavedDetail" }
           self.error = "templates.notSavedDetail"
         }
       }

@@ -85,6 +85,14 @@ final class UnwiredMac: NSObject, NSApplicationDelegate, NSWindowRestoration {
 
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
     guard !quitting, !windows.contains(where: { $0.blocked }) else { return .terminateCancel }
+    for host in windows {
+      if let leave = host.leaveTemplate {
+        // Resume Quit only after Save succeeds or the user explicitly discards the edit.
+        host.show()
+        leave { Task { @MainActor in sender.terminate(nil) } }
+        return .terminateCancel
+      }
+    }
     windows.forEach { $0.savePlace() }
     guard windows.contains(where: { $0.composer != nil }) else { return .terminateNow }
     quitting = true
@@ -97,7 +105,7 @@ final class UnwiredMac: NSObject, NSApplicationDelegate, NSWindowRestoration {
       quitting = false
       sender.reply(
         toApplicationShouldTerminate: ready
-          && windows.allSatisfy { !$0.blocked && $0.composer == nil })
+          && windows.allSatisfy { !$0.blocked && $0.composer == nil && $0.leaveTemplate == nil })
     }
     return .terminateLater
   }

@@ -4,7 +4,7 @@ import MailEngine
 import MailScenarios
 import Testing
 
-@MainActor private final class TemplateFixture: TemplateOperations, TemplateAccess {
+@MainActor final class TemplateFixture: TemplateOperations, TemplateAccess {
   var owner = "account"
   var document: String?
   var revision = 0

@@ -29,6 +29,7 @@ extension Draft {
     guard connection != sender.connection || from != sender.address else { return }
     connection = sender.connection
     from = sender.address
+    signaturePending = nil
     if signatureEdit == .unedited { signature = sender.signature }
   }
 
