@@ -35,9 +35,10 @@
     private var loseImportReply = false
     func loseImport() { loseImportReply = true }
 
-    init(messages: Int = 4, pageSize: Int = 2, scope: MailboxScope? = nil, junk: Bool = false)
-      throws
-    {
+    init(
+      messages: Int = 4, pageSize: Int = 2, scope: MailboxScope? = nil, junk: Bool = false,
+      moveFolders: Bool = true
+    ) throws {
       self.scope =
         scope
         ?? MailboxScope(
@@ -57,7 +58,8 @@
         import {createSyntheticGraph} from './src/testing/graph-mailbox.ts'
         const graph = createSyntheticGraph({messages: \(messages), pageSize: \(pageSize), inboxName: 'Posteingang'})
         if (!\(junk)) graph.withoutFolder('junkemail')
-        const travel = graph.createFolder('Travel', graph.createFolder('Work'))
+        if (!\(moveFolders)) graph.withoutFolder('archive')
+        const travel = \(moveFolders) ? graph.createFolder('Travel', graph.createFolder('Work')) : null
         const item = graph.deliver({subject:'Itinerary', categories:['Work'],
           body:{contentType:'html', content:'<p>Synthetic body.</p><img src="cid:ordinary">'},
           attachments:[{name:'plan.pdf', contentType:'application/pdf', bytes:[1,2,3]},
