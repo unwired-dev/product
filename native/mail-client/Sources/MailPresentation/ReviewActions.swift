@@ -77,7 +77,7 @@
     }
 
     private func button(_ action: Action, fullWidth: Bool) -> some View {
-      let height: CGFloat = regular ? 32.2 : 44
+      let height: CGFloat = type.isAccessibilitySize ? (regular ? 52 : 56) : (regular ? 32.2 : 44)
       return Button {
         model.respond(to: review, with: action.id)
       } label: {

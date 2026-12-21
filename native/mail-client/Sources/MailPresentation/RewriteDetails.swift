@@ -89,7 +89,8 @@
       }
       .font(.footnote).lineHeight(.multiple(factor: 16 / 13))
       .foregroundStyle(colors.secondary)
-      .padding(.horizontal, table ? 13.8 : MailSpacing.m).padding(.vertical, table ? 4.6 : 6)
+      .padding(.horizontal, table ? 13.8 : MailSpacing.m)
+      .padding(.top, table ? 4.6 : 6).padding(.bottom, table ? 4.6 : 2)
       .frame(maxWidth: .infinity, alignment: .leading)
       .background(colors.content, in: .rect(cornerRadius: table ? 9.2 : MailRadius.menu))
     }
@@ -115,7 +116,7 @@
               : AnyLayout(HStackLayout(alignment: .top))
             layout {
               Text(verbatim: detail).frame(maxWidth: .infinity, alignment: .leading)
-              Text(status).foregroundStyle(colors.warning)
+              Text(status).foregroundStyle(colors.warning).layoutPriority(1)
             }.fontWeight(.semibold)
             Text(
               catalog.text(

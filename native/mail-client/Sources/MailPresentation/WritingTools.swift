@@ -105,8 +105,14 @@
             .accessibilityLabel(catalog.text("drafts.writingTools"))
         }
         .menuOrder(.fixed)
-        .popover(item: prompt, arrowEdge: .top) { review in
-          GeneratePrompt(model: model, catalog: catalog, review: review, text: $promptText)
+        .background(alignment: .trailing) {
+          // Align the popover's trailing edge with the Writing tools button.
+          Color.clear.frame(width: regular ? 420 : nil, height: regular ? 20 : nil)
+            .allowsHitTesting(false)
+            .popover(item: prompt, arrowEdge: .top) { review in
+              GeneratePrompt(model: model, catalog: catalog, review: review, text: $promptText)
+                .background { if regular { ArrowlessPopover(above: false) } }
+            }
         }
       }
     }
@@ -136,6 +142,7 @@
     @Binding var text: String
     @FocusState private var focused: Bool
     @Environment(\.dynamicTypeSize) private var type
+    @Environment(\.colorScheme) private var scheme
 
     private func generate() {
       guard hasVisibleText(text) else { return }
@@ -143,20 +150,26 @@
     }
 
     var body: some View {
+      let colors = MailColors(scheme: scheme)
       ScrollView {
         VStack(spacing: MailSpacing.s) {
           HStack {
             Label(catalog.text("assistance.generatePromptTitle"), systemImage: "sparkles")
               .font(.headline).accessibilityAddTraits(.isHeader)
             Spacer()
-            Button(catalog.text("assistance.closeGenerate"), systemImage: "xmark") {
+            Button {
               model.respond(to: review, with: .close)
-            }.labelStyle(.iconOnly).buttonStyle(.glass).keyboardShortcut(.cancelAction)
+            } label: {
+              Image(systemName: "xmark").frame(width: 32, height: 32)
+                .background(colors.quiet, in: .circle)
+                .padding(6).contentShape(.rect).padding(-6)
+                .accessibilityLabel(catalog.text("assistance.closeGenerate"))
+            }.buttonStyle(.plain).keyboardShortcut(.cancelAction)
           }
           ZStack(alignment: .leading) {
             if text.isEmpty {
               Text(catalog.text("assistance.generatePrompt"))
-                .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                .foregroundStyle(colors.secondary).fixedSize(horizontal: false, vertical: true)
                 .allowsHitTesting(false).accessibilityHidden(true)
             }
             TextField(text: $text, prompt: Text(verbatim: "")) {
@@ -166,15 +179,19 @@
             .accessibilityHint(catalog.text("assistance.generatePrompt"))
           }
           .font(.subheadline).frame(minHeight: 44)
-          Button(catalog.text("assistance.generateAction"), action: generate)
-            .font(.subheadline.weight(.semibold)).buttonStyle(.borderedProminent)
+          Button(action: generate) {
+            Text(catalog.text("assistance.generateAction"))
+              .font(.subheadline.weight(.semibold)).foregroundStyle(colors.accentOnFill)
+              .padding(.horizontal, 18).frame(minWidth: 104, minHeight: 36)
+              .background(colors.accent, in: .capsule).touchTarget(height: 36)
+          }.buttonStyle(.plain)
             .disabled(!hasVisibleText(text))
             .frame(maxWidth: .infinity, alignment: .trailing)
-        }.padding(.horizontal, MailSpacing.l).padding(.vertical, MailSpacing.m)
+        }.padding(.horizontal, MailSpacing.l).padding(.vertical, 14)
       }
       .frame(idealWidth: 420, idealHeight: type.isAccessibilitySize ? 320 : 156)
       .presentationCompactAdaptation(.sheet)
-      .presentationDetents(type.isAccessibilitySize ? [.medium, .large] : [.height(156), .large])
+      .presentationDetents(type.isAccessibilitySize ? [.medium, .large] : [.height(156)])
       .onAppear { focused = true }
       .onDisappear {
         if model.review?.phase != .prompt { model.editor.view.becomeFirstResponder() }
