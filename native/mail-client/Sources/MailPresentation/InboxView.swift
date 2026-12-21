@@ -815,8 +815,13 @@ struct MailWindow<Document: View, Settings: View>: View {
               Text(catalog.text(mobile?.allInboxes == true ? "inbox.allInboxes" : "inbox.title"))
                 .font(text.title3Emphasized).frame(minHeight: 23).padding(.top, narrow ? 0 : 7)
             #endif
-            Text(subtitle).font(text.subheadline).foregroundStyle(
-              colors.secondary)
+            #if os(macOS)
+              Text(subtitle)
+                .font(!notices.isEmpty && type > .large ? .body : text.subheadline)
+                .foregroundStyle(colors.secondary)
+            #else
+              Text(subtitle).font(text.subheadline).foregroundStyle(colors.secondary)
+            #endif
           }
           if model.readOnly && !snapshot.coverage.isEmpty {
             Text(catalog.text("inbox.readOnly")).font(.caption)

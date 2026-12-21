@@ -73,6 +73,7 @@
     let inbox: MacInbox
     let change: BlockedChange
     let colors: MailColors
+    @Environment(\.dynamicTypeSize) private var type
 
     var body: some View {
       let text = inbox.recoveryText(change)
@@ -94,9 +95,10 @@
         }
         .disabled(!inbox.model.canRecover(change))
       }
-      .font(Font(NSFont.preferredFont(forTextStyle: .body)))
+      .font(Font(NSFont.preferredFont(forTextStyle: type > .large ? .title2 : .body)))
       .fixedSize(horizontal: false, vertical: true)
-      .padding(.horizontal, MailSpacing.m).padding(.top, 9).padding(.bottom, MailSpacing.m)
+      .padding(.horizontal, MailSpacing.m).padding(.top, type > .large ? MailSpacing.m : 9)
+      .padding(.bottom, MailSpacing.m)
       .frame(maxWidth: .infinity, alignment: .leading)
       .background(
         retrying ? colors.quiet : colors.warning.opacity(0.12),

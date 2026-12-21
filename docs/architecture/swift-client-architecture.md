@@ -1437,6 +1437,9 @@ set `UNWIRED_MAC_DESIGN` to `recovery-archive`, `recovery-transfer`,
 `recovery-imap` or `recovery-several` for all three. Each mode has a separate
 encrypted mailbox store. Retry on the archive waits six seconds and fails,
 leaving both buttons available. Discard persists across relaunches.
+For the larger text pair, `recovery-larger` opens the same blocked transfer
+with SwiftUI’s `dynamicTypeSize` set to `xxxLarge` in the pilot. Mac Text Size
+settings only target supported apps.
 
 Select Ana Kovač’s Lisbon message in Personal, open
 a second window and switch it to Work. For the palette’s No Selection state,

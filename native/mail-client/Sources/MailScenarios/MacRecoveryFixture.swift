@@ -7,6 +7,7 @@ public enum MacRecoveryFixture: String, Sendable {
   case archive = "recovery-archive"
   case several = "recovery-several"
   case transfer = "recovery-transfer"
+  case larger = "recovery-larger"
   case imap = "recovery-imap"
 
   /// The message whose archive Gmail never confirms.
@@ -59,7 +60,7 @@ public enum MacRecoveryFixture: String, Sendable {
       ]
       document["pending"] = [archive]
     }
-    if self == .transfer || self == .several {
+    if self == .transfer || self == .larger || self == .several {
       let message = try add(
         "boilerreport", "Heating Service", "heating@example.test", "Boiler inspection report",
         "The boiler passed its yearly inspection.", minute: 30)
