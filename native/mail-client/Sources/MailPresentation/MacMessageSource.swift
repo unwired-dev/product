@@ -178,12 +178,12 @@
   }
 
   /// Plain text only: nothing in it is rendered, detected or loaded. TextKit lays out just the
-  /// visible lines, so a source of many megabytes still scrolls.
+  /// paragraphs in view, so a source of many megabytes still scrolls.
   private struct SourceText: NSViewRepresentable {
     let text, label: String
 
     func makeNSView(context: Context) -> NSScrollView {
-      let scroll = NSTextView.scrollableTextView()
+      let scroll = SourceTextView.scrollableTextView()
       scroll.drawsBackground = false
       // The view already starts below the title bar.
       scroll.automaticallyAdjustsContentInsets = false
@@ -203,12 +203,21 @@
       ]
       view.string = text
       view.setAccessibilityLabel(label)
-      // TextKit's first layout does not draw a last line that shows only in part, so it runs
-      // here, before the window's own.
-      scroll.layoutSubtreeIfNeeded()
       return scroll
     }
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {}
+  }
+
+  /// TextKit's first layout does not draw a last line that shows only in part, so a second follows.
+  private final class SourceTextView: NSTextView {
+    private var laidOut = false
+
+    override func layout() {
+      super.layout()
+      guard !laidOut else { return }
+      laidOut = true
+      Task { needsLayout = true }
+    }
   }
 #endif
