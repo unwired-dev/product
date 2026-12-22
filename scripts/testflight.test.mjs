@@ -81,6 +81,7 @@ function fixture(scenario, { dotenv = false } = {}) {
   );
   for (const name of [
     'native-build-lock.zsh',
+    'archive-symbols.rb',
     'check-swift-archive.rb',
     'testflight.zsh',
     'testflight-env.mjs',
@@ -280,6 +281,18 @@ if (command === 'xcodebuild') {
       sha256: createHash('sha256').update('notices').digest('hex'),
       components: [{ id: 'npm:editor@1.0.0' }, { id: 'swift:swift-log@1.6.4' }], unresolved: [],
     }));
+    // Xcode embeds a static framework as a library without code or symbols.
+    const framework = path.join(host === 'ios' ? app : path.join(app, 'Contents'), 'Frameworks/Sentry.framework');
+    const library = path.join(framework, 'Sentry');
+    const dsym = path.join(value('-archivePath'), 'dSYMs/Sentry.framework.dSYM');
+    const compile = (code) => execFileSync('xcrun', ['clang', '-dynamiclib', '-g', '-arch', 'arm64', '-arch', 'x86_64', '-x', 'c', '-', '-o', library], { input: code });
+    fs.mkdirSync(framework, { recursive: true });
+    fs.writeFileSync(path.join(framework, 'Info.plist'), '<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleExecutable</key><string>Sentry</string></dict></plist>');
+    if (scenario === 'mismatched-symbols') {
+      compile('int other(void) { return 1; }');
+      execFileSync('xcrun', ['dsymutil', library, '-o', dsym]);
+    }
+    compile(scenario.endsWith('-symbols') ? 'int shipped(void) { return 2; }' : '');
     if (scenario === 'fixture') fs.writeFileSync(path.join(resources, 'renamed'), 'pilot-archive-v1');
     process.exit(0);
   }
@@ -320,6 +333,8 @@ for (const [scenario, refusal, platforms] of [
   ['wrong-push', /Unexpected signing entitlements/u],
   ['missing-orientations', /Missing iPad multitasking orientations/u, ['ios']],
   ['fixture', /Test support or legacy runtime/u],
+  ['missing-symbols', /Missing symbols for Sentry\.framework/u],
+  ['mismatched-symbols', /Mismatched symbols for Sentry\.framework/u],
 ]) {
   for (const platform of platforms ?? (refusal ? ['ios', 'macos'] : ['both'])) {
     test(
@@ -362,6 +377,26 @@ for (const [scenario, refusal, platforms] of [
                 ? 'archive\n-exportArchive\n'
                 : 'archive\n';
             assert.equal(commands, steps.repeat(2));
+            const evidence = path.join(checkout, 'artifacts/testflight');
+            const [run] = readdirSync(evidence);
+            for (const [host, frameworks] of [
+              ['ios', 'Frameworks'],
+              ['macos', 'Contents/Frameworks'],
+            ]) {
+              const archive = path.join(evidence, run, `${host}.xcarchive`);
+              const [library, dsym] = [
+                `Products/Applications/UnwiredMail.app/${frameworks}/Sentry.framework/Sentry`,
+                'dSYMs/Sentry.framework.dSYM',
+              ].map((file) =>
+                spawnSync(
+                  'xcrun',
+                  ['dwarfdump', '--uuid', path.join(archive, file)],
+                  { encoding: 'utf8' },
+                ).stdout.match(/^UUID: \S+ \(\S+\)/gmu),
+              );
+              assert.equal(library?.length, 2);
+              assert.deepEqual(dsym, library);
+            }
           }
         } finally {
           rmSync(directory, { recursive: true, force: true });
