@@ -475,7 +475,9 @@ import Observation
     change(.archive, selection)
   }
 
-  func change(_ action: SearchCoordinator.Action, _ id: MailboxProjection.ID) {
+  func change(
+    _ action: SearchCoordinator.Action, _ id: MailboxProjection.ID, then: (() -> Void)? = nil
+  ) {
     guard canChange, let row = snapshot?.row(id),
       action != .toggleRead || canMarkRead(row), action != .spam || canSpam(row),
       action != .restore || canRestore(row)
@@ -483,7 +485,7 @@ import Observation
     let report: @Sendable () -> Void = { [weak notices] in
       Task { @MainActor in notices?.actionRejected = true }
     }
-    apply(action, in: id.thread.scope) { window in
+    apply(action, in: id.thread.scope, then: then) { window in
       try await window.apply(action, to: row, reportSpamFailure: report)
     }
   }
@@ -516,6 +518,7 @@ import Observation
 
   private func apply(
     _ action: SearchCoordinator.Action? = nil, in scope: MailboxScope? = nil,
+    then: (() -> Void)? = nil,
     change: @escaping (SearchCoordinator) async throws -> SearchCoordinator.Outcome
   ) {
     guard let window else { return }
@@ -534,7 +537,10 @@ import Observation
         let outcome = try await change(window)
         guard self.window === window else { return }
         // Undo still belongs to the last change that went through.
-        if let action, outcome.changed > 0 { lastChange = action }
+        if let action, outcome.changed > 0 {
+          lastChange = action
+          then?()
+        }
         failed = !outcome.failures.isEmpty
         await refresh(window)
         if self.window === window { await window.settleActions(in: scope) }

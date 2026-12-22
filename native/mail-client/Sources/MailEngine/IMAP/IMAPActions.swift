@@ -55,6 +55,8 @@ extension IMAPState {
     var quiet, undoing: Bool?
     // Refuses the move if the message has become a Draft. Saved under its first use's name.
     var spamUndo: Bool?
+    // The role, Spam or Trash, that a restore's source folder must still have.
+    var leaving: String?
     var copied: Copy?
     var owner: MailboxOwner?
 
@@ -76,7 +78,8 @@ extension IMAPState {
 
   mutating func enqueue(
     _ action: GmailAction, id: UUID, message: Message, owner: MailboxOwner,
-    choices: [String: String] = [:], protectingDraft: Bool = false, quiet: Bool = false
+    choices: [String: String] = [:], protectingDraft: Bool = false, leaving: String? = nil,
+    quiet: Bool = false
   ) throws {
     let kind = Pending.Change(action).kind
     if (kind == .spam || protectingDraft)
@@ -96,7 +99,7 @@ extension IMAPState {
     var item = Intent(
       id: id.uuidString, action: .init(kind: kind, destination: destination),
       message: message, attempts: 0, quiet: quiet ? true : nil,
-      spamUndo: protectingDraft ? true : nil,
+      spamUndo: protectingDraft ? true : nil, leaving: leaving,
       owner: owner)
     guard item.valid,
       pending?.contains(where: { $0.message.id == message.id && $0.action.destination != nil })
@@ -246,12 +249,18 @@ extension IMAPReader {
       var missingCopy = false
       if let destination = item.action.destination {
         let listing = try await session.listing()
+        let resolved = listing.folders.resolving(transport.imapChoices)
         destinationValid =
           listing.folders.contains { $0.selectable && $0.name.utf8.elementsEqual(destination.utf8) }
           && !(protectDrafts
             && (listing.folders.isDrafts(message.folder) || listing.folders.isDrafts(destination)))
           && (item.action.role.map {
-            listing.folders.resolving(transport.imapChoices).unique($0) == destination
+            resolved.unique($0) == destination
+          } ?? true)
+          && (item.leaving.map { role in
+            resolved.contains {
+              $0.name.utf8.elementsEqual(message.folder.utf8) && $0.roles.contains(role)
+            }
           } ?? true)
         if let copy = item.copied {
           if !capabilities.contains("UIDPLUS") { destinationValid = false }

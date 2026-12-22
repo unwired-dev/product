@@ -363,7 +363,7 @@ struct Reader<Document: View>: View {
     @ViewBuilder private var archive: some View {
       if let row = model.selected, model.snapshot?.removed(row) == .trash {
         Button(catalog.text("contextMenu.restore"), systemImage: "tray.and.arrow.down") {
-          model.change(.restore, row.id)
+          mobile?.moveToInbox(row.id)
         }
         .disabled(mobile?.composer != nil || !model.canRestore(row))
       } else {

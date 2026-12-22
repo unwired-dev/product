@@ -1337,6 +1337,25 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
   await worker.close(inbox)
 }
 
+@Test(arguments: [false, true]) func imapRestoreRefusesAFolderThatLostItsRole(
+  copy: Bool
+) async throws {
+  let store = IMAPFixture(choices: ["junk": "Saved"])
+  if copy { await store.useCopy() } else { await store.allowMoves() }
+  let worker = MailboxWorker(mailbox: store, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  let row = try #require(try await worker.folder("Saved", in: inbox).first)
+  try await worker.organize(.restore(from: "SPAM"), row, in: inbox)
+  // The server's own Spam folder replaces the chosen one before the queue runs.
+  await store.markFiledAsSpam()
+  try await worker.reconnect()
+  #expect(await store.changes.isEmpty)
+  #expect(try IMAPState.decode(await store.read().document).pending?.isEmpty == true)
+  #expect(await worker.takeRefusal(in: inbox))
+  await worker.close(inbox)
+}
+
 @Test func moveToInboxNeverTurnsIntoNotSpam() async throws {
   let gmail = Gmail(count: 1)
   let worker = await gmail.worker()

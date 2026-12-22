@@ -669,7 +669,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
             Command(
               group: group, title: text("contextMenu.restore"), symbol: "tray.and.arrow.down",
               shortcut: nil,
-              action: inbox.canRestore(row) ? { inbox.change(.restore, target) } : nil,
+              action: inbox.canRestore(row) ? { scene.moveToInbox(target) } : nil,
               keywords: text("commands.keywords.restore")))
         } else {
           add(

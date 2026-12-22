@@ -334,6 +334,13 @@ struct InboxFilter: Equatable {
     guard let id = inbox.selection else { return nil }
     return profileMailboxes.first { $0.worker.scope == id.thread.scope }
   }
+  /// Moves a message out of Trash or Spam. A reader opened from a notification or Search can
+  /// still show the message in the Inbox, and on iPhone it would cover the toast with Undo.
+  func moveToInbox(_ id: MailboxProjection.ID) {
+    inbox.change(.restore, id) { [weak self] in
+      if let self, compact, inbox.selection == id { inbox.select(nil) }
+    }
+  }
   var newMessageSender: Draft.Sender? {
     if compact, let readerMailbox {
       if readerMailbox.canSend { return readerMailbox.sender }

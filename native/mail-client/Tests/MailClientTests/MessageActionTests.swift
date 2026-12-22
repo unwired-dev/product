@@ -1248,8 +1248,12 @@ extension IMAPFixture: CachedBodyStore {
   #expect(vault.document == nil && vault.submissions.isEmpty)
 }
 
-@Test(.timeLimit(.minutes(1)), arguments: [MailboxSelection.Role.spam, .trash]) @MainActor
-func aNotifiedMessageLeavesTrashAndSpam(role: MailboxSelection.Role) async throws {
+@Test(
+  .timeLimit(.minutes(1)), arguments: [MailboxSelection.Role.spam, .trash], [false, true]
+) @MainActor
+func aNotifiedMessageLeavesTrashAndSpam(
+  role: MailboxSelection.Role, compact: Bool
+) async throws {
   let store = Gmail(count: 2)
   let worker = await store.worker()
   try await worker.refresh()
@@ -1275,9 +1279,13 @@ func aNotifiedMessageLeavesTrashAndSpam(role: MailboxSelection.Role) async throw
   let row = try #require(inbox.selected)
   #expect(inbox.snapshot?.removed(row) == role && inbox.canRestore(row))
   #expect(!inbox.canArchive && !inbox.canSpam(row) && inbox.snapshot?.canTrash(row) == false)
-  inbox.change(.restore, row.id)
+  scene.compact = compact
+  scene.moveToInbox(row.id)
   while await store.state("1") != ["INBOX"] { await Task.yield() }
   try await waitUntil { inbox.snapshot?.rows.contains { $0.message.id == "1" } == true }
+  // iPhone shows the toast with Undo only once the reader closes.
+  try await waitUntil { inbox.canUndo == (role == .spam) && !inbox.saving }
+  #expect((inbox.selection == nil) == compact)
 }
 
 @Test(.timeLimit(.minutes(1)), arguments: [false, true]) @MainActor

@@ -92,8 +92,9 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
 
   func cancelOnReply() { cancelReply = true }
   func setFlags(_ values: [String]) { flags = values }
-  private var draftsRole = false
-  func markFiledAsDrafts() { draftsRole = true }
+  private var filedAttribute: String?
+  func markFiledAsDrafts() { filedAttribute = "\\Drafts" }
+  func markFiledAsSpam() { filedAttribute = "\\Junk" }
   private var inboxAttributes = [String]()
   func markInbox(as attribute: String) { inboxAttributes = [attribute] }
   func setFlags(_ values: [String], in folder: String, uid: UInt32) {
@@ -201,7 +202,7 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
       ]
       if ambiguous { folders.append(["name": "Second", "attributes": ["\\Sent"]]) }
       if combined { folders[2]["attributes"] = ["\\Sent", "\\All"] }
-      if draftsRole { folders[2]["attributes"] = ["\\Drafts"] }
+      if let filedAttribute { folders[2]["attributes"] = [filedAttribute] }
       if skipped {
         folders.remove(at: 1)
         return try json(["folders": folders, "skippable": ["s%v*D"]])
