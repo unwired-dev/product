@@ -667,13 +667,17 @@ func acceptedSMTPSendWithARefusedWriteCannotBeRecovered(_ recovery: OutboxRecove
   vault.interrupt = { [weak vault] _ in vault?.submissions.isEmpty == false }
   await processor.resume()
   vault.interrupt = nil
-  // Another account lifetime has no answer, so it marks the message unknown.
+  // A competing account lifetime has no answer, so it marks the stored message unknown.
+  // The first processor still holds the answer and must refuse. A relaunch would lose it.
   let unknown = try #require(try await vault.run())
   #expect(unknown.state == .unknown)
   await #expect(throws: DraftFailure.self) {
     try await recovery.perform(on: unknown, with: processor)
   }
+  // This saves the acceptance and files the Sent copy, but the fixture loses the append's reply.
   await processor.resume()
+  #expect(try await processor.list(profile: "personal").first?.state == .filing)
+  // This finds the filed copy and saves the receipt.
   await processor.resume()
   let document = try await processor.repository.read().document
   #expect(try document.entries.isEmpty && document.drafts.isEmpty)
