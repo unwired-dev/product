@@ -1714,7 +1714,7 @@ report a Junk folder and IMAP must support moving to a single resolved Junk
 folder. Undo withdraws unsent moves and restores each moved member to its
 original folder or Gmail labels. Undo also checks for newly marked Drafts.
 Mail in Trash or Spam offers Move to Inbox instead, named Not Spam in the
-reader’s More menu for mail in Spam. Not Spam includes the Thread’s other
+reader’s More menu (Reply menu on iPhone) for mail in Spam. Not Spam includes the Thread’s other
 messages in Spam and offers Undo, which returns them to Spam but leaves any
 that another client had already moved out. Move to Inbox from Trash moves one
 message and offers none. Both exclude Drafts, including on replay, and report a

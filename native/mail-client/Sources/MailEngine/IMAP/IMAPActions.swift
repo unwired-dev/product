@@ -124,6 +124,14 @@ extension IMAPState {
     var departed: Bool { absent || item.action.destination != nil }
   }
 
+  mutating func markDraft(_ id: String) {
+    for i in mailboxes.indices {
+      for j in mailboxes[i].cache.messages.indices where mailboxes[i].cache.messages[j].id == id {
+        mailboxes[i].cache.messages[j].draft = true
+      }
+    }
+  }
+
   mutating func finish(_ settlement: Settlement) {
     pending?.removeFirst()
     let item = settlement.item
@@ -148,7 +156,11 @@ extension IMAPState {
 }
 
 extension IMAPReader {
-  enum Outcome { case applied(IMAPState.Copy?), copied(IMAPState.Copy), absent, refused, partial }
+  enum Outcome {
+    case applied(IMAPState.Copy?), copied(IMAPState.Copy), absent, refused, partial
+    // Refused because the message is now a Draft. `partial` when a verified copy remains.
+    case draft(partial: Bool)
+  }
   private struct Selected: Decodable { let uidValidity: UInt32 }
   private struct Receipt: Decodable {
     let uid, uidValidity: UInt32?
@@ -265,8 +277,9 @@ extension IMAPReader {
       guard let source = try await flags(message.uid) else {
         return item.copied == nil || !destinationValid ? .absent : .applied(item.copied)
       }
-      if protectDrafts && source.contains(where: { $0.lowercased() == "\\draft" }) {
-        guard item.copied != nil else { return .refused }
+      let draft = protectDrafts && source.contains { $0.lowercased() == "\\draft" }
+      if draft {
+        guard item.copied != nil else { return .draft(partial: false) }
         destinationValid = false
       }
       if !destinationValid {
@@ -275,6 +288,7 @@ extension IMAPReader {
         if source.contains(where: { $0.lowercased() == "\\deleted" }) {
           throw MailboxFailure.unavailable
         }
+        if draft { return .draft(partial: !missingCopy) }
         return missingCopy ? .refused : .partial
       }
       if let flag = item.action.flag {

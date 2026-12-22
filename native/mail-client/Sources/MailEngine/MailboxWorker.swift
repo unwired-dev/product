@@ -1030,25 +1030,31 @@ public actor MailboxWorker {
       let protectsDraft =
         head.action.kind == .spam || undoSpam
         || (head.action.kind == .restore && head.action.remove == ["TRASH"])
-      let discarding = recovery?.1 == .discard
-      func membership(_ item: Pending, write: Bool = false) async throws -> [String]? {
+      func membership(_ item: Pending, write: Bool = false) async throws
+        -> (labels: [String], draft: Bool)?
+      {
         let change = write ? item.action : nil
         if let graph {
           return try await graph.membership(
             item.message, roles: roles, change: change,
-            protectingDrafts: protectsDraft && !discarding && item.refused != true)
+            protectingDrafts: protectsDraft)
         }
-        return try await queueRequest(prepared: write ? item : nil) {
+        let labels = try await queueRequest(prepared: write ? item : nil) {
           try await $0.membership(item.message, change: change)
         }
+        return labels.map { ($0, $0.contains("DRAFT")) }
       }
       func applied(_ action: Pending.Change, to labels: [String]) -> [String] {
         graph == nil ? action.applied(to: labels) : action.graphApplied(to: labels)
       }
+      let discarding = recovery?.1 == .discard
       var labels: [String]?
+      var draft = false
       do {
         if let graph, roles.isEmpty { roles = try await graph.discover() }
-        labels = try await membership(head)
+        let found = try await membership(head)
+        labels = found?.labels
+        draft = found?.draft == true
       } catch let failure as MailboxFailure {
         switch failure {
         case .unavailable, .gmailLimit, .authorizationRequired:
@@ -1058,6 +1064,8 @@ public actor MailboxWorker {
           try await update { state in
             guard state.pending?.first == head else { throw MailboxFailure.invalidated }
             state.pending?.removeFirst()
+            // After a refusal there is nothing to reverse. An uncertain write keeps its Undo.
+            if head.refused == true { state.pending?.removeAll { $0.undoes == head.id } }
           }
           invalidateUndo(for: head.id)
           return
@@ -1066,9 +1074,7 @@ public actor MailboxWorker {
       }
       // A message can become a Draft while the queue is offline. Settle
       // through the normal rejection path without sending a modification.
-      let becameDraft =
-        !discarding && protectsDraft && head.refused != true && labels?.contains("DRAFT") == true
-      if becameDraft { labels = nil }
+      if !discarding && protectsDraft && draft && head.refused != true { labels = nil }
       // Reconcile but don't move mail again after another client has already taken it out of Spam.
       let alreadyRestored = undoSpam && labels?.contains("SPAM") == false
       // Unless an attempt whose reply was lost had put it where this change wants it.
@@ -1101,7 +1107,7 @@ public actor MailboxWorker {
             throw MailboxFailure.invalidated
           }
           observed = prepared
-          labels = try await membership(head, write: true)
+          labels = try await membership(head, write: true)?.labels
           if let labels, applied(head.action, to: labels) != labels {
             throw MailboxFailure.unavailable
           }
@@ -1116,7 +1122,9 @@ public actor MailboxWorker {
           current.pending?[0].refused = true
         }
         head.refused = true
-        labels = try await membership(head)
+        let found = try await membership(head)
+        labels = found?.labels
+        draft = found?.draft == true
       }
       let refusal =
         !discarding && head.refused == true
@@ -1157,7 +1165,7 @@ public actor MailboxWorker {
           let message = cached ?? head.message
           var row = message.withLabels(
             changed ? applied(head.action, to: message.labels) : provider)
-          if becameDraft { row.draft = true }
+          if graph != nil && draft { row.draft = true }
           return row
         }
         current.apply([head.message.id], rows: row.map { [$0] } ?? [])
@@ -2045,11 +2053,11 @@ extension MailboxWorker {
       switch outcome {
       case .applied(let copy): .init(item: head, absent: false, moved: copy)
       case .absent: .init(item: head, absent: true, moved: nil)
-      case .copied, .refused, .partial: nil
+      case .copied, .refused, .partial, .draft: nil
       }
     let rejection: UUID? =
       switch outcome {
-      case .absent, .refused, .partial:
+      case .absent, .refused, .partial, .draft:
         head.quiet == true ? nil : UUID(uuidString: head.id) ?? UUID()
       default: nil
       }
@@ -2067,7 +2075,12 @@ extension MailboxWorker {
         current.partialCopies?.removeAll {
           $0.matches(owner, source: head.message.id, target: folder)
         }
-        if case .partial = outcome {
+        let partial =
+          switch outcome {
+          case .partial, .draft(partial: true): true
+          default: false
+          }
+        if partial {
           current.partialCopies =
             (current.partialCopies ?? []) + [
               .init(owner: owner, from: head.message.id, destination: folder, copied: copy)
@@ -2075,6 +2088,7 @@ extension MailboxWorker {
         }
       }
       if let settling { current.finish(settling) } else { current.pending?.removeFirst() }
+      if case .draft = outcome { current.markDraft(head.message.id) }
     }
     if settling?.absent == false, let destination = head.action.destination {
       movedInto.insert(destination)

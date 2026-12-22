@@ -1218,8 +1218,47 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
     try await worker.reconnect()
     #expect(await store.changes.isEmpty)
     #expect(try IMAPState.decode(await store.read().document).pending?.isEmpty == true)
+    // The returned row no longer offers a move the server refuses.
+    let window = try SearchCoordinator(
+      account: store.scope.account, profile: "personal", workers: [worker])
+    let kept = try #require(try await window.project(.unified(role)).rows.first)
+    try await window.select([kept.id])
+    #expect(await !window.offers(.restore))
+    await window.close()
     await worker.close(inbox)
   }
+}
+
+@Test(.timeLimit(.minutes(1))) func discardingARefusedNotSpamCancelsItsUndo() async throws {
+  let gmail = Gmail(count: 1)
+  let worker = await gmail.worker()
+  try await worker.refresh()
+  await gmail.change(["1"], to: ["SPAM"], event: "labelsAdded")
+  try await open(.spam, on: worker)
+  try await worker.refresh()
+  let window = try SearchCoordinator(
+    account: gmail.scope.account, profile: "personal", workers: [worker])
+  let row = try #require(try await window.project(.unified(.spam)).rows.first)
+  try await window.select([row.id])
+  _ = try await window.apply(.restore)
+  await gmail.failWrites(4)
+  #expect(try await window.reconnect() == [gmail.scope: .unavailable])
+  #expect(try await window.undo().changed == 1)
+  for _ in 0..<3 { #expect(try await window.reconnect() == [gmail.scope: .unavailable]) }
+  // Gmail refuses the fifth attempt, and the connection drops before the labels are read again.
+  await gmail.failWrite(.init(status: 400, body: ""))
+  await gmail.duringCommit {
+    await gmail.duringCommit { await gmail.failRequests(.unavailable) }
+  }
+  #expect(try await window.reconnect() == [gmail.scope: .unavailable])
+  let id = try #require(
+    try await window.project(.inboxes).coverage.flatMap(\.changes).first?.token)
+  try await worker.recover(id, .discard)
+  await gmail.failRequests(nil)
+  await gmail.change(["1"], to: ["Label_1"], event: "labelsRemoved")
+  #expect(try await window.reconnect().isEmpty)
+  #expect(await gmail.state("1") == ["Label_1"])
+  await window.close()
 }
 
 @Test func notSpamUndoLeavesMailAnotherClientMoved() async throws {
@@ -1424,6 +1463,11 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
       try await worker.folder(role.rawValue, in: inbox).first { $0.message.id == row.message.id })
     try await worker.organize(.restore(from: role.rawValue), removed, in: inbox)
     try await store.command("draft")
+    // The connection drops after the refusal is saved, before the folder is read again.
+    await store.raceCommit {
+      await store.raceRead("parentFolderId") { throw MailboxFailure.unavailable }
+    }
+    await #expect(throws: MailboxFailure.unavailable) { try await worker.reconnect() }
     try await worker.reconnect()
     #expect(await store.writes == 1)
     let state = try InboxState.decode(
