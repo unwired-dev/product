@@ -475,18 +475,22 @@ public actor MailboxWorker {
   ) {
     guard revision.number >= latest.revision else { return }
     latest = (revision.number, cacheOnly, latest.publication + 1)
-    // Recovery can republish saved mail, but never a failed read's empty placeholder.
-    published = status?.failure == nil ? state : nil
     let visible = state.projected
     let progress = status ?? coverage(state, cacheOnly: cacheOnly)
     let folderState = state.imap
-    if !spamOrigins.isEmpty {
-      let active = Set(
-        folderState?.pending?.compactMap { UUID(uuidString: $0.id) } ?? state.pending?.map(\.id)
-          ?? [])
-      spamOrigins = spamOrigins.filter { active.contains($0.key) }
+    if progress.failure == nil {
+      published = state
+      if !spamOrigins.isEmpty {
+        let active = Set(
+          folderState?.pending?.compactMap { UUID(uuidString: $0.id) } ?? state.pending?.map(\.id)
+            ?? [])
+        spamOrigins = spamOrigins.filter { active.contains($0.key) }
+      }
+      failedRetries.formIntersection(progress.changes.map(\.token))
+    } else {
+      // Withdraw unreadable mail. The empty placeholder cannot tell us which actions settled.
+      published = nil
     }
-    failedRetries.formIntersection(progress.changes.map(\.token))
     var imapRoles = [String: String]()
     let resolved = folderState?.folders.resolving(imap?.transport.imapChoices ?? [:])
     for role in ["archive", "trash", "junk", "sent", "drafts"] {

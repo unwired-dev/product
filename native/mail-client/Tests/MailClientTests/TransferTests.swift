@@ -831,6 +831,8 @@ private func gmailDestination(account: String) async throws -> (Gmail, MailboxWo
     gate.open()
     await #expect(throws: MailboxFailure.unavailable) { try await retry.value }
     try #require(await updates.next()?.coverage.failure == .locked)
+    // Another refresh before unlock has no evidence that the failed change settled.
+    #expect(await worker.savedInbox().coverage.failure == .locked)
     await gmail.lock(false)
     await other.reconnect()
     try await waitUntil { all.blockedChanges.count == 2 && other.blockedChanges.count == 2 }
