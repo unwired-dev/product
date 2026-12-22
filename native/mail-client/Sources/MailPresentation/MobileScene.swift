@@ -337,6 +337,8 @@ struct InboxFilter: Equatable {
   /// Moves a message out of Trash or Spam. A reader opened from a notification or Search can
   /// still show the message in the Inbox, and on iPhone it would cover the toast with Undo.
   func moveToInbox(_ id: MailboxProjection.ID, from role: MailboxSelection.Role) {
+    // A refresh replaces the reader under an open menu, so only the message and the role count.
+    guard composer == nil, inbox.selection == id else { return }
     inbox.change(.restore, id, removed: role) { [weak self] in
       guard let self else { return }
       announceRestore(catalog)

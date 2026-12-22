@@ -152,9 +152,6 @@ import Observation
               scene.catalog.text(spam ? "contextMenu.notSpam" : "contextMenu.restore"),
               systemImage: "tray.and.arrow.down"
             ) {
-              guard scene.composer == nil, scene.inbox.presentation === reader,
-                scene.inbox.selection == row.id
-              else { return }
               scene.moveToInbox(row.id, from: spam ? .spam : .trash)
             }.disabled(scene.composer != nil)
           }

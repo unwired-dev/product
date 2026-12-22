@@ -1283,8 +1283,14 @@ func aNotifiedMessageLeavesTrashAndSpam(
   // A menu opened before the message changed folders reports that its command no longer applies.
   scene.moveToInbox(row.id, from: role == .spam ? .trash : .spam)
   #expect(inbox.actionFailed && !inbox.saving)
+  // A refresh that replaces the reader does not drop the command of its open menu.
+  try await waitUntil { inbox.presentation != nil }
+  let reader = inbox.presentation
+  await store.change(["1"], to: [role.rawValue, "UNREAD"], event: "labelsAdded")
+  try await worker.refresh()
+  try await waitUntil { inbox.presentation != nil && inbox.presentation !== reader }
   scene.moveToInbox(row.id, from: role)
-  try await waitUntil { await store.state("1") == ["INBOX"] }
+  try await waitUntil { await store.state("1") == ["UNREAD", "INBOX"] }
   try await waitUntil { inbox.snapshot?.rows.contains { $0.message.id == "1" } == true }
   // iPhone shows the toast with Undo only once the reader closes.
   try await waitUntil { inbox.canUndo == (role == .spam) && !inbox.saving }
