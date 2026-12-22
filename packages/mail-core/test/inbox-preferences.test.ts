@@ -1070,7 +1070,7 @@ describe('synchronized Inbox preferences', () => {
   );
 
   it('keeps the Mail View fields that only the Swift clients use when it publishes', async () => {
-    expect.assertions(3);
+    expect.assertions(2);
     const { mac, phone } = devices();
     const views = {
       importantCategories: { value: ['system:people'], at: november8 },
@@ -1087,12 +1087,14 @@ describe('synchronized Inbox preferences', () => {
     await phone.store.setListDensity('work', 'compact');
     await phone.store.synchronize();
 
-    const { records } = await mac.sync!.pullInboxPreferences('account-1', []);
-    expect(records).toHaveLength(1);
-    expect(decodeFields(records[0]!.preferences).fields).toMatchObject({
-      ...views,
-      density: { value: 'compact' },
-    });
+    const { records } = decodePulled(
+      await mac.sync!.pullInboxPreferences('account-1', []),
+    );
+    expect(records).toMatchObject([
+      {
+        preferences: { fields: { ...views, density: { value: 'compact' } } },
+      },
+    ]);
   });
 
   it('writes again from the newer record when another device wrote meanwhile', async () => {
