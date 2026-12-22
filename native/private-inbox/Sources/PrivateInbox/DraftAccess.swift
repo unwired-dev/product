@@ -274,6 +274,9 @@ import Foundation
         try validate()
         return result
       } catch {
+        if (error as? RegistrationError)?.endsAccess == true {
+          store.rememberRemoval(of: owner.device)
+        }
         // A Profile change invalidates a successful read, never a revocation
         // of the initiating device. Do not purge a replacement registration.
         guard try Owner(store, account: account).device == owner.device else {

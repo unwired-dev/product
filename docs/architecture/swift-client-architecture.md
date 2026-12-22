@@ -742,8 +742,8 @@ Records of messages that moved or left stay in Private Sync. A record belongs to
 connection's epoch, so a mailbox that is removed and added again starts without the
 earlier ones, and an unpublished connection does not synchronize Categories yet. A pass that learns
 this device was removed closes the account's windows, as a provider read does. It also
-does when other work found the removal first, and whether or not the purge succeeded, unless
-another device has signed in to the account since.
+does when other work found the removal first, and whether or not the purge succeeded or could
+start, as on a locked iPhone, unless another device has signed in to the account since.
 
 [MailViews](../../native/mail-client/Sources/MailEngine/Queries/MailViews.swift) holds
 the ordered views and Important's Categories. Filter the window's projection with

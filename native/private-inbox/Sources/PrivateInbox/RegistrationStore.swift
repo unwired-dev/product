@@ -429,6 +429,8 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
   // is registered. A purge drops the access and the registration that would tell work already
   // under way.
   private(set) var removedDevice: String?
+  // The device whose registration this process last saved, if it saved one.
+  private var registeredDevice: String?
   var cacheOnlyMailboxes: Set<String> = []
   // Microsoft connections that asked for the import grant this session.
   var importGrantRequests: Set<String> = []
@@ -530,7 +532,15 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
     }
     try keys.save(JSONEncoder().encode(saved), account: "registration")
     // Late work of the removed device must not close the windows of the one that replaced it.
-    if let device = saved.product?.trustedDeviceId, device != removedDevice { removedDevice = nil }
+    if let device = saved.product?.trustedDeviceId {
+      registeredDevice = device
+      if device != removedDevice { removedDevice = nil }
+    }
+  }
+
+  // Reads no registration, which a locked iPhone refuses. A device replaced since stays forgotten.
+  func rememberRemoval(of device: String) {
+    if registeredDevice == nil || registeredDevice == device { removedDevice = device }
   }
 
   func saved() throws -> SavedRegistration {
@@ -1018,7 +1028,10 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
   // A removed device purges before any provider renewal or prompt, which may fail or be cancelled.
   // Offline, the check is skipped and the saved account stays usable.
   func requireNotRevoked(_ product: ProductRegistrationReceipt) async throws {
-    if (try? await deviceRevoked?(product)) == true { throw RegistrationError.revoked }
+    if (try? await deviceRevoked?(product)) == true {
+      rememberRemoval(of: product.trustedDeviceId)
+      throw RegistrationError.revoked
+    }
   }
 
   // A provider write's proof for the account its caller already selected. Unlike the preflight
@@ -1040,7 +1053,7 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
   // Every item is attempted; the registration record goes last, so a failed purge is retried.
   func purge(notice: String? = nil) async throws {
     if notice != "signed-out", let device = try? load()?.product?.trustedDeviceId {
-      removedDevice = device
+      rememberRemoval(of: device)
     }
     withdrawNotifications(nil)
     UserDefaults.standard.removeObject(forKey: profileNotificationKey)

@@ -31,7 +31,7 @@ import Foundation
   var beforePut: (@MainActor (String, String) async throws -> Void)?
   // Loses the reply to a write that landed.
   var afterPut: (() throws -> Void)?
-  // Fails the read that follows a refused write.
+  // Runs before each read of named records, such as the one that follows a refused write.
   var beforeGet: (() throws -> Void)?
   // Runs once, while the next revocation check waits for its answer.
   var duringRevocationCheck: (() async -> Void)?
@@ -228,6 +228,7 @@ import Foundation
         return records[product.productAccountId]?[identifier]
       },
       getAll: { [self] _, product, identifiers in
+        try beforeGet?()
         try trusted(product)
         guard identifiers.count <= 100 else { throw RegistrationError.unavailable }
         let stored = identifiers.compactMap { records[product.productAccountId]?[$0] }

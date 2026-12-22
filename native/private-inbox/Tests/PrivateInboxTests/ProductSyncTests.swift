@@ -730,19 +730,24 @@ extension PrivateInboxTests {
     }
   }
 
-  enum Finder: CaseIterable { case thePull, aReadDuringThePull, aReadThePullWaitsFor }
-  enum Purge: CaseIterable { case failsBeforeAccessEnds, failsAfterAccessEnds, succeeds }
+  enum Finder: CaseIterable {
+    case thePull, theAnswerToThePull, aReadDuringThePull, aReadThePullWaitsFor
+  }
+  enum Purge: CaseIterable {
+    case isLockedOut, failsBeforeAccessEnds, failsAfterAccessEnds, succeeds
+  }
 
   // Once a purge has dropped mailbox access, no later read can discover the removal again.
   @Test(arguments: Finder.allCases, Purge.allCases)
   @MainActor func categorySyncReportsARemovedDevice(found by: Finder, purge: Purge) async throws {
-    let keys = device()
+    let keychain = RecordingKeychain()
+    // Keeps no copy, as on a locked iPhone.
+    let keys = DeviceKeychain(
+      service: "dev.unwired.product-sync.tests.\(UUID().uuidString)",
+      items: .init(keychain, available: false))
     let account = "account-synthetic-product-subject"
     let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-    defer {
-      remove(keys, accounts: [account])
-      try? FileManager.default.removeItem(at: directory)
-    }
+    defer { try? FileManager.default.removeItem(at: directory) }
     let lock = directory.appending(path: "store.lock")
     let google = SyntheticGoogleRegistrationProvider()
     google.scopes = [RegistrationStore.gmailScope]
@@ -770,8 +775,10 @@ extension PrivateInboxTests {
       // The mailbox caches cannot be removed while their lock file cannot be opened.
       try? FileManager.default.removeItem(at: lock)
       try FileManager.default.createDirectory(at: lock, withIntermediateDirectories: true)
-    case .succeeds: break
+    case .isLockedOut, .succeeds: break
     }
+    // Protected data becomes unavailable while the server answers.
+    func lockDevice() { keychain.lock(purge == .isLockedOut) }
     func read() async {
       await #expect(throws: (any Error).self) { _ = try await mailbox.read() }
     }
@@ -781,17 +788,35 @@ extension PrivateInboxTests {
       pull = Task.immediate { _ = try await mailbox.pullCategories(["42"]) }
     }
     switch by {
-    case .thePull: startPull()
+    case .thePull:
+      backend.duringRevocationCheck = lockDevice
+      startPull()
+    case .theAnswerToThePull:
+      // Removed only after the revocation check.
+      let revoked = backend.revoked
+      backend.revoked = []
+      backend.beforeGet = {
+        backend.revoked = revoked
+        lockDevice()
+      }
+      startPull()
     case .aReadDuringThePull:
-      backend.duringRevocationCheck = read
+      backend.duringRevocationCheck = {
+        backend.duringRevocationCheck = lockDevice
+        await read()
+      }
       startPull()
     case .aReadThePullWaitsFor:
-      backend.duringRevocationCheck = startPull
+      backend.duringRevocationCheck = {
+        startPull()
+        lockDevice()
+      }
       await read()
     }
     await #expect(throws: GmailMailboxAccess.AuthorizationFailure.deviceRevoked) {
       try await #require(pull).value
     }
+    keychain.lock(false)
     // A failed purge keeps the registration, so it is attempted again.
     let saved = try store.load()
     #expect((saved == nil) == (purge == .succeeds))
