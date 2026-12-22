@@ -377,15 +377,86 @@ extension PrivateInboxTests {
     try Data("interrupted".utf8).write(to: staged.appending(path: "1.eml"))
     revoked = true
     await #expect(throws: MailboxFailure.deviceRevoked) { try await other.read() }
-    await #expect(throws: MailboxFailure.invalidated) { try await other.exportSnapshot() }
+    await #expect(throws: MailboxFailure.deviceRevoked) { try await other.exportSnapshot() }
     #expect(!FileManager.default.fileExists(atPath: staged.path))
-    await #expect(throws: PrivateInboxError.mailboxInvalidated) {
+    await #expect(throws: GmailMailboxAccess.AuthorizationFailure.deviceRevoked) {
       try await otherAccess.publishExport([otherAccess]) {
         Issue.record("A revoked device published a saved export")
       }
     }
     #expect(try store.load() == nil)
     #expect(google.gmailRequests.count == 9)
+  }
+
+  // Nothing else closes the windows until the purge succeeds, so they would keep showing mail.
+  @Test(.timeLimit(.minutes(1)), arguments: [false, true])
+  @MainActor func aFailedPurgeStillClosesEveryWindow(mailboxAccessEnds: Bool) async throws {
+    let service = "dev.unwired.registration.tests.\(UUID().uuidString)"
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    let keys = DeviceKeychain(service: service)
+    let google = SyntheticGoogleRegistrationProvider()
+    google.scopes = [RegistrationStore.gmailScope]
+    var revoked = false
+    let store = google.store(
+      keys: keys, mailCache: PrivateInboxStore(directory: directory, service: service),
+      deviceRevoked: { _ in revoked })
+    defer {
+      try? keys.remove("registration")
+      try? DeviceKeychain(service: service + ".database").remove("encryption-key")
+      try? FileManager.default.removeItem(at: directory)
+    }
+    _ = try await store.signIn()
+    let session = SessionVault(store)
+    // The windows show different mailboxes of one account.
+    var windows = [(SearchCoordinator, MailboxProjection.ID)]()
+    for subject in ["first-mailbox", "second-mailbox"] {
+      google.subject = subject
+      _ = try await store.authorizeGmail(chooseAccount: true)
+      let id = MailboxConnection.id(subject: subject)
+      let mailbox = try AppleMailbox(
+        session.mailbox(
+          account: store.mailboxAccount(id).productAccountId, connection: id,
+          profile: session.assignedProfile(id)))
+      _ = try await mailbox.commit(
+        document: """
+          {"version":1,"checkpoint":{"kind":"current","historyId":"1"},"messages":[
+          {"id":"101","threadId":"101","sender":"Sam","address":"sam@example.invalid",
+          "subject":"\(subject)","preview":"","receivedAt":"2026-12-14T10:00:00.000Z",
+          "unread":false,"labels":["INBOX"]}]}
+          """, expectedRevision: try await mailbox.read().revision)
+      let profile = try #require(mailbox.scope.profile)
+      let window = try SearchCoordinator(
+        account: mailbox.scope.account, profile: profile,
+        workers: [MailboxWorker(mailbox: mailbox, profile: profile)])
+      let row = try #require(try await window.project(.inboxes).rows.first)
+      #expect(row.message.subject == subject)
+      try await window.select([row.id])
+      windows.append((window, row.id))
+    }
+    revoked = true
+    let lock = directory.appending(path: "store.lock")
+    if mailboxAccessEnds {
+      // The caches cannot be removed while their lock file cannot be opened.
+      try FileManager.default.removeItem(at: lock)
+      try FileManager.default.createDirectory(at: lock, withIntermediateDirectories: true)
+    } else {
+      store.stopErrorReporting = { throw PrivateInboxError.locked }
+    }
+    await #expect(throws: MailboxFailure.deviceRevoked) {
+      try await windows[0].0.project(.inboxes)
+    }
+    // Neither window reads here, so only the first read's answer can have emptied them.
+    for (window, row) in windows {
+      #expect(await window.selection.isEmpty)
+      await #expect(throws: MailboxFailure.invalidated) { try await window.select([row]) }
+    }
+    #expect((try store.load()?.accountRemoval != nil) == mailboxAccessEnds)
+    // The session's next restoration purges what remains.
+    store.stopErrorReporting = {}
+    try? FileManager.default.removeItem(at: lock)
+    let restored = try await SessionCoordinator(AppleSession(session)).restore(resuming: true)
+    #expect(restored == .signedOut(.revoked))
+    #expect(try store.load() == nil)
   }
 }
 

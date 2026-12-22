@@ -55,8 +55,15 @@ public struct MailboxSnapshot: Sendable {
       provider: MailProvider = .gmail,
       matching expected: Owner? = nil
     ) throws {
+      // A purge may have left no registration, and a locked device cannot read one.
+      if let expected, store.removedDevice == expected.device {
+        throw AuthorizationFailure.deviceRevoked
+      }
       guard let saved = try store.load(), let product = saved.product,
-        product.productAccountId == account, product.pending != true, saved.accountRemoval == nil,
+        product.productAccountId == account
+      else { throw PrivateInboxError.mailboxInvalidated }
+      if store.removedDevice == product.trustedDeviceId { throw AuthorizationFailure.deviceRevoked }
+      guard product.pending != true, saved.accountRemoval == nil,
         let mailbox = saved.connection(connection), mailbox.receipt.mailProvider == provider
       else { throw PrivateInboxError.mailboxInvalidated }
       self.account = account
@@ -110,9 +117,10 @@ public struct MailboxSnapshot: Sendable {
         try validate()
         return value
       }
-    } catch RegistrationError.revoked, RegistrationError.deleted {
-      throw AuthorizationFailure.deviceRevoked
-    } catch RegistrationError.gmailUnavailable {
+    } catch {
+      // The purge may have failed, or another operation may have learned of the removal first.
+      if store.removedDevice == owner.device { throw AuthorizationFailure.deviceRevoked }
+      guard case RegistrationError.gmailUnavailable = error else { throw error }
       try validate()
       throw AuthorizationFailure.grantRefused
     }

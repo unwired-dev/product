@@ -603,6 +603,19 @@ operation continue with its usual offline or cancellation behavior.
 Offline, an Apple relaunch keeps its saved state. The host explains the removal
 and that Gmail mail and previously copied offline data are unaffected.
 
+A purge can itself fail, for example while the device is locked or a cache cannot
+be deleted. The mailbox read that found the removal still reports it, so the
+account's windows close. The registration stays until a purge succeeds, and the
+next session restore tries again. Until then, preparing a mailbox, opening the
+saved mailboxes and using a mailbox handle issued earlier all report the removal
+without asking the server again, also while the device is locked. After the purge,
+an earlier handle still reports the removal, and the other two report the mailbox
+as invalidated. Opening only the cached copy never checks for a removal.
+
+An answer about a removed device never purges a device registered since. The device
+proof before a provider write still reports the purge's own error, and the next
+mailbox read that checks for a removal reports it.
+
 A removed device's own installation identifier and Trusted Device Credential stay
 refused with **This device was removed**. A fresh sign-in mints a new identifier,
 which is an ordinary [Pending Device](#approving-a-new-device): it never receives a

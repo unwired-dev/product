@@ -95,10 +95,10 @@ import Testing
     RegistrationStore(
       keys: keys, deployment: "https://synthetic.example.invalid", clientID: "synthetic-client",
       provider: self, deviceRevoked: deviceRevoked, mailCache: mailCache,
-      connect: { identity, _, _ in
+      connect: { identity, _, previous in
         ProductRegistrationReceipt(
           productAccountId: "account-" + identity.subject,
-          trustedDeviceId: "synthetic-device",
+          trustedDeviceId: previous?.trustedDeviceId ?? "synthetic-device-" + UUID().uuidString,
           trustedDeviceCredential: String(repeating: "a", count: 64))
       })
   }
