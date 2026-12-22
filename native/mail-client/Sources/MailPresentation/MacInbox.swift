@@ -203,7 +203,7 @@
       case newMessage, search, refresh, nextMessage, previousMessage, allInboxes, goToArchive,
         archive, delete, undo, print
       case reply, replyAll, forward, toggleRead, drafts, pin, spam, moveTo, exportPDF
-      case messageZoom, zoomIn, zoomOut, actualSize
+      case messageZoom, zoomIn, zoomOut, actualSize, showOriginal
     }
 
     /// What the window's list shows.
@@ -421,6 +421,7 @@
     }
     public var printMessage: () -> Void = {}
     public var exportMessage: () -> Void = {}
+    public var showOriginal: (MacMessageSource) -> Void = { _ in }
     public var invalidatePlace: () -> Void = {}
 
     public init?(
@@ -692,6 +693,7 @@
         !model.saving && model.selected.map { model.snapshot?.canTrash($0) == true } == true
       case .undo: model.canUndo
       case .print, .exportPDF: model.selected != nil && model.body != nil
+      case .showOriginal: original != nil
       }
     }
 
@@ -732,7 +734,16 @@
       case .undo: model.restore()
       case .print: printMessage()
       case .exportPDF: exportMessage()
+      case .showOriginal: if let original { showOriginal(original) }
       }
+    }
+
+    private var original: MacMessageSource? {
+      guard let id = selectedID, let message = selectedMessage,
+        let worker = connections.dropFirst().compactMap(\.workers.first)
+          .first(where: { $0.scope == id.thread.scope }), worker.readsSource
+      else { return nil }
+      return MacMessageSource(id: id, message: message, worker: worker, catalog: catalog)
     }
 
     public var printPage: (MailboxProjection.ID, String)? {

@@ -6,7 +6,11 @@ import Testing
 
 // Replay the page offsets and lost writes from gmail-history.test.ts. Only the
 // transport and disk are substituted. A new worker sees only committed bytes.
-actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync, MailExportSource {
+actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync, MailExportSource,
+  RevocationSource
+{
+  let removal = AsyncStream.makeStream(of: Void.self)
+  @MainActor func revocations() -> AsyncStream<Void> { removal.stream }
   let scope: MailboxScope
   private var document: String?
   private var revision = 0
@@ -34,6 +38,15 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
   private var fullMessage: String?
   private(set) var rawSources = [String: Data]()
   func supplyRaw(_ id: String, _ bytes: Data) { rawSources[id] = bytes }
+  private(set) var sourceReads = 0
+  private var sourceFailure: MailboxFailure?
+  func refuseSource(_ failure: MailboxFailure?) { sourceFailure = failure }
+  func readSource(_ id: String) throws -> Data {
+    sourceReads += 1
+    if let sourceFailure { throw sourceFailure }
+    guard let raw = rawSources[id] else { throw MailboxFailure.unavailable }
+    return raw
+  }
   func supplyMessage(_ json: String) { fullMessage = json }
   // Messages moved in from another connection, by Gmail ID, and each message's Message-ID.
   private(set) var imported = [String: (bytes: Data, labels: [String])]()

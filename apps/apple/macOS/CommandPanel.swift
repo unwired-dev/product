@@ -33,6 +33,7 @@ struct CommandPanel: View {
     "native.actualSize": "1.magnifyingglass", "native.newMessage": "square.and.pencil",
     "commands.search": "magnifyingglass", "native.allInboxes": "tray.2", "drafts.heading": "doc",
     "contextMenu.spam": "xmark.bin", "native.settingsTitle": "gearshape", "commands.inbox": "tray",
+    "reading.showOriginal": "doc",
   ]
 
   @State private var stale = false
@@ -181,8 +182,11 @@ struct CommandPanel: View {
       command(
         .pin, inbox.pinned ? "contextMenu.unpin" : "contextMenu.pin", "⇧L",
         inbox.pinned ? "unpin" : "pin")
-      // The frames' full list leaves it out, so only typing finds it.
-      if !search.isEmpty { command(.spam, "contextMenu.spam", "", "spam") }
+      // The frames' full list leaves these out, so only typing finds them.
+      if !search.isEmpty {
+        command(.spam, "contextMenu.spam", "", "spam")
+        command(.showOriginal, "reading.showOriginal", "", "showOriginal")
+      }
       // At their limits these stay listed and disabled. Plain text has none of them.
       let zoomable = inbox.zoomable
       command(.zoomIn, "native.zoomIn", "⌘+", "zoomIn", always: zoomable)

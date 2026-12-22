@@ -263,7 +263,16 @@
     "printFailedDetail": "The print panel didn’t open. Try again.",
     "exportPDF": "Export as PDF…",
     "exportPDFFailed": "This message couldn’t be exported",
-    "exportPDFFailedDetail": "The PDF wasn’t saved. Try again."
+    "exportPDFFailedDetail": "The PDF wasn’t saved. Try again.",
+    "showOriginal": "Show Original Message",
+    "original": {
+      "title": "Original Message",
+      "copy": "Copy Source",
+      "copied": "Source copied",
+      "downloading": "Downloading original message…",
+      "unavailable": "{{provider}} could not be reached to download the original message.",
+      "unavailable_imap": "The mail server could not be reached to download the original message."
+    }
   },
   "markRead": {
     "profile": "Mark as Read for {{name}}",
@@ -2173,6 +2182,7 @@
       "zoomIn": "magnify bigger larger enlarge text size",
       "zoomOut": "smaller shrink reduce text size",
       "actualSize": "reset zoom normal 100 percent text size",
+      "showOriginal": "raw source headers view eml mime",
       "read": "seen",
       "unread": "unseen",
       "star": "flag favorite",
