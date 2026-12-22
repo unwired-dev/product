@@ -225,6 +225,7 @@ upload() {
     report "$artifacts/$host-native-licences.log"
   if [[ "$client" == --swift ]]; then
     ruby "$tools/check-swift-archive.rb" "$app[1]" "$resources" "$artifacts/$host" "$team" || report "$host Swift inventory"
+    ruby "$tools/archive-symbols.rb" "$app[1]" "$archive/dSYMs" || report "$host framework symbols"
   fi
   print -r -- "Inspected: $host; production bundle, backend and native test boundary" >> "$artifacts/status.txt"
   print -r -- "Inventoried: $host" >> "$artifacts/status.txt"

@@ -206,6 +206,7 @@ scripts/testflight.zsh ios|macos|both [--legacy | --qualification | --swift [--a
   write <host>-inventory.json # privacy, permission, entitlement and encryption declarations, shipped cryptography
   write <host>-licences.json  # declared licences of bundled npm packages
   write <host>-native-licences.json # licences of CocoaPods and Swift packages
+  for Swift, require a matching dSYM for every embedded framework
   write <host>-findings.json  # unresolved findings and owner submissions still needed
   stop here for --archive-only
   xcodebuild -exportArchive # cloud-managed distribution signing, direct upload
@@ -282,12 +283,21 @@ checks any legacy bytecode and composed map, the bundle id `dev.unwired.mail`, a
 matching dSYM, then the workflow runs the manifest's upload commands. Those
 commands do not pass `--force`.
 
+The Swift hosts link Sentry's static framework into the app, so the app's dSYM
+holds the symbols for its code. Xcode still embeds `Sentry.framework` for its
+privacy manifest, with an empty library it creates during the archive. That
+library has a new UUID and no dSYM, and matches none that Sentry publishes.
+`scripts/archive-symbols.rb` creates the dSYM from the library itself before
+export, so Apple's symbol upload finds one for every shipped UUID. It refuses
+an embedded framework that contains code but has no dSYM, or whose dSYM lacks
+the UUID of a shipped architecture. PostHog still receives only the app's dSYM.
+
 `POSTHOG_CLI_API_KEY` is present only in that upload step, from the `testflight`
 environment secret. `POSTHOG_CLI_PROJECT_ID` and `POSTHOG_CLI_HOST` are
 environment variables. A missing key, a missing project id, or a host other than
 `https://eu.posthog.com` fails the job. The key is not passed to the archive,
 the CLI build, app bundles, or the retained status artifacts. A local
-`scripts/testflight.zsh` run does not upload symbols. A synthetic JavaScript
+`scripts/testflight.zsh` run does not upload symbols to PostHog. A synthetic JavaScript
 error and a native crash from the signed build still have to be read back from
 PostHog before collection is enabled (#1050).
 
