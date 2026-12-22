@@ -871,6 +871,142 @@ extension PrivateInboxTests {
     }
   }
 
+  enum MailboxRead: CaseIterable {
+    case handle, preparation, savedMailboxes
+
+    @MainActor func callAsFunction(
+      _ store: RegistrationStore, _ id: String, _ handle: GmailMailboxAccess
+    ) async throws {
+      do {
+        switch self {
+        case .handle: _ = try await handle.read()
+        case .preparation: try await store.prepareMailbox(id)
+        case .savedMailboxes: _ = try await store.openSavedMailboxes([id])
+        }
+      } catch GmailMailboxAccess.AuthorizationFailure.deviceRevoked {
+        throw RegistrationError.revoked
+      }
+    }
+  }
+
+  @MainActor private final class RemovedDevice {
+    let keychain = RecordingKeychain()
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    var removed: () async throws -> Bool = { false }
+    let store: RegistrationStore
+    let id: String
+    let handle: GmailMailboxAccess
+    private var lock: URL { directory.appending(path: "store.lock") }
+
+    init() async throws {
+      // Keeps no copy, as on a locked iPhone.
+      let keys = DeviceKeychain(
+        service: "dev.unwired.product-sync.tests.\(UUID().uuidString)",
+        items: .init(keychain, available: false))
+      let google = SyntheticGoogleRegistrationProvider()
+      google.scopes = [RegistrationStore.gmailScope]
+      let answer = Answer()
+      store = google.store(
+        keys: keys, mailCache: PrivateInboxStore(directory: directory, service: keys.service),
+        deviceRevoked: { _ in try await answer.device?.removed() == true })
+      _ = try await store.signIn()
+      _ = try await store.authorizeGmail()
+      id = MailboxConnection.id(subject: google.subject)
+      handle = try GmailMailboxAccess(
+        store: store, gate: RegistrationOperationGate(),
+        account: store.mailboxAccount(id).productAccountId, connection: id)
+      answer.device = self
+    }
+
+    private final class Answer { weak var device: RemovedDevice? }
+
+    func obstruct(_ purge: Purge) throws {
+      switch purge {
+      case .failsBeforeAccessEnds: store.stopErrorReporting = { throw PrivateInboxError.locked }
+      case .failsAfterAccessEnds:
+        // The mailbox caches cannot be removed while their lock file cannot be opened.
+        try? FileManager.default.removeItem(at: lock)
+        try FileManager.default.createDirectory(at: lock, withIntermediateDirectories: true)
+      case .isLockedOut, .succeeds: break
+      }
+    }
+
+    func clear() {
+      try? FileManager.default.removeItem(at: directory)
+      store.stopErrorReporting = {}
+    }
+  }
+
+  // The windows close only when a read reports the removal itself, not the purge's failure.
+  @Test(arguments: MailboxRead.allCases, Purge.allCases)
+  @MainActor func aMailboxReadReportsARemovedDevice(read: MailboxRead, purge: Purge) async throws {
+    let device = try await RemovedDevice()
+    defer { device.clear() }
+    let store = device.store
+    try device.obstruct(purge)
+    device.removed = {
+      device.keychain.lock(purge == .isLockedOut)
+      return true
+    }
+    await #expect(throws: RegistrationError.revoked) {
+      try await read(store, device.id, device.handle)
+    }
+    device.keychain.lock(false)
+    // A failed purge keeps the registration, so it is attempted again.
+    let saved = try store.load()
+    #expect((saved == nil) == (purge == .succeeds))
+    #expect((saved?.accountRemoval != nil) == (purge == .failsAfterAccessEnds))
+    // A later read reports the same without asking again. A finished purge leaves only the handle
+    // to say which device a read is for.
+    device.removed = { throw RegistrationError.unavailable }
+    let later = await #expect(throws: (any Error).self) {
+      try await read(store, device.id, device.handle)
+    }
+    if purge == .succeeds && read != .handle {
+      #expect(later as? PrivateInboxError == .mailboxInvalidated)
+    } else {
+      #expect(later as? RegistrationError == .revoked)
+    }
+    device.clear()
+    try await store.purge()
+    #expect(try store.load() == nil)
+  }
+
+  @Test(arguments: MailboxRead.allCases, [Purge.failsBeforeAccessEnds, .failsAfterAccessEnds])
+  @MainActor func aMailboxReadReportsADeletedAccount(read: MailboxRead, purge: Purge) async throws {
+    let device = try await RemovedDevice()
+    defer { device.clear() }
+    let store = device.store
+    try device.obstruct(purge)
+    await #expect(throws: (any Error).self) { try await store.purge(notice: "deleted") }
+    await #expect(throws: RegistrationError.revoked) {
+      try await read(store, device.id, device.handle)
+    }
+    // The retried purge still explains that the account was deleted.
+    let removal = try #require(try store.load()).accountRemoval
+    #expect(removal?.operation == (purge == .failsAfterAccessEnds ? .deletion : nil))
+  }
+
+  // Another device was registered while the server answered for the removed one.
+  @Test(arguments: MailboxRead.allCases)
+  @MainActor func aMailboxReadNeverPurgesAReplacementDevice(read: MailboxRead) async throws {
+    let device = try await RemovedDevice()
+    defer { device.clear() }
+    let store = device.store
+    let removed = try #require(try store.load()?.product?.trustedDeviceId)
+    device.removed = {
+      try await store.purge()
+      _ = try await store.signIn()
+      return true
+    }
+    await #expect(throws: PrivateInboxError.mailboxInvalidated) {
+      try await read(store, device.id, device.handle)
+    }
+    let saved = try #require(try store.load())
+    #expect(saved.product != nil && saved.product?.trustedDeviceId != removed)
+    #expect(saved.accountRemoval == nil)
+  }
+
   // A Trusted Device's kind and last activity open only under the identifier of the device they
   // name, and the Product Sync state reports this installation's kind (ADR 0079).
   @Test @MainActor func trustedDeviceRecordsOpenOnlyUnderTheirDevicesIdentifier() async throws {

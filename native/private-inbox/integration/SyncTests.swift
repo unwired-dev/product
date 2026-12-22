@@ -874,7 +874,7 @@ extension PrivateInboxTests {
       schemaVersion: 1)
     #expect(try JSONDecoder().decode(MailboxDescriptor.self, from: bytes).epoch == record.epoch)
     google.beforeGmail = { _ = try? await recovery.restore() }
-    await #expect(throws: MailboxFailure.invalidated) {
+    await #expect(throws: MailboxFailure.deviceRevoked) {
       try await mailbox.request(.list(label: "INBOX", pageToken: nil))
     }
     #expect(try third.load() == nil)

@@ -68,19 +68,36 @@ extension RegistrationStore {
     return product
   }
 
+  // A purge that failed keeps the registration of a device already known to be removed.
+  private func requireNoKnownRemoval() throws {
+    if let removedDevice, try load()?.product?.trustedDeviceId == removedDevice {
+      throw RegistrationError.revoked
+    }
+  }
+
+  // Reports a confirmed removal even when its purge fails: the windows close on this answer, and
+  // the session retries the purge while the registration stays.
+  private func requireMailboxAccess(_ product: ProductRegistrationReceipt) async throws {
+    do {
+      try await requireNotRevoked(product)
+    } catch RegistrationError.revoked {
+      // Another device may have been registered while the server answered.
+      guard removedDevice == product.trustedDeviceId else {
+        throw PrivateInboxError.mailboxInvalidated
+      }
+      try? await purge()
+      throw RegistrationError.revoked
+    }
+  }
+
   // Runs when a synchronization opens or commits the cache, not for each Gmail read, so the backend
   // sees no per-message activity. A failed revocation query permits offline cache access; a
   // positive rejection purges first and reports the removal, so the Inbox can hand over to the
   // account page's explanation instead of retrying an invalidated mailbox.
   func prepareMailbox(_ id: String) async throws {
     let generation = mailboxGeneration(id)
-    let product = try mailboxAccount(id)
-    do {
-      try await requireNotRevoked(product)
-    } catch RegistrationError.revoked {
-      try await purge()
-      throw RegistrationError.revoked
-    }
+    try requireNoKnownRemoval()
+    try await requireMailboxAccess(mailboxAccount(id))
     guard generation == mailboxGeneration(id) else { throw PrivateInboxError.mailboxInvalidated }
     _ = try mailboxAccount(id)
   }
@@ -91,15 +108,11 @@ extension RegistrationStore {
     [String: Any], any Error
   >] {
     let generations = Dictionary(ids.map { ($0, mailboxGeneration($0)) }) { first, _ in first }
+    try requireNoKnownRemoval()
     guard let saved = try load(), saved.accountRemoval == nil, let product = saved.product else {
       throw PrivateInboxError.mailboxInvalidated
     }
-    do {
-      try await requireNotRevoked(product)
-    } catch RegistrationError.revoked {
-      try await purge()
-      throw RegistrationError.revoked
-    }
+    try await requireMailboxAccess(product)
     var opened: [String: Result<[String: Any], any Error>] = [:]
     for (id, generation) in generations {
       do {
