@@ -104,6 +104,8 @@ struct Pending: Codable, Equatable, Sendable {
   var retryFrom: Int?
   var refused: Bool?
   var quiet: Bool?
+  // The queued change this one reverses. It leaves the queue with a change that never happened.
+  var undoes: UUID?
   var count: Int { attempts.count - (retryFrom ?? 0) }
 }
 

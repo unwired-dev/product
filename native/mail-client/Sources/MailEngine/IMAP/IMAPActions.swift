@@ -79,7 +79,9 @@ extension IMAPState {
     choices: [String: String] = [:], protectingDraft: Bool = false, quiet: Bool = false
   ) throws {
     let kind = Pending.Change(action).kind
-    if kind == .spam && (message.draft == true || folders.isDrafts(message.folder)) {
+    if (kind == .spam || protectingDraft)
+      && (message.draft == true || folders.isDrafts(message.folder))
+    {
       throw MailboxFailure.invalidated
     }
     let role = Action(kind: kind, destination: nil).role

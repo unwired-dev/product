@@ -585,8 +585,7 @@ public actor SearchCoordinator {
     for (scope, undo) in receipts {
       guard let source = sources[scope] else { throw MailboxFailure.invalidated }
       do {
-        try await source.worker.undo(undo, in: source.inbox)
-        outcome.changed += undo.count
+        outcome.changed += try await source.worker.undo(undo, in: source.inbox)
         receipts[scope] = nil
       } catch MailboxFailure.deviceRevoked {
         throw await revoke()

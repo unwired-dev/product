@@ -1238,11 +1238,64 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
   await gmail.change(["2"], to: ["Label_1"], event: "labelsRemoved")
   #expect(try await window.reconnect().isEmpty)
   #expect(await gmail.state("1") == ["INBOX"])
-  _ = try await window.undo()
+  #expect(try await window.undo().changed == 1)
   #expect(try await window.reconnect().isEmpty)
   #expect(await gmail.state("1") == ["SPAM"])
   #expect(await gmail.state("2") == ["Label_1"])
   await window.close()
+}
+
+@Test(arguments: [true, false]) func notSpamUndoFollowsAnInterruptedMove(
+  replyLost: Bool
+) async throws {
+  let gmail = Gmail(count: 1)
+  let worker = await gmail.worker()
+  try await worker.refresh()
+  await gmail.change(["1"], to: ["SPAM"], event: "labelsAdded")
+  try await open(.spam, on: worker)
+  try await worker.refresh()
+  let window = try SearchCoordinator(
+    account: gmail.scope.account, profile: "personal", workers: [worker])
+  let row = try #require(try await window.project(.unified(.spam)).rows.first)
+  try await window.select([row.id])
+  _ = try await window.apply(.restore)
+  if replyLost { await gmail.loseReply() } else { await gmail.failWrites(1) }
+  #expect(try await window.reconnect() == [gmail.scope: .unavailable])
+  if replyLost {
+    // The move had reached Gmail, so its Undo outlives the lost reply.
+    #expect(try await window.reconnect().isEmpty)
+    #expect(await gmail.state("1") == ["INBOX"])
+    #expect(try await window.undo().changed == 1)
+  } else {
+    // The move never happened. Undoing it must not report mail another client has filed since.
+    #expect(try await window.undo().changed == 1)
+    await gmail.change(["1"], to: ["Label_1"], event: "labelsRemoved")
+  }
+  #expect(try await window.reconnect().isEmpty)
+  #expect(await gmail.state("1") == [replyLost ? "SPAM" : "Label_1"])
+  await window.close()
+}
+
+@Test func imapDraftsFolderChosenAsJunkOffersNoRestore() async throws {
+  let store = IMAPFixture(choices: ["junk": "Filed"])
+  await store.allowMoves()
+  let worker = MailboxWorker(mailbox: store, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  _ = try await worker.folder("Filed", in: inbox)
+  await store.markFiledAsDrafts()
+  try await worker.refresh(allowBackfill: { false })
+  let window = try SearchCoordinator(
+    account: store.scope.account, profile: "personal", workers: [worker])
+  let row = try #require(try await window.project(.unified(.spam)).rows.first)
+  try await window.select([row.id])
+  #expect(await !window.offers(.restore))
+  let filed = try #require(try await worker.folder("Filed", in: inbox).first)
+  await #expect(throws: MailboxFailure.invalidated) {
+    try await worker.organize(.restore(from: "SPAM"), filed, in: inbox)
+  }
+  await window.close()
+  await worker.close(inbox)
 }
 
 @Test(arguments: [MailboxSelection.Role.spam, .trash]) func imapRestoresFromTheServersFolder(
@@ -1353,6 +1406,35 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
     try await worker.reconnect()
     #expect(await store.writes == 0)
     await window.close()
+    await store.close()
+  }
+
+  @Test(arguments: [MailboxSelection.Role.spam, .trash]) func graphRefusedRestoreKeepsTheFolder(
+    role: MailboxSelection.Role
+  ) async throws {
+    let store = try Outlook(junk: true)
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let inbox = try await worker.open(profile: "personal")
+    var updates = inbox.snapshots.makeAsyncIterator()
+    let row = try #require(await updates.next()?.rows.first)
+    try await worker.organize(role == .spam ? .spam : .trash, row, in: inbox)
+    try await worker.reconnect()
+    let removed = try #require(
+      try await worker.folder(role.rawValue, in: inbox).first { $0.message.id == row.message.id })
+    try await worker.organize(.restore(from: role.rawValue), removed, in: inbox)
+    try await store.command("draft")
+    try await worker.reconnect()
+    #expect(await store.writes == 1)
+    let state = try InboxState.decode(
+      await store.read().document, owner: MailboxOwner(store.scope, profile: "personal"),
+      graph: true)
+    #expect(state.pending?.isEmpty == true)
+    let kept = state.views?.first { $0.label == role.rawValue }?.messages.first {
+      $0.id == row.message.id
+    }
+    #expect(kept?.isDraft == true && kept?.inView(role.rawValue) == true)
+    await worker.close(inbox)
     await store.close()
   }
 
