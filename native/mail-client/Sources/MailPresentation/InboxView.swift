@@ -963,8 +963,10 @@ struct MailWindow<Document: View, Settings: View>: View {
         .refreshable { await refresh() }
         #if os(iOS)
           .safeAreaInset(edge: .bottom) {
-            // On iPhone the window draws the toast above its floating search bar instead.
-            if mobile?.compact != true {
+            // The window draws the toast above its search bar, which a docked Draft hides on iPad.
+            if let mobile, !mobile.compact, let composer = mobile.composer,
+              composer.placement(compact: false) != .card
+            {
               ChangeToast(model: model, catalog: catalog, mobile: mobile)
             }
           }

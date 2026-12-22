@@ -198,11 +198,8 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
             || (scene.composer == nil && (size != .compact || scene.inbox.selection == nil))
         {
           VStack(spacing: 0) {
-            // On iPhone a change's toast sits 12pt above the search bar, which would cover it.
-            if scene.compact {
-              // Above the search bar's background fade, which reaches up behind it.
-              ChangeToast(model: scene.inbox, catalog: scene.catalog, mobile: scene).zIndex(1)
-            }
+            // Above the search bar's background fade, which reaches up behind it.
+            ChangeToast(model: scene.inbox, catalog: scene.catalog, mobile: scene).zIndex(1)
             searchBar
           }
           .allowsHitTesting(!scene.palette)
