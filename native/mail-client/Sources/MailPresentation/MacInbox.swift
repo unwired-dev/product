@@ -202,7 +202,7 @@
     public enum Command: String, CaseIterable {
       case newMessage, search, refresh, nextMessage, previousMessage, allInboxes, goToArchive,
         archive, delete, undo, print
-      case reply, replyAll, forward, toggleRead, drafts, pin, spam, moveTo, exportPDF
+      case reply, replyAll, forward, toggleRead, drafts, pin, spam, restore, moveTo, exportPDF
       case messageZoom, zoomIn, zoomOut, actualSize
     }
 
@@ -304,6 +304,10 @@
     }
     public var selectedMessage: InboxMessage? {
       outgoing?.folder == nil ? model.selected?.message : nil
+    }
+    /// Whether the open message is in Spam or Trash, where Move to Inbox replaces the removals.
+    public var removed: MailboxSelection.Role? {
+      selectedID == nil ? nil : model.selected.flatMap { model.snapshot?.removed($0) }
     }
     public var pinned: Bool { model.selected.map(isPinned) ?? false }
     func isPinned(_ row: MailboxProjection.Row) -> Bool { pins?.contains(row.pin) == true }
@@ -679,6 +683,7 @@
       case .moveTo: canMoveToArchive || (!model.saving && !destinations.isEmpty)
       case .pin: !pinning && pins != nil && selectedID != nil
       case .spam: model.selected.map(model.canSpam) == true
+      case .restore: model.selected.map(model.canRestore) == true
       case .messageZoom: zoomable
       case .actualSize: zoomable && shownZoom.percent != 100
       case .zoomIn: zoomable && shownZoom.larger != nil
@@ -715,6 +720,7 @@
       case .drafts: outgoing?.folder = .drafts
       case .pin: togglePin()
       case .spam: if let selectedID { model.change(.spam, selectedID) }
+      case .restore: if let selectedID { model.change(.restore, selectedID) }
       case .messageZoom: showZoom()
       case .zoomIn: zoom = shownZoom.larger?.percent
       case .zoomOut: zoom = shownZoom.smaller?.percent

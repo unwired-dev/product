@@ -127,7 +127,7 @@ import Observation
     }
 
     @ViewBuilder private var actions: some View {
-      if let row = scene.inbox.selected, canMarkRead || canDelete {
+      if let row = scene.inbox.selected, canMarkRead || canDelete || scene.inbox.canRestore(row) {
         Section {
           if canMarkRead {
             Button(
@@ -144,6 +144,18 @@ import Observation
                 scene.inbox.selection == row.id
               else { return }
               scene.inbox.change(.spam, row.id)
+            }.disabled(scene.composer != nil)
+          }
+          if scene.inbox.canRestore(row) {
+            let spam = scene.inbox.snapshot?.removed(row) == .spam
+            Button(
+              scene.catalog.text(spam ? "contextMenu.notSpam" : "contextMenu.restore"),
+              systemImage: "tray.and.arrow.down"
+            ) {
+              guard scene.composer == nil, scene.inbox.presentation === reader,
+                scene.inbox.selection == row.id
+              else { return }
+              scene.inbox.change(.restore, row.id)
             }.disabled(scene.composer != nil)
           }
           if canDelete {

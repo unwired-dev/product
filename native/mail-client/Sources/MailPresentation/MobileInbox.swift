@@ -667,10 +667,19 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
         add(group, text("message.forward"), "arrowshape.turn.up.right", "F", enabled: ready) {
           scene.respond(.forward)
         }
-        add(
-          group, text("native.archive"), "archivebox", "E", enabled: current && inbox.canArchive
-        ) {
-          inbox.archive()
+        if current, let target, let row = inbox.selected, inbox.snapshot?.removed(row) != nil {
+          rows.append(
+            Command(
+              group: group, title: text("contextMenu.restore"), symbol: "tray.and.arrow.down",
+              shortcut: nil,
+              action: inbox.canRestore(row) ? { inbox.change(.restore, target) } : nil,
+              keywords: text("commands.keywords.restore")))
+        } else {
+          add(
+            group, text("native.archive"), "archivebox", "E", enabled: current && inbox.canArchive
+          ) {
+            inbox.archive()
+          }
         }
         if current, let target, !inbox.readOnly, let row = inbox.selected,
           inbox.snapshot?.canTrash(row) == true

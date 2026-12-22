@@ -356,7 +356,10 @@ public actor SearchCoordinator {
     selection = ids
   }
 
-  public enum Action: Sendable, Equatable { case archive, trash, spam, toggleRead, move(String) }
+  /// `restore` moves mail out of Trash or Spam into the Inbox. From Spam it is Not Spam.
+  public enum Action: Sendable, Equatable {
+    case archive, trash, spam, restore, toggleRead, move(String)
+  }
   public struct Outcome: Sendable {
     public internal(set) var changed = 0
     public internal(set) var hasUndo = false
@@ -372,6 +375,11 @@ public actor SearchCoordinator {
     case .archive: change = .archive
     case .trash: return selected.allSatisfy(current.canTrash) ? (.trash, selected) : nil
     case .spam: return selected.allSatisfy(current.canSpam) ? (.spam, selected) : nil
+    case .restore:
+      guard let role = selected.first.flatMap(current.removed),
+        selected.allSatisfy({ current.removed($0) == role && current.canRestore($0) })
+      else { return nil }
+      return (.restore(from: role.rawValue), selected)
     case .move(let destination):
       guard selected.count == 1, let row = selected.first,
         current.destinations(for: row).contains(where: { $0.id == destination })
@@ -466,6 +474,7 @@ public actor SearchCoordinator {
     -> Outcome
   {
     guard let (change, selected) = plan(action) else { throw MailboxFailure.invalidated }
+    let notSpam = action == .restore && selected.first.flatMap(current.removed) == .spam
     changing = true
     if observer == nil { request = UUID() }
     defer { changing = false }
@@ -480,8 +489,9 @@ public actor SearchCoordinator {
         group.addTask {
           do {
             let targets =
-              action == .spam
-              ? try await source.worker.spamTargets(rows, in: source.inbox) : rows.map(\.source)
+              action == .spam || notSpam
+              ? try await source.worker.spamTargets(rows, in: source.inbox, leaving: notSpam)
+              : rows.map(\.source)
             let undo = try await source.worker.organize(
               change, rows: targets, in: source.inbox,
               reportSpamFailure: reportSpamFailure)

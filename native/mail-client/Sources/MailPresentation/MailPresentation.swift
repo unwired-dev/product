@@ -170,6 +170,10 @@ import Observation
     canChange && snapshot?.canSpam(row) == true
   }
 
+  func canRestore(_ row: MailboxProjection.Row) -> Bool {
+    canChange && snapshot?.canRestore(row) == true
+  }
+
   func observe(
     profile: String, view: MailboxSelection = .inboxes, pins: Set<MailboxProjection.PinID> = [],
     query: String = "", initialPages: Int = 0, observeRecovery: Bool = false,
@@ -473,7 +477,8 @@ import Observation
 
   func change(_ action: SearchCoordinator.Action, _ id: MailboxProjection.ID) {
     guard canChange, let row = snapshot?.row(id),
-      action != .toggleRead || canMarkRead(row), action != .spam || canSpam(row)
+      action != .toggleRead || canMarkRead(row), action != .spam || canSpam(row),
+      action != .restore || canRestore(row)
     else { return }
     let report: @Sendable () -> Void = { [weak notices] in
       Task { @MainActor in notices?.actionRejected = true }

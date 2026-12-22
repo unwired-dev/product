@@ -77,9 +77,11 @@ public enum MacInboxFixture: String, CaseIterable, Sendable {
   }
 
   func document(_ rows: [[String: Any]]) throws -> String {
-    // The pilot has no history pass. Keep archived rows in the local Archive view, and Travel's
-    // saved view, which the sidebar counts, as if it had been opened.
-    var views: [[String: Any]] = [["label": "ARCHIVED", "messages": [[String: Any]]()]]
+    // The pilot has no history pass. Keep removed rows in the local Archive, Spam and Trash views,
+    // and Travel's saved view, which the sidebar counts, as if they had been opened.
+    var views: [[String: Any]] = ["ARCHIVED", "SPAM", "TRASH"].map {
+      ["label": $0, "messages": [[String: Any]]()]
+    }
     let travel = rows.filter { ($0["labels"] as? [String])?.contains(Self.travel) == true }
     if !travel.isEmpty { views.append(["label": Self.travel, "messages": travel]) }
     return try json([

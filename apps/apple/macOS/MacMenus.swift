@@ -155,7 +155,12 @@ extension UnwiredMac: NSMenuItemValidation {
     item(
       .toggleRead, unread ? "message.markRead" : "message.markUnread",
       unread ? "envelope.open" : "envelope.badge", "u", [.command, .shift])
-    item(.spam, "contextMenu.spam", "xmark.bin")
+    // The toolbar has Move to Inbox for mail in Trash.
+    switch host.inbox?.removed {
+    case .spam: item(.restore, "contextMenu.notSpam", "tray.and.arrow.down")
+    case .trash: break
+    default: item(.spam, "contextMenu.spam", "xmark.bin")
+    }
     item(.moveTo, "commands.move", "folder", "v")
     menu.addItem(.separator())
     item(.messageZoom, "reading.zoomMenu", "plus.magnifyingglass")

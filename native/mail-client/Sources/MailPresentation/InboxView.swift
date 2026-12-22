@@ -151,6 +151,8 @@ struct ChangeLabel: View {
     case .archive: Label(catalog.text("inbox.changed.archive"), systemImage: "archivebox")
     case .trash: Label(catalog.text("inbox.changed.trash"), systemImage: "trash")
     case .spam: Label(catalog.text("inbox.changed.spam"), systemImage: "xmark.bin")
+    case .restore:
+      Label(catalog.text("inbox.changed.restore"), systemImage: "tray.and.arrow.down")
     case .move: Label(catalog.text("inbox.changed.move"), systemImage: "folder")
     case .toggleRead: Label(catalog.text("inbox.changed.toggleRead"), systemImage: "envelope")
     }
@@ -1181,6 +1183,11 @@ struct MailWindow<Document: View, Settings: View>: View {
           if model.snapshot?.canArchive(row) == true {
             Button(catalog.text("native.archive"), systemImage: "archivebox") {
               model.change(.archive, row.id)
+            }
+          }
+          if model.canRestore(row) {
+            Button(catalog.text("contextMenu.restore"), systemImage: "tray.and.arrow.down") {
+              model.change(.restore, row.id)
             }
           }
         }

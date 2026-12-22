@@ -364,8 +364,12 @@ public actor MailboxWorker {
     result.refreshing = refreshing
     result.syncFailure = reportedFailure
     result.categoryFailure = categoryFailure
-    (result.canArchive, result.canTrash, result.canSpam) = moves(state.imap)
+    (result.canArchive, result.canTrash, result.canSpam, result.canRestore) = moves(state.imap)
     if let folders = state.imap?.folders.resolving(choices) {
+      for folder in folders {
+        if folder.roles.contains("trash") { result.removedFolders[folder.name] = .trash }
+        if folder.roles.contains("junk") { result.removedFolders[folder.name] = .spam }
+      }
       result.protectedFolders = Set(
         folders.filter {
           $0.roles.contains("trash") || $0.roles.contains("junk") || $0.roles.contains("drafts")
@@ -476,19 +480,22 @@ public actor MailboxWorker {
     return (base, state, coverage)
   }
 
-  func moves(_ state: IMAPState?) -> (archive: Bool, trash: Bool, spam: Bool) {
+  func moves(_ state: IMAPState?) -> (archive: Bool, trash: Bool, spam: Bool, inbox: Bool) {
     guard let state else {
-      guard graph != nil else { return (true, true, true) }
+      guard graph != nil else { return (true, true, true, true) }
       return (
         roles.values.contains("ARCHIVE"), roles.values.contains("TRASH"),
-        roles.values.contains("SPAM")
+        roles.values.contains("SPAM"), roles.values.contains("INBOX")
       )
     }
-    guard state.capabilities?.moves == true else { return (false, false, false) }
+    guard state.capabilities?.moves == true else {
+      return (false, false, false, false)
+    }
     let folders = state.folders.resolving(imap?.transport.imapChoices ?? [:])
     return (
       folders.unique("archive") != nil, folders.unique("trash") != nil,
-      folders.unique("junk") != nil
+      folders.unique("junk") != nil,
+      folders.contains { $0.selectable && $0.name == "INBOX" }
     )
   }
 
@@ -750,6 +757,8 @@ public actor MailboxWorker {
     else { throw MailboxFailure.invalidated }
     for row in rows { try validate(row, in: inbox) }
     let change = Pending.Change(action)
+    // Not Spam is the one move back to the Inbox with an Undo, which reports the mail as spam again.
+    let notSpam = change.kind == .restore && change.remove == ["SPAM"]
     let items = try await update(expectedRevision: acknowledged ?? first.searchRevision) { state in
       if graph != nil {
         guard change.graphValid else { throw MailboxFailure.invalidated }
@@ -772,7 +781,7 @@ public actor MailboxWorker {
         let id = UUID()
         guard let message = row.current(in: state) else { throw MailboxFailure.invalidated }
         guard
-          change.kind != .spam
+          (change.kind != .spam && change.kind != .restore)
             || (!message.isDraft && !(state.isGraph && message.isLegacySentDraft))
         else { throw MailboxFailure.invalidated }
         if let original = row.imap {
@@ -788,7 +797,11 @@ public actor MailboxWorker {
             Pending(
               id: id, owner: owner, message: message, action: change, quiet: quiet ? true : nil))
         }
-        if change.kind == .spam || (message.inView("INBOX") && change.remove.contains("INBOX")) {
+        if notSpam {
+          items.append(Undo.Item(id: id, message: message, change: .init(.spam)))
+        } else if change.kind == .spam
+          || (message.inView("INBOX") && change.remove.contains("INBOX"))
+        {
           let original =
             state.isGraph
             ? Array(
@@ -823,7 +836,8 @@ public actor MailboxWorker {
       }
     }
     let origin =
-      change.kind == .spam ? SpamOrigin(subscription: inbox.id, report: reportSpamFailure) : nil
+      change.kind == .spam || notSpam
+      ? SpamOrigin(subscription: inbox.id, report: reportSpamFailure) : nil
     if let origin {
       for item in items { spamOrigins[item.id] = origin }
     }
@@ -863,7 +877,7 @@ public actor MailboxWorker {
         for item in undo.items {
           try state.validate(item.message)
           if let index = pending.firstIndex(where: {
-            $0.id == item.id && $0.action.kind == .spam && $0.attempts.isEmpty
+            $0.id == item.id && [.spam, .restore].contains($0.action.kind) && $0.attempts.isEmpty
           }) {
             pending.remove(at: index)
             continue
