@@ -12,23 +12,6 @@ extension SessionVault {
     } catch ProductSyncWriteFailure.payloadChanged { throw WriteFailure.changed }
   }
 
-  // Keep the CAS revision even if the device that wrote the envelope
-  // used a schema this version cannot decode. Other readers stay strict.
-  private struct ListedPayload: Decodable {
-    let payloadIdentifier: String
-    let updatedAt: Double
-    let row: StoredPayload?
-
-    private enum Field: CodingKey { case payloadIdentifier, updatedAt }
-
-    init(from decoder: Decoder) throws {
-      let fields = try decoder.container(keyedBy: Field.self)
-      payloadIdentifier = try fields.decode(String.self, forKey: .payloadIdentifier)
-      updatedAt = try fields.decode(Double.self, forKey: .updatedAt)
-      row = try? StoredPayload(from: decoder)
-    }
-  }
-
   func pages(
     _ prefix: String, unreadable: ((String, Double) -> Void)? = nil,
     consume: ([StoredPayload]) throws -> Void

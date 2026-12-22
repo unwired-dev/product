@@ -199,6 +199,53 @@ public struct MailboxSnapshot: Sendable {
     }
   }
 
+  // Convex learns neither the connection nor the message from a record's identifier. The epoch
+  // keeps a mailbox that is added again apart from the records of its earlier connection.
+  private func categoryRecord(_ message: String) -> String {
+    [connection, owner.epoch ?? "legacy", message].joined(separator: "\n")
+  }
+
+  public func pullCategories(_ messages: [String]) async throws -> (
+    records: [DraftAccess.Record], unreadable: [String]
+  ) {
+    let names = Dictionary(
+      messages.map { (categoryRecord($0), $0) }, uniquingKeysWith: { first, _ in first })
+    let pull = try await synchronized {
+      try await $0.readRecords(MessageCategoriesRecord.self, exactly: Array(names.keys))
+    }
+    return (
+      pull.records.compactMap { record in
+        names[record.id].map { ($0, record.version, record.updatedAt, record.draft) }
+      }, pull.unreadable.compactMap { names[$0] }
+    )
+  }
+
+  public func pushCategories(
+    _ content: String, message: String, version: Int, expected: Double?
+  ) async throws -> Bool {
+    let record = MessageCategoriesRecord(
+      id: categoryRecord(message), version: version, content: content)
+    return try await synchronized { try await $0.writeRecord(record, expected: expected) } != nil
+  }
+
+  // Private Sync runs without holding the registration gate, so mail work can continue. Until the
+  // connection is published, another device's epoch can still replace this one.
+  private func synchronized<Value>(_ work: (DraftSync) async throws -> Value) async throws -> Value
+  {
+    do {
+      try validate()
+      guard try store.load()?.connection(connection)?.published == true else {
+        throw PrivateInboxError.unavailable
+      }
+      let value = try await DraftAccess(store: store, gate: gate, account: account).remote(work)
+      try validate()
+      return value
+    } catch {
+      // The purge may have failed, or another operation may have learned of the removal first.
+      throw store.removedDevice == owner.device ? AuthorizationFailure.deviceRevoked : error
+    }
+  }
+
   public enum Request: Sendable {
     case profile, labels, search(String)
     case history(after: String)

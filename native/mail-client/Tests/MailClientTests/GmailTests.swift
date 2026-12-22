@@ -6,7 +6,7 @@ import Testing
 
 // Replay the page offsets and lost writes from gmail-history.test.ts. Only the
 // transport and disk are substituted. A new worker sees only committed bytes.
-actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategoryStore, MailExportSource {
+actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync, MailExportSource {
   let scope: MailboxScope
   private var document: String?
   private var revision = 0
@@ -76,6 +76,21 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategoryStore
   private var categoryFile: (revision: Int, document: String?) = (0, nil)
   /// Leaves a mailbox saved before Categories existed.
   func forgetCategories() { categoryFile = (0, nil) }
+  // The records every trusted device shares. Without them Private Sync cannot be reached.
+  private var sharedCategories: CategoryRecords?
+  func share(_ records: CategoryRecords) { sharedCategories = records }
+  func pullCategories(_ messages: [String]) async throws -> (
+    records: [CollectionRecord], unreadable: [String]
+  ) {
+    guard let sharedCategories else { throw MailboxFailure.unavailable }
+    return try await sharedCategories.pull(messages)
+  }
+  func pushCategories(_ content: String, message: String, over stored: CollectionRecord?)
+    async throws -> Bool
+  {
+    guard let sharedCategories else { throw MailboxFailure.unavailable }
+    return try await sharedCategories.push(content, message: message, over: stored)
+  }
   func categories() throws(MailboxFailure) -> (revision: Int, document: String?) {
     guard !locked else { throw .locked }
     return categoryFile

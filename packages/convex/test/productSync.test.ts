@@ -1059,8 +1059,41 @@ describe('productSync encrypted payloads', () => {
     });
   });
 
+  it('reads only the named encrypted payloads of the caller, at most 100 at once', async () => {
+    expect.assertions(3);
+
+    const t = convexTest(schema, modules);
+    const asUser = t.withIdentity(appleIdentity);
+    const asOtherUser = t.withIdentity(otherAppleIdentity);
+    const connect = await connectTrusted(t, asUser, {
+      deviceIdentifier: 'device-001',
+      platform: 'ios',
+    });
+    const otherConnect = await connectTrusted(t, asOtherUser, {
+      deviceIdentifier: 'device-002',
+      platform: 'ios',
+    });
+    await initializeProductSync(asUser, connect);
+    await initializeProductSync(asOtherUser, otherConnect);
+    await putPayload(asUser, connect.trustedDeviceId, 'payload-001');
+    await putPayload(asUser, connect.trustedDeviceId, 'payload-002');
+    await putPayload(asOtherUser, otherConnect.trustedDeviceId, 'payload-003');
+    const read = async (payloadIdentifiers: string[]) =>
+      asUser.query(api.productSync.getEncryptedPayloadsForTrustedDevice, {
+        payloadIdentifiers,
+        trustedDeviceId: connect.trustedDeviceId,
+      });
+
+    await expect(read(['payload-002', 'payload-003'])).resolves.toMatchObject([
+      { payloadIdentifier: 'payload-002' },
+    ]);
+    const names = Array.from({ length: 101 }, (_, index) => `payload-${index}`);
+    await expect(read(names.slice(1))).resolves.toStrictEqual([]);
+    await expect(read(names)).rejects.toThrow('too many identifiers');
+  });
+
   it('rejects encrypted payload reads from a device after its access is removed', async () => {
-    expect.assertions(2);
+    expect.assertions(3);
 
     const { asUser, connect } = await connectAppleDevice();
     await putPayload(asUser, connect.trustedDeviceId, 'payload-001');
@@ -1076,11 +1109,58 @@ describe('productSync encrypted payloads', () => {
       }),
     ).rejects.toThrow('Trusted device required');
     await expect(
+      asUser.query(api.productSync.getEncryptedPayloadsForTrustedDevice, {
+        payloadIdentifiers: ['payload-001'],
+        trustedDeviceId: connect.trustedDeviceId,
+      }),
+    ).rejects.toThrow('Trusted device required');
+    await expect(
       asUser.query(api.productSync.listEncryptedPayloadsForTrustedDevice, {
         paginationOpts: firstPage,
         trustedDeviceId: connect.trustedDeviceId,
       }),
     ).rejects.toThrow('Trusted device required');
+  });
+
+  it('requires the device credential to read named encrypted payloads', async () => {
+    expect.assertions(3);
+
+    const t = convexTest(schema, modules);
+    const asUser = t.withIdentity(appleIdentity);
+    const connect = await connectTrusted(t, asUser, {
+      deviceIdentifier: 'device-001',
+      platform: 'ios',
+      supportsDeviceCredentials: true,
+    });
+    const read = async (trustedDeviceCredential?: string) =>
+      asUser.query(api.productSync.getEncryptedPayloadsForTrustedDevice, {
+        payloadIdentifiers: ['payload-001'],
+        trustedDeviceCredential,
+        trustedDeviceId: connect.trustedDeviceId,
+      });
+
+    // The first use of the credential makes it required.
+    await expect(
+      asUser.fetch('/product-sync/recovery-material', {
+        body: JSON.stringify({
+          encryptedPayload,
+          recoveryVerifier,
+          trustedDeviceCredential: connect.trustedDeviceCredential,
+          trustedDeviceId: connect.trustedDeviceId,
+        }),
+        headers: {
+          authorization: `Bearer ${appleIdentityToken(Math.floor(Date.now() / 1000))}`,
+          'content-type': 'application/json',
+        },
+        method: 'POST',
+      }),
+    ).resolves.toMatchObject({ status: 200 });
+    await expect(read()).rejects.toMatchObject({
+      data: { code: 'TRUSTED_DEVICE_RECONNECT_REQUIRED' },
+    });
+    await expect(read(connect.trustedDeviceCredential)).resolves.toStrictEqual(
+      [],
+    );
   });
 
   it('rejects encrypted payload reads and writes using another Product Account device', async () => {
@@ -1702,6 +1782,12 @@ describe('productSync Mail Profile capability fence', () => {
       asUser.query(api.productSync.getEncryptedPayloadForTrustedDevice, {
         ...proof,
         payloadIdentifier: 'profile.work',
+      }),
+    ).rejects.toMatchObject(upgradeRequired);
+    await expect(
+      asUser.query(api.productSync.getEncryptedPayloadsForTrustedDevice, {
+        ...proof,
+        payloadIdentifiers: ['profile.work'],
       }),
     ).rejects.toMatchObject(upgradeRequired);
     await expect(

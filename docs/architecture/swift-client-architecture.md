@@ -683,7 +683,7 @@ storage recovery and one Archive effect across two windows.
 
 #### Categories and Mail Views
 
-After each synchronization, history download and opened folder, the worker [categorizes](../../native/mail-client/Sources/MailEngine/Categorization/CategoryAssignments.swift)
+After each synchronization, history download, opened folder and correction, the worker [categorizes](../../native/mail-client/Sources/MailEngine/Categorization/CategoryAssignments.swift)
 saved mail received since the connection's first one began. Earlier mail stays
 Uncategorized, as do Drafts, sent mail, Spam and Trash. The pass covers the saved
 windows and each history page once, so mail in a folder nobody opened is included. The
@@ -697,8 +697,9 @@ have no preview and the vault saves no IMAP bodies, so more of that mail stays
 Uncategorized.
 
 The [Category file](../private-inbox-storage.md#gmail-mailbox-cache) keeps System
-Categorization, added Categories and removed Categories apart for each message. A
-later pass never changes a message that has an entry, and `SearchCoordinator.correct`
+Categorization, added Categories and removed Categories apart for each message. The
+rules here never categorize a message that has an entry again; only a correction or
+Private Sync changes it. `SearchCoordinator.correct`
 records only the Categories the person changed from what the row showed. A write that
 loses a conflict is applied again to the document that won, where a removal the person
 had not seen wins over adding that Category. Each synchronization reads the file again
@@ -709,7 +710,40 @@ Categories follow a move that the server confirmed with a new UID, as does a cor
 made on a row that had not caught up. When that UID is
 missing, or another client moved the message out of the Inbox, a correction follows it to
 the only saved copy with its Message-ID outside the Inbox.
-Private Sync does not carry Categories yet.
+
+Passes run one at a time beside mail work, so an opened folder or a correction never
+waits for Private Sync. Only `refresh` waits, after its own work is done. Through
+[CategorySync](../../native/mail-client/Sources/MailDomain/Categories.swift) a pass:
+
+1. Loads the sealed records of new mail, of unsent changes, of the messages a window
+   has shown and of mail that left the IMAP Inbox, each also under the identities it had
+   before a move. It compares the newest
+   100 shown messages, and the last 200 that another app or device took out of the Inbox,
+   every time. It compares the others, and moves whose destination the server did not name,
+   once they are known, at most 400 a pass. Each pass also compares again the 100 of them it
+   compared longest ago. A correction made on another device to such mail can thus take
+   several refreshes to appear.
+2. Merges them by the Category Conflict Rule. The first System Categorization stands,
+   changes to different Categories merge, and a removal wins over adding that Category
+   until a choice made knowing the removal replaces it.
+3. Categorizes the new mail that has no record.
+4. Writes each unsent change over the record it read. A write that another device beat
+   stays unsent and merges in the next pass.
+
+When Private Sync cannot be reached, new mail is still categorized here, and the
+conditional write later keeps the record that was stored first. Each removal has an
+identity, and both the Category file and the record keep the ones a later choice replaced.
+The merge therefore needs only the two copies, so a stored write whose reply was lost
+undoes no later correction on any device. A record that does not open is never replaced.
+It leaves new mail Uncategorized and withdraws a System Categorization made here before
+the record was read, also after the message moved. The connection's Category file remembers each move, so a correction
+that another device stored under the earlier identity joins the message where it is now.
+Records of messages that moved or left stay in Private Sync. A record belongs to the
+connection's epoch, so a mailbox that is removed and added again starts without the
+earlier ones, and an unpublished connection does not synchronize Categories yet. A pass that learns
+this device was removed closes the account's windows, as a provider read does. It also
+does when other work found the removal first, and whether or not the purge succeeded or could
+start, as on a locked iPhone, unless another device has signed in to the account since.
 
 [MailViews](../../native/mail-client/Sources/MailEngine/Queries/MailViews.swift) holds
 the ordered views and Important's Categories. Filter the window's projection with
@@ -720,6 +754,9 @@ change them. That call reads every saved page of both history passes, so make it
 a connection's coverage is incomplete, its count is not a total. Keep the selected
 view in the window, start on `.all` and pass it through `resolved` when the
 configuration changes. `MailboxSelection` is the mailbox scope, not a Mail View.
+`PreferenceStore.mailViews(profile:)` reads the Profile's configuration from its Inbox
+preferences. Change it with `selection`, through `.importantCategories` or
+`.mailViewSlots`, which sync and conflict like the other fields.
 
 #### Aggregation workload
 

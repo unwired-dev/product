@@ -13,6 +13,23 @@ struct StoredPayload: Codable, Equatable {
   let updatedAt: Double
 }
 
+// Keep the CAS revision even if the device that wrote the envelope
+// used a schema this version cannot decode. Other readers stay strict.
+struct ListedPayload: Decodable {
+  let payloadIdentifier: String
+  let updatedAt: Double
+  let row: StoredPayload?
+
+  private enum Field: CodingKey { case payloadIdentifier, updatedAt }
+
+  init(from decoder: Decoder) throws {
+    let fields = try decoder.container(keyedBy: Field.self)
+    payloadIdentifier = try fields.decode(String.self, forKey: .payloadIdentifier)
+    updatedAt = try fields.decode(Double.self, forKey: .updatedAt)
+    row = try? StoredPayload(from: decoder)
+  }
+}
+
 // The Convex HTTP API response; ConvexError data carries a stable code.
 struct ConvexEnvelope<Value: Decodable>: Decodable {
   struct Failure: Decodable { let code: String }
@@ -42,6 +59,10 @@ struct ProductSyncBackend {
   // One record, or nil when none is stored.
   var get:
     (ProductSignInIdentity, ProductRegistrationReceipt, String) async throws -> StoredPayload? =
+      { _, _, _ in throw RegistrationError.unavailable }
+  // The stored records among at most 100 identifiers.
+  var getAll:
+    (ProductSignInIdentity, ProductRegistrationReceipt, [String]) async throws -> [ListedPayload] =
       { _, _, _ in throw RegistrationError.unavailable }
   // Claims an opaque Draft delivery identifier for this Trusted Device: true when it holds the
   // claim, the first to ask or asking again, false when another device holds it. The device

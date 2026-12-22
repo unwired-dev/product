@@ -341,6 +341,7 @@ private let receipt = (from: "Blue Fern <orders@bluefern.example>", subject: "Yo
   try await worker.reconnect()
   let inbox = try await worker.open(profile: "personal")
   _ = try await worker.folder("Saved", in: inbox)
+  await worker.categorizationEnds()
   let moved = try await window.project(.unified(.archive)).rows
   #expect(moved.count == 1 && moved.first?.message.id != row.message.id)
   #expect(moved.first?.categories == [.people, .invites])
@@ -356,6 +357,8 @@ private let receipt = (from: "Blue Fern <orders@bluefern.example>", subject: "Yo
   try await window.correct(row.id, to: [.people, .invites])
   // Another copy with the same Message-ID is another message.
   let inbox = try await worker.open(profile: "personal")
+  _ = try await worker.folder("Saved", in: inbox)
+  await worker.categorizationEnds()
   #expect(try await worker.folder("Saved", in: inbox).map(\.categories) == [[.people]])
   #expect(try await window.project(.inboxes).rows.map(\.categories) == [[.people, .invites]])
   // Once the corrected message leaves the Inbox, that copy is the only one it can be.
@@ -388,6 +391,7 @@ private let receipt = (from: "Blue Fern <orders@bluefern.example>", subject: "Yo
   try await first.reconnect()
   let inbox = try await first.open(profile: "personal")
   _ = try await first.folder("Saved", in: inbox)
+  await first.categorizationEnds()
   try await other.correct(stale.id, to: [.people, .flights])
   _ = try await first.refresh(allowBackfill: { false })
   let moved = try await window.project(.unified(.archive)).rows
@@ -404,11 +408,14 @@ private let receipt = (from: "Blue Fern <orders@bluefern.example>", subject: "Yo
   try await window.correct(row.id, to: [.people, .invites])
   let inbox = try await worker.open(profile: "personal")
   _ = try await worker.folder("Saved", in: inbox)
+  await worker.categorizationEnds()
   _ = try await worker.folder("Bin", in: inbox)
+  await worker.categorizationEnds()
   await store.expungeSource()
   try await worker.refresh(allowBackfill: { false })
   #expect(try await window.project(.unified(.archive)).rows.map(\.categories) == [[.people]])
   _ = try await worker.folder("Bin", in: inbox)
+  await worker.categorizationEnds()
   #expect(
     try await window.project(.unified(.archive)).rows.map(\.categories)
       == [[.people, .invites]])

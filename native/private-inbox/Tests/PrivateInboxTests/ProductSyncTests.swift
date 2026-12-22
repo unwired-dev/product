@@ -687,6 +687,190 @@ extension PrivateInboxTests {
     #expect(try store.registration()?["productSync"] as? String == "unreadable")
   }
 
+  // A mailbox that is removed and added again keeps its connection identifier, but none of the
+  // Categories its earlier connection stored.
+  @Test @MainActor func messageCategoriesBelongToOneConnectionEpoch() async throws {
+    let keys = device()
+    let account = "account-synthetic-product-subject"
+    defer { remove(keys, accounts: [account]) }
+    let google = SyntheticGoogleRegistrationProvider()
+    google.scopes = [RegistrationStore.gmailScope]
+    let backend = SyntheticProductSyncBackend()
+    let store = backend.store(keys: keys, google: google)
+    _ = try await store.signInIdentity(.google, hint: false)
+    try store.saveIdentity(replacing: true)
+    try await store.connectIdentity(.establish)
+    _ = try store.createKeyRing()
+    try store.recordInitialization(true)
+    _ = try await store.signInMailbox(nil, suggest: false)
+    _ = try await store.verifyGmail()
+    try store.storeMailbox()
+    let id = try #require(try store.load()?.connections.first?.id)
+    func access() throws -> GmailMailboxAccess {
+      try SessionVault(store).mailbox(account: account, connection: id, profile: "default")
+    }
+    // Another device's epoch can still win, so nothing is stored under this one yet.
+    await #expect(throws: PrivateInboxError.unavailable) {
+      _ = try await access().pushCategories("{}", message: "42", version: 1, expected: nil)
+    }
+    for epoch in ["first", "second", nil] {
+      try store.recordMailboxChanges(
+        connections: [["id": id, "epoch": epoch as Any? ?? NSNull(), "published": true]],
+        settledRemovals: [])
+      let mailbox = try access()
+      #expect(try await mailbox.pullCategories(["42"]).records.isEmpty)
+      #expect(
+        try await mailbox.pushCategories("{}", message: "42", version: 1, expected: nil))
+      #expect(try await mailbox.pullCategories(["42", "43"]).records.map(\.id) == ["42"])
+    }
+    let mailbox = try access()
+    backend.revoked.insert(try #require(try store.load()?.product?.trustedDeviceId))
+    await #expect(throws: GmailMailboxAccess.AuthorizationFailure.deviceRevoked) {
+      _ = try await mailbox.pullCategories(["42"])
+    }
+  }
+
+  enum Finder: CaseIterable {
+    case thePull, theAnswerToThePull, aReadDuringThePull, aReadThePullWaitsFor
+  }
+  enum Purge: CaseIterable {
+    case isLockedOut, failsBeforeAccessEnds, failsAfterAccessEnds, succeeds
+  }
+
+  // Once a purge has dropped mailbox access, no later read can discover the removal again.
+  @Test(arguments: Finder.allCases, Purge.allCases)
+  @MainActor func categorySyncReportsARemovedDevice(found by: Finder, purge: Purge) async throws {
+    let keychain = RecordingKeychain()
+    // Keeps no copy, as on a locked iPhone.
+    let keys = DeviceKeychain(
+      service: "dev.unwired.product-sync.tests.\(UUID().uuidString)",
+      items: .init(keychain, available: false))
+    let account = "account-synthetic-product-subject"
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let lock = directory.appending(path: "store.lock")
+    let google = SyntheticGoogleRegistrationProvider()
+    google.scopes = [RegistrationStore.gmailScope]
+    let backend = SyntheticProductSyncBackend()
+    let store = backend.store(
+      keys: keys, google: google,
+      mailCache: PrivateInboxStore(directory: directory, service: keys.service))
+    _ = try await store.signInIdentity(.google, hint: false)
+    try store.saveIdentity(replacing: true)
+    try await store.connectIdentity(.establish)
+    _ = try store.createKeyRing()
+    try store.recordInitialization(true)
+    _ = try await store.signInMailbox(nil, suggest: false)
+    _ = try await store.verifyGmail()
+    try store.storeMailbox()
+    let id = try #require(try store.load()?.connections.first?.id)
+    try store.recordMailboxChanges(
+      connections: [["id": id, "epoch": "first", "published": true]], settledRemovals: [])
+    let mailbox = try SessionVault(store).mailbox(
+      account: account, connection: id, profile: "default")
+    backend.revoked.insert(try #require(try store.load()?.product?.trustedDeviceId))
+    switch purge {
+    case .failsBeforeAccessEnds: store.stopErrorReporting = { throw PrivateInboxError.locked }
+    case .failsAfterAccessEnds:
+      // The mailbox caches cannot be removed while their lock file cannot be opened.
+      try? FileManager.default.removeItem(at: lock)
+      try FileManager.default.createDirectory(at: lock, withIntermediateDirectories: true)
+    case .isLockedOut, .succeeds: break
+    }
+    // Protected data becomes unavailable while the server answers.
+    func lockDevice() { keychain.lock(purge == .isLockedOut) }
+    func read() async {
+      await #expect(throws: (any Error).self) { _ = try await mailbox.read() }
+    }
+    var pull: Task<Void, any Error>?
+    // Runs until the pull waits, for the server or for a read that holds the gate.
+    func startPull() {
+      pull = Task.immediate { _ = try await mailbox.pullCategories(["42"]) }
+    }
+    switch by {
+    case .thePull:
+      backend.duringRevocationCheck = lockDevice
+      startPull()
+    case .theAnswerToThePull:
+      // Removed only after the revocation check.
+      let revoked = backend.revoked
+      backend.revoked = []
+      backend.beforeGet = {
+        backend.revoked = revoked
+        lockDevice()
+      }
+      startPull()
+    case .aReadDuringThePull:
+      backend.duringRevocationCheck = {
+        backend.duringRevocationCheck = lockDevice
+        await read()
+      }
+      startPull()
+    case .aReadThePullWaitsFor:
+      backend.duringRevocationCheck = {
+        startPull()
+        lockDevice()
+      }
+      await read()
+    }
+    await #expect(throws: GmailMailboxAccess.AuthorizationFailure.deviceRevoked) {
+      try await #require(pull).value
+    }
+    keychain.lock(false)
+    // A failed purge keeps the registration, so it is attempted again.
+    let saved = try store.load()
+    #expect((saved == nil) == (purge == .succeeds))
+    #expect((saved?.accountRemoval != nil) == (purge == .failsAfterAccessEnds))
+    try? FileManager.default.removeItem(at: lock)
+    store.stopErrorReporting = {}
+    try await store.purge()
+    #expect(try store.load() == nil)
+  }
+
+  // Reporting the earlier device's removal would close the windows of the device that replaced it.
+  @Test(arguments: [false, true])
+  @MainActor func aLateReplyNeverReportsTheRemovalOfAReplacedDevice(locked: Bool) async throws {
+    let keychain = RecordingKeychain()
+    // Keeps no copy, as on a locked iPhone.
+    let keys = DeviceKeychain(
+      service: "dev.unwired.product-sync.tests.\(UUID().uuidString)",
+      items: .init(keychain, available: false))
+    let account = "account-synthetic-product-subject"
+    let google = SyntheticGoogleRegistrationProvider()
+    google.scopes = [RegistrationStore.gmailScope]
+    let backend = SyntheticProductSyncBackend()
+    let store = backend.store(keys: keys, google: google)
+    _ = try await store.signInIdentity(.google, hint: false)
+    try store.saveIdentity(replacing: true)
+    try await store.connectIdentity(.establish)
+    _ = try store.createKeyRing()
+    try store.recordInitialization(true)
+    _ = try await store.signInMailbox(nil, suggest: false)
+    _ = try await store.verifyGmail()
+    try store.storeMailbox()
+    let id = try #require(try store.load()?.connections.first?.id)
+    try store.recordMailboxChanges(
+      connections: [["id": id, "epoch": "first", "published": true]], settledRemovals: [])
+    let mailbox = try SessionVault(store).mailbox(
+      account: account, connection: id, profile: "default")
+    let removed = try #require(try store.load()?.product?.trustedDeviceId)
+    backend.duringRevocationCheck = {
+      do {
+        backend.revoked.insert(removed)
+        try await store.purge()
+        _ = try await store.signInIdentity(.google, hint: false)
+        try store.saveIdentity(replacing: true)
+        try await store.connectIdentity(.establish)
+        let product = try #require(try store.load()?.product)
+        #expect(product.productAccountId == account && product.trustedDeviceId != removed)
+      } catch { Issue.record(error) }
+      keychain.lock(locked)
+    }
+    await #expect(throws: locked ? PrivateInboxError.locked : .mailboxInvalidated) {
+      _ = try await mailbox.pullCategories(["42"])
+    }
+  }
+
   // A Trusted Device's kind and last activity open only under the identifier of the device they
   // name, and the Product Sync state reports this installation's kind (ADR 0079).
   @Test @MainActor func trustedDeviceRecordsOpenOnlyUnderTheirDevicesIdentifier() async throws {
