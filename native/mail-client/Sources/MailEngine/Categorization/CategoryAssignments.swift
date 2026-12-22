@@ -121,6 +121,9 @@ extension MailboxWorker {
     guard let store = mailbox as? any CategoryStore, let published, assignments != nil
     else { return }
     let known = (assignments?.revision, categoryFailure)
+    defer {
+      if known != (assignments?.revision, categoryFailure) { republish() }
+    }
     do {
       try await followMoves(published, in: store)
       guard let saved = assignments?.value, let since = saved.since else { return }
@@ -154,7 +157,6 @@ extension MailboxWorker {
       // this pass may be one of those it waits for.
       if bodies == bodySaves { awaitingBody.formUnion(waiting.union(open)) }
     } catch { report(categories: error) }
-    if known != (assignments?.revision, categoryFailure) { republish() }
   }
 
   /// Received mail in the saved windows, and in the history pages not `read` yet with the messages
