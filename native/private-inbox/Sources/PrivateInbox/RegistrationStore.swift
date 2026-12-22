@@ -1035,10 +1035,16 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
   }
 
   // A provider write's proof for the account its caller already selected. Unlike the preflight
-  // above, a missing or failed proof refuses the write, and a removed device purges first.
+  // above, a missing or failed proof refuses the write, and a removed device purges first. A failed
+  // purge is reported as itself; the next mailbox read reports the removal.
   func requireTrustedDevice(_ product: ProductRegistrationReceipt) async throws {
     guard let deviceRevoked else { throw RegistrationError.unavailable }
     if try await deviceRevoked(product) {
+      rememberRemoval(of: product.trustedDeviceId)
+      // Another device may have been registered while the server answered.
+      guard removedDevice == product.trustedDeviceId else {
+        throw PrivateInboxError.mailboxInvalidated
+      }
       try await purge()
       throw RegistrationError.revoked
     }

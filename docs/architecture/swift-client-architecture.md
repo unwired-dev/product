@@ -433,7 +433,8 @@ provider. The pilot apps have no production sign-in or second writer.
 Each revision carries the account, connection, epoch and generation it was
 read from. A commit to a different scope fails before file access. A refused
 Gmail grant requires mailbox authorization. A revoked device instead triggers
-the vault’s account cleanup and a distinct device-revoked result.
+the vault’s account cleanup and a distinct device-revoked result, even when that
+cleanup fails.
 
 A changed registration, connection incarnation or Profile ownership
 invalidates a handle. A change to the Default Sending Identity refreshes
