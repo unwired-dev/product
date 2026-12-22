@@ -251,13 +251,13 @@ import Foundation
   // Each installation is its own device of the account its sign-in reaches.
   func store(
     keys: DeviceKeychain, google: SyntheticGoogleRegistrationProvider,
-    microsoft: (any MicrosoftMailProvider)? = nil
+    microsoft: (any MicrosoftMailProvider)? = nil, mailCache: PrivateInboxStore? = nil
   ) -> RegistrationStore {
     RegistrationStore(
       keys: keys, deployment: "https://synthetic.example.invalid", clientID: "synthetic-client",
       provider: google, microsoft: microsoft, productSync: backend,
       deviceRevoked: { [self] product in revoked.contains(product.trustedDeviceId) },
-      transport: { [self] request in try transport(request) },
+      transport: { [self] request in try transport(request) }, mailCache: mailCache,
       connect: { [self] identity, device, _ in
         try connect("account-" + identity.subject, device: device)
       })

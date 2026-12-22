@@ -456,8 +456,9 @@ extension MailboxWorker {
     var moves = relocations.compactMap { move in move.to.map { (from: move.from, to: $0) } }
     let left = Self.departed(from: imap).subtracting(moves.map(\.from))
     let lost = saved.messages.filter { left.contains($0.key) && $0.value.corrected }
-    // Reading every saved page again finds nothing until the saved mail differs.
-    let mail = imap.names.union(lost.keys)
+    // Reading every saved page again finds nothing until the saved mail differs, or a synchronized
+    // correction names the Message-ID to look for.
+    let mail = imap.names.union(lost.keys).union(lost.values.compactMap(\.messageID))
       .union(imap.mailboxes.flatMap { $0.cache.messages.map(\.id) })
     var searched = false
     if !lost.isEmpty && mail != searchedForMoves {

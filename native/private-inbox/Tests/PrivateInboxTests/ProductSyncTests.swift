@@ -730,6 +730,59 @@ extension PrivateInboxTests {
     }
   }
 
+  // Once the purge has dropped mailbox access, no later read can discover the revocation again.
+  @Test(arguments: [false, true])
+  @MainActor func categorySyncReportsARevocationWhosePurgeFails(afterAccessEnds: Bool) async throws
+  {
+    let keys = device()
+    let account = "account-synthetic-product-subject"
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer {
+      remove(keys, accounts: [account])
+      try? FileManager.default.removeItem(at: directory)
+    }
+    let lock = directory.appending(path: "store.lock")
+    let google = SyntheticGoogleRegistrationProvider()
+    google.scopes = [RegistrationStore.gmailScope]
+    let backend = SyntheticProductSyncBackend()
+    let store = backend.store(
+      keys: keys, google: google,
+      mailCache: PrivateInboxStore(directory: directory, service: keys.service))
+    _ = try await store.signInIdentity(.google, hint: false)
+    try store.saveIdentity(replacing: true)
+    try await store.connectIdentity(.establish)
+    _ = try store.createKeyRing()
+    try store.recordInitialization(true)
+    _ = try await store.signInMailbox(nil, suggest: false)
+    _ = try await store.verifyGmail()
+    try store.storeMailbox()
+    let id = try #require(try store.load()?.connections.first?.id)
+    try store.recordMailboxChanges(
+      connections: [["id": id, "epoch": "first", "published": true]], settledRemovals: [])
+    let mailbox = try SessionVault(store).mailbox(
+      account: account, connection: id, profile: "default")
+    backend.revoked.insert(try #require(try store.load()?.product?.trustedDeviceId))
+    if afterAccessEnds {
+      // The mailbox caches cannot be removed while their lock file cannot be opened.
+      try? FileManager.default.removeItem(at: lock)
+      try FileManager.default.createDirectory(at: lock, withIntermediateDirectories: true)
+    } else {
+      store.stopErrorReporting = { throw PrivateInboxError.locked }
+    }
+    await #expect(throws: GmailMailboxAccess.AuthorizationFailure.deviceRevoked) {
+      _ = try await mailbox.pullCategories(["42"])
+    }
+    // The registration stays, so the failed purge is attempted again.
+    #expect((try store.load()?.accountRemoval != nil) == afterAccessEnds)
+    if afterAccessEnds {
+      try FileManager.default.removeItem(at: lock)
+    } else {
+      store.stopErrorReporting = {}
+    }
+    try await store.purge()
+    #expect(try store.load() == nil)
+  }
+
   // A Trusted Device's kind and last activity open only under the identifier of the device they
   // name, and the Product Sync state reports this installation's kind (ADR 0079).
   @Test @MainActor func trustedDeviceRecordsOpenOnlyUnderTheirDevicesIdentifier() async throws {

@@ -451,6 +451,36 @@ func aCorrectionFollowsAMoveAnotherAppMadeBeforeARestart(namesMessage: Bool) asy
   #expect(moved.map(\.categories) == [[.people, .invites]])
 }
 
+@Test func aCorrectionThatLaterNamesItsMessageStartsANewSearchForIt() async throws {
+  let records = CategoryRecords()
+  let (store, mac, window) = try await imapDevice(records)
+  let (_, phone, phoneWindow) = try await imapDevice(records)
+  let inbox = try await mac.open(profile: "personal")
+  _ = try await mac.folder("Saved", in: inbox)
+  await mac.categorizationEnds()
+  // The Mac saved the Inbox before it read Message-IDs, so the departure has none.
+  let base = await store.read()
+  var state = try IMAPState.decode(base.document)
+  let index = try #require(state.mailboxes.firstIndex { $0.name == "INBOX" })
+  state.mailboxes[index].cache.messages[0].messageID = nil
+  _ = try await store.commit(
+    document: state.encoded(over: base.document), expectedRevision: base.revision)
+  let row = try #require(try await phoneWindow.project(.inboxes).rows.first)
+  _ = try await records.push(
+    #"{"system":["system:people"],"added":["system:invites"],"removed":{},"replaced":[]}"#,
+    message: row.message.id, over: try await records.pull([row.message.id]).records.first)
+  await store.expungeSource()
+  for _ in 0..<2 { try await mac.refresh(allowBackfill: { false }) }
+  #expect(
+    try await window.project(.unified(.archive)).rows.map(\.categories) != [[.people, .invites]])
+
+  try await phoneWindow.correct(row.id, to: [.people, .orders])
+  await phone.categorizationEnds()
+  for _ in 0..<2 { try await mac.refresh(allowBackfill: { false }) }
+  let moved = try await window.project(.unified(.archive)).rows
+  #expect(moved.map(\.categories) == [[.people, .invites, .orders]])
+}
+
 @Test(arguments: [false, true])
 func aRemovedDeviceClosesItsWindows(whileWriting: Bool) async throws {
   let records = CategoryRecords()

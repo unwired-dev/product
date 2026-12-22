@@ -237,7 +237,8 @@ public struct MailboxSnapshot: Sendable {
       throw PrivateInboxError.unavailable
     }
     do {
-      let value = try await DraftAccess(store: store, gate: gate, account: account).remote(work)
+      let value = try await DraftAccess(store: store, gate: gate, account: account)
+        .remote(alwaysReportsRevocation: true, work)
       try validate()
       return value
     } catch RegistrationError.revoked, RegistrationError.deleted {
