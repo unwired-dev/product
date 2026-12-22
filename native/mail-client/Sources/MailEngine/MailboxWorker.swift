@@ -166,30 +166,16 @@ public actor MailboxWorker {
     }
   }
 
-  private func pauseGmail(until: Int64?) {
-    let time = now()
-    let named = until.flatMap { $0 > time ? $0 : nil }
-    if let current = gmailPause?.until, current > time, current >= (named ?? time) { return }
-    var wait = waits[scope]
-    wait.delay = min(1_800_000, max(60_000, wait.delay * 2))
-    wait.pause = (named, named ?? (time + wait.delay), UUID())
-    let day = Calendar.current.startOfDay(for: Date(timeIntervalSince1970: Double(time) / 1000))
-    wait.limits = (day, wait.limits.day == day ? wait.limits.count + 1 : 1)
-    waits[scope] = wait
-  }
+  private func pauseGmail(until: Int64?) { waits.pause(scope, until: until, at: now()) }
 
-  private func endGmailPause(_ previous: UUID?) {
-    // Only the wait that admitted this request can be cleared by its result.
-    guard gmailPause?.id == previous else { return }
-    waits[scope].pause = nil
-  }
+  private func endGmailPause(_ previous: UUID?) { waits.end(scope, previous) }
 
   private func completedSync(backfill: Bool = false) {
     guard gmailPause == nil else { return }
     // An Inbox refresh can succeed while history or queued changes still
     // need to finish the work that hit Gmail's limit.
     if backfill { limitedBackfill = false }
-    if !limitedBackfill && !limitedQueue { waits[scope].delay = 0 }
+    if !limitedBackfill && !limitedQueue { waits.settle(scope) }
   }
 
   private func queueRequest<Value: Sendable>(
@@ -411,6 +397,15 @@ public actor MailboxWorker {
     .map { GmailLabel(id: $0.name, name: $0.name) }
   }
 
+  /// The coverage of saved mail that cannot be read. Gmail's wait still holds behind the failure.
+  func unreadable(_ error: any Error) -> MailboxProjection.Coverage {
+    var status = MailboxProjection.Coverage(scope: scope)
+    status.failure = error as? MailboxFailure ?? .unavailable
+    status.syncFailure = reportedFailure
+    status.limits = waits[scope].limits.count
+    return status
+  }
+
   /// Unread mail in the saved Inbox, or nil when it cannot be read.
   public func unreadInbox() async -> Int? { await savedInbox().unread }
 
@@ -428,9 +423,7 @@ public actor MailboxWorker {
     } catch {
       // A scheduled read can lose protected storage after a window opened.
       // Withdraw its rows, even when no new revision could be committed.
-      var status = MailboxProjection.Coverage(scope: scope)
-      status.failure = error as? MailboxFailure ?? .unavailable
-      status.syncFailure = reportedFailure
+      let status = unreadable(error)
       if status.failure != .cancelled && status.failure != .conflict && !windows.isEmpty {
         let revision = MailboxRevision(scope: scope, number: latest.revision)
         publish(.init(checkpoint: .init()), revision: revision, cacheOnly: true, status: status)

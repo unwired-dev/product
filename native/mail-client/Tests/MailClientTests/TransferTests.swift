@@ -95,6 +95,24 @@ private func firstRow(_ worker: MailboxWorker) async throws -> (
   #expect(try await source.read().1.transfers?.map(\.attempts) == [0])
 }
 
+// A limit that a move meets first at its destination holds back every later request there.
+@Test func moveRecordsGmailsTimeAtItsDestination() async throws {
+  let account = UUID().uuidString
+  let source = try await icloudSource(account: account).worker
+  let (gmail, target) = try await gmailDestination(account: account)
+  let (inbox, row) = try await firstRow(source)
+  _ = try await source.transfer(row, in: inbox, to: target, folder: "Label_1")
+  await gmail.failLabels(
+    .init(status: 429, body: #"{"error":{"message":"Retry after 2100-01-01T00:00:00Z"}}"#))
+  let before = await gmail.labelReads
+  for _ in 0..<2 { try? await source.reconnect() }
+  #expect(await gmail.labelReads == before + 1)
+  #expect(await gmail.imported.isEmpty)
+  await #expect(throws: MailboxFailure.gmailLimit(until: 4_102_444_800_000)) {
+    try await target.scheduledRefresh(manual: true)
+  }
+}
+
 // The APPEND lands but its reply is lost, and the app restarts. The folder already held the same
 // message at UID 2. The restarted queue finds the copy at UID 4 instead of appending again.
 @Test func interruptedCopyResumesWithoutAnotherAppend() async throws {

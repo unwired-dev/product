@@ -282,7 +282,7 @@ public actor SearchCoordinator {
       } catch {
         try check(token)
         parts.append(
-          .init(failure: error as? MailboxFailure ?? .unavailable, scope: worker.scope))
+          .init(unreadable: await worker.unreadable(error)))
       }
     }
     try check(token)
@@ -704,8 +704,7 @@ extension SearchCoordinator {
       {
         throw await revoke()
       } catch {
-        parts[worker.scope] = .init(
-          failure: error as? MailboxFailure ?? .unavailable, scope: worker.scope)
+        parts[worker.scope] = .init(unreadable: await worker.unreadable(error))
       }
     }
     try check(token)
@@ -825,7 +824,7 @@ extension SearchCoordinator {
           } catch MailboxFailure.deviceRevoked {
             throw await revoke()
           } catch {
-            parts[scope] = .init(failure: error as? MailboxFailure ?? .unavailable, scope: scope)
+            parts[scope] = .init(unreadable: await source.worker.unreadable(error))
           }
           try check(token)
         }
@@ -868,7 +867,9 @@ extension SearchCoordinator {
     }
   }
 
-  public func reconnect(_ scopes: Set<MailboxScope>? = nil) async throws
+  /// Sends queued changes, unless `sending` says an attempt just did, and opens mailboxes that
+  /// could not be read before.
+  public func reconnect(_ scopes: Set<MailboxScope>? = nil, sending: Bool = true) async throws
     -> [MailboxScope: MailboxFailure]
   {
     observer?.yield(.observePeers)
@@ -877,7 +878,7 @@ extension SearchCoordinator {
     where includes(worker, in: view) && scopes?.contains(worker.scope) != false {
       try check(request)
       do {
-        try await worker.reconnect()
+        if sending { try await worker.reconnect() }
         if let source = sources[worker.scope], await worker.takeRefusal(in: source.inbox) {
           failures[worker.scope] = .unavailable
         }

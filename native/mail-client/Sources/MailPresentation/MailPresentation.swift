@@ -52,9 +52,7 @@ import Observation
     // failures reported, and a mailbox that has to wait keeps its own.
     let requested = Set(connections.map(\.id)), scopes = Set(asked.map(\.id))
     let all = shown.allSatisfy { requested.contains($0.scope) }
-    acknowledgeFailure {
-      all ? requested.subtracting(scopes).contains($0) : !scopes.contains($0)
-    }
+    acknowledgeFailure { !scopes.contains($0) && ($0 != nil || !all) }
     asking.formUnion(asked.compactMap { $0.id })
     let requests = asked.map { connection in
       Task {
@@ -64,7 +62,7 @@ import Observation
     }
     for request in requests { await request.value }
     if let active, window === active {
-      await refresh(active, Set(asked.compactMap { $0.id }))
+      await refresh(active, Set(asked.compactMap { $0.id }), sending: false)
     }
   }
 
@@ -490,13 +488,14 @@ import Observation
     }
     let visible = connections.filter { scopes.contains($0.worker.scope) }
     await synchronize(visible)
-    if changed { for connection in visible { try? await connection.worker.reconnect() } }
     return changed && !Task.isCancelled && window == nil
   }
 
-  private func refresh(_ window: SearchCoordinator, _ scopes: Set<MailboxScope>? = nil) async {
+  private func refresh(
+    _ window: SearchCoordinator, _ scopes: Set<MailboxScope>? = nil, sending: Bool = true
+  ) async {
     do {
-      let failures = try await window.reconnect(scopes)
+      let failures = try await window.reconnect(scopes, sending: sending)
       // Sync Status already shows a mailbox that could not be reached.
       let reached = failures.keys.filter { scope in
         snapshot?.coverage.contains { $0.scope == scope && $0.failing } != true

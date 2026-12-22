@@ -336,6 +336,13 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
     InboxConnection(address: "mara@novak.cz", worker: worker) { asked += 1 }
   ])
   #expect(asked == 0)
+  // So does a window that opens while the saved mail cannot be read.
+  let reopened = InboxModel(workers: [worker, await Gmail(count: 1).worker()])
+  let opening = Task { await reopened.observe(profile: "personal") }
+  defer { opening.cancel() }
+  try await waitFor { reopened.snapshot?.coverage.count == 2 }
+  let saved = reopened.snapshot?.coverage.first { $0.scope == store.scope }
+  #expect(saved?.failure == .locked && saved?.waitsForGmail == true)
   await store.lock(false)
   await #expect(throws: limit) { try await worker.backfillStep() }
   await #expect(throws: limit) { try await worker.refresh() }
@@ -488,10 +495,13 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   #expect(await other.pages == pages)
   #expect(await other.requests == 1)
 
-  // Its own attempt sends the change and downloads the rest of its history.
+  // Its own attempt sends the change once and downloads the rest of its history.
+  await other.failWrites(1)
+  await list.synchronize([connections[1]])
+  #expect(await other.requests == 2)
+  try await waitUntil { await other.pages.count == pages.count + 2 }
   await list.synchronize([connections[1]])
   #expect(await other.effects == 1)
-  try await waitUntil { await other.pages.count == pages.count + 2 }
 }
 
 @Test(.timeLimit(.minutes(1))) @MainActor func signalDuringTryAgainKeepsGmailsWait() async throws {
@@ -622,8 +632,31 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   try await waitFor { !list.saving && list.otherFailure }
   await list.synchronize([connections[0]])
   #expect(list.otherFailure)
+  // A window that moved on to the first mailbox still holds the other one's refusal.
+  let single = InboxModel(workers: [workers[0]])
+  single.notices.rejected = [other.scope]
+  let reading = Task { await single.observe(profile: "personal") }
+  defer { reading.cancel() }
+  try await waitFor { single.snapshot?.rows.count == 1 }
+  await single.synchronize([connections[0]])
+  #expect(single.otherFailure)
   await list.synchronize([connections[1]])
   #expect(!list.otherFailure)
+}
+
+@Test func gmailsLatestTimeOutlivesRequestsOfReplacedWorkers() async {
+  let scope = Gmail(count: 1).scope
+  let waits = GmailWaits()
+  let start = Int64(Date.now.timeIntervalSince1970 * 1000)
+  // A limit without a time still holds back the renewal of watches.
+  waits.pause(scope, until: nil, at: start)
+  let earlier = waits[scope].pause?.id
+  #expect(waits.connections(in: scope.account).isEmpty && waits.paused(in: scope.account))
+  DispatchQueue.concurrentPerform(iterations: 10_000) { index in
+    waits.pause(scope, until: start + 60_000 + Int64(index), at: start)
+    waits.end(scope, earlier)
+  }
+  #expect(waits[scope].pause?.until == start + 69_999)
 }
 
 @Test @MainActor func syncStatusSaysWhatEachMailboxNeeds() throws {
@@ -1144,7 +1177,11 @@ func closingDuringPeerOpenStillRevokesOtherWindows() async throws {
   try await waitFor { !first.saving }
   try #require(first.canUndo && first.actionFailed)
   await store.change(["2"], to: nil, event: "messagesDeleted")
-  await second.synchronize([InboxConnection(address: "test@example.org", worker: worker) {}])
+  await second.synchronize([
+    InboxConnection(address: "test@example.org", worker: worker) {
+      try? await worker.scheduledRefresh(manual: true)
+    }
+  ])
   try await waitFor { !first.canUndo }
   #expect(second.canUndo)
 }

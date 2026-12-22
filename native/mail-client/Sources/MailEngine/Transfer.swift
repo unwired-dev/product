@@ -153,16 +153,17 @@ extension MailboxWorker {
       return .init(held: held)
     }
     guard let imap else {
-      let reader = try gmail
       // Gmail may merge an import with a message it already holds under the same Message-ID, and
       // a search must be able to name it, so either refuses the move before anything is copied.
-      let labels = folder == "INBOX" ? [] : try await reader.labels().map(\.id)
-      guard Self.gmailSearchable(messageID), folder == "INBOX" || labels.contains(folder) else {
-        throw TransferFailure.refused
+      return try await gmailRead { reader in
+        let labels = folder == "INBOX" ? [] : try await reader.labels().map(\.id)
+        guard Self.gmailSearchable(messageID), folder == "INBOX" || labels.contains(folder) else {
+          throw TransferFailure.refused
+        }
+        let history = try await reader.profile().historyId
+        guard try await !reader.holds(messageID) else { throw TransferFailure.refused }
+        return .init(history: history)
       }
-      let history = try await reader.profile().historyId
-      guard try await !reader.holds(messageID) else { throw TransferFailure.refused }
-      return .init(history: history)
     }
     let selection: IMAPReader.Selection = try await imap.session { session in
       // A folder the server no longer lists is a definite refusal, not a retry.
@@ -195,7 +196,9 @@ extension MailboxWorker {
     }
     guard let imap else {
       guard let history = mark.history,
-        let copies = try await gmail.added(after: history, messageID: messageID),
+        let copies = try await gmailRead({
+          try await $0.added(after: history, messageID: messageID)
+        }),
         copies.count <= 1
       else { throw TransferFailure.renumbered }
       return copies.first.map(Transfer.Copy.gmail)
@@ -228,16 +231,18 @@ extension MailboxWorker {
       return .graph(id)
     }
     guard let imap else {
-      var labels = [folder]
-      if message.unread { labels.append("UNREAD") }
-      if message.labels.contains("STARRED") { labels.append("STARRED") }
-      guard let copy = try await gmail.importCopy(bytes, labels: labels) else {
+      let labels =
+        [folder] + (message.unread ? ["UNREAD"] : [])
+        + (message.labels.contains("STARRED") ? ["STARRED"] : [])
+      guard let copy = try await gmailRead({ try await $0.importCopy(bytes, labels: labels) })
+      else {
         throw TransferFailure.refused
       }
       // Gmail may merge an import with a message it already held that its search missed, and
       // name that one, so the reply counts only as a message added after the mark.
       guard let history = mark.history,
-        try await gmail.added(after: history, messageID: messageID)?.contains(copy) == true
+        try await gmailRead({ try await $0.added(after: history, messageID: messageID) })?
+          .contains(copy) == true
       else { throw TransferFailure.renumbered }
       return .gmail(copy)
     }
@@ -300,7 +305,7 @@ extension MailboxWorker {
       if let row = cached(copy.id) {
         message = row
       } else {
-        message = try await gmail.message(copy.id)
+        message = try await gmailRead { try await $0.message(copy.id) }
       }
       guard message.map({ $0.thread == copy.thread }) != false else {
         throw MailboxFailure.invalidated

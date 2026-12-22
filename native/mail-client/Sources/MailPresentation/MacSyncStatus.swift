@@ -111,6 +111,13 @@
     }
   }
 
+  /// The frames' panel, which fills the popover's arrow too.
+  private struct SyncPanel: View {
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View { MailColors(scheme: scheme).panel }
+  }
+
   extension View {
     /// The details beside or above this view, in the system's popover.
     fileprivate func syncDetails(_ inbox: MacInbox, shown: Binding<Bool>, edge: Edge) -> some View {
@@ -122,6 +129,7 @@
           }
         }
         .frame(width: SyncDetails.paused(rows) ? 320 : 340)
+        .presentationBackground { SyncPanel() }
       }
     }
   }

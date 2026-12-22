@@ -384,9 +384,9 @@ import SwiftUI
 
     // A failed step stays due, so the next activation registers again.
     private func registerPush() async {
-      // Renewing a watch asks Gmail, so it waits with a mailbox that Gmail paused.
+      // Renewing watches asks Gmail, so all of them wait while Gmail pauses one mailbox.
       if case .account(let session) = try? adapter?.state(),
-        !gmailWaits.connections(in: session.account).isEmpty
+        gmailWaits.paused(in: session.account)
       {
         return
       }

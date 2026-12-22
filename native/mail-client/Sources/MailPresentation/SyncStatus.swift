@@ -193,8 +193,10 @@ struct SyncCapsuleContent: View {
 
   #if os(iOS)
     private let font = Font.footnote
+    private let icon = Font.callout
   #else
     private let font = Font.body
+    private let icon = Font.system(size: 16)
   #endif
 
   var body: some View {
@@ -204,9 +206,12 @@ struct SyncCapsuleContent: View {
         VStack(alignment: .leading, spacing: 7) {
           HStack(spacing: MailSpacing.s) {
             if said.kind == .progress {
-              ProgressView().controlSize(.small)
+              ProgressView().controlSize(.small).tint(colors.secondary)
+                // Its role would replace the button's.
+                .accessibilityHidden(true)
             } else {
-              Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(colors.warning)
+              Image(systemName: "exclamationmark.triangle.fill").font(icon)
+                .foregroundStyle(colors.warning).frame(minWidth: 20, minHeight: 18)
             }
             Text(said.label).monospacedDigit().foregroundStyle(colors.primary)
               .frame(maxWidth: .infinity, alignment: .leading)
@@ -263,6 +268,11 @@ struct SyncDetails: View {
     #endif
   }
 
+  // The frames' line heights, at 17, 15 and 13pt. The Mac's own match its frames.
+  private var titleLine: CGFloat { sheet ? 22 / 17 : 20 / 15 }
+  private var rowLine: CGFloat { (paused ? 18 : 20) / 15 }
+  private var detailLine: CGFloat { (paused ? 16 : 17) / 13 }
+
   #if os(iOS)
     private let rowFont = Font.subheadline
     private let detailFont = Font.footnote
@@ -284,6 +294,7 @@ struct SyncDetails: View {
     VStack(alignment: .leading, spacing: paused ? 10 : sheet ? 14 : MailSpacing.m) {
       HStack {
         Text(catalog.text("syncStatus.title")).font(titleFont)
+          .syncLine(paused ? nil : titleLine)
           .accessibilityAddTraits(.isHeader)
           .frame(maxWidth: .infinity, alignment: paused && sheet ? .center : .leading)
         if let done, !paused {
@@ -301,7 +312,7 @@ struct SyncDetails: View {
       } else {
         list(now: now)
       }
-      Text(footer).font(detailFont).foregroundStyle(colors.secondary)
+      Text(footer).font(detailFont).syncLine(detailLine).foregroundStyle(colors.secondary)
     }
     .fixedSize(horizontal: false, vertical: true)
     .frame(maxWidth: .infinity, alignment: .leading)
@@ -325,14 +336,14 @@ struct SyncDetails: View {
       SyncBeside(spacing: 6) {
         HStack(spacing: 6) {
           symbol(row.sync).font(rowFont)
-          Text(title).font(rowFont.weight(paused ? .semibold : .regular))
+          Text(title).font(rowFont.weight(paused ? .semibold : .regular)).syncLine(rowLine)
             .lineLimit(sheet && !paused && !type.isAccessibilitySize ? 1 : nil)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         action(row, title: title)
       }
       VStack(alignment: .leading, spacing: MailSpacing.xs) {
-        Text(status).font(detailFont).foregroundStyle(colors.secondary)
+        Text(status).font(detailFont).syncLine(detailLine).foregroundStyle(colors.secondary)
         if let progress = row.progress { SyncBar(value: progress, colors: colors) }
       }
       .accessibilityElement(children: .combine)
@@ -484,6 +495,14 @@ private struct SyncLimitActions: View {
 }
 
 extension View {
+  @ViewBuilder fileprivate func syncLine(_ factor: CGFloat?) -> some View {
+    #if os(iOS)
+      if let factor { lineHeight(.multiple(factor: factor)) } else { self }
+    #else
+      self
+    #endif
+  }
+
   /// Reports whether progress has lasted a second. Automatic work shows only then.
   func syncProgress(_ said: SyncSummary?, waited: Binding<Bool>) -> some View {
     task(id: said?.kind == .progress) {

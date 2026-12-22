@@ -9,6 +9,7 @@
     let compact: Bool
     @State private var waited = false
     @State private var height: CGFloat = 0
+    @State private var bottom: CGFloat = 0
     @Environment(\.dynamicTypeSize) private var type
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -49,7 +50,14 @@
             }
         }
         .scrollBounceBehavior(.basedOnSize)
-        .presentationDetents(height > 0 ? [.height(height)] : [.medium])
+        // The details' own bottom space covers the Home indicator's.
+        .ignoresSafeArea(edges: .bottom)
+        .onGeometryChange(for: CGFloat.self) {
+          $0.safeAreaInsets.bottom
+        } action: {
+          bottom = $0
+        }
+        .presentationDetents(height > bottom ? [.height(height - bottom)] : [.medium])
         .presentationDragIndicator(.visible)
       }
     }
@@ -93,7 +101,7 @@
         Color.clear.frame(width: compact ? nil : width).allowsHitTesting(false)
           .popover(isPresented: details(!compact)) {
             SyncPopover { content() }.frame(width: width)
-              .background { ArrowlessPopover(above: true) }
+              .background { ArrowlessPopover(above: true, gap: 10) }
           }
       }
     }
@@ -105,6 +113,7 @@
     let said: SyncSummary
     let compact: Bool
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.dynamicTypeSize) private var type
 
     var body: some View {
       let colors = MailColors(scheme: scheme)
@@ -113,8 +122,10 @@
         scene.syncDetails = true
       } label: {
         HStack(spacing: MailSpacing.s) {
-          Image(systemName: "clock").font(.title3).foregroundStyle(colors.warning)
-            .frame(minWidth: icon, minHeight: icon).accessibilityHidden(true)
+          Image(systemName: "clock").font(compact ? .title3 : .callout).foregroundStyle(
+            colors.warning
+          )
+          .frame(minWidth: icon, minHeight: icon).accessibilityHidden(true)
           VStack(alignment: .leading, spacing: 0) {
             Text(said.label).fontWeight(.semibold).foregroundStyle(colors.primary)
             if let detail = said.detail { Text(detail).foregroundStyle(colors.ink) }
@@ -122,6 +133,7 @@
           .font(compact ? .caption : .footnote)
         }
         .padding(.leading, compact ? 6 : MailSpacing.xs).padding(.trailing, compact ? 16 : 14)
+        .padding(.vertical, type.isAccessibilitySize ? 10 : 0)
         .frame(minHeight: compact ? 48 : 40)
         .syncGlass(colors)
         .contentShape(.capsule)

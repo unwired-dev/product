@@ -248,9 +248,7 @@ extension MailboxProjection {
     rows = inbox.rows.map { Row($0, scope: inbox.revision.scope, profile: profile) }
   }
 
-  init(failure: MailboxFailure, scope: MailboxScope) {
-    coverage = [Coverage(scope: scope, failure: failure)]
-  }
+  init(unreadable: Coverage) { coverage = [unreadable] }
 
   init(parts: [MailboxProjection], subscription: UUID, pages: Int) {
     coverage = parts.flatMap(\.coverage)
