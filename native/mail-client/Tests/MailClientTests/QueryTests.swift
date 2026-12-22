@@ -1327,6 +1327,47 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
   await window.close()
 }
 
+@Test(arguments: [3, 30] as [UInt32]) func imapNotSpamUndoLeavesMailAnotherClientMoved(
+  gone: UInt32
+) async throws {
+  let store = IMAPFixture(choices: ["junk": "Saved"])
+  await store.allowMoves()
+  let worker = MailboxWorker(mailbox: store, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  _ = try await worker.folder("Saved", in: inbox)
+  let base = await store.read()
+  var state = try IMAPState.decode(base.document)
+  let index = try #require(state.mailboxes.firstIndex { $0.name == "Saved" })
+  let first = try #require(state.mailboxes[index].cache.messages.first)
+  var second = IMAPState.Message(
+    id: "9.30.Saved", folder: "Saved", uidValidity: 9, uid: 30, sender: first.sender,
+    address: first.address, subject: first.subject, preview: first.preview,
+    receivedAt: first.receivedAt, unread: first.unread)
+  second.messageID = "<second@example.org>"
+  second.thread = first.thread
+  state.mailboxes[index].cache.messages.append(second)
+  _ = try await store.commit(
+    document: state.encoded(over: base.document), expectedRevision: base.revision)
+
+  let window = try SearchCoordinator(
+    account: store.scope.account, profile: "personal", workers: [worker])
+  let row = try #require(try await window.project(.unified(.spam)).rows.first)
+  try await window.select([row.id])
+  #expect(try await window.apply(.restore).changed == 2)
+  await store.expunge(gone, in: "Saved")
+  // IMAP reports the message it no longer finds. The other one still moves.
+  #expect(try await window.reconnect() == [store.scope: .unavailable])
+  let kept = gone == 3 ? 30 : 3
+  #expect(await store.moved == ["\(kept) Saved -> INBOX"])
+  #expect(await window.canUndo())
+  #expect(try await window.undo().changed == 1)
+  #expect(try await window.reconnect().isEmpty)
+  #expect(await store.moved == ["\(kept) Saved -> INBOX", "4 INBOX -> Saved"])
+  await window.close()
+  await worker.close(inbox)
+}
+
 @Test(arguments: [true, false]) func notSpamUndoFollowsAnInterruptedMove(
   replyLost: Bool
 ) async throws {

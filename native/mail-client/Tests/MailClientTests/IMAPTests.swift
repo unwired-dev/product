@@ -121,6 +121,7 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
   func combineSentAndAll(_ value: Bool) { combined = value }
   func skipShared(_ value: Bool = true) { skipped = value }
   func expungeSource() { absent = true }
+  func expunge(_ uid: UInt32, in folder: String) { expunged.insert("\(uid).\(folder)") }
   private var messageID = "<reply@example.org>"
   func present(_ messageID: String, uid: Int) {
     absent = false

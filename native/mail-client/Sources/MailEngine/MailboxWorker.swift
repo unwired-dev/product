@@ -253,7 +253,7 @@ public actor MailboxWorker {
     undoable = undoable.filter { !$0.value.items.contains { $0.id == id } }
   }
 
-  // Another client had already taken this message out of Spam. Undo leaves it where it is.
+  // Another client had already moved this message. Undo leaves it where it is.
   private func excludeFromUndo(_ id: UUID) {
     undoable = undoable.compactMapValues { receipt in
       var receipt = receipt
@@ -607,7 +607,7 @@ public actor MailboxWorker {
 
   private func commit(
     _ state: InboxState, over base: MailboxDocument, files: [String: String]? = nil,
-    rejection: UUID? = nil
+    rejection: UUID? = nil, absent: Bool = false
   ) async throws {
     guard !base.cacheOnly else { throw MailboxFailure.unavailable }
     for item in state.pending ?? [] { try state.validate(item.message) }
@@ -628,7 +628,11 @@ public actor MailboxWorker {
       revision = try await mailbox.commit(document: text, expectedRevision: base.revision)
     }
     guard revision.scope == scope else { throw MailboxFailure.invalidated }
-    if let rejection { rejected = rejection }
+    if let rejection {
+      // The rest of its Thread keeps its Undo.
+      if absent { excludeFromUndo(rejection) }
+      rejected = rejection
+    }
     // What was saved: an IMAP state shows its moves to other connections from its own document.
     publish(folderState?.snapshot() ?? state, revision: revision, cacheOnly: false)
   }
@@ -651,7 +655,8 @@ public actor MailboxWorker {
         if let settling, let store = mailbox as? any GmailHistoryStore {
           files = try await state.imap?.settleHistory(settling, store: store)
         }
-        try await commit(state, over: base, files: files, rejection: rejection)
+        try await commit(
+          state, over: base, files: files, rejection: rejection, absent: settling?.absent == true)
         return result
       } catch MailboxFailure.conflict where conflicts < 2 { conflicts += 1 }
     }
@@ -869,10 +874,10 @@ public actor MailboxWorker {
 
   func permits(_ undo: Undo, in inbox: Inbox) async throws -> Bool {
     let (base, state) = try await read()
-    guard !base.cacheOnly, undoable[inbox.id]?.id == undo.id, !undoInFlight.contains(undo.id) else {
-      return false
-    }
-    return undo.items.allSatisfy { state.imap?.permits($0.id, original: $0.message) != false }
+    guard !base.cacheOnly, let current = undoable[inbox.id], current.id == undo.id,
+      !undoInFlight.contains(undo.id)
+    else { return false }
+    return current.items.allSatisfy { state.imap?.permits($0.id, original: $0.message) != false }
   }
 
   /// Returns how many messages it reverses.
