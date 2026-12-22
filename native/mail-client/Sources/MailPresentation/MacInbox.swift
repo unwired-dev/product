@@ -713,10 +713,8 @@
 
     func refresh() async {
       guard allows(.refresh) else { return }
-      let current = model
-      let selected = destination.scope == nil ? Array(connections.dropFirst()) : [listed]
-      await current.synchronize(selected)
-      if model === current { await current.reconnect() }
+      await model.synchronize(
+        destination.scope == nil ? Array(connections.dropFirst()) : [listed])
     }
 
     public func run(_ command: Command) {

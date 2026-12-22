@@ -7,10 +7,10 @@
     var syncSummary: SyncSummary? { SyncSummary(model.syncStatus, catalog: catalog) }
 
     /// Sync Status above the search bar, centered over the list.
-    public func syncStatus(readerWidth: CGFloat) -> some View {
+    public var syncStatus: some View {
       MacSyncStatus(inbox: self)
-        .frame(maxWidth: .infinity)
-        .padding(.leading, sidebarShown ? 252 : 0).padding(.trailing, readerWidth)
+        .frame(width: 340).padding(.leading, sidebarShown ? 252 : 0)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .id(ObjectIdentifier(model))
     }
   }

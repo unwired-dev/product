@@ -12,11 +12,6 @@ struct DesktopContent: View {
   @Bindable var host: DesktopWindow
   private var current: MacMail? { MacRuntime.shared.mail }
   private var catalog: InterfaceCatalog { UnwiredMac.shared.catalog }
-  @State private var width: CGFloat = 0
-
-  private static func readerWidth(in width: CGFloat) -> CGFloat {
-    max(360, width - (width <= 900 ? 340 : 593))
-  }
 
   var body: some View {
     Group {
@@ -25,7 +20,8 @@ struct DesktopContent: View {
           host: host, mail: current, catalog: catalog, selection: $host.settingsSection)
       } else if let current, current === host.mail {
         GeometryReader { bounds in
-          let readerWidth = Self.readerWidth(in: bounds.size.width)
+          let readerWidth = max(
+            360, bounds.size.width - (bounds.size.width <= 900 ? 340 : 593))
           Group {
             if let inbox = host.inbox {
               inbox.view { IsolatedDocument(rich: $0, fallback: $1, overrideZoom: inbox.zoom) }
@@ -67,15 +63,8 @@ struct DesktopContent: View {
             }
           }
         }
-        .onGeometryChange(for: CGFloat.self) {
-          $0.size.width
-        } action: {
-          width = $0
-        }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-          if let inbox = host.inbox, host.composer == nil {
-            inbox.syncStatus(readerWidth: Self.readerWidth(in: width))
-          }
+          if let inbox = host.inbox, host.composer == nil { inbox.syncStatus }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
           if let inbox = host.inbox {

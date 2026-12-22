@@ -537,6 +537,16 @@ import SwiftUI
       return await refresh.handleWake(route.map(RefreshCoordinator.Wake.push) ?? .background)
     }
 
+    /// A person's attempt for one connection. Only its own access is confirmed again, if a start
+    /// without a network left it unconfirmed.
+    func retry(_ id: MailboxScope.Connection.ID) async {
+      let current = await prepare(routed: id)
+      #if os(iOS)
+        mobile.update(self)
+      #endif
+      await current?.retry(id)
+    }
+
     func deliver() async -> Bool {
       guard !active, let refresh = await prepare(), !Task.isCancelled, !active else { return false }
       return await refresh.resumeDelivery(foreground: false)

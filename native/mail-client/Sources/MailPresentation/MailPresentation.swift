@@ -40,7 +40,11 @@ import Observation
   var syncStatus: MailboxProjection.SyncStatus { snapshot?.syncStatus(asking: asking) ?? .idle }
 
   /// Asks each mailbox at once, except those that Gmail told to wait until a time.
+  /// Other mailboxes in the window stay as they are.
   func synchronize(_ connections: [InboxConnection]) async {
+    // Before the attempt, which can report a new failure.
+    acknowledgeFailure()
+    let active = window
     let waiting = snapshot?.coverage.filter { ($0.gmailDeadline ?? .distantPast) > .now }
     let asked = connections.filter { connection in
       connection.id.map { !asking.contains($0) } != false
@@ -54,6 +58,9 @@ import Observation
       }
     }
     for request in requests { await request.value }
+    if let active, window === active {
+      await refresh(active, Set(connections.compactMap { $0.id }))
+    }
   }
 
   #if os(macOS)
@@ -456,12 +463,6 @@ import Observation
     failed = false
   }
 
-  func reconnect() async {
-    guard let window else { return }
-    acknowledgeFailure()
-    await refresh(window)
-  }
-
   // A pull must preserve this window's reader and Undo when the same mailboxes are still visible.
   func refreshSearch(profile: String, connections: [InboxConnection]) async -> Bool {
     let active = window
@@ -485,13 +486,12 @@ import Observation
     let visible = connections.filter { scopes.contains($0.worker.scope) }
     await synchronize(visible)
     if changed { for connection in visible { try? await connection.worker.reconnect() } }
-    if !changed, window === active { await reconnect() }
     return changed && !Task.isCancelled && window == nil
   }
 
-  private func refresh(_ window: SearchCoordinator) async {
+  private func refresh(_ window: SearchCoordinator, _ scopes: Set<MailboxScope>? = nil) async {
     do {
-      let failures = try await window.reconnect()
+      let failures = try await window.reconnect(scopes)
       // Sync Status already shows a mailbox that could not be reached.
       let reached = failures.keys.filter { scope in
         snapshot?.coverage.contains { $0.scope == scope && $0.failing } != true

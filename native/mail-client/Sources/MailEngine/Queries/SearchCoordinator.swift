@@ -867,10 +867,13 @@ extension SearchCoordinator {
     }
   }
 
-  public func reconnect() async throws -> [MailboxScope: MailboxFailure] {
+  public func reconnect(_ scopes: Set<MailboxScope>? = nil) async throws
+    -> [MailboxScope: MailboxFailure]
+  {
     observer?.yield(.observePeers)
     var failures = [MailboxScope: MailboxFailure]()
-    for worker in workers where includes(worker, in: view) {
+    for worker in workers
+    where includes(worker, in: view) && scopes?.contains(worker.scope) != false {
       try check(request)
       do {
         try await worker.reconnect()

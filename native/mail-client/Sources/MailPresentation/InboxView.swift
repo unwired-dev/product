@@ -614,7 +614,6 @@ struct MailWindow<Document: View, Settings: View>: View {
       }
     #endif
     await model.synchronize([current])
-    await model.reconnect()
   }
 
   #if os(iOS)

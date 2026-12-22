@@ -821,7 +821,7 @@ private func gmailDestination(account: String) async throws -> (Gmail, MailboxWo
     try await waitUntil { other.actionFailed }
     #expect(other.blockedChanges.isEmpty)
     await gmail.lock(false)
-    await other.reconnect()
+    await other.synchronize([InboxConnection(address: "", worker: peer) {}])
     try await waitUntil { other.blockedChanges.count == 2 }
     #expect(!other.otherFailure)
     let archive = try #require(all.blockedChanges.first { $0.operation == .archive })
@@ -848,7 +848,7 @@ private func gmailDestination(account: String) async throws -> (Gmail, MailboxWo
     // Another refresh before unlock has no evidence that the failed change settled.
     #expect(await worker.savedInbox().coverage.failure == .locked)
     await gmail.lock(false)
-    await other.reconnect()
+    await other.synchronize([InboxConnection(address: "", worker: peer) {}])
     try await waitUntil { all.blockedChanges.count == 2 && other.blockedChanges.count == 2 }
     #expect(!other.otherFailure)
     #expect(all.blockedChanges.first?.failed == true)

@@ -450,7 +450,7 @@
               previousAliases: identity.previousAliases,
               assistance: session.assistance,
               readOnOpen: reading.readOnOpen
-            ) { await runtime.retry(worker.scope.connection.id) }
+            ) { await session.retry(worker.scope.connection.id) }
           }
           guard let first = runtime.workers.first else { return }
           let sending = try MobileInstallation.Sending(adapter, account: first.scope.account)

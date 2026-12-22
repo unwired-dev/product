@@ -442,6 +442,115 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   #expect(await store.labelReads == reads)
 }
 
+@Test(.timeLimit(.minutes(1))) @MainActor func tryAgainLeavesOtherConnectionsAlone() async throws {
+  let store = Gmail(count: 1), other = Gmail(count: 150)
+  let workers = [await store.worker(), await other.worker()]
+  for worker in workers { try await worker.refresh(allowBackfill: { false }) }
+  let vault = DeliveryFixture()
+  let runtime = RefreshCoordinator(
+    outbox: vault.reopen(), workers: workers,
+    hold: { _ in false }, release: {}, route: { _ in nil }, reconcile: { _ in })
+  defer { runtime.retire() }
+  await runtime.resumeDelivery(foreground: true)
+  let connections = workers.map { worker in
+    InboxConnection(address: "mara@novak.cz", worker: worker) {
+      await runtime.retry(worker.scope.connection.id)
+    }
+  }
+  let list = InboxModel(workers: workers)
+  let browsing = Task { await list.observe(profile: "personal") }
+  defer { browsing.cancel() }
+  try await waitFor { (list.snapshot?.rows.count ?? 0) > 1 }
+
+  // The other connection has a stopped history pass and a change that waits.
+  await other.failPage(.init(status: 503, body: ""))
+  await #expect(throws: MailboxFailure.unavailable) { try await workers[1].backfillStep() }
+  await other.failWrites(1)
+  let row = try #require(list.snapshot?.rows.first { $0.id.thread.scope == other.scope })
+  list.change(.archive, row.id)
+  try await waitUntil { await other.requests == 1 }
+  try await waitFor { !list.saving }
+  let reads = await other.labelReads
+  let pages = await other.pages
+
+  await list.synchronize([connections[0]])
+  #expect(await store.labelReads == 2)
+  #expect(await store.pages == [0])
+  #expect(await other.labelReads == reads)
+  #expect(await other.pages == pages)
+  #expect(await other.requests == 1)
+
+  // Its own attempt sends the change and downloads the rest of its history.
+  await list.synchronize([connections[1]])
+  #expect(await other.effects == 1)
+  try await waitUntil { await other.pages.count == pages.count + 2 }
+}
+
+@Test(.timeLimit(.minutes(1))) @MainActor func signalDuringTryAgainKeepsGmailsWait() async throws {
+  let store = Gmail(count: 1)
+  let worker = MailboxWorker(mailbox: store, profile: "personal", now: { 0 })
+  let vault = DeliveryFixture()
+  let id = store.scope.connection.id
+  let runtime = RefreshCoordinator(
+    outbox: vault.reopen(), workers: [worker],
+    hold: { _ in false }, release: {}, route: { _ in id }, reconcile: { _ in })
+  defer { runtime.retire() }
+  let (started, start) = AsyncStream.makeStream(of: Void.self)
+  let (gate, release) = AsyncStream.makeStream(of: Void.self)
+  await store.failLabels(.init(status: 429, body: ""))
+  await store.beforeLabels {
+    start.finish()
+    for await _ in gate {}
+  }
+  let attempt = Task { await runtime.retry(id) }
+  for await _ in started {}
+  let push = Task.immediate { await runtime.handleWake(.push("hint")) }
+  release.finish()
+  #expect(await push.value == .failed)
+  await attempt.value
+  #expect(await store.labelReads == 1)
+}
+
+@Test(.timeLimit(.minutes(1))) @MainActor func suspensionStopsHistoryThatTryAgainResumed()
+  async throws
+{
+  let store = Gmail(count: 150)
+  let worker = await store.worker()
+  try await worker.refresh(allowBackfill: { false })
+  let vault = DeliveryFixture()
+  let id = store.scope.connection.id
+  let runtime = RefreshCoordinator(
+    outbox: vault.reopen(), workers: [worker],
+    hold: { _ in false }, release: {}, route: { _ in nil }, reconcile: { _ in })
+  defer { runtime.retire() }
+  await runtime.resumeDelivery(foreground: true)
+  let list = InboxModel(workers: [worker])
+  let browsing = Task { await list.observe(profile: "personal") }
+  defer { browsing.cancel() }
+  try await waitFor { list.snapshot?.rows.isEmpty == false }
+
+  // History waits for the open message.
+  let (started, start) = AsyncStream.makeStream(of: Void.self)
+  let (gate, release) = AsyncStream.makeStream(of: Void.self)
+  await store.beforeReply {
+    start.finish()
+    for await _ in gate {}
+  }
+  list.select(list.snapshot?.rows.first?.id)
+  for await _ in started {}
+  let attempt = Task { await runtime.retry(id) }
+  try await waitUntil { await store.labelReads == 2 }
+  try await waitUntil { runtime.progress[id]?.refreshing == false }
+  runtime.suspend()
+  await attempt.value
+  release.finish()
+  try await waitFor { list.body != nil }
+  #expect(await store.pages.isEmpty)
+  await runtime.resumeDelivery(foreground: true)
+  await runtime.retry(id)
+  #expect(await store.pages.first == 0)
+}
+
 @Test @MainActor func syncStatusSaysWhatEachMailboxNeeds() throws {
   let defaults = try #require(UserDefaults(suiteName: UUID().uuidString))
   let directory = URL(filePath: #filePath).deletingLastPathComponent()
@@ -960,7 +1069,7 @@ func closingDuringPeerOpenStillRevokesOtherWindows() async throws {
   try await waitFor { !first.saving }
   try #require(first.canUndo && first.actionFailed)
   await store.change(["2"], to: nil, event: "messagesDeleted")
-  await second.reconnect()
+  await second.synchronize([InboxConnection(address: "test@example.org", worker: worker) {}])
   try await waitFor { !first.canUndo }
   #expect(second.canUndo)
 }
@@ -976,7 +1085,7 @@ func closingDuringPeerOpenStillRevokesOtherWindows() async throws {
   try await waitFor { model.snapshot != nil }
   #expect(model.actionFailed && model.snapshot?.rows.count == 1)
   await b.lock(false)
-  await model.reconnect()
+  await model.synchronize([InboxConnection(address: "test@example.org", worker: workers[1]) {}])
   try await waitFor { model.snapshot?.rows.count == 2 }
   #expect(!model.actionFailed)
   await b.change(["1"], to: ["INBOX"], event: "labelsRemoved")
@@ -2317,7 +2426,7 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
     #expect(restored.model.selection == nil)
     #expect(restored.place?.selected == place.selected)
     await b.lock(false)
-    await restored.model.reconnect()
+    await restored.model.synchronize(connections)
     try await waitFor { restored.model.selection == id }
   }
 
@@ -2894,8 +3003,23 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
     inbox.run(.restore)
     try await waitFor { !inbox.model.saving && inbox.model.actionFailed }
     #expect(!inbox.model.confirmsRestore && inbox.model.snapshot?.rows.count == 1)
-    await inbox.model.reconnect()
+    await inbox.model.synchronize([home])
     #expect(!inbox.model.actionFailed && !inbox.model.confirmsRestore)
+
+    // A refusal that arrives during Refresh stays reported until the next one.
+    await gmail.failWrites(1)
+    inbox.run(.nextMessage)
+    inbox.run(.restore)
+    try await waitUntil { await gmail.requests == 2 }
+    try await waitFor { !inbox.model.saving }
+    await gmail.failWrite(GmailReply(status: 400, body: ""))
+    let online = InboxConnection(address: "home@example.org", worker: worker) {
+      try? await worker.scheduledRefresh(manual: true)
+    }
+    await inbox.model.synchronize([online])
+    try await waitFor { inbox.model.actionFailed && inbox.model.snapshot?.rows.count == 1 }
+    await inbox.model.synchronize([online])
+    #expect(!inbox.model.actionFailed)
   }
 
   @Test(.timeLimit(.minutes(1))) @MainActor func macShowsAndCopiesTheExactSource() async throws {

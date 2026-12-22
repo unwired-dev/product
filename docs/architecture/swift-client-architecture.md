@@ -689,9 +689,13 @@ differences from the maintained clients:
 
 A pull, **Refresh** (⌘R) and **Try Again** call `InboxModel.synchronize`. It asks
 the chosen connections at once, skips those waiting for a time that Gmail named,
-and counts the rest as updating until their attempt ends. Each connection's host
-closure calls `RefreshCoordinator.retry`, which runs one manual pass and one step
-of a history pass that stopped. [Window and scheduler traces](../../native/mail-client/Tests/MailClientTests/QueryTests.swift)
+and counts the rest as updating until their attempt ends. Other connections in the
+window keep their queue, history and notices. Each connection's host closure calls
+`ApplicationSession.retry`, which confirms only that connection's access if a start
+without a network left it unconfirmed. `RefreshCoordinator.retry` then runs one manual
+pass, and restarts a history pass that stopped while the app is active. A provider
+signal during the manual pass is automatic work, so it keeps Gmail's wait.
+[Window and scheduler traces](../../native/mail-client/Tests/MailClientTests/QueryTests.swift)
 exercise the shared adapter, including repeated message IDs, Profile changes,
 storage recovery and one Archive effect across two windows.
 

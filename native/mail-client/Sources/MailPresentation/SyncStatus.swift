@@ -137,7 +137,6 @@ extension InboxModel {
   /// Synchronizes the connections that need attention, or just one of them.
   func tryAgain(_ rows: [SyncRow]) async {
     await synchronize(rows.map(\.connection))
-    await reconnect()
   }
 }
 

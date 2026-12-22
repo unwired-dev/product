@@ -184,9 +184,17 @@ import MailDomain
       return
     }
     let result = await refresh(worker, manual: true).value
-    if active, observers[.backfill(id)] == nil { _ = try? await worker.backfillStep() }
+    if active, !retired {
+      // The first step settles the status of a history pass that stopped.
+      let (stepped, step) = AsyncStream.makeStream(of: Void.self)
+      if observers[.backfill(id)] == nil {
+        observe(worker) { step.finish() }
+      } else {
+        step.finish()
+      }
+      for await _ in stepped {}
+    }
     _ = await finishWake(result)
-    if active { observe() }
   }
 
   private func finishWake(_ result: Result) async -> Result {
@@ -205,6 +213,7 @@ import MailDomain
     // A provider signal can follow the last committed page. Polls just join the pass.
     if let signal { pendingSignal[id] = signal }
     if let task = running[id] { return task }
+    var manual = manual
     let task = Task<Result, Never> {
       defer {
         running[id] = nil
@@ -220,6 +229,8 @@ import MailDomain
         status.refreshing = true
         status.syncFailure = nil
         progress[id] = status
+        // A signal's later pass is automatic work again.
+        defer { manual = false }
         do {
           try await worker.scheduledRefresh(manual: manual)
         } catch {
@@ -260,24 +271,29 @@ import MailDomain
   /// Mac retains these through last-window close. Mobile drops them on suspension.
   public func observe() {
     guard !retired else { return }
-    for worker in workers {
-      let id = worker.scope.connection.id
-      if worker.imap != nil {
-        observe(.idle(id)) { [weak self] in
-          try? await worker.watchIMAP { [weak self] in
-            guard let self else { throw MailboxFailure.cancelled }
-            let result = await self.refresh(worker, signal: .idle).value
-            _ = await self.finishWake(result)
-          }
+    for worker in workers { observe(worker) }
+  }
+
+  private func observe(_ worker: MailboxWorker, stepped: @escaping () -> Void = {}) {
+    let id = worker.scope.connection.id
+    if worker.imap != nil {
+      observe(.idle(id)) { [weak self] in
+        try? await worker.watchIMAP { [weak self] in
+          guard let self else { throw MailboxFailure.cancelled }
+          let result = await self.refresh(worker, signal: .idle).value
+          _ = await self.finishWake(result)
         }
       }
-      observe(.backfill(id), priority: .utility) { [weak self] in
-        while !Task.isCancelled {
-          guard (try? await worker.backfillStep()) == true else { break }
-          await Task.yield()
-        }
-        if !Task.isCancelled { await self?.updateNotifications() }
+    }
+    observe(.backfill(id), priority: .utility) { [weak self] in
+      while !Task.isCancelled {
+        let more = try? await worker.backfillStep()
+        stepped()
+        guard more == true else { break }
+        await Task.yield()
       }
+      stepped()
+      if !Task.isCancelled { await self?.updateNotifications() }
     }
   }
 

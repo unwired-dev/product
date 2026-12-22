@@ -230,9 +230,11 @@ import Observation
             canSend: try adapter.identity(in: worker.scope).canSend,
             assistance: session.assistance,
             readOnOpen: reading.readOnOpen
-          ) {
-            session.activate()
-            await refresh.retry(worker.scope.connection.id)
+          ) { [weak self] in
+            // Refresh also sends local edits that wait for a connection to the account.
+            Task { try? await refresh.drafts.synchronize() }
+            self?.mail?.synchronizeCollections()
+            await session.retry(worker.scope.connection.id)
           }
         }
         // Drafts from removed mailboxes still belong to the Default Profile.
