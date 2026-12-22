@@ -167,9 +167,16 @@ import Foundation
 
   // The Convex calls TypeScript names for Product Sync initialization, and those the vault makes
   // itself, answered as Convex would.
+  // A Convex error code every call is refused with.
+  var refusal: String?
+
   func transport(_ request: BackendRequest) throws -> (Int, Data) {
     guard request.identity != nil, let product = request.product else {
       throw RegistrationError.unavailable
+    }
+    if let refusal {
+      let reply: [String: Any] = ["status": "error", "errorData": ["code": refusal]]
+      return (200, try JSONSerialization.data(withJSONObject: reply))
     }
     let value: Any
     switch request.path {

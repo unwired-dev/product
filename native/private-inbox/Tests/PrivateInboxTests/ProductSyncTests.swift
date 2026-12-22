@@ -965,12 +965,12 @@ extension PrivateInboxTests {
     }
   }
 
-  // The windows close only when a read reports the removal itself, not the purge's failure.
   @MainActor private func closes(on revocations: AsyncStream<Void>) async -> Bool {
     for await _ in revocations { return true }
     return false
   }
 
+  // The windows close only when a read reports the removal itself, not the purge's failure.
   // A window that reads nothing more closes on the handle's signal, also if it opens too late.
   @Test(.timeLimit(.minutes(1)), arguments: MailboxRead.allCases, Purge.allCases)
   @MainActor func aMailboxReadReportsARemovedDevice(read: MailboxRead, purge: Purge) async throws {
@@ -1007,6 +1007,25 @@ extension PrivateInboxTests {
     device.clear()
     try await store.purge()
     #expect(try store.load() == nil)
+  }
+
+  // A caller that keeps the refusal to itself, as creating a Mail Profile does, may be the last to
+  // reach the server.
+  @Test(.timeLimit(.minutes(1)), arguments: ["TRUSTED_DEVICE_REVOKED", "PRODUCT_ACCOUNT_DELETED"])
+  @MainActor func aRefusedProfileCapabilityClosesTheWindows(refusal: String) async throws {
+    let keys = device()
+    defer { remove(keys, accounts: ["account-synthetic-product-subject"]) }
+    let backend = SyntheticProductSyncBackend()
+    let store = backend.store(keys: keys, google: SyntheticGoogleRegistrationProvider())
+    _ = try await store.signInIdentity(.google, hint: false)
+    try store.saveIdentity(replacing: true)
+    try await store.connectIdentity(.establish)
+    _ = try store.createKeyRing()
+    let removed = try #require(try store.saved().product?.trustedDeviceId)
+    let open = store.revocations(of: removed)
+    backend.refusal = refusal
+    try? await SessionVault(store).requireProfileSupport()
+    #expect(await closes(on: open))
   }
 
   @Test(arguments: MailboxRead.allCases, [Purge.failsBeforeAccessEnds, .failsAfterAccessEnds])

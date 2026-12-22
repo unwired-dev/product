@@ -1131,16 +1131,39 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
     "PRODUCT_ACCOUNT_DELETED": .deleted,
   ]
 
+  // A caller may wait out any failure, so the end of this device's access is recorded as its reply
+  // arrives.
+  func send(_ request: BackendRequest) async throws -> (Int, Data) {
+    guard let transport else { throw RegistrationError.unavailable }
+    let (status, data) = try await transport(request)
+    struct Failure: Decodable { let code: String }
+    // A function's refusal is an envelope, an HTTP action's only the code. Neither is large, so a
+    // page of records is not decoded twice.
+    struct Refusal: Decodable { let code: String?; let errorData: Failure? }
+    guard data.count < 65_536, let product = request.product,
+      let refusal = try? JSONDecoder().decode(Refusal.self, from: data),
+      let code = refusal.errorData?.code ?? refusal.code
+    else { return (status, data) }
+    switch Self.backendErrors[code] {
+    case .revoked: rememberRemoval(of: product.trustedDeviceId)
+    // Another sign-in's deleted account says nothing about this one.
+    case .deleted where request.identity.map { opens((try? load()) ?? nil, $0) } ?? true:
+      rememberRemoval(of: product.trustedDeviceId)
+    default: break
+    }
+    return (status, data)
+  }
+
   // A Convex mutation this vault makes itself, because its arguments carry a Recovery Key proof or
   // its reply issues a credential. It presents this process's verified Product Sign-In and this
   // device's proof. A successful null result is nil.
   func credentialedCall<Value: Decodable>(_ path: String, _ args: [String: Any]) async throws
     -> Value?
   {
-    guard let transport, let session, let product = try saved().product else {
+    guard let session, let product = try saved().product else {
       throw RegistrationError.unavailable
     }
-    let (status, data) = try await transport(
+    let (status, data) = try await send(
       BackendRequest(
         endpoint: .mutation, path: path, args: args.merging(Self.proof(product)) { $1 },
         identity: session, product: product))
@@ -1157,13 +1180,12 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
   func registrationRequest(_ request: BackendRequest, saved: SavedRegistration?) async throws
     -> (Int, Data)
   {
-    guard let transport else { throw RegistrationError.unavailable }
     guard let identity = request.identity, let product = saved?.product, !opens(saved, identity)
-    else { return try await transport(request) }
+    else { return try await send(request) }
     var request = request
     let deleting = request.path == "/product-account/delete"
     if deleting { request.args["expectedProductAccountId"] = product.productAccountId }
-    let (status, data) = try await transport(request)
+    let (status, data) = try await send(request)
     struct Failure: Decodable { let code: String }
     struct Envelope: Decodable { let errorData: Failure? }
     struct Receipt: Decodable { let productAccountId: String }
