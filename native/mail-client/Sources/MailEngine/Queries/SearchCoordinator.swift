@@ -458,7 +458,7 @@ public actor SearchCoordinator {
   /// A reader command names the change offered when the person chose it. An automatic read
   /// may have made that same change while the command waited for the mailbox.
   package func apply(
-    _ action: Action, to row: MailboxProjection.Row,
+    _ action: Action, to row: MailboxProjection.Row, removed: MailboxSelection.Role?,
     reportSpamFailure: @Sendable @escaping () -> Void
   ) async throws -> Outcome {
     if action == .toggleRead, let latest = current.row(row.id),
@@ -467,8 +467,9 @@ public actor SearchCoordinator {
       return Outcome()
     }
     // Not Spam moves the whole Thread and Move to Inbox one message, so neither becomes the other.
+    // `removed` is the role offered: an IMAP folder can change roles while this waits.
     if action == .restore, let latest = current.row(row.id),
-      current.removed(latest) != current.removed(row)
+      current.removed(latest) != removed
     {
       throw MailboxFailure.invalidated
     }

@@ -806,7 +806,7 @@ public actor MailboxWorker {
             action, id: id, message: original, owner: owner,
             choices: imap?.transport.imapChoices ?? [:],
             protectingDraft: change.kind == .restore,
-            leaving: change.kind == .restore ? (notSpam ? "junk" : "trash") : nil, quiet: quiet)
+            folderRole: change.kind == .restore ? (notSpam ? "junk" : "trash") : nil, quiet: quiet)
         } else {
           guard folderState == nil, change.kind != .archive || message.inView("INBOX")
           else { throw MailboxFailure.invalidated }
@@ -888,7 +888,8 @@ public actor MailboxWorker {
       if var current = state.imap {
         for item in undo.items {
           if let id = try current.undo(
-            item.id, original: item.message, owner: owner, spam: undo.spamOrigin != nil)
+            item.id, original: item.message, owner: owner, spam: undo.spamOrigin != nil,
+            notSpam: item.change.kind == .spam)
           {
             ids.append(id)
           }
@@ -1079,12 +1080,17 @@ public actor MailboxWorker {
       if !discarding && protectsDraft && draft && head.refused != true { labels = nil }
       // Reconcile but don't move mail again after another client has already taken it out of Spam.
       let alreadyRestored = undoSpam && labels?.contains("SPAM") == false
+      // Undo of Not Spam leaves mail that has since been filed elsewhere.
+      let filedElsewhere =
+        head.action.kind == .spam && head.undoes != nil
+        && labels.map { !$0.contains("INBOX") && !$0.contains("SPAM") } == true
+      let leaveInPlace = alreadyRestored || filedElsewhere
       // Unless an attempt whose reply was lost had put it where this change wants it.
       let movedElsewhere =
         alreadyRestored
         && (head.attempts.isEmpty || labels.map { applied(head.action, to: $0) } != labels)
       var catalog: [GmailLabel]?
-      if !discarding, head.refused != true, !alreadyRestored, let before = labels,
+      if !discarding, head.refused != true, !leaveInPlace, let before = labels,
         applied(head.action, to: before) != before
       {
         guard head.count < 5 || recovery != nil else { throw MailboxFailure.unavailable }
@@ -1160,7 +1166,7 @@ public actor MailboxWorker {
         if let catalog, current.labels == observed.labels { current.adopt(catalog) }
         // Only our requested memberships can supersede an independent refresh.
         // Never revive a row that a newer history page has deleted.
-        if changed && (discarding || cached == nil || head.refused == true || alreadyRestored) {
+        if changed && (discarding || cached == nil || head.refused == true || leaveInPlace) {
           return true
         }
         let row = labels.map { provider in

@@ -338,7 +338,9 @@ struct InboxFilter: Equatable {
   /// still show the message in the Inbox, and on iPhone it would cover the toast with Undo.
   func moveToInbox(_ id: MailboxProjection.ID) {
     inbox.change(.restore, id) { [weak self] in
-      if let self, compact, inbox.selection == id { inbox.select(nil) }
+      guard let self else { return }
+      announceRestore(catalog)
+      if compact, inbox.selection == id { inbox.select(nil) }
     }
   }
   var newMessageSender: Draft.Sender? {

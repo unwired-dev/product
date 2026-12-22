@@ -94,7 +94,7 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
   func setFlags(_ values: [String]) { flags = values }
   private var filedAttribute: String?
   func markFiledAsDrafts() { filedAttribute = "\\Drafts" }
-  func markFiledAsSpam() { filedAttribute = "\\Junk" }
+  func markFiled(as attribute: String) { filedAttribute = attribute }
   private var inboxAttributes = [String]()
   func markInbox(as attribute: String) { inboxAttributes = [attribute] }
   func setFlags(_ values: [String], in folder: String, uid: UInt32) {

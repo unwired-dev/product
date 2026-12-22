@@ -1348,12 +1348,89 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
   let row = try #require(try await worker.folder("Saved", in: inbox).first)
   try await worker.organize(.restore(from: "SPAM"), row, in: inbox)
   // The server's own Spam folder replaces the chosen one before the queue runs.
-  await store.markFiledAsSpam()
+  await store.markFiled(as: "\\Junk")
   try await worker.reconnect()
   #expect(await store.changes.isEmpty)
   #expect(try IMAPState.decode(await store.read().document).pending?.isEmpty == true)
   #expect(await worker.takeRefusal(in: inbox))
   await worker.close(inbox)
+}
+
+@Test(arguments: [false, true]) func imapNotSpamUndoRefusesAFolderThatLostItsRole(
+  copy: Bool
+) async throws {
+  let store = IMAPFixture(choices: ["junk": "Saved"])
+  await store.allowMoves()
+  let worker = MailboxWorker(mailbox: store, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  let row = try #require(try await worker.folder("Saved", in: inbox).first)
+  let undo = try #require(try await worker.organize(.restore(from: "SPAM"), row, in: inbox))
+  try await worker.reconnect()
+  let changes = await store.changes
+  #expect(changes == ["move"])
+  if copy { await store.useCopy() }
+  try await worker.undo(undo, in: inbox)
+  await store.markFiled(as: "\\Junk")
+  try await worker.reconnect()
+  #expect(await store.changes == changes)
+  #expect(try IMAPState.decode(await store.read().document).pending?.isEmpty == true)
+  #expect(await worker.takeRefusal(in: inbox))
+  await worker.close(inbox)
+}
+
+@Test func imapMoveToInboxNeverTurnsIntoNotSpam() async throws {
+  let store = IMAPFixture()
+  await store.allowMoves()
+  await store.markFiled(as: "\\Trash")
+  let worker = MailboxWorker(mailbox: store, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  _ = try await worker.folder("Filed", in: inbox)
+  let window = try SearchCoordinator(
+    account: store.scope.account, profile: "personal", workers: [worker])
+  let filed = MailboxSelection.folder(connection: "imap", name: "Filed")
+  let offered = try #require(try await window.project(filed).rows.first)
+  // The folder becomes Spam while the command waits. The message stays where it was.
+  await store.markFiled(as: "\\Junk")
+  try await worker.refresh(allowBackfill: { false })
+  _ = try await window.project(filed)
+  await #expect(throws: MailboxFailure.invalidated) {
+    try await window.apply(.restore, to: offered, removed: .trash) {}
+  }
+  #expect(try await window.reconnect().isEmpty)
+  #expect(await store.changes.isEmpty)
+  await window.close()
+  await worker.close(inbox)
+}
+
+@Test(.timeLimit(.minutes(1))) func discardingAnUncertainNotSpamKeepsMailFiledSince()
+  async throws
+{
+  let gmail = Gmail(count: 1)
+  let worker = await gmail.worker()
+  try await worker.refresh()
+  await gmail.change(["1"], to: ["SPAM"], event: "labelsAdded")
+  try await open(.spam, on: worker)
+  try await worker.refresh()
+  let window = try SearchCoordinator(
+    account: gmail.scope.account, profile: "personal", workers: [worker])
+  let row = try #require(try await window.project(.unified(.spam)).rows.first)
+  try await window.select([row.id])
+  _ = try await window.apply(.restore)
+  await gmail.failWrites(5)
+  #expect(try await window.reconnect() == [gmail.scope: .unavailable])
+  #expect(try await window.undo().changed == 1)
+  for _ in 0..<4 { #expect(try await window.reconnect() == [gmail.scope: .unavailable]) }
+  await gmail.failRequests(.unavailable)
+  let id = try #require(
+    try await window.project(.inboxes).coverage.flatMap(\.changes).first?.token)
+  try await worker.recover(id, .discard)
+  await gmail.failRequests(nil)
+  await gmail.change(["1"], to: ["Label_1"], event: "labelsRemoved")
+  #expect(try await window.reconnect().isEmpty)
+  #expect(await gmail.state("1") == ["Label_1"])
+  await window.close()
 }
 
 @Test func moveToInboxNeverTurnsIntoNotSpam() async throws {
@@ -1371,7 +1448,7 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
   try await worker.refresh()
   _ = try await window.project(.unified(.spam))
   await #expect(throws: MailboxFailure.invalidated) {
-    try await window.apply(.restore, to: offered) {}
+    try await window.apply(.restore, to: offered, removed: .trash) {}
   }
   #expect(try await window.reconnect().isEmpty)
   #expect(await gmail.effects == 0)
@@ -2551,12 +2628,12 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
     #expect(inbox.removed == role && inbox.allows(.restore))
     #expect(!inbox.allows(.archive) && !inbox.allows(.delete) && !inbox.allows(.spam))
     inbox.run(.restore)
-    while await gmail.state("1") != ["INBOX"] { await Task.yield() }
+    try await waitUntil { await gmail.state("1") == ["INBOX"] }
     try await waitFor { !inbox.model.saving && inbox.model.snapshot?.rows.isEmpty == true }
     #expect(inbox.model.lastChange == .restore && inbox.allows(.undo) == (role == .spam))
     guard role == .spam else { return }
     inbox.run(.undo)
-    while await gmail.state("1") != ["SPAM"] { await Task.yield() }
+    try await waitUntil { await gmail.state("1") == ["SPAM"] }
     try await waitFor { inbox.model.snapshot?.rows.count == 1 && !inbox.allows(.undo) }
   }
 

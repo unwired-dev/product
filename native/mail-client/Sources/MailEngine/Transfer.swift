@@ -411,7 +411,8 @@ extension MailboxWorker {
     if !done.restored {
       try await update { state in
         if var current = state.imap {
-          _ = try current.undo(done.trash, original: transfer.message, owner: owner, spam: false)
+          _ = try current.undo(
+            done.trash, original: transfer.message, owner: owner, spam: false, notSpam: false)
           state = current.snapshot()
           return
         }

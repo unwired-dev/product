@@ -1281,7 +1281,7 @@ func aNotifiedMessageLeavesTrashAndSpam(
   #expect(!inbox.canArchive && !inbox.canSpam(row) && inbox.snapshot?.canTrash(row) == false)
   scene.compact = compact
   scene.moveToInbox(row.id)
-  while await store.state("1") != ["INBOX"] { await Task.yield() }
+  try await waitUntil { await store.state("1") == ["INBOX"] }
   try await waitUntil { inbox.snapshot?.rows.contains { $0.message.id == "1" } == true }
   // iPhone shows the toast with Undo only once the reader closes.
   try await waitUntil { inbox.canUndo == (role == .spam) && !inbox.saving }

@@ -485,8 +485,9 @@ import Observation
     let report: @Sendable () -> Void = { [weak notices] in
       Task { @MainActor in notices?.actionRejected = true }
     }
+    let removed = snapshot?.removed(row)
     apply(action, in: id.thread.scope, then: then) { window in
-      try await window.apply(action, to: row, reportSpamFailure: report)
+      try await window.apply(action, to: row, removed: removed, reportSpamFailure: report)
     }
   }
 

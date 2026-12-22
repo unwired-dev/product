@@ -720,7 +720,10 @@
       case .drafts: outgoing?.folder = .drafts
       case .pin: togglePin()
       case .spam: if let selectedID { model.change(.spam, selectedID) }
-      case .restore: if let selectedID { model.change(.restore, selectedID) }
+      case .restore:
+        if let selectedID {
+          model.change(.restore, selectedID) { [catalog] in announceRestore(catalog) }
+        }
       case .messageZoom: showZoom()
       case .zoomIn: zoom = shownZoom.larger?.percent
       case .zoomOut: zoom = shownZoom.smaller?.percent

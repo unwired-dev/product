@@ -55,8 +55,9 @@ extension IMAPState {
     var quiet, undoing: Bool?
     // Refuses the move if the message has become a Draft. Saved under its first use's name.
     var spamUndo: Bool?
-    // The role, Spam or Trash, that a restore's source folder must still have.
-    var leaving: String?
+    // The role, junk or trash, that a restore's source must still have, or the
+    // destination of Not Spam's Undo.
+    var folderRole: String?
     var copied: Copy?
     var owner: MailboxOwner?
 
@@ -78,7 +79,7 @@ extension IMAPState {
 
   mutating func enqueue(
     _ action: GmailAction, id: UUID, message: Message, owner: MailboxOwner,
-    choices: [String: String] = [:], protectingDraft: Bool = false, leaving: String? = nil,
+    choices: [String: String] = [:], protectingDraft: Bool = false, folderRole: String? = nil,
     quiet: Bool = false
   ) throws {
     let kind = Pending.Change(action).kind
@@ -99,7 +100,7 @@ extension IMAPState {
     var item = Intent(
       id: id.uuidString, action: .init(kind: kind, destination: destination),
       message: message, attempts: 0, quiet: quiet ? true : nil,
-      spamUndo: protectingDraft ? true : nil, leaving: leaving,
+      spamUndo: protectingDraft ? true : nil, folderRole: folderRole,
       owner: owner)
     guard item.valid,
       pending?.contains(where: { $0.message.id == message.id && $0.action.destination != nil })
@@ -257,9 +258,10 @@ extension IMAPReader {
           && (item.action.role.map {
             resolved.unique($0) == destination
           } ?? true)
-          && (item.leaving.map { role in
-            resolved.contains {
-              $0.name.utf8.elementsEqual(message.folder.utf8) && $0.roles.contains(role)
+          && (item.folderRole.map { role in
+            let folder = item.action.kind == .restore ? message.folder : destination
+            return resolved.contains {
+              $0.name.utf8.elementsEqual(folder.utf8) && $0.roles.contains(role)
             }
           } ?? true)
         if let copy = item.copied {
@@ -336,9 +338,9 @@ extension IMAPState {
       && pending?.contains { $0.message.id == target.id && $0.action.destination != nil } != true
   }
 
-  mutating func undo(_ id: UUID, original: InboxMessage, owner: MailboxOwner, spam: Bool) throws
-    -> UUID?
-  {
+  mutating func undo(
+    _ id: UUID, original: InboxMessage, owner: MailboxOwner, spam: Bool, notSpam: Bool
+  ) throws -> UUID? {
     if let index = pending?.firstIndex(where: { $0.id == id.uuidString && $0.attempts == 0 }) {
       pending?.remove(at: index)
       return nil
@@ -348,7 +350,9 @@ extension IMAPState {
     let restore: GmailAction =
       folder == "INBOX" ? .restore(from: message.folder) : .move(to: folder, from: message.folder)
     let inverse = UUID()
-    try enqueue(restore, id: inverse, message: message, owner: owner, protectingDraft: spam)
+    try enqueue(
+      restore, id: inverse, message: message, owner: owner, protectingDraft: spam,
+      folderRole: notSpam ? "junk" : nil)
     return inverse
   }
 
