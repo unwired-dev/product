@@ -35,11 +35,11 @@ test('a relaunched test process starts afresh, and one launch still never copies
     rmSync(directory, { recursive: true, force: true });
   });
   let log = '';
-  for (const stream of [fixture.stdout, fixture.stderr]) {
-    stream.on('data', (bytes) => {
-      log += bytes;
-    });
-  }
+  const record = (bytes) => {
+    log += bytes;
+  };
+  fixture.stdout.on('data', record);
+  fixture.stderr.on('data', record);
   const port = path.join(directory, 'port');
   while (!existsSync(port) || readFileSync(port, 'utf8') === '') {
     assert.equal(fixture.exitCode, null, log);
@@ -54,18 +54,13 @@ test('a relaunched test process starts afresh, and one launch still never copies
       ca: readFileSync(path.join(directory, 'ca.pem')),
     });
     let received = '';
-    let ended = false;
     socket.on('data', (bytes) => {
       received += bytes;
     });
-    socket.on('error', () => {
-      ended = true;
-    });
-    socket.on('close', () => {
-      ended = true;
-    });
+    // The last conversation ends in a reset, when the fixture stops.
+    socket.on('error', record);
     const reply = async (pattern) => {
-      while (!pattern.test(received) && !ended) {
+      while (!pattern.test(received) && !socket.destroyed) {
         await sleep(5);
       }
       const answer = received;

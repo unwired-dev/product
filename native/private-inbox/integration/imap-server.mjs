@@ -680,7 +680,7 @@ const answerFetch = (socket, session, { tag, command }) => {
 // The runner keeps this as server.log. It dates each connection's progress, never a command, so a
 // stalled handshake or reply can be told from a test process that did not run.
 const report = (port, event) => {
-  console.log(`${new Date().toISOString()} ${port} ${event}`);
+  process.stdout.write(`${new Date().toISOString()} ${port} ${event}\n`);
 };
 const sockets = new Set();
 let connected = 0;

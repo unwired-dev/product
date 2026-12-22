@@ -33,6 +33,12 @@ const running = '◇ Test run started.\n◇ Test checksStorage() started.';
 const frozen = `${running}
 StorageHost did not run for 225 seconds
 ✘ Test checksStorage() recorded an issue: Time limit was exceeded: 120.000 seconds`;
+const assertFreezeKept = ([first], output, progress) => {
+  if (first?.[0] === frozen) {
+    assert.match(output, /Time limit was exceeded/u);
+    assert.match(progress, /test-1 StorageHost did not run for 225 seconds/u);
+  }
+};
 for (const [name, builds, runs, expectedExit, hangBoot, denial] of [
   ['bounds a stalled boot and deletes its simulator', [''], [], 1, true],
   ['replaces a stalled session once', [''], [stalled, success], 0],
@@ -339,10 +345,7 @@ if (command === 'node') {
     if (runs[0]?.[1] === 'slow') {
       assert.match(progress, /test-1 test started checksStorage/u);
     }
-    if (runs[0]?.[0] === frozen) {
-      assert.match(result.stderr, /Time limit was exceeded/u);
-      assert.match(progress, /test-1 StorageHost did not run for 225 seconds/u);
-    }
+    assertFreezeKept(runs, result.stderr, progress);
     const stalls = runs.flatMap(([, code], index) =>
       code === null ? [index + 1] : [],
     );
