@@ -5,7 +5,7 @@ import Testing
 @testable import PrivateInbox
 
 // Keychain items in memory that note every read the main thread makes.
-private final class RecordingKeychain: DeviceKeychain.Store {
+final class RecordingKeychain: DeviceKeychain.Store {
   private struct State {
     var items: [String: Data] = [:]
     var reads = 0

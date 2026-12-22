@@ -425,8 +425,9 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
   var pushRoutingPaused = false
   // A native callback purged custody; the shared flow still needs to present its removal notice.
   var pushRegistrationFailure: RegistrationError?
-  // The device this process last learned was removed, or whose account was deleted. A purge drops
-  // the access and the registration that would tell work already under way.
+  // The device this process last learned was removed, or whose account was deleted, until another
+  // is registered. A purge drops the access and the registration that would tell work already
+  // under way.
   private(set) var removedDevice: String?
   var cacheOnlyMailboxes: Set<String> = []
   // Microsoft connections that asked for the import grant this session.
@@ -528,6 +529,8 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
       saved.supersededRemoval = nil
     }
     try keys.save(JSONEncoder().encode(saved), account: "registration")
+    // Late work of the removed device must not close the windows of the one that replaced it.
+    if let device = saved.product?.trustedDeviceId, device != removedDevice { removedDevice = nil }
   }
 
   func saved() throws -> SavedRegistration {

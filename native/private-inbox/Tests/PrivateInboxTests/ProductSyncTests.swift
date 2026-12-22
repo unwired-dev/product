@@ -803,10 +803,14 @@ extension PrivateInboxTests {
   }
 
   // Reporting the earlier device's removal would close the windows of the device that replaced it.
-  @Test @MainActor func aLateReplyNeverReportsTheRemovalOfAReplacedDevice() async throws {
-    let keys = device()
+  @Test(arguments: [false, true])
+  @MainActor func aLateReplyNeverReportsTheRemovalOfAReplacedDevice(locked: Bool) async throws {
+    let keychain = RecordingKeychain()
+    // Keeps no copy, as on a locked iPhone.
+    let keys = DeviceKeychain(
+      service: "dev.unwired.product-sync.tests.\(UUID().uuidString)",
+      items: .init(keychain, available: false))
     let account = "account-synthetic-product-subject"
-    defer { remove(keys, accounts: [account]) }
     let google = SyntheticGoogleRegistrationProvider()
     google.scopes = [RegistrationStore.gmailScope]
     let backend = SyntheticProductSyncBackend()
@@ -835,8 +839,9 @@ extension PrivateInboxTests {
         let product = try #require(try store.load()?.product)
         #expect(product.productAccountId == account && product.trustedDeviceId != removed)
       } catch { Issue.record(error) }
+      keychain.lock(locked)
     }
-    await #expect(throws: PrivateInboxError.mailboxInvalidated) {
+    await #expect(throws: locked ? PrivateInboxError.locked : .mailboxInvalidated) {
       _ = try await mailbox.pullCategories(["42"])
     }
   }
