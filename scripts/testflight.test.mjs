@@ -285,14 +285,11 @@ if (command === 'xcodebuild') {
     const framework = path.join(host === 'ios' ? app : path.join(app, 'Contents'), 'Frameworks/Sentry.framework');
     const library = path.join(framework, 'Sentry');
     const dsym = path.join(value('-archivePath'), 'dSYMs/Sentry.framework.dSYM');
-    const compile = (code) => execFileSync('xcrun', ['clang', '-dynamiclib', '-g', '-arch', 'arm64', '-arch', 'x86_64', '-x', 'c', '-', '-o', library], { input: code });
     fs.mkdirSync(framework, { recursive: true });
     fs.writeFileSync(path.join(framework, 'Info.plist'), '<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleExecutable</key><string>Sentry</string></dict></plist>');
-    if (scenario === 'mismatched-symbols') {
-      compile('int other(void) { return 1; }');
-      execFileSync('xcrun', ['dsymutil', library, '-o', dsym]);
-    }
-    compile(scenario.endsWith('-symbols') ? 'int shipped(void) { return 2; }' : '');
+    execFileSync('xcrun', ['clang', '-dynamiclib', '-g', '-arch', 'arm64', '-arch', 'x86_64', '-x', 'c', '-', '-o', library], { input: scenario.endsWith('-symbols') ? 'int shipped(void) { return 2; }' : '' });
+    // Symbols for one shipped architecture do not cover the other.
+    if (scenario === 'mismatched-symbols') execFileSync('xcrun', ['dsymutil', '-arch', 'arm64', library, '-o', dsym]);
     if (scenario === 'fixture') fs.writeFileSync(path.join(resources, 'renamed'), 'pilot-archive-v1');
     process.exit(0);
   }
