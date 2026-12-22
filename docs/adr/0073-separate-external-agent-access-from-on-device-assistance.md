@@ -42,7 +42,8 @@ everyone in To, Cc and Bcc. One address outside it holds the whole Draft.
 - **Selected Addresses** covers only the addresses the person entered.
 - **Anyone** has no recipient limit. It needs an explicit choice with a warning.
 
-**Sending.** Unwired enforces the grant outside the agent and the model. Immediately
+**Sending.** The Apple app on the granting Mac enforces the grant, outside the agent,
+the model and the TypeScript backend, which takes no part in the decision. Immediately
 before admission it checks the grant, the creating connection, the current Draft
 revision, the Sending Identity, every recipient, Profile Lock, device trust and the
 ordinary send warnings. A Draft that passes uses the ordinary Outbox under
@@ -71,7 +72,10 @@ permission sets no limit on the number of messages.
 Apple Shortcuts follow the same recipient scopes, checks and holds with their own
 grant on each device
 ([#1322](https://github.com/unwired-dev/product/issues/1322),
-[#1324](https://github.com/unwired-dev/product/issues/1324)). A limit already set for
+[#1324](https://github.com/unwired-dev/product/issues/1324)). The Apple app on that
+device enforces it. A Draft made by a Shortcut records that device's Shortcuts grant
+where an agent's Draft records its Agent Connection. The creating-connection check then
+requires the same grant to be still active on the same device. A limit already set for
 creating Drafts also caps sending. A Shortcut is not an Agent Connection, and neither
 grant authorizes the other.
 
