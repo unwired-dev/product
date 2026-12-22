@@ -495,6 +495,8 @@ extension MailboxWorker {
   /// again after the message leaves the list.
   public func source(of message: InboxMessage) async throws -> Data {
     do {
+      // A removal found before the window opened is known here, even while Gmail's deadline holds.
+      _ = try await mailbox.read()
       return try await BodyReads.shared.load(scope) {
         guard self.imap == nil, self.graph == nil else {
           return try await self.sourceBytes(message)

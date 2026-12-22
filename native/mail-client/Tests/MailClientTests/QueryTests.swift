@@ -297,6 +297,25 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   await worker.close(inbox)
 }
 
+// Gmail is not asked before its deadline, so only the saved mailbox can tell this window.
+@Test(.timeLimit(.minutes(1))) func aRemovalBeforeTheSourceWindowOpensStillClosesIt() async throws {
+  let gmail = Gmail(count: 1, account: "removed-before-source")
+  let worker = MailboxWorker(mailbox: gmail, profile: "personal", now: { 0 })
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  var updates = inbox.snapshots.makeAsyncIterator()
+  let message = try #require(await updates.next()?.rows.first?.message)
+  await worker.close(inbox)
+  let limit = MailboxFailure.gmailLimit(until: 60_000)
+  await gmail.refuseSource(limit)
+  await #expect(throws: limit) { try await worker.source(of: message) }
+  await gmail.removeDevice()
+  let removals = worker.revocations()
+  await #expect(throws: MailboxFailure.deviceRevoked) { try await worker.source(of: message) }
+  #expect(await gmail.sourceReads == 1)
+  #expect(await removals.contains { true })
+}
+
 enum RemovalFinder: CaseIterable { case refresh, download, backfill, change }
 
 @Test(.timeLimit(.minutes(1)), arguments: RemovalFinder.allCases)
