@@ -297,7 +297,7 @@ environment secret. `POSTHOG_CLI_PROJECT_ID` and `POSTHOG_CLI_HOST` are
 environment variables. A missing key, a missing project id, or a host other than
 `https://eu.posthog.com` fails the job. The key is not passed to the archive,
 the CLI build, app bundles, or the retained status artifacts. A local
-`scripts/testflight.zsh` run does not upload symbols. A synthetic JavaScript
+`scripts/testflight.zsh` run does not upload symbols to PostHog. A synthetic JavaScript
 error and a native crash from the signed build still have to be read back from
 PostHog before collection is enabled (#1050).
 
