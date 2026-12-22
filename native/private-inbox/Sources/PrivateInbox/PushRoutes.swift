@@ -143,8 +143,8 @@ extension RegistrationStore {
     _ endpoint: BackendRequest.Endpoint, _ path: String, _ args: [String: Any],
     _ product: ProductRegistrationReceipt
   ) async throws -> Value {
-    guard let transport, let session else { throw RegistrationError.unavailable }
-    let (status, data) = try await transport(
+    guard let session else { throw RegistrationError.unavailable }
+    let (status, data) = try await send(
       BackendRequest(
         endpoint: endpoint, path: path, args: args.merging(Self.proof(product)) { $1 },
         identity: session, product: product))

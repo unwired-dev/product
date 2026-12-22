@@ -101,7 +101,8 @@ public struct PilotTrace: Decodable, Sendable {
 
   public let cases: [Scenario]
   let start: Int64
-  let account, target: String
+  let account: String
+  public let target: String
   let messages: Int
 
   private func messageID(_ index: Int) -> String { index == 1 ? target : "m\(index)" }

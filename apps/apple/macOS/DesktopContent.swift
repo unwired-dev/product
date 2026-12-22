@@ -246,7 +246,7 @@ private struct ReaderCommands: View {
             icon("ellipsis", active: moreOpen || zooming)
           }
           .disabled(
-            ![.print, .toggleRead, .spam, .restore, .moveTo].contains {
+            ![.print, .toggleRead, .spam, .restore, .moveTo, .showOriginal].contains {
               host.inbox?.allows($0) == true
             }
           )

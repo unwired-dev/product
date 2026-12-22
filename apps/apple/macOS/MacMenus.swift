@@ -76,6 +76,8 @@ extension UnwiredMac: NSMenuItemValidation {
     item(view, "zoomIn", "=", #selector(command(_:)), hidden: true)
     item(view, "zoomOut", "-", #selector(command(_:)))
     item(view, "actualSize", "0", #selector(command(_:)))
+    view.addItem(.separator())
+    item(view, "showOriginal", "", #selector(command(_:)), title: "reading.showOriginal")
 
     let window = menu("window")
     item(window, "showInbox", "0", #selector(command(_:)), [.command, .shift])
@@ -168,7 +170,9 @@ extension UnwiredMac: NSMenuItemValidation {
     item(.moveTo, "commands.move", "folder", "v")
     menu.addItem(.separator())
     item(.messageZoom, "reading.zoomMenu", "plus.magnifyingglass")
-    if let zoom = host.inbox?.shownZoom, let row = menu.items.last {
+    let row = menu.items.last
+    item(.showOriginal, "reading.showOriginal", "doc")
+    if let zoom = host.inbox?.shownZoom, let row {
       // AppKit has no plain text in its shortcut column, so the level ends the widest title.
       let font = NSFont.menuFont(ofSize: 0)
       let level = catalog.text("reading.percent", values: ["value": String(zoom.percent)])

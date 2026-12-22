@@ -221,6 +221,19 @@ styles) so the file stays editable.
   pane uses 40pt side padding and starts below the toolbar at 72pt. A 900pt
   narrow window hides the sidebar. Compact layouts collapse the three destinations
   into native navigation, per the [organization requirements](docs/product/organization.md).
+- **Mac Original Message window:** Show Original Message opens the message's
+  [Raw Message Source](docs/domain/messages-and-delivery.md) in its own 760×640
+  resizable window
+  ([Light](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3627-83264),
+  [Dark](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3627-83324)).
+  Its 52pt title bar holds the "Original Message" title over the message's
+  subject, and Copy Source; it has no Command Input. The source is read-only
+  plain text in the system monospaced font, 12/18 at the default text size and
+  scaled with it, 33pt from the sides and 20pt below the title bar. Nothing in it is rendered or clickable, and long lines
+  wrap. While it downloads, a progress row stands over four placeholder bars. A
+  failure is explained in a `fill/quiet` card with Try Again. Copy Source is
+  disabled in both, and confirms with the "Source copied" toast for three
+  seconds, 16pt above the window's bottom edge.
 - **iPad top row:** the sidebar's buttons, the Command Input with Select, and the
   reader toolbar share one centre line, 36pt below the top safe area. The
   full-screen frames, with their 32pt status bar, draw it 68pt from the top.
@@ -1234,8 +1247,9 @@ app follows under the issue named:
   Reply sheet lists it; on Mac More lists it first,
   before Labels (#2814), after the Print… and Export as PDF… group the M1
   frame draws first (#3449, #3530); in Spam it reads Not Spam on all three platforms. The Mac frames
-  also draw Share, Mute Thread and Show Original Message, which the Mac does
-  not offer there yet, and Mark as Unread, which is its toolbar's own button. Message
+  also draw Share and Mute Thread, which the Mac does not offer there yet,
+  Show Original Message, which only the Swift Mac client offers (#4437), and
+  Mark as Unread, which is its toolbar's own button. Message
   Zoom… (#2806) ends the menu with its level
   as the system menu's subtitle, where the #2804 P1 frame draws it trailing; on
   iPhone, More beside the Reply sheet lists only Message Zoom…, since the Reply
@@ -1248,7 +1262,8 @@ app follows under the issue named:
   edge, where P2 draws 16 pt, and at the default text size its Use … for All
   Messages title scales down to stay on one line in the system capsule's
   insets. Its dividers separate the three actions, as I2 draws them. On the
-  Mac, More ends with Message Zoom… (#2808) after a separator, its level
+  Mac, a separator and Message Zoom… (#2808) follow, and Show Original Message
+  ends the Swift client's menu. The zoom level is
   right-aligned at the end of the menu's widest title, where M1 draws it in the
   shortcut column: AppKit keeps its own trailing column after every title. Its
   panel is the system popover, centred below More's toolbar group and kept

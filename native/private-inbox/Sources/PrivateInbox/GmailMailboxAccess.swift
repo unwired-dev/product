@@ -25,6 +25,12 @@ public struct MailboxSnapshot: Sendable {
     case grantRefused, deviceRevoked
   }
 
+  /// Gmail's answer to a source download it refused, which can name a usage limit.
+  public struct SourceRefusal: Error {
+    public let status: Int
+    public let body: String
+  }
+
   private let store: RegistrationStore
   private let gate: RegistrationOperationGate
   public let connection: String
@@ -125,6 +131,9 @@ public struct MailboxSnapshot: Sendable {
       throw AuthorizationFailure.grantRefused
     }
   }
+
+  /// Yields when this device loses the account, whichever operation found that out.
+  public func revocations() -> AsyncStream<Void> { store.revocations(of: owner.device) }
 
   // The explicit cached snapshot must never trigger even a revocation query.
   // Keep the gate and local account, device, grant, generation and Profile
@@ -427,7 +436,11 @@ extension GmailMailboxAccess {
         path: "messages/\(id)", query: [.init(name: "format", value: "raw")],
         connection: connection, address: owner.address, generation: generation, gate: gate)
       struct Message: Decodable { let id, raw: String }
-      guard result["status"] as? Int == 200, let text = result["body"] as? String,
+      guard let status = result["status"] as? Int, let text = result["body"] as? String else {
+        throw PrivateInboxError.unavailable
+      }
+      guard status == 200 else { throw SourceRefusal(status: status, body: text) }
+      guard
         let message = try? JSONDecoder().decode(Message.self, from: Data(text.utf8)),
         message.id == id, message.raw.utf8.count <= 4 * ((40 * 1024 * 1024 + 2) / 3)
       else { throw PrivateInboxError.unavailable }

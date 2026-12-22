@@ -293,7 +293,7 @@ extension RegistrationStore {
     try save(saved)
     try keys.remove(vaultAccount(account))
     try keys.remove(enrollmentAccount(account))
-    let rejoined = try await connect(session, saved.deviceIdentifier, product)
+    let rejoined = try await connectSaved(saved, session)
     guard rejoined.productAccountId == account else { throw RegistrationError.invalidIdentity }
     saved.product = rejoined
     try save(saved)

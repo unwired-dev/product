@@ -429,6 +429,8 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
   // is registered. A purge drops the access and the registration that would tell work already
   // under way.
   private(set) var removedDevice: String?
+  // Windows that show mail without reading it again, and the device each belongs to.
+  private var revocations = [UUID: (device: String, revoked: AsyncStream<Void>.Continuation)]()
   // The device whose registration this process last saved, if it saved one.
   private var registeredDevice: String?
   var cacheOnlyMailboxes: Set<String> = []
@@ -540,7 +542,18 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
 
   // Reads no registration, which a locked iPhone refuses. A device replaced since stays forgotten.
   func rememberRemoval(of device: String) {
-    if registeredDevice == nil || registeredDevice == device { removedDevice = device }
+    guard registeredDevice == nil || registeredDevice == device else { return }
+    removedDevice = device
+    for window in revocations.values where window.device == device { window.revoked.yield() }
+  }
+
+  // Yields when this process learns that the device was removed, at once if it already has.
+  func revocations(of device: String) -> AsyncStream<Void> {
+    let id = UUID(), (stream, revoked) = AsyncStream.makeStream(of: Void.self)
+    revocations[id] = (device, revoked)
+    revoked.onTermination = { [weak self] _ in Task { @MainActor in self?.revocations[id] = nil } }
+    if removedDevice == device { revoked.yield() }
+    return stream
   }
 
   func saved() throws -> SavedRegistration {
@@ -705,6 +718,20 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
     case renew
   }
 
+  // Records the end of the saved device's access as the reply arrives, as `send` does.
+  func connectSaved(_ saved: SavedRegistration, _ identity: ProductSignInIdentity) async throws
+    -> ProductRegistrationReceipt
+  {
+    do {
+      return try await connect(identity, saved.deviceIdentifier, saved.product)
+    } catch let error as RegistrationError where error.endsAccess {
+      // Convex checks the presented identity's tombstone before the expected account.
+      if error == .deleted, !opens(saved, identity) { throw RegistrationError.invalidIdentity }
+      if let product = saved.product { rememberRemoval(of: product.trustedDeviceId) }
+      throw error
+    }
+  }
+
   // Connects the latest sign-in and stores the issued device credential before returning. A
   // reconnect never creates or reaches another Product Account.
   func connectIdentity(_ mode: ConnectMode) async throws {
@@ -718,13 +745,7 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
     case .switch, .renew:
       guard previous != nil else { throw RegistrationError.unavailable }
     }
-    let product: ProductRegistrationReceipt
-    do {
-      product = try await connect(identity, saved.deviceIdentifier, previous)
-    } catch RegistrationError.deleted where !opens(saved, identity) {
-      // Convex checks the presented identity's tombstone before the expected account.
-      throw RegistrationError.invalidIdentity
-    }
+    let product = try await connectSaved(saved, identity)
     if let previous, product.productAccountId != previous.productAccountId {
       throw RegistrationError.invalidIdentity
     }
@@ -1118,16 +1139,38 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
     "PRODUCT_ACCOUNT_DELETED": .deleted,
   ]
 
+  // A caller may wait out any failure, so the end of this device's access is recorded as its reply
+  // arrives. The Keychain may have locked by then, so the caller says whose identity it presents.
+  func send(_ request: BackendRequest, otherIdentity: Bool = false) async throws -> (Int, Data) {
+    guard let transport else { throw RegistrationError.unavailable }
+    let (status, data) = try await transport(request)
+    struct Failure: Decodable { let code: String }
+    // A function's refusal is an envelope, an HTTP action's only the code. Neither is large, so a
+    // page of records is not decoded twice.
+    struct Refusal: Decodable { let code: String?; let errorData: Failure? }
+    guard data.count < 65_536, let product = request.product,
+      let refusal = try? JSONDecoder().decode(Refusal.self, from: data),
+      let code = refusal.errorData?.code ?? refusal.code
+    else { return (status, data) }
+    switch Self.backendErrors[code] {
+    case .revoked: rememberRemoval(of: product.trustedDeviceId)
+    // Another sign-in's deleted account says nothing about this one.
+    case .deleted where !otherIdentity: rememberRemoval(of: product.trustedDeviceId)
+    default: break
+    }
+    return (status, data)
+  }
+
   // A Convex mutation this vault makes itself, because its arguments carry a Recovery Key proof or
   // its reply issues a credential. It presents this process's verified Product Sign-In and this
   // device's proof. A successful null result is nil.
   func credentialedCall<Value: Decodable>(_ path: String, _ args: [String: Any]) async throws
     -> Value?
   {
-    guard let transport, let session, let product = try saved().product else {
+    guard let session, let product = try saved().product else {
       throw RegistrationError.unavailable
     }
-    let (status, data) = try await transport(
+    let (status, data) = try await send(
       BackendRequest(
         endpoint: .mutation, path: path, args: args.merging(Self.proof(product)) { $1 },
         identity: session, product: product))
@@ -1144,13 +1187,12 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
   func registrationRequest(_ request: BackendRequest, saved: SavedRegistration?) async throws
     -> (Int, Data)
   {
-    guard let transport else { throw RegistrationError.unavailable }
     guard let identity = request.identity, let product = saved?.product, !opens(saved, identity)
-    else { return try await transport(request) }
+    else { return try await send(request) }
     var request = request
     let deleting = request.path == "/product-account/delete"
     if deleting { request.args["expectedProductAccountId"] = product.productAccountId }
-    let (status, data) = try await transport(request)
+    let (status, data) = try await send(request, otherIdentity: true)
     struct Failure: Decodable { let code: String }
     struct Envelope: Decodable { let errorData: Failure? }
     struct Receipt: Decodable { let productAccountId: String }
@@ -1173,6 +1215,7 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
           let link = try? decoder.decode(DeletedLink.self, from: data),
           link.errorData.productAccountId == product.productAccountId
         else { throw RegistrationError.invalidIdentity }
+        rememberRemoval(of: product.trustedDeviceId)
       }
     }
     return (status, data)

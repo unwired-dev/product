@@ -166,7 +166,7 @@ import MailDomain
         attempted = nil
         guard try vault.profile(entry.draft.connection) == profile, entry.state != .sending,
           entry.state != .filing,
-          entry.state != .unknown || acknowledgingUnknown
+          entry.state != .unknown || acknowledgingUnknown, !isAccepted(entry)
         else { throw DraftFailure.stale }
         try document.replace(entry, with: nil)
         var restored = entry.draft
@@ -206,7 +206,7 @@ import MailDomain
   {
     // The device that claimed a message may have sent it, and a known send must never repeat.
     guard [.failed, .unknown].contains(entry.state), entry.problem != .claimed,
-      confirmedAt(entry) == nil,
+      !isAccepted(entry),
       // Another window may have retried it already. That attempt keeps its link to the original.
       replaced[entry.id]?.original.matches(entry) != true
     else { throw DraftFailure.unavailable }
@@ -242,7 +242,8 @@ import MailDomain
       entry.state == .failed || (entry.state == .unknown && acknowledgingUnknown)
     else { throw DraftFailure.unavailable }
     _ = try await repository.update { document in
-      guard try vault.profile(entry.draft.connection) == profile else { throw DraftFailure.stale }
+      guard try vault.profile(entry.draft.connection) == profile, !isAccepted(entry)
+      else { throw DraftFailure.stale }
       try document.replace(entry, with: nil)
     }
     retryAt[entry.id] = nil
@@ -435,6 +436,16 @@ import MailDomain
     guard let known = answers[entry.id], known.entry.matches(entry), case .sent = known.answer
     else { return nil }
     return known.at
+  }
+
+  /// Whether the provider is known to have this message while the stored row still waits for
+  /// that answer. Returning or deleting it then could send it twice or lose its receipt.
+  private func isAccepted(_ entry: OutboxEntry) -> Bool {
+    guard let known = answers[entry.id], known.entry.matches(entry) else { return false }
+    return switch known.answer {
+    case .accepted, .sent: true
+    case .failed, .queued, .unknown: false
+    }
   }
 
   private func knownSent(_ entry: OutboxEntry) -> Bool {

@@ -1,6 +1,8 @@
+@testable import func AppleAdapters.failure
 import Foundation
 import MailDomain
 import Observation
+@testable import class PrivateInbox.GmailMailboxAccess
 import Synchronization
 @testable import MailEngine
 @testable import MailPresentation
@@ -263,6 +265,45 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   #expect(list.selection == id && list.body?.plainText == "Invoice 1")
 }
 
+@Test(
+  .timeLimit(.minutes(1)),
+  arguments: [
+    (429, #"{"error":{"message":"Retry after 1970-01-01T00:01:00Z"}}"#),
+    (
+      403,
+      #"{"error":{"errors":[{"reason":"userRateLimitExceeded"}],"message":"Retry after 1970-01-01T00:01:00Z"}}"#
+    ),
+  ]) func aLimitedSourceWaitsForGmailsDeadline(status: Int, body: String) async throws
+{
+  let store = Gmail(count: 1)
+  let time = Mutex<Int64>(0)
+  let worker = MailboxWorker(mailbox: store, profile: "personal", now: { time.withLock { $0 } })
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  var updates = inbox.snapshots.makeAsyncIterator()
+  let message = try #require(await updates.next()?.rows.first?.message)
+  let original = Data("Subject: 1\r\n\r\nbody\r\n".utf8)
+  await store.supplyRaw(message.id, original)
+  await store.refuseSource(
+    failure(GmailMailboxAccess.SourceRefusal(status: status, body: body)))
+  let limit = MailboxFailure.gmailLimit(until: 60_000)
+  await #expect(throws: limit) { try await worker.source(of: message) }
+  // Gmail would answer now, but a second try before its deadline must not ask.
+  await store.refuseSource(nil)
+  await #expect(throws: limit) { try await worker.source(of: message) }
+  #expect(await store.sourceReads == 1)
+  time.withLock { $0 = 60_000 }
+  #expect(try await worker.source(of: message) == original)
+  await worker.close(inbox)
+}
+
+@Test(.timeLimit(.minutes(1))) func aRemovalReachesASourceWindow() async throws {
+  let gmail = Gmail(count: 1)
+  let removals = await gmail.worker().revocations()
+  gmail.removal.continuation.yield()
+  #expect(await removals.contains { true })
+}
+
 @Test(.timeLimit(.minutes(1))) @MainActor func backfillLimitSurvivesAStorageLock() async throws {
   let store = Gmail(count: 1)
   let time = Mutex<Int64>(0)
@@ -294,6 +335,8 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   _ = await worker.savedInbox()
   try await waitFor { window.snapshot?.rows.count == 1 }
   #expect(window.snapshot?.syncStatus == .paused(count: 1, until: 1_893_456_000_000))
+  let message = try #require(window.snapshot?.rows.first?.message)
+  await #expect(throws: limit) { try await worker.source(of: message) }
   time.withLock { $0 = 1_893_456_000_000 }
   #expect(try await !worker.backfillStep())
   try await waitFor { window.snapshot?.syncStatus == .idle }
@@ -2714,6 +2757,42 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
     #expect(!inbox.model.confirmsRestore && inbox.model.snapshot?.rows.count == 1)
     await inbox.model.reconnect()
     #expect(!inbox.model.actionFailed && !inbox.model.confirmsRestore)
+  }
+
+  @Test(.timeLimit(.minutes(1))) @MainActor func macShowsAndCopiesTheExactSource() async throws {
+    let gmail = Gmail(count: 2)
+    let worker = await gmail.worker()
+    try await worker.refresh()
+    let home = InboxConnection(address: "home@example.org", worker: worker) {}
+    let inbox = try #require(MacInbox(profile: "personal", connections: [home]))
+    let watch = Task { await inbox.observe() }
+    defer { watch.cancel() }
+    try await waitFor { inbox.model.snapshot?.rows.count == 2 }
+    var opened: MacMessageSource?
+    inbox.showOriginal = { opened = $0 }
+    inbox.run(.showOriginal)
+    #expect(!inbox.allows(.showOriginal) && opened == nil)
+    inbox.run(.nextMessage)
+    let selected = try #require(inbox.selectedID)
+    inbox.run(.showOriginal)
+    let source = try #require(opened)
+    #expect(source.id == selected && source.phase == .loading)
+    let pasteboard = NSPasteboard.withUniqueName()
+    defer { pasteboard.releaseGlobally() }
+    // Nothing is saved for this message, so the download fails as it does offline.
+    await source.load()
+    source.copy(to: pasteboard)
+    #expect(source.phase == .unavailable && pasteboard.types?.isEmpty != false)
+    // Another message is open by the time it is tried again. Not UTF-8, so it shows as Latin-1.
+    inbox.run(.nextMessage)
+    let bytes = Data("Subject: caf".utf8) + [0xE9] + Data("\r\n\r\n<img src=x>\r\n".utf8)
+    await gmail.supplyRaw(selected.message, bytes)
+    await source.load()
+    #expect(source.phase == .loaded(bytes, text: "Subject: café\r\n\r\n<img src=x>\r\n"))
+    source.copy(to: pasteboard)
+    #expect(pasteboard.string(forType: .string) == "Subject: café\r\n\r\n<img src=x>\r\n")
+    #expect(pasteboard.data(forType: .init("public.email-message")) == bytes)
+    #expect(await gmail.savedBodies[selected.message]?.contains("caf") != true)
   }
 
   @Test(.timeLimit(.minutes(1))) @MainActor func macZoomStopsAtTheFirstAndLastLevel()

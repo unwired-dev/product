@@ -687,6 +687,33 @@ extension PrivateInboxTests {
     #expect(try store.registration()?["productSync"] as? String == "unreadable")
   }
 
+  // Gmail names its retry deadline in the refusal, so the reader needs the whole answer.
+  @Test @MainActor func aRefusedSourceKeepsGmailsAnswer() async throws {
+    let keys = device()
+    let account = "account-synthetic-product-subject"
+    defer { remove(keys, accounts: [account]) }
+    let google = SyntheticGoogleRegistrationProvider()
+    google.scopes = [RegistrationStore.gmailScope]
+    let store = SyntheticProductSyncBackend().store(keys: keys, google: google)
+    _ = try await store.signInIdentity(.google, hint: false)
+    try store.saveIdentity(replacing: true)
+    try await store.connectIdentity(.establish)
+    _ = try store.createKeyRing()
+    try store.recordInitialization(true)
+    _ = try await store.signInMailbox(nil, suggest: false)
+    _ = try await store.verifyGmail()
+    try store.storeMailbox()
+    let id = try #require(try store.load()?.connections.first?.id)
+    let mailbox = try SessionVault(store).mailbox(
+      account: account, connection: id, profile: "default")
+    let body = #"{"error":{"message":"Retry after 2030-01-01T00:00:00Z"}}"#
+    google.gmailResponse = (429, Data(body.utf8))
+    let refusal = await #expect(throws: GmailMailboxAccess.SourceRefusal.self) {
+      _ = try await mailbox.source(id: "42")
+    }
+    #expect(refusal?.status == 429 && refusal?.body == body)
+  }
+
   // A mailbox that is removed and added again keeps its connection identifier, but none of the
   // Categories its earlier connection stored.
   @Test @MainActor func messageCategoriesBelongToOneConnectionEpoch() async throws {
@@ -731,14 +758,15 @@ extension PrivateInboxTests {
   }
 
   enum Finder: CaseIterable {
-    case thePull, theAnswerToThePull, aReadDuringThePull, aReadThePullWaitsFor
+    case thePull, theAnswerToThePull, theAnswerDuringASignIn, aReadDuringThePull
+    case aReadThePullWaitsFor
   }
   enum Purge: CaseIterable {
     case isLockedOut, failsBeforeAccessEnds, failsAfterAccessEnds, succeeds
   }
 
   // Once a purge has dropped mailbox access, no later read can discover the removal again.
-  @Test(arguments: Finder.allCases, Purge.allCases)
+  @Test(.timeLimit(.minutes(1)), arguments: Finder.allCases, Purge.allCases)
   @MainActor func categorySyncReportsARemovedDevice(found by: Finder, purge: Purge) async throws {
     let keychain = RecordingKeychain()
     // Keeps no copy, as on a locked iPhone.
@@ -766,7 +794,8 @@ extension PrivateInboxTests {
     let id = try #require(try store.load()?.connections.first?.id)
     try store.recordMailboxChanges(
       connections: [["id": id, "epoch": "first", "published": true]], settledRemovals: [])
-    let mailbox = try SessionVault(store).mailbox(
+    let vault = SessionVault(store)
+    let mailbox = try vault.mailbox(
       account: account, connection: id, profile: "default")
     backend.revoked.insert(try #require(try store.load()?.product?.trustedDeviceId))
     switch purge {
@@ -800,6 +829,18 @@ extension PrivateInboxTests {
         lockDevice()
       }
       startPull()
+    case .theAnswerDuringASignIn:
+      let revoked = backend.revoked
+      backend.revoked = []
+      backend.beforeGet = {
+        backend.revoked = revoked
+        lockDevice()
+        try vault.beginCommand()
+      }
+      startPull()
+      // The windows close while the prompt still holds registration.
+      #expect(await closes(on: mailbox.revocations()))
+      vault.endCommand()
     case .aReadDuringThePull:
       backend.duringRevocationCheck = {
         backend.duringRevocationCheck = lockDevice
@@ -872,7 +913,7 @@ extension PrivateInboxTests {
   }
 
   enum MailboxRead: CaseIterable {
-    case handle, preparation, savedMailboxes
+    case handle, aliases, preparation, savedMailboxes
 
     @MainActor func callAsFunction(
       _ store: RegistrationStore, _ id: String, _ handle: GmailMailboxAccess
@@ -880,6 +921,7 @@ extension PrivateInboxTests {
       do {
         switch self {
         case .handle: _ = try await handle.read()
+        case .aliases: _ = try await handle.acceptedAliases()
         case .preparation: try await store.prepareMailbox(id)
         case .savedMailboxes: _ = try await store.openSavedMailboxes([id])
         }
@@ -937,12 +979,19 @@ extension PrivateInboxTests {
     }
   }
 
+  @MainActor private func closes(on revocations: AsyncStream<Void>) async -> Bool {
+    for await _ in revocations { return true }
+    return false
+  }
+
   // The windows close only when a read reports the removal itself, not the purge's failure.
-  @Test(arguments: MailboxRead.allCases, Purge.allCases)
+  // A window that reads nothing more closes on the handle's signal, also if it opens too late.
+  @Test(.timeLimit(.minutes(1)), arguments: MailboxRead.allCases, Purge.allCases)
   @MainActor func aMailboxReadReportsARemovedDevice(read: MailboxRead, purge: Purge) async throws {
     let device = try await RemovedDevice()
     defer { device.clear() }
     let store = device.store
+    let open = device.handle.revocations()
     try device.obstruct(purge)
     device.removed = {
       device.keychain.lock(purge == .isLockedOut)
@@ -951,13 +1000,15 @@ extension PrivateInboxTests {
     await #expect(throws: RegistrationError.revoked) {
       try await read(store, device.id, device.handle)
     }
+    #expect(await closes(on: open))
+    #expect(await closes(on: device.handle.revocations()))
     // A later read reports the same without asking again, also while the device is still locked. A
     // finished purge leaves only the handle to say which device a read is for.
     device.removed = { throw RegistrationError.unavailable }
     let later = await #expect(throws: (any Error).self) {
       try await read(store, device.id, device.handle)
     }
-    if purge == .succeeds && read != .handle {
+    if purge == .succeeds && ![.handle, .aliases].contains(read) {
       #expect(later as? PrivateInboxError == .mailboxInvalidated)
     } else {
       #expect(later as? RegistrationError == .revoked)
@@ -970,6 +1021,58 @@ extension PrivateInboxTests {
     device.clear()
     try await store.purge()
     #expect(try store.load() == nil)
+  }
+
+  enum RefusedRequest: CaseIterable {
+    case aRevokedDevicesProfile, aDeletedAccountsProfile, aDeletedAccountsLink
+    case aRevokedDevicesReconnection, aDeletedAccountsReconnection, aDeletedAccountsReenrollment
+  }
+
+  // A caller that keeps the refusal to itself, as creating a Mail Profile does, may be the last to
+  // reach the server. The device may lock while it waits for the reply.
+  @Test(.timeLimit(.minutes(1)), arguments: RefusedRequest.allCases)
+  @MainActor func aRefusalItselfClosesTheWindows(of request: RefusedRequest) async throws {
+    let keychain = RecordingKeychain()
+    // Keeps no copy, as on a locked iPhone.
+    let keys = DeviceKeychain(
+      service: "dev.unwired.product-sync.tests.\(UUID().uuidString)",
+      items: .init(keychain, available: false))
+    let backend = SyntheticProductSyncBackend()
+    let store = backend.store(keys: keys, google: SyntheticGoogleRegistrationProvider())
+    _ = try await store.signInIdentity(.google, hint: false)
+    try store.saveIdentity(replacing: true)
+    try await store.connectIdentity(.establish)
+    let saved = try store.saved()
+    let product = try #require(saved.product)
+    backend.beforeRefusal = { keychain.lock(true) }
+    let open = store.revocations(of: product.trustedDeviceId)
+    backend.refusal = ["code": "PRODUCT_ACCOUNT_DELETED"]
+    switch request {
+    case .aRevokedDevicesProfile:
+      backend.refusal = ["code": "TRUSTED_DEVICE_REVOKED"]
+      try? await SessionVault(store).requireProfileSupport()
+    case .aDeletedAccountsProfile: try? await SessionVault(store).requireProfileSupport()
+    case .aDeletedAccountsLink:
+      let link = BackendRequest(
+        endpoint: .action, path: "/sign-in-links/complete", args: [:],
+        identity: ProductSignInIdentity(
+          provider: .apple, subject: "another-sign-in", idToken: "token", credential: Data(),
+          contactEmail: nil),
+        product: product)
+      backend.refusal?["productAccountId"] = "another-account"
+      await #expect(throws: RegistrationError.invalidIdentity) {
+        _ = try await store.registrationRequest(link, saved: saved)
+      }
+      #expect(store.removedDevice == nil)
+      backend.refusal?["productAccountId"] = product.productAccountId
+      _ = try await store.registrationRequest(link, saved: saved)
+    case .aRevokedDevicesReconnection:
+      backend.refusal = ["code": "TRUSTED_DEVICE_REVOKED"]
+      try? await store.connectIdentity(.establish)
+    case .aDeletedAccountsReconnection: try? await store.connectIdentity(.establish)
+    case .aDeletedAccountsReenrollment: try? await store.reenroll()
+    }
+    #expect(await closes(on: open))
   }
 
   @Test(arguments: MailboxRead.allCases, [Purge.failsBeforeAccessEnds, .failsAfterAccessEnds])

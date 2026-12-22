@@ -608,6 +608,83 @@ func resumeBeforeClaimOrHandoffSettles(duringClaim: Bool) async throws {
   #expect(vault.submissions == [unknown.message])
 }
 
+enum OutboxRecovery: CaseIterable {
+  case edit, retry, delete
+
+  @MainActor func perform(on entry: OutboxEntry, with processor: OutboxProcessor) async throws {
+    switch self {
+    case .edit:
+      _ = try await processor.undo(entry, profile: "personal", acknowledgingUnknown: true)
+    case .retry:
+      _ = try await processor.retry(entry, profile: "personal", acknowledgingUnknown: true)
+    case .delete:
+      try await processor.delete(entry, profile: "personal", acknowledgingUnknown: true)
+    }
+  }
+}
+
+@Test(arguments: OutboxRecovery.allCases, [false, true]) @MainActor
+func confirmedSendWithARefusedReceiptCannotBeRecovered(
+  _ recovery: OutboxRecovery, confirmedMeanwhile: Bool
+) async throws {
+  let vault = DeliveryFixture()
+  vault.answer = .unknown
+  vault.time = try await vault.admit().sendAt
+  let processor = vault.reopen()
+  defer { processor.pause() }
+  await processor.resume()
+  let unknown = try #require(try await processor.list(profile: "personal").first)
+  #expect(unknown.state == .unknown && vault.checks == 1)
+  vault.evidence = [try #require(unknown.boundary)]
+  vault.interrupt = { $0.contains("\"sentAt\"") }
+  // The answer can also arrive after the person chose, while the action reads the Outbox.
+  if confirmedMeanwhile {
+    vault.beforeRead = { await processor.resume() }
+  } else {
+    await processor.resume()
+  }
+  await #expect(throws: DraftFailure.self) {
+    try await recovery.perform(on: unknown, with: processor)
+  }
+  #expect(vault.checks == 2)
+  #expect(try await processor.list(profile: "personal") == [unknown])
+  vault.interrupt = nil
+  vault.time += 30_000
+  await processor.processDue()
+  let document = try await processor.repository.read().document
+  #expect(try document.entries.isEmpty && document.drafts.isEmpty)
+  #expect(try document.sent.map(\.id) == [unknown.id])
+  #expect(vault.submissions == [unknown.message])
+}
+
+@Test(arguments: OutboxRecovery.allCases) @MainActor
+func acceptedSMTPSendWithARefusedWriteCannotBeRecovered(_ recovery: OutboxRecovery) async throws {
+  let vault = DeliveryFixture()
+  vault.provider = .imap
+  vault.time = try await vault.admit().sendAt
+  let processor = vault.reopen()
+  defer { processor.pause() }
+  vault.interrupt = { [weak vault] _ in vault?.submissions.isEmpty == false }
+  await processor.resume()
+  vault.interrupt = nil
+  // A competing account lifetime has no answer, so it marks the stored message unknown.
+  // The first processor still holds the answer and must refuse. A relaunch would lose it.
+  let unknown = try #require(try await vault.run())
+  #expect(unknown.state == .unknown)
+  await #expect(throws: DraftFailure.self) {
+    try await recovery.perform(on: unknown, with: processor)
+  }
+  // This saves the acceptance and files the Sent copy, but the fixture loses the append's reply.
+  await processor.resume()
+  #expect(try await processor.list(profile: "personal").first?.state == .filing)
+  // This finds the filed copy and saves the receipt.
+  await processor.resume()
+  let document = try await processor.repository.read().document
+  #expect(try document.entries.isEmpty && document.drafts.isEmpty)
+  #expect(try document.sent.map(\.id) == [unknown.id])
+  #expect(vault.submissions == [unknown.message])
+}
+
 @Test @MainActor func frozenHeadersAndListMarkupPreserveTheEdit() async throws {
   let vault = DeliveryFixture()
   var draft = try vault.draft()

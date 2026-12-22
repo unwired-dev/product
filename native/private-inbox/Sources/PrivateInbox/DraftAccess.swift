@@ -262,21 +262,24 @@ import Foundation
       let sync = try store.draftSync(owner: account, signedIn: signedIn)
       do {
         let result = try await gate.released {
-          if requireProof {
-            guard let probe = store.deviceRevoked else { throw RegistrationError.unavailable }
-            if try await probe(sync.product) { throw RegistrationError.revoked }
-          } else {
-            try await store.requireNotRevoked(sync.product)
+          do {
+            if requireProof {
+              guard let probe = store.deviceRevoked else { throw RegistrationError.unavailable }
+              if try await probe(sync.product) { throw RegistrationError.revoked }
+            } else {
+              try await store.requireNotRevoked(sync.product)
+            }
+            try validate()
+            return try await work(sync)
+          } catch let error as RegistrationError where error.endsAccess {
+            // A sign-in prompt can hold registration for as long as the person leaves it open.
+            store.rememberRemoval(of: owner.device)
+            throw error
           }
-          try validate()
-          return try await work(sync)
         }
         try validate()
         return result
       } catch {
-        if (error as? RegistrationError)?.endsAccess == true {
-          store.rememberRemoval(of: owner.device)
-        }
         // A Profile change invalidates a successful read, never a revocation
         // of the initiating device. Do not purge a replacement registration.
         guard try Owner(store, account: account).device == owner.device else {

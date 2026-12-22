@@ -697,7 +697,7 @@ public actor MailboxWorker {
     if !windows.isEmpty { _ = await savedInbox() }
   }
 
-  private func gmailRead<Value: Sendable>(
+  func gmailRead<Value: Sendable>(
     _ operation: @Sendable (GmailReader) async throws -> Value
   ) async throws -> Value {
     let reader = try gmail

@@ -42,6 +42,10 @@ import Foundation
   var revoked: Set<String> = []
   var initializations = 0
   var offline = false
+  // The Convex error data every call is refused with.
+  var refusal: [String: String]?
+  // Runs before each refusal's reply.
+  var beforeRefusal: (() -> Void)?
   var clock = 1_000.0
   // Each account's key epoch and its Trusted Devices with their bound encryption keys.
   var committed: [String: Int] = [:]
@@ -60,6 +64,10 @@ import Foundation
   // keys or Trusted Devices. Any other device waits as a Pending Device; a removed one is refused.
   func connect(_ account: String, device installation: String) throws -> ProductRegistrationReceipt
   {
+    if let code = refusal?["code"], let error = RegistrationStore.backendErrors[code] {
+      beforeRefusal?()
+      throw error
+    }
     let id = "device-" + installation
     guard !revoked.contains(id) else { throw RegistrationError.revoked }
     func receipt(_ id: String, pending: Bool? = nil) -> ProductRegistrationReceipt {
@@ -170,6 +178,11 @@ import Foundation
   func transport(_ request: BackendRequest) throws -> (Int, Data) {
     guard request.identity != nil, let product = request.product else {
       throw RegistrationError.unavailable
+    }
+    if let refusal {
+      beforeRefusal?()
+      let reply: [String: Any] = ["status": "error", "errorData": refusal]
+      return (200, try JSONSerialization.data(withJSONObject: reply))
     }
     let value: Any
     switch request.path {
