@@ -368,9 +368,9 @@ reason. A message that another Trusted Device claimed offers no Try Again, as th
 may have sent it.
 
 A message whose delivery is unknown offers the same three actions and asks before each:
-Try Again says that the provider may already have sent it. Delete always asks. The
-three are refused once this device knows that the provider accepted the message but
-has not yet saved that answer; the row leaves when the save succeeds. The
+Try Again says that the provider may already have sent it. Delete always asks. All
+three are refused while this device knows that the provider accepted the message but
+could not save that answer yet. The row leaves once its receipt is saved. The
 sidebar row follows Sent while a message waits, and hides its count while it is selected
 (owner decisions of 19 December 2026,
 [#4382](https://github.com/unwired-dev/product/issues/4382)).
