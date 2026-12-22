@@ -356,7 +356,10 @@ public actor SearchCoordinator {
     selection = ids
   }
 
-  public enum Action: Sendable, Equatable { case archive, trash, spam, toggleRead, move(String) }
+  /// `restore` moves mail out of Trash or Spam into the Inbox. From Spam it is Not Spam.
+  public enum Action: Sendable, Equatable {
+    case archive, trash, spam, restore, toggleRead, move(String)
+  }
   public struct Outcome: Sendable {
     public internal(set) var changed = 0
     public internal(set) var hasUndo = false
@@ -372,6 +375,11 @@ public actor SearchCoordinator {
     case .archive: change = .archive
     case .trash: return selected.allSatisfy(current.canTrash) ? (.trash, selected) : nil
     case .spam: return selected.allSatisfy(current.canSpam) ? (.spam, selected) : nil
+    case .restore:
+      guard let role = selected.first.flatMap(current.removed),
+        selected.allSatisfy({ current.removed($0) == role && current.canRestore($0) })
+      else { return nil }
+      return (.restore(from: role.rawValue), selected)
     case .move(let destination):
       guard selected.count == 1, let row = selected.first,
         current.destinations(for: row).contains(where: { $0.id == destination })
@@ -450,13 +458,20 @@ public actor SearchCoordinator {
   /// A reader command names the change offered when the person chose it. An automatic read
   /// may have made that same change while the command waited for the mailbox.
   package func apply(
-    _ action: Action, to row: MailboxProjection.Row,
+    _ action: Action, to row: MailboxProjection.Row, removed: MailboxSelection.Role?,
     reportSpamFailure: @Sendable @escaping () -> Void
   ) async throws -> Outcome {
     if action == .toggleRead, let latest = current.row(row.id),
       latest.message.unread != row.message.unread
     {
       return Outcome()
+    }
+    // Not Spam moves the whole Thread and Move to Inbox one message, so neither becomes the other.
+    // `removed` is the role offered: an IMAP folder can change roles while this waits.
+    if action == .restore, let latest = current.row(row.id),
+      current.removed(latest) != removed
+    {
+      throw MailboxFailure.invalidated
     }
     try select([row.id])
     return try await apply(action, reportSpamFailure: reportSpamFailure)
@@ -466,6 +481,7 @@ public actor SearchCoordinator {
     -> Outcome
   {
     guard let (change, selected) = plan(action) else { throw MailboxFailure.invalidated }
+    let notSpam = action == .restore && selected.first.flatMap(current.removed) == .spam
     changing = true
     if observer == nil { request = UUID() }
     defer { changing = false }
@@ -480,8 +496,9 @@ public actor SearchCoordinator {
         group.addTask {
           do {
             let targets =
-              action == .spam
-              ? try await source.worker.spamTargets(rows, in: source.inbox) : rows.map(\.source)
+              action == .spam || notSpam
+              ? try await source.worker.spamTargets(rows, in: source.inbox, leaving: notSpam)
+              : rows.map(\.source)
             let undo = try await source.worker.organize(
               change, rows: targets, in: source.inbox,
               reportSpamFailure: reportSpamFailure)
@@ -575,8 +592,7 @@ public actor SearchCoordinator {
     for (scope, undo) in receipts {
       guard let source = sources[scope] else { throw MailboxFailure.invalidated }
       do {
-        try await source.worker.undo(undo, in: source.inbox)
-        outcome.changed += undo.count
+        outcome.changed += try await source.worker.undo(undo, in: source.inbox)
         receipts[scope] = nil
       } catch MailboxFailure.deviceRevoked {
         throw await revoke()

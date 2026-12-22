@@ -198,11 +198,8 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
             || (scene.composer == nil && (size != .compact || scene.inbox.selection == nil))
         {
           VStack(spacing: 0) {
-            // On iPhone a change's toast sits 12pt above the search bar, which would cover it.
-            if scene.compact {
-              // Above the search bar's background fade, which reaches up behind it.
-              ChangeToast(model: scene.inbox, catalog: scene.catalog, mobile: scene).zIndex(1)
-            }
+            // Above the search bar's background fade, which reaches up behind it.
+            ChangeToast(model: scene.inbox, catalog: scene.catalog, mobile: scene).zIndex(1)
             searchBar
           }
           .allowsHitTesting(!scene.palette)
@@ -554,6 +551,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
     @State private var highlight = 0
     @FocusState private var focused: Bool
     @State private var target: MailboxProjection.ID?
+    @State private var removed: MailboxSelection.Role?
     /// The Move picker is open; the scene keeps it so the command input can make room.
     private var moving: Bool {
       get { scene.movePicker }
@@ -649,7 +647,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
             action: enabled ? run : nil))
       }
       if scene.composer == nil && !scene.account {
-        let current = target != nil && inbox.selection == target
+        let current = target != nil && inbox.selection == target && inbox.removed == removed
         let group =
           current
           ? scene.catalog.text(
@@ -667,10 +665,19 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
         add(group, text("message.forward"), "arrowshape.turn.up.right", "F", enabled: ready) {
           scene.respond(.forward)
         }
-        add(
-          group, text("native.archive"), "archivebox", "E", enabled: current && inbox.canArchive
-        ) {
-          inbox.archive()
+        if current, let target, let row = inbox.selected, let removed {
+          rows.append(
+            Command(
+              group: group, title: text("contextMenu.restore"), symbol: "tray.and.arrow.down",
+              shortcut: nil,
+              action: inbox.canRestore(row) ? { scene.moveToInbox(target, from: removed) } : nil,
+              keywords: text("commands.keywords.restore")))
+        } else {
+          add(
+            group, text("native.archive"), "archivebox", "E", enabled: current && inbox.canArchive
+          ) {
+            inbox.archive()
+          }
         }
         if current, let target, !inbox.readOnly, let row = inbox.selected,
           inbox.snapshot?.canTrash(row) == true
@@ -1154,6 +1161,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
         let move = scene.requestedMove
         scene.requestedMove = nil
         target = move?.target ?? inbox.selection
+        removed = inbox.removed
         targets = move?.peers ?? []
         moving = move != nil
         focused = true

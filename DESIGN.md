@@ -616,9 +616,11 @@ form accessories, keyboards, status bar).
   that reports progress draws a 3pt bar 4pt above its bottom edge, `accent/fill`
   on a `fill/track` track. The Undo
   Send toast offers Undo during the Undo Send Window. On iPhone and iPad a change
-  that took a message out of the Inbox shows its outcome as a toast with Undo
+  that took a message out of the Inbox, or Not Spam
+  ([#845](https://github.com/unwired-dev/product/issues/845)), shows its outcome as a toast with Undo
   until the next outcome. On Mac every move does, never in the list, with Undo
-  where it can be reversed (#2814). Window preferences follow the
+  where it can be reversed (#2814). Move to Inbox from Trash has no Undo: in the
+  Swift clients its toast leaves after 6 seconds on Mac, and iPhone and iPad show none. Window preferences follow the
   [delivery requirements](docs/product/messages-and-delivery.md#authored-content-and-delivery-attempts).
   [Outbox rows](docs/outbox.md#sending) show waiting, refusal and unknown-outcome
   states with recovery controls after the toast ends. On iPhone the reason shows
@@ -1244,7 +1246,7 @@ app follows under the issue named:
   #3553), and the iPhone
   Reply sheet lists it; on Mac More lists it first,
   before Labels (#2814), after the Print… and Export as PDF… group the M1
-  frame draws first (#3449, #3530); in Spam it reads Not Spam. The Mac frames
+  frame draws first (#3449, #3530); in Spam it reads Not Spam on all three platforms. The Mac frames
   also draw Share and Mute Thread, which the Mac does not offer there yet,
   Show Original Message, which only the Swift Mac client offers (#4437), and
   Mark as Unread, which is its toolbar's own button. Message

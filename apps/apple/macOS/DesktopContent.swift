@@ -213,7 +213,11 @@ private struct ReaderCommands: View {
         .opacity(host.palette ? 0 : 1)
       if width >= 193 {
         HStack(spacing: 0) {
-          action(.archive, "native.archive", "archivebox")
+          if host.inbox?.removed == .trash {
+            action(.restore, "contextMenu.restore", "tray.and.arrow.down")
+          } else {
+            action(.archive, "native.archive", "archivebox")
+          }
           action(.delete, "native.delete", "trash")
           action(.moveTo, "commands.move", "folder")
         }.frame(width: 108).modifier(MacControlGlass())
@@ -242,7 +246,7 @@ private struct ReaderCommands: View {
             icon("ellipsis", active: moreOpen || zooming)
           }
           .disabled(
-            ![.print, .toggleRead, .spam, .moveTo, .showOriginal].contains {
+            ![.print, .toggleRead, .spam, .restore, .moveTo, .showOriginal].contains {
               host.inbox?.allows($0) == true
             }
           )

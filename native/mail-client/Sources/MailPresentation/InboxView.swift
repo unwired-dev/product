@@ -124,8 +124,10 @@ extension InterfaceCatalog {
     var body: some View {
       let colors = MailColors(scheme: scheme)
       if model.canUndo {
-        HStack(spacing: MailSpacing.l) {
-          ChangeLabel(change: model.lastChange, catalog: catalog).foregroundStyle(colors.primary)
+        HStack(spacing: 26) {
+          ChangeLabel(change: model.lastChange, catalog: catalog)
+            .labelReservedIconWidth(22).labelIconToTitleSpacing(10).font(.subheadline)
+            .foregroundStyle(colors.primary)
           // The action is accent/ink in Light and text/primary in Dark (DESIGN.md › Toast).
           let blocked = mobile?.palette == true || mobile?.composer != nil
           Button(catalog.text("native.undo")) { model.restore() }.keyboardShortcut("z")
@@ -134,12 +136,20 @@ extension InterfaceCatalog {
             // The explicit colour would hide the system's disabled dimming.
             .opacity(blocked ? 0.4 : 1)
         }
-        .fontWeight(.semibold).padding(.horizontal, 18)
+        .fontWeight(.semibold).padding(.leading, MailSpacing.l).padding(.trailing, MailSpacing.xl)
         .frame(minHeight: 48).glassEffect().padding(.bottom, MailSpacing.m)
       }
     }
   }
 #endif
+
+/// iPhone and iPad show no toast for Move to Inbox from Trash, and the reader it closes takes
+/// VoiceOver's focus along.
+@MainActor func announceRestore(_ catalog: InterfaceCatalog) {
+  var text = AttributedString(catalog.text("inbox.changed.restore"))
+  text.accessibilitySpeechAnnouncementPriority = .high
+  AccessibilityNotification.Announcement(text).post()
+}
 
 /// What the toast says the last change did.
 struct ChangeLabel: View {
@@ -151,6 +161,8 @@ struct ChangeLabel: View {
     case .archive: Label(catalog.text("inbox.changed.archive"), systemImage: "archivebox")
     case .trash: Label(catalog.text("inbox.changed.trash"), systemImage: "trash")
     case .spam: Label(catalog.text("inbox.changed.spam"), systemImage: "xmark.bin")
+    case .restore:
+      Label(catalog.text("inbox.changed.restore"), systemImage: "tray.and.arrow.down")
     case .move: Label(catalog.text("inbox.changed.move"), systemImage: "folder")
     case .toggleRead: Label(catalog.text("inbox.changed.toggleRead"), systemImage: "envelope")
     }
@@ -961,8 +973,10 @@ struct MailWindow<Document: View, Settings: View>: View {
         .refreshable { await refresh() }
         #if os(iOS)
           .safeAreaInset(edge: .bottom) {
-            // On iPhone the window draws the toast above its floating search bar instead.
-            if mobile?.compact != true {
+            // The window draws the toast above its search bar, which a docked Draft hides on iPad.
+            if let mobile, !mobile.compact, let composer = mobile.composer,
+              composer.placement(compact: false) != .card
+            {
               ChangeToast(model: model, catalog: catalog, mobile: mobile)
             }
           }

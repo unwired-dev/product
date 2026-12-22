@@ -92,8 +92,11 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
 
   func cancelOnReply() { cancelReply = true }
   func setFlags(_ values: [String]) { flags = values }
-  private var draftsRole = false
-  func markFiledAsDrafts() { draftsRole = true }
+  private var filedAttribute: String?
+  func markFiledAsDrafts() { filedAttribute = "\\Drafts" }
+  func markFiled(as attribute: String) { filedAttribute = attribute }
+  private var inboxAttributes = [String]()
+  func markInbox(as attribute: String) { inboxAttributes = [attribute] }
   func setFlags(_ values: [String], in folder: String, uid: UInt32) {
     overrides["\(uid).\(folder)"] = values
   }
@@ -118,6 +121,7 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
   func combineSentAndAll(_ value: Bool) { combined = value }
   func skipShared(_ value: Bool = true) { skipped = value }
   func expungeSource() { absent = true }
+  func expunge(_ uid: UInt32, in folder: String) { expunged.insert("\(uid).\(folder)") }
   private var messageID = "<reply@example.org>"
   func present(_ messageID: String, uid: Int) {
     absent = false
@@ -192,13 +196,14 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
     case .capabilities: return try json(["capabilities": [mode, "idle"]])
     case .list:
       var folders: [[String: Any]] = [
-        ["name": "inbox", "attributes": []], ["name": "Saved", "attributes": ["\\Archive"]],
+        ["name": "inbox", "attributes": inboxAttributes],
+        ["name": "Saved", "attributes": ["\\Archive"]],
         ["name": "Filed", "attributes": ["\\Sent"]], ["name": "Bin", "attributes": ["\\Trash"]],
         ["name": "Other", "attributes": ["\\Sent", "\\Noselect"]],
       ]
       if ambiguous { folders.append(["name": "Second", "attributes": ["\\Sent"]]) }
       if combined { folders[2]["attributes"] = ["\\Sent", "\\All"] }
-      if draftsRole { folders[2]["attributes"] = ["\\Drafts"] }
+      if let filedAttribute { folders[2]["attributes"] = [filedAttribute] }
       if skipped {
         folders.remove(at: 1)
         return try json(["folders": folders, "skippable": ["s%v*D"]])

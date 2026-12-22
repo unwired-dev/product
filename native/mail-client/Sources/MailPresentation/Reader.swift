@@ -360,9 +360,16 @@ struct Reader<Document: View>: View {
   }
 
   #if os(iOS)
-    private var archive: some View {
-      Button(catalog.text("native.archive"), systemImage: "archivebox") { model.archive() }
-        .disabled(mobile?.composer != nil || !model.canArchive)
+    @ViewBuilder private var archive: some View {
+      if let row = model.selected, model.snapshot?.removed(row) == .trash {
+        Button(catalog.text("contextMenu.restore"), systemImage: "tray.and.arrow.down") {
+          mobile?.moveToInbox(row.id, from: .trash)
+        }
+        .disabled(mobile?.composer != nil || !model.canRestore(row))
+      } else {
+        Button(catalog.text("native.archive"), systemImage: "archivebox") { model.archive() }
+          .disabled(mobile?.composer != nil || !model.canArchive)
+      }
     }
   #endif
 }

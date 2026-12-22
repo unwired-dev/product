@@ -32,7 +32,8 @@ struct CommandPanel: View {
     "native.zoomIn": "plus.magnifyingglass", "native.zoomOut": "minus.magnifyingglass",
     "native.actualSize": "1.magnifyingglass", "native.newMessage": "square.and.pencil",
     "commands.search": "magnifyingglass", "native.allInboxes": "tray.2", "drafts.heading": "doc",
-    "contextMenu.spam": "xmark.bin", "native.settingsTitle": "gearshape", "commands.inbox": "tray",
+    "contextMenu.spam": "xmark.bin", "contextMenu.restore": "tray.and.arrow.down",
+    "native.settingsTitle": "gearshape", "commands.inbox": "tray",
     "reading.showOriginal": "doc",
   ]
 
@@ -155,7 +156,7 @@ struct CommandPanel: View {
         guard enabled || always else { return }
         // Beside an open Draft the list stays short; typing searches every command.
         if host.composer != nil, search.isEmpty,
-          ![.archive, .toggleRead, .allInboxes].contains(action)
+          ![.archive, .restore, .toggleRead, .allInboxes].contains(action)
         {
           return
         }
@@ -172,7 +173,11 @@ struct CommandPanel: View {
       command(.reply, "native.reply", "R", "reply", always: true)
       command(.replyAll, "native.replyAll", "⇧R", "replyAll")
       command(.forward, "native.forward", "F", "forward", always: true)
-      command(.archive, "native.archive", "E", "archive", always: true)
+      if inbox.removed == nil {
+        command(.archive, "native.archive", "E", "archive", always: true)
+      } else {
+        command(.restore, "contextMenu.restore", "", "restore", always: true)
+      }
       command(.delete, "native.delete", "⌫", "trash")
       command(.moveTo, "commands.move", "V", "move", always: true)
       let unread = message?.unread == true
@@ -393,6 +398,7 @@ struct CommandPanel: View {
       if let selection = host.moveSelection { await host.inbox?.loadMoveTargets(for: selection) }
     }
     .onChange(of: host.inbox?.selectedID) { moved = true }
+    .onChange(of: host.inbox?.removed) { moved = true }
     .onChange(of: host.inbox.map(ObjectIdentifier.init)) { stale = true }
     .onChange(of: host.composer.map(ObjectIdentifier.init)) { stale = true }
   }

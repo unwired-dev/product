@@ -939,7 +939,8 @@
     let inbox = try InboxState.decode(seed.document, owner: owner, graph: false)
     #expect(!inbox.messages.isEmpty)
     #expect(
-      inbox.views?.map(\.label) == (fixture == .personal ? ["ARCHIVED", "Label_1"] : ["ARCHIVED"]))
+      inbox.views?.map(\.label)
+        == ["ARCHIVED", "SPAM", "TRASH"] + (fixture == .personal ? ["Label_1"] : []))
     if fixture == .personal {
       #expect(inbox.messages[1].id == "132" && inbox.messages[1].unread)
       #expect(inbox.messages[8].sender == "Revolut" && !inbox.messages[8].unread)

@@ -111,7 +111,10 @@ public struct MailboxProjection: Sendable {
     var canArchive = false
     var canTrash = false
     var canSpam = false
+    var canRestore = false
     var protectedFolders = Set<String>()
+    // IMAP's Trash and Spam folders, by name.
+    var removedFolders = [String: MailboxSelection.Role]()
     var graph = false
   }
 
@@ -185,6 +188,21 @@ extension InboxState {
 extension MailboxProjection {
   package func canTrash(_ row: Row) -> Bool { removalSource(row)?.canTrash == true }
   package func canSpam(_ row: Row) -> Bool { removalSource(row)?.canSpam == true }
+
+  /// Whether a message is in Spam or Trash, where Move to Inbox replaces the removals.
+  package func removed(_ row: Row) -> MailboxSelection.Role? {
+    if let folder = row.source.imap?.folder {
+      return coverage.first { $0.scope == row.id.thread.scope }?.removedFolders[folder]
+    }
+    return row.message.inView("TRASH") ? .trash : row.message.inView("SPAM") ? .spam : nil
+  }
+
+  package func canRestore(_ row: Row) -> Bool {
+    guard removed(row) != nil, !row.message.isDraft,
+      let status = coverage.first(where: { $0.scope == row.id.thread.scope })
+    else { return false }
+    return !status.cacheOnly && status.failure == nil && status.canRestore
+  }
 
   private func removalSource(_ row: Row) -> Coverage? {
     guard let status = coverage.first(where: { $0.scope == row.id.thread.scope }),

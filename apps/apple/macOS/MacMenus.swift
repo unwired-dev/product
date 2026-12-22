@@ -157,7 +157,16 @@ extension UnwiredMac: NSMenuItemValidation {
     item(
       .toggleRead, unread ? "message.markRead" : "message.markUnread",
       unread ? "envelope.open" : "envelope.badge", "u", [.command, .shift])
-    item(.spam, "contextMenu.spam", "xmark.bin")
+    // The toolbar has Move to Inbox for mail in Trash.
+    switch host.inbox?.removed {
+    case .spam:
+      item(.restore, "contextMenu.notSpam", "tray.and.arrow.down")
+      if let inbox = host.inbox, let id = inbox.selectedID {
+        menu.items.last?.representedObject = { inbox.restore(id, from: .spam) }
+      }
+    case .trash: break
+    default: item(.spam, "contextMenu.spam", "xmark.bin")
+    }
     item(.moveTo, "commands.move", "folder", "v")
     menu.addItem(.separator())
     item(.messageZoom, "reading.zoomMenu", "plus.magnifyingglass")
@@ -250,6 +259,7 @@ extension UnwiredMac: NSMenuItemValidation {
   @objc private func manageProfiles(_ item: NSMenuItem) { showProfiles() }
 
   @objc private func moreCommand(_ item: NSMenuItem) {
+    if let offered = item.representedObject as? () -> Void { return offered() }
     guard let (host, command) = item.representedObject as? (DesktopWindow, MacInbox.Command)
     else { return }
     host.run(command)

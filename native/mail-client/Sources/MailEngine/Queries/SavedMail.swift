@@ -44,11 +44,15 @@ extension IMAPState {
 extension MailboxWorker {
   // Search and paging can hide siblings. Resolve them from the same saved
   // folders as Pins, but group IMAP by conversation rather than by individual UID.
-  func spamTargets(_ selection: [MailboxProjection.Row], in inbox: Inbox) async throws -> [Row] {
+  func spamTargets(
+    _ selection: [MailboxProjection.Row], in inbox: Inbox, leaving: Bool = false
+  ) async throws -> [Row] {
     for row in selection { try validate(row.source, in: inbox) }
     let threads = Set(selection.map(\.id.thread.thread))
     let result = try await saved(.pins, in: inbox, query: nil, pins: threads, byConversation: true)
-    let targets = result.rows.filter(result.canSpam)
+    let targets = result.rows.filter {
+      leaving ? result.removed($0) == .spam && result.canRestore($0) : result.canSpam($0)
+    }
     let ids = Set(targets.map(\.id))
     guard result.coverage.first?.failedFolders.isEmpty == true,
       selection.allSatisfy({ ids.contains($0.id) })

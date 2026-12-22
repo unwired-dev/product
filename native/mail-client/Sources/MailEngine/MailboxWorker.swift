@@ -84,7 +84,7 @@ public actor MailboxWorker {
       let change: Pending.Change
     }
     let id = UUID()
-    fileprivate let items: [Item]
+    fileprivate var items: [Item]
     fileprivate let spamOrigin: SpamOrigin?
     var count: Int { items.count }
   }
@@ -253,6 +253,15 @@ public actor MailboxWorker {
     undoable = undoable.filter { !$0.value.items.contains { $0.id == id } }
   }
 
+  // Another client had already moved this message. Undo leaves it where it is.
+  private func excludeFromUndo(_ id: UUID) {
+    undoable = undoable.compactMapValues { receipt in
+      var receipt = receipt
+      receipt.items.removeAll { $0.id == id }
+      return receipt.items.isEmpty ? nil : receipt
+    }
+  }
+
   var rejected: UUID? {
     didSet {
       if let rejected {
@@ -364,8 +373,13 @@ public actor MailboxWorker {
     result.refreshing = refreshing
     result.syncFailure = reportedFailure
     result.categoryFailure = categoryFailure
-    (result.canArchive, result.canTrash, result.canSpam) = moves(state.imap)
+    (result.canArchive, result.canTrash, result.canSpam, result.canRestore) = moves(state.imap)
     if let folders = state.imap?.folders.resolving(choices) {
+      // Some servers give the Inbox itself one of these roles.
+      for folder in folders where folder.name != "INBOX" && !folder.roles.contains("drafts") {
+        if folder.removal == "trash" { result.removedFolders[folder.name] = .trash }
+        if folder.removal == "junk" { result.removedFolders[folder.name] = .spam }
+      }
       result.protectedFolders = Set(
         folders.filter {
           $0.roles.contains("trash") || $0.roles.contains("junk") || $0.roles.contains("drafts")
@@ -476,19 +490,22 @@ public actor MailboxWorker {
     return (base, state, coverage)
   }
 
-  func moves(_ state: IMAPState?) -> (archive: Bool, trash: Bool, spam: Bool) {
+  func moves(_ state: IMAPState?) -> (archive: Bool, trash: Bool, spam: Bool, inbox: Bool) {
     guard let state else {
-      guard graph != nil else { return (true, true, true) }
+      guard graph != nil else { return (true, true, true, true) }
       return (
         roles.values.contains("ARCHIVE"), roles.values.contains("TRASH"),
-        roles.values.contains("SPAM")
+        roles.values.contains("SPAM"), roles.values.contains("INBOX")
       )
     }
-    guard state.capabilities?.moves == true else { return (false, false, false) }
+    guard state.capabilities?.moves == true else {
+      return (false, false, false, false)
+    }
     let folders = state.folders.resolving(imap?.transport.imapChoices ?? [:])
     return (
       folders.unique("archive") != nil, folders.unique("trash") != nil,
-      folders.unique("junk") != nil
+      folders.unique("junk") != nil,
+      folders.contains { $0.selectable && $0.name == "INBOX" && !$0.roles.contains("drafts") }
     )
   }
 
@@ -590,7 +607,7 @@ public actor MailboxWorker {
 
   private func commit(
     _ state: InboxState, over base: MailboxDocument, files: [String: String]? = nil,
-    rejection: UUID? = nil
+    rejection: UUID? = nil, absent: Bool = false
   ) async throws {
     guard !base.cacheOnly else { throw MailboxFailure.unavailable }
     for item in state.pending ?? [] { try state.validate(item.message) }
@@ -611,7 +628,11 @@ public actor MailboxWorker {
       revision = try await mailbox.commit(document: text, expectedRevision: base.revision)
     }
     guard revision.scope == scope else { throw MailboxFailure.invalidated }
-    if let rejection { rejected = rejection }
+    if let rejection {
+      // The rest of its Thread keeps its Undo.
+      if absent { excludeFromUndo(rejection) }
+      rejected = rejection
+    }
     // What was saved: an IMAP state shows its moves to other connections from its own document.
     publish(folderState?.snapshot() ?? state, revision: revision, cacheOnly: false)
   }
@@ -634,7 +655,8 @@ public actor MailboxWorker {
         if let settling, let store = mailbox as? any GmailHistoryStore {
           files = try await state.imap?.settleHistory(settling, store: store)
         }
-        try await commit(state, over: base, files: files, rejection: rejection)
+        try await commit(
+          state, over: base, files: files, rejection: rejection, absent: settling?.absent == true)
         return result
       } catch MailboxFailure.conflict where conflicts < 2 { conflicts += 1 }
     }
@@ -750,7 +772,13 @@ public actor MailboxWorker {
     else { throw MailboxFailure.invalidated }
     for row in rows { try validate(row, in: inbox) }
     let change = Pending.Change(action)
-    let items = try await update(expectedRevision: acknowledged ?? first.searchRevision) { state in
+    // Not Spam is the one move back to the Inbox with an Undo, which reports the mail as spam again.
+    let notSpam = change.kind == .restore && change.remove == ["SPAM"]
+    // These moves exclude Drafts and report a refusal to the window that asked.
+    let reported = change.kind == .spam || change.kind == .restore
+    let (items, queued) = try await update(
+      expectedRevision: acknowledged ?? first.searchRevision
+    ) { state in
       if graph != nil {
         guard change.graphValid else { throw MailboxFailure.invalidated }
         if let folder = change.destination {
@@ -766,29 +794,40 @@ public actor MailboxWorker {
         throw MailboxFailure.invalidated
       }
       var items = [Undo.Item]()
+      var queued = [UUID]()
       var folderState = state.imap
       var pending = state.pending ?? []
       for row in rows {
         let id = UUID()
+        queued.append(id)
         guard let message = row.current(in: state) else { throw MailboxFailure.invalidated }
         guard
-          change.kind != .spam
+          !reported
             || (!message.isDraft && !(state.isGraph && message.isLegacySentDraft))
         else { throw MailboxFailure.invalidated }
         if let original = row.imap {
           guard folderState != nil else { throw MailboxFailure.invalidated }
           try folderState?.enqueue(
             action, id: id, message: original, owner: owner,
-            choices: imap?.transport.imapChoices ?? [:], quiet: quiet)
+            choices: imap?.transport.imapChoices ?? [:],
+            protectingDraft: change.kind == .restore,
+            folderRole: notSpam
+              ? "junk" : change.kind == .restore && change.remove == ["TRASH"] ? "trash" : nil,
+            quiet: quiet)
         } else {
           guard folderState == nil, change.kind != .archive || message.inView("INBOX")
           else { throw MailboxFailure.invalidated }
           try state.validate(message)
           pending.append(
             Pending(
-              id: id, owner: owner, message: message, action: change, quiet: quiet ? true : nil))
+              id: id, owner: owner, message: message, action: change, quiet: quiet ? true : nil,
+              direct: change.kind == .restore && change.remove == ["TRASH"] ? true : nil))
         }
-        if change.kind == .spam || (message.inView("INBOX") && change.remove.contains("INBOX")) {
+        if notSpam {
+          items.append(Undo.Item(id: id, message: message, change: .init(.spam)))
+        } else if change.kind == .spam
+          || (message.inView("INBOX") && change.remove.contains("INBOX"))
+        {
           let original =
             state.isGraph
             ? Array(
@@ -804,7 +843,7 @@ public actor MailboxWorker {
         }
       }
       if let folderState { state = folderState.snapshot() } else { state.pending = pending }
-      return items
+      return (items, queued)
     }
     if quiet { return nil }
     undoable[inbox.id] = nil
@@ -823,9 +862,9 @@ public actor MailboxWorker {
       }
     }
     let origin =
-      change.kind == .spam ? SpamOrigin(subscription: inbox.id, report: reportSpamFailure) : nil
+      reported ? SpamOrigin(subscription: inbox.id, report: reportSpamFailure) : nil
     if let origin {
-      for item in items { spamOrigins[item.id] = origin }
+      for id in queued { spamOrigins[id] = origin }
     }
     guard items.count == rows.count, windows[inbox.id] != nil else { return nil }
     let receipt = Undo(items: items, spamOrigin: origin)
@@ -835,24 +874,30 @@ public actor MailboxWorker {
 
   func permits(_ undo: Undo, in inbox: Inbox) async throws -> Bool {
     let (base, state) = try await read()
-    guard !base.cacheOnly, undoable[inbox.id]?.id == undo.id, !undoInFlight.contains(undo.id) else {
-      return false
-    }
-    return undo.items.allSatisfy { state.imap?.permits($0.id, original: $0.message) != false }
+    guard !base.cacheOnly, let current = undoable[inbox.id], current.id == undo.id,
+      !undoInFlight.contains(undo.id)
+    else { return false }
+    return current.items.allSatisfy { state.imap?.permits($0.id, original: $0.message) != false }
   }
 
-  public func undo(_ undo: Undo, in inbox: Inbox) async throws {
+  /// Returns how many messages it reverses.
+  @discardableResult
+  public func undo(_ undo: Undo, in inbox: Inbox) async throws -> Int {
     guard undoable[inbox.id]?.id == undo.id, undoInFlight.insert(undo.id).inserted else {
       throw MailboxFailure.invalidated
     }
     defer { undoInFlight.remove(undo.id) }
-    let inverses = try await update { state in
-      guard undoable[inbox.id]?.id == undo.id else { throw MailboxFailure.invalidated }
+    let undoID = undo.id
+    let (inverses, count) = try await update { state in
+      guard let undo = undoable[inbox.id], undo.id == undoID else {
+        throw MailboxFailure.invalidated
+      }
       var ids = [UUID]()
       if var current = state.imap {
         for item in undo.items {
           if let id = try current.undo(
-            item.id, original: item.message, owner: owner, spam: undo.spamOrigin != nil)
+            item.id, original: item.message, owner: owner, spam: undo.spamOrigin != nil,
+            notSpam: item.change.kind == .spam)
           {
             ids.append(id)
           }
@@ -863,23 +908,26 @@ public actor MailboxWorker {
         for item in undo.items {
           try state.validate(item.message)
           if let index = pending.firstIndex(where: {
-            $0.id == item.id && $0.action.kind == .spam && $0.attempts.isEmpty
+            $0.id == item.id && [.spam, .restore].contains($0.action.kind) && $0.attempts.isEmpty
           }) {
             pending.remove(at: index)
             continue
           }
           let id = UUID()
-          pending.append(Pending(id: id, owner: owner, message: item.message, action: item.change))
+          pending.append(
+            Pending(
+              id: id, owner: owner, message: item.message, action: item.change, undoes: item.id))
           ids.append(id)
         }
         state.pending = pending
       }
-      return ids
+      return (ids, undo.items.count)
     }
     if let origin = undo.spamOrigin {
       for id in inverses { spamOrigins[id] = origin }
     }
     if undoable[inbox.id]?.id == undo.id { undoable[inbox.id] = nil }
+    return count
   }
 
   public enum Recovery: Sendable { case retry, discard }
@@ -990,25 +1038,33 @@ public actor MailboxWorker {
       }
       var observed = state
       let undoSpam = head.action.kind == .restore && head.action.remove == ["SPAM"]
-      func membership(_ item: Pending, write: Bool = false) async throws -> [String]? {
+      let fromTrash = head.action.kind == .restore && head.action.remove == ["TRASH"]
+      let protectsDraft = head.action.kind == .spam || undoSpam || fromTrash
+      func membership(_ item: Pending, write: Bool = false) async throws
+        -> (labels: [String], draft: Bool)?
+      {
         let change = write ? item.action : nil
         if let graph {
           return try await graph.membership(
             item.message, roles: roles, change: change,
-            protectingDrafts: item.action.kind == .spam || undoSpam)
+            protectingDrafts: protectsDraft)
         }
-        return try await queueRequest(prepared: write ? item : nil) {
+        let labels = try await queueRequest(prepared: write ? item : nil) {
           try await $0.membership(item.message, change: change)
         }
+        return labels.map { ($0, $0.contains("DRAFT")) }
       }
       func applied(_ action: Pending.Change, to labels: [String]) -> [String] {
         graph == nil ? action.applied(to: labels) : action.graphApplied(to: labels)
       }
       let discarding = recovery?.1 == .discard
       var labels: [String]?
+      var draft = false
       do {
         if let graph, roles.isEmpty { roles = try await graph.discover() }
-        labels = try await membership(head)
+        let found = try await membership(head)
+        labels = found?.labels
+        draft = found?.draft == true
       } catch let failure as MailboxFailure {
         switch failure {
         case .unavailable, .gmailLimit, .authorizationRequired:
@@ -1018,6 +1074,8 @@ public actor MailboxWorker {
           try await update { state in
             guard state.pending?.first == head else { throw MailboxFailure.invalidated }
             state.pending?.removeFirst()
+            // After a refusal there is nothing to reverse. An uncertain write keeps its Undo.
+            if head.refused == true { state.pending?.removeAll { $0.undoes == head.id } }
           }
           invalidateUndo(for: head.id)
           return
@@ -1026,14 +1084,23 @@ public actor MailboxWorker {
       }
       // A message can become a Draft while the queue is offline. Settle
       // through the normal rejection path without sending a modification.
-      if !discarding && (head.action.kind == .spam || undoSpam) && labels?.contains("DRAFT") == true
-      {
-        labels = nil
-      }
-      // Reconcile but don't move mail again after another client has already taken it out of Spam.
-      let alreadyRestored = undoSpam && labels?.contains("SPAM") == false
+      if !discarding && protectsDraft && draft && head.refused != true { labels = nil }
+      // Reconcile but don't move mail again after another client has already taken it out of Spam,
+      // or out of Trash before Move to Inbox. Undo of a move to Trash still returns it.
+      let alreadyRestored =
+        (undoSpam || head.direct == true)
+        && labels?.contains(head.action.remove[0]) == false
+      // Undo of Not Spam leaves mail that has since been filed elsewhere.
+      let filedElsewhere =
+        head.action.kind == .spam && head.undoes != nil
+        && labels.map { !$0.contains("INBOX") && !$0.contains("SPAM") } == true
+      let leaveInPlace = alreadyRestored || filedElsewhere
+      // Unless an attempt whose reply was lost had put it where this change wants it.
+      let movedElsewhere =
+        alreadyRestored
+        && (head.attempts.isEmpty || labels.map { applied(head.action, to: $0) } != labels)
       var catalog: [GmailLabel]?
-      if !discarding, head.refused != true, !alreadyRestored, let before = labels,
+      if !discarding, head.refused != true, !leaveInPlace, let before = labels,
         applied(head.action, to: before) != before
       {
         guard head.count < 5 || recovery != nil else { throw MailboxFailure.unavailable }
@@ -1058,7 +1125,7 @@ public actor MailboxWorker {
             throw MailboxFailure.invalidated
           }
           observed = prepared
-          labels = try await membership(head, write: true)
+          labels = try await membership(head, write: true)?.labels
           if let labels, applied(head.action, to: labels) != labels {
             throw MailboxFailure.unavailable
           }
@@ -1073,7 +1140,9 @@ public actor MailboxWorker {
           current.pending?[0].refused = true
         }
         head.refused = true
-        labels = try await membership(head)
+        let found = try await membership(head)
+        labels = found?.labels
+        draft = found?.draft == true
       }
       let refusal =
         !discarding && head.refused == true
@@ -1098,22 +1167,31 @@ public actor MailboxWorker {
         // target. Recheck membership before applying a potentially stale reply.
         if latest == nil && (changed || current.checkpoint != observed.checkpoint) { return false }
         let cached = latest?.message
-        defer { current.pending?.removeFirst() }
+        defer {
+          current.pending?.removeFirst()
+          if movedElsewhere || head.refused == true {
+            current.pending?.removeAll { $0.undoes == head.id }
+          }
+        }
         if let catalog, current.labels == observed.labels { current.adopt(catalog) }
         // Only our requested memberships can supersede an independent refresh.
         // Never revive a row that a newer history page has deleted.
-        if changed && (discarding || cached == nil || head.refused == true || alreadyRestored) {
+        if changed && (discarding || cached == nil || head.refused == true || leaveInPlace) {
           return true
         }
         let row = labels.map { provider in
           let message = cached ?? head.message
-          return message.withLabels(changed ? applied(head.action, to: message.labels) : provider)
+          var row = message.withLabels(
+            changed ? applied(head.action, to: message.labels) : provider)
+          if graph != nil && draft { row.draft = true }
+          return row
         }
         current.apply([head.message.id], rows: row.map { [$0] } ?? [])
         return true
       }
       if !settled { continue }
       if discarding { invalidateUndo(for: head.id) }
+      if movedElsewhere { excludeFromUndo(head.id) }
       recovery = nil
     }
   }
@@ -1993,11 +2071,12 @@ extension MailboxWorker {
       switch outcome {
       case .applied(let copy): .init(item: head, absent: false, moved: copy)
       case .absent: .init(item: head, absent: true, moved: nil)
+      case .draft: .init(item: head, absent: false, moved: nil, draft: true)
       case .copied, .refused, .partial: nil
       }
     let rejection: UUID? =
       switch outcome {
-      case .absent, .refused, .partial:
+      case .absent, .refused, .partial, .draft:
         head.quiet == true ? nil : UUID(uuidString: head.id) ?? UUID()
       default: nil
       }
@@ -2015,7 +2094,12 @@ extension MailboxWorker {
         current.partialCopies?.removeAll {
           $0.matches(owner, source: head.message.id, target: folder)
         }
-        if case .partial = outcome {
+        let partial =
+          switch outcome {
+          case .partial, .draft(partial: true): true
+          default: false
+          }
+        if partial {
           current.partialCopies =
             (current.partialCopies ?? []) + [
               .init(owner: owner, from: head.message.id, destination: folder, copied: copy)
@@ -2024,7 +2108,8 @@ extension MailboxWorker {
       }
       if let settling { current.finish(settling) } else { current.pending?.removeFirst() }
     }
-    if settling?.absent == false, let destination = head.action.destination {
+    if let settling, settling.departed, !settling.absent, let destination = head.action.destination
+    {
       movedInto.insert(destination)
     }
   }

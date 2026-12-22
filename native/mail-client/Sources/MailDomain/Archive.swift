@@ -42,7 +42,8 @@ public struct InboxMessage: Codable, Equatable, Sendable {
   public var unread: Bool
   public var labels: [String]
   public package(set) var recipients: [String]?
-  public let attachment, draft: Bool?
+  public let attachment: Bool?
+  public package(set) var draft: Bool?
   public let list: String?
   public package(set) var sentAt: String?
   public var left: Bool?

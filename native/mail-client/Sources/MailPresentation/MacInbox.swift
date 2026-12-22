@@ -202,7 +202,7 @@
     public enum Command: String, CaseIterable {
       case newMessage, search, refresh, nextMessage, previousMessage, allInboxes, goToArchive,
         archive, delete, undo, print
-      case reply, replyAll, forward, toggleRead, drafts, pin, spam, moveTo, exportPDF
+      case reply, replyAll, forward, toggleRead, drafts, pin, spam, restore, moveTo, exportPDF
       case messageZoom, zoomIn, zoomOut, actualSize, showOriginal
     }
 
@@ -278,15 +278,17 @@
     }
     public var showZoom: () -> Void = {}
 
-    /// The last change with its Undo, which Edit ▸ Undo (⌘Z) also runs.
+    /// The last change with any Undo it has, which Edit ▸ Undo (⌘Z) also runs.
     @ViewBuilder public func changeToast(colors: MailColors) -> some View {
-      if allows(.undo), outgoing?.folder == nil {
+      if allows(.undo) || model.confirmsRestore, outgoing?.folder == nil {
         HStack(spacing: 26) {
           ChangeLabel(change: model.lastChange, catalog: catalog)
             .labelReservedIconWidth(22).labelIconToTitleSpacing(10).font(.title3).lineLimit(1)
-          Button(catalog.text("native.undo")) { self.run(.undo) }
-            .buttonStyle(.plain).font(.title2).fixedSize()
-            .foregroundStyle(colors.scheme == .light ? colors.ink : colors.primary)
+          if allows(.undo) {
+            Button(catalog.text("native.undo")) { self.run(.undo) }
+              .buttonStyle(.plain).font(.title2).fixedSize()
+              .foregroundStyle(colors.scheme == .light ? colors.ink : colors.primary)
+          }
         }
         .fontWeight(.semibold).foregroundStyle(colors.primary)
         .padding(.leading, MailSpacing.l).padding(.trailing, MailSpacing.xl).frame(minHeight: 48)
@@ -304,6 +306,14 @@
     }
     public var selectedMessage: InboxMessage? {
       outgoing?.folder == nil ? model.selected?.message : nil
+    }
+    /// Whether the open message is in Spam or Trash, where Move to Inbox replaces the removals.
+    public var removed: MailboxSelection.Role? {
+      selectedID == nil ? nil : model.removed
+    }
+    /// The message and the role are those the person was offered, which can change under an open menu.
+    public func restore(_ id: MailboxProjection.ID, from role: MailboxSelection.Role) {
+      model.change(.restore, id, removed: role) { [catalog] in announceRestore(catalog) }
     }
     public var pinned: Bool { model.selected.map(isPinned) ?? false }
     func isPinned(_ row: MailboxProjection.Row) -> Bool { pins?.contains(row.pin) == true }
@@ -680,6 +690,7 @@
       case .moveTo: canMoveToArchive || (!model.saving && !destinations.isEmpty)
       case .pin: !pinning && pins != nil && selectedID != nil
       case .spam: model.selected.map(model.canSpam) == true
+      case .restore: model.selected.map(model.canRestore) == true
       case .messageZoom: zoomable
       case .actualSize: zoomable && shownZoom.percent != 100
       case .zoomIn: zoomable && shownZoom.larger != nil
@@ -717,6 +728,8 @@
       case .drafts: outgoing?.folder = .drafts
       case .pin: togglePin()
       case .spam: if let selectedID { model.change(.spam, selectedID) }
+      case .restore:
+        if let selectedID, let removed { restore(selectedID, from: removed) }
       case .messageZoom: showZoom()
       case .zoomIn: zoom = shownZoom.larger?.percent
       case .zoomOut: zoom = shownZoom.smaller?.percent

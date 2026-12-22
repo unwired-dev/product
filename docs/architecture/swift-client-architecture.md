@@ -1729,6 +1729,16 @@ matches only one. Drafts are excluded, including on replay. Microsoft must
 report a Junk folder and IMAP must support moving to a single resolved Junk
 folder. Undo withdraws unsent moves and restores each moved member to its
 original folder or Gmail labels. Undo also checks for newly marked Drafts.
+Mail in Trash or Spam offers Move to Inbox instead, named Not Spam in the
+reader’s More menu (Reply menu on iPhone) for mail in Spam. Not Spam includes the Thread’s other
+messages in Spam and offers Undo, which returns them to Spam but leaves any
+that another client had already moved out. Move to Inbox from Trash moves one
+message and offers none. Both exclude Drafts, including on replay, and report a
+permanent refusal to the initiating window. On iPhone and iPad, which list only
+the Inbox, they appear in the reader when a notification opens such mail. On iPhone the
+reader then closes, which for Not Spam shows the toast with Undo. Microsoft must report an Inbox
+folder and IMAP must support moves
+([#845](https://github.com/unwired-dev/product/issues/845)).
 IMAP keeps a copied message pending while deletion of its source is uncertain.
 The initiating window receives a permanent refusal of either operation even
 if Search changed or closed before the next reconnect.

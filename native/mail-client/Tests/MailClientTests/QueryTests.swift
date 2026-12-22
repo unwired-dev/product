@@ -1117,6 +1117,584 @@ func closingDuringPeerOpenStillRevokesOtherWindows() async throws {
   await window.close()
 }
 
+@Test(arguments: [MailboxSelection.Role.spam, .trash]) func gmailRestoresAfterRelaunch(
+  role: MailboxSelection.Role
+) async throws {
+  let gmail = Gmail(count: 2)
+  await gmail.groupThreads()
+  let first = await gmail.worker()
+  try await first.refresh()
+  let reading = try await first.open(profile: "personal")
+  _ = try await first.folder(role.rawValue, in: reading)
+  await gmail.change(["1", "2"], to: [role.rawValue], event: "labelsAdded")
+  try await first.refresh()
+  await first.close(reading)
+  let window = try SearchCoordinator(
+    account: gmail.scope.account, profile: "personal", workers: [first])
+  let view = MailboxSelection.unified(role)
+  let row = try #require(
+    try await window.project(view).rows.first { $0.message.id == "1" })
+  try await window.select([row.id])
+  for action in [SearchCoordinator.Action.archive, .trash, .spam] {
+    #expect(await !window.offers(action))
+  }
+  #expect(await window.offers(.restore))
+  // Not Spam returns the Thread that Move to Spam took. Trash holds single messages.
+  let count = role == .spam ? 2 : 1
+  let outcome = try await window.apply(.restore)
+  #expect(outcome.changed == count && outcome.hasUndo == (role == .spam))
+  #expect(try await window.project(view).rows.count == 2 - count)
+  #expect(try await window.project(.inboxes).rows.count == count)
+  await window.close()
+
+  // Only the saved document reaches the next launch, which sends each change once.
+  let second = await gmail.worker()
+  let reopened = try SearchCoordinator(
+    account: gmail.scope.account, profile: "personal", workers: [second])
+  #expect(try await reopened.project(.inboxes).rows.count == count)
+  #expect(await gmail.effects == 0)
+  #expect(try await reopened.reconnect().isEmpty)
+  #expect(try await reopened.reconnect().isEmpty)
+  #expect(await gmail.effects == count)
+  #expect(await gmail.state("1") == ["INBOX"])
+  #expect(await gmail.state("2") == (role == .spam ? ["INBOX"] : ["TRASH"]))
+  await reopened.close()
+}
+
+@Test(arguments: [true, false]) func gmailNotSpamUndoReturnsTheThreadToSpam(sent: Bool) async throws
+{
+  let gmail = Gmail(count: 2)
+  await gmail.groupThreads()
+  let worker = await gmail.worker()
+  try await worker.refresh()
+  let window = try SearchCoordinator(
+    account: gmail.scope.account, profile: "personal", workers: [worker])
+  let source = try #require(try await window.project(.inboxes).rows.first)
+  try await window.select([source.id])
+  _ = try await window.apply(.spam)
+  #expect(try await window.reconnect().isEmpty)
+  let effects = await gmail.effects
+  try await open(.spam, on: worker)
+  let row = try #require(try await window.project(.unified(.spam)).rows.first)
+  try await window.select([row.id])
+  #expect(try await window.apply(.restore).hasUndo)
+  if sent {
+    #expect(try await window.reconnect().isEmpty)
+    for id in ["1", "2"] { #expect(await gmail.state(id).contains("INBOX")) }
+  }
+  #expect(try await window.undo().changed == 2)
+  #expect(await !window.canUndo())
+  #expect(try await window.project(.inboxes).rows.isEmpty)
+  #expect(try await window.reconnect().isEmpty)
+  for id in ["1", "2"] {
+    let labels = await gmail.state(id)
+    #expect(labels.contains("SPAM") && !labels.contains("INBOX"))
+  }
+  #expect(await gmail.effects == effects + (sent ? 4 : 0))
+  await window.close()
+}
+
+private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async throws {
+  let inbox = try await worker.open(profile: "personal")
+  _ = try await worker.folder(role.rawValue, in: inbox)
+  await worker.close(inbox)
+}
+
+@Test(arguments: [MailboxSelection.Role.spam, .trash]) func refusedRestoreReturnsTheRowAndReportsIt(
+  role: MailboxSelection.Role
+) async throws {
+  let gmail = Gmail(count: 1)
+  let worker = await gmail.worker()
+  try await worker.refresh()
+  await gmail.change(["1"], to: [role.rawValue], event: "labelsAdded")
+  try await open(role, on: worker)
+  try await worker.refresh()
+  let window = try SearchCoordinator(
+    account: gmail.scope.account, profile: "personal", workers: [worker])
+  let row = try #require(try await window.project(.unified(role)).rows.first)
+  try await window.select([row.id])
+  _ = try await window.apply(.restore)
+  await gmail.failWrite(GmailReply(status: 400, body: ""))
+  #expect(try await window.reconnect() == [gmail.scope: .unavailable])
+  #expect(try await window.project(.inboxes).rows.isEmpty)
+  #expect(try await window.project(.unified(role)).rows.map(\.message.id) == ["1"])
+  #expect(await gmail.state("1") == [role.rawValue])
+
+  await gmail.useCache(true)
+  let offline = try SearchCoordinator(
+    account: gmail.scope.account, profile: "personal", workers: [await gmail.worker()])
+  let saved = try await offline.project(.unified(role))
+  try await offline.select([try #require(saved.rows.first).id])
+  #expect(saved.rows.first.flatMap(saved.removed) == role)
+  #expect(await !offline.offers(.restore))
+  await offline.close()
+  await window.close()
+}
+
+@Test(arguments: [MailboxSelection.Role.spam, .trash]) func restoreRefusesNewDraftsOnReplay(
+  role: MailboxSelection.Role
+) async throws {
+  let gmail = Gmail(count: 1)
+  let worker = await gmail.worker()
+  try await worker.refresh()
+  await gmail.change(["1"], to: [role.rawValue], event: "labelsAdded")
+  try await open(role, on: worker)
+  try await worker.refresh()
+  let window = try SearchCoordinator(
+    account: gmail.scope.account, profile: "personal", workers: [worker])
+  let row = try #require(try await window.project(.unified(role)).rows.first)
+  try await window.select([row.id])
+  _ = try await window.apply(.restore)
+  await gmail.change(["1"], to: [role.rawValue, "DRAFT"], event: "labelsAdded")
+  _ = try await window.reconnect()
+  #expect(await gmail.effects == 0)
+  #expect(await gmail.state("1") == [role.rawValue, "DRAFT"])
+  await window.close()
+
+  for copy in [false, true] {
+    let store = IMAPFixture(choices: ["junk": "Saved"])
+    if copy { await store.useCopy() } else { await store.allowMoves() }
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let inbox = try await worker.open(profile: "personal")
+    let folder = role == .spam ? "Saved" : "Bin"
+    let row = try #require(try await worker.folder(folder, in: inbox).first)
+    try await worker.organize(.restore(from: role.rawValue), row, in: inbox)
+    await store.setFlags(["\\Draft"])
+    try await worker.reconnect()
+    #expect(await store.changes.isEmpty)
+    #expect(try IMAPState.decode(await store.read().document).pending?.isEmpty == true)
+    // The returned row no longer offers a move the server refuses.
+    let window = try SearchCoordinator(
+      account: store.scope.account, profile: "personal", workers: [worker])
+    let kept = try #require(try await window.project(.unified(role)).rows.first)
+    try await window.select([kept.id])
+    #expect(await !window.offers(.restore))
+    await window.close()
+    await worker.close(inbox)
+  }
+}
+
+@Test(.timeLimit(.minutes(1))) func discardingARefusedNotSpamCancelsItsUndo() async throws {
+  let gmail = Gmail(count: 1)
+  let worker = await gmail.worker()
+  try await worker.refresh()
+  await gmail.change(["1"], to: ["SPAM"], event: "labelsAdded")
+  try await open(.spam, on: worker)
+  try await worker.refresh()
+  let window = try SearchCoordinator(
+    account: gmail.scope.account, profile: "personal", workers: [worker])
+  let row = try #require(try await window.project(.unified(.spam)).rows.first)
+  try await window.select([row.id])
+  _ = try await window.apply(.restore)
+  await gmail.failWrites(4)
+  #expect(try await window.reconnect() == [gmail.scope: .unavailable])
+  #expect(try await window.undo().changed == 1)
+  for _ in 0..<3 { #expect(try await window.reconnect() == [gmail.scope: .unavailable]) }
+  // Gmail refuses the fifth attempt, and the connection drops before the labels are read again.
+  await gmail.failWrite(.init(status: 400, body: ""))
+  await gmail.duringCommit {
+    await gmail.duringCommit { await gmail.failRequests(.unavailable) }
+  }
+  #expect(try await window.reconnect() == [gmail.scope: .unavailable])
+  let id = try #require(
+    try await window.project(.inboxes).coverage.flatMap(\.changes).first?.token)
+  try await worker.recover(id, .discard)
+  await gmail.failRequests(nil)
+  await gmail.change(["1"], to: ["Label_1"], event: "labelsRemoved")
+  #expect(try await window.reconnect().isEmpty)
+  #expect(await gmail.state("1") == ["Label_1"])
+  await window.close()
+}
+
+@Test func notSpamUndoLeavesMailAnotherClientMoved() async throws {
+  let gmail = Gmail(count: 2)
+  await gmail.groupThreads()
+  let worker = await gmail.worker()
+  try await worker.refresh()
+  await gmail.change(["1", "2"], to: ["SPAM"], event: "labelsAdded")
+  try await open(.spam, on: worker)
+  try await worker.refresh()
+  let window = try SearchCoordinator(
+    account: gmail.scope.account, profile: "personal", workers: [worker])
+  let row = try #require(try await window.project(.unified(.spam)).rows.first)
+  try await window.select([row.id])
+  #expect(try await window.apply(.restore).changed == 2)
+  await gmail.change(["2"], to: ["Label_1"], event: "labelsRemoved")
+  #expect(try await window.reconnect().isEmpty)
+  #expect(await gmail.state("1") == ["INBOX"])
+  #expect(try await window.undo().changed == 1)
+  #expect(try await window.reconnect().isEmpty)
+  #expect(await gmail.state("1") == ["SPAM"])
+  #expect(await gmail.state("2") == ["Label_1"])
+  await window.close()
+}
+
+@Test(arguments: [3, 30] as [UInt32]) func imapNotSpamUndoLeavesMailAnotherClientMoved(
+  gone: UInt32
+) async throws {
+  let store = IMAPFixture(choices: ["junk": "Saved"])
+  await store.allowMoves()
+  let worker = MailboxWorker(mailbox: store, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  _ = try await worker.folder("Saved", in: inbox)
+  let base = await store.read()
+  var state = try IMAPState.decode(base.document)
+  let index = try #require(state.mailboxes.firstIndex { $0.name == "Saved" })
+  let first = try #require(state.mailboxes[index].cache.messages.first)
+  var second = IMAPState.Message(
+    id: "9.30.Saved", folder: "Saved", uidValidity: 9, uid: 30, sender: first.sender,
+    address: first.address, subject: first.subject, preview: first.preview,
+    receivedAt: first.receivedAt, unread: first.unread)
+  second.messageID = "<second@example.org>"
+  second.thread = first.thread
+  state.mailboxes[index].cache.messages.append(second)
+  _ = try await store.commit(
+    document: state.encoded(over: base.document), expectedRevision: base.revision)
+
+  let window = try SearchCoordinator(
+    account: store.scope.account, profile: "personal", workers: [worker])
+  let row = try #require(try await window.project(.unified(.spam)).rows.first)
+  try await window.select([row.id])
+  #expect(try await window.apply(.restore).changed == 2)
+  await store.expunge(gone, in: "Saved")
+  // IMAP reports the message it no longer finds. The other one still moves.
+  #expect(try await window.reconnect() == [store.scope: .unavailable])
+  let kept = gone == 3 ? 30 : 3
+  #expect(await store.moved == ["\(kept) Saved -> INBOX"])
+  #expect(await window.canUndo())
+  #expect(try await window.undo().changed == 1)
+  #expect(try await window.reconnect().isEmpty)
+  #expect(await store.moved == ["\(kept) Saved -> INBOX", "4 INBOX -> Saved"])
+  await window.close()
+  await worker.close(inbox)
+}
+
+@Test(arguments: [true, false]) func notSpamUndoFollowsAnInterruptedMove(
+  replyLost: Bool
+) async throws {
+  let gmail = Gmail(count: 1)
+  let worker = await gmail.worker()
+  try await worker.refresh()
+  await gmail.change(["1"], to: ["SPAM"], event: "labelsAdded")
+  try await open(.spam, on: worker)
+  try await worker.refresh()
+  let window = try SearchCoordinator(
+    account: gmail.scope.account, profile: "personal", workers: [worker])
+  let row = try #require(try await window.project(.unified(.spam)).rows.first)
+  try await window.select([row.id])
+  _ = try await window.apply(.restore)
+  if replyLost { await gmail.loseReply() } else { await gmail.failWrites(1) }
+  #expect(try await window.reconnect() == [gmail.scope: .unavailable])
+  if replyLost {
+    // The move had reached Gmail, so its Undo outlives the lost reply.
+    #expect(try await window.reconnect().isEmpty)
+    #expect(await gmail.state("1") == ["INBOX"])
+    #expect(try await window.undo().changed == 1)
+  } else {
+    // The move never happened. Undoing it must not report mail another client has filed since.
+    #expect(try await window.undo().changed == 1)
+    await gmail.change(["1"], to: ["Label_1"], event: "labelsRemoved")
+  }
+  #expect(try await window.reconnect().isEmpty)
+  #expect(await gmail.state("1") == [replyLost ? "SPAM" : "Label_1"])
+  await window.close()
+}
+
+@Test func imapDraftsFolderChosenAsJunkOffersNoRestore() async throws {
+  let store = IMAPFixture(choices: ["junk": "Filed"])
+  await store.allowMoves()
+  let worker = MailboxWorker(mailbox: store, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  _ = try await worker.folder("Filed", in: inbox)
+  await store.markFiledAsDrafts()
+  try await worker.refresh(allowBackfill: { false })
+  let window = try SearchCoordinator(
+    account: store.scope.account, profile: "personal", workers: [worker])
+  let row = try #require(try await window.project(.unified(.spam)).rows.first)
+  try await window.select([row.id])
+  #expect(await !window.offers(.restore))
+  let filed = try #require(try await worker.folder("Filed", in: inbox).first)
+  await #expect(throws: MailboxFailure.invalidated) {
+    try await worker.organize(.restore(from: "SPAM"), filed, in: inbox)
+  }
+  await window.close()
+  await worker.close(inbox)
+}
+
+@Test(arguments: [false, true]) func imapRestoreRefusesAFolderThatLostItsRole(
+  copy: Bool
+) async throws {
+  let store = IMAPFixture(choices: ["junk": "Saved"])
+  if copy { await store.useCopy() } else { await store.allowMoves() }
+  let worker = MailboxWorker(mailbox: store, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  let row = try #require(try await worker.folder("Saved", in: inbox).first)
+  try await worker.organize(.restore(from: "SPAM"), row, in: inbox)
+  // The server's own Spam folder replaces the chosen one before the queue runs.
+  await store.markFiled(as: "\\Junk")
+  try await worker.reconnect()
+  #expect(await store.changes.isEmpty)
+  #expect(try IMAPState.decode(await store.read().document).pending?.isEmpty == true)
+  #expect(await worker.takeRefusal(in: inbox))
+  await worker.close(inbox)
+}
+
+@Test(arguments: [false, true]) func imapNotSpamUndoRefusesAFolderThatLostItsRole(
+  copy: Bool
+) async throws {
+  let store = IMAPFixture(choices: ["junk": "Saved"])
+  await store.allowMoves()
+  let worker = MailboxWorker(mailbox: store, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  let row = try #require(try await worker.folder("Saved", in: inbox).first)
+  let undo = try #require(try await worker.organize(.restore(from: "SPAM"), row, in: inbox))
+  try await worker.reconnect()
+  let changes = await store.changes
+  #expect(changes == ["move"])
+  if copy { await store.useCopy() }
+  try await worker.undo(undo, in: inbox)
+  await store.markFiled(as: "\\Junk")
+  try await worker.reconnect()
+  #expect(await store.changes == changes)
+  #expect(try IMAPState.decode(await store.read().document).pending?.isEmpty == true)
+  #expect(await worker.takeRefusal(in: inbox))
+  await worker.close(inbox)
+}
+
+@Test func imapRestoreFromAnOrdinaryFolderNeedsNoRole() async throws {
+  let store = IMAPFixture()
+  await store.allowMoves()
+  let worker = MailboxWorker(mailbox: store, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  let row = try #require(try await worker.folder("Filed", in: inbox).first)
+  try await worker.organize(.restore(from: "ARCHIVED"), row, in: inbox)
+  try await worker.reconnect()
+  #expect(await store.changes == ["move"])
+  await worker.close(inbox)
+}
+
+@Test func queuedMoveToInboxLeavesMailAnotherClientMoved() async throws {
+  let gmail = Gmail(count: 1)
+  let worker = await gmail.worker()
+  try await worker.refresh()
+  await gmail.change(["1"], to: ["TRASH"], event: "labelsAdded")
+  try await open(.trash, on: worker)
+  try await worker.refresh()
+  let window = try SearchCoordinator(
+    account: gmail.scope.account, profile: "personal", workers: [worker])
+  let row = try #require(try await window.project(.unified(.trash)).rows.first)
+  try await window.select([row.id])
+  _ = try await window.apply(.restore)
+  await gmail.change(["1"], to: ["SPAM"], event: "labelsAdded")
+  #expect(try await window.reconnect().isEmpty)
+  #expect(await gmail.effects == 0)
+  #expect(await gmail.state("1") == ["SPAM"])
+  await window.close()
+}
+
+@Test func imapMoveToInboxNeverTurnsIntoNotSpam() async throws {
+  let store = IMAPFixture()
+  await store.allowMoves()
+  await store.markFiled(as: "\\Trash")
+  let worker = MailboxWorker(mailbox: store, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  _ = try await worker.folder("Filed", in: inbox)
+  let window = try SearchCoordinator(
+    account: store.scope.account, profile: "personal", workers: [worker])
+  let filed = MailboxSelection.folder(connection: "imap", name: "Filed")
+  let offered = try #require(try await window.project(filed).rows.first)
+  // The folder becomes Spam while the command waits. The message stays where it was.
+  await store.markFiled(as: "\\Junk")
+  try await worker.refresh(allowBackfill: { false })
+  _ = try await window.project(filed)
+  await #expect(throws: MailboxFailure.invalidated) {
+    try await window.apply(.restore, to: offered, removed: .trash) {}
+  }
+  #expect(try await window.reconnect().isEmpty)
+  #expect(await store.changes.isEmpty)
+  await window.close()
+  await worker.close(inbox)
+}
+
+@Test(.timeLimit(.minutes(1))) func discardingAnUncertainNotSpamKeepsMailFiledSince()
+  async throws
+{
+  let gmail = Gmail(count: 1)
+  let worker = await gmail.worker()
+  try await worker.refresh()
+  await gmail.change(["1"], to: ["SPAM"], event: "labelsAdded")
+  try await open(.spam, on: worker)
+  try await worker.refresh()
+  let window = try SearchCoordinator(
+    account: gmail.scope.account, profile: "personal", workers: [worker])
+  let row = try #require(try await window.project(.unified(.spam)).rows.first)
+  try await window.select([row.id])
+  _ = try await window.apply(.restore)
+  await gmail.failWrites(5)
+  #expect(try await window.reconnect() == [gmail.scope: .unavailable])
+  #expect(try await window.undo().changed == 1)
+  for _ in 0..<4 { #expect(try await window.reconnect() == [gmail.scope: .unavailable]) }
+  await gmail.failRequests(.unavailable)
+  let id = try #require(
+    try await window.project(.inboxes).coverage.flatMap(\.changes).first?.token)
+  try await worker.recover(id, .discard)
+  await gmail.failRequests(nil)
+  await gmail.change(["1"], to: ["Label_1"], event: "labelsRemoved")
+  #expect(try await window.reconnect().isEmpty)
+  #expect(await gmail.state("1") == ["Label_1"])
+  await window.close()
+}
+
+@Test func imapFolderForBothTrashAndSpamOffersNoRestore() async throws {
+  let store = IMAPFixture(choices: ["junk": "Filed"])
+  await store.allowMoves()
+  let worker = MailboxWorker(mailbox: store, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  let row = try #require(try await worker.folder("Filed", in: inbox).first)
+  try await worker.organize(.restore(from: "SPAM"), row, in: inbox)
+  // The server marks the chosen Spam folder as Trash before the queue runs.
+  await store.markFiled(as: "\\Trash")
+  try await worker.reconnect()
+  #expect(await store.changes.isEmpty)
+  #expect(await worker.takeRefusal(in: inbox))
+  try await worker.refresh(allowBackfill: { false })
+  let window = try SearchCoordinator(
+    account: store.scope.account, profile: "personal", workers: [worker])
+  let filed = MailboxSelection.folder(connection: "imap", name: "Filed")
+  let kept = try #require(try await window.project(filed).rows.first)
+  try await window.select([kept.id])
+  #expect(await !window.offers(.restore))
+  await window.close()
+  await worker.close(inbox)
+}
+
+@Test func moveToInboxNeverTurnsIntoNotSpam() async throws {
+  let gmail = Gmail(count: 1)
+  let worker = await gmail.worker()
+  try await worker.refresh()
+  await gmail.change(["1"], to: ["TRASH"], event: "labelsAdded")
+  try await open(.trash, on: worker)
+  try await worker.refresh()
+  let window = try SearchCoordinator(
+    account: gmail.scope.account, profile: "personal", workers: [worker])
+  let offered = try #require(try await window.project(.unified(.trash)).rows.first)
+  await gmail.change(["1"], to: ["SPAM"], event: "labelsAdded")
+  try await open(.spam, on: worker)
+  try await worker.refresh()
+  _ = try await window.project(.unified(.spam))
+  await #expect(throws: MailboxFailure.invalidated) {
+    try await window.apply(.restore, to: offered, removed: .trash) {}
+  }
+  #expect(try await window.reconnect().isEmpty)
+  #expect(await gmail.effects == 0)
+  await window.close()
+}
+
+@Test func imapInboxForDraftsOffersNoRestore() async throws {
+  let store = IMAPFixture()
+  await store.allowMoves()
+  await store.markInbox(as: "\\Drafts")
+  let worker = MailboxWorker(mailbox: store, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  _ = try await worker.folder("Bin", in: inbox)
+  let window = try SearchCoordinator(
+    account: store.scope.account, profile: "personal", workers: [worker])
+  let row = try #require(try await window.project(.unified(.trash)).rows.first)
+  try await window.select([row.id])
+  #expect(await !window.offers(.restore))
+  await window.close()
+  await worker.close(inbox)
+}
+
+@Test func imapHistoryKeepsTheDraftStatusOfARefusedRestore() async throws {
+  let store = IMAPFixture(choices: ["junk": "Filed"])
+  await store.allowMoves()
+  let worker = MailboxWorker(mailbox: store, profile: "personal")
+  try await worker.refresh()
+  let inbox = try await worker.open(profile: "personal")
+  let row = try #require(try await worker.historyPage(0, in: inbox, folder: "Filed").first)
+  let cached = try IMAPState.decode(await store.read().document).cache("Filed")
+  #expect(cached?.messages.isEmpty != false)
+  try await worker.organize(.restore(from: "SPAM"), row, in: inbox)
+  await store.setFlags(["\\Draft"])
+  try await worker.reconnect()
+  #expect(await store.changes.isEmpty)
+  let kept = try #require(try await worker.historyPage(0, in: inbox, folder: "Filed").first)
+  #expect(kept.message.draft == true)
+  await #expect(throws: MailboxFailure.invalidated) {
+    try await worker.organize(.restore(from: "SPAM"), kept, in: inbox)
+  }
+  let state = try IMAPState.decode(await store.read().document)
+  #expect(state.pending?.isEmpty == true && state.relocations == nil)
+  await worker.close(inbox)
+}
+
+@Test(arguments: ["\\Junk", "\\Trash"]) func imapInboxWithARemovalRoleOffersNoRestore(
+  attribute: String
+) async throws {
+  let store = IMAPFixture()
+  await store.allowMoves()
+  await store.markInbox(as: attribute)
+  let worker = MailboxWorker(mailbox: store, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let window = try SearchCoordinator(
+    account: store.scope.account, profile: "personal", workers: [worker])
+  let row = try #require(try await window.project(.inboxes).rows.first)
+  try await window.select([row.id])
+  #expect(await !window.offers(.restore))
+  await window.close()
+}
+
+@Test(arguments: [MailboxSelection.Role.spam, .trash]) func imapRestoresFromTheServersFolder(
+  role: MailboxSelection.Role
+) async throws {
+  let store = IMAPFixture(choices: ["junk": "Saved"])
+  await store.allowMoves()
+  let worker = MailboxWorker(mailbox: store, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let folder = role == .spam ? "Saved" : "Bin"
+  let inbox = try await worker.open(profile: "personal")
+  _ = try await worker.folder(folder, in: inbox)
+  await worker.close(inbox)
+  let window = try SearchCoordinator(
+    account: store.scope.account, profile: "personal", workers: [worker])
+  let row = try #require(try await window.project(.unified(role)).rows.first)
+  try await window.select([row.id])
+  #expect(await window.offers(.restore))
+  let outcome = try await window.apply(.restore)
+  #expect(outcome.changed == 1 && outcome.hasUndo == (role == .spam))
+  #expect(try await window.project(.unified(role)).rows.isEmpty)
+  #expect(try await window.reconnect().isEmpty)
+  #expect(await store.moved == ["3 \(folder) -> INBOX"])
+  if role == .spam {
+    #expect(try await window.undo().changed == 1)
+    #expect(try await window.reconnect().isEmpty)
+    #expect(await store.moved == ["3 Saved -> INBOX", "4 INBOX -> Saved"])
+  }
+  await window.close()
+
+  await store.moves(false)
+  try await worker.refresh(allowBackfill: { false })
+  let reopened = try await worker.open(profile: "personal")
+  _ = try await worker.folder(folder, in: reopened)
+  await worker.close(reopened)
+  let still = try SearchCoordinator(
+    account: store.scope.account, profile: "personal", workers: [worker])
+  let other = try #require(try await still.project(.unified(role)).rows.first)
+  try await still.select([other.id])
+  #expect(await !still.offers(.restore))
+  await still.close()
+}
+
 @Test func imapConversationKeepsIndividualPinsAndTrashRole() async throws {
   let store = IMAPFixture()
   let worker = MailboxWorker(mailbox: store, profile: "personal")
@@ -1190,6 +1768,40 @@ func closingDuringPeerOpenStillRevokesOtherWindows() async throws {
     await store.close()
   }
 
+  @Test(arguments: [MailboxSelection.Role.spam, .trash]) func graphRefusedRestoreKeepsTheFolder(
+    role: MailboxSelection.Role
+  ) async throws {
+    let store = try Outlook(junk: true)
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let inbox = try await worker.open(profile: "personal")
+    var updates = inbox.snapshots.makeAsyncIterator()
+    let row = try #require(await updates.next()?.rows.first)
+    try await worker.organize(role == .spam ? .spam : .trash, row, in: inbox)
+    try await worker.reconnect()
+    let removed = try #require(
+      try await worker.folder(role.rawValue, in: inbox).first { $0.message.id == row.message.id })
+    try await worker.organize(.restore(from: role.rawValue), removed, in: inbox)
+    try await store.command("draft")
+    // The connection drops after the refusal is saved, before the folder is read again.
+    await store.raceCommit {
+      await store.raceRead("parentFolderId") { throw MailboxFailure.unavailable }
+    }
+    await #expect(throws: MailboxFailure.unavailable) { try await worker.reconnect() }
+    try await worker.reconnect()
+    #expect(await store.writes == 1)
+    let state = try InboxState.decode(
+      await store.read().document, owner: MailboxOwner(store.scope, profile: "personal"),
+      graph: true)
+    #expect(state.pending?.isEmpty == true)
+    let kept = state.views?.first { $0.label == role.rawValue }?.messages.first {
+      $0.id == row.message.id
+    }
+    #expect(kept?.isDraft == true && kept?.inView(role.rawValue) == true)
+    await worker.close(inbox)
+    await store.close()
+  }
+
   @Test func graphSpamUndoUsesTheOriginalFolder() async throws {
     let store = try Outlook(junk: true)
     let worker = MailboxWorker(mailbox: store, profile: "personal")
@@ -1209,6 +1821,39 @@ func closingDuringPeerOpenStillRevokesOtherWindows() async throws {
     #expect(
       try await worker.folder("ARCHIVE", in: inbox).contains { $0.message.id == row.message.id })
     await worker.close(inbox)
+    await store.close()
+  }
+
+  @Test(arguments: [MailboxSelection.Role.spam, .trash]) func graphRestoresToTheInbox(
+    role: MailboxSelection.Role
+  ) async throws {
+    let store = try Outlook(junk: true)
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let window = try SearchCoordinator(
+      account: store.scope.account, profile: "personal", workers: [worker])
+    let first = try #require(try await window.project(.inboxes).rows.first)
+    try await window.select([first.id])
+    let removed = try await window.apply(role == .spam ? .spam : .trash).changed
+    #expect(try await window.reconnect().isEmpty)
+    let inbox = try await worker.open(profile: "personal")
+    _ = try await worker.folder(role.rawValue, in: inbox)
+    await worker.close(inbox)
+    let rows = try await window.project(.unified(role)).rows
+    #expect(rows.count == removed)
+    let row = try #require(rows.first { $0.message.id == first.message.id })
+    try await window.select([row.id])
+    let outcome = try await window.apply(.restore)
+    #expect(outcome.changed == removed && outcome.hasUndo == (role == .spam))
+    #expect(try await window.reconnect().isEmpty)
+    #expect(try await window.project(.inboxes).rows.contains { $0.message.id == row.message.id })
+    #expect(try await window.project(.unified(role)).rows.isEmpty)
+    if role == .spam {
+      #expect(try await window.undo().changed == removed)
+      #expect(try await window.reconnect().isEmpty)
+      #expect(try await window.project(.unified(role)).rows.count == removed)
+    }
+    await window.close()
     await store.close()
   }
 
@@ -2108,6 +2753,57 @@ func closingDuringPeerOpenStillRevokesOtherWindows() async throws {
     // Undo reaches Gmail after the list shows it.
     while await gmail.state(selected.message).contains("SPAM") { await Task.yield() }
     #expect(await gmail.state(selected.message).contains("INBOX"))
+  }
+
+  @Test(.timeLimit(.minutes(1)), arguments: [MailboxSelection.Role.spam, .trash]) @MainActor
+  func macRestoresTheOpenMessage(role: MailboxSelection.Role) async throws {
+    let gmail = Gmail(count: 1)
+    let worker = await gmail.worker()
+    try await worker.refresh()
+    await gmail.change(["1"], to: [role.rawValue], event: "labelsAdded")
+    try await open(role, on: worker)
+    try await worker.refresh()
+    let home = InboxConnection(address: "home@example.org", worker: worker) {}
+    let inbox = try #require(MacInbox(profile: "personal", connections: [home]))
+    inbox.go(.unified(role))
+    let watch = Task { await inbox.observe() }
+    defer { watch.cancel() }
+    try await waitFor { inbox.model.snapshot?.rows.count == 1 }
+    #expect(inbox.removed == nil && !inbox.allows(.restore))
+    inbox.run(.nextMessage)
+    #expect(inbox.removed == role && inbox.allows(.restore))
+    #expect(!inbox.allows(.archive) && !inbox.allows(.delete) && !inbox.allows(.spam))
+    inbox.run(.restore)
+    try await waitUntil { await gmail.state("1") == ["INBOX"] }
+    try await waitFor { !inbox.model.saving && inbox.model.snapshot?.rows.isEmpty == true }
+    #expect(inbox.model.lastChange == .restore && inbox.allows(.undo) == (role == .spam))
+    #expect(inbox.model.confirmsRestore)
+    guard role == .spam else { return }
+    inbox.run(.undo)
+    try await waitUntil { await gmail.state("1") == ["SPAM"] }
+    try await waitFor { inbox.model.snapshot?.rows.count == 1 && !inbox.allows(.undo) }
+  }
+
+  @Test(.timeLimit(.minutes(1))) @MainActor func macRefusedRestoreIsNotConfirmed() async throws {
+    let gmail = Gmail(count: 1)
+    let worker = await gmail.worker()
+    try await worker.refresh()
+    await gmail.change(["1"], to: ["TRASH"], event: "labelsAdded")
+    try await open(.trash, on: worker)
+    try await worker.refresh()
+    let home = InboxConnection(address: "home@example.org", worker: worker) {}
+    let inbox = try #require(MacInbox(profile: "personal", connections: [home]))
+    inbox.go(.unified(.trash))
+    let watch = Task { await inbox.observe() }
+    defer { watch.cancel() }
+    try await waitFor { inbox.model.snapshot?.rows.count == 1 }
+    inbox.run(.nextMessage)
+    await gmail.failWrite(GmailReply(status: 400, body: ""))
+    inbox.run(.restore)
+    try await waitFor { !inbox.model.saving && inbox.model.actionFailed }
+    #expect(!inbox.model.confirmsRestore && inbox.model.snapshot?.rows.count == 1)
+    await inbox.model.reconnect()
+    #expect(!inbox.model.actionFailed && !inbox.model.confirmsRestore)
   }
 
   @Test(.timeLimit(.minutes(1))) @MainActor func macShowsAndCopiesTheExactSource() async throws {

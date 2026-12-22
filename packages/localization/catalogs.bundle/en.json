@@ -89,6 +89,7 @@
       "archive": "Archived",
       "trash": "Moved to Trash",
       "spam": "Moved to Spam",
+      "restore": "Moved to Inbox",
       "move": "Moved",
       "toggleRead": "Read Status Changed"
     },
