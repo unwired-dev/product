@@ -14,7 +14,7 @@ struct Phrases: Sendable {
     strong.count(where: text.contains) * 2 + weak.count(where: text.contains)
   }
 
-  /// Lowercase words without diacritics, each after one space, with every number as 0.
+  /// Lowercase words without diacritics, each between spaces, with every number as 0.
   static func normalized(_ value: String) -> String {
     var result = " "
     for scalar in value.folding(
@@ -28,6 +28,7 @@ struct Phrases: Sendable {
         result.append(" ")
       }
     }
+    if result.last != " " { result.append(" ") }
     return result
   }
 

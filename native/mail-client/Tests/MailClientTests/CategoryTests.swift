@@ -42,12 +42,14 @@ private let receipt = (from: "Blue Fern <orders@bluefern.example>", subject: "Yo
     "14", from: "me@example.org", subject: "Lunch on Friday?", labels: ["SENT", "Label_2"])
   await gmail.deliver(
     "15", from: "me@example.org", subject: "Note to self", labels: ["SENT", "INBOX", "UNREAD"])
+  // A shared mailbox is no person, and nothing here says what it sent.
+  await gmail.deliver("16", from: "Info <info@bluefern.example>", subject: "An update")
   // Old mail that returns to the Inbox is not new.
   await gmail.change(["2"], to: ["INBOX", "UNREAD"], event: "messagesAdded")
   try await first.refresh(allowBackfill: { false })
   let expected: [String: Set<SystemCategory>] = [
     "1": [], "2": [], "3": [], "4": [], "11": [.orders], "12": [.people],
-    "13": [.flights, .orders], "15": [],
+    "13": [.flights, .orders], "15": [], "16": [],
   ]
   #expect(categories(try await inbox(first)) == expected)
   #expect(try await !#require(gmail.categories().document).contains(#""14""#))
@@ -55,6 +57,26 @@ private let receipt = (from: "Blue Fern <orders@bluefern.example>", subject: "Yo
   await gmail.failRequests(.unavailable)
   #expect(categories(try await inbox(worker(gmail))) == expected)
   #expect(await gmail.bodyRequests == 0)
+}
+
+@Test func aCorrectionBeforeTheFirstSyncLeavesOlderMailUncategorized() async throws {
+  let gmail = Gmail(count: 1)
+  await gmail.deliver("4", from: receipt.from, subject: receipt.subject)
+  try await worker(gmail).refresh(allowBackfill: { false })
+  await gmail.forgetCategories()
+  let offline = MailboxWorker(mailbox: gmail, profile: "personal", now: { 0 })
+  let window = try SearchCoordinator(
+    account: offline.scope.account, profile: "personal", workers: [offline])
+  let row = try #require(try await window.project(.inboxes).rows.first { $0.message.id == "1" })
+  try await window.correct(row.id, to: [.orders])
+
+  // The receipt arrived after the correction, but before this first synchronization.
+  let next = worker(gmail)
+  try await next.refresh(allowBackfill: { false })
+  #expect(categories(try await inbox(next)) == ["1": [.orders], "4": []])
+  await gmail.deliver("11", from: receipt.from, subject: receipt.subject)
+  try await next.refresh(allowBackfill: { false })
+  #expect(categories(try await inbox(next))["11"] == [.orders])
 }
 
 @Test func readsOnlyASavedBodyWhenTheRestIsNotEnough() async throws {

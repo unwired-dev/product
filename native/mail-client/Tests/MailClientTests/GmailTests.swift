@@ -74,6 +74,8 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategoryStore
   private var failCategories = false
   func failNextCategoryCommit() { failCategories = true }
   private var categoryFile: (revision: Int, document: String?) = (0, nil)
+  /// Leaves a mailbox saved before Categories existed.
+  func forgetCategories() { categoryFile = (0, nil) }
   func categories() throws(MailboxFailure) -> (revision: Int, document: String?) {
     guard !locked else { throw .locked }
     return categoryFile

@@ -39,8 +39,9 @@ struct CategoryAssignments: Codable {
   }
 
   var version = 1
-  /// New-Mail-Only Categorization: mail received before this stays Uncategorized.
-  let since: String
+  /// New-Mail-Only Categorization: mail received before this stays Uncategorized. Nil until the
+  /// first synchronization, which a correction can precede.
+  var since: String?
   var messages = [String: Assignment]()
   /// The saved history pages that hold no more mail to categorize. Their content never changes.
   var pages = Set<String>()
@@ -105,8 +106,8 @@ extension MailboxWorker {
         let saved = try await readAssignments(from: store)
         if let value = saved.value { assignments = (saved.revision, value) }
       }
-      if assignments == nil, let since {
-        try await updateAssignments(in: store, since: since) { _ in }
+      if let since, assignments?.value.since == nil {
+        try await updateAssignments(in: store) { $0.since = $0.since ?? since }
       }
       // Opening a window categorizes nothing, so it leaves a failed pass reported.
       if since != nil { categoryFailure = nil }
@@ -122,11 +123,11 @@ extension MailboxWorker {
     let known = (assignments?.revision, categoryFailure)
     do {
       try await followMoves(published, in: store)
-      guard let saved = assignments?.value else { return }
+      guard let saved = assignments?.value, let since = saved.since else { return }
       let bodies = bodySaves
       var found = [String: Set<SystemCategory>](), waiting = Set<String>()
       let mail = try await arrivals(
-        in: published, since: saved.since, read: saved.pages.union(awaitingBody))
+        in: published, since: since, read: saved.pages.union(awaitingBody))
       for message in mail.messages
       where saved.messages[message.id] == nil && found[message.id] == nil
         && !waiting.contains(message.id)
@@ -142,7 +143,7 @@ extension MailboxWorker {
       let done = Set(mail.pages.keys).subtracting(open)
       if !found.isEmpty || !done.isEmpty {
         let names = published.historyNames ?? []
-        try await updateAssignments(in: store, since: saved.since) { value in
+        try await updateAssignments(in: store) { value in
           for (id, categories) in found where value.messages[id] == nil {
             value.messages[id] = .init(system: categories)
           }
@@ -244,7 +245,7 @@ extension MailboxWorker {
       searched = coverage.failedFolders.isEmpty
     }
     if moves.contains(where: { saved.messages[$0.from] != nil }) {
-      try await updateAssignments(in: store, since: saved.since) { value in
+      try await updateAssignments(in: store) { value in
         for (id, target) in moves { value.move(id, to: target) }
       }
     }
@@ -280,7 +281,7 @@ extension MailboxWorker {
   {
     try validate(row, in: inbox)
     guard let store = mailbox as? any CategoryStore else { throw MailboxFailure.unavailable }
-    try await updateAssignments(in: store, since: timestamp()) {
+    try await updateAssignments(in: store) {
       $0.correct(
         row.message.id, row.assignment, to: categories, messageID: row.imap?.messageID)
     }
@@ -306,7 +307,7 @@ extension MailboxWorker {
 
   // Reapplies the change to the document that won a conflict.
   private func updateAssignments(
-    in store: any CategoryStore, since: String, _ change: (inout CategoryAssignments) -> Void
+    in store: any CategoryStore, _ change: (inout CategoryAssignments) -> Void
   ) async throws {
     try await assignmentChanges.run {
       var base: (revision: Int, value: CategoryAssignments?)
@@ -316,7 +317,7 @@ extension MailboxWorker {
         base = try await readAssignments(from: store)
       }
       for conflicts in 0...2 {
-        var next = base.value ?? CategoryAssignments(since: since)
+        var next = base.value ?? CategoryAssignments()
         change(&next)
         let document = String(decoding: try JSONEncoder().encode(next), as: UTF8.self)
         do {
