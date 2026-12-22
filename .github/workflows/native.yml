@@ -158,7 +158,7 @@ jobs:
           echo "GEM_PATH=$RUNNER_TEMP/native-gems:$(ruby -e 'puts Gem.path.join(":")')" >> "$GITHUB_ENV"
           echo "RUBY=$(command -v ruby)" >> "$GITHUB_ENV"
       - name: Check storage runner failure handling
-        run: node --test scripts/private-inbox-runner.test.mjs scripts/native-build-lock.test.mjs
+        run: node --test scripts/private-inbox-runner.test.mjs scripts/imap-fixture.test.mjs scripts/native-build-lock.test.mjs
       - name: Verify native encryption and credential removal
         # The runner caps verification at 50 minutes. Leave time for cleanup here
         # and for evidence upload before the 75-minute job deadline (#4540).

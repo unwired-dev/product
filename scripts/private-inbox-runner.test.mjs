@@ -30,6 +30,18 @@ const empty = [`◇ Test run started.\n${summary(0)}`, 0];
 const credential = 'synthetic = $ !\nwith a second line';
 const stalled = ['Writing result bundle at path', null];
 const running = '◇ Test run started.\n◇ Test checksStorage() started.';
+const frozen = `${running}
+StorageHost did not run for 225 seconds
+✘ Test checksStorage() recorded an issue: Time limit was exceeded: 120.000 seconds${'\n✔ Test later() passed.'.repeat(60)}`;
+const assertFreezeKept = ([first], output, progress) => {
+  if (first?.[0] === frozen) {
+    assert.match(
+      output,
+      /StorageHost did not run for 225 seconds[^]*Time limit was exceeded/u,
+    );
+    assert.match(progress, /test-1 StorageHost did not run for 225 seconds/u);
+  }
+};
 for (const [name, builds, runs, expectedExit, hangBoot, denial] of [
   ['bounds a stalled boot and deletes its simulator', [''], [], 1, true],
   ['replaces a stalled session once', [''], [stalled, success], 0],
@@ -70,6 +82,27 @@ for (const [name, builds, runs, expectedExit, hangBoot, denial] of [
     1,
     false,
     'shutdown',
+  ],
+  [
+    'replaces a simulator that stopped running the tests and keeps their failure',
+    [''],
+    [[frozen, 65], success],
+    0,
+  ],
+  [
+    'fails after two frozen simulators',
+    [''],
+    [
+      [frozen, 65],
+      [frozen, 65],
+    ],
+    1,
+  ],
+  [
+    'does not retry a test that timed out while its process ran',
+    [''],
+    [[frozen.replace(/^StorageHost.*\n/mu, ''), 65]],
+    1,
   ],
   ['rejects an incomplete suite even on exit zero', [''], [[running, 0]], 1],
   ['fails after two stalled sessions', [''], [stalled, stalled], 1],
@@ -315,6 +348,7 @@ if (command === 'node') {
     if (runs[0]?.[1] === 'slow') {
       assert.match(progress, /test-1 test started checksStorage/u);
     }
+    assertFreezeKept(runs, result.stderr, progress);
     const stalls = runs.flatMap(([, code], index) =>
       code === null ? [index + 1] : [],
     );

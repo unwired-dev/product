@@ -797,7 +797,17 @@ the runner reuses the build and tries once more on a new Simulator. The same
 single retry covers a missing testmanagerd socket, a CoreSimulator disconnect
 or a successful exit with zero tests. Swift Testing can print its run banner
 before reporting zero tests. A banner without a completed run, an interruption
-after an individual test starts or a test failure is final.
+after an individual test starts or a test failure is final, except after a
+recorded freeze.
+
+GitHub's hosted Macs sometimes stop running the whole Simulator for minutes
+([#4529](https://github.com/unwired-dev/product/issues/4529)), and tests then fail on
+timeouts of their own. StorageHost keeps a thread that only sleeps, and prints
+`StorageHost did not run for N seconds` when it wakes at least 10 seconds late.
+A test that hangs cannot delay that thread. Shorter pauses are not recorded; the IMAP
+tests wait them out. A run that recorded a freeze on its
+first attempt gets the same single retry. The first attempt's failures stay in
+the job output, `test-1.log` and `result-1.xcresult`.
 
 Simulator setup and Xcode test session startup each have a 12-minute limit.
 If Xcode stalls before the test run starts, the same single retry applies.
@@ -819,7 +829,10 @@ directory and exits without starting another Simulator.
 The Native storage checks job runs the iPhone suite and uploads logs and result
 bundles from `artifacts/private-inbox/` even on failure. Check `progress.log`
 for UTC stage times and the last test name, then inspect the matching
-`test-N.log` and `result-N.xcresult`. If Xcode never finished writing a
+`test-N.log` and `result-N.xcresult`. To place a stall, compare three records:
+`StorageHost did not run` in `progress.log` means the Simulator froze,
+`host did not run` means the Mac itself was held up, and `imap/server.log`
+dates when each fixture connection was accepted, secured, logged in and closed. If Xcode never finished writing a
 bundle, its `Staging` directory may still contain session diagnostics. Run all three hosts for [Swift Gmail qualification](architecture/swift-client-architecture.md#gmail-beta-qualification).
 
 The existing mobile XCTest journey now marks a message read, terminates the app,
