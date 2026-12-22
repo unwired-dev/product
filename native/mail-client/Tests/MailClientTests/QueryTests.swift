@@ -297,51 +297,10 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   await worker.close(inbox)
 }
 
-// Gmail is not asked before its deadline, so only the saved mailbox can tell this window.
-@Test(.timeLimit(.minutes(1))) func aRemovalBeforeTheSourceWindowOpensStillClosesIt() async throws {
-  let gmail = Gmail(count: 1, account: "removed-before-source")
-  let worker = MailboxWorker(mailbox: gmail, profile: "personal", now: { 0 })
-  try await worker.refresh(allowBackfill: { false })
-  let inbox = try await worker.open(profile: "personal")
-  var updates = inbox.snapshots.makeAsyncIterator()
-  let message = try #require(await updates.next()?.rows.first?.message)
-  await worker.close(inbox)
-  let limit = MailboxFailure.gmailLimit(until: 60_000)
-  await gmail.refuseSource(limit)
-  await #expect(throws: limit) { try await worker.source(of: message) }
-  await gmail.removeDevice()
-  let removals = worker.revocations()
-  await #expect(throws: MailboxFailure.deviceRevoked) { try await worker.source(of: message) }
-  #expect(await gmail.sourceReads == 1)
-  #expect(await removals.contains { true })
-}
-
-enum RemovalFinder: CaseIterable { case refresh, download, backfill, change }
-
-@Test(.timeLimit(.minutes(1)), arguments: RemovalFinder.allCases)
-func aRemovedDeviceClosesTheLastSourceWindow(foundBy finder: RemovalFinder) async throws {
-  let gmail = Gmail(count: 1, account: "source-removed-\(finder)")
-  let worker = await gmail.worker()
-  try await worker.refresh(allowBackfill: { false })
-  let inbox = try await worker.open(profile: "personal")
-  var updates = inbox.snapshots.makeAsyncIterator()
-  let row = try #require(await updates.next()?.rows.first)
-  if finder == .change { _ = try await worker.archive(row, in: inbox) }
-  await worker.close(inbox)
-  let removals = worker.revocations()
-  if finder == .download {
-    await gmail.refuseSource(.deviceRevoked)
-  } else {
-    await gmail.failRequests(.deviceRevoked)
-  }
-  await #expect(throws: MailboxFailure.deviceRevoked) {
-    switch finder {
-    case .refresh: try await worker.scheduledRefresh()
-    case .download: _ = try await worker.source(of: row.message)
-    case .backfill: try await worker.backfillStep()
-    case .change: try await worker.reconnect()
-    }
-  }
+@Test(.timeLimit(.minutes(1))) func aRemovalReachesASourceWindow() async throws {
+  let gmail = Gmail(count: 1)
+  let removals = await gmail.worker().revocations()
+  gmail.removal.continuation.yield()
   #expect(await removals.contains { true })
 }
 

@@ -1,6 +1,5 @@
 import Foundation
 import MailDomain
-import Synchronization
 
 /// One per window. Workers are shared. Results, subscriptions and receipts are not.
 public actor SearchCoordinator {
@@ -8,9 +7,6 @@ public actor SearchCoordinator {
   private actor Windows {
     static let shared = Windows()
     private let open = NSHashTable<SearchCoordinator>.weakObjects()
-    // Windows without a coordinator. The lock lets one register before it does anything else.
-    nonisolated let sources = Mutex(
-      [UUID: (account: MailboxScope.Account, revoked: AsyncStream<Void>.Continuation)]())
 
     func add(_ window: SearchCoordinator) { open.add(window) }
     func remove(_ window: SearchCoordinator) { open.remove(window) }
@@ -19,8 +15,6 @@ public actor SearchCoordinator {
       for window in open.allObjects where window.account == account {
         await window.invalidate()
       }
-      let waiting = sources.withLock { $0.values.filter { $0.account == account } }
-      for source in waiting { source.revoked.yield() }
     }
   }
 
@@ -109,15 +103,6 @@ public actor SearchCoordinator {
   /// Private Sync can learn of a removed device while no window is reading mail.
   static func revokeWindows(of account: MailboxScope.Account) async {
     await Windows.shared.revoke(account)
-  }
-
-  /// Yields when this device loses the account, for a window without a coordinator. It is
-  /// registered on return, so it also holds a removal found before the caller starts to wait.
-  static func revocations(of account: MailboxScope.Account) -> AsyncStream<Void> {
-    let id = UUID(), (stream, revoked) = AsyncStream.makeStream(of: Void.self)
-    Windows.shared.sources.withLock { $0[id] = (account, revoked) }
-    revoked.onTermination = { _ in Windows.shared.sources.withLock { $0[id] = nil } }
-    return stream
   }
 
   private func revoke() async -> MailboxFailure {

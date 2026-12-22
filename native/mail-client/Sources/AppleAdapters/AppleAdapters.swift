@@ -150,6 +150,10 @@ func failure(_ error: any Error) -> MailboxFailure {
   }
 }
 
+extension AppleMailbox: RevocationSource {
+  public func revocations() -> AsyncStream<Void> { access.revocations() }
+}
+
 extension AppleMailbox: GmailSource, AttachmentExport {
   public func exportURL(_ file: String) async throws -> URL {
     do { return try await access.exportURL(file) } catch { throw failure(error) }

@@ -429,6 +429,8 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
   // is registered. A purge drops the access and the registration that would tell work already
   // under way.
   private(set) var removedDevice: String?
+  // Windows that show mail without reading it again, and the device each belongs to.
+  private var revocations = [UUID: (device: String, revoked: AsyncStream<Void>.Continuation)]()
   // The device whose registration this process last saved, if it saved one.
   private var registeredDevice: String?
   var cacheOnlyMailboxes: Set<String> = []
@@ -540,7 +542,18 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
 
   // Reads no registration, which a locked iPhone refuses. A device replaced since stays forgotten.
   func rememberRemoval(of device: String) {
-    if registeredDevice == nil || registeredDevice == device { removedDevice = device }
+    guard registeredDevice == nil || registeredDevice == device else { return }
+    removedDevice = device
+    for window in revocations.values where window.device == device { window.revoked.yield() }
+  }
+
+  // Yields when this process learns that the device was removed, at once if it already has.
+  func revocations(of device: String) -> AsyncStream<Void> {
+    let id = UUID(), (stream, revoked) = AsyncStream.makeStream(of: Void.self)
+    revocations[id] = (device, revoked)
+    revoked.onTermination = { [weak self] _ in Task { @MainActor in self?.revocations[id] = nil } }
+    if removedDevice == device { revoked.yield() }
+    return stream
   }
 
   func saved() throws -> SavedRegistration {

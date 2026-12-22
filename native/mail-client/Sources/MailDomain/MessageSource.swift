@@ -43,6 +43,11 @@ public protocol GmailSource: AttachmentStore {
   func source(id: String) async throws -> Data
 }
 
+// A saved mailbox knows when its device loses the account, from any work on that account.
+public protocol RevocationSource {
+  @MainActor func revocations() -> AsyncStream<Void>
+}
+
 public protocol MessageSource: AttachmentStore {
   var scope: MailboxScope { get }
   func validate() async throws(MailboxFailure)

@@ -421,9 +421,6 @@ public actor MailboxWorker {
       // The only provider request here. Every later failure is the saved mailbox's.
       do { roles = try await graph.discover() } catch MailboxFailure.unavailable {
         throw SessionFailure.offline
-      } catch {
-        await closeWindows(after: error)
-        throw error
       }
     }
     let inbox = try await open(profile: owner.profile)
@@ -954,10 +951,7 @@ public actor MailboxWorker {
 
   /// Called by the connection after intake and on reconnect, including without a window.
   public func reconnect() async throws {
-    do { try await ActionQueue.shared.drain(self) } catch {
-      await closeWindows(after: error)
-      throw error
-    }
+    try await ActionQueue.shared.drain(self)
   }
 
   func dispatch(_ recovery: (UUID, Recovery)?) async throws {
@@ -1124,12 +1118,6 @@ public actor MailboxWorker {
     }
   }
 
-  // An Original Message window can outlive the last Inbox window, which would relay the removal.
-  func closeWindows(after error: any Error) async {
-    guard error as? MailboxFailure == .deviceRevoked else { return }
-    await SearchCoordinator.revokeWindows(of: scope.account)
-  }
-
   // The account scheduler owns the pass. Publish its state to all subscribed windows.
   func scheduledRefresh() async throws {
     try checkGmailLimit(automatic: true)
@@ -1149,7 +1137,6 @@ public actor MailboxWorker {
       }
       refreshing = false
       if !windows.isEmpty { _ = await savedInbox() }
-      await closeWindows(after: error)
       throw error
     }
     refreshing = false
@@ -1285,7 +1272,6 @@ public actor MailboxWorker {
         endGmailPause(previous)
       }
       if !windows.isEmpty { _ = await savedInbox() }
-      await closeWindows(after: error)
       throw error
     }
   }
@@ -2066,9 +2052,6 @@ extension MailboxWorker {
       } catch MailboxFailure.unavailable {
         try await Task.sleep(for: .seconds(delay))
         delay = min(delay * 2, 300)
-      } catch {
-        await closeWindows(after: error)
-        throw error
       }
     }
   }

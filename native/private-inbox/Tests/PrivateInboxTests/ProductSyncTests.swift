@@ -899,7 +899,7 @@ extension PrivateInboxTests {
   }
 
   enum MailboxRead: CaseIterable {
-    case handle, preparation, savedMailboxes
+    case handle, aliases, preparation, savedMailboxes
 
     @MainActor func callAsFunction(
       _ store: RegistrationStore, _ id: String, _ handle: GmailMailboxAccess
@@ -907,6 +907,7 @@ extension PrivateInboxTests {
       do {
         switch self {
         case .handle: _ = try await handle.read()
+        case .aliases: _ = try await handle.acceptedAliases()
         case .preparation: try await store.prepareMailbox(id)
         case .savedMailboxes: _ = try await store.openSavedMailboxes([id])
         }
@@ -965,11 +966,18 @@ extension PrivateInboxTests {
   }
 
   // The windows close only when a read reports the removal itself, not the purge's failure.
-  @Test(arguments: MailboxRead.allCases, Purge.allCases)
+  @MainActor private func closes(on revocations: AsyncStream<Void>) async -> Bool {
+    for await _ in revocations { return true }
+    return false
+  }
+
+  // A window that reads nothing more closes on the handle's signal, also if it opens too late.
+  @Test(.timeLimit(.minutes(1)), arguments: MailboxRead.allCases, Purge.allCases)
   @MainActor func aMailboxReadReportsARemovedDevice(read: MailboxRead, purge: Purge) async throws {
     let device = try await RemovedDevice()
     defer { device.clear() }
     let store = device.store
+    let open = device.handle.revocations()
     try device.obstruct(purge)
     device.removed = {
       device.keychain.lock(purge == .isLockedOut)
@@ -978,13 +986,15 @@ extension PrivateInboxTests {
     await #expect(throws: RegistrationError.revoked) {
       try await read(store, device.id, device.handle)
     }
+    #expect(await closes(on: open))
+    #expect(await closes(on: device.handle.revocations()))
     // A later read reports the same without asking again, also while the device is still locked. A
     // finished purge leaves only the handle to say which device a read is for.
     device.removed = { throw RegistrationError.unavailable }
     let later = await #expect(throws: (any Error).self) {
       try await read(store, device.id, device.handle)
     }
-    if purge == .succeeds && read != .handle {
+    if purge == .succeeds && ![.handle, .aliases].contains(read) {
       #expect(later as? PrivateInboxError == .mailboxInvalidated)
     } else {
       #expect(later as? RegistrationError == .revoked)

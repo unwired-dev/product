@@ -132,6 +132,9 @@ public struct MailboxSnapshot: Sendable {
     }
   }
 
+  /// Yields when this device loses the account, whichever operation found that out.
+  public func revocations() -> AsyncStream<Void> { store.revocations(of: owner.device) }
+
   // The explicit cached snapshot must never trigger even a revocation query.
   // Keep the gate and local account, device, grant, generation and Profile
   // checks on both sides of each encrypted read.

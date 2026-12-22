@@ -494,24 +494,15 @@ extension MailboxWorker {
   /// The Raw Message Source, for the person to inspect. It needs no window, so it can be read
   /// again after the message leaves the list.
   public func source(of message: InboxMessage) async throws -> Data {
-    do {
-      // A removal found before the window opened is known here, even while Gmail's deadline holds.
-      _ = try await mailbox.read()
-      return try await BodyReads.shared.load(scope) {
-        guard self.imap == nil, self.graph == nil else {
-          return try await self.sourceBytes(message)
-        }
-        return try await self.gmailRead { _ in try await self.sourceBytes(message) }
-      }
-    } catch {
-      await closeWindows(after: error)
-      throw error
+    try await BodyReads.shared.load(scope) {
+      guard self.imap == nil, self.graph == nil else { return try await self.sourceBytes(message) }
+      return try await self.gmailRead { _ in try await self.sourceBytes(message) }
     }
   }
 
-  /// Yields when this device loses the account, from the moment of the call.
-  public nonisolated func revocations() -> AsyncStream<Void> {
-    SearchCoordinator.revocations(of: scope.account)
+  /// Yields when this device loses the account, whatever found that out. At once if it already has.
+  @MainActor public func revocations() -> AsyncStream<Void> {
+    (mailbox as? any RevocationSource)?.revocations() ?? AsyncStream { $0.finish() }
   }
 
   // Each attempt reads the source again, through its own provider. The bytes stay in memory.

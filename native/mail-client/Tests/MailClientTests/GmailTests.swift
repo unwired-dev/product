@@ -6,7 +6,11 @@ import Testing
 
 // Replay the page offsets and lost writes from gmail-history.test.ts. Only the
 // transport and disk are substituted. A new worker sees only committed bytes.
-actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync, MailExportSource {
+actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync, MailExportSource,
+  RevocationSource
+{
+  let removal = AsyncStream.makeStream(of: Void.self)
+  @MainActor func revocations() -> AsyncStream<Void> { removal.stream }
   let scope: MailboxScope
   private var document: String?
   private var revision = 0
@@ -153,8 +157,6 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
   func advanceDuringPaging(_ count: Int) { advances = count }
   private var locked = false
   func lock(_ value: Bool) { locked = value }
-  private var removed = false
-  func removeDevice() { removed = true }
   private var superseded: MailboxDocument?
   func returnOnce(_ stale: MailboxDocument) { superseded = stale }
 
@@ -162,7 +164,6 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
     if Task.isCancelled { throw .cancelled }
     mailboxReads += 1
     guard !locked else { throw .locked }
-    guard !removed else { throw .deviceRevoked }
     if let superseded { self.superseded = nil; return superseded }
     return MailboxDocument(
       revision: .init(scope: scope, number: revision), document: document, cacheOnly: cacheOnly)
