@@ -2067,6 +2067,42 @@ func closingDuringPeerOpenStillRevokesOtherWindows() async throws {
     #expect(await gmail.state(selected.message).contains("INBOX"))
   }
 
+  @Test(.timeLimit(.minutes(1))) @MainActor func macShowsAndCopiesTheExactSource() async throws {
+    let gmail = Gmail(count: 2)
+    let worker = await gmail.worker()
+    try await worker.refresh()
+    let home = InboxConnection(address: "home@example.org", worker: worker) {}
+    let inbox = try #require(MacInbox(profile: "personal", connections: [home]))
+    let watch = Task { await inbox.observe() }
+    defer { watch.cancel() }
+    try await waitFor { inbox.model.snapshot?.rows.count == 2 }
+    var opened: MacMessageSource?
+    inbox.showOriginal = { opened = $0 }
+    inbox.run(.showOriginal)
+    #expect(!inbox.allows(.showOriginal) && opened == nil)
+    inbox.run(.nextMessage)
+    let selected = try #require(inbox.selectedID)
+    inbox.run(.showOriginal)
+    let source = try #require(opened)
+    #expect(source.id == selected && source.phase == .loading)
+    let pasteboard = NSPasteboard.withUniqueName()
+    defer { pasteboard.releaseGlobally() }
+    // Nothing is saved for this message, so the download fails as it does offline.
+    await source.load()
+    source.copy(to: pasteboard)
+    #expect(source.phase == .unavailable && pasteboard.types?.isEmpty != false)
+    // Another message is open by the time it is tried again. Not UTF-8, so it shows as Latin-1.
+    inbox.run(.nextMessage)
+    let bytes = Data("Subject: caf".utf8) + [0xE9] + Data("\r\n\r\n<img src=x>\r\n".utf8)
+    await gmail.supplyRaw(selected.message, bytes)
+    await source.load()
+    #expect(source.phase == .loaded(bytes, text: "Subject: café\r\n\r\n<img src=x>\r\n"))
+    source.copy(to: pasteboard)
+    #expect(pasteboard.string(forType: .string) == "Subject: café\r\n\r\n<img src=x>\r\n")
+    #expect(pasteboard.data(forType: .init("public.email-message")) == bytes)
+    #expect(await gmail.savedBodies[selected.message]?.contains("caf") != true)
+  }
+
   @Test(.timeLimit(.minutes(1))) @MainActor func macZoomStopsAtTheFirstAndLastLevel()
     async throws
   {

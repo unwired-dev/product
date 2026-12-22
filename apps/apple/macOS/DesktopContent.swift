@@ -242,7 +242,9 @@ private struct ReaderCommands: View {
             icon("ellipsis", active: moreOpen || zooming)
           }
           .disabled(
-            ![.print, .toggleRead, .spam, .moveTo].contains { host.inbox?.allows($0) == true }
+            ![.print, .toggleRead, .spam, .moveTo, .showOriginal].contains {
+              host.inbox?.allows($0) == true
+            }
           )
           .accessibilityLabel(catalog.text("message.more")).help(catalog.text("message.more"))
         }.frame(width: 108).modifier(MacControlGlass())

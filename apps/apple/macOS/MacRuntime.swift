@@ -488,12 +488,14 @@ import Observation
       if fixture == .personal, let recovery { seed = try recovery.blocking(seed) }
       try await store.prepare(seed: seed.document, bodies: seed.bodies)
       await store.reconnect()
-      let movable = fixture == .personal && (design == "1" || recovery != nil)
+      let offline = design == "original-offline"
+      let movable = fixture == .personal && (design == "1" || offline || recovery != nil)
       let worker =
         movable
         ? MailboxWorker(
-          mailbox: DesignGmail(store, scope: provider.scope), profile: fixture.rawValue,
-          readsOpenedViews: false)
+          mailbox: DesignGmail(
+            store, scope: provider.scope, lisbon: trace.target, offline: offline),
+          profile: fixture.rawValue, readsOpenedViews: false)
         : MailboxWorker(mailbox: store, profile: fixture.rawValue, readsOpenedViews: false)
       connections.append(
         InboxConnection(address: fixture.address, worker: worker, assistance: assistance) {

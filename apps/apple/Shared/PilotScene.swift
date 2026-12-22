@@ -109,7 +109,7 @@ import SwiftUI
       // Xcode previews take no launch settings, so they show the design's mail.
       let previewing = environment["XCODE_RUNNING_FOR_PREVIEWS"] == "1"
       if let design = environment["UNWIRED_MAC_DESIGN"] ?? (previewing ? "1" : nil),
-        ["1", "empty", "no-mail", "delivery"].contains(design)
+        ["1", "empty", "no-mail", "delivery", "original-offline"].contains(design)
           || MacRecoveryFixture(rawValue: design) != nil
       {
         return try await designConnections(trace: trace, identifier: identifier, design: design)
@@ -169,10 +169,16 @@ import SwiftUI
   actor DesignGmail: CachedBodyStore, GmailTransport, GmailSource {
     nonisolated let scope: MailboxScope
     private let store: PilotMailbox
+    private let lisbon: String?
+    private let offline: Bool
 
-    init(_ store: PilotMailbox, scope: MailboxScope) {
+    init(
+      _ store: PilotMailbox, scope: MailboxScope, lisbon: String? = nil, offline: Bool = false
+    ) {
       self.store = store
       self.scope = scope
+      self.lisbon = lisbon
+      self.offline = offline
     }
 
     func read() async throws(MailboxFailure) -> MailboxDocument { try await store.read() }
@@ -190,6 +196,12 @@ import SwiftUI
     }
 
     func source(id: String) async throws -> Data {
+      if offline {
+        // Long enough to capture the download before it fails.
+        try await Task.sleep(for: .seconds(6))
+        throw MailboxFailure.unavailable
+      }
+      if id == lisbon { return Data(MacInboxFixture.lisbonSource.utf8) }
       struct Body: Decodable { let text: String? }
       let text = try await body(id: id, readOnly: true).flatMap {
         try JSONDecoder().decode(Body.self, from: Data($0.utf8)).text

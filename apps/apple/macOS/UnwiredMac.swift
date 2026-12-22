@@ -11,6 +11,7 @@ final class UnwiredMac: NSObject, NSApplicationDelegate, NSWindowRestoration {
   static let shared = UnwiredMac()
   let catalog = InterfaceCatalog()
   private(set) var windows: [DesktopWindow] = []
+  private var originals: [SourceWindow] = []
   private var quitting = false
   private var number = 0
   #if REGISTRATION
@@ -140,6 +141,25 @@ final class UnwiredMac: NSObject, NSApplicationDelegate, NSWindowRestoration {
   }
 
   func remove(_ host: DesktopWindow) { windows.removeAll { $0 === host } }
+
+  /// Opens the message's source, or brings forward the window that already shows it.
+  func showOriginal(_ source: MacMessageSource) {
+    let open = originals.first { $0.source.id == source.id }
+    let host =
+      open
+      ?? SourceWindow(source, title: catalog.text("reading.original.title")) { [weak self] host in
+        self?.originals.removeAll { $0 === host }
+      }
+    if open == nil {
+      if let previous = originals.last?.window ?? NSApp.keyWindow {
+        host.window.cascadeTopLeft(
+          from: NSPoint(x: previous.frame.minX + 22, y: previous.frame.maxY - 22))
+      }
+      originals.append(host)
+    }
+    if host.window.isMiniaturized { host.window.deminiaturize(nil) }
+    host.window.makeKeyAndOrderFront(nil)
+  }
 
   @discardableResult func showInbox() -> DesktopWindow {
     let host = inboxes.first ?? make(.inbox)

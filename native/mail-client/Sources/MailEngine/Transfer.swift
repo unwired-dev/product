@@ -491,6 +491,12 @@ extension MailboxWorker {
     }
   }
 
+  /// The Raw Message Source, for the person to inspect. It needs no window, so it can be read
+  /// again after the message leaves the list.
+  public func source(of message: InboxMessage) async throws -> Data {
+    try await BodyReads.shared.load(scope) { try await self.sourceBytes(message) }
+  }
+
   // Each attempt reads the source again, through its own provider. The bytes stay in memory.
   private func sourceBytes(_ message: InboxMessage) async throws -> Data {
     guard imap != nil else {

@@ -93,6 +93,47 @@ public enum MacInboxFixture: String, CaseIterable, Sendable {
   }
 }
 
+extension MacInboxFixture {
+  /// The Lisbon message's source, as the approved Original Message frames show it (3627:83264).
+  public static let lisbonSource = #"""
+    Delivered-To: mara.novak@gmail.com
+    Return-Path: <ana.kovac@gmail.com>
+    Received: from mail.example.net (mail.example.net [192.0.2.41])
+            by mx.example.com with ESMTPS id k7qx2m9f
+            for <mara.novak@gmail.com>; Tue, 13 Oct 2026 08:12:06 +0200 (CEST)
+    Authentication-Results: mx.example.com; dkim=pass header.d=gmail.com;
+            spf=pass smtp.mailfrom=ana.kovac@gmail.com; dmarc=pass
+    MIME-Version: 1.0
+    Date: Tue, 13 Oct 2026 08:12:04 +0200
+    Message-ID: <lisbon-final-plan.0812@mail.example.net>
+    Subject: =?UTF-8?Q?Lisbon_weekend_=E2=80=94_final_plan?=
+    From: =?UTF-8?Q?Ana_Kova=C4=8D?= <ana.kovac@gmail.com>
+    To: Mara Novak <mara.novak@gmail.com>,
+            Jonas Weber <jonas.weber@example.com>
+    Content-Type: multipart/alternative; boundary="b1_4f2c81d07a"
+
+    --b1_4f2c81d07a
+    Content-Type: text/plain; charset="UTF-8"
+    Content-Transfer-Encoding: quoted-printable
+
+    Flights are booked! We leave Friday at 07:05 from Terminal 1, so let=E2=80=
+    =99s share a taxi at 5:30. I=E2=80=99ve reserved the apartment in Alfama for=
+     two nights; the host will meet us at noon.
+
+    --b1_4f2c81d07a
+    Content-Type: text/html; charset="UTF-8"
+    Content-Transfer-Encoding: quoted-printable
+
+    <html><body><p>Flights are booked! We leave Friday at 07:05 from Terminal 1,=
+     so let=E2=80=99s share a taxi at 5:30.</p><p>I=E2=80=99ve reserved the apar=
+    tment in Alfama for two nights; the host will meet us at noon.</p>
+    <img src=3D"https://images.example.com/alfama.jpg" width=3D"560" alt=3D"Alfa=
+    ma"></body></html>
+
+    --b1_4f2c81d07a--
+    """#
+}
+
 // Keep synthetic label changes across launches without changing the scripted archive trace.
 private actor DesignMailbox: GmailTransport {
   let scope: MailboxScope

@@ -312,6 +312,16 @@ func mobileMoveShortcutRespectsAvailabilityAndFocus(offersMove: Bool) async thro
   #expect(await gmail.state("2").contains("TRASH"))
 }
 
+@Test func imapSourceIsTheMessageTheRowNames() async throws {
+  let icloud = IMAPFixture(account: UUID().uuidString)
+  let mailbox = ICloudSource(icloud)
+  let worker = MailboxWorker(mailbox: mailbox, profile: "personal")
+  try await worker.refresh()
+  let (inbox, row) = try await firstRow(worker)
+  #expect(try await worker.source(of: row.message) == original)
+  #expect(try await mailbox.reads == [worker.imapID(row, in: inbox)])
+}
+
 // An iCloud connection that also serves its messages' original bytes, as the vault's IMAP source
 // does. The bytes of every message are `original`.
 actor ICloudSource: IMAPTransport, GmailHistoryStore, IMAPBodyStore, MessageSource {

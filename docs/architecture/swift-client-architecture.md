@@ -1400,9 +1400,8 @@ The menus, Command Palette, More menu and Keyboard Shortcuts sheet list only
 supported commands. [#4369](https://github.com/unwired-dev/product/issues/4369),
 [#4370](https://github.com/unwired-dev/product/issues/4370),
 [#4439](https://github.com/unwired-dev/product/issues/4439),
-[#4380](https://github.com/unwired-dev/product/issues/4380),
-[#4436](https://github.com/unwired-dev/product/issues/4436) and
-[#4437](https://github.com/unwired-dev/product/issues/4437) track what the approved
+[#4380](https://github.com/unwired-dev/product/issues/4380) and
+[#4436](https://github.com/unwired-dev/product/issues/4436) track what the approved
 frames show beyond them in the composer, Settings, message commands and Drafts.
 
 The reader's More menu is an `NSMenu`. Export as PDF… saves the page that Print… prints:
@@ -1418,6 +1417,19 @@ whose shortcuts also work while the popover has the focus. Any other menu comman
 closes it first. Zoom In, Zoom Out and Actual
 Size are dimmed at 300%, 50% and 100% in all of them, and in the Command Palette, which
 leaves them out for plain text.
+
+Show Original Message, in More, View and, once typed, the Command Palette, opens the
+message's Raw Message Source in its own window
+([#4437](https://github.com/unwired-dev/product/issues/4437)).
+[MacMessageSource](../../native/mail-client/Sources/MailPresentation/MacMessageSource.swift)
+downloads it from the provider each time a window opens and keeps it only in that window's
+memory. A plain text view shows it, so nothing in it is rendered, linked or loaded. Bytes
+that are not UTF-8 show as Latin-1. Copy Source copies that text, and the unchanged bytes as
+an email message. A failed download, offline included, offers Try Again, which works after
+the Inbox shows another message. Asking again for the same message brings its window
+forward. Closing the window, locking, signing out or replacing the mailboxes drops the
+source, and the window is not restored at the next launch. The message commands and ⌘K are
+off while it has the focus.
 
 The Profile menu is an `NSMenu` under the Profile Switcher, with each Profile's monogram,
 providers, unread count and sign-in state. Every Inbox window and Settings share one
@@ -1517,6 +1529,10 @@ leaving both buttons available. Discard persists across relaunches.
 For the larger text pair, `recovery-larger` opens the same blocked transfer
 with SwiftUI’s `dynamicTypeSize` set to `xxxLarge` in the pilot. Mac Text Size
 settings only target supported apps.
+
+The Lisbon message below has the Original Message frames' source. With
+`UNWIRED_MAC_DESIGN=original-offline` every Gmail source downloads for six seconds and
+then fails.
 
 Select Ana Kovač’s Lisbon message in Personal, open
 a second window and switch it to Work. For the palette’s No Selection state,
