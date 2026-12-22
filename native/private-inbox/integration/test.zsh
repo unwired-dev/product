@@ -188,6 +188,7 @@ if (( $#forwarded )); then
   ' storage-test $xcodebuild)
 fi
 
+readonly failures='Expectation failed|Caught error:|recorded an issue|Test run .* failed|Test Case .* failed|XCTAssert[^ ]* failed'
 for attempt in 1 2; do
   result=0
   log="$UNWIRED_STORAGE_PROBE/test-$attempt.log"
@@ -200,7 +201,7 @@ for attempt in 1 2; do
       -resultBundlePath "$UNWIRED_STORAGE_PROBE/result-$attempt.xcresult" -parallel-testing-enabled NO \
       -test-timeouts-enabled YES -maximum-test-execution-time-allowance 120 > "$log" 2>&1 || result=$?
   failed=0
-  if grep -Eq 'Expectation failed|Caught error:|recorded an issue|Test run .* failed|Test Case .* failed|XCTAssert[^ ]* failed' "$log"; then
+  if grep -Eq "$failures" "$log"; then
     failed=1
   fi
   if (( result == 0 && ! failed )) && grep -Eq 'Test run with [1-9][0-9]* tests .* passed' "$log"; then
@@ -218,8 +219,9 @@ for attempt in 1 2; do
   fi
   if [[ "$platform" != macos && "$attempt" == 1 ]] && (( SECONDS < verification_limit )) &&
     { frozen_session || { (( ! failed )) && retryable_session } }; then
-    # Keep the first attempt's failures in the job output as well as in its log.
-    (( ! failed )) || tail -60 "$log" >&2
+    # Keep the first attempt's freeze and failures in the job output. The tests that ran after them
+    # can fill any tail of the log.
+    grep -E -m 60 "StorageHost did not run|$failures" "$log" >&2 || true
     dispose_device || exit 1
     (( SECONDS < verification_limit )) || exit 1
     print -u2 'Storage test infrastructure failure. Retrying once on a fresh simulator.'

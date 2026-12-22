@@ -79,17 +79,17 @@ def run():
             # Only the exec child consumes the credential pipe.
             sys.stdin.close()
         while True:
+            now = time.monotonic()
+            if now - polled >= 11:
+                # The loop polls every second, so the host itself was held up.
+                record(f"host did not run for {int(now - polled) - 1} seconds")
+            polled = now
             result = process.poll()
             if log:
                 started = read_progress(started, result is not None)
             if result is not None:
                 record(f"exited {result}")
                 return 0 if result == 0 else 1
-            now = time.monotonic()
-            if now - polled >= 11:
-                # The loop polls every second, so the host itself was held up.
-                record(f"host did not run for {int(now - polled) - 1} seconds")
-            polled = now
             if now >= deadline:
                 record("deadline exceeded")
                 return 1

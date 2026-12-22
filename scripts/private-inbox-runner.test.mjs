@@ -32,10 +32,13 @@ const stalled = ['Writing result bundle at path', null];
 const running = '◇ Test run started.\n◇ Test checksStorage() started.';
 const frozen = `${running}
 StorageHost did not run for 225 seconds
-✘ Test checksStorage() recorded an issue: Time limit was exceeded: 120.000 seconds`;
+✘ Test checksStorage() recorded an issue: Time limit was exceeded: 120.000 seconds${'\n✔ Test later() passed.'.repeat(60)}`;
 const assertFreezeKept = ([first], output, progress) => {
   if (first?.[0] === frozen) {
-    assert.match(output, /Time limit was exceeded/u);
+    assert.match(
+      output,
+      /StorageHost did not run for 225 seconds[^]*Time limit was exceeded/u,
+    );
     assert.match(progress, /test-1 StorageHost did not run for 225 seconds/u);
   }
 };
