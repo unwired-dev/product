@@ -730,10 +730,13 @@ extension PrivateInboxTests {
     }
   }
 
+  enum FailedPurge: CaseIterable {
+    case beforeAccessEnds, afterAccessEnds, byAReadDuringThisCheck, byAReadThisWaitsFor
+  }
+
   // Once the purge has dropped mailbox access, no later read can discover the revocation again.
-  @Test(arguments: [false, true])
-  @MainActor func categorySyncReportsARevocationWhosePurgeFails(afterAccessEnds: Bool) async throws
-  {
+  @Test(arguments: FailedPurge.allCases)
+  @MainActor func categorySyncReportsARevocationWhosePurgeFails(_ purge: FailedPurge) async throws {
     let keys = device()
     let account = "account-synthetic-product-subject"
     let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
@@ -762,19 +765,38 @@ extension PrivateInboxTests {
     let mailbox = try SessionVault(store).mailbox(
       account: account, connection: id, profile: "default")
     backend.revoked.insert(try #require(try store.load()?.product?.trustedDeviceId))
-    if afterAccessEnds {
+    let marksRemoval = purge != .beforeAccessEnds
+    if marksRemoval {
       // The mailbox caches cannot be removed while their lock file cannot be opened.
       try? FileManager.default.removeItem(at: lock)
       try FileManager.default.createDirectory(at: lock, withIntermediateDirectories: true)
     } else {
       store.stopErrorReporting = { throw PrivateInboxError.locked }
     }
-    await #expect(throws: GmailMailboxAccess.AuthorizationFailure.deviceRevoked) {
+    @MainActor func readFailsToPurge() async {
+      await #expect(throws: PrivateInboxError.unavailable) { _ = try await mailbox.read() }
+    }
+    let (checking, readStarted) = AsyncStream.makeStream(of: Void.self)
+    let pull = Task {
+      if purge == .byAReadThisWaitsFor { for await _ in checking {} }
       _ = try await mailbox.pullCategories(["42"])
     }
+    switch purge {
+    case .beforeAccessEnds, .afterAccessEnds: break
+    case .byAReadDuringThisCheck: backend.duringRevocationCheck = readFailsToPurge
+    case .byAReadThisWaitsFor:
+      backend.duringRevocationCheck = {
+        readStarted.finish()
+        for _ in 0..<10 { await Task.yield() }
+      }
+      await readFailsToPurge()
+    }
+    await #expect(throws: GmailMailboxAccess.AuthorizationFailure.deviceRevoked) {
+      try await pull.value
+    }
     // The registration stays, so the failed purge is attempted again.
-    #expect((try store.load()?.accountRemoval != nil) == afterAccessEnds)
-    if afterAccessEnds {
+    #expect((try store.load()?.accountRemoval != nil) == marksRemoval)
+    if marksRemoval {
       try FileManager.default.removeItem(at: lock)
     } else {
       store.stopErrorReporting = {}

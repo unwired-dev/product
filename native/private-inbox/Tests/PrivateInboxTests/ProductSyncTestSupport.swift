@@ -33,6 +33,8 @@ import Foundation
   var afterPut: (() throws -> Void)?
   // Fails the read that follows a refused write.
   var beforeGet: (() throws -> Void)?
+  // Runs once, while the next revocation check waits for its answer.
+  var duringRevocationCheck: (@MainActor () async -> Void)?
   // Controls read-back independently of the CAS response.
   var beforeList: ((String, String) throws -> Void)?
   // Pending Devices by id; each ends with its request unless it is renewed or approved.
@@ -256,7 +258,12 @@ import Foundation
     RegistrationStore(
       keys: keys, deployment: "https://synthetic.example.invalid", clientID: "synthetic-client",
       provider: google, microsoft: microsoft, productSync: backend,
-      deviceRevoked: { [self] product in revoked.contains(product.trustedDeviceId) },
+      deviceRevoked: { [self] product in
+        let work = duringRevocationCheck
+        duringRevocationCheck = nil
+        await work?()
+        return revoked.contains(product.trustedDeviceId)
+      },
       transport: { [self] request in try transport(request) }, mailCache: mailCache,
       connect: { [self] identity, device, _ in
         try connect("account-" + identity.subject, device: device)
