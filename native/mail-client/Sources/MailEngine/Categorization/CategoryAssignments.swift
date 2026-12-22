@@ -328,7 +328,8 @@ extension MailboxWorker {
     }
     let read = shared.read
     shared.read = read.filter { (earlier[$0] ?? []).allSatisfy(read.contains) }
-    compared.formUnion(shared.read)
+    comparisons += 1
+    for id in shared.read { compared[id] = comparisons }
     shared.read.subtract(shared.unreadable)
     let unreadable = shared.unreadable
     func receive(_ value: inout CategoryAssignments) {
@@ -346,15 +347,15 @@ extension MailboxWorker {
   }
 
   /// The newest 100 shown messages every time. The others, and moves without a known destination, are
-  /// compared as soon as they are known, at most 400 a pass. Each pass also compares 100 of them in
-  /// turn for later corrections, so that new ones never hold up the rest.
+  /// compared as soon as they are known, at most 400 a pass. Each pass also compares again the 100
+  /// of them it compared longest ago, for later corrections. However the list changes, each has its
+  /// turn.
   private func toCompare(_ moved: [String]) -> [String] {
     let newest = shown.sorted { ($0.value, $0.key) > ($1.value, $1.key) }.map(\.key)
     let others = moved + newest.dropFirst(100)
-    let next = others.filter { !compared.contains($0) }.prefix(400)
-    if nextCompared >= others.count { nextCompared = 0 }
-    let turn = others.dropFirst(nextCompared).prefix(100)
-    nextCompared += 100
+    let next = others.filter { compared[$0] == nil }.prefix(400)
+    let turn = others.compactMap { id in compared[id].map { (last: $0, id: id) } }
+      .sorted { $0 < $1 }.prefix(100).map(\.id)
     return Array(newest.prefix(100)) + next + turn
   }
 

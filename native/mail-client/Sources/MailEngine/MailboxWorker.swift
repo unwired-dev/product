@@ -126,11 +126,11 @@ public actor MailboxWorker {
   var searchedForMoves = Set<String>()
   var categorizing: Task<Void, Never>?
   var categorizeAgain = false
-  // When each message this process has shown was received, and those already compared with
-  // Private Sync.
+  // When each message this process has shown was received, and the last comparison with Private
+  // Sync that read each message.
   var shown = [String: String]()
-  var compared = Set<String>()
-  var nextCompared = 0
+  var compared = [String: Int]()
+  var comparisons = 0
   private var historyRun = GraphReader.HistoryRun()
   let owner: MailboxOwner
   private let now: @Sendable () -> Int64

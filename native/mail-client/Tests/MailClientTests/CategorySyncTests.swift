@@ -290,26 +290,31 @@ func aLateCorrectionFollowsAMoveWhileMailKeepsLeaving(movedHere: Bool) async thr
   let restarted = MailboxWorker(mailbox: store, profile: "personal", now: { 1000 })
   let window = try SearchCoordinator(
     account: restarted.scope.account, profile: "personal", workers: [restarted])
-  func leave(_ uid: UInt32) async throws {
+  var next: UInt32 = 5000
+  // Moves without a destination keep growing by as many as a pass compares again.
+  func leave() async throws {
+    let uids = next..<(next + (movedHere ? 100 : 1))
     let base = await store.read()
     var state = try IMAPState.decode(base.document)
     let index = try #require(state.mailboxes.firstIndex { $0.name == "INBOX" })
     if movedHere {
-      // The server named no destination.
-      let from = uid == 1000 ? row.message.id : "7.\(uid).INBOX"
       state.mailboxes[index].cache.departures = nil
-      state.relocations = (state.relocations ?? []) + [.init(from: from, to: nil)]
+      state.relocations =
+        (state.relocations ?? [.init(from: row.message.id, to: nil)])
+        + uids.map { .init(from: "7.\($0).INBOX", to: nil) }
     } else {
-      state.mailboxes[index].cache.departures?.insert(.init(uid: uid), at: 0)
+      state.mailboxes[index].cache.departures?.insert(
+        contentsOf: uids.map { .init(uid: $0) }, at: 0)
     }
     _ = try await store.commit(
       document: state.encoded(over: base.document), expectedRevision: base.revision)
     try await restarted.refresh(allowBackfill: { false })
+    next = uids.upperBound
   }
-  for uid in UInt32(1000)..<1003 { try await leave(uid) }
+  for _ in 0..<3 { try await leave() }
   try await phoneWindow.correct(row.id, to: [.people, .orders])
   await phone.categorizationEnds()
-  for uid in UInt32(1003)..<1006 { try await leave(uid) }
+  for _ in 0..<5 { try await leave() }
   let moved = try await window.project(.unified(.archive)).rows
   #expect(moved.map(\.categories) == [[.people, .orders]])
 }

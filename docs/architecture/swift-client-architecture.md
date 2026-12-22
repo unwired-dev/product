@@ -720,8 +720,9 @@ waits for Private Sync. Only `refresh` waits, after its own work is done. Throug
    before a move. It compares the newest
    100 shown messages, and the last 200 that another app or device took out of the Inbox,
    every time. It compares the others, and moves whose destination the server did not name,
-   once they are known, at most 400 a pass. Each pass also compares 100 of them in turn. A
-   correction made on another device to such mail can thus take several refreshes to appear.
+   once they are known, at most 400 a pass. Each pass also compares again the 100 of them it
+   compared longest ago. A correction made on another device to such mail can thus take
+   several refreshes to appear.
 2. Merges them by the Category Conflict Rule. The first System Categorization stands,
    changes to different Categories merge, and a removal wins over adding that Category
    until a choice made knowing the removal replaces it.
