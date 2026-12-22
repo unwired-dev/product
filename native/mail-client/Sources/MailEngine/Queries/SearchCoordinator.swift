@@ -7,6 +7,9 @@ public actor SearchCoordinator {
   private actor Windows {
     static let shared = Windows()
     private let open = NSHashTable<SearchCoordinator>.weakObjects()
+    private var sources = [
+      UUID: (account: MailboxScope.Account, ended: AsyncStream<Void>.Continuation)
+    ]()
 
     func add(_ window: SearchCoordinator) { open.add(window) }
     func remove(_ window: SearchCoordinator) { open.remove(window) }
@@ -15,7 +18,14 @@ public actor SearchCoordinator {
       for window in open.allObjects where window.account == account {
         await window.invalidate()
       }
+      for source in sources.values where source.account == account { source.ended.yield() }
     }
+
+    func add(_ id: UUID, of account: MailboxScope.Account, _ ended: AsyncStream<Void>.Continuation)
+    {
+      sources[id] = (account, ended)
+    }
+    func remove(_ id: UUID) { sources[id] = nil }
   }
 
   private struct Source: Sendable {
@@ -103,6 +113,17 @@ public actor SearchCoordinator {
   /// Private Sync can learn of a removed device while no window is reading mail.
   static func revokeWindows(of account: MailboxScope.Account) async {
     await Windows.shared.revoke(account)
+  }
+
+  /// Waits until this device loses the account, for a window without a coordinator. False when the
+  /// wait is cancelled first.
+  static func revocation(of account: MailboxScope.Account) async -> Bool {
+    let id = UUID(), (stream, ended) = AsyncStream.makeStream(of: Void.self)
+    await Windows.shared.add(id, of: account, ended)
+    var revoked = false
+    for await _ in stream { revoked = true; break }
+    await Windows.shared.remove(id)
+    return revoked
   }
 
   private func revoke() async -> MailboxFailure {

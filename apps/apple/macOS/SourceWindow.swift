@@ -49,7 +49,8 @@ private struct SourceContent: View {
 
   var body: some View {
     MacSourceView(source: source)
-      // Locking, signing out or replacing the mailboxes ends every reader.
+      // Signing out or replacing the mailboxes ends every reader, as losing this device does.
       .onChange(of: MacRuntime.shared.mail.map(ObjectIdentifier.init)) { close() }
+      .task { if await source.revocation() { close() } }
   }
 }

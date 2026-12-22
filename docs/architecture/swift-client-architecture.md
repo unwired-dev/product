@@ -1427,8 +1427,8 @@ memory. A plain text view shows it, so nothing in it is rendered, linked or load
 that are not UTF-8 show as Latin-1. Copy Source copies that text, and the unchanged bytes as
 an email message. A failed download, offline included, offers Try Again, which works after
 the Inbox shows another message. Asking again for the same message brings its window
-forward. Closing the window, locking, signing out or replacing the mailboxes drops the
-source, and the window is not restored at the next launch. The message commands and ⌘K are
+forward. Closing the window drops the source. Signing out, replacing the mailboxes or
+removing this device closes it, and it is not restored at the next launch. The message commands and ⌘K are
 off while it has the focus.
 
 The Profile menu is an `NSMenu` under the Profile Switcher, with each Profile's monogram,

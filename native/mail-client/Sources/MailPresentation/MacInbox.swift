@@ -741,7 +741,7 @@
     private var original: MacMessageSource? {
       guard let id = selectedID, let message = selectedMessage,
         let worker = connections.dropFirst().compactMap(\.workers.first)
-          .first(where: { $0.scope == id.thread.scope })
+          .first(where: { $0.scope == id.thread.scope }), worker.readsSource
       else { return nil }
       return MacMessageSource(id: id, message: message, worker: worker, catalog: catalog)
     }

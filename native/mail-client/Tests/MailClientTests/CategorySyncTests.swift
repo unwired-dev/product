@@ -545,7 +545,7 @@ func aCorrectionFollowsAMoveAnotherAppMadeBeforeARestart(namesMessage: Bool) asy
   #expect(moved.map(\.categories) == [[.people, .invites, .orders]])
 }
 
-@Test(arguments: [false, true])
+@Test(.timeLimit(.minutes(1)), arguments: [false, true])
 func aRemovedDeviceClosesItsWindows(whileWriting: Bool) async throws {
   let records = CategoryRecords()
   let store = IMAPFixture(account: "removed-\(whileWriting)")
@@ -555,6 +555,8 @@ func aRemovedDeviceClosesItsWindows(whileWriting: Bool) async throws {
     account: worker.scope.account, profile: "personal", workers: [worker])
   try await worker.refresh(allowBackfill: { false })
   let row = try #require(try await window.project(.inboxes).rows.first)
+  // An open Original Message window has no coordinator of its own.
+  let original = Task.immediate { await worker.revocation() }
   if whileWriting {
     await records.beforeNextPush { await records.revoke() }
   } else {
@@ -563,6 +565,7 @@ func aRemovedDeviceClosesItsWindows(whileWriting: Bool) async throws {
   try await window.correct(row.id, to: [.invites])
   await worker.categorizationEnds()
   await #expect(throws: MailboxFailure.deviceRevoked) { try await window.project(.inboxes) }
+  #expect(await original.value)
 }
 
 @Test(arguments: [false, true])

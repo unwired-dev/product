@@ -294,6 +294,8 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   _ = await worker.savedInbox()
   try await waitFor { window.snapshot?.rows.count == 1 }
   #expect(window.snapshot?.syncStatus == .paused(count: 1, until: 1_893_456_000_000))
+  let message = try #require(window.snapshot?.rows.first?.message)
+  await #expect(throws: limit) { try await worker.source(of: message) }
   time.withLock { $0 = 1_893_456_000_000 }
   #expect(try await !worker.backfillStep())
   try await waitFor { window.snapshot?.syncStatus == .idle }

@@ -35,6 +35,9 @@
           values: ["provider": catalog.text("mailProviders." + worker.provider)])
     }
 
+    /// Waits until this device loses the account, when the window must close.
+    public func revocation() async -> Bool { await worker.revocation() }
+
     func load() async {
       phase = .loading
       do {

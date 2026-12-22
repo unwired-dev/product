@@ -333,7 +333,7 @@ extension MailboxWorker {
 
 // The source side: Gmail and Microsoft serve a message's original bytes, and IMAP its source.
 extension MailboxWorker {
-  nonisolated var readsSource: Bool {
+  public nonisolated var readsSource: Bool {
     imap != nil ? mailbox is any IMAPBodyStore : mailbox is any GmailSource
   }
 
@@ -494,7 +494,15 @@ extension MailboxWorker {
   /// The Raw Message Source, for the person to inspect. It needs no window, so it can be read
   /// again after the message leaves the list.
   public func source(of message: InboxMessage) async throws -> Data {
-    try await BodyReads.shared.load(scope) { try await self.sourceBytes(message) }
+    try await BodyReads.shared.load(scope) {
+      guard self.imap == nil, self.graph == nil else { return try await self.sourceBytes(message) }
+      return try await self.gmailRead { _ in try await self.sourceBytes(message) }
+    }
+  }
+
+  /// Waits until this device loses the account. False when the wait is cancelled first.
+  public nonisolated func revocation() async -> Bool {
+    await SearchCoordinator.revocation(of: scope.account)
   }
 
   // Each attempt reads the source again, through its own provider. The bytes stay in memory.
