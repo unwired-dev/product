@@ -40,12 +40,14 @@ private let receipt = (from: "Blue Fern <orders@bluefern.example>", subject: "Yo
     subject: "Flight itinerary, boarding pass and payment receipt")
   await gmail.deliver(
     "14", from: "me@example.org", subject: "Lunch on Friday?", labels: ["SENT", "Label_2"])
+  await gmail.deliver(
+    "15", from: "me@example.org", subject: "Note to self", labels: ["SENT", "INBOX", "UNREAD"])
   // Old mail that returns to the Inbox is not new.
   await gmail.change(["2"], to: ["INBOX", "UNREAD"], event: "messagesAdded")
   try await first.refresh(allowBackfill: { false })
   let expected: [String: Set<SystemCategory>] = [
     "1": [], "2": [], "3": [], "4": [], "11": [.orders], "12": [.people],
-    "13": [.flights, .orders],
+    "13": [.flights, .orders], "15": [],
   ]
   #expect(categories(try await inbox(first)) == expected)
   #expect(try await !#require(gmail.categories().document).contains(#""14""#))
@@ -74,11 +76,13 @@ private let receipt = (from: "Blue Fern <orders@bluefern.example>", subject: "Yo
     #"{"id":"11","threadId":"11","payload":{"mimeType":"text/plain","body":{"size":43,"data":"\#(Data("Thank you for your order. Order number 4417".utf8).base64EncodedString())"}}}"#
   )
   _ = try await window.reader(try #require(before.rows.first { $0.message.id == "11" }).id)
-  let opened = await gmail.bodyRequests
+  let opened = await gmail.bodyRequests, checked = await gmail.checkedBodyReads
   try await worker.refresh(allowBackfill: { false })
   let after = categories(try await window.project(.inboxes))
   #expect(after["11"] == [.orders] && after["12"] == [])
   #expect(await gmail.bodyRequests == opened)
+  // Categorizing asks no server, not even whether this device is still trusted.
+  #expect(await gmail.checkedBodyReads == checked)
 }
 
 @Test func aCorrectionOutlivesLaterPassesAndMergesWithAnotherWriter() async throws {
@@ -104,6 +108,71 @@ private let receipt = (from: "Blue Fern <orders@bluefern.example>", subject: "Yo
   try await first.refresh(allowBackfill: { false })
   let saved = categories(try await inbox(worker(gmail)))
   #expect(saved == ["1": [.invites], "11": [.people, .flights], "12": [.orders]])
+  // A refresh also shows the other writer's correction where nothing was written.
+  #expect(categories(try await inbox(first)) == saved)
+}
+
+@Test func concurrentCorrectionsOfOneMessageMergePerCategory() async throws {
+  let gmail = Gmail(count: 1)
+  let first = worker(gmail), second = worker(gmail)
+  try await first.refresh(allowBackfill: { false })
+  await gmail.deliver("11", from: receipt.from, subject: receipt.subject)
+  try await first.refresh(allowBackfill: { false })
+  let window = try SearchCoordinator(
+    account: first.scope.account, profile: "personal", workers: [first])
+  let other = try SearchCoordinator(
+    account: second.scope.account, profile: "personal", workers: [second])
+  func id(in window: SearchCoordinator) async throws -> MailboxProjection.ID {
+    try #require(try await window.project(.inboxes).rows.first { $0.message.id == "11" }).id
+  }
+  // Both show Orders. Neither sees the other's choice before its own.
+  let shown = try await id(in: window), stale = try await id(in: other)
+  try await window.correct(shown, to: [.people])
+  try await window.correct(try await id(in: window), to: [.people, .flights])
+  try await window.correct(try await id(in: window), to: [.people])
+  try await other.correct(stale, to: [.orders, .invites, .flights])
+  // Both additions stay, Orders stays removed, and so does Flights, which the second writer had
+  // not seen removed.
+  #expect(categories(try await inbox(worker(gmail)))["11"] == [.people, .invites])
+  // Having seen the removal, the person can add Orders again.
+  try await other.correct(try await id(in: other), to: [.people, .invites, .orders])
+  try await first.refresh(allowBackfill: { false })
+  #expect(categories(try await inbox(first))["11"] == [.people, .invites, .orders])
+}
+
+@Test func categorizesNewMailThatOnlyDownloadedHistoryHolds() async throws {
+  let gmail = Gmail(count: 1)
+  // Every listed message is new to this connection.
+  let worker = MailboxWorker(mailbox: gmail, profile: "personal", now: { 0 })
+  await gmail.deliver("1", from: "Ada Byron <ada@example.org>", subject: "Lunch on Friday?")
+  await gmail.deliver("4", from: receipt.from, subject: receipt.subject, labels: ["Label_1"])
+  try await worker.refresh()
+  let window = try SearchCoordinator(
+    account: worker.scope.account, profile: "personal", workers: [worker])
+  func archived() async throws -> [String: Set<SystemCategory>] {
+    categories(try await window.savedMail(.unified(.archive)))
+  }
+  #expect(try await archived() == ["4": [.orders]])
+  // A page is read once, also by the next process.
+  let reopened = MailboxWorker(mailbox: gmail, profile: "personal", now: { 0 })
+  let reads = await gmail.segmentReads
+  try await reopened.refresh(allowBackfill: { false })
+  #expect(await gmail.segmentReads == reads)
+}
+
+@Test func countsIncludeMailBeforeAHistoryPageExists() async throws {
+  let gmail = Gmail(count: 1)
+  await gmail.change(["1"], to: ["TRASH"], event: "messagesAdded")
+  let worker = worker(gmail)
+  try await worker.refresh()
+  await gmail.deliver(
+    "11", from: receipt.from, subject: receipt.subject, labels: ["Label_1", "UNREAD"])
+  try await worker.refresh(allowBackfill: { false })
+  let window = try SearchCoordinator(
+    account: worker.scope.account, profile: "personal", workers: [worker])
+  let saved = try await window.savedMail(.unified(.archive))
+  #expect(saved.unreadThreads(in: .init())[.category(.orders)] == 1)
+  #expect(saved.coverage.first?.complete == true)
 }
 
 @Test func unreadableCategoriesAreReportedAndNeverReplaced() async throws {
@@ -165,7 +234,7 @@ private let receipt = (from: "Blue Fern <orders@bluefern.example>", subject: "Yo
   let gmail = Gmail(count: 240), failing = Gmail(count: 1)
   // The oldest message, which only downloaded history holds.
   _ = try await gmail.commitCategories(
-    #"{"version":1,"since":"2026","messages":{"1":{"system":["system:flights"],"added":[],"removed":[]}}}"#,
+    #"{"version":1,"since":"2026","messages":{"1":{"system":["system:flights"],"added":[],"removed":[]}},"pages":[]}"#,
     expectedRevision: 0)
   let worker = worker(gmail)
   try await worker.refresh()
@@ -201,6 +270,54 @@ private let receipt = (from: "Blue Fern <orders@bluefern.example>", subject: "Yo
   #expect(moved.count == 1 && moved.first?.message.id != row.message.id)
   #expect(moved.first?.categories == [.people, .invites])
 }
+
+@Test func aCorrectionBelongsToOneIMAPCopyAndFollowsItWhenItLeaves() async throws {
+  let store = IMAPFixture()
+  let worker = MailboxWorker(mailbox: store, profile: "personal", now: { 1000 })
+  try await worker.refresh(allowBackfill: { false })
+  let window = try SearchCoordinator(
+    account: worker.scope.account, profile: "personal", workers: [worker])
+  let row = try #require(try await window.project(.inboxes).rows.first)
+  try await window.correct(row.id, to: [.people, .invites])
+  // Another copy with the same Message-ID is another message.
+  let inbox = try await worker.open(profile: "personal")
+  #expect(try await worker.folder("Saved", in: inbox).map(\.categories) == [[.people]])
+  #expect(try await window.project(.inboxes).rows.map(\.categories) == [[.people, .invites]])
+  // Once the corrected message leaves the Inbox, that copy is the only one it can be.
+  await store.expungeSource()
+  try await worker.refresh(allowBackfill: { false })
+  let archived = try await window.project(.unified(.archive)).rows
+  #expect(archived.map(\.categories) == [[.people, .invites]])
+}
+
+@Test func categorizesIMAPFoldersThatWereNeverOpened() async throws {
+  let store = IMAPFixture()
+  let worker = MailboxWorker(mailbox: store, profile: "personal", now: { 1000 })
+  try await worker.refresh()
+  let window = try SearchCoordinator(
+    account: worker.scope.account, profile: "personal", workers: [worker])
+  #expect(
+    try await window.savedMail(.unified(.archive)).rows.map(\.categories) == [[.people]])
+  #expect(try await window.savedMail(.unified(.sent)).rows.map(\.categories) == [[]])
+}
+
+#if os(macOS)
+  @Test func categorizesOutlookFoldersThatWereNeverOpened() async throws {
+    let outlook = try Outlook()
+    defer { Task { await outlook.close() } }
+    try await outlook.command("trip")
+    let worker = MailboxWorker(mailbox: outlook, profile: "personal", now: { 0 })
+    try await worker.refresh()
+    let window = try SearchCoordinator(
+      account: worker.scope.account, profile: "personal", workers: [worker])
+    let folders = try await window.project(.inboxes).coverage.first?.destinations
+    let travel = try #require(folders?.first { $0.name.contains("Travel") }).id
+    let saved = try await window.savedMail(
+      .folder(connection: worker.scope.connection.id, name: travel))
+    #expect(saved.rows.map(\.message.subject) == ["Trip"])
+    #expect(saved.rows.allSatisfy { !$0.categories.isEmpty })
+  }
+#endif
 
 @Test func anOpenWindowShowsACorrectionWithoutAMailboxChange() async throws {
   let gmail = Gmail(count: 1)

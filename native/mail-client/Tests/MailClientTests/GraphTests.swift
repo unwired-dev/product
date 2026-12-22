@@ -7,7 +7,15 @@
 
   // Keep the maintained Graph fixture alive across worker restarts. Only
   // storage is substituted here. The hosted suite exercises the vault.
-  actor Outlook: GraphTransport, GmailHistoryStore, WritableBodyStore {
+  actor Outlook: GraphTransport, GmailHistoryStore, WritableBodyStore, CategoryStore {
+    private var categoryFile: (revision: Int, document: String?) = (0, nil)
+    func categories() -> (revision: Int, document: String?) { categoryFile }
+    func commitCategories(_ document: String, expectedRevision: Int) throws(MailboxFailure) -> Int {
+      guard expectedRevision == categoryFile.revision else { throw .conflict }
+      categoryFile = (expectedRevision + 1, document)
+      return categoryFile.revision
+    }
+
     let scope: MailboxScope
     let isMicrosoft = true
     let provider = Process()

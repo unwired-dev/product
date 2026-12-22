@@ -68,7 +68,8 @@ extension MailboxWorker {
     let (base, state, initial) = try await savedState(view, in: inbox)
     var coverage = initial
     if coverage.dropped && query != nil { throw MailboxFailure.invalidated }
-    let scan = query != nil || view == .pins
+    // Without a page limit, count both passes and the changes the list cannot scroll to yet.
+    let scan = query != nil || view == .pins || pages == .max
     coverage.revision = base.revision.number
     coverage.revealed = scan ? coverage.pages : min(coverage.pages, pages)
     var departed: String?
@@ -128,7 +129,7 @@ extension MailboxWorker {
     return found.rows.min(by: MailboxProjection.Row.newer)
   }
 
-  private func matching(
+  func matching(
     _ id: String, thread: Bool, in rows: [String: Row], imap: IMAPState?, departed: String?,
     coverage: MailboxProjection.Coverage
   ) -> [String: Row] {

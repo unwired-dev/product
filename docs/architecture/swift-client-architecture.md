@@ -683,23 +683,30 @@ storage recovery and one Archive effect across two windows.
 
 #### Categories and Mail Views
 
-After each synchronization the worker [categorizes](../../native/mail-client/Sources/MailEngine/Categorization/CategoryAssignments.swift)
+After each synchronization, history download and opened folder, the worker [categorizes](../../native/mail-client/Sources/MailEngine/Categorization/CategoryAssignments.swift)
 saved mail received since the connection's first one began. Earlier mail stays
-Uncategorized, as do Drafts, sent mail, Spam and Trash. The
+Uncategorized, as do Drafts, sent mail, Spam and Trash. The pass covers the saved
+windows and each history page once, so mail in a folder nobody opened is included. The
 [rules](../../native/mail-client/Sources/MailEngine/Categorization/RuleClassifier.swift)
 behind [ADR 0007](../adr/categories.md#adr-0007-classification-engine-interface)
 read the sender, subject, preview and whether a mailing-list header is present, in
 English and Czech. When those are not enough they read a body that is already saved.
-No body is fetched, so such a message is tried again after a body is saved. IMAP rows
+No body is fetched and no server is asked, not even for the device check that opening a
+body makes. Such a message is tried again after a body is saved. IMAP rows
 have no preview and depend on the saved body more often.
 
 The [Category file](../private-inbox-storage.md#gmail-mailbox-cache) keeps System
 Categorization, added Categories and removed Categories apart for each message. A
 later pass never changes a message that has an entry, and `SearchCoordinator.correct`
-records only the Categories the person changed. A write that loses a conflict is
-applied again to the document that won. An unreadable file is reported in the
-connection's coverage as `categoryFailure` and is never replaced. An IMAP message is
-named by its Message-ID when it has one, so its Categories follow it to another folder.
+records only the Categories the person changed from what the row showed. A write that
+loses a conflict is applied again to the document that won, where a removal the person
+had not seen wins over adding that Category. Each synchronization reads the file again
+to show another process's corrections. An unreadable file is reported in the
+connection's coverage as `categoryFailure` and is never replaced. An IMAP
+message is named by its folder and UID, so copies with one Message-ID stay apart. Its
+Categories follow a move that the server confirmed with a new UID. When that UID is
+missing, or another client moved the message out of the Inbox, a correction follows it to
+the only saved copy with its Message-ID outside the Inbox.
 Private Sync does not carry Categories yet.
 
 [MailViews](../../native/mail-client/Sources/MailEngine/Queries/MailViews.swift) holds
@@ -707,7 +714,7 @@ the ordered views and Important's Categories. Filter the window's projection wit
 `filtered(by:in:)` and keep requesting pages while the end of the list is visible,
 because an older page can add a match. For the counts, call
 `SearchCoordinator.savedMail` and then `unreadThreads(in:)`, so scrolling does not
-change them. That call reads every saved page, so make it after changes settle. When
+change them. That call reads every saved page of both history passes, so make it after changes settle. When
 a connection's coverage is incomplete, its count is not a total. Keep the selected
 view in the window, start on `.all` and pass it through `resolved` when the
 configuration changes. `MailboxSelection` is the mailbox scope, not a Mail View.

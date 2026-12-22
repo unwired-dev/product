@@ -6,7 +6,7 @@ import Testing
 
 // Replay the page offsets and lost writes from gmail-history.test.ts. Only the
 // transport and disk are substituted. A new worker sees only committed bytes.
-actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategoryStore {
+actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategoryStore, MailExportSource {
   let scope: MailboxScope
   private var document: String?
   private var revision = 0
@@ -50,7 +50,14 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategoryStore
 
   private var onBody: (@Sendable () async throws -> Void)?
   func beforeBody(_ action: @Sendable @escaping () async throws -> Void) { onBody = action }
+  // Only a body read through the vault's device check can reach Unwired's server.
+  private(set) var checkedBodyReads = 0
+  func exportSnapshot() throws -> (address: String, snapshot: MailboxDocument) {
+    ("me@example.org", try read())
+  }
+  func exportBody(id: String) -> String? { savedBodies[id] }
   func body(id: String, readOnly: Bool) async throws -> String? {
+    checkedBodyReads += 1
     let action = onBody
     onBody = nil
     try await action?()
@@ -126,6 +133,7 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategoryStore
       revision: .init(scope: scope, number: revision), document: document, cacheOnly: cacheOnly)
   }
 
+  private(set) var segmentReads = 0
   private var segmentGate: Gate?
   func holdNextSegment() -> Gate {
     let gate = Gate()
@@ -134,6 +142,7 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategoryStore
   }
 
   func segment(_ name: String) async throws(MailboxFailure) -> String {
+    segmentReads += 1
     if let gate = segmentGate {
       segmentGate = nil
       do { try await gate.hold() } catch { throw .cancelled }
