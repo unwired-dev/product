@@ -35,8 +35,8 @@
           values: ["provider": catalog.text("mailProviders." + worker.provider)])
     }
 
-    /// Waits until this device loses the account, when the window must close.
-    public func revocation() async -> Bool { await worker.revocation() }
+    /// Yields when this device loses the account, when the window must close.
+    public func revocations() -> AsyncStream<Void> { worker.revocations() }
 
     func load() async {
       phase = .loading
@@ -193,12 +193,14 @@
       view.drawsBackground = false
       view.textContainerInset = NSSize(width: 33, height: 20)
       view.textContainer?.lineFragmentPadding = 0
+      // The frames' 12/18 is for the default text size, and scales as macOS scales the body style.
+      let scale = NSFont.preferredFont(forTextStyle: .body).pointSize / NSFont.systemFontSize
       let style = NSMutableParagraphStyle()
-      style.minimumLineHeight = 18
-      style.maximumLineHeight = 18
+      style.minimumLineHeight = 18 * scale
+      style.maximumLineHeight = 18 * scale
       view.defaultParagraphStyle = style
       view.typingAttributes = [
-        .font: NSFont.monospacedSystemFont(ofSize: 12, weight: .regular),
+        .font: NSFont.monospacedSystemFont(ofSize: 12 * scale, weight: .regular),
         .foregroundColor: NSColor.labelColor, .paragraphStyle: style,
       ]
       view.string = text

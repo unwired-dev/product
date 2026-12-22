@@ -8,6 +8,7 @@ final class SourceWindow: NSObject, NSWindowDelegate {
   let source: MacMessageSource
   let window: NSWindow
   private let closed: (SourceWindow) -> Void
+  private var removal: Task<Void, Never>?
 
   init(_ source: MacMessageSource, title: String, closed: @escaping (SourceWindow) -> Void) {
     self.source = source
@@ -35,9 +36,12 @@ final class SourceWindow: NSObject, NSWindowDelegate {
     window.contentMinSize = NSSize(width: 640, height: 420)
     window.setContentSize(size)
     window.center()
+    let revocations = source.revocations()
+    removal = Task { [weak self] in for await _ in revocations { self?.window.close() } }
   }
 
   func windowWillClose(_ notification: Notification) {
+    removal?.cancel()
     window.contentViewController = nil
     closed(self)
   }
@@ -49,8 +53,7 @@ private struct SourceContent: View {
 
   var body: some View {
     MacSourceView(source: source)
-      // Signing out or replacing the mailboxes ends every reader, as losing this device does.
+      // Signing out or replacing the mailboxes ends every reader.
       .onChange(of: MacRuntime.shared.mail.map(ObjectIdentifier.init)) { close() }
-      .task { if await source.revocation() { close() } }
   }
 }

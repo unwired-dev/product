@@ -52,6 +52,8 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
   nonisolated let idle = AsyncStream.makeStream(of: Void.self)
   private var signalIdle = false
   func announceChange() { signalIdle = true }
+  private var idleFailure: MailboxFailure?
+  func refuseIdle(_ failure: MailboxFailure) { idleFailure = failure }
   var invitationSequence = 1
   func reviseInvitation() { invitationSequence += 1 }
   private var sent = 0
@@ -267,6 +269,7 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
       ])
     case .idle:
       idle.continuation.yield(())
+      if let idleFailure { throw idleFailure }
       if signalIdle {
         signalIdle = false
         return try json(["events": ["exists"]])
@@ -756,6 +759,17 @@ func idleRefreshesReminderPreferencesBeforeReconciliation() async throws {
   try #require(await events.next() != nil)
   try #require(await events.next() != nil)
   #expect(reconciled)
+}
+
+@Test(.timeLimit(.minutes(1)))
+func aRemovalFoundByTheIdleWatchClosesTheSourceWindow() async throws {
+  let store = IMAPFixture(account: "removed-while-idle")
+  let worker = MailboxWorker(mailbox: store, profile: "personal")
+  try await worker.refresh()
+  let removals = worker.revocations()
+  await store.refuseIdle(.deviceRevoked)
+  await #expect(throws: MailboxFailure.deviceRevoked) { try await worker.watchIMAP() }
+  #expect(await removals.contains { true })
 }
 
 @Test(.timeLimit(.minutes(1))) func imapResetSearchAndCancellation() async throws {

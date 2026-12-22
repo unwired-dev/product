@@ -228,8 +228,8 @@ styles) so the file stays editable.
   [Dark](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3627-83324)).
   Its 52pt title bar holds the "Original Message" title over the message's
   subject, and Copy Source; it has no Command Input. The source is read-only
-  plain text in the system monospaced font, 12/18, 33pt from the sides and 20pt
-  below the title bar. Nothing in it is rendered or clickable, and long lines
+  plain text in the system monospaced font, 12/18 at the default text size and
+  scaled with it, 33pt from the sides and 20pt below the title bar. Nothing in it is rendered or clickable, and long lines
   wrap. While it downloads, a progress row stands over four placeholder bars. A
   failure is explained in a `fill/quiet` card with Try Again. Copy Source is
   disabled in both, and confirms with the "Source copied" toast for three

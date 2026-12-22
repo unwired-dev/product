@@ -297,24 +297,33 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   await worker.close(inbox)
 }
 
-@Test(.timeLimit(.minutes(1)), arguments: [false, true])
-func aRemovedDeviceClosesTheLastSourceWindow(whileDownloading: Bool) async throws {
-  let gmail = Gmail(count: 1, account: "source-removed-\(whileDownloading)")
+enum RemovalFinder: CaseIterable { case refresh, download, backfill, change }
+
+@Test(.timeLimit(.minutes(1)), arguments: RemovalFinder.allCases)
+func aRemovedDeviceClosesTheLastSourceWindow(foundBy finder: RemovalFinder) async throws {
+  let gmail = Gmail(count: 1, account: "source-removed-\(finder)")
   let worker = await gmail.worker()
-  try await worker.refresh()
+  try await worker.refresh(allowBackfill: { false })
   let inbox = try await worker.open(profile: "personal")
   var updates = inbox.snapshots.makeAsyncIterator()
-  let message = try #require(await updates.next()?.rows.first?.message)
+  let row = try #require(await updates.next()?.rows.first)
+  if finder == .change { _ = try await worker.archive(row, in: inbox) }
   await worker.close(inbox)
-  let original = Task.immediate { await worker.revocation() }
-  if whileDownloading {
+  let removals = worker.revocations()
+  if finder == .download {
     await gmail.refuseSource(.deviceRevoked)
-    await #expect(throws: MailboxFailure.deviceRevoked) { try await worker.source(of: message) }
   } else {
     await gmail.failRequests(.deviceRevoked)
-    await #expect(throws: MailboxFailure.deviceRevoked) { try await worker.scheduledRefresh() }
   }
-  #expect(await original.value)
+  await #expect(throws: MailboxFailure.deviceRevoked) {
+    switch finder {
+    case .refresh: try await worker.scheduledRefresh()
+    case .download: _ = try await worker.source(of: row.message)
+    case .backfill: try await worker.backfillStep()
+    case .change: try await worker.reconnect()
+    }
+  }
+  #expect(await removals.contains { true })
 }
 
 @Test(.timeLimit(.minutes(1))) @MainActor func backfillLimitSurvivesAStorageLock() async throws {

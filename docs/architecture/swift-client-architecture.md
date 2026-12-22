@@ -1532,8 +1532,8 @@ with SwiftUI’s `dynamicTypeSize` set to `xxxLarge` in the pilot. Mac Text Size
 settings only target supported apps.
 
 The Lisbon message below has the Original Message frames' source. With
-`UNWIRED_MAC_DESIGN=original-offline` every Gmail source downloads for six seconds and
-then fails.
+`UNWIRED_MAC_DESIGN=original-offline`, Personal's Gmail source downloads for six seconds
+and then fails.
 
 Select Ana Kovač’s Lisbon message in Personal, open
 a second window and switch it to Work. For the palette’s No Selection state,

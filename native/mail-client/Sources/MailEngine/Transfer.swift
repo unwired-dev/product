@@ -507,9 +507,9 @@ extension MailboxWorker {
     }
   }
 
-  /// Waits until this device loses the account. False when the wait is cancelled first.
-  public nonisolated func revocation() async -> Bool {
-    await SearchCoordinator.revocation(of: scope.account)
+  /// Yields when this device loses the account, from the moment of the call.
+  public nonisolated func revocations() -> AsyncStream<Void> {
+    SearchCoordinator.revocations(of: scope.account)
   }
 
   // Each attempt reads the source again, through its own provider. The bytes stay in memory.
