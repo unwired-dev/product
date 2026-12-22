@@ -121,15 +121,9 @@ extension IMAPState {
     let item: Intent
     let absent: Bool
     let moved: Copy?
-    var departed: Bool { absent || item.action.destination != nil }
-  }
-
-  mutating func markDraft(_ id: String) {
-    for i in mailboxes.indices {
-      for j in mailboxes[i].cache.messages.indices where mailboxes[i].cache.messages[j].id == id {
-        mailboxes[i].cache.messages[j].draft = true
-      }
-    }
+    // Refused because the message is now a Draft, which stays in its folder.
+    var draft = false
+    var departed: Bool { !draft && (absent || item.action.destination != nil) }
   }
 
   mutating func finish(_ settlement: Settlement) {
@@ -137,7 +131,7 @@ extension IMAPState {
     let item = settlement.item
     let id = item.message.id
     if settlement.departed { partialCopies?.removeAll { $0.from.utf8.elementsEqual(id.utf8) } }
-    if !settlement.absent, let folder = item.action.destination {
+    if settlement.departed, !settlement.absent, let folder = item.action.destination {
       let target = settlement.moved.map { "\($0.uidValidity).\($0.uid).\(folder)" }
       relocations = (relocations ?? []) + [.init(from: id, to: target)]
     }
@@ -148,6 +142,8 @@ extension IMAPState {
       guard let j = mailboxes[i].cache.messages.firstIndex(where: { $0.id == id }) else { continue }
       if settlement.departed {
         mailboxes[i].cache.messages.remove(at: j)
+      } else if settlement.draft {
+        mailboxes[i].cache.messages[j].draft = true
       } else {
         item.action.apply(to: &mailboxes[i].cache.messages[j])
       }

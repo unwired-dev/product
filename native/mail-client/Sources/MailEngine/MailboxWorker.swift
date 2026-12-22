@@ -375,7 +375,8 @@ public actor MailboxWorker {
     result.categoryFailure = categoryFailure
     (result.canArchive, result.canTrash, result.canSpam, result.canRestore) = moves(state.imap)
     if let folders = state.imap?.folders.resolving(choices) {
-      for folder in folders where !folder.roles.contains("drafts") {
+      // Some servers give the Inbox itself one of these roles.
+      for folder in folders where folder.name != "INBOX" && !folder.roles.contains("drafts") {
         if folder.roles.contains("trash") { result.removedFolders[folder.name] = .trash }
         if folder.roles.contains("junk") { result.removedFolders[folder.name] = .spam }
       }
@@ -2053,7 +2054,8 @@ extension MailboxWorker {
       switch outcome {
       case .applied(let copy): .init(item: head, absent: false, moved: copy)
       case .absent: .init(item: head, absent: true, moved: nil)
-      case .copied, .refused, .partial, .draft: nil
+      case .draft: .init(item: head, absent: false, moved: nil, draft: true)
+      case .copied, .refused, .partial: nil
       }
     let rejection: UUID? =
       switch outcome {
@@ -2088,9 +2090,9 @@ extension MailboxWorker {
         }
       }
       if let settling { current.finish(settling) } else { current.pending?.removeFirst() }
-      if case .draft = outcome { current.markDraft(head.message.id) }
     }
-    if settling?.absent == false, let destination = head.action.destination {
+    if let settling, settling.departed, !settling.absent, let destination = head.action.destination
+    {
       movedInto.insert(destination)
     }
   }

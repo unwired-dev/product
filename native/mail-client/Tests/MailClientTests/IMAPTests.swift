@@ -94,6 +94,8 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
   func setFlags(_ values: [String]) { flags = values }
   private var draftsRole = false
   func markFiledAsDrafts() { draftsRole = true }
+  private var inboxAttributes = [String]()
+  func markInbox(as attribute: String) { inboxAttributes = [attribute] }
   func setFlags(_ values: [String], in folder: String, uid: UInt32) {
     overrides["\(uid).\(folder)"] = values
   }
@@ -192,7 +194,8 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
     case .capabilities: return try json(["capabilities": [mode, "idle"]])
     case .list:
       var folders: [[String: Any]] = [
-        ["name": "inbox", "attributes": []], ["name": "Saved", "attributes": ["\\Archive"]],
+        ["name": "inbox", "attributes": inboxAttributes],
+        ["name": "Saved", "attributes": ["\\Archive"]],
         ["name": "Filed", "attributes": ["\\Sent"]], ["name": "Bin", "attributes": ["\\Trash"]],
         ["name": "Other", "attributes": ["\\Sent", "\\Noselect"]],
       ]

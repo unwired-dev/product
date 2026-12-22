@@ -1337,6 +1337,45 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
   await worker.close(inbox)
 }
 
+@Test func imapHistoryKeepsTheDraftStatusOfARefusedRestore() async throws {
+  let store = IMAPFixture(choices: ["junk": "Filed"])
+  await store.allowMoves()
+  let worker = MailboxWorker(mailbox: store, profile: "personal")
+  try await worker.refresh()
+  let inbox = try await worker.open(profile: "personal")
+  let row = try #require(try await worker.historyPage(0, in: inbox, folder: "Filed").first)
+  let cached = try IMAPState.decode(await store.read().document).cache("Filed")
+  #expect(cached?.messages.isEmpty != false)
+  try await worker.organize(.restore(from: "SPAM"), row, in: inbox)
+  await store.setFlags(["\\Draft"])
+  try await worker.reconnect()
+  #expect(await store.changes.isEmpty)
+  let kept = try #require(try await worker.historyPage(0, in: inbox, folder: "Filed").first)
+  #expect(kept.message.draft == true)
+  await #expect(throws: MailboxFailure.invalidated) {
+    try await worker.organize(.restore(from: "SPAM"), kept, in: inbox)
+  }
+  let state = try IMAPState.decode(await store.read().document)
+  #expect(state.pending?.isEmpty == true && state.relocations == nil)
+  await worker.close(inbox)
+}
+
+@Test(arguments: ["\\Junk", "\\Trash"]) func imapInboxWithARemovalRoleOffersNoRestore(
+  attribute: String
+) async throws {
+  let store = IMAPFixture()
+  await store.allowMoves()
+  await store.markInbox(as: attribute)
+  let worker = MailboxWorker(mailbox: store, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let window = try SearchCoordinator(
+    account: store.scope.account, profile: "personal", workers: [worker])
+  let row = try #require(try await window.project(.inboxes).rows.first)
+  try await window.select([row.id])
+  #expect(await !window.offers(.restore))
+  await window.close()
+}
+
 @Test(arguments: [MailboxSelection.Role.spam, .trash]) func imapRestoresFromTheServersFolder(
   role: MailboxSelection.Role
 ) async throws {

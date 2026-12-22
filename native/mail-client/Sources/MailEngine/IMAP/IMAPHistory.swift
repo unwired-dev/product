@@ -51,14 +51,16 @@ extension IMAPState {
   var names: Set<String> { Set((history ?? []).flatMap { $0.segments.map(\.name) }) }
 
   enum Revision {
-    case departed, action(Action), flags(Message)
+    case departed, draft, action(Action), flags(Message)
   }
 
   mutating func settleHistory(_ settlement: Settlement, store: any GmailHistoryStore) async throws
     -> [String: String]
   {
     let message = settlement.item.message
-    let revision: Revision = settlement.departed ? .departed : .action(settlement.item.action)
+    let revision: Revision =
+      settlement.draft
+      ? .draft : settlement.departed ? .departed : .action(settlement.item.action)
     return try await reviseHistory(
       message.folder, validity: message.uidValidity, changes: [message.uid: revision], store: store)
   }
@@ -105,6 +107,7 @@ extension IMAPState {
           }
           rows[row].left = true
           rows[row].recipients = []
+        case .draft: rows[row].draft = true
         case .action(let action): action.apply(to: &rows[row])
         case .flags(let fresh):
           rows[row].unread = fresh.unread
