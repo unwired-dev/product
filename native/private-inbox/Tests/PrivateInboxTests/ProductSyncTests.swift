@@ -951,13 +951,8 @@ extension PrivateInboxTests {
     await #expect(throws: RegistrationError.revoked) {
       try await read(store, device.id, device.handle)
     }
-    device.keychain.lock(false)
-    // A failed purge keeps the registration, so it is attempted again.
-    let saved = try store.load()
-    #expect((saved == nil) == (purge == .succeeds))
-    #expect((saved?.accountRemoval != nil) == (purge == .failsAfterAccessEnds))
-    // A later read reports the same without asking again. A finished purge leaves only the handle
-    // to say which device a read is for.
+    // A later read reports the same without asking again, also while the device is still locked. A
+    // finished purge leaves only the handle to say which device a read is for.
     device.removed = { throw RegistrationError.unavailable }
     let later = await #expect(throws: (any Error).self) {
       try await read(store, device.id, device.handle)
@@ -967,6 +962,11 @@ extension PrivateInboxTests {
     } else {
       #expect(later as? RegistrationError == .revoked)
     }
+    device.keychain.lock(false)
+    // A failed purge keeps the registration, so it is attempted again.
+    let saved = try store.load()
+    #expect((saved == nil) == (purge == .succeeds))
+    #expect((saved?.accountRemoval != nil) == (purge == .failsAfterAccessEnds))
     device.clear()
     try await store.purge()
     #expect(try store.load() == nil)

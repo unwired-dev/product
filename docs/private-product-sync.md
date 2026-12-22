@@ -605,11 +605,13 @@ and that Gmail mail and previously copied offline data are unaffected.
 
 A purge can itself fail, for example while the device is locked or a cache cannot
 be deleted. A mailbox read still reports the removal, so the account's windows
-close, and so does every later read of that device until another one is registered.
-The registration stays until a purge succeeds, and the next session restore tries
-again. An answer about a removed device never purges a device registered since.
-The device proof before a provider write still reports the purge's own error, and
-the next mailbox read reports the removal.
+close. The registration stays until a purge succeeds, and the next session restore
+tries again. Until then, later reads report the removal too, also while the device
+is locked. After the purge, a mailbox that was already open still reports it, and
+any other read finds no account and reports the mailbox as invalidated. An answer
+about a removed device never purges a device registered since. The device proof
+before a provider write still reports the purge's own error, and the next mailbox
+read reports the removal.
 
 A removed device's own installation identifier and Trusted Device Credential stay
 refused with **This device was removed**. A fresh sign-in mints a new identifier,
