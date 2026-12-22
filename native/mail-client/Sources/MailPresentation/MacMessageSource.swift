@@ -157,7 +157,7 @@
         .labelReservedIconWidth(22).labelIconToTitleSpacing(10).font(.title3.weight(.semibold))
         .foregroundStyle(colors.primary)
         .padding(.leading, MailSpacing.l).padding(.trailing, MailSpacing.xl).frame(height: 48)
-        .modifier(MacControlGlass()).padding(.bottom, MailSpacing.l)
+        .glassEffect().padding(.bottom, MailSpacing.l)
         .transition(.opacity)
     }
   }
@@ -203,6 +203,8 @@
       ]
       view.string = text
       view.setAccessibilityLabel(label)
+      // The first layout leaves out a last line that shows only in part.
+      Task { view.needsLayout = true }
       return scroll
     }
 
