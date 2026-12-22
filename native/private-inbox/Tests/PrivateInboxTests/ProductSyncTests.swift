@@ -730,13 +730,12 @@ extension PrivateInboxTests {
     }
   }
 
-  enum FailedPurge: CaseIterable {
-    case beforeAccessEnds, afterAccessEnds, byAReadDuringThisCheck, byAReadThisWaitsFor
-  }
+  enum Finder: CaseIterable { case thePull, aReadDuringThePull, aReadThePullWaitsFor }
+  enum Purge: CaseIterable { case failsBeforeAccessEnds, failsAfterAccessEnds, succeeds }
 
-  // Once the purge has dropped mailbox access, no later read can discover the revocation again.
-  @Test(arguments: FailedPurge.allCases)
-  @MainActor func categorySyncReportsARevocationWhosePurgeFails(_ purge: FailedPurge) async throws {
+  // Once a purge has dropped mailbox access, no later read can discover the removal again.
+  @Test(arguments: Finder.allCases, Purge.allCases)
+  @MainActor func categorySyncReportsARemovedDevice(found by: Finder, purge: Purge) async throws {
     let keys = device()
     let account = "account-synthetic-product-subject"
     let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
@@ -765,42 +764,40 @@ extension PrivateInboxTests {
     let mailbox = try SessionVault(store).mailbox(
       account: account, connection: id, profile: "default")
     backend.revoked.insert(try #require(try store.load()?.product?.trustedDeviceId))
-    let marksRemoval = purge != .beforeAccessEnds
-    if marksRemoval {
+    switch purge {
+    case .failsBeforeAccessEnds: store.stopErrorReporting = { throw PrivateInboxError.locked }
+    case .failsAfterAccessEnds:
       // The mailbox caches cannot be removed while their lock file cannot be opened.
       try? FileManager.default.removeItem(at: lock)
       try FileManager.default.createDirectory(at: lock, withIntermediateDirectories: true)
-    } else {
-      store.stopErrorReporting = { throw PrivateInboxError.locked }
+    case .succeeds: break
     }
-    @MainActor func readFailsToPurge() async {
-      await #expect(throws: PrivateInboxError.unavailable) { _ = try await mailbox.read() }
+    func read() async {
+      await #expect(throws: (any Error).self) { _ = try await mailbox.read() }
     }
-    let (checking, readStarted) = AsyncStream.makeStream(of: Void.self)
-    let pull = Task {
-      if purge == .byAReadThisWaitsFor { for await _ in checking {} }
-      _ = try await mailbox.pullCategories(["42"])
+    var pull: Task<Void, any Error>?
+    // Runs until the pull waits, for the server or for a read that holds the gate.
+    func startPull() {
+      pull = Task.immediate { _ = try await mailbox.pullCategories(["42"]) }
     }
-    switch purge {
-    case .beforeAccessEnds, .afterAccessEnds: break
-    case .byAReadDuringThisCheck: backend.duringRevocationCheck = readFailsToPurge
-    case .byAReadThisWaitsFor:
-      backend.duringRevocationCheck = {
-        readStarted.finish()
-        for _ in 0..<10 { await Task.yield() }
-      }
-      await readFailsToPurge()
+    switch by {
+    case .thePull: startPull()
+    case .aReadDuringThePull:
+      backend.duringRevocationCheck = read
+      startPull()
+    case .aReadThePullWaitsFor:
+      backend.duringRevocationCheck = startPull
+      await read()
     }
     await #expect(throws: GmailMailboxAccess.AuthorizationFailure.deviceRevoked) {
-      try await pull.value
+      try await #require(pull).value
     }
-    // The registration stays, so the failed purge is attempted again.
-    #expect((try store.load()?.accountRemoval != nil) == marksRemoval)
-    if marksRemoval {
-      try FileManager.default.removeItem(at: lock)
-    } else {
-      store.stopErrorReporting = {}
-    }
+    // A failed purge keeps the registration, so it is attempted again.
+    let saved = try store.load()
+    #expect((saved == nil) == (purge == .succeeds))
+    #expect((saved?.accountRemoval != nil) == (purge == .failsAfterAccessEnds))
+    try? FileManager.default.removeItem(at: lock)
+    store.stopErrorReporting = {}
     try await store.purge()
     #expect(try store.load() == nil)
   }

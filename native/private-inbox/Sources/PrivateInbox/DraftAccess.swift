@@ -253,10 +253,8 @@ import Foundation
 
   // Never hold registration across transport. Recheck the initiating device before
   // accepting a reply or processing a revocation, including for a lazy download.
-  // A purge that fails is reported as itself, unless the caller must learn of the revocation: the
-  // purge may already have dropped the mailbox access that would discover it again.
   func remote<T>(
-    signedIn: Bool = true, requireProof: Bool = false, alwaysReportsRevocation: Bool = false,
+    signedIn: Bool = true, requireProof: Bool = false,
     _ work: (DraftSync) async throws -> T
   ) async throws -> T {
     try await gate.perform {
@@ -281,11 +279,7 @@ import Foundation
         guard try Owner(store, account: account).device == owner.device else {
           throw PrivateInboxError.mailboxInvalidated
         }
-        if alwaysReportsRevocation {
-          try? await store.draftSyncFailure(owner: account, error: error)
-        } else {
-          try await store.draftSyncFailure(owner: account, error: error)
-        }
+        try await store.draftSyncFailure(owner: account, error: error)
         throw error
       }
     }

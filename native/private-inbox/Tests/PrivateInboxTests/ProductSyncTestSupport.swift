@@ -34,7 +34,7 @@ import Foundation
   // Fails the read that follows a refused write.
   var beforeGet: (() throws -> Void)?
   // Runs once, while the next revocation check waits for its answer.
-  var duringRevocationCheck: (@MainActor () async -> Void)?
+  var duringRevocationCheck: (() async -> Void)?
   // Controls read-back independently of the CAS response.
   var beforeList: ((String, String) throws -> Void)?
   // Pending Devices by id; each ends with its request unless it is renewed or approved.

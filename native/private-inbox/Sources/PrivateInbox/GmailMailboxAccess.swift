@@ -237,24 +237,13 @@ public struct MailboxSnapshot: Sendable {
       guard try store.load()?.connection(connection)?.published == true else {
         throw PrivateInboxError.unavailable
       }
-      let value = try await DraftAccess(store: store, gate: gate, account: account)
-        .remote(alwaysReportsRevocation: true, work)
+      let value = try await DraftAccess(store: store, gate: gate, account: account).remote(work)
       try validate()
       return value
-    } catch RegistrationError.revoked, RegistrationError.deleted {
-      throw AuthorizationFailure.deviceRevoked
     } catch {
-      throw wasRemoved ? AuthorizationFailure.deviceRevoked : error
+      // The purge may have failed, or another operation may have learned of the removal first.
+      throw store.removedDevice == owner.device ? AuthorizationFailure.deviceRevoked : error
     }
-  }
-
-  // Another operation can confirm first that this device was removed. When its purge fails, this
-  // registration stays, marked, and only its mark still tells. A replacement carries no mark.
-  private var wasRemoved: Bool {
-    guard let saved = try? store.load(), let removal = saved.accountRemoval else { return false }
-    return removal.acknowledged && removal.operation != .signOut
-      && saved.product?.productAccountId == account
-      && saved.product?.trustedDeviceId == owner.device
   }
 
   public enum Request: Sendable {

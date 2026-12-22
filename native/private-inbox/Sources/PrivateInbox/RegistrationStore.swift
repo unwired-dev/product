@@ -425,6 +425,9 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
   var pushRoutingPaused = false
   // A native callback purged custody; the shared flow still needs to present its removal notice.
   var pushRegistrationFailure: RegistrationError?
+  // The device this process last learned was removed, or whose account was deleted. A purge drops
+  // the access and the registration that would tell work already under way.
+  private(set) var removedDevice: String?
   var cacheOnlyMailboxes: Set<String> = []
   // Microsoft connections that asked for the import grant this session.
   var importGrantRequests: Set<String> = []
@@ -1033,6 +1036,9 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
   // A revoked device keeps nothing of the Product Account: keys, requests and credentials go.
   // Every item is attempted; the registration record goes last, so a failed purge is retried.
   func purge(notice: String? = nil) async throws {
+    if notice != "signed-out", let device = try? load()?.product?.trustedDeviceId {
+      removedDevice = device
+    }
     withdrawNotifications(nil)
     UserDefaults.standard.removeObject(forKey: profileNotificationKey)
     try stopErrorReporting()
