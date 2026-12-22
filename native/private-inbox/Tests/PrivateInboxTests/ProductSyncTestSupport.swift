@@ -42,6 +42,8 @@ import Foundation
   var revoked: Set<String> = []
   var initializations = 0
   var offline = false
+  // The Convex error data every call is refused with.
+  var refusal: [String: String]?
   var clock = 1_000.0
   // Each account's key epoch and its Trusted Devices with their bound encryption keys.
   var committed: [String: Int] = [:]
@@ -60,6 +62,7 @@ import Foundation
   // keys or Trusted Devices. Any other device waits as a Pending Device; a removed one is refused.
   func connect(_ account: String, device installation: String) throws -> ProductRegistrationReceipt
   {
+    guard refusal?["code"] != "PRODUCT_ACCOUNT_DELETED" else { throw RegistrationError.deleted }
     let id = "device-" + installation
     guard !revoked.contains(id) else { throw RegistrationError.revoked }
     func receipt(_ id: String, pending: Bool? = nil) -> ProductRegistrationReceipt {
@@ -167,15 +170,12 @@ import Foundation
 
   // The Convex calls TypeScript names for Product Sync initialization, and those the vault makes
   // itself, answered as Convex would.
-  // A Convex error code every call is refused with.
-  var refusal: String?
-
   func transport(_ request: BackendRequest) throws -> (Int, Data) {
     guard request.identity != nil, let product = request.product else {
       throw RegistrationError.unavailable
     }
     if let refusal {
-      let reply: [String: Any] = ["status": "error", "errorData": ["code": refusal]]
+      let reply: [String: Any] = ["status": "error", "errorData": refusal]
       return (200, try JSONSerialization.data(withJSONObject: reply))
     }
     let value: Any

@@ -1023,10 +1023,15 @@ extension PrivateInboxTests {
     #expect(try store.load() == nil)
   }
 
+  enum RefusedRequest: CaseIterable {
+    case aRevokedDevicesProfile, aDeletedAccountsProfile, aDeletedAccountsLink
+    case aDeletedAccountsReconnection
+  }
+
   // A caller that keeps the refusal to itself, as creating a Mail Profile does, may be the last to
   // reach the server.
-  @Test(.timeLimit(.minutes(1)), arguments: ["TRUSTED_DEVICE_REVOKED", "PRODUCT_ACCOUNT_DELETED"])
-  @MainActor func aRefusedProfileCapabilityClosesTheWindows(refusal: String) async throws {
+  @Test(.timeLimit(.minutes(1)), arguments: RefusedRequest.allCases)
+  @MainActor func aRefusalItselfClosesTheWindows(of request: RefusedRequest) async throws {
     let keys = device()
     defer { remove(keys, accounts: ["account-synthetic-product-subject"]) }
     let backend = SyntheticProductSyncBackend()
@@ -1035,10 +1040,31 @@ extension PrivateInboxTests {
     try store.saveIdentity(replacing: true)
     try await store.connectIdentity(.establish)
     _ = try store.createKeyRing()
-    let removed = try #require(try store.saved().product?.trustedDeviceId)
-    let open = store.revocations(of: removed)
-    backend.refusal = refusal
-    try? await SessionVault(store).requireProfileSupport()
+    let saved = try store.saved()
+    let product = try #require(saved.product)
+    let open = store.revocations(of: product.trustedDeviceId)
+    backend.refusal = ["code": "PRODUCT_ACCOUNT_DELETED"]
+    switch request {
+    case .aRevokedDevicesProfile:
+      backend.refusal = ["code": "TRUSTED_DEVICE_REVOKED"]
+      try? await SessionVault(store).requireProfileSupport()
+    case .aDeletedAccountsProfile: try? await SessionVault(store).requireProfileSupport()
+    case .aDeletedAccountsLink:
+      let link = BackendRequest(
+        endpoint: .action, path: "/sign-in-links/complete", args: [:],
+        identity: ProductSignInIdentity(
+          provider: .apple, subject: "another-sign-in", idToken: "token", credential: Data(),
+          contactEmail: nil),
+        product: product)
+      backend.refusal?["productAccountId"] = "another-account"
+      await #expect(throws: RegistrationError.invalidIdentity) {
+        _ = try await store.registrationRequest(link, saved: saved)
+      }
+      #expect(store.removedDevice == nil)
+      backend.refusal?["productAccountId"] = product.productAccountId
+      _ = try await store.registrationRequest(link, saved: saved)
+    case .aDeletedAccountsReconnection: try? await store.connectIdentity(.establish)
+    }
     #expect(await closes(on: open))
   }
 

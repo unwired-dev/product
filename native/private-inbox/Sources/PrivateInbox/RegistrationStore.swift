@@ -734,9 +734,11 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
     let product: ProductRegistrationReceipt
     do {
       product = try await connect(identity, saved.deviceIdentifier, previous)
-    } catch RegistrationError.deleted where !opens(saved, identity) {
+    } catch RegistrationError.deleted {
       // Convex checks the presented identity's tombstone before the expected account.
-      throw RegistrationError.invalidIdentity
+      guard opens(saved, identity) else { throw RegistrationError.invalidIdentity }
+      if let previous { rememberRemoval(of: previous.trustedDeviceId) }
+      throw RegistrationError.deleted
     }
     if let previous, product.productAccountId != previous.productAccountId {
       throw RegistrationError.invalidIdentity
@@ -1208,6 +1210,7 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
           let link = try? decoder.decode(DeletedLink.self, from: data),
           link.errorData.productAccountId == product.productAccountId
         else { throw RegistrationError.invalidIdentity }
+        rememberRemoval(of: product.trustedDeviceId)
       }
     }
     return (status, data)
