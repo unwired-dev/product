@@ -1185,11 +1185,6 @@ struct MailWindow<Document: View, Settings: View>: View {
               model.change(.archive, row.id)
             }
           }
-          if model.canRestore(row) {
-            Button(catalog.text("contextMenu.restore"), systemImage: "tray.and.arrow.down") {
-              model.change(.restore, row.id)
-            }
-          }
         }
       }
       .accessibilityAction(named: catalog.text("commands.openPalette")) { mobile?.palette = true }

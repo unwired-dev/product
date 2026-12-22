@@ -1154,32 +1154,94 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
   await worker.close(inbox)
 }
 
-@Test func refusedNotSpamReturnsTheRowAndReportsIt() async throws {
+@Test(arguments: [MailboxSelection.Role.spam, .trash]) func refusedRestoreReturnsTheRowAndReportsIt(
+  role: MailboxSelection.Role
+) async throws {
   let gmail = Gmail(count: 1)
   let worker = await gmail.worker()
   try await worker.refresh()
-  await gmail.change(["1"], to: ["SPAM"], event: "labelsAdded")
+  await gmail.change(["1"], to: [role.rawValue], event: "labelsAdded")
+  try await open(role, on: worker)
+  try await worker.refresh()
+  let window = try SearchCoordinator(
+    account: gmail.scope.account, profile: "personal", workers: [worker])
+  let row = try #require(try await window.project(.unified(role)).rows.first)
+  try await window.select([row.id])
+  _ = try await window.apply(.restore)
+  await gmail.failWrite(GmailReply(status: 400, body: ""))
+  #expect(try await window.reconnect() == [gmail.scope: .unavailable])
+  #expect(try await window.project(.inboxes).rows.isEmpty)
+  #expect(try await window.project(.unified(role)).rows.map(\.message.id) == ["1"])
+  #expect(await gmail.state("1") == [role.rawValue])
+
+  await gmail.useCache(true)
+  let offline = try SearchCoordinator(
+    account: gmail.scope.account, profile: "personal", workers: [await gmail.worker()])
+  let saved = try await offline.project(.unified(role))
+  try await offline.select([try #require(saved.rows.first).id])
+  #expect(saved.rows.first.flatMap(saved.removed) == role)
+  #expect(await !offline.offers(.restore))
+  await offline.close()
+  await window.close()
+}
+
+@Test(arguments: [MailboxSelection.Role.spam, .trash]) func restoreRefusesNewDraftsOnReplay(
+  role: MailboxSelection.Role
+) async throws {
+  let gmail = Gmail(count: 1)
+  let worker = await gmail.worker()
+  try await worker.refresh()
+  await gmail.change(["1"], to: [role.rawValue], event: "labelsAdded")
+  try await open(role, on: worker)
+  try await worker.refresh()
+  let window = try SearchCoordinator(
+    account: gmail.scope.account, profile: "personal", workers: [worker])
+  let row = try #require(try await window.project(.unified(role)).rows.first)
+  try await window.select([row.id])
+  _ = try await window.apply(.restore)
+  await gmail.change(["1"], to: [role.rawValue, "DRAFT"], event: "labelsAdded")
+  _ = try await window.reconnect()
+  #expect(await gmail.effects == 0)
+  #expect(await gmail.state("1") == [role.rawValue, "DRAFT"])
+  await window.close()
+
+  for copy in [false, true] {
+    let store = IMAPFixture(choices: ["junk": "Saved"])
+    if copy { await store.useCopy() } else { await store.allowMoves() }
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let inbox = try await worker.open(profile: "personal")
+    let folder = role == .spam ? "Saved" : "Bin"
+    let row = try #require(try await worker.folder(folder, in: inbox).first)
+    try await worker.organize(.restore(from: role.rawValue), row, in: inbox)
+    await store.setFlags(["\\Draft"])
+    try await worker.reconnect()
+    #expect(await store.changes.isEmpty)
+    #expect(try IMAPState.decode(await store.read().document).pending?.isEmpty == true)
+    await worker.close(inbox)
+  }
+}
+
+@Test func notSpamUndoLeavesMailAnotherClientMoved() async throws {
+  let gmail = Gmail(count: 2)
+  await gmail.groupThreads()
+  let worker = await gmail.worker()
+  try await worker.refresh()
+  await gmail.change(["1", "2"], to: ["SPAM"], event: "labelsAdded")
   try await open(.spam, on: worker)
   try await worker.refresh()
   let window = try SearchCoordinator(
     account: gmail.scope.account, profile: "personal", workers: [worker])
   let row = try #require(try await window.project(.unified(.spam)).rows.first)
   try await window.select([row.id])
-  _ = try await window.apply(.restore)
-  await gmail.failWrite(GmailReply(status: 400, body: ""))
-  #expect(try await window.reconnect() == [gmail.scope: .unavailable])
-  #expect(try await window.project(.inboxes).rows.isEmpty)
-  #expect(try await window.project(.unified(.spam)).rows.map(\.message.id) == ["1"])
+  #expect(try await window.apply(.restore).changed == 2)
+  await gmail.change(["2"], to: ["Label_1"], event: "labelsRemoved")
+  #expect(try await window.reconnect().isEmpty)
+  #expect(await gmail.state("1") == ["INBOX"])
+  _ = try await window.undo()
+  #expect(try await window.reconnect().isEmpty)
   #expect(await gmail.state("1") == ["SPAM"])
-
-  await gmail.useCache(true)
-  let offline = try SearchCoordinator(
-    account: gmail.scope.account, profile: "personal", workers: [await gmail.worker()])
-  let saved = try await offline.project(.unified(.spam))
-  try await offline.select([try #require(saved.rows.first).id])
-  #expect(saved.rows.first.flatMap(saved.removed) == .spam)
-  #expect(await !offline.offers(.restore))
-  await offline.close()
+  #expect(await gmail.state("2") == ["Label_1"])
   await window.close()
 }
 

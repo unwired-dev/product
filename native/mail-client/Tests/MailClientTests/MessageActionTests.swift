@@ -1248,6 +1248,38 @@ extension IMAPFixture: CachedBodyStore {
   #expect(vault.document == nil && vault.submissions.isEmpty)
 }
 
+@Test(.timeLimit(.minutes(1)), arguments: [MailboxSelection.Role.spam, .trash]) @MainActor
+func aNotifiedMessageLeavesTrashAndSpam(role: MailboxSelection.Role) async throws {
+  let store = Gmail(count: 2)
+  let worker = await store.worker()
+  try await worker.refresh()
+  await store.change(["1"], to: [role.rawValue], event: "labelsAdded")
+  let window = try await worker.open(profile: "personal")
+  _ = try await worker.folder(role.rawValue, in: window)
+  await worker.close(window)
+  try await worker.refresh()
+  let vault = DeliveryFixture()
+  vault.generation = store.scope.generation
+  vault.epoch = try #require(store.scope.connection.epoch)
+  let scene = MobileScene(
+    connections: [InboxConnection(address: "a@example.org", worker: worker) {}],
+    drafts: DraftRepository(vault), outbox: nil, catalog: InterfaceCatalog(),
+    transfer: { Letters() })
+  let inbox = scene.inbox
+  let observing = Task { await inbox.observe(profile: "personal") }
+  defer { observing.cancel() }
+  try await waitUntil { inbox.snapshot != nil }
+  scene.receive(
+    .message(account: "account", connection: store.scope.connection.id, epoch: "1", message: "1"))
+  try await waitUntil { inbox.selected != nil || scene.failure }
+  let row = try #require(inbox.selected)
+  #expect(inbox.snapshot?.removed(row) == role && inbox.canRestore(row))
+  #expect(!inbox.canArchive && !inbox.canSpam(row) && inbox.snapshot?.canTrash(row) == false)
+  inbox.change(.restore, row.id)
+  while await store.state("1") != ["INBOX"] { await Task.yield() }
+  try await waitUntil { inbox.snapshot?.rows.contains { $0.message.id == "1" } == true }
+}
+
 @Test(.timeLimit(.minutes(1)), arguments: [false, true]) @MainActor
 func heldReaderFollowsMailboxCommits(pageIntoList: Bool) async throws {
   let store = Gmail(count: 310)

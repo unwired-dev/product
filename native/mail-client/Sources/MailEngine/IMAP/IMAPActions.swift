@@ -53,6 +53,7 @@ extension IMAPState {
     let message: Message
     var attempts: Int
     var quiet, undoing: Bool?
+    // Refuses the move if the message has become a Draft. Saved under its first use's name.
     var spamUndo: Bool?
     var copied: Copy?
     var owner: MailboxOwner?
@@ -75,7 +76,7 @@ extension IMAPState {
 
   mutating func enqueue(
     _ action: GmailAction, id: UUID, message: Message, owner: MailboxOwner,
-    choices: [String: String] = [:], spamUndo: Bool = false, quiet: Bool = false
+    choices: [String: String] = [:], protectingDraft: Bool = false, quiet: Bool = false
   ) throws {
     let kind = Pending.Change(action).kind
     if kind == .spam && (message.draft == true || folders.isDrafts(message.folder)) {
@@ -92,7 +93,8 @@ extension IMAPState {
     }
     var item = Intent(
       id: id.uuidString, action: .init(kind: kind, destination: destination),
-      message: message, attempts: 0, quiet: quiet ? true : nil, spamUndo: spamUndo ? true : nil,
+      message: message, attempts: 0, quiet: quiet ? true : nil,
+      spamUndo: protectingDraft ? true : nil,
       owner: owner)
     guard item.valid,
       pending?.contains(where: { $0.message.id == message.id && $0.action.destination != nil })
@@ -325,7 +327,7 @@ extension IMAPState {
     let restore: GmailAction =
       folder == "INBOX" ? .restore(from: message.folder) : .move(to: folder, from: message.folder)
     let inverse = UUID()
-    try enqueue(restore, id: inverse, message: message, owner: owner, spamUndo: spam)
+    try enqueue(restore, id: inverse, message: message, owner: owner, protectingDraft: spam)
     return inverse
   }
 

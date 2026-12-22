@@ -84,7 +84,7 @@ public actor MailboxWorker {
       let change: Pending.Change
     }
     let id = UUID()
-    fileprivate let items: [Item]
+    fileprivate var items: [Item]
     fileprivate let spamOrigin: SpamOrigin?
     var count: Int { items.count }
   }
@@ -251,6 +251,15 @@ public actor MailboxWorker {
 
   private func invalidateUndo(for id: UUID) {
     undoable = undoable.filter { !$0.value.items.contains { $0.id == id } }
+  }
+
+  // Another client had already taken this message out of Spam. Undo leaves it where it is.
+  private func excludeFromUndo(_ id: UUID) {
+    undoable = undoable.compactMapValues { receipt in
+      var receipt = receipt
+      receipt.items.removeAll { $0.id == id }
+      return receipt.items.isEmpty ? nil : receipt
+    }
   }
 
   var rejected: UUID? {
@@ -759,7 +768,11 @@ public actor MailboxWorker {
     let change = Pending.Change(action)
     // Not Spam is the one move back to the Inbox with an Undo, which reports the mail as spam again.
     let notSpam = change.kind == .restore && change.remove == ["SPAM"]
-    let items = try await update(expectedRevision: acknowledged ?? first.searchRevision) { state in
+    // These moves exclude Drafts and report a refusal to the window that asked.
+    let reported = change.kind == .spam || change.kind == .restore
+    let (items, queued) = try await update(
+      expectedRevision: acknowledged ?? first.searchRevision
+    ) { state in
       if graph != nil {
         guard change.graphValid else { throw MailboxFailure.invalidated }
         if let folder = change.destination {
@@ -775,20 +788,23 @@ public actor MailboxWorker {
         throw MailboxFailure.invalidated
       }
       var items = [Undo.Item]()
+      var queued = [UUID]()
       var folderState = state.imap
       var pending = state.pending ?? []
       for row in rows {
         let id = UUID()
+        queued.append(id)
         guard let message = row.current(in: state) else { throw MailboxFailure.invalidated }
         guard
-          (change.kind != .spam && change.kind != .restore)
+          !reported
             || (!message.isDraft && !(state.isGraph && message.isLegacySentDraft))
         else { throw MailboxFailure.invalidated }
         if let original = row.imap {
           guard folderState != nil else { throw MailboxFailure.invalidated }
           try folderState?.enqueue(
             action, id: id, message: original, owner: owner,
-            choices: imap?.transport.imapChoices ?? [:], quiet: quiet)
+            choices: imap?.transport.imapChoices ?? [:],
+            protectingDraft: change.kind == .restore, quiet: quiet)
         } else {
           guard folderState == nil, change.kind != .archive || message.inView("INBOX")
           else { throw MailboxFailure.invalidated }
@@ -817,7 +833,7 @@ public actor MailboxWorker {
         }
       }
       if let folderState { state = folderState.snapshot() } else { state.pending = pending }
-      return items
+      return (items, queued)
     }
     if quiet { return nil }
     undoable[inbox.id] = nil
@@ -836,10 +852,9 @@ public actor MailboxWorker {
       }
     }
     let origin =
-      change.kind == .spam || notSpam
-      ? SpamOrigin(subscription: inbox.id, report: reportSpamFailure) : nil
+      reported ? SpamOrigin(subscription: inbox.id, report: reportSpamFailure) : nil
     if let origin {
-      for item in items { spamOrigins[item.id] = origin }
+      for id in queued { spamOrigins[id] = origin }
     }
     guard items.count == rows.count, windows[inbox.id] != nil else { return nil }
     let receipt = Undo(items: items, spamOrigin: origin)
@@ -860,8 +875,11 @@ public actor MailboxWorker {
       throw MailboxFailure.invalidated
     }
     defer { undoInFlight.remove(undo.id) }
+    let undoID = undo.id
     let inverses = try await update { state in
-      guard undoable[inbox.id]?.id == undo.id else { throw MailboxFailure.invalidated }
+      guard let undo = undoable[inbox.id], undo.id == undoID else {
+        throw MailboxFailure.invalidated
+      }
       var ids = [UUID]()
       if var current = state.imap {
         for item in undo.items {
@@ -1004,12 +1022,15 @@ public actor MailboxWorker {
       }
       var observed = state
       let undoSpam = head.action.kind == .restore && head.action.remove == ["SPAM"]
+      let protectsDraft =
+        head.action.kind == .spam || undoSpam
+        || (head.action.kind == .restore && head.action.remove == ["TRASH"])
       func membership(_ item: Pending, write: Bool = false) async throws -> [String]? {
         let change = write ? item.action : nil
         if let graph {
           return try await graph.membership(
             item.message, roles: roles, change: change,
-            protectingDrafts: item.action.kind == .spam || undoSpam)
+            protectingDrafts: protectsDraft)
         }
         return try await queueRequest(prepared: write ? item : nil) {
           try await $0.membership(item.message, change: change)
@@ -1040,10 +1061,7 @@ public actor MailboxWorker {
       }
       // A message can become a Draft while the queue is offline. Settle
       // through the normal rejection path without sending a modification.
-      if !discarding && (head.action.kind == .spam || undoSpam) && labels?.contains("DRAFT") == true
-      {
-        labels = nil
-      }
+      if !discarding && protectsDraft && labels?.contains("DRAFT") == true { labels = nil }
       // Reconcile but don't move mail again after another client has already taken it out of Spam.
       let alreadyRestored = undoSpam && labels?.contains("SPAM") == false
       var catalog: [GmailLabel]?
@@ -1128,6 +1146,7 @@ public actor MailboxWorker {
       }
       if !settled { continue }
       if discarding { invalidateUndo(for: head.id) }
+      if alreadyRestored { excludeFromUndo(head.id) }
       recovery = nil
     }
   }
