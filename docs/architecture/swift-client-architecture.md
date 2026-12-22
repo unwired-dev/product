@@ -697,8 +697,9 @@ have no preview and the vault saves no IMAP bodies, so more of that mail stays
 Uncategorized.
 
 The [Category file](../private-inbox-storage.md#gmail-mailbox-cache) keeps System
-Categorization, added Categories and removed Categories apart for each message. A
-later pass never changes a message that has an entry, and `SearchCoordinator.correct`
+Categorization, added Categories and removed Categories apart for each message. The
+rules here never categorize a message that has an entry again; only a correction or
+Private Sync changes it. `SearchCoordinator.correct`
 records only the Categories the person changed from what the row showed. A write that
 loses a conflict is applied again to the document that won, where a removal the person
 had not seen wins over adding that Category. Each synchronization reads the file again
@@ -732,9 +733,11 @@ identity, and both the Category file and the record keep the ones a later choice
 The merge therefore needs only the two copies, so a stored write whose reply was lost
 undoes no later correction on any device. A record that does not open is never replaced.
 It leaves new mail Uncategorized and withdraws a System Categorization made here before
-the record was read. The connection's Category file remembers each move, so a correction
+the record was read, also after the message moved. The connection's Category file remembers each move, so a correction
 that another device stored under the earlier identity joins the message where it is now.
-Records of messages that moved or left stay in Private Sync.
+Records of messages that moved or left stay in Private Sync. A record belongs to the
+connection's epoch, so a mailbox that is removed and added again starts without the
+earlier ones, and an unpublished connection does not synchronize Categories yet.
 
 [MailViews](../../native/mail-client/Sources/MailEngine/Queries/MailViews.swift) holds
 the ordered views and Important's Categories. Filter the window's projection with

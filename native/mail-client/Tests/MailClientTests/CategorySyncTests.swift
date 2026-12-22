@@ -327,42 +327,109 @@ func aLostReplyNeverUndoesAnotherDevicesLaterCorrection(restarts: Bool) async th
   #expect(saved.messages["9.4.Saved"]?.categories == [.people, .flights])
 }
 
+@Test func correctionsMergeAlikeInAnyOrder() {
+  typealias Assignment = CategoryAssignments.Assignment
+  var original = Assignment()
+  original.correct(original, to: [.flights])
+  // Two devices remove Flights, then each adds it again knowing only its own removal.
+  let removals = (0..<2).map { _ in
+    var copy = original
+    copy.correct(copy, to: [])
+    return copy
+  }
+  let copies = removals.map { shown in
+    var copy = removals[0].merged(with: removals[1])
+    copy.correct(shown, to: [.flights])
+    #expect(copy.categories == [])
+    return copy
+  }
+  let stale = original
+  let last = copies[0].merged(with: copies[1]).merged(with: stale)
+  let first = copies[0].merged(with: stale).merged(with: copies[1])
+  #expect(copies[0].merged(with: copies[1]).categories == [.flights])
+  #expect(last == first && last.categories == [.flights])
+  #expect(last.merged(with: last) == last)
+}
+
+/// An IMAP device whose message can be archived, which gives it a new identity.
+private func imapDevice(_ records: CategoryRecords) async throws -> (
+  store: IMAPFixture, worker: MailboxWorker, window: SearchCoordinator
+) {
+  let store = IMAPFixture()
+  await store.allowMoves()
+  await store.share(records)
+  let worker = MailboxWorker(mailbox: store, profile: "personal", now: { 1000 })
+  let window = try SearchCoordinator(
+    account: worker.scope.account, profile: "personal", workers: [worker])
+  try await worker.refresh(allowBackfill: { false })
+  return (store, worker, window)
+}
+
+private func archiveMessage(on worker: MailboxWorker, _ window: SearchCoordinator) async throws {
+  let row = try #require(try await window.project(.inboxes).rows.first)
+  try await window.select([row.id])
+  _ = try await window.apply(.archive)
+  try await worker.reconnect()
+  let inbox = try await worker.open(profile: "personal")
+  _ = try await worker.folder("Saved", in: inbox)
+  await worker.categorizationEnds()
+}
+
+@Test func anUnreadableRecordFromBeforeAMoveWithdrawsWhatWasCategorizedOffline() async throws {
+  let records = CategoryRecords()
+  await records.reach(false)
+  let (_, mac, window) = try await imapDevice(records)
+  let row = try #require(try await window.project(.inboxes).rows.first)
+  #expect(row.categories == [.people])
+  await records.reach(true)
+  _ = try await records.push("sealed with another key", message: row.message.id, over: nil)
+  await records.corrupt(row.message.id)
+  await records.reach(false)
+  try await archiveMessage(on: mac, window)
+  await records.reach(true)
+  for _ in 0..<2 {
+    try await mac.refresh(allowBackfill: { false })
+    let moved = try #require(try await window.project(.unified(.archive)).rows.first)
+    #expect(moved.message.id != row.message.id)
+    #expect(moved.categories == [])
+    #expect(await records.content(moved.message.id) == nil)
+  }
+}
+
+@Test(.timeLimit(.minutes(1)))
+func aCancelledRefreshLeavesACorrectionToTheNextPass() async throws {
+  let records = CategoryRecords()
+  let mac = try await Device(records)
+  let (gate, release) = AsyncStream.makeStream(of: Void.self)
+  let (pulling, started) = AsyncStream.makeStream(of: Void.self)
+  await records.beforeNextPull {
+    started.finish()
+    for await _ in gate {}
+  }
+  let refresh = Task { try await mac.worker.refresh(allowBackfill: { false }) }
+  for await _ in pulling {}
+  let row = try #require(try await mac.window.project(.inboxes).rows.first)
+  try await mac.window.correct(row.id, to: [.people])
+  refresh.cancel()
+  release.finish()
+  _ = await refresh.result
+  await mac.worker.categorizationEnds()
+  #expect(await records.content("1") != nil)
+}
+
 @Test(arguments: [false, true])
 func aCorrectionStoredBeforeAMoveWasKnownFollowsTheMessage(moveFirst: Bool) async throws {
   let records = CategoryRecords()
-  func device() async throws -> (IMAPFixture, MailboxWorker, SearchCoordinator) {
-    let store = IMAPFixture()
-    await store.allowMoves()
-    await store.share(records)
-    let worker = MailboxWorker(mailbox: store, profile: "personal", now: { 1000 })
-    let window = try SearchCoordinator(
-      account: worker.scope.account, profile: "personal", workers: [worker])
-    try await worker.refresh(allowBackfill: { false })
-    return (store, worker, window)
-  }
-  let (store, mac, macWindow) = try await device()
-  let (_, phone, phoneWindow) = try await device()
+  let (store, mac, macWindow) = try await imapDevice(records)
+  let (_, phone, phoneWindow) = try await imapDevice(records)
   func correct() async throws {
     let row = try #require(try await phoneWindow.project(.inboxes).rows.first)
     try await phoneWindow.correct(row.id, to: [.people, .invites])
     await phone.categorizationEnds()
   }
-  func move() async throws {
-    let row = try #require(try await macWindow.project(.inboxes).rows.first)
-    try await macWindow.select([row.id])
-    _ = try await macWindow.apply(.archive)
-    try await mac.reconnect()
-    let inbox = try await mac.open(profile: "personal")
-    _ = try await mac.folder("Saved", in: inbox)
-    await mac.categorizationEnds()
-  }
-  if moveFirst {
-    try await move()
-    try await correct()
-  } else {
-    try await correct()
-    try await move()
-  }
+  if !moveFirst { try await correct() }
+  try await archiveMessage(on: mac, macWindow)
+  if moveFirst { try await correct() }
   // A restarted Mac lists the message only where it is now.
   let restarted = MailboxWorker(mailbox: store, profile: "personal", now: { 1000 })
   let window = try SearchCoordinator(

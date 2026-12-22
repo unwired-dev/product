@@ -687,6 +687,43 @@ extension PrivateInboxTests {
     #expect(try store.registration()?["productSync"] as? String == "unreadable")
   }
 
+  // A mailbox that is removed and added again keeps its connection identifier, but none of the
+  // Categories its earlier connection stored.
+  @Test @MainActor func messageCategoriesBelongToOneConnectionEpoch() async throws {
+    let keys = device()
+    let account = "account-synthetic-product-subject"
+    defer { remove(keys, accounts: [account]) }
+    let google = SyntheticGoogleRegistrationProvider()
+    google.scopes = [RegistrationStore.gmailScope]
+    let store = SyntheticProductSyncBackend().store(keys: keys, google: google)
+    _ = try await store.signInIdentity(.google, hint: false)
+    try store.saveIdentity(replacing: true)
+    try await store.connectIdentity(.establish)
+    _ = try store.createKeyRing()
+    try store.recordInitialization(true)
+    _ = try await store.signInMailbox(nil, suggest: false)
+    _ = try await store.verifyGmail()
+    try store.storeMailbox()
+    let id = try #require(try store.load()?.connections.first?.id)
+    func access() throws -> GmailMailboxAccess {
+      try SessionVault(store).mailbox(account: account, connection: id, profile: "default")
+    }
+    // Another device's epoch can still win, so nothing is stored under this one yet.
+    await #expect(throws: PrivateInboxError.unavailable) {
+      _ = try await access().pushCategories("{}", message: "42", version: 1, expected: nil)
+    }
+    for epoch in ["first", "second", nil] {
+      try store.recordMailboxChanges(
+        connections: [["id": id, "epoch": epoch as Any? ?? NSNull(), "published": true]],
+        settledRemovals: [])
+      let mailbox = try access()
+      #expect(try await mailbox.pullCategories(["42"]).records.isEmpty)
+      #expect(
+        try await mailbox.pushCategories("{}", message: "42", version: 1, expected: nil))
+      #expect(try await mailbox.pullCategories(["42", "43"]).records.map(\.id) == ["42"])
+    }
+  }
+
   // A Trusted Device's kind and last activity open only under the identifier of the device they
   // name, and the Product Sync state reports this installation's kind (ADR 0079).
   @Test @MainActor func trustedDeviceRecordsOpenOnlyUnderTheirDevicesIdentifier() async throws {

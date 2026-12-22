@@ -6,6 +6,7 @@ import MailDomain
 struct CategoryAssignments: Codable, Equatable {
   struct Assignment: Codable, Equatable {
     var system = Set<SystemCategory>()
+    /// Keeps a Category that a removal hides: copies then merge alike in any order.
     var added = Set<SystemCategory>()
     /// Each removal has its own identity, so that a choice can tell which ones it had seen.
     var removed = [SystemCategory: Set<UUID>]()
@@ -27,7 +28,7 @@ struct CategoryAssignments: Codable, Equatable {
       for category in shown.categories.subtracting(wanted) {
         removed[category, default: []].insert(UUID())
       }
-      applyRemovals()
+      dropReplaced()
     }
 
     /// The Category Conflict Rule, from the two copies alone: a write whose reply was lost needs
@@ -40,13 +41,12 @@ struct CategoryAssignments: Codable, Equatable {
       result.added.formUnion(added)
       result.removed.merge(removed) { $0.union($1) }
       result.replaced.formUnion(replaced)
-      result.applyRemovals()
+      result.dropReplaced()
       return result
     }
 
-    private mutating func applyRemovals() {
+    private mutating func dropReplaced() {
       removed = removed.mapValues { $0.subtracting(replaced) }.filter { !$0.value.isEmpty }
-      added.subtract(removed.keys)
     }
   }
 
@@ -110,6 +110,7 @@ struct CategoryAssignments: Codable, Equatable {
   /// Another device stored a record that does not open here, so this device's own System
   /// Categorization, which never reached Private Sync, was not the first.
   mutating func withdraw(_ id: String) {
+    let id = current(id)
     guard unsent?.contains(id) == true else { return }
     messages[id]?.system = []
     if messages[id]?.corrected != true { unsent?.remove(id) }
@@ -203,6 +204,8 @@ extension MailboxWorker {
       await categorize()
     }
     categorizing = nil
+    // A cancelled refresh ends its pass, but not the one a correction asked for meanwhile.
+    if categorizeAgain { categorizeSoon() }
   }
 
   func categorizationEnds() async {
@@ -273,7 +276,9 @@ extension MailboxWorker {
 
   /// What Private Sync held for the messages it was asked about.
   private struct SharedCategories {
+    /// The messages whose records, also those under earlier places, were all read.
     var read = Set<String>()
+    /// The messages with a record that does not open, wherever they are now.
     var unreadable = Set<String>()
     var records = [String: CollectionRecord]()
   }
@@ -313,18 +318,22 @@ extension MailboxWorker {
       }
       shared.read.formUnion(page)
     }
+    let read = shared.read
+    shared.read = read.filter { (earlier[$0] ?? []).allSatisfy(read.contains) }
     compared.formUnion(shared.read)
     shared.read.subtract(shared.unreadable)
     let unreadable = shared.unreadable
     func receive(_ value: inout CategoryAssignments) {
-      for id in ids {
-        if let remote = received[id] { value.receive(remote, for: id) }
-        if unreadable.contains(id) { value.withdraw(id) }
-      }
+      for id in ids { if let remote = received[id] { value.receive(remote, for: id) } }
+      // Only after every place is joined, so that none brings a withdrawn Category back. One that
+      // Private Sync holds in a record that opens stands.
+      let shared = Set(received.filter { !$0.value.system.isEmpty }.keys.map(value.current))
+      for id in unreadable where !shared.contains(value.current(id)) { value.withdraw(id) }
     }
     var next = assignments?.value ?? value
     receive(&next)
     if next != assignments?.value { try await updateAssignments(in: store, receive) }
+    shared.unreadable.formUnion(unreadable.map(value.current))
     return shared
   }
 

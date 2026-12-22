@@ -392,7 +392,7 @@ names another connection, is never adopted or overwritten.
 Each categorized or corrected message's
 [Categories](architecture/swift-client-architecture.md#categories-and-mail-views)
 synchronize as their own sealed `mailbox-message-categories.` record under an identifier
-derived from the connection and the message, so neither they nor a Category reach Convex
+derived from the connection, its epoch and the message, so neither they nor a Category reach Convex
 readable. Convex can see how many such records an account has and when each was written.
 Devices read them by identifier, at most 100 at once, rather than listing them all, and
 merge them by the Category Conflict Rule in

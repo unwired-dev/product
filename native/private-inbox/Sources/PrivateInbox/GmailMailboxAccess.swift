@@ -199,8 +199,11 @@ public struct MailboxSnapshot: Sendable {
     }
   }
 
-  // Convex learns neither the connection nor the message from a record's identifier.
-  private func categoryRecord(_ message: String) -> String { connection + "\n" + message }
+  // Convex learns neither the connection nor the message from a record's identifier. The epoch
+  // keeps a mailbox that is added again apart from the records of its earlier connection.
+  private func categoryRecord(_ message: String) -> String {
+    [connection, owner.epoch ?? "legacy", message].joined(separator: "\n")
+  }
 
   public func pullCategories(_ messages: [String]) async throws -> (
     records: [DraftAccess.Record], unreadable: [String]
@@ -225,10 +228,14 @@ public struct MailboxSnapshot: Sendable {
     return try await synchronized { try await $0.writeRecord(record, expected: expected) } != nil
   }
 
-  // Private Sync runs without holding the registration gate, so mail work can continue.
+  // Private Sync runs without holding the registration gate, so mail work can continue. Until the
+  // connection is published, another device's epoch can still replace this one.
   private func synchronized<Value>(_ work: (DraftSync) async throws -> Value) async throws -> Value
   {
     try validate()
+    guard try store.load()?.connection(connection)?.published == true else {
+      throw PrivateInboxError.unavailable
+    }
     let value = try await DraftAccess(store: store, gate: gate, account: account).remote(work)
     try validate()
     return value
