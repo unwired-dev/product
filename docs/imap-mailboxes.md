@@ -949,7 +949,9 @@ a permanent refusal after the message, and interruptions at MAIL FROM, RCPT TO, 
 during content, and after the message's end. Content-phase interruptions remain unknown;
 earlier interruptions remain safe to retry. The IMAP fixture checks
 a session's Message-ID search of the Sent folder and a single APPEND that the search
-then finds. Its certificate
+then finds. XCTest can relaunch the tests against the same fixture, so each launch names
+itself in its password and the fixture keeps copies, Sent messages and namespace changes
+per launch. Its certificate
 never changes production validation or trust on the host Mac.
 
 ### Controlled standards server

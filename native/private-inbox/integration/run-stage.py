@@ -73,6 +73,7 @@ def run():
     record("started")
     process = subprocess.Popen(command, start_new_session=True)
     started = False
+    polled = start
     try:
         if log:
             # Only the exec child consumes the credential pipe.
@@ -85,6 +86,10 @@ def run():
                 record(f"exited {result}")
                 return 0 if result == 0 else 1
             now = time.monotonic()
+            if now - polled >= 11:
+                # The loop polls every second, so the host itself was held up.
+                record(f"host did not run for {int(now - polled) - 1} seconds")
+            polled = now
             if now >= deadline:
                 record("deadline exceeded")
                 return 1
@@ -115,6 +120,9 @@ def read_progress(started, finished):
         if match:
             started = True
             record("test started " + match[1])
+        paused = re.search(r"StorageHost did not run for \d+ seconds", line)
+        if paused:
+            record(paused[0])
 
 
 stage, seconds, startup_seconds, *command = sys.argv[1:]
