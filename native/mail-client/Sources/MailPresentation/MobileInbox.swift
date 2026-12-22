@@ -664,12 +664,12 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
         add(group, text("message.forward"), "arrowshape.turn.up.right", "F", enabled: ready) {
           scene.respond(.forward)
         }
-        if current, let target, let row = inbox.selected, inbox.snapshot?.removed(row) != nil {
+        if current, let target, let row = inbox.selected, let role = inbox.snapshot?.removed(row) {
           rows.append(
             Command(
               group: group, title: text("contextMenu.restore"), symbol: "tray.and.arrow.down",
               shortcut: nil,
-              action: inbox.canRestore(row) ? { scene.moveToInbox(target) } : nil,
+              action: inbox.canRestore(row) ? { scene.moveToInbox(target, from: role) } : nil,
               keywords: text("commands.keywords.restore")))
         } else {
           add(

@@ -311,6 +311,10 @@
     public var removed: MailboxSelection.Role? {
       selectedID == nil ? nil : model.selected.flatMap { model.snapshot?.removed($0) }
     }
+    /// The message and the role are those the person was offered, which can change under an open menu.
+    public func restore(_ id: MailboxProjection.ID, from role: MailboxSelection.Role) {
+      model.change(.restore, id, removed: role) { [catalog] in announceRestore(catalog) }
+    }
     public var pinned: Bool { model.selected.map(isPinned) ?? false }
     func isPinned(_ row: MailboxProjection.Row) -> Bool { pins?.contains(row.pin) == true }
     // Archive removes INBOX in Gmail. It is not a user label.
@@ -723,9 +727,7 @@
       case .pin: togglePin()
       case .spam: if let selectedID { model.change(.spam, selectedID) }
       case .restore:
-        if let selectedID {
-          model.change(.restore, selectedID) { [catalog] in announceRestore(catalog) }
-        }
+        if let selectedID, let removed { restore(selectedID, from: removed) }
       case .messageZoom: showZoom()
       case .zoomIn: zoom = shownZoom.larger?.percent
       case .zoomOut: zoom = shownZoom.smaller?.percent

@@ -336,8 +336,8 @@ struct InboxFilter: Equatable {
   }
   /// Moves a message out of Trash or Spam. A reader opened from a notification or Search can
   /// still show the message in the Inbox, and on iPhone it would cover the toast with Undo.
-  func moveToInbox(_ id: MailboxProjection.ID) {
-    inbox.change(.restore, id) { [weak self] in
+  func moveToInbox(_ id: MailboxProjection.ID, from role: MailboxSelection.Role) {
+    inbox.change(.restore, id, removed: role) { [weak self] in
       guard let self else { return }
       announceRestore(catalog)
       if compact, inbox.selection == id { inbox.select(nil) }

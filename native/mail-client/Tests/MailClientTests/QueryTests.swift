@@ -1392,6 +1392,25 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
   await worker.close(inbox)
 }
 
+@Test func queuedMoveToInboxLeavesMailAnotherClientMoved() async throws {
+  let gmail = Gmail(count: 1)
+  let worker = await gmail.worker()
+  try await worker.refresh()
+  await gmail.change(["1"], to: ["TRASH"], event: "labelsAdded")
+  try await open(.trash, on: worker)
+  try await worker.refresh()
+  let window = try SearchCoordinator(
+    account: gmail.scope.account, profile: "personal", workers: [worker])
+  let row = try #require(try await window.project(.unified(.trash)).rows.first)
+  try await window.select([row.id])
+  _ = try await window.apply(.restore)
+  await gmail.change(["1"], to: ["SPAM"], event: "labelsAdded")
+  #expect(try await window.reconnect().isEmpty)
+  #expect(await gmail.effects == 0)
+  #expect(await gmail.state("1") == ["SPAM"])
+  await window.close()
+}
+
 @Test func imapMoveToInboxNeverTurnsIntoNotSpam() async throws {
   let store = IMAPFixture()
   await store.allowMoves()

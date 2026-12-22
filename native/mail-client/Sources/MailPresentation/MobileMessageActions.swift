@@ -155,7 +155,7 @@ import Observation
               guard scene.composer == nil, scene.inbox.presentation === reader,
                 scene.inbox.selection == row.id
               else { return }
-              scene.moveToInbox(row.id)
+              scene.moveToInbox(row.id, from: spam ? .spam : .trash)
             }.disabled(scene.composer != nil)
           }
           if canDelete {

@@ -483,7 +483,8 @@ import Observation
   }
 
   func change(
-    _ action: SearchCoordinator.Action, _ id: MailboxProjection.ID, then: (() -> Void)? = nil
+    _ action: SearchCoordinator.Action, _ id: MailboxProjection.ID,
+    removed offered: MailboxSelection.Role? = nil, then: (() -> Void)? = nil
   ) {
     guard canChange, let row = snapshot?.row(id),
       action != .toggleRead || canMarkRead(row), action != .spam || canSpam(row),
@@ -492,7 +493,7 @@ import Observation
     let report: @Sendable () -> Void = { [weak notices] in
       Task { @MainActor in notices?.actionRejected = true }
     }
-    let removed = snapshot?.removed(row)
+    let removed = offered ?? snapshot?.removed(row)
     apply(action, in: id.thread.scope, then: then) { window in
       try await window.apply(action, to: row, removed: removed, reportSpamFailure: report)
     }

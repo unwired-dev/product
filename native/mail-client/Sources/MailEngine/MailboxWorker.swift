@@ -806,7 +806,9 @@ public actor MailboxWorker {
             action, id: id, message: original, owner: owner,
             choices: imap?.transport.imapChoices ?? [:],
             protectingDraft: change.kind == .restore,
-            folderRole: notSpam ? "junk" : change.remove == ["TRASH"] ? "trash" : nil, quiet: quiet)
+            folderRole: notSpam
+              ? "junk" : change.kind == .restore && change.remove == ["TRASH"] ? "trash" : nil,
+            quiet: quiet)
         } else {
           guard folderState == nil, change.kind != .archive || message.inView("INBOX")
           else { throw MailboxFailure.invalidated }
@@ -1030,9 +1032,8 @@ public actor MailboxWorker {
       }
       var observed = state
       let undoSpam = head.action.kind == .restore && head.action.remove == ["SPAM"]
-      let protectsDraft =
-        head.action.kind == .spam || undoSpam
-        || (head.action.kind == .restore && head.action.remove == ["TRASH"])
+      let fromTrash = head.action.kind == .restore && head.action.remove == ["TRASH"]
+      let protectsDraft = head.action.kind == .spam || undoSpam || fromTrash
       func membership(_ item: Pending, write: Bool = false) async throws
         -> (labels: [String], draft: Bool)?
       {
@@ -1078,8 +1079,11 @@ public actor MailboxWorker {
       // A message can become a Draft while the queue is offline. Settle
       // through the normal rejection path without sending a modification.
       if !discarding && protectsDraft && draft && head.refused != true { labels = nil }
-      // Reconcile but don't move mail again after another client has already taken it out of Spam.
-      let alreadyRestored = undoSpam && labels?.contains("SPAM") == false
+      // Reconcile but don't move mail again after another client has already taken it out of Spam,
+      // or out of Trash before Move to Inbox. Undo of Move to Trash still returns it.
+      let alreadyRestored =
+        (undoSpam || (fromTrash && head.undoes == nil))
+        && labels?.contains(head.action.remove[0]) == false
       // Undo of Not Spam leaves mail that has since been filed elsewhere.
       let filedElsewhere =
         head.action.kind == .spam && head.undoes != nil
