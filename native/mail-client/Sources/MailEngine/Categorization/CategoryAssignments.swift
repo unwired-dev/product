@@ -298,7 +298,7 @@ extension MailboxWorker {
     let earlier = Dictionary(grouping: value.moved.keys, by: value.current)
     var seen = Set<String>()
     let left = published?.imap.map { Self.departed(from: $0).sorted() } ?? []
-    let ids = (arrivals + (value.unsent ?? []).sorted() + shownToCompare() + left)
+    let ids = (arrivals + (value.unsent ?? []).sorted() + toCompare(left))
       .flatMap { [$0] + (earlier[$0] ?? []).sorted() }
       .filter { seen.insert($0).inserted }
     var received = [String: CategoryAssignments.Assignment]()
@@ -343,11 +343,11 @@ extension MailboxWorker {
     return shared
   }
 
-  /// The newest 100 shown messages every time. The others are compared as soon as they are shown,
-  /// at most 400 a pass, and then again in turn, 100 a pass, for later corrections.
-  private func shownToCompare() -> [String] {
+  /// The newest 100 shown messages every time. The others, and mail that left, are compared as soon
+  /// as they are known, at most 400 a pass, and then again in turn, 100 a pass, for later corrections.
+  private func toCompare(_ left: [String]) -> [String] {
     let newest = shown.sorted { ($0.value, $0.key) > ($1.value, $1.key) }.map(\.key)
-    let others = Array(newest.dropFirst(100))
+    let others = left + newest.dropFirst(100)
     var next = Array(others.filter { !compared.contains($0) }.prefix(400))
     if next.isEmpty {
       if nextCompared >= others.count { nextCompared = 0 }

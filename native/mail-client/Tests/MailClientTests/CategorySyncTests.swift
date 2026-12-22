@@ -10,6 +10,7 @@ actor CategoryRecords {
   private var clock = 0.0
   private var unreadable = Set<String>()
   private(set) var pushes = 0
+  private(set) var reads = 0
   private var reachable = true
   private var revoked = false
   private var losesReplies = false
@@ -32,6 +33,7 @@ actor CategoryRecords {
     await work?()
     if revoked { throw MailboxFailure.deviceRevoked }
     guard reachable, messages.count <= 100 else { throw MailboxFailure.unavailable }
+    reads += 1
     return (
       messages.filter { !unreadable.contains($0) }.compactMap { records[$0] },
       messages.filter(unreadable.contains)
@@ -253,6 +255,21 @@ func aLostReplyNeverUndoesAnotherDevicesLaterCorrection(restarts: Bool) async th
     for _ in 0..<3 { try await mac.refresh() }
     #expect(try await mac.categories(oldest) == wanted)
   }
+}
+
+// A server that never names where a moved message went leaves an unresolved move for each one.
+@Test func aPassReadsABoundedShareOfTheMailThatLeft() async throws {
+  let records = CategoryRecords()
+  let (store, mac, _) = try await imapDevice(records)
+  let base = await store.read()
+  var state = try IMAPState.decode(base.document)
+  state.relocations = (1000..<2000).map { .init(from: "7.\($0).INBOX", to: nil) }
+  _ = try await store.commit(
+    document: state.encoded(over: base.document), expectedRevision: base.revision)
+  for _ in 0..<4 { try await mac.refresh(allowBackfill: { false }) }
+  let before = await records.reads
+  try await mac.refresh(allowBackfill: { false })
+  #expect(await records.reads - before <= 2)
 }
 
 @Test func anUnreadableRecordLeavesItsMessageUncategorizedAndIsNeverReplaced() async throws {
