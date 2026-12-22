@@ -43,6 +43,10 @@ struct ProductSyncBackend {
   var get:
     (ProductSignInIdentity, ProductRegistrationReceipt, String) async throws -> StoredPayload? =
       { _, _, _ in throw RegistrationError.unavailable }
+  // The stored records among at most 100 identifiers.
+  var getAll:
+    (ProductSignInIdentity, ProductRegistrationReceipt, [String]) async throws -> [StoredPayload] =
+      { _, _, _ in throw RegistrationError.unavailable }
   // Claims an opaque Draft delivery identifier for this Trusted Device: true when it holds the
   // claim, the first to ask or asking again, false when another device holds it. The device
   // credential alone proves it, without a Product Sign-In.

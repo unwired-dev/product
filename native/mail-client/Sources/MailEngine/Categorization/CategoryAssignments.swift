@@ -4,7 +4,7 @@ import MailDomain
 /// One connection's Message Categories. System Categorization and the person's changes are kept
 /// apart, per Category, so a later pass or merge can never undo a User Override.
 struct CategoryAssignments: Codable {
-  struct Assignment: Codable {
+  struct Assignment: Codable, Equatable {
     var system = Set<SystemCategory>()
     var added = Set<SystemCategory>()
     /// Each removal has its own identity, so that a choice can tell which one it had seen.
@@ -36,6 +36,39 @@ struct CategoryAssignments: Codable {
       added = added.union(earlier.added).subtracting(removed.keys)
       messageID = messageID ?? earlier.messageID
     }
+
+    /// The Category Conflict Rule. The first System Categorization stands, changes to different
+    /// Categories merge, and a removal in `remote` that this device had not seen wins over what it
+    /// did with the same Category.
+    func merged(with remote: Assignment, over unsent: Unsent) -> Assignment {
+      var result = remote
+      if remote.system.isEmpty { result.system = system }
+      result.messageID = remote.messageID ?? messageID
+      let base = unsent.base
+      for category in SystemCategory.allCases
+      where added.contains(category) != base.added.contains(category)
+        || removed[category] != base.removed[category]
+      {
+        if let removal = remote.removed[category], removal != base.removed[category],
+          !unsent.seen.contains(removal)
+        {
+          continue
+        }
+        result.added.remove(category)
+        if added.contains(category) { result.added.insert(category) }
+        result.removed[category] = removed[category]
+      }
+      return result
+    }
+  }
+
+  /// A message whose changes Private Sync has not confirmed.
+  struct Unsent: Codable {
+    /// What Private Sync last held.
+    var base = Assignment()
+    /// Every removal the person has since replaced, which can include one whose write was stored
+    /// but never confirmed.
+    var seen = Set<UUID>()
   }
 
   var version = 1
@@ -47,10 +80,23 @@ struct CategoryAssignments: Codable {
   var pages = Set<String>()
   /// Where a message with an entry moved, for a correction made on its earlier row.
   var moved = [String: String]()
+  /// Nil in a file from before Private Sync carried Categories.
+  var unsent: [String: Unsent]? = [:]
 
   mutating func move(_ id: String, to target: String) {
     guard let earlier = messages.removeValue(forKey: id) else { return }
-    messages[target, default: .init()].merge(earlier)
+    let sending = unsent?.removeValue(forKey: id)
+    let known = messages[target] ?? .init()
+    var assignment = known
+    assignment.merge(earlier)
+    messages[target] = assignment
+    // The new place has a record of its own.
+    if assignment != known {
+      var changes = unsent?[target] ?? .init(base: known)
+      changes.seen.formUnion(sending?.seen ?? [])
+      changes.seen.formUnion(earlier.removed.values)
+      unsent?[target] = changes
+    }
     // The newest place never points on, so following these always ends.
     moved[target] = nil
     moved[id] = target
@@ -61,10 +107,32 @@ struct CategoryAssignments: Codable {
   ) {
     var id = id
     while let next = moved[id] { id = next }
-    var assignment = messages[id] ?? .init()
+    let known = messages[id] ?? .init()
+    var assignment = known
     assignment.correct(shown, to: wanted)
     assignment.messageID = messageID
     messages[id] = assignment
+    var changes = unsent?[id] ?? .init(base: known)
+    changes.seen.formUnion(known.removed.values)
+    unsent?[id] = changes
+  }
+
+  /// Joins what Private Sync holds for a message. A message that has moved is shared where it is.
+  mutating func receive(_ remote: Assignment, for id: String) {
+    guard moved[id] == nil else { return }
+    guard let changes = unsent?[id], let local = messages[id] else {
+      messages[id] = remote
+      return
+    }
+    let merged = local.merged(with: remote, over: changes)
+    messages[id] = merged
+    unsent?[id] = merged == remote ? nil : .init(base: remote, seen: changes.seen)
+  }
+
+  /// Private Sync stored `sent`. The person can have changed the message again meanwhile.
+  mutating func settle(_ sent: Assignment, for id: String) {
+    guard let changes = unsent?[id] else { return }
+    unsent?[id] = messages[id] == sent ? nil : .init(base: sent, seen: changes.seen)
   }
 }
 
@@ -92,6 +160,7 @@ extension [InboxMessage] {
 extension MailboxWorker {
   func categorized(_ row: Row) -> Row {
     var row = row
+    shown[row.message.id] = row.message.receivedAt
     row.assignment = assignments?.value.messages[row.message.id] ?? .init()
     return row
   }
@@ -115,8 +184,35 @@ extension MailboxWorker {
     if known != (assignments?.revision, categoryFailure) { republish() }
   }
 
+  /// Starts a pass, or another one after the pass under way. Private Sync can be slow, so only a
+  /// refresh waits for it.
+  func categorizeSoon() {
+    categorizeAgain = true
+    guard categorizing == nil else { return }
+    // A finished task can outlive its work, and must not keep a retired worker with it.
+    categorizing = Task { [weak self] in await self?.categorizeUntilSettled() }
+  }
+
+  private func categorizeUntilSettled() async {
+    while categorizeAgain && !Task.isCancelled {
+      categorizeAgain = false
+      await categorize()
+    }
+    categorizing = nil
+  }
+
+  func categorizationEnds() async {
+    guard let categorizing else { return }
+    await withTaskCancellationHandler {
+      await categorizing.value
+    } onCancel: {
+      categorizing.cancel()
+    }
+  }
+
   /// Categorizes saved mail that arrived since categorization began and has no assignment yet.
   /// Reading saved mail, rather than one refresh's arrivals, also covers an interrupted pass.
+  /// Another device's Categories are loaded first, and what this device changed is sent last.
   func categorize() async {
     guard let store = mailbox as? any CategoryStore, let published, assignments != nil
     else { return }
@@ -126,17 +222,27 @@ extension MailboxWorker {
     }
     do {
       try await followMoves(published, in: store)
-      guard let saved = assignments?.value, let since = saved.since else { return }
+      guard var saved = assignments?.value, let since = saved.since else { return }
       let bodies = bodySaves
       var found = [String: Set<SystemCategory>](), waiting = Set<String>()
       let mail = try await arrivals(
         in: published, since: since, read: saved.pages.union(awaitingBody))
+      let shared = try await pullCategories(
+        mail.messages.map(\.id).filter {
+          saved.messages[$0] == nil && !awaitingBody.contains($0)
+        }, in: store)
+      saved = assignments?.value ?? saved
       for message in mail.messages
       where saved.messages[message.id] == nil && found[message.id] == nil
         && !waiting.contains(message.id)
       {
         try Task.checkCancellation()
-        if !awaitingBody.contains(message.id), let categories = try await classify(message) {
+        if shared.unreadable.contains(message.id) {
+          // Another device has categorized it, so nothing here may take that record's place.
+          found[message.id] = []
+        } else if !awaitingBody.contains(message.id),
+          let categories = try await classify(message)
+        {
           found[message.id] = categories
         } else {
           waiting.insert(message.id)
@@ -149,6 +255,7 @@ extension MailboxWorker {
         try await updateAssignments(in: store) { value in
           for (id, categories) in found where value.messages[id] == nil {
             value.messages[id] = .init(system: categories)
+            if !categories.isEmpty { value.unsent?[id] = .init() }
           }
           value.pages = value.pages.union(done).intersection(names)
         }
@@ -156,7 +263,85 @@ extension MailboxWorker {
       // Only now, so that a failed write leaves every page to the next pass. A body saved during
       // this pass may be one of those it waits for.
       if bodies == bodySaves { awaitingBody.formUnion(waiting.union(open)) }
+      try await pushCategories(over: shared, in: store)
     } catch { report(categories: error) }
+  }
+
+  /// What Private Sync held for the messages it was asked about.
+  private struct SharedCategories {
+    var read = Set<String>()
+    var unreadable = Set<String>()
+    var records = [String: CollectionRecord]()
+  }
+
+  /// Loads the records of new mail, of unsent changes and of shown mail: the newest every time, and
+  /// the rest once, a few pages a pass. When Private Sync cannot be reached the mail is categorized
+  /// here, and the conditional write later keeps the record another device stored first.
+  private func pullCategories(_ arrivals: [String], in store: any CategoryStore) async throws
+    -> SharedCategories
+  {
+    var shared = SharedCategories()
+    guard let sync = store as? any CategorySync, let value = assignments?.value else {
+      return shared
+    }
+    let newest = shown.sorted { ($0.value, $0.key) > ($1.value, $1.key) }.map(\.key)
+    let older = newest.dropFirst(100).filter { !compared.contains($0) }.prefix(400)
+    var seen = Set<String>()
+    let ids = (arrivals + (value.unsent ?? [:]).keys + newest.prefix(100) + older)
+      .filter { seen.insert($0).inserted }
+    var received = [String: CategoryAssignments.Assignment]()
+    for start in stride(from: 0, to: ids.count, by: 100) {
+      try Task.checkCancellation()
+      let page = Array(ids[start..<min(start + 100, ids.count)])
+      guard let pull = try? await sync.pullCategories(page) else { break }
+      shared.unreadable.formUnion(pull.unreadable)
+      for record in pull.records {
+        if record.version > 0, record.version < Int.max, let content = record.content,
+          let remote = try? JSONDecoder().decode(
+            SharedAssignment.self, from: Data(content.utf8)
+          ).assignment
+        {
+          shared.records[record.id] = record
+          received[record.id] = remote
+        } else {
+          shared.unreadable.insert(record.id)
+        }
+      }
+      shared.read.formUnion(page)
+    }
+    shared.read.subtract(shared.unreadable)
+    compared.formUnion(shared.read)
+    let changed = received.filter { id, remote in
+      value.unsent?[id] != nil || assignments?.value.messages[id] != remote
+    }
+    if !changed.isEmpty {
+      try await updateAssignments(in: store) { value in
+        for (id, remote) in changed { value.receive(remote, for: id) }
+      }
+    }
+    return shared
+  }
+
+  /// Writes each unsent change over the record this pass read. One that another device replaced
+  /// meanwhile, or that fails, is merged and sent again by the next pass.
+  private func pushCategories(over shared: SharedCategories, in store: any CategoryStore)
+    async throws
+  {
+    guard let sync = store as? any CategorySync, let value = assignments?.value else { return }
+    var sent = [String: CategoryAssignments.Assignment]()
+    for id in (value.unsent ?? [:]).keys.sorted() where shared.read.contains(id) {
+      guard !Task.isCancelled, let assignment = value.messages[id],
+        let content = try? JSONEncoder().encode(SharedAssignment(assignment)),
+        let stored = try? await sync.pushCategories(
+          String(decoding: content, as: UTF8.self), message: id, over: shared.records[id])
+      else { break }
+      if stored { sent[id] = assignment }
+    }
+    if !sent.isEmpty {
+      try await updateAssignments(in: store) { value in
+        for (id, assignment) in sent { value.settle(assignment, for: id) }
+      }
+    }
   }
 
   /// Received mail in the saved windows, and in the history pages not `read` yet with the messages
@@ -288,6 +473,7 @@ extension MailboxWorker {
         row.message.id, row.assignment, to: categories, messageID: row.imap?.messageID)
     }
     republish()
+    categorizeSoon()
   }
 
   private func report(categories error: any Error) {
@@ -301,9 +487,11 @@ extension MailboxWorker {
     let saved = try await store.categories()
     guard let document = saved.document else { return (saved.revision, nil) }
     guard
-      let value = try? JSONDecoder().decode(CategoryAssignments.self, from: Data(document.utf8)),
+      var value = try? JSONDecoder().decode(CategoryAssignments.self, from: Data(document.utf8)),
       value.version == 1
     else { throw MailboxFailure.unavailable }
+    value.unsent =
+      value.unsent ?? value.messages.filter { $0.value != .init() }.mapValues { _ in .init() }
     return (saved.revision, value)
   }
 

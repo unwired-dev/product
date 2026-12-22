@@ -151,6 +151,12 @@ import Foundation
           args: payloadProof(product).merging(["payloadIdentifier": identifier]) { $1 },
           function: "query")
       },
+      getAll: { identity, product, identifiers in
+        try await mutation(
+          base: base, identity: identity, path: "productSync:getEncryptedPayloadsForTrustedDevice",
+          args: payloadProof(product).merging(["payloadIdentifiers": identifiers]) { $1 },
+          function: "query")
+      },
       claimDelivery: { product, identifier in
         struct Response: Decodable { let claimed: Bool }
         let response: Response = try await mutation(

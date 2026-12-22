@@ -23,6 +23,24 @@ generation fence and legacy dual-write lifecycle; the TypeScript backend stores 
 opaque encrypted records and
 generation acknowledgements.
 
+### Amendment — 2026-12-22: the first synchronized format needs no fence
+
+Memberships first synchronize as one `mailbox-message-categories.` record per message, a record
+type that no released app reads or writes. The retired prototype was the only writer of
+single-category records, and its data was cleared. There is therefore no older client that could
+collapse a Category set and nothing to migrate, so this format ships without the minimum-client
+generation described above. This was decided by the owner on
+[#4469](https://github.com/unwired-dev/product/issues/4469#issuecomment-7939645680).
+
+A later format that a released client would misread or overwrite must add that fence before any
+client writes it. Until then, a client that meets a Category it does not know treats the record as
+unreadable and never replaces it.
+
+End-to-end encryption and what the server can see do not change. Memberships, corrections and
+message identities stay inside the sealed payload, and identifiers stay opaque. This format derives
+them with an HMAC under the account's key, so Convex cannot test a guessed message identity as it
+could with a plain digest.
+
 ## ADR 0007: Classification engine interface
 
 Future Learning Signals are independently keyed and merged for each normalized sender and Category. A new positive or negative signal for Orders therefore cannot replace the current signal for Newsletters & Promotions from the same sender.

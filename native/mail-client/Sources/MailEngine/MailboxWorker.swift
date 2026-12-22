@@ -124,6 +124,12 @@ public actor MailboxWorker {
   var awaitingBody = Set<String>()
   private(set) var bodySaves = 0
   var searchedForMoves = Set<String>()
+  var categorizing: Task<Void, Never>?
+  var categorizeAgain = false
+  // When each message this process has shown was received, and those already compared with
+  // Private Sync.
+  var shown = [String: String]()
+  var compared = Set<String>()
   private var historyRun = GraphReader.HistoryRun()
   let owner: MailboxOwner
   private let now: @Sendable () -> Int64
@@ -1138,12 +1144,12 @@ public actor MailboxWorker {
 
   public func refresh(allowBackfill: @Sendable () -> Bool = { true }) async throws {
     try await reads.refresh { try await self.synchronize() }
-    guard mailbox is any GmailHistoryStore else { return }
-    while allowBackfill() {
+    while mailbox is any GmailHistoryStore, allowBackfill() {
       try Task.checkCancellation()
-      guard try await backfillStep() else { return }
+      guard try await backfillStep() else { break }
       await Task.yield()
     }
+    await categorizationEnds()
   }
 
   private func synchronize(automatic: Bool = false) async throws {
@@ -1172,7 +1178,7 @@ public actor MailboxWorker {
       completedSync()
       if recovering && !windows.isEmpty { _ = await savedInbox() }
     }
-    await categorize()
+    categorizeSoon()
   }
 
   func timestamp() -> String {
@@ -1248,7 +1254,7 @@ public actor MailboxWorker {
       let more = try await download()
       endGmailPause(previous)
       if !more && !paused { completedSync(backfill: true) }
-      if !more { await categorize() }
+      if !more { categorizeSoon() }
       if previous != nil && !windows.isEmpty { _ = await savedInbox() }
       return more
     } catch {
@@ -1630,7 +1636,7 @@ extension MailboxWorker {
         try await synchronizeIMAP(
           imap, folder: label,
           started: Date().ISO8601Format(.init(includingFractionalSeconds: true)))
-        await categorize()
+        categorizeSoon()
       }
       guard let current = try await read(displayOnly: true).1.imap,
         let cache = current.cache(label),
@@ -1657,7 +1663,7 @@ extension MailboxWorker {
     let (base, _) = try await read(displayOnly: true)
     if !base.cacheOnly {
       try await synchronizeGraph(graph, started: "", requested: label)
-      await categorize()
+      categorizeSoon()
     }
     let (_, state) = try await read(displayOnly: true)
     guard windows[inbox.id] != nil, let view = state.views?.first(where: { $0.label == label })
@@ -1950,7 +1956,7 @@ extension MailboxWorker {
           }
           movedInto.remove(folder)
         }
-        await categorize()
+        categorizeSoon()
         return
       }
       // Only a fresh send saves its attempt first. A head already stopped is only reconciled.

@@ -389,6 +389,17 @@ Thread's latest Pin or Unpin and when it was made, so Thread identities reach Co
 as ciphertext. Devices merge them Thread by Thread, the later change winning and an Unpin
 winning at the same instant, and write by compare-and-set; a record that does not open, or
 names another connection, is never adopted or overwritten.
+Each categorized or corrected message's
+[Categories](architecture/swift-client-architecture.md#categories-and-mail-views)
+synchronize as their own sealed `mailbox-message-categories.` record under an identifier
+derived from the connection and the message, so neither they nor a Category reach Convex
+readable. Convex can see how many such records an account has and when each was written.
+Devices read them by identifier, at most 100 at once, rather than listing them all, and
+merge them by the Category Conflict Rule in
+[ADR 0007](adr/categories.md#adr-0007-classification-engine-interface). Only the Swift
+clients read and write them. Important's Categories and the three configurable Mail Views
+are the `importantCategories` and `mailViewSlots` fields of the Profile's Inbox
+preferences record. The other clients keep and republish both without using them.
 
 When Swift saves a Default Sending Identity it checks the mailbox descriptor,
 Profile assignment and sending record in one transaction. A check without an

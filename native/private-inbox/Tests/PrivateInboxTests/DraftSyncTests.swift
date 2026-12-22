@@ -308,6 +308,33 @@ struct DraftSyncTests {
     #expect(pinsRecords.first?["id"] as? String == "gmail-1")
     #expect(pinsRecords.first?["pins"] as? String == pins)
 
+    // One message's Categories are ciphertext under an identifier that names neither the
+    // connection, the message nor a Category. Only the asked messages are read.
+    let message = "gmail-1\nmessage-42", other = "gmail-1\nmessage-43"
+    let assigned = #"{"system":["system:people"],"added":[],"removed":{}}"#
+    for id in [message, "gmail-1\nmessage-44"] {
+      #expect(
+        try await phone.writeRecord(
+          MessageCategoriesRecord(id: id, version: 1, content: assigned), expected: nil) != nil)
+    }
+    let categoriesIdentifier = try phone.identifier(MessageCategoriesRecord.self, message)
+    #expect(categoriesIdentifier.hasPrefix("mailbox-message-categories."))
+    #expect(
+      !categoriesIdentifier.contains("gmail-1") && !categoriesIdentifier.contains("message-42"))
+    let sealedCategories = try #require(backend.records[owner]?[categoriesIdentifier])
+    let categoriesCiphertext = try #require(
+      Data(base64Encoded: sealedCategories.encryptedPayload.ciphertextBase64))
+    #expect(categoriesCiphertext.range(of: Data("system:people".utf8)) == nil)
+    let movedCategories = try phone.identifier(MessageCategoriesRecord.self, other)
+    backend.records[owner]?[movedCategories] = StoredPayload(
+      payloadIdentifier: movedCategories, encryptedPayload: sealedCategories.encryptedPayload,
+      updatedAt: updatedAt)
+    let pulledCategories = try await mac.readRecords(
+      MessageCategoriesRecord.self, exactly: [message, other, "gmail-1\nmessage-45"])
+    #expect(pulledCategories.unreadable == [other])
+    #expect(pulledCategories.records.map(\.id) == [message])
+    #expect(pulledCategories.records.first?.draft == assigned)
+
     // A Send Reminder record is ciphertext under its own opaque identifier; another Draft's record
     // moved there does not open.
     let reminder =

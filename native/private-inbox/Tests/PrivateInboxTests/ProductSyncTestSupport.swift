@@ -223,6 +223,11 @@ import Foundation
         try beforeGet?()
         return records[product.productAccountId]?[identifier]
       },
+      getAll: { [self] _, product, identifiers in
+        try trusted(product)
+        guard identifiers.count <= 100 else { throw RegistrationError.unavailable }
+        return identifiers.compactMap { records[product.productAccountId]?[$0] }
+      },
       claimDelivery: { [self] product, identifier in
         try trusted(product)
         let holder =

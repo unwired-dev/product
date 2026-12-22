@@ -824,3 +824,40 @@ export const getEncryptedPayloadForTrustedDevice = query({
   },
   returns: maybeEncryptedProductSyncPayloadValidator,
 });
+
+// Exact reads for a record kind with too many records to list, such as Message Categories.
+export const getEncryptedPayloadsForTrustedDevice = query({
+  args: {
+    ...mailProfileCapabilityArgs,
+    ...trustedDeviceCredentialArgs,
+    payloadIdentifiers: v.array(v.string()),
+    trustedDeviceId: v.id('trustedDevices'),
+  },
+  handler: async (ctx, args) => {
+    const account = await requireAuthenticatedTrustedDevice(
+      ctx,
+      args.trustedDeviceId,
+      args.trustedDeviceCredential,
+    );
+    await requireMailProfileCapability(
+      ctx,
+      account,
+      args.mailProfileCapability,
+    );
+    const { payloadIdentifiers } = args;
+    if (payloadIdentifiers.length > encryptedProductSyncPayloadPageSize) {
+      throw new Error('Encrypted Product Sync read has too many identifiers');
+    }
+    const payloads = await Promise.all(
+      payloadIdentifiers.map(async (payloadIdentifier) =>
+        getEncryptedPayloadForProductAccount(
+          ctx,
+          account.productAccountId,
+          payloadIdentifier,
+        ),
+      ),
+    );
+    return payloads.filter((payload) => payload !== null);
+  },
+  returns: v.array(encryptedProductSyncPayloadValidator),
+});

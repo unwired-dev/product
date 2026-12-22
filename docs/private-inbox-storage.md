@@ -126,7 +126,8 @@ associated data and revision. A mail commit therefore neither rewrites nor confl
 with them. The file opens only for the address and account that wrote it, as the
 mailbox document does, and leaves with the connection. It names messages, their
 Categories, the Message-ID of a corrected IMAP message, where a moved IMAP message
-went and the history pages already categorized, and holds no message content. A
+went, the history pages already categorized and the changes Private Sync has not
+confirmed, and holds no message content. A
 correction reaches no provider, so it is also saved while the mailbox is cache-only.
 
 ## Saved registration

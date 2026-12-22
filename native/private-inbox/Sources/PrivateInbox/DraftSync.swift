@@ -137,6 +137,23 @@ struct PinsRecord: SyncedRecord, Equatable {
   }
 }
 
+// One message's Categories record: what System Categorization assigned and the person changed, as
+// JSON. The record's id names the connection and the message, inside the sealed payload only.
+struct MessageCategoriesRecord: SyncedRecord, Equatable {
+  static let kind = "mailbox-message-categories"
+  static let field = "categories"
+  static let schemaVersion = 1
+  let id: String
+  let version: Int
+  let categories: String?
+  var content: String? { categories }
+  init(id: String, version: Int, content: String?) {
+    self.id = id
+    self.version = version
+    categories = content
+  }
+}
+
 // One Draft's Send Reminder record: the reminder, naming the Draft and its Mail Profile, or its
 // removal, as JSON. It holds none of the Draft's content.
 struct SendReminderRecord: SyncedRecord, Equatable {
@@ -171,9 +188,9 @@ struct SavedSearchRecord: SyncedRecord, Equatable {
 }
 
 // The signed-in Trusted Device's Product Sync of its Drafts, Mail Templates, Send Reminders,
-// Blocked Senders, Inbox preferences, Pins and Saved Searches: everything it needs, read once under
-// the registration gate, so network work runs without holding Draft storage or Gmail. TypeScript
-// merges them; this only seals, opens and moves records and asset chunks.
+// Blocked Senders, Inbox preferences, Pins, Message Categories and Saved Searches: everything it
+// needs, read once under the registration gate, so network work runs without holding Draft storage
+// or Gmail. The clients merge them; this only seals, opens and moves records and asset chunks.
 @MainActor struct DraftSync {
   // Chunks stay well within a Convex document once sealed and base64-encoded.
   static let chunkSize = 512 * 1024
@@ -230,18 +247,38 @@ struct SavedSearchRecord: SyncedRecord, Equatable {
   func readRecords<R: SyncedRecord>(_: R.Type, known: [String]) async throws
     -> (records: [DraftAccess.Record], unreadable: [String])
   {
-    let knownIds = Dictionary(
-      try known.map { (try identifier(R.self, $0), $0) }, uniquingKeysWith: { first, _ in first })
+    try open(
+      R.self, try await backend.list(try signedIn(), product, R.kind + "."),
+      known: try identifiers(R.self, known))
+  }
+
+  // Only these items' records, for a kind with too many to list.
+  func readRecords<R: SyncedRecord>(_: R.Type, exactly ids: [String]) async throws
+    -> (records: [DraftAccess.Record], unreadable: [String])
+  {
+    let known = try identifiers(R.self, ids)
+    return try open(
+      R.self, try await backend.getAll(try signedIn(), product, known.keys.sorted()), known: known)
+  }
+
+  private func identifiers<R: SyncedRecord>(_: R.Type, _ ids: [String]) throws -> [String: String] {
+    Dictionary(
+      try ids.map { (try identifier(R.self, $0), $0) }, uniquingKeysWith: { first, _ in first })
+  }
+
+  private func open<R: SyncedRecord>(
+    _: R.Type, _ payloads: [StoredPayload], known: [String: String]
+  ) throws -> (records: [DraftAccess.Record], unreadable: [String]) {
     var records: [DraftAccess.Record] = []
     var unreadable: [String] = []
-    for stored in try await backend.list(try signedIn(), product, R.kind + ".") {
+    for stored in payloads {
       let record = try? JSONDecoder().decode(
         R.self,
         from: ring.open(
           record: stored.encryptedPayload, account: owner, identifier: stored.payloadIdentifier,
           schemaVersion: R.schemaVersion))
       guard let record, try identifier(R.self, record.id) == stored.payloadIdentifier else {
-        if let id = knownIds[stored.payloadIdentifier] { unreadable.append(id) }
+        if let id = known[stored.payloadIdentifier] { unreadable.append(id) }
         continue
       }
       records.append((record.id, record.version, stored.updatedAt, record.content))

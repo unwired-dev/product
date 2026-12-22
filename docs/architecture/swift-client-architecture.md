@@ -683,7 +683,7 @@ storage recovery and one Archive effect across two windows.
 
 #### Categories and Mail Views
 
-After each synchronization, history download and opened folder, the worker [categorizes](../../native/mail-client/Sources/MailEngine/Categorization/CategoryAssignments.swift)
+After each synchronization, history download, opened folder and correction, the worker [categorizes](../../native/mail-client/Sources/MailEngine/Categorization/CategoryAssignments.swift)
 saved mail received since the connection's first one began. Earlier mail stays
 Uncategorized, as do Drafts, sent mail, Spam and Trash. The pass covers the saved
 windows and each history page once, so mail in a folder nobody opened is included. The
@@ -709,7 +709,28 @@ Categories follow a move that the server confirmed with a new UID, as does a cor
 made on a row that had not caught up. When that UID is
 missing, or another client moved the message out of the Inbox, a correction follows it to
 the only saved copy with its Message-ID outside the Inbox.
-Private Sync does not carry Categories yet.
+
+Passes run one at a time beside mail work, so an opened folder or a correction never
+waits for Private Sync. Only `refresh` waits, after its own work is done. Through
+[CategorySync](../../native/mail-client/Sources/MailDomain/Categories.swift) a pass:
+
+1. Loads the sealed records of new mail, of unsent changes and of the messages a window
+   has shown: the newest 100 every time, and the others once per process, at most 400 a
+   pass. A correction made on another device to older mail can thus appear one refresh
+   after that mail is listed.
+2. Merges them by the Category Conflict Rule. The first System Categorization stands,
+   changes to different Categories merge, and a removal this device had not seen wins over
+   adding that Category here.
+3. Categorizes the new mail that has no record.
+4. Writes each unsent change over the record it read. A write that another device beat
+   stays unsent and merges in the next pass.
+
+When Private Sync cannot be reached, new mail is still categorized here, and the
+conditional write later keeps the record that was stored first. The Category file names
+each unsent message with what Private Sync last held and the removals the person has
+replaced since, so a stored write whose reply was lost cannot undo a later correction. A
+record that does not open leaves new mail Uncategorized and is never replaced. Records of
+messages that moved or left stay in Private Sync.
 
 [MailViews](../../native/mail-client/Sources/MailEngine/Queries/MailViews.swift) holds
 the ordered views and Important's Categories. Filter the window's projection with
@@ -720,6 +741,9 @@ change them. That call reads every saved page of both history passes, so make it
 a connection's coverage is incomplete, its count is not a total. Keep the selected
 view in the window, start on `.all` and pass it through `resolved` when the
 configuration changes. `MailboxSelection` is the mailbox scope, not a Mail View.
+`PreferenceStore.mailViews(profile:)` reads the Profile's configuration from its Inbox
+preferences. Change it with `selection`, through `.importantCategories` or
+`.mailViewSlots`, which sync and conflict like the other fields.
 
 #### Aggregation workload
 

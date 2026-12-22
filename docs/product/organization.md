@@ -94,7 +94,7 @@ Interruption and protection terms are defined in the [privacy and sync glossary]
 - A **Message Category** is assigned to an individual message, not to a **Thread**
 - A message may have multiple **Message Categories**
 - A **Message Category** syncs across devices by its **Mailbox Connection** and **Stable Provider Message Identity**
-- Legacy single-category assignments migrate to one-member Category sets while preserving assignment source, override state and learning signals; mixed-version synchronization remains readable and cannot collapse a multi-category set to one value.
+- No released client wrote single-category assignments, so none migrate. A later synchronized format must not let an older client collapse a multi-category set to one value ([ADR 0024](../adr/categories.md#adr-0024-allow-multiple-categories-per-message)).
 
 ## Category controls
 

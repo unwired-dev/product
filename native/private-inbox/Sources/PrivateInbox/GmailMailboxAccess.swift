@@ -199,6 +199,41 @@ public struct MailboxSnapshot: Sendable {
     }
   }
 
+  // Convex learns neither the connection nor the message from a record's identifier.
+  private func categoryRecord(_ message: String) -> String { connection + "\n" + message }
+
+  public func pullCategories(_ messages: [String]) async throws -> (
+    records: [DraftAccess.Record], unreadable: [String]
+  ) {
+    let names = Dictionary(
+      messages.map { (categoryRecord($0), $0) }, uniquingKeysWith: { first, _ in first })
+    let pull = try await synchronized {
+      try await $0.readRecords(MessageCategoriesRecord.self, exactly: Array(names.keys))
+    }
+    return (
+      pull.records.compactMap { record in
+        names[record.id].map { ($0, record.version, record.updatedAt, record.draft) }
+      }, pull.unreadable.compactMap { names[$0] }
+    )
+  }
+
+  public func pushCategories(
+    _ content: String, message: String, version: Int, expected: Double?
+  ) async throws -> Bool {
+    let record = MessageCategoriesRecord(
+      id: categoryRecord(message), version: version, content: content)
+    return try await synchronized { try await $0.writeRecord(record, expected: expected) } != nil
+  }
+
+  // Private Sync runs without holding the registration gate, so mail work can continue.
+  private func synchronized<Value>(_ work: (DraftSync) async throws -> Value) async throws -> Value
+  {
+    try validate()
+    let value = try await DraftAccess(store: store, gate: gate, account: account).remote(work)
+    try validate()
+    return value
+  }
+
   public enum Request: Sendable {
     case profile, labels, search(String)
     case history(after: String)

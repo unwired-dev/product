@@ -25,6 +25,7 @@ import MailDomain
   public enum Field: Hashable, Sendable {
     case density, groupByThread, previewLines, markRead, hiddenSuggestion(String)
     case quietEnabled, quietStart, quietEnd, quietUntil
+    case importantCategories, mailViewSlots
 
     var file: PreferenceFile {
       switch self {
@@ -45,6 +46,8 @@ import MailDomain
       case .quietStart: "quietStart"
       case .quietEnd: "quietEnd"
       case .quietUntil: "quietUntil"
+      case .importantCategories: "importantCategories"
+      case .mailViewSlots: "mailViewSlots"
       }
     }
   }
@@ -52,6 +55,7 @@ import MailDomain
   public enum Choice: Equatable, Sendable {
     case density(Density), groupByThread(Bool), previewLines(Int), markRead(Reading), hidden(Bool)
     case quietEnabled(Bool), quietStart(Int), quietEnd(Int), quietUntil(Double?)
+    case importantCategories(Set<SystemCategory>), mailViewSlots([SystemCategory])
     public enum Density: String, Sendable { case comfortable, compact }
     public enum Reading: String, Sendable { case immediately, afterTwoSeconds, manually }
 
@@ -64,6 +68,8 @@ import MailDomain
       case .quietEnabled(let value): value
       case .quietStart(let minutes), .quietEnd(let minutes): minutes
       case .quietUntil(let instant): instant.map { $0 as Any } ?? NSNull()
+      case .importantCategories(let categories): categories.map(\.rawValue).sorted()
+      case .mailViewSlots(let categories): categories.map(\.rawValue)
       }
     }
   }
@@ -114,6 +120,19 @@ import MailDomain
     self.account = account.id
     self.now = now
     self.device = device
+  }
+
+  /// The Profile's Mail Views. Change one with `selection`, through `.importantCategories` or
+  /// `.mailViewSlots`. The selected view is device state and is never saved here.
+  public func mailViews(profile: String) async throws -> MailViews {
+    let local = try await localPreferences(.inbox, profile: profile)
+    let document = try WorkflowPreferences(local.document, profile: profile)
+    guard
+      case .importantCategories(let important) =
+        try Self.selection(.importantCategories, in: document).choice,
+      case .mailViewSlots(let slots) = try Self.selection(.mailViewSlots, in: document).choice
+    else { throw SyncFailure.rejected }
+    return MailViews(important: important, configurable: slots)
   }
 
   // Independent fields let edits to different controls merge across devices.
@@ -370,6 +389,8 @@ import MailDomain
     case .quietEnabled: fallback = .quietEnabled(false)
     case .quietStart: fallback = .quietStart(QuietSchedule().start)
     case .quietEnd: fallback = .quietEnd(QuietSchedule().end)
+    case .importantCategories: fallback = .importantCategories(MailViews().important)
+    case .mailViewSlots: fallback = .mailViewSlots(MailViews().configurable)
     }
     return Selection(
       edit: Edit(stored), otherEdit: Edit(conflict),
@@ -519,6 +540,13 @@ private extension PreferenceStore.Field {
       guard let flag = value as? Bool, CFGetTypeID(value as CFTypeRef) == CFBooleanGetTypeID()
       else { return nil }
       return self == .groupByThread ? .groupByThread(flag) : .hidden(flag)
+    case .importantCategories, .mailViewSlots:
+      guard let names = value as? [String] else { return nil }
+      // A Category that only a later version knows is left out.
+      let categories = names.compactMap(SystemCategory.init)
+      return self == .importantCategories
+        ? .importantCategories(Set(categories))
+        : .mailViewSlots(MailViews(configurable: categories).configurable)
     }
   }
 }
