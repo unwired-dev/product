@@ -97,7 +97,7 @@
       let colors = MailColors(scheme: scheme)
       Button(action: showDetails) {
         HStack(spacing: sidebar ? 6 : MailSpacing.s) {
-          Image(systemName: "clock").font(.system(size: sidebar ? 13 : 16))
+          Image(systemName: "clock").font(.system(size: sidebar ? 12 : 16, weight: .semibold))
             .foregroundStyle(colors.warning)
           Text(said.label).foregroundStyle(colors.primary)
           if let detail = said.detail { Text(detail).foregroundStyle(colors.secondary) }
@@ -123,10 +123,8 @@
     fileprivate func syncDetails(_ inbox: MacInbox, shown: Binding<Bool>, edge: Edge) -> some View {
       popover(isPresented: shown, arrowEdge: edge) {
         let rows = inbox.syncRows
-        SyncPopover {
-          SyncDetails(rows: rows, catalog: inbox.catalog) { row in
-            Task { await inbox.model.tryAgain([row]) }
-          }
+        SyncDetails(rows: rows, catalog: inbox.catalog) { row in
+          Task { await inbox.model.tryAgain([row]) }
         }
         .frame(width: SyncDetails.paused(rows) ? 320 : 340)
         .presentationBackground { SyncPanel() }

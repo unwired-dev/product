@@ -81,6 +81,8 @@ import MailDomain
       mailbox.generation == scope.generation, mailbox.epoch == scope.connection.epoch,
       mailbox.access == .verified, try vault.profile(id) == scope.profile
     else { throw DraftFailure.stale }
+    // The list can wait until the time Gmail named. Each send checks its own address.
+    try await activeMailbox(scope)?.checkGmailLimit()
     let addresses = try await vault.aliases(mailbox)
     let known = (try? await vault.rememberAliases(addresses, for: mailbox)) ?? addresses
     guard try vault.sender(id) == mailbox, try vault.profile(id) == scope.profile else {

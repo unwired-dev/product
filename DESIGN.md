@@ -897,7 +897,8 @@ form accessories, keyboards, status bar).
   the code. Each failure is an inline `status/destructive` message under the fields
   ([iPhone](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3242-1845),
   [iPad](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3246-5521)).
-- **Icons:** SF Symbols only, regular weight, tinted with a color token. The
+- **Icons:** SF Symbols only, regular weight, tinted with a color token. In the
+  Swift clients' Gmail pause, the clock and the check are semibold, as its frames draw them. The
   approved compose Writing tools control uses `sparkles`; other controls never use
   sparkle or "AI" iconography. A provider tile in Add a Mailbox shows an SF
   Symbol (`envelope`, `icloud`, `building.2`, `at`), never a provider logo or a
@@ -1060,6 +1061,8 @@ decides for what cannot be customized in a provided control:
   - On the Mac the system places the popover and its arrow. The one beside the sidebar's warning
     is centered on it, so it can reach below the window, where the frames end it 32pt above the
     window's bottom.
+  - The iPhone's inset sheet scales its content to 386/402 of its width, as in Swift Generate a
+    Draft prompt below.
 - **iPhone Settings Row symbols:** the frames resize each row's symbol instance
   into the same 22.5 × 16.3pt box, stretching it wider and shorter than its
   artwork (`at` 19 × 19.5pt, `bell` 18 × 19pt). The app keeps the symbols'

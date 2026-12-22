@@ -157,8 +157,6 @@ public actor MailboxWorker {
   }
   private let waits: GmailWaits
   private var gmailPause: (until: Int64?, retryAt: Int64, id: UUID)? { waits[scope].pause }
-  private var limitedBackfill = false
-  private var limitedQueue = false
 
   func checkGmailLimit(automatic: Bool = false) throws {
     if let pause = gmailPause, automatic || pause.until != nil, now() < pause.retryAt {
@@ -169,14 +167,6 @@ public actor MailboxWorker {
   private func pauseGmail(until: Int64?) { waits.pause(scope, until: until, at: now()) }
 
   private func endGmailPause(_ previous: UUID?) { waits.end(scope, previous) }
-
-  private func completedSync(backfill: Bool = false) {
-    guard gmailPause == nil else { return }
-    // An Inbox refresh can succeed while history or queued changes still
-    // need to finish the work that hit Gmail's limit.
-    if backfill { limitedBackfill = false }
-    if !limitedBackfill && !limitedQueue { waits.settle(scope) }
-  }
 
   private func queueRequest<Value: Sendable>(
     prepared: Pending? = nil, _ operation: @Sendable (GmailReader) async throws -> Value
@@ -212,7 +202,7 @@ public actor MailboxWorker {
       if !windows.isEmpty { _ = await savedInbox() }
       throw MailboxFailure.authorizationRequired
     } catch MailboxFailure.gmailLimit(let until) {
-      limitedQueue = true
+      waits.limited(scope, .queue)
       pauseGmail(until: until)
       if !windows.isEmpty { _ = await savedInbox() }
       throw MailboxFailure.gmailLimit(until: until)
@@ -1032,10 +1022,7 @@ public actor MailboxWorker {
       }
       guard !base.cacheOnly else { return }
       guard var head = state.pending?.first else {
-        if limitedQueue {
-          limitedQueue = false
-          completedSync()
-        }
+        if waits[scope].unfinished.contains(.queue) { waits.settle(scope, .queue) }
         return
       }
       var observed = state
@@ -1209,7 +1196,7 @@ public actor MailboxWorker {
       try Task.checkCancellation()
       try await reconnect()
       syncFailure = nil
-      completedSync()
+      waits.settle(scope)
     } catch {
       if case .gmailLimit = error as? MailboxFailure {
         syncFailure = nil
@@ -1257,7 +1244,7 @@ public actor MailboxWorker {
     endGmailPause(previous)
     syncFailure = nil
     if !automatic {
-      completedSync()
+      waits.settle(scope)
       if recovering && !windows.isEmpty { _ = await savedInbox() }
     }
     categorizeSoon()
@@ -1335,7 +1322,7 @@ public actor MailboxWorker {
     do {
       let more = try await download()
       endGmailPause(previous)
-      if !more && !paused { completedSync(backfill: true) }
+      if !more && !paused { waits.settle(scope, .history) }
       if !more { categorizeSoon() }
       if previous != nil && !windows.isEmpty { _ = await savedInbox() }
       return more
@@ -1345,7 +1332,7 @@ public actor MailboxWorker {
       if error is CancellationError || error as? MailboxFailure == .cancelled { throw error }
       // Keep Gmail's deadline even if protected storage locked during the request.
       if case .gmailLimit(let until) = error as? MailboxFailure {
-        limitedBackfill = true
+        waits.limited(scope, .history)
         pauseGmail(until: until)
       } else {
         backfillFailure = error as? MailboxFailure ?? .unavailable

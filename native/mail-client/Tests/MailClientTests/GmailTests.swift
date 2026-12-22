@@ -31,6 +31,7 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
   private var expired = 0
   private(set) var histories = 0
   private(set) var labelReads = 0
+  private(set) var profileReads = 0
   private(set) var pages = [Int]()
   private(set) var effects = 0
   private(set) var requests = 0
@@ -331,7 +332,9 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
       return json([
         "id": message.id, "threadId": message.threadId?.rawValue ?? "", "payload": payload,
       ])
-    case .profile: return json(["historyId": String(head), "messagesTotal": labels.count])
+    case .profile:
+      profileReads += 1
+      return json(["historyId": String(head), "messagesTotal": labels.count])
     case .labels:
       labelReads += 1
       let action = onLabels

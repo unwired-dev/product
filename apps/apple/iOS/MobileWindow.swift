@@ -234,14 +234,15 @@
           let mailbox = PilotMailbox(
             provider: provider, directory: directory, identifier: identifier, slot: index)
           try await mailbox.prepare(seed: seed.document, bodies: seed.bodies)
+          let worker = MailboxWorker(mailbox: mailbox, profile: "personal")
           result.append(
             InboxConnection(
-              address: fixture.address,
-              worker: MailboxWorker(mailbox: mailbox, profile: "personal"),
+              address: fixture.address, worker: worker,
               providerLabel: fixture == .gmail ? "Gmail" : "iCloud Mail",
               previousAliases: fixture == .gmail ? ["mara@novak.cz"] : []
             ) {
               await mailbox.reconnect()
+              try? await worker.reconnect()
             })
         }
         _ = try await drafts.create(store.leaseDraft(tablet: tablet), profile: "personal")

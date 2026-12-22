@@ -304,6 +304,14 @@ import Testing
   #expect(
     choices.current == [Draft.Sender(connection: draft.connection, address: "alias@example.org")])
   #expect(choices.known.map(\.address) == ["alias@example.org", "withdrawn@example.org"])
+  // Nothing asks Gmail for the list before the time it named.
+  let gmail = Gmail(count: 1), waits = GmailWaits()
+  let limited = MailboxWorker(mailbox: gmail, profile: "personal", waits: waits)
+  waits.pause(gmail.scope, until: 4_102_444_800_000, at: 0)
+  outbox.activeMailbox = { $0 == scope ? limited : nil }
+  await #expect(throws: MailboxFailure.gmailLimit(until: 4_102_444_800_000)) {
+    try await outbox.aliases(in: scope)
+  }
   vault.epoch = "replaced"
   await #expect(throws: DraftFailure.stale) { try await outbox.aliases(in: scope) }
 }

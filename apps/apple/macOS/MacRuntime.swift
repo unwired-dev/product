@@ -503,6 +503,7 @@ import Observation
       connections.append(
         InboxConnection(address: fixture.address, worker: worker, assistance: assistance) {
           await store.reconnect()
+          try? await worker.reconnect()
         })
       // The frames' Personal Profile also has an iCloud mailbox that takes moved messages.
       if movable {
@@ -521,6 +522,7 @@ import Observation
         connections.append(
           InboxConnection(address: icloud.address, worker: worker, assistance: assistance) {
             try? await worker.refresh()
+            try? await worker.reconnect()
           })
       }
     }

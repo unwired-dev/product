@@ -596,6 +596,20 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   await attempt.value
 }
 
+@Test(.timeLimit(.minutes(1))) func aWaitThatPassesAsksForAnotherAttempt() async throws {
+  let store = Gmail(count: 1), later = Gmail(count: 1)
+  let waits = GmailWaits()
+  // A result or a longer wait replaces the first one.
+  waits.pause(later.scope, until: 1, at: 0)
+  waits.pause(later.scope, until: 4_102_444_800_000, at: 0)
+  let worker = MailboxWorker(mailbox: store, profile: "personal", now: { 0 }, waits: waits)
+  await store.failLabels(
+    .init(status: 429, body: #"{"error":{"message":"Retry after 1970-01-01T00:00:01Z"}}"#))
+  await #expect(throws: MailboxFailure.gmailLimit(until: 1000)) { try await worker.refresh() }
+  var ended = waits.ended.makeAsyncIterator()
+  #expect(await ended.next() == store.scope.connection.id)
+}
+
 @Test @MainActor func aReplacedWorkerKeepsGmailsWait() async throws {
   let store = Gmail(count: 1)
   let waits = GmailWaits()
@@ -699,13 +713,21 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   #expect(status { $0.synchronizedAt = until } == "Up to date · just now")
 }
 
-@Test func backfillWaitSurvivesSuccessfulInboxRefresh() async throws {
+// Reconnecting can also replace the worker between two limits.
+@Test(arguments: [false, true])
+func backfillWaitSurvivesSuccessfulInboxRefresh(replaced: Bool) async throws {
   let store = Gmail(count: 1)
   let clock = Mutex<Int64>(0)
-  let worker = MailboxWorker(mailbox: store, profile: "personal", now: { clock.withLock { $0 } })
+  let waits = GmailWaits()
+  func connect() -> MailboxWorker {
+    MailboxWorker(
+      mailbox: store, profile: "personal", now: { clock.withLock { $0 } }, waits: waits)
+  }
+  var worker = connect()
   let limit = MailboxFailure.gmailLimit(until: nil)
   for time: Int64 in [0, 60_000] {
     clock.withLock { $0 = time }
+    if replaced { worker = connect() }
     try await worker.scheduledRefresh()
     await store.failPage(.init(status: 429, body: ""))
     await #expect(throws: limit) { try await worker.backfillStep() }

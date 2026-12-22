@@ -182,6 +182,21 @@ private struct SyncBar: View {
   }
 }
 
+private struct SyncWarning: View {
+  let colors: MailColors
+  #if os(iOS)
+    private let font = Font.callout
+  #else
+    private let font = Font.system(size: 16)
+  #endif
+
+  var body: some View {
+    Image(systemName: "exclamationmark.triangle.fill").font(font)
+      .foregroundStyle(colors.warning).frame(minWidth: 20, minHeight: 18)
+      .accessibilityHidden(true)
+  }
+}
+
 /// The capsule's content: progress, a failure with Try Again, or Gmail's pause.
 struct SyncCapsuleContent: View {
   let said: SyncSummary
@@ -193,10 +208,8 @@ struct SyncCapsuleContent: View {
 
   #if os(iOS)
     private let font = Font.footnote
-    private let icon = Font.callout
   #else
     private let font = Font.body
-    private let icon = Font.system(size: 16)
   #endif
 
   var body: some View {
@@ -210,8 +223,7 @@ struct SyncCapsuleContent: View {
                 // Its role would replace the button's.
                 .accessibilityHidden(true)
             } else {
-              Image(systemName: "exclamationmark.triangle.fill").font(icon)
-                .foregroundStyle(colors.warning).frame(minWidth: 20, minHeight: 18)
+              SyncWarning(colors: colors)
             }
             Text(said.label).monospacedDigit().foregroundStyle(colors.primary)
               .frame(maxWidth: .infinity, alignment: .leading)
@@ -305,19 +317,29 @@ struct SyncDetails: View {
           .padding(.vertical, -11)
         }
       }
-      if paused {
-        VStack(spacing: 0) { list(now: now) }
-          .padding(.horizontal, MailSpacing.m).padding(.vertical, MailSpacing.xs)
-          .background(colors.quiet, in: .rect(cornerRadius: MailRadius.menu))
-      } else {
-        list(now: now)
-      }
+      #if os(macOS)
+        // The title and the footer stay in view.
+        SyncScroll(limit: 380) { connections(now: now) }
+          .clipShape(.rect(cornerRadius: paused ? MailRadius.menu : 0))
+      #else
+        connections(now: now)
+      #endif
       Text(footer).font(detailFont).syncLine(detailLine).foregroundStyle(colors.secondary)
     }
     .fixedSize(horizontal: false, vertical: true)
     .frame(maxWidth: .infinity, alignment: .leading)
     .padding(.horizontal, sheet ? MailSpacing.xl : MailSpacing.l)
     .padding(.top, sheet ? (paused ? 25 : 28) : 14).padding(.bottom, sheet ? 32 : 14)
+  }
+
+  @ViewBuilder private func connections(now: Date) -> some View {
+    if paused {
+      VStack(spacing: 0) { list(now: now) }
+        .padding(.horizontal, MailSpacing.m).padding(.vertical, MailSpacing.xs)
+        .background(colors.quiet, in: .rect(cornerRadius: MailRadius.menu))
+    } else {
+      VStack(alignment: .leading, spacing: sheet ? 14 : MailSpacing.m) { list(now: now) }
+    }
   }
 
   private func list(now: Date) -> some View {
@@ -335,7 +357,7 @@ struct SyncDetails: View {
     return VStack(alignment: .leading, spacing: MailSpacing.xs) {
       SyncBeside(spacing: 6) {
         HStack(spacing: 6) {
-          symbol(row.sync).font(rowFont)
+          symbol(row.sync).font(rowFont.weight(.semibold))
           Text(title).font(rowFont.weight(paused ? .semibold : .regular)).syncLine(rowLine)
             .lineLimit(sheet && !paused && !type.isAccessibilitySize ? 1 : nil)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -361,8 +383,7 @@ struct SyncDetails: View {
     case .limited:
       Image(systemName: "clock").foregroundStyle(colors.warning).accessibilityHidden(true)
     case .unreadable, .refused, .failed:
-      Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(colors.warning)
-        .accessibilityHidden(true)
+      SyncWarning(colors: colors)
     case .current where paused:
       Image(systemName: "checkmark.circle.fill").foregroundStyle(colors.success)
         .accessibilityHidden(true)
@@ -426,14 +447,15 @@ struct SyncDetails: View {
   }
 }
 
-/// Keeps an open popover as tall as its content, which grows with a longer status. A scroll view
-/// alone keeps the height it opened with.
-struct SyncPopover<Content: View>: View {
+/// Keeps an open popover as tall as its content, which grows with a longer status, up to a limit.
+/// A scroll view alone keeps the height it opened with.
+struct SyncScroll<Content: View>: View {
+  let limit: CGFloat
   @ViewBuilder let content: Content
   @State private var height: CGFloat = 0
 
   var body: some View {
-    let shown = height > 0 ? min(height, 480) : nil
+    let shown = height > 0 ? min(height, limit) : nil
     let scroll = ScrollView {
       content.onGeometryChange(for: CGFloat.self) {
         $0.size.height

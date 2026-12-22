@@ -100,7 +100,7 @@
       .background(alignment: said.kind == .paused ? .leading : .center) {
         Color.clear.frame(width: compact ? nil : width).allowsHitTesting(false)
           .popover(isPresented: details(!compact)) {
-            SyncPopover { content() }.frame(width: width)
+            SyncScroll(limit: 480) { content() }.frame(width: width)
               .background { ArrowlessPopover(above: true, gap: 10) }
           }
       }
@@ -114,6 +114,7 @@
     let compact: Bool
     @Environment(\.colorScheme) private var scheme
     @Environment(\.dynamicTypeSize) private var type
+    @ScaledMetric(relativeTo: .title3) private var phoneClock: CGFloat = 18
 
     var body: some View {
       let colors = MailColors(scheme: scheme)
@@ -122,10 +123,10 @@
         scene.syncDetails = true
       } label: {
         HStack(spacing: MailSpacing.s) {
-          Image(systemName: "clock").font(compact ? .title3 : .callout).foregroundStyle(
-            colors.warning
-          )
-          .frame(minWidth: icon, minHeight: icon).accessibilityHidden(true)
+          Image(systemName: "clock")
+            .font((compact ? .system(size: phoneClock) : Font.callout).weight(.semibold))
+            .foregroundStyle(colors.warning)
+            .frame(minWidth: icon, minHeight: icon).accessibilityHidden(true)
           VStack(alignment: .leading, spacing: 0) {
             Text(said.label).fontWeight(.semibold).foregroundStyle(colors.primary)
             if let detail = said.detail { Text(detail).foregroundStyle(colors.ink) }

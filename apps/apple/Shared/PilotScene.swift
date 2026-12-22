@@ -131,6 +131,7 @@ import SwiftUI
           address: await mailbox.address, worker: worker, readOnOpen: sampleReading.readOnOpen
         ) {
           await mailbox.reconnect()
+          try? await worker.reconnect()
         })
     }
     return result
@@ -152,14 +153,16 @@ import SwiftUI
       let icloud = DesignICloud(trace: trace)
       let destination = MailboxWorker(mailbox: icloud, profile: fixture.rawValue)
       try await destination.refresh()
+      let worker = MailboxWorker(
+        mailbox: DesignGmail(store, scope: provider.scope), profile: fixture.rawValue)
       return [
-        InboxConnection(
-          address: fixture.address,
-          worker: MailboxWorker(
-            mailbox: DesignGmail(store, scope: provider.scope), profile: fixture.rawValue)
-        ) { await store.reconnect() },
+        InboxConnection(address: fixture.address, worker: worker) {
+          await store.reconnect()
+          try? await worker.reconnect()
+        },
         InboxConnection(address: icloud.address, worker: destination) {
           try? await destination.refresh()
+          try? await destination.reconnect()
         },
       ]
     }
@@ -292,6 +295,12 @@ import SwiftUI
           mobile.startupFailure = nil
         #endif
         coordinator = SessionCoordinator(opened, waits: gmailWaits)
+        // An inactive app tries again at its next activation or push instead.
+        Task {
+          for await connection in gmailWaits.ended where active {
+            Task { await retry(connection) }
+          }
+        }
       } catch {
         guard adapter == nil else { return }
         let failure = error as? AppleSession.StartupFailure ?? .unexpected

@@ -113,6 +113,24 @@ private func firstRow(_ worker: MailboxWorker) async throws -> (
   }
 }
 
+// Another request can meet the limit while a move prepares its copy.
+@Test func moveStopsWhenAWaitStartsWhileItPrepares() async throws {
+  let account = UUID().uuidString
+  let source = try await icloudSource(account: account).worker
+  let gmail = Gmail(count: 1, account: account)
+  let waits = GmailWaits()
+  let target = MailboxWorker(mailbox: gmail, profile: "personal", waits: waits)
+  try await target.refresh()
+  let (inbox, row) = try await firstRow(source)
+  _ = try await source.transfer(row, in: inbox, to: target, folder: "Label_1")
+  await gmail.beforeLabels { waits.pause(gmail.scope, until: 4_102_444_800_000, at: 0) }
+  let before = await gmail.profileReads
+  try? await source.reconnect()
+  #expect(waits.connections(in: gmail.scope.account) == [gmail.scope.connection.id])
+  #expect(await gmail.profileReads == before)
+  #expect(await gmail.imported.isEmpty)
+}
+
 // The APPEND lands but its reply is lost, and the app restarts. The folder already held the same
 // message at UID 2. The restarted queue finds the copy at UID 4 instead of appending again.
 @Test func interruptedCopyResumesWithoutAnotherAppend() async throws {
