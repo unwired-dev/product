@@ -165,6 +165,33 @@ extension IMAPReader {
     return reply.mapping.map(Outcome.copied)
   }
 
+  // Only the server's receipt links these two UIDs. Matching subjects, Message-IDs
+  // or a missing source cannot prove which copy belongs to an interrupted MOVE.
+  func recheck(_ item: IMAPState.Intent) async throws -> Outcome {
+    guard item.blocked, let destination = item.action.destination else {
+      throw MailboxFailure.invalidated
+    }
+    return try await session { session in
+      let source: Selected = try await session.read(.examine(item.message.folder))
+      guard source.uidValidity == item.message.uidValidity else { throw MailboxFailure.unavailable }
+      let target: Selected = try await session.read(.examine(destination))
+      guard let outcome = try await recovered(item) else { throw MailboxFailure.unavailable }
+      let mapping: IMAPState.Copy
+      switch outcome {
+      case .applied(let copy?), .copied(let copy): mapping = copy
+      default: throw MailboxFailure.unavailable
+      }
+      guard target.uidValidity == mapping.uidValidity else { throw MailboxFailure.unavailable }
+      let result: Flags = try await session.read(.flags([mapping.uid]))
+      guard let target = result.flags.first(where: { $0.uid == mapping.uid }),
+        !target.flags.contains(where: { $0.lowercased() == "\\deleted" })
+      else {
+        throw MailboxFailure.unavailable
+      }
+      return outcome
+    }
+  }
+
   // A STORE refusal need not block the rest of the queue. After COPY,
   // verify that no deletion is outstanding before allowing manual retry.
   func refusal(_ item: IMAPState.Intent) async throws -> Outcome {

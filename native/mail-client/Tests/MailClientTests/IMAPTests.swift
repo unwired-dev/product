@@ -45,6 +45,8 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
   private var clearBeforeExpunge = false
   private var uid = 3
   private var acceptsMoves = false
+  private var receipt: (id: String, validity: UInt32)?
+  func confirmMove(_ id: String, validity: UInt32) { receipt = (id, validity) }
   private var failRefresh = false
   private var cancelReply = false
   private var rejectDeletion = false
@@ -256,7 +258,9 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
         return ["uid": uid, "flags": overrides[key] ?? flags]
       }
       return try json(["flags": current])
-    case .receipt: return try json([:])
+    case .receipt(let id):
+      guard let receipt, receipt.id == id else { return try json([:]) }
+      return try json(["uidValidity": receipt.validity, "uid": 20, "copied": false])
     case .move(let source, let destination, _):
       if let gate = moveGate {
         moveGate = nil
@@ -886,6 +890,28 @@ func idleRefreshesReminderPreferencesBeforeReconciliation() async throws {
   #expect(state.cache("INBOX")?.messages.first?.id == row.message.id)
 }
 
+@Test func explicitRetryChecksTheMoveReceiptAgainstTheLiveFolder() async throws {
+  let store = IMAPFixture()
+  let worker = MailboxWorker(mailbox: store, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  var updates = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await updates.next()?.rows.first)
+  _ = try await worker.archive(row, in: inbox)
+  await #expect(throws: MailboxFailure.unavailable) { try await worker.reconnect() }
+  let item = try #require(try IMAPState.decode(await store.read().document).pending?.first)
+  let change = try #require(await worker.savedInbox().coverage.changes.first)
+  await store.confirmMove(item.id, validity: 8)
+  await #expect(throws: MailboxFailure.unavailable) {
+    try await worker.recover(change.token, .retry)
+  }
+  #expect(await worker.savedInbox().coverage.changes.first?.failed == true)
+  await store.confirmMove(item.id, validity: 9)
+  try await worker.recover(change.token, .retry)
+  #expect(await worker.savedInbox().coverage.pending == 0)
+  #expect(await store.changes == ["move"])
+}
+
 @Test(arguments: [true, false]) func imapInterruptedMove(copy: Bool) async throws {
   let store = IMAPFixture()
   if copy { await store.useCopy() }
@@ -914,7 +940,11 @@ func idleRefreshesReminderPreferencesBeforeReconciliation() async throws {
   } else {
     let token = try #require(await results.next()?.blocked)
     await #expect(throws: MailboxFailure.unavailable) { try await restarted.reconnect() }
-    await #expect(throws: MailboxFailure.invalidated) { try await restarted.recover(token, .retry) }
+    let checks = await store.closes()
+    await #expect(throws: MailboxFailure.unavailable) { try await restarted.recover(token, .retry) }
+    #expect(await store.closes() > checks)
+    #expect(await restarted.savedInbox().coverage.blocked)
+    #expect(await store.changes == ["move"])
     try await restarted.recover(token, .discard)
     #expect(await store.changes == ["move"])
     #expect(await results.next()?.pending == 0)

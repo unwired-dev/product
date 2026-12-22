@@ -26,9 +26,48 @@ import Observation
   private(set) var readerFailed = false
   private var failed = false
   // A queued refusal belongs to this scene even after its query subscription closes.
-  @Observable final class Notices { var spamRejected = false }
+  @Observable final class Notices { var actionRejected = false }
   var notices = Notices()
-  var actionFailed: Bool { notices.spamRejected || failed || snapshot?.needsAttention == true }
+  var actionFailed: Bool { notices.actionRejected || failed || snapshot?.needsAttention == true }
+  #if os(macOS)
+    var otherFailure: Bool {
+      if case .attention = snapshot?.syncStatus { return true }
+      return notices.actionRejected || failed || snapshot?.recoveryUnavailable == true
+    }
+
+    private(set) var recoveryReturns = 0
+
+    var recoverySources: [MailboxProjection.Coverage] {
+      guard let snapshot else { return [] }
+      return snapshot.coverage + snapshot.otherConnections
+    }
+
+    var blockedChanges: [BlockedChange] { recoverySources.flatMap(\.changes) }
+
+    func canRecover(_ change: BlockedChange) -> Bool {
+      !comparison && change.recovery == nil
+        && recoverySources.contains {
+          $0.scope == change.scope && !$0.cacheOnly && $0.changes.contains(change)
+        }
+    }
+
+    func recover(_ change: BlockedChange, _ action: MailboxWorker.Recovery) {
+      guard canRecover(change), let window else { return }
+      acknowledgeFailure()
+      Task {
+        do {
+          try await window.recover(change, action)
+        } catch is MailboxWorker.RecoveryRefused {
+          notices.actionRejected = true
+        } catch {
+          // A failed retry publishes its own notice. A stale command may already
+          // have settled in another window.
+          if self.window === window && action == .discard { failed = true }
+        }
+        if self.window === window { await window.settleActions(in: change.scope) }
+      }
+    }
+  #endif
   private var archived = false
   func actionRefused() { failed = true }
   private(set) var lastChange = SearchCoordinator.Action.archive
@@ -133,7 +172,7 @@ import Observation
 
   func observe(
     profile: String, view: MailView = .inboxes, pins: Set<MailboxProjection.PinID> = [],
-    query: String = "", initialPages: Int = 0,
+    query: String = "", initialPages: Int = 0, observeRecovery: Bool = false,
     restoring: @escaping @MainActor (MailboxProjection) -> MailboxProjection.ID? = { _ in nil }
   ) async {
     guard !Task.isCancelled else { return }
@@ -161,10 +200,24 @@ import Observation
     do {
       try await coordinator.observe(
         view, pins: pins, query: query, initialPages: initialPages,
+        observeRecovery: observeRecovery,
         openResult: { [weak self] in self?.selection }
       ) { [weak self] value, ready in
         guard let self, window === coordinator else { return }
         let previous = selected
+        #if os(macOS)
+          // Animate a row returning after a user command, never ordinary sync or a new query.
+          if let before = snapshot, value.rows.count > before.rows.count,
+            before.coverage.flatMap(\.changes).contains(where: { change in
+              change.recovery != nil
+                && !value.coverage.contains { source in
+                  source.changes.contains { $0.id == change.id }
+                }
+            })
+          {
+            recoveryReturns += 1
+          }
+        #endif
         snapshot = value
         if value.refused { failed = true }
         loadedQuery = query
@@ -364,7 +417,7 @@ import Observation
   }
 
   func acknowledgeFailure() {
-    notices.spamRejected = false
+    notices.actionRejected = false
     failed = false
   }
 
@@ -423,7 +476,7 @@ import Observation
       action != .toggleRead || canMarkRead(row), action != .spam || canSpam(row)
     else { return }
     let report: @Sendable () -> Void = { [weak notices] in
-      Task { @MainActor in notices?.spamRejected = true }
+      Task { @MainActor in notices?.actionRejected = true }
     }
     apply(action, in: id.thread.scope) { window in
       try await window.apply(action, to: row, reportSpamFailure: report)

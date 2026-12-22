@@ -37,14 +37,15 @@ public enum MacInboxFixture: String, CaseIterable, Sendable {
     }
   }
 
-  public func provider(trace: PilotTrace, directory: URL, empty: Bool = false) throws
-    -> any GmailTransport
-  {
+  public func provider(
+    trace: PilotTrace, directory: URL, empty: Bool = false, recovery: MacRecoveryFixture? = nil
+  ) throws -> any GmailTransport {
     try DesignMailbox(
       fixture: self, scope: scope(empty: empty), target: trace.target,
       file: directory.appending(path: rawValue + "-labels.json"),
       unread: self == .personal ? trace.designUnreadIDs : ["work0"],
-      travel: self == .personal ? trace.designTravelIDs : [])
+      travel: self == .personal ? trace.designTravelIDs : [],
+      offline: recovery == nil ? nil : MacRecoveryFixture.lease)
   }
 
   public func seed(trace: PilotTrace, empty: Bool = false) throws -> (
@@ -99,11 +100,12 @@ private actor DesignMailbox: GmailTransport {
   private let target: String
   private let file: URL
   private let unread, travel: Set<String>
+  private let offline: String?
   private var changes: [String: Set<String>]
 
   init(
     fixture: MacInboxFixture, scope: MailboxScope, target: String, file: URL, unread: Set<String>,
-    travel: Set<String>
+    travel: Set<String>, offline: String?
   ) throws {
     self.scope = scope
     self.fixture = fixture
@@ -111,12 +113,20 @@ private actor DesignMailbox: GmailTransport {
     self.file = file
     self.unread = unread
     self.travel = travel
+    self.offline = offline
     changes =
       FileManager.default.fileExists(atPath: file.path)
       ? try JSONDecoder().decode([String: Set<String>].self, from: Data(contentsOf: file)) : [:]
   }
 
-  func request(_ request: GmailRequest) throws(MailboxFailure) -> GmailReply {
+  func request(_ request: GmailRequest) async throws(MailboxFailure) -> GmailReply {
+    if case .modify(let message, _, let remove) = request, message.id == offline,
+      remove.contains("INBOX")
+    {
+      // Long enough to capture a retry in progress before it fails.
+      try? await Task.sleep(for: .seconds(6))
+      throw .unavailable
+    }
     do {
       let message: GmailMessageID
       switch request {

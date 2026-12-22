@@ -96,7 +96,8 @@ public struct MailboxProjection: Sendable {
     package internal(set) var revealed = 0
     public internal(set) var pending = 0
     // A queued change or cross-provider move waits for the person to retry or discard it.
-    package internal(set) var blocked = false
+    package internal(set) var changes = [BlockedChange]()
+    package var blocked: Bool { !changes.isEmpty }
     package internal(set) var destinations = [GmailLabel]()
     /// The labels or folders the mailbox's own sidebar section lists: an IMAP server's selectable
     /// folders, with or without MOVE, less the Inbox and those a Unified Mailbox already lists.
@@ -116,6 +117,9 @@ public struct MailboxProjection: Sendable {
   /// A message opened outside the list, as from a notification, from any saved folder.
   package internal(set) var held = [Row]()
   public internal(set) var coverage = [Coverage]()
+  // The Mac keeps recovery available across the Profile without widening the list or sync counts.
+  package internal(set) var otherConnections = [Coverage]()
+  package var recoveryUnavailable: Bool { otherConnections.contains { $0.failure != nil } }
   package struct Page: Sendable, Equatable {
     let subscription: UUID
     let index: Int
@@ -250,7 +254,7 @@ extension MailboxProjection {
 
   package var needsAttention: Bool {
     if case .attention = syncStatus { return true }
-    return coverage.contains(where: \.blocked)
+    return recoveryUnavailable || coverage.contains(where: \.blocked)
   }
 
   package func canArchive(_ row: Row) -> Bool {
