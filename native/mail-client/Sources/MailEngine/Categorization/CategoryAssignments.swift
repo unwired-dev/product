@@ -297,8 +297,10 @@ extension MailboxWorker {
     }
     let earlier = Dictionary(grouping: value.moved.keys, by: value.current)
     var seen = Set<String>()
-    let left = published?.imap.map { Self.departed(from: $0).sorted() } ?? []
-    let ids = (arrivals + (value.unsent ?? []).sorted() + toCompare(left))
+    let imap = published?.imap
+    let left = imap.map(Self.departures(from:))?.sorted() ?? []
+    let moved = imap.map(Self.unconfirmedMoves(in:))?.sorted() ?? []
+    let ids = (arrivals + (value.unsent ?? []).sorted() + left + toCompare(moved))
       .flatMap { [$0] + (earlier[$0] ?? []).sorted() }
       .filter { seen.insert($0).inserted }
     var received = [String: CategoryAssignments.Assignment]()
@@ -343,18 +345,17 @@ extension MailboxWorker {
     return shared
   }
 
-  /// The newest 100 shown messages every time. The others, and mail that left, are compared as soon
-  /// as they are known, at most 400 a pass, and then again in turn, 100 a pass, for later corrections.
-  private func toCompare(_ left: [String]) -> [String] {
+  /// The newest 100 shown messages every time. The others, and moves without a known destination, are
+  /// compared as soon as they are known, at most 400 a pass. Each pass also compares 100 of them in
+  /// turn for later corrections, so that new ones never hold up the rest.
+  private func toCompare(_ moved: [String]) -> [String] {
     let newest = shown.sorted { ($0.value, $0.key) > ($1.value, $1.key) }.map(\.key)
-    let others = left + newest.dropFirst(100)
-    var next = Array(others.filter { !compared.contains($0) }.prefix(400))
-    if next.isEmpty {
-      if nextCompared >= others.count { nextCompared = 0 }
-      next = Array(others.dropFirst(nextCompared).prefix(100))
-      nextCompared += 100
-    }
-    return newest.prefix(100) + next
+    let others = moved + newest.dropFirst(100)
+    let next = others.filter { !compared.contains($0) }.prefix(400)
+    if nextCompared >= others.count { nextCompared = 0 }
+    let turn = others.dropFirst(nextCompared).prefix(100)
+    nextCompared += 100
+    return Array(newest.prefix(100)) + next + turn
   }
 
   /// Writes each unsent change over the record this pass read. One that another device replaced
@@ -441,11 +442,19 @@ extension MailboxWorker {
   /// The messages that left their folder for a place the server did not name. Another device can
   /// still correct one there, and that correction follows its Message-ID.
   private static func departed(from imap: IMAPState) -> Set<String> {
-    var left = Set((imap.relocations ?? []).filter { $0.to == nil }.map(\.from))
-    if let inbox = imap.cache("INBOX") {
-      left.formUnion((inbox.departures ?? []).map { "\(inbox.uidValidity).\($0.uid).INBOX" })
-    }
-    return left
+    unconfirmedMoves(in: imap).union(departures(from: imap))
+  }
+
+  /// Moves made here that the server gave no destination for. They are never dropped.
+  private static func unconfirmedMoves(in imap: IMAPState) -> Set<String> {
+    Set((imap.relocations ?? []).filter { $0.to == nil }.map(\.from))
+  }
+
+  /// The last 200 messages that something else took out of the Inbox. Later ones replace them, so
+  /// a correction has to be found while they are still here.
+  private static func departures(from imap: IMAPState) -> Set<String> {
+    guard let inbox = imap.cache("INBOX") else { return [] }
+    return Set((inbox.departures ?? []).map { "\(inbox.uidValidity).\($0.uid).INBOX" })
   }
 
   /// A move gives an IMAP message a new UID. Its Categories follow a move the server confirmed,

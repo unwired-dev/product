@@ -264,12 +264,54 @@ func aLostReplyNeverUndoesAnotherDevicesLaterCorrection(restarts: Bool) async th
   let base = await store.read()
   var state = try IMAPState.decode(base.document)
   state.relocations = (1000..<2000).map { .init(from: "7.\($0).INBOX", to: nil) }
+  let index = try #require(state.mailboxes.firstIndex { $0.name == "INBOX" })
+  state.mailboxes[index].cache.departures = (2000..<2200).map { .init(uid: $0) }
   _ = try await store.commit(
     document: state.encoded(over: base.document), expectedRevision: base.revision)
   for _ in 0..<4 { try await mac.refresh(allowBackfill: { false }) }
   let before = await records.reads
   try await mac.refresh(allowBackfill: { false })
-  #expect(await records.reads - before <= 2)
+  #expect(await records.reads - before <= 4)
+}
+
+// Mail that keeps leaving must not hold up later corrections to mail that left before it.
+@Test(arguments: [false, true])
+func aLateCorrectionFollowsAMoveWhileMailKeepsLeaving(movedHere: Bool) async throws {
+  let records = CategoryRecords()
+  let (store, mac, _) = try await imapDevice(records)
+  let (_, phone, phoneWindow) = try await imapDevice(records)
+  let inbox = try await mac.open(profile: "personal")
+  _ = try await mac.folder("Saved", in: inbox)
+  await mac.categorizationEnds()
+  let row = try #require(try await phoneWindow.project(.inboxes).rows.first)
+  await store.expungeSource()
+  try await mac.refresh(allowBackfill: { false })
+  // A restarted Mac never showed the message in the Inbox.
+  let restarted = MailboxWorker(mailbox: store, profile: "personal", now: { 1000 })
+  let window = try SearchCoordinator(
+    account: restarted.scope.account, profile: "personal", workers: [restarted])
+  func leave(_ uid: UInt32) async throws {
+    let base = await store.read()
+    var state = try IMAPState.decode(base.document)
+    let index = try #require(state.mailboxes.firstIndex { $0.name == "INBOX" })
+    if movedHere {
+      // The server named no destination.
+      let from = uid == 1000 ? row.message.id : "7.\(uid).INBOX"
+      state.mailboxes[index].cache.departures = nil
+      state.relocations = (state.relocations ?? []) + [.init(from: from, to: nil)]
+    } else {
+      state.mailboxes[index].cache.departures?.insert(.init(uid: uid), at: 0)
+    }
+    _ = try await store.commit(
+      document: state.encoded(over: base.document), expectedRevision: base.revision)
+    try await restarted.refresh(allowBackfill: { false })
+  }
+  for uid in UInt32(1000)..<1003 { try await leave(uid) }
+  try await phoneWindow.correct(row.id, to: [.people, .orders])
+  await phone.categorizationEnds()
+  for uid in UInt32(1003)..<1006 { try await leave(uid) }
+  let moved = try await window.project(.unified(.archive)).rows
+  #expect(moved.map(\.categories) == [[.people, .orders]])
 }
 
 @Test func anUnreadableRecordLeavesItsMessageUncategorizedAndIsNeverReplaced() async throws {
