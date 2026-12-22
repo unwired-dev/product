@@ -9,8 +9,25 @@ Dir.chdir(output)
 project = Xcodeproj::Project.new('StorageProbe.xcodeproj')
 host = project.new_target(:application, 'StorageHost', platform, '27.0')
 File.write('Host.swift', <<~SWIFT)
+  import Foundation
   import SwiftUI
   @main struct StorageHost: App {
+    init() {
+      // This thread only sleeps, so a late wake means the system did not run the process. No test,
+      // connection or lock can delay it. test.zsh and run-stage.py read this line.
+      Thread.detachNewThread {
+        var last = ContinuousClock.now
+        while true {
+          Thread.sleep(forTimeInterval: 1)
+          let now = ContinuousClock.now
+          let paused = (now - last).components.seconds - 1
+          if paused >= 10 {
+            FileHandle.standardError.write(Data("StorageHost did not run for \\(paused) seconds\\n".utf8))
+          }
+          last = now
+        }
+      }
+    }
     var body: some Scene { WindowGroup { Text("Storage integration probe") } }
   }
 SWIFT

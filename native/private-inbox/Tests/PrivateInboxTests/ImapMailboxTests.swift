@@ -4,6 +4,12 @@ import Testing
 
 @testable import PrivateInbox
 
+// Names this launch of the test process to the hosted IMAP fixture, whose state is per launch.
+let hostedImapPassword = "synthetic-password-\(UUID().uuidString)"
+// The unchanged engine, except that it waits out a hosted Mac that pauses for longer than
+// SwiftMail's five-second waits, which would read as `.offline` (#2341, #4529).
+let hostedImap = SwiftMailImap(minimumWaitSeconds: 60)
+
 // A controlled IMAP server: logins and folder reads answer as configured, and every request names
 // the account and password it presented.
 final class ControlledImap: ImapProvider, @unchecked Sendable {
@@ -752,31 +758,20 @@ extension PrivateInboxTests {
     let account = try JSONDecoder().decode(
       ImapAccount.self,
       from: Data(#"{"host":"localhost","port":\#(port),"username":"synthetic"}"#.utf8))
-    let provider = SwiftMailImap()
-    // A freshly booted Simulator's first verified TLS handshakes can outlast SwiftMail's
-    // five-second greeting wait on a loaded runner, which reads as `.offline` (#2341). Open one
-    // verified session first, so the failures below are classified once the handshake is warm.
-    let ready = ContinuousClock.now + .seconds(30)
-    while true {
-      do {
-        try await provider.verify(account, password: "synthetic-password")
-        break
-      } catch ImapFailure.offline where ContinuousClock.now < ready {
-        try await Task.sleep(for: .milliseconds(500))
-      }
-    }
+    let provider = hostedImap
+    try await provider.verify(account, password: hostedImapPassword)
     let mismatchedHost = try JSONDecoder().decode(
       ImapAccount.self,
       from: Data(#"{"host":"127.0.0.1","port":\#(port),"username":"synthetic"}"#.utf8))
     await #expect(throws: ImapFailure.insecure) {
-      try await provider.verify(mismatchedHost, password: "synthetic-password")
+      try await provider.verify(mismatchedHost, password: hostedImapPassword)
     }
     await #expect(throws: ImapFailure.authentication) {
       try await provider.verify(account, password: "refused")
     }
     // One session lists every folder with its LIST attributes, and the server's capabilities.
     func listed(_ account: ImapAccount) async throws -> (ImapListing, [String]) {
-      let session = try await provider.open(account, password: "synthetic-password")
+      let session = try await provider.open(account, password: hostedImapPassword)
       do {
         let result = (try await session.folders(), try await session.capabilities())
         await session.close()
@@ -845,7 +840,7 @@ extension PrivateInboxTests {
       Set(sharedCapabilities.map { $0.uppercased() }).isDisjoint(with: ["MOVE", "UIDPLUS", "IDLE"]))
     // One session examines folders and reads their envelopes and flags, as a synchronization
     // does.
-    let reading = try await provider.open(account, password: "synthetic-password")
+    let reading = try await provider.open(account, password: hostedImapPassword)
     do {
       #expect(
         try await reading.examine("INBOX")
@@ -910,17 +905,17 @@ extension PrivateInboxTests {
     }
     // The server answers one named message with unsolicited replies without end: the read is
     // refused at the second reply, without waiting for SwiftMail's command timeout.
-    let flooded = try await provider.open(account, password: "synthetic-password")
+    let flooded = try await provider.open(account, password: hostedImapPassword)
     _ = try await flooded.examine("INBOX")
     await #expect(throws: ImapFailure.tooLarge) { _ = try await flooded.flags([14]) }
     await flooded.close()
     let raw = try await provider.message(
-      account, password: "synthetic-password", folder: "INBOX", uidValidity: 7, uid: 11,
+      account, password: hostedImapPassword, folder: "INBOX", uidValidity: 7, uid: 11,
       limit: RegistrationStore.imapMessageLimit)
     #expect(String(decoding: raw, as: UTF8.self).hasSuffix("Controlled body\r\n"))
     // Prefetch's preflight reads only the MIME header fields, unfolded, and no body.
     let described = try await provider.headers(
-      account, password: "synthetic-password", folder: "INBOX", uidValidity: 7, uids: [11])
+      account, password: hostedImapPassword, folder: "INBOX", uidValidity: 7, uids: [11])
     #expect(
       described == [
         ImapHeaders(
@@ -929,40 +924,40 @@ extension PrivateInboxTests {
       ])
     await #expect(throws: ImapFailure.changed) {
       _ = try await provider.headers(
-        account, password: "synthetic-password", folder: "INBOX", uidValidity: 8, uids: [11])
+        account, password: hostedImapPassword, folder: "INBOX", uidValidity: 8, uids: [11])
     }
     // The server declares a header literal beyond its bound and sends none of it: the
     // read is refused before buffering, without waiting for SwiftMail's command timeout.
     await #expect(throws: ImapFailure.tooLarge) {
       _ = try await provider.headers(
-        account, password: "synthetic-password", folder: "INBOX", uidValidity: 7, uids: [12])
+        account, password: hostedImapPassword, folder: "INBOX", uidValidity: 7, uids: [12])
     }
     // Two header literals within their bound that together exceed one reply's budget: the
     // second declaration is refused before its bytes, which the server never sends.
     await #expect(throws: ImapFailure.tooLarge) {
       _ = try await provider.headers(
-        account, password: "synthetic-password", folder: "INBOX", uidValidity: 7, uids: [14])
+        account, password: hostedImapPassword, folder: "INBOX", uidValidity: 7, uids: [14])
     }
     await #expect(throws: ImapFailure.changed) {
       _ = try await provider.message(
-        account, password: "synthetic-password", folder: "INBOX", uidValidity: 8, uid: 11,
+        account, password: hostedImapPassword, folder: "INBOX", uidValidity: 8, uid: 11,
         limit: RegistrationStore.imapMessageLimit)
     }
     // SwiftMail reports zero when the server's EXAMINE omits UIDVALIDITY. Neither metadata nor
     // bodies may be fetched or cached under that unestablished identity.
-    let unidentified = try await provider.open(account, password: "synthetic-password")
+    let unidentified = try await provider.open(account, password: hostedImapPassword)
     await #expect(throws: ImapFailure.changed) { _ = try await unidentified.examine("NoValidity") }
     await unidentified.close()
     await #expect(throws: ImapFailure.changed) {
       _ = try await provider.message(
-        account, password: "synthetic-password", folder: "NoValidity", uidValidity: 0, uid: 11,
+        account, password: hostedImapPassword, folder: "NoValidity", uidValidity: 0, uid: 11,
         limit: RegistrationStore.imapMessageLimit)
     }
     // The server lies in RFC822.SIZE, declares an oversized BODY[], and sends no body bytes.
     // Without the parser bound this waits for SwiftMail's command timeout.
     do {
       _ = try await provider.message(
-        account, password: "synthetic-password", folder: "INBOX", uidValidity: 7, uid: 12,
+        account, password: hostedImapPassword, folder: "INBOX", uidValidity: 7, uid: 12,
         limit: RegistrationStore.imapMessageLimit)
       Issue.record("Expected the oversized wire declaration to fail")
     } catch {
@@ -980,20 +975,20 @@ extension PrivateInboxTests {
     ] {
       await #expect(throws: failure) {
         _ = try await provider.message(
-          try fixtureAccount(user), password: "synthetic-password", folder: "INBOX",
+          try fixtureAccount(user), password: hostedImapPassword, folder: "INBOX",
           uidValidity: 7, uid: 11, limit: RegistrationStore.imapMessageLimit)
       }
     }
     do {
       _ = try await provider.message(
-        try fixtureAccount("oversized-group"), password: "synthetic-password", folder: "INBOX",
+        try fixtureAccount("oversized-group"), password: hostedImapPassword, folder: "INBOX",
         uidValidity: 7, uid: 11, limit: RegistrationStore.imapMessageLimit)
       Issue.record("Expected a second full-message declaration to fail before its payload")
     } catch {
       #expect(String(reflecting: Swift.type(of: error)).hasSuffix("IMAPDecoderError"))
     }
     let fullSource = try await provider.message(
-      try fixtureAccount("full-size"), password: "synthetic-password", folder: "INBOX",
+      try fixtureAccount("full-size"), password: hostedImapPassword, folder: "INBOX",
       uidValidity: 7, uid: 11, limit: RegistrationStore.imapMessageLimit)
     try #require(fullSource.count == RegistrationStore.imapMessageLimit)
     for window in 0..<40 {
@@ -1003,12 +998,12 @@ extension PrivateInboxTests {
     // session at once, long before SwiftMail's command timeout; the fixture records the close.
     let read = Task {
       try await provider.message(
-        try fixtureAccount("stalled-source"), password: "synthetic-password", folder: "INBOX",
+        try fixtureAccount("stalled-source"), password: hostedImapPassword, folder: "INBOX",
         uidValidity: 7, uid: 11, limit: RegistrationStore.imapMessageLimit)
     }
     // The probe's Inbox holds a message once the stalled transfer has started.
     let probe = try await provider.open(
-      try fixtureAccount("stalled-probe"), password: "synthetic-password")
+      try fixtureAccount("stalled-probe"), password: hostedImapPassword)
     let deadline = ContinuousClock.now + .seconds(60)
     var started = false
     while !started, ContinuousClock.now < deadline {
@@ -1023,7 +1018,7 @@ extension PrivateInboxTests {
     await #expect(throws: CancellationError.self) { _ = try await read.value }
     #expect(ContinuousClock.now - cancelled < .seconds(3))
     // Refusal closes its session and leaves later independent work usable.
-    try await provider.verify(account, password: "synthetic-password")
+    try await provider.verify(account, password: hostedImapPassword)
   }
 }
 
@@ -1039,9 +1034,9 @@ extension PrivateInboxTests {
         ImapAccount.self,
         from: Data(#"{"host":"localhost","port":\#(port),"username":"\#(user)"}"#.utf8))
     }
-    let provider = SwiftMailImap()
+    let provider = hostedImap
     let synthetic = try account("synthetic")
-    let password = "synthetic-password"
+    let password = hostedImapPassword
     // TypeScript runs each organizing step in a session of its own.
     func organize(
       _ user: String = "synthetic", _ work: (any ImapSession) async throws -> Void

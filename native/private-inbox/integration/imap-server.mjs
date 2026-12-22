@@ -135,25 +135,39 @@ const assertResumed = (command, { large, sparse }) => {
     assert.match(command, /^UID FETCH 12:\* /u);
   }
 };
-// Set while a stalled source that has sent its first bytes stays open, so each test attempt
-// observes its own transfer; `stalled-probe` sees it as one message.
-let stalling = false;
-// Set while Held's SELECT waits for a reply the server never sends; `held-probe` sees it as one
-// message.
-let holding = false;
-// Namespace-shift's server drops its first session after refusing the shared LIST, and its next
-// session no longer reports the shared namespace. Only a NAMESPACE that session answers after its
-// LIST counts: SwiftMail's reconnect inside a command leaves its own namespaces unchanged.
-let shifted = false;
-// Sent copies appended by Message-ID; filing the same message again must find, not append.
-const appended = new Set();
+// What one launch of the test process changed. XCTest can relaunch the tests against this fixture,
+// so each launch names itself in its password and starts afresh (#4529).
+const launches = new Map();
+const launchOf = (command) => {
+  const id = /synthetic-password-(?<id>[\w-]+)/u.exec(command)?.groups?.id;
+  assert.ok(id, 'A login names its test launch');
+  if (!launches.has(id)) {
+    launches.set(id, {
+      // Set while a stalled source that has sent its first bytes stays open, so each test attempt
+      // observes its own transfer; `stalled-probe` sees it as one message.
+      stalling: false,
+      // Set while Held's SELECT waits for a reply the server never sends; `held-probe` sees it as
+      // one message.
+      holding: false,
+      // Namespace-shift's server drops its first session after refusing the shared LIST, and its
+      // next session no longer reports the shared namespace. Only a NAMESPACE that session answers
+      // after its LIST counts: SwiftMail's reconnect inside a command leaves its own namespaces
+      // unchanged.
+      shifted: false,
+      copies: 0,
+      // Sent copies appended by Message-ID; filing the same message again must find, not append.
+      appended: new Set(),
+    });
+  }
+  return launches.get(id);
+};
 // RFC 2342 §5.9: Tilde's other users' prefix `~` does not end in its delimiter, so its root `~`
 // also matches the `~*` LIST.
-const namespacesOf = (user, listing) => {
+const namespacesOf = ({ user, listing, launch }) => {
   if (user === 'tilde') {
     return '(("INBOX/" "/")) (("~" "/")) NIL';
   }
-  if (user === 'namespace-shift' && shifted) {
+  if (user === 'namespace-shift' && launch.shifted) {
     if (listing) {
       operations.add('namespace-shift');
     }
@@ -161,14 +175,14 @@ const namespacesOf = (user, listing) => {
   }
   return '(("" "/")) NIL (("Shared/" "/"))';
 };
-const discoverNamespaces = (socket, tag, { failed, user, listing }) => {
+const discoverNamespaces = (socket, tag, { failed, session }) => {
   if (failed) {
     operations.add('namespace-refused');
     socket.write(`${tag} NO Namespace temporarily unavailable\r\n`);
   } else {
     operations.add('namespace');
     socket.write(
-      `* NAMESPACE ${namespacesOf(user, listing)}\r\n${tag} OK Completed\r\n`,
+      `* NAMESPACE ${namespacesOf(session)}\r\n${tag} OK Completed\r\n`,
     );
   }
 };
@@ -235,11 +249,10 @@ const capabilitiesOf = (user, namespaces) =>
   ].join(' ');
 // Folders the server no longer selects, and a destination it refuses.
 const gone = /(?:^|[ "])Gone"?$/u;
-let copies = 0;
 // Organizing commands on the selected folder: read state, the star, MOVE, and COPY with a UID
 // EXPUNGE.
 // fallow-ignore-next-line complexity -- Exercised by the hosted native TLS test; the static JS test graph cannot see its real SwiftMail callers.
-const organize = (socket, tag, command) => {
+const organize = (socket, { launch }, { tag, command }) => {
   if (/^UID STORE 11 [+-]FLAGS(?:\.SILENT)? \(\\Seen\)$/u.test(command)) {
     operations.add(command.includes('+FLAGS') ? 'store-seen' : 'store-unseen');
     socket.write(`${tag} OK Stored\r\n`);
@@ -273,8 +286,12 @@ const organize = (socket, tag, command) => {
       `* OK [COPYUID 9 11 21] Moved\r\n* 1 EXPUNGE\r\n${tag} OK Done\r\n`,
     );
   } else if (/^UID COPY 11 "?Archive"?$/u.test(command)) {
-    copies += 1;
-    assert.equal(copies, 1, 'Resuming a copy receipt must never copy again');
+    launch.copies += 1;
+    assert.equal(
+      launch.copies,
+      1,
+      'Resuming a copy receipt must never copy again',
+    );
     operations.add('copy');
     socket.write(`${tag} OK [COPYUID 9 11 22] Copied\r\n`);
   } else if (/^UID COPY 11 "?Unmapped"?$/u.test(command)) {
@@ -299,11 +316,11 @@ const refusedLists = {
   tilde: /~\*/u,
 };
 // Zimbra refuses a wildcard in its other users' namespace, for one.
-const refuseList = (socket, tag, user) => {
+const refuseList = (socket, tag, { user, launch }) => {
   operations.add('shared-refused');
   const refusal = `${tag} NO LIST failed: wildcards not permitted\r\n`;
-  if (user === 'namespace-shift' && !shifted) {
-    shifted = true;
+  if (user === 'namespace-shift' && !launch.shifted) {
+    launch.shifted = true;
     // A BYE with the refusal tells the client the session ended before it sends its next LIST;
     // a bare close often reaches it later, failing that LIST instead of logging in again.
     socket.end(`${refusal}* BYE Session ends\r\n`);
@@ -315,14 +332,14 @@ const refuseList = (socket, tag, user) => {
 const userOf = (command) =>
   /^LOGIN "?(?<name>[\w-]+)"? /u.exec(command)?.groups?.name ?? '';
 // A probe's Inbox is empty until its stalled source or held SELECT has started.
-const existsOf = ({ large, user }) => {
+const existsOf = ({ large, user, launch }) => {
   if (large) {
     return 500;
   }
   if (user === 'held-probe') {
-    return holding ? 1 : 0;
+    return launch.holding ? 1 : 0;
   }
-  return user === 'stalled-probe' && !stalling ? 0 : 1;
+  return user === 'stalled-probe' && !launch.stalling ? 0 : 1;
 };
 // SELECT for organizing, EXAMINE for reading; a removed folder refuses both.
 // fallow-ignore-next-line complexity -- Exercised by the hosted native TLS test; the static JS test graph cannot see its real SwiftMail callers.
@@ -334,9 +351,9 @@ const selectFolder = (socket, session, { tag, command }) => {
   }
   if (/(?:^|[ "])Held"?$/u.test(command)) {
     // Never answers: the command ends only when the client closes its session.
-    holding = true;
+    session.launch.holding = true;
     socket.once('close', () => {
-      holding = false;
+      session.launch.holding = false;
       operations.add('held-closed');
     });
     return;
@@ -416,7 +433,7 @@ const answerChange = (socket, session, { tag, command }) => {
     socket.write(`${tag} OK Completed\r\n`);
   } else if (/^UID (?:STORE|MOVE|COPY|EXPUNGE) /u.test(command)) {
     assert.equal(session.selected, 'INBOX', 'Organizing needs the Inbox');
-    organize(socket, tag, command);
+    organize(socket, session, { tag, command });
   } else if (command.startsWith('UID FETCH 22 ')) {
     assert.equal(session.selected, 'Archive');
     socket.write(`* 1 FETCH (UID 22 FLAGS ())\r\n${tag} OK Completed\r\n`);
@@ -430,6 +447,7 @@ const answerChange = (socket, session, { tag, command }) => {
     // A Sent copy is found by its Message-ID: Seznam Email drops the connection on a Content-Type
     // search.
     assert.equal(session.selected, 'Sent');
+    const { appended } = session.launch;
     const id = /HEADER "?Message-ID"? "?<(?<id>[^>"\s]+)>"?$/iu.exec(command)
       ?.groups?.id;
     assert.ok(id, `Unexpected Sent search: ${command}`);
@@ -611,9 +629,9 @@ const answerFetch = (socket, session, { tag, command }) => {
       // when the client cancels the read and closes its session.
       socket.write(`* 1 FETCH (UID 11 BODY[]<0> {${raw.length}}\r\n`);
       socket.write(raw.subarray(0, 1));
-      stalling = true;
+      session.launch.stalling = true;
       socket.once('close', () => {
-        stalling = false;
+        session.launch.stalling = false;
         operations.add('source-cancelled');
       });
     } else {
@@ -659,6 +677,11 @@ const answerFetch = (socket, session, { tag, command }) => {
   }
 };
 
+// The runner keeps this as server.log. It dates each connection's progress, never a command, so a
+// stalled handshake or reply can be told from a test process that did not run.
+const report = (port, event) => {
+  process.stdout.write(`${new Date().toISOString()} ${port} ${event}\n`);
+};
 const sockets = new Set();
 let connected = 0;
 let closed = 0;
@@ -672,7 +695,10 @@ const server = tls.createServer(
     assert.ok(['TLSv1.2', 'TLSv1.3'].includes(socket.getProtocol()));
     connected += 1;
     sockets.add(socket);
+    const port = socket.remotePort;
+    report(port, 'secured');
     socket.on('close', () => {
+      report(port, 'closed');
       sockets.delete(socket);
       closed += 1;
     });
@@ -694,8 +720,10 @@ const server = tls.createServer(
       large: false,
       sparse: false,
       literal: undefined,
+      launch: undefined,
     };
     const appendLiteral = () => {
+      const { appended } = session.launch;
       const { tag, size } = session.literal;
       const message = input.slice(0, size);
       input = input.slice(size + 2);
@@ -729,9 +757,10 @@ const server = tls.createServer(
           operations.add('refused');
           socket.write(`${tag} NO [AUTHENTICATIONFAILED] Refused\r\n`);
         } else {
-          assert.match(command, /synthetic-password/u);
           user = userOf(command);
           session.user = user;
+          session.launch = launchOf(command);
+          report(port, 'logged in');
           overflowing = 0;
           if (command.includes('many-folders')) {
             overflowing = 100_000;
@@ -755,14 +784,13 @@ const server = tls.createServer(
       } else if (command === 'NAMESPACE') {
         discoverNamespaces(socket, tag, {
           failed: namespaceFailure,
-          user,
-          listing: session.listing,
+          session,
         });
       } else if (
         command.startsWith('LIST ') &&
         refusedLists[user]?.test(command)
       ) {
-        refuseList(socket, tag, user);
+        refuseList(socket, tag, session);
       } else if (command.startsWith('LIST ')) {
         session.listing = true;
         listFolders(socket, command, { overflowing, listed, user });
@@ -800,7 +828,12 @@ const server = tls.createServer(
     });
   },
 );
-server.on('tlsClientError', (_error, socket) => {
+server.on('connection', (socket) => {
+  report(socket.remotePort, 'accepted');
+});
+server.on('tlsClientError', (error, socket) => {
+  // A reset connection no longer knows its port.
+  report(socket.remotePort ?? 'unknown', `handshake failed ${error.code}`);
   socket.destroy();
 });
 listenOnLoopback(server, () => {

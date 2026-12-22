@@ -145,6 +145,13 @@ retryable_session() {
   grep -Eqi 'testmanagerd.*(socket.*(missing|not found|failed|unavailable)|failed to (connect|establish)|connection.*(invalid|interrupted|lost))|CoreSimulator.*(disconnected|connection.*invalid|service.*invalid)' "$log"
 }
 
+frozen_session() {
+  # StorageHost reports when the system stopped running it, so even a test failure
+  # says nothing about the code. Only a confirmed exit permits reusing the build.
+  grep -Eq 'StorageHost did not run for [0-9]+ seconds' "$log" &&
+    grep -Fq " test-$attempt exited " "$UNWIRED_STORAGE_PROBE/progress.log"
+}
+
 simulator() {
   local remaining=$(( simulator_deadline - SECONDS ))
   if [[ "$1" == bootstatus ]] && (( startup < remaining )); then
@@ -181,6 +188,7 @@ if (( $#forwarded )); then
   ' storage-test $xcodebuild)
 fi
 
+readonly failures='Expectation failed|Caught error:|recorded an issue|Test run .* failed|Test Case .* failed|XCTAssert[^ ]* failed'
 for attempt in 1 2; do
   result=0
   log="$UNWIRED_STORAGE_PROBE/test-$attempt.log"
@@ -192,11 +200,11 @@ for attempt in 1 2; do
     run_stage "test-$attempt" $test_command test-without-building -destination "$destination" \
       -resultBundlePath "$UNWIRED_STORAGE_PROBE/result-$attempt.xcresult" -parallel-testing-enabled NO \
       -test-timeouts-enabled YES -maximum-test-execution-time-allowance 120 > "$log" 2>&1 || result=$?
-  if grep -Eq 'Expectation failed|Caught error:|recorded an issue|Test run .* failed|Test Case .* failed|XCTAssert[^ ]* failed' "$log"; then
-    tail -60 "$log" >&2
-    exit 1
+  failed=0
+  if grep -Eq "$failures" "$log"; then
+    failed=1
   fi
-  if (( result == 0 )) && grep -Eq 'Test run with [1-9][0-9]* tests .* passed' "$log"; then
+  if (( result == 0 && ! failed )) && grep -Eq 'Test run with [1-9][0-9]* tests .* passed' "$log"; then
     if [[ -n "$imap_server" ]]; then
       kill -TERM "$imap_server" "$smtp_server"
       wait "$imap_server"
@@ -209,7 +217,11 @@ for attempt in 1 2; do
     print "Private Inbox integration evidence: $UNWIRED_STORAGE_PROBE"
     exit 0
   fi
-  if [[ "$platform" != macos && "$attempt" == 1 ]] && (( SECONDS < verification_limit )) && retryable_session; then
+  if [[ "$platform" != macos && "$attempt" == 1 ]] && (( SECONDS < verification_limit )) &&
+    { frozen_session || { (( ! failed )) && retryable_session } }; then
+    # Keep the first attempt's freeze and failures in the job output. The tests that ran after them
+    # can fill any tail of the log.
+    grep -E -m 60 "StorageHost did not run|$failures" "$log" >&2 || true
     dispose_device || exit 1
     (( SECONDS < verification_limit )) || exit 1
     print -u2 'Storage test infrastructure failure. Retrying once on a fresh simulator.'
