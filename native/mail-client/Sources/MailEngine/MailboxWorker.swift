@@ -475,7 +475,8 @@ public actor MailboxWorker {
   ) {
     guard revision.number >= latest.revision else { return }
     latest = (revision.number, cacheOnly, latest.publication + 1)
-    published = state
+    // Recovery can republish saved mail, but never a failed read's empty placeholder.
+    published = status?.failure == nil ? state : nil
     let visible = state.projected
     let progress = status ?? coverage(state, cacheOnly: cacheOnly)
     let folderState = state.imap

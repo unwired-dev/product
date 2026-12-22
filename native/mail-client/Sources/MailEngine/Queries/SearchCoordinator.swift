@@ -675,14 +675,27 @@ extension SearchCoordinator {
             let scope = worker.scope
             guard observing.insert(scope).inserted else {
               // An open stream can also lose access to protected storage.
-              if others[scope]?.failure != nil { _ = await worker.savedInbox() }
+              if others[scope]?.failure != nil,
+                await worker.savedInbox().coverage.failure == .deviceRevoked
+              {
+                throw await revoke()
+              }
               continue
             }
             group.addTask { [profile] in
               do {
                 let inbox = try await worker.open(profile: profile)
-                for await snapshot in inbox.snapshots { sink.yield(.peer(snapshot.coverage)) }
+                for await snapshot in inbox.snapshots {
+                  if snapshot.coverage.failure == .deviceRevoked {
+                    _ = await self.revoke()
+                    break
+                  }
+                  sink.yield(.peer(snapshot.coverage))
+                }
                 await worker.close(inbox)
+              } catch MailboxFailure.deviceRevoked {
+                // This window may have closed its stream while the read was in flight.
+                _ = await self.revoke()
               } catch {
                 let failure = error as? MailboxFailure ?? .unavailable
                 sink.yield(.peer(.init(scope: scope, failure: failure), openFailed: true))
@@ -691,7 +704,6 @@ extension SearchCoordinator {
           }
           continue
         case .peer(let status, let openFailed):
-          if status.failure == .deviceRevoked { throw await revoke() }
           if openFailed { observing.remove(status.scope) }
           others[status.scope] = status
           reload = []

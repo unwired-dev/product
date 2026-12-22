@@ -810,27 +810,32 @@ private func gmailDestination(account: String) async throws -> (Gmail, MailboxWo
     await other.reconnect()
     try await waitUntil { other.blockedChanges.count == 2 }
     #expect(!other.otherFailure)
-    // The same subscription can lose access after opening. Refresh it without a new search.
-    await gmail.lock(true)
-    _ = await worker.savedInbox()
-    try await waitUntil { other.actionFailed && other.blockedChanges.isEmpty }
-    await gmail.lock(false)
-    await other.reconnect()
-    try await waitUntil { all.blockedChanges.count == 2 && other.blockedChanges.count == 2 }
-    #expect(!other.otherFailure)
     let archive = try #require(all.blockedChanges.first { $0.operation == .archive })
     let move = try #require(other.blockedChanges.first { $0.token == transfer })
     #expect(archive.subject == first.message.subject)
     #expect(archive.scope == worker.scope && move.scope == worker.scope)
-    let (gate, release) = AsyncStream.makeStream(of: Void.self)
-    defer { release.finish() }
-    await gmail.duringWrite { for await _ in gate { break } }
-    all.recover(archive, .retry)
+    let gate = Gate()
+    defer { gate.open() }
+    await gmail.duringWrite { try? await gate.hold() }
+    let retry = Task { try await worker.recover(archive.token, .retry) }
+    await gate.entered()
     try await waitUntil { other.blockedChanges.first?.recovery == .retry }
     #expect(!other.canRecover(archive) && other.canRecover(move))
     other.recover(archive, .discard)
-    release.finish()
-    try await waitUntil { all.blockedChanges.first?.failed == true }
+    // Completing Retry while storage is locked must leave the failed read visible to Refresh.
+    await gmail.lock(true)
+    _ = await worker.savedInbox()
+    try await waitUntil {
+      other.otherFailure && other.blockedChanges.isEmpty && all.blockedChanges.isEmpty
+    }
+    gate.open()
+    await #expect(throws: MailboxFailure.unavailable) { try await retry.value }
+    try #require(await updates.next()?.coverage.failure == .locked)
+    await gmail.lock(false)
+    await other.reconnect()
+    try await waitUntil { all.blockedChanges.count == 2 && other.blockedChanges.count == 2 }
+    #expect(!other.otherFailure)
+    #expect(all.blockedChanges.first?.failed == true)
     #expect(await gmail.requests == 6)
     other.recover(move, .discard)
     try await waitUntil { all.blockedChanges.count == 1 }
