@@ -271,6 +271,8 @@ extension MailboxWorker {
       // this pass may be one of those it waits for.
       if bodies == bodySaves { awaitingBody.formUnion(waiting.union(open)) }
       try await pushCategories(over: shared, in: store)
+    } catch MailboxFailure.deviceRevoked {
+      await SearchCoordinator.revokeWindows(of: scope.account)
     } catch { report(categories: error) }
   }
 
@@ -283,8 +285,8 @@ extension MailboxWorker {
     var records = [String: CollectionRecord]()
   }
 
-  /// Loads the records of new mail, of unsent changes and of shown mail, also under the places a
-  /// message moved from. When Private Sync cannot be reached the mail is categorized here, and the
+  /// Loads the records of new mail, of unsent changes, of shown mail and of mail that left the Inbox,
+  /// also under the places a message moved from. When Private Sync cannot be reached the mail is categorized here, and the
   /// conditional write later keeps the record another device stored first.
   private func pullCategories(_ arrivals: [String], in store: any CategoryStore) async throws
     -> SharedCategories
@@ -295,14 +297,18 @@ extension MailboxWorker {
     }
     let earlier = Dictionary(grouping: value.moved.keys, by: value.current)
     var seen = Set<String>()
-    let ids = (arrivals + (value.unsent ?? []).sorted() + shownToCompare())
+    let left = published?.imap.map { Self.departed(from: $0).sorted() } ?? []
+    let ids = (arrivals + (value.unsent ?? []).sorted() + shownToCompare() + left)
       .flatMap { [$0] + (earlier[$0] ?? []).sorted() }
       .filter { seen.insert($0).inserted }
     var received = [String: CategoryAssignments.Assignment]()
     for start in stride(from: 0, to: ids.count, by: 100) {
       try Task.checkCancellation()
       let page = Array(ids[start..<min(start + 100, ids.count)])
-      guard let pull = try? await sync.pullCategories(page) else { break }
+      let pull: (records: [CollectionRecord], unreadable: [String])
+      do { pull = try await sync.pullCategories(page) } catch MailboxFailure.deviceRevoked {
+        throw MailboxFailure.deviceRevoked
+      } catch { break }
       shared.unreadable.formUnion(pull.unreadable)
       for record in pull.records {
         if record.version > 0, record.version < Int.max, let content = record.content,
@@ -360,11 +366,15 @@ extension MailboxWorker {
     var sent = [String: CategoryAssignments.Assignment]()
     for id in (value.unsent ?? []).sorted() where shared.read.contains(id) {
       guard !Task.isCancelled, let assignment = value.messages[id],
-        let content = try? JSONEncoder().encode(SharedAssignment(assignment)),
-        let stored = try? await sync.pushCategories(
-          String(decoding: content, as: UTF8.self), message: id, over: shared.records[id])
+        let content = try? JSONEncoder().encode(SharedAssignment(assignment))
       else { break }
-      if stored { sent[id] = assignment }
+      do {
+        let stored = try await sync.pushCategories(
+          String(decoding: content, as: UTF8.self), message: id, over: shared.records[id])
+        if stored { sent[id] = assignment }
+      } catch MailboxFailure.deviceRevoked {
+        throw MailboxFailure.deviceRevoked
+      } catch { break }
     }
     if !sent.isEmpty {
       try await updateAssignments(in: store) { value in
@@ -428,17 +438,23 @@ extension MailboxWorker {
     return (messages, pages)
   }
 
+  /// The messages that left their folder for a place the server did not name. Another device can
+  /// still correct one there, and that correction follows its Message-ID.
+  private static func departed(from imap: IMAPState) -> Set<String> {
+    var left = Set((imap.relocations ?? []).filter { $0.to == nil }.map(\.from))
+    if let inbox = imap.cache("INBOX") {
+      left.formUnion((inbox.departures ?? []).map { "\(inbox.uidValidity).\($0.uid).INBOX" })
+    }
+    return left
+  }
+
   /// A move gives an IMAP message a new UID. Its Categories follow a move the server confirmed,
   /// and a correction also follows to the only saved copy with the Message-ID of mail that left.
   private func followMoves(_ state: InboxState, in store: any CategoryStore) async throws {
     guard var imap = state.imap, let saved = assignments?.value else { return }
     let relocations = imap.relocations ?? []
     var moves = relocations.compactMap { move in move.to.map { (from: move.from, to: $0) } }
-    var left = Set(relocations.filter { $0.to == nil }.map(\.from))
-    if let inbox = imap.cache("INBOX") {
-      left.formUnion((inbox.departures ?? []).map { "\(inbox.uidValidity).\($0.uid).INBOX" })
-    }
-    left.subtract(moves.map(\.from))
+    let left = Self.departed(from: imap).subtracting(moves.map(\.from))
     let lost = saved.messages.filter {
       left.contains($0.key) && $0.value.corrected && $0.value.messageID != nil
     }

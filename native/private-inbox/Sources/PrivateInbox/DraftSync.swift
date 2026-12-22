@@ -257,8 +257,11 @@ struct SavedSearchRecord: SyncedRecord, Equatable {
     -> (records: [DraftAccess.Record], unreadable: [String])
   {
     let known = try identifiers(R.self, ids)
-    return try open(
-      R.self, try await backend.getAll(try signedIn(), product, known.keys.sorted()), known: known)
+    let listed = try await backend.getAll(try signedIn(), product, known.keys.sorted())
+    var result = try open(R.self, listed.compactMap(\.row), known: known)
+    // One envelope this version cannot decode leaves the others readable.
+    result.unreadable += listed.filter { $0.row == nil }.compactMap { known[$0.payloadIdentifier] }
+    return result
   }
 
   private func identifiers<R: SyncedRecord>(_: R.Type, _ ids: [String]) throws -> [String: String] {

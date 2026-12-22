@@ -100,6 +100,11 @@ public actor SearchCoordinator {
     await close()
   }
 
+  /// Private Sync can learn of a removed device while no window is reading mail.
+  static func revokeWindows(of account: MailboxScope.Account) async {
+    await Windows.shared.revoke(account)
+  }
+
   private func revoke() async -> MailboxFailure {
     revoked = true
     await Windows.shared.revoke(account)

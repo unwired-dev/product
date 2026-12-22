@@ -695,7 +695,8 @@ extension PrivateInboxTests {
     defer { remove(keys, accounts: [account]) }
     let google = SyntheticGoogleRegistrationProvider()
     google.scopes = [RegistrationStore.gmailScope]
-    let store = SyntheticProductSyncBackend().store(keys: keys, google: google)
+    let backend = SyntheticProductSyncBackend()
+    let store = backend.store(keys: keys, google: google)
     _ = try await store.signInIdentity(.google, hint: false)
     try store.saveIdentity(replacing: true)
     try await store.connectIdentity(.establish)
@@ -721,6 +722,11 @@ extension PrivateInboxTests {
       #expect(
         try await mailbox.pushCategories("{}", message: "42", version: 1, expected: nil))
       #expect(try await mailbox.pullCategories(["42", "43"]).records.map(\.id) == ["42"])
+    }
+    let mailbox = try access()
+    backend.revoked.insert(try #require(try store.load()?.product?.trustedDeviceId))
+    await #expect(throws: GmailMailboxAccess.AuthorizationFailure.deviceRevoked) {
+      _ = try await mailbox.pullCategories(["42"])
     }
   }
 

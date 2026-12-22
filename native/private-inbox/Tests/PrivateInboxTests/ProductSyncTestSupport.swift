@@ -23,6 +23,8 @@ import Foundation
   // The digest of the proof of the Recovery Key that opens the committed recovery envelope.
   var verifiers: [String: String] = [:]
   var records: [String: [String: StoredPayload]] = [:]
+  // Records whose envelope carries a schema version that native code cannot decode.
+  var fractional: Set<String> = []
   // Each account's Draft delivery claims and the Trusted Device holding each.
   var claims: [String: [String: String]] = [:]
   // Runs before each record write, as another device's write that lands first.
@@ -226,7 +228,16 @@ import Foundation
       getAll: { [self] _, product, identifiers in
         try trusted(product)
         guard identifiers.count <= 100 else { throw RegistrationError.unavailable }
-        return identifiers.compactMap { records[product.productAccountId]?[$0] }
+        let stored = identifiers.compactMap { records[product.productAccountId]?[$0] }
+        let reply = try JSONSerialization.jsonObject(with: JSONEncoder().encode(stored))
+        guard var rows = reply as? [[String: Any]] else { throw RegistrationError.unavailable }
+        for index in rows.indices where fractional.contains(stored[index].payloadIdentifier) {
+          var envelope = rows[index]["encryptedPayload"] as? [String: Any]
+          envelope?["schemaVersion"] = 1.5
+          rows[index]["encryptedPayload"] = envelope
+        }
+        return try JSONDecoder().decode(
+          [ListedPayload].self, from: JSONSerialization.data(withJSONObject: rows))
       },
       claimDelivery: { [self] product, identifier in
         try trusted(product)

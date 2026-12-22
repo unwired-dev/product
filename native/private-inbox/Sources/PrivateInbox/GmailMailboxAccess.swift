@@ -236,9 +236,13 @@ public struct MailboxSnapshot: Sendable {
     guard try store.load()?.connection(connection)?.published == true else {
       throw PrivateInboxError.unavailable
     }
-    let value = try await DraftAccess(store: store, gate: gate, account: account).remote(work)
-    try validate()
-    return value
+    do {
+      let value = try await DraftAccess(store: store, gate: gate, account: account).remote(work)
+      try validate()
+      return value
+    } catch RegistrationError.revoked, RegistrationError.deleted {
+      throw AuthorizationFailure.deviceRevoked
+    }
   }
 
   public enum Request: Sendable {

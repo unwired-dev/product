@@ -213,15 +213,20 @@ extension AppleMailbox: CategorySync {
   public func pullCategories(_ messages: [String]) async throws -> (
     records: [CollectionRecord], unreadable: [String]
   ) {
-    let pull = try await access.pullCategories(messages)
-    return (pull.records.map { ($0.id, $0.version, $0.updatedAt, $0.draft) }, pull.unreadable)
+    do {
+      let pull = try await access.pullCategories(messages)
+      return (pull.records.map { ($0.id, $0.version, $0.updatedAt, $0.draft) }, pull.unreadable)
+    } catch { throw failure(error) }
   }
 
   public func pushCategories(_ content: String, message: String, over stored: CollectionRecord?)
     async throws -> Bool
   {
-    try await access.pushCategories(
-      content, message: message, version: (stored?.version ?? 0) + 1, expected: stored?.updatedAt)
+    do {
+      return try await access.pushCategories(
+        content, message: message, version: (stored?.version ?? 0) + 1,
+        expected: stored?.updatedAt)
+    } catch { throw failure(error) }
   }
 
   public func categories() async throws(MailboxFailure) -> (revision: Int, document: String?) {

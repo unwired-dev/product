@@ -334,6 +334,10 @@ struct DraftSyncTests {
     #expect(pulledCategories.unreadable == [other])
     #expect(pulledCategories.records.map(\.id) == [message])
     #expect(pulledCategories.records.first?.draft == assigned)
+    // An envelope that does not decode takes no other record with it.
+    backend.fractional = [movedCategories]
+    let mixed = try await mac.readRecords(MessageCategoriesRecord.self, exactly: [message, other])
+    #expect(mixed.unreadable == [other] && mixed.records.map(\.id) == [message])
 
     // A Send Reminder record is ciphertext under its own opaque identifier; another Draft's record
     // moved there does not open.

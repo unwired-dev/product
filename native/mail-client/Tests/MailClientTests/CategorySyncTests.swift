@@ -11,11 +11,13 @@ actor CategoryRecords {
   private var unreadable = Set<String>()
   private(set) var pushes = 0
   private var reachable = true
+  private var revoked = false
   private var losesReplies = false
   private var beforePull: (@Sendable () async -> Void)?
   private var beforePush: (@Sendable () async throws -> Void)?
 
   func reach(_ reachable: Bool) { self.reachable = reachable }
+  func revoke() { revoked = true }
   func loseReplies(_ loses: Bool) { losesReplies = loses }
   func corrupt(_ message: String) { unreadable.insert(message) }
   func beforeNextPull(_ work: @escaping @Sendable () async -> Void) { beforePull = work }
@@ -28,6 +30,7 @@ actor CategoryRecords {
     let work = beforePull
     beforePull = nil
     await work?()
+    if revoked { throw MailboxFailure.deviceRevoked }
     guard reachable, messages.count <= 100 else { throw MailboxFailure.unavailable }
     return (
       messages.filter { !unreadable.contains($0) }.compactMap { records[$0] },
@@ -41,6 +44,7 @@ actor CategoryRecords {
     let work = beforePush
     beforePush = nil
     try await work?()
+    if revoked { throw MailboxFailure.deviceRevoked }
     guard reachable else { throw MailboxFailure.unavailable }
     guard records[message]?.updatedAt == stored?.updatedAt else { return false }
     clock += 1
@@ -415,6 +419,48 @@ func aCancelledRefreshLeavesACorrectionToTheNextPass() async throws {
   _ = await refresh.result
   await mac.worker.categorizationEnds()
   #expect(await records.content("1") != nil)
+}
+
+@Test func aCorrectionFollowsAMoveAnotherAppMadeBeforeARestart() async throws {
+  let records = CategoryRecords()
+  let (store, mac, _) = try await imapDevice(records)
+  let (_, phone, phoneWindow) = try await imapDevice(records)
+  let inbox = try await mac.open(profile: "personal")
+  _ = try await mac.folder("Saved", in: inbox)
+  await mac.categorizationEnds()
+  await store.expungeSource()
+  try await mac.refresh(allowBackfill: { false })
+  // The phone still lists the message in the Inbox.
+  let row = try #require(try await phoneWindow.project(.inboxes).rows.first)
+  try await phoneWindow.correct(row.id, to: [.people, .invites])
+  await phone.categorizationEnds()
+
+  let restarted = MailboxWorker(mailbox: store, profile: "personal", now: { 1000 })
+  let window = try SearchCoordinator(
+    account: restarted.scope.account, profile: "personal", workers: [restarted])
+  for _ in 0..<2 { try await restarted.refresh(allowBackfill: { false }) }
+  let moved = try await window.project(.unified(.archive)).rows
+  #expect(moved.map(\.categories) == [[.people, .invites]])
+}
+
+@Test(arguments: [false, true])
+func aRemovedDeviceClosesItsWindows(whileWriting: Bool) async throws {
+  let records = CategoryRecords()
+  let store = IMAPFixture(account: "removed-\(whileWriting)")
+  await store.share(records)
+  let worker = MailboxWorker(mailbox: store, profile: "personal", now: { 1000 })
+  let window = try SearchCoordinator(
+    account: worker.scope.account, profile: "personal", workers: [worker])
+  try await worker.refresh(allowBackfill: { false })
+  let row = try #require(try await window.project(.inboxes).rows.first)
+  if whileWriting {
+    await records.beforeNextPush { await records.revoke() }
+  } else {
+    await records.revoke()
+  }
+  try await window.correct(row.id, to: [.invites])
+  await worker.categorizationEnds()
+  await #expect(throws: MailboxFailure.deviceRevoked) { try await window.project(.inboxes) }
 }
 
 @Test(arguments: [false, true])

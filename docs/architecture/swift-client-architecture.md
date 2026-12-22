@@ -715,8 +715,9 @@ Passes run one at a time beside mail work, so an opened folder or a correction n
 waits for Private Sync. Only `refresh` waits, after its own work is done. Through
 [CategorySync](../../native/mail-client/Sources/MailDomain/Categories.swift) a pass:
 
-1. Loads the sealed records of new mail, of unsent changes and of the messages a window
-   has shown, each also under the identities it had before a move. It compares the newest
+1. Loads the sealed records of new mail, of unsent changes, of the messages a window
+   has shown and of mail that left the IMAP Inbox, each also under the identities it had
+   before a move. It compares the newest
    100 shown messages every time. It compares the others once they are shown, at most 400
    a pass, and after that in turn, 100 a pass. A correction made on another device to older
    mail can thus take several refreshes to appear.
@@ -737,7 +738,8 @@ the record was read, also after the message moved. The connection's Category fil
 that another device stored under the earlier identity joins the message where it is now.
 Records of messages that moved or left stay in Private Sync. A record belongs to the
 connection's epoch, so a mailbox that is removed and added again starts without the
-earlier ones, and an unpublished connection does not synchronize Categories yet.
+earlier ones, and an unpublished connection does not synchronize Categories yet. A pass that learns
+this device was removed closes the account's windows, as a provider read does.
 
 [MailViews](../../native/mail-client/Sources/MailEngine/Queries/MailViews.swift) holds
 the ordered views and Important's Categories. Filter the window's projection with
