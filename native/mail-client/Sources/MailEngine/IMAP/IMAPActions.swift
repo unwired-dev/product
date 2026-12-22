@@ -261,7 +261,7 @@ extension IMAPReader {
           && (item.folderRole.map { role in
             let folder = item.action.kind == .restore ? message.folder : destination
             return resolved.contains {
-              $0.name.utf8.elementsEqual(folder.utf8) && $0.roles.contains(role)
+              $0.name.utf8.elementsEqual(folder.utf8) && $0.removal == role
             }
           } ?? true)
         if let copy = item.copied {

@@ -377,8 +377,8 @@ public actor MailboxWorker {
     if let folders = state.imap?.folders.resolving(choices) {
       // Some servers give the Inbox itself one of these roles.
       for folder in folders where folder.name != "INBOX" && !folder.roles.contains("drafts") {
-        if folder.roles.contains("trash") { result.removedFolders[folder.name] = .trash }
-        if folder.roles.contains("junk") { result.removedFolders[folder.name] = .spam }
+        if folder.removal == "trash" { result.removedFolders[folder.name] = .trash }
+        if folder.removal == "junk" { result.removedFolders[folder.name] = .spam }
       }
       result.protectedFolders = Set(
         folders.filter {

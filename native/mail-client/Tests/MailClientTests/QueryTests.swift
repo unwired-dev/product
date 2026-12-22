@@ -1433,6 +1433,30 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
   await window.close()
 }
 
+@Test func imapFolderForBothTrashAndSpamOffersNoRestore() async throws {
+  let store = IMAPFixture(choices: ["junk": "Filed"])
+  await store.allowMoves()
+  let worker = MailboxWorker(mailbox: store, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  let row = try #require(try await worker.folder("Filed", in: inbox).first)
+  try await worker.organize(.restore(from: "SPAM"), row, in: inbox)
+  // The server marks the chosen Spam folder as Trash before the queue runs.
+  await store.markFiled(as: "\\Trash")
+  try await worker.reconnect()
+  #expect(await store.changes.isEmpty)
+  #expect(await worker.takeRefusal(in: inbox))
+  try await worker.refresh(allowBackfill: { false })
+  let window = try SearchCoordinator(
+    account: store.scope.account, profile: "personal", workers: [worker])
+  let filed = MailboxSelection.folder(connection: "imap", name: "Filed")
+  let kept = try #require(try await window.project(filed).rows.first)
+  try await window.select([kept.id])
+  #expect(await !window.offers(.restore))
+  await window.close()
+  await worker.close(inbox)
+}
+
 @Test func moveToInboxNeverTurnsIntoNotSpam() async throws {
   let gmail = Gmail(count: 1)
   let worker = await gmail.worker()
@@ -2631,10 +2655,31 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
     try await waitUntil { await gmail.state("1") == ["INBOX"] }
     try await waitFor { !inbox.model.saving && inbox.model.snapshot?.rows.isEmpty == true }
     #expect(inbox.model.lastChange == .restore && inbox.allows(.undo) == (role == .spam))
+    #expect(inbox.model.confirmsRestore)
     guard role == .spam else { return }
     inbox.run(.undo)
     try await waitUntil { await gmail.state("1") == ["SPAM"] }
     try await waitFor { inbox.model.snapshot?.rows.count == 1 && !inbox.allows(.undo) }
+  }
+
+  @Test(.timeLimit(.minutes(1))) @MainActor func macRefusedRestoreIsNotConfirmed() async throws {
+    let gmail = Gmail(count: 1)
+    let worker = await gmail.worker()
+    try await worker.refresh()
+    await gmail.change(["1"], to: ["TRASH"], event: "labelsAdded")
+    try await open(.trash, on: worker)
+    try await worker.refresh()
+    let home = InboxConnection(address: "home@example.org", worker: worker) {}
+    let inbox = try #require(MacInbox(profile: "personal", connections: [home]))
+    inbox.go(.unified(.trash))
+    let watch = Task { await inbox.observe() }
+    defer { watch.cancel() }
+    try await waitFor { inbox.model.snapshot?.rows.count == 1 }
+    inbox.run(.nextMessage)
+    await gmail.failWrite(GmailReply(status: 400, body: ""))
+    inbox.run(.restore)
+    try await waitFor { !inbox.model.saving && inbox.model.actionFailed }
+    #expect(!inbox.model.confirmsRestore && inbox.model.snapshot?.rows.count == 1)
   }
 
   @Test(.timeLimit(.minutes(1))) @MainActor func macZoomStopsAtTheFirstAndLastLevel()

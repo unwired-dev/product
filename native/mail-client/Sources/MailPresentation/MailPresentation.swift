@@ -1,3 +1,4 @@
+import Foundation
 import MailDomain
 import MailEngine
 import Observation
@@ -69,6 +70,9 @@ import Observation
     }
   #endif
   private var archived = false
+  private var restoration: UUID?
+  /// Whether to say that mail left Trash or Spam. Without an Undo, the toast leaves on its own.
+  var confirmsRestore: Bool { restoration != nil && !notices.actionRejected && !failed }
   func actionRefused() { failed = true }
   private(set) var lastChange = SearchCoordinator.Action.archive
   private let comparison: Bool
@@ -251,6 +255,7 @@ import Observation
     loadedQuery = nil
     saving = false
     archived = false
+    restoration = nil
     failed = false
   }
 
@@ -517,6 +522,15 @@ import Observation
     apply { try await $0.undo() }
   }
 
+  private func confirmRestore() {
+    let id = UUID()
+    restoration = id
+    Task {
+      try? await Task.sleep(for: .seconds(6))
+      if restoration == id { restoration = nil }
+    }
+  }
+
   private func apply(
     _ action: SearchCoordinator.Action? = nil, in scope: MailboxScope? = nil,
     then: (() -> Void)? = nil,
@@ -524,6 +538,7 @@ import Observation
   ) {
     guard let window else { return }
     saving = true
+    restoration = nil
     acknowledgeFailure()
     let automatic = reading
     Task {
@@ -540,6 +555,7 @@ import Observation
         // Undo still belongs to the last change that went through.
         if let action, outcome.changed > 0 {
           lastChange = action
+          if action == .restore { confirmRestore() }
           then?()
         }
         failed = !outcome.failures.isEmpty

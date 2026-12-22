@@ -278,15 +278,17 @@
     }
     public var showZoom: () -> Void = {}
 
-    /// The last change with its Undo, which Edit ▸ Undo (⌘Z) also runs.
+    /// The last change with any Undo it has, which Edit ▸ Undo (⌘Z) also runs.
     @ViewBuilder public func changeToast(colors: MailColors) -> some View {
-      if allows(.undo), outgoing?.folder == nil {
+      if allows(.undo) || model.confirmsRestore, outgoing?.folder == nil {
         HStack(spacing: 26) {
           ChangeLabel(change: model.lastChange, catalog: catalog)
             .labelReservedIconWidth(22).labelIconToTitleSpacing(10).font(.title3).lineLimit(1)
-          Button(catalog.text("native.undo")) { self.run(.undo) }
-            .buttonStyle(.plain).font(.title2).fixedSize()
-            .foregroundStyle(colors.scheme == .light ? colors.ink : colors.primary)
+          if allows(.undo) {
+            Button(catalog.text("native.undo")) { self.run(.undo) }
+              .buttonStyle(.plain).font(.title2).fixedSize()
+              .foregroundStyle(colors.scheme == .light ? colors.ink : colors.primary)
+          }
         }
         .fontWeight(.semibold).foregroundStyle(colors.primary)
         .padding(.leading, MailSpacing.l).padding(.trailing, MailSpacing.xl).frame(minHeight: 48)

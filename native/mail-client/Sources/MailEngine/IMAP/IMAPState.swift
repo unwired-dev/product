@@ -15,6 +15,11 @@ struct IMAPState: Codable, Sendable {
     let selectable: Bool
     let delimiter: String?
     var priority: Int { name == "INBOX" ? 0 : roles.isEmpty ? 2 : 1 }
+    // A folder chosen for one role that the server marks with the other is neither.
+    var removal: String? {
+      let found = Set(roles).intersection(["junk", "trash"])
+      return found.count == 1 ? found.first : nil
+    }
   }
 
   struct Message: Codable, Equatable {
