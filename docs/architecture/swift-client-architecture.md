@@ -718,9 +718,10 @@ waits for Private Sync. Only `refresh` waits, after its own work is done. Throug
 1. Loads the sealed records of new mail, of unsent changes, of the messages a window
    has shown and of mail that left the IMAP Inbox, each also under the identities it had
    before a move. It compares the newest
-   100 shown messages every time. It compares the others, and mail that left, once they are
-   known, at most 400 a pass, and after that in turn, 100 a pass. A correction made on
-   another device to such mail can thus take several refreshes to appear.
+   100 shown messages, and the last 200 that another app or device took out of the Inbox,
+   every time. It compares the others, and moves whose destination the server did not name,
+   once they are known, at most 400 a pass. Each pass also compares 100 of them in turn. A
+   correction made on another device to such mail can thus take several refreshes to appear.
 2. Merges them by the Category Conflict Rule. The first System Categorization stands,
    changes to different Categories merge, and a removal wins over adding that Category
    until a choice made knowing the removal replaces it.
@@ -740,7 +741,8 @@ Records of messages that moved or left stay in Private Sync. A record belongs to
 connection's epoch, so a mailbox that is removed and added again starts without the
 earlier ones, and an unpublished connection does not synchronize Categories yet. A pass that learns
 this device was removed closes the account's windows, as a provider read does. It also
-does when other work found the removal first, and whether or not the purge succeeded.
+does when other work found the removal first, and whether or not the purge succeeded, unless
+another device has signed in to the account since.
 
 [MailViews](../../native/mail-client/Sources/MailEngine/Queries/MailViews.swift) holds
 the ordered views and Important's Categories. Filter the window's projection with

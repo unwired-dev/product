@@ -241,8 +241,11 @@ public struct MailboxSnapshot: Sendable {
       try validate()
       return value
     } catch {
-      // The purge may have failed, or another operation may have learned of the removal first.
-      throw store.removedDevice == owner.device ? AuthorizationFailure.deviceRevoked : error
+      // The purge may have failed, or another operation may have learned of the removal first. The
+      // windows of a device that signed in since are not this one's to close.
+      let current = try? store.load()?.product?.trustedDeviceId
+      throw store.removedDevice == owner.device && (current ?? owner.device) == owner.device
+        ? AuthorizationFailure.deviceRevoked : error
     }
   }
 

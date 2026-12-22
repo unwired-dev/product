@@ -802,6 +802,45 @@ extension PrivateInboxTests {
     #expect(try store.load() == nil)
   }
 
+  // Reporting the earlier device's removal would close the windows of the device that replaced it.
+  @Test @MainActor func aLateReplyNeverReportsTheRemovalOfAReplacedDevice() async throws {
+    let keys = device()
+    let account = "account-synthetic-product-subject"
+    defer { remove(keys, accounts: [account]) }
+    let google = SyntheticGoogleRegistrationProvider()
+    google.scopes = [RegistrationStore.gmailScope]
+    let backend = SyntheticProductSyncBackend()
+    let store = backend.store(keys: keys, google: google)
+    _ = try await store.signInIdentity(.google, hint: false)
+    try store.saveIdentity(replacing: true)
+    try await store.connectIdentity(.establish)
+    _ = try store.createKeyRing()
+    try store.recordInitialization(true)
+    _ = try await store.signInMailbox(nil, suggest: false)
+    _ = try await store.verifyGmail()
+    try store.storeMailbox()
+    let id = try #require(try store.load()?.connections.first?.id)
+    try store.recordMailboxChanges(
+      connections: [["id": id, "epoch": "first", "published": true]], settledRemovals: [])
+    let mailbox = try SessionVault(store).mailbox(
+      account: account, connection: id, profile: "default")
+    let removed = try #require(try store.load()?.product?.trustedDeviceId)
+    backend.duringRevocationCheck = {
+      do {
+        backend.revoked.insert(removed)
+        try await store.purge()
+        _ = try await store.signInIdentity(.google, hint: false)
+        try store.saveIdentity(replacing: true)
+        try await store.connectIdentity(.establish)
+        let product = try #require(try store.load()?.product)
+        #expect(product.productAccountId == account && product.trustedDeviceId != removed)
+      } catch { Issue.record(error) }
+    }
+    await #expect(throws: PrivateInboxError.mailboxInvalidated) {
+      _ = try await mailbox.pullCategories(["42"])
+    }
+  }
+
   // A Trusted Device's kind and last activity open only under the identifier of the device they
   // name, and the Product Sync state reports this installation's kind (ADR 0079).
   @Test @MainActor func trustedDeviceRecordsOpenOnlyUnderTheirDevicesIdentifier() async throws {
