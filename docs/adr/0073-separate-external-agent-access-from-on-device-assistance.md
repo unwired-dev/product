@@ -73,10 +73,12 @@ Apple Shortcuts follow the same recipient scopes, checks and holds with their ow
 grant on each device
 ([#1322](https://github.com/unwired-dev/product/issues/1322),
 [#1324](https://github.com/unwired-dev/product/issues/1324)). The Apple app on that
-device enforces it. A Draft made by a Shortcut records that device's Shortcuts grant
-where an agent's Draft records its Agent Connection. The creating-connection check then
-requires the same grant to be still active on the same device. A limit already set for
-creating Drafts also caps sending. A Shortcut is not an Agent Connection, and neither
+device enforces it. A Draft made by a Shortcut is an ordinary Draft: the person can
+review and send it from any of their devices. A Shortcut can also send it, on any device
+whose own Shortcuts grant is active and covers the Draft. That replaces the
+creating-connection check, and the sending device owns the delivery. The Outbox's single
+ownership claim for a Draft keeps two devices from both sending it. A limit already set
+for creating Drafts also caps sending. A Shortcut is not an Agent Connection, and neither
 grant authorizes the other.
 
 ## Context
