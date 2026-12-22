@@ -606,8 +606,8 @@ form accessories, keyboards, status bar).
   that took a message out of the Inbox, or Not Spam
   ([#845](https://github.com/unwired-dev/product/issues/845)), shows its outcome as a toast with Undo
   until the next outcome. On Mac every move does, never in the list, with Undo
-  where it can be reversed (#2814). In the Swift client, Move to Inbox from Trash has no
-  Undo, and its toast leaves after 6 seconds. Window preferences follow the
+  where it can be reversed (#2814). Move to Inbox from Trash has no Undo: in the
+  Swift clients its toast leaves after 6 seconds on Mac, and iPhone and iPad show none. Window preferences follow the
   [delivery requirements](docs/product/messages-and-delivery.md#authored-content-and-delivery-attempts).
   [Outbox rows](docs/outbox.md#sending) show waiting, refusal and unknown-outcome
   states with recovery controls after the toast ends. On iPhone the reason shows

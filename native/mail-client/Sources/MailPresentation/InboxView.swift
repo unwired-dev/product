@@ -143,7 +143,8 @@ extension InterfaceCatalog {
   }
 #endif
 
-/// Move to Inbox from Trash has no toast, and the reader it closes takes VoiceOver's focus along.
+/// iPhone and iPad show no toast for Move to Inbox from Trash, and the reader it closes takes
+/// VoiceOver's focus along.
 @MainActor func announceRestore(_ catalog: InterfaceCatalog) {
   var text = AttributedString(catalog.text("inbox.changed.restore"))
   text.accessibilitySpeechAnnouncementPriority = .high
