@@ -151,7 +151,10 @@ Sending, deleting, organizing, and other mailbox changes remain actions the user
 performs in Unwired in this version. Future versions can expose these actions
 through permissions configurable separately for each Agent Connection in
 Settings. Sending and deletion each require explicit enablement when introduced.
-Their detailed approval and execution contracts belong to those future features.
+The [Agent sending amendment](../adr/0073-separate-external-agent-access-from-on-device-assistance.md#agent-sending-amendment--2026-12-22)
+sets the contract for sending ([#1320](https://github.com/unwired-dev/product/issues/1320)):
+its recipient scopes, checks and held Drafts. The approval and execution contract
+for deletion belongs to that future feature.
 
 ## Activity history
 

@@ -92,7 +92,8 @@ lists the launch requirements it adds and the follow-ups after launch.
 [ADR 0075](assistance.md#adr-0075-prefer-private-cloud-compute-for-separately-authorized-mail-assistance)
 qualifies the retained on-device-only assistance requirement with a separately
 opted-in PCC mode. It adds no core-mail or on-device release gate and leaves the
-other launch requirements unchanged. Background PCC remains deferred.
+other launch requirements unchanged. Background PCC remains deferred, except for the
+three later features in its [2026-12-22 amendment](assistance.md#background-features-amendment--2026-12-22).
 
 ## Continued interview amendment, 2026-10-24
 

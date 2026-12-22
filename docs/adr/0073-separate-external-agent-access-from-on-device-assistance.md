@@ -12,6 +12,66 @@ PCC. The existing on-device mode retains its contract. External Agent consent,
 permissions and milestone remain separate and unchanged; neither opt-in
 authorizes the other.
 
+## Agent sending amendment — 2026-12-22
+
+**Accepted by the product owner on 2026-12-23.** Nothing here is implemented yet.
+
+An External Agent may send the Drafts it created, after the person grants its Agent
+Connection a separate send permission. This is the future sending contract that the
+[Decision](#decision) below asks for. It replaces that section's statement
+that sending remains an action the person performs, for granted connections only.
+Deletion, organization and attachment access stay as they are. The first Agent
+access milestone does not change: sending follows it
+([#1320](https://github.com/unwired-dev/product/issues/1320)).
+
+**Permission.** The send permission is part of the connection's
+[Mail Automation Grant](../domain/agent-access.md#language). It is off by default and
+local to one Mac. It names one Mail Profile, one Sending Identity and one recipient
+scope. Permission to read mail or create Drafts never includes it, and only an
+approval inside Unwired grants or widens it. The approval says that messages leave
+without being reviewed, and that mail the agent reads can influence what it sends.
+
+**Recipient scope.** The person picks one of three scopes. The scope applies to
+everyone in To, Cc and Bcc. One address outside it holds the whole Draft.
+
+- **People in the Thread** is the default. It covers the visible senders and
+  recipients of the messages in the Thread the Draft replies to. It counts only
+  Threads in which the person has already sent a message themselves. It excludes
+  hidden recipients, an address known only from Reply-To, and any address that comes
+  from generated text or a message body. A new message has no Thread, so it is held.
+- **Selected Addresses** covers only the addresses the person entered.
+- **Anyone** has no recipient limit. It needs an explicit choice with a warning.
+
+**Sending.** Unwired enforces the grant outside the agent and the model. Immediately
+before admission it checks the grant, the creating connection, the current Draft
+revision, the Sending Identity, every recipient, Profile Lock, device trust and the
+ordinary send warnings. A Draft that passes uses the ordinary Outbox under
+[ADR 0062](outbox.md#adr-0062-keep-queued-delivery-on-its-originating-device): the
+granting Mac owns delivery, the person's Undo Send setting applies, and an uncertain
+outcome is never resubmitted automatically.
+
+**Held Drafts.** A Draft that fails a check is not sent. It stays editable in Drafts
+under Needs Attention with the reason. The person can send it, which does not widen
+the grant.
+
+**Turning it off.** Revoking the permission takes effect at once and stops messages
+still waiting in the Outbox. Messages already handed to the provider cannot be
+recalled. Activity history records each send and hold without message text.
+
+**Remaining risk.** Mail is untrusted, and a message can try to steer an agent.
+Recipient scope limits who can receive the result, not what the agent writes: a
+participant in an allowed Thread could still receive content from other mail the
+connection can read. Requiring the person's own earlier message keeps a stranger's
+first email from opening that path. The permission sets no limit on the number of
+messages.
+
+Apple Shortcuts follow the same recipient scopes, checks and holds with their own
+grant on each device
+([#1322](https://github.com/unwired-dev/product/issues/1322),
+[#1324](https://github.com/unwired-dev/product/issues/1324)). A limit already set for
+creating Drafts also caps sending. A Shortcut is not an Agent Connection, and neither
+grant authorizes the other.
+
 ## Context
 
 On 2026-10-19 the product owner confirmed the privacy and access boundaries
