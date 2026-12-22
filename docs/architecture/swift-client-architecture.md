@@ -715,22 +715,26 @@ waits for Private Sync. Only `refresh` waits, after its own work is done. Throug
 [CategorySync](../../native/mail-client/Sources/MailDomain/Categories.swift) a pass:
 
 1. Loads the sealed records of new mail, of unsent changes and of the messages a window
-   has shown: the newest 100 every time, and the others once per process, at most 400 a
-   pass. A correction made on another device to older mail can thus appear one refresh
-   after that mail is listed.
+   has shown, each also under the identities it had before a move. It compares the newest
+   100 shown messages every time. It compares the others once they are shown, at most 400
+   a pass, and after that in turn, 100 a pass. A correction made on another device to older
+   mail can thus take several refreshes to appear.
 2. Merges them by the Category Conflict Rule. The first System Categorization stands,
-   changes to different Categories merge, and a removal this device had not seen wins over
-   adding that Category here.
+   changes to different Categories merge, and a removal wins over adding that Category
+   until a choice made knowing the removal replaces it.
 3. Categorizes the new mail that has no record.
 4. Writes each unsent change over the record it read. A write that another device beat
    stays unsent and merges in the next pass.
 
 When Private Sync cannot be reached, new mail is still categorized here, and the
-conditional write later keeps the record that was stored first. The Category file names
-each unsent message with what Private Sync last held and the removals the person has
-replaced since, so a stored write whose reply was lost cannot undo a later correction. A
-record that does not open leaves new mail Uncategorized and is never replaced. Records of
-messages that moved or left stay in Private Sync.
+conditional write later keeps the record that was stored first. Each removal has an
+identity, and both the Category file and the record keep the ones a later choice replaced.
+The merge therefore needs only the two copies, so a stored write whose reply was lost
+undoes no later correction on any device. A record that does not open is never replaced.
+It leaves new mail Uncategorized and withdraws a System Categorization made here before
+the record was read. The connection's Category file remembers each move, so a correction
+that another device stored under the earlier identity joins the message where it is now.
+Records of messages that moved or left stay in Private Sync.
 
 [MailViews](../../native/mail-client/Sources/MailEngine/Queries/MailViews.swift) holds
 the ordered views and Important's Categories. Filter the window's projection with

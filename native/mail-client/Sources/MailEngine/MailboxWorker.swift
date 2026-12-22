@@ -130,6 +130,7 @@ public actor MailboxWorker {
   // Private Sync.
   var shown = [String: String]()
   var compared = Set<String>()
+  var nextCompared = 0
   private var historyRun = GraphReader.HistoryRun()
   let owner: MailboxOwner
   private let now: @Sendable () -> Int64

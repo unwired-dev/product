@@ -3,12 +3,14 @@ import MailDomain
 
 /// One connection's Message Categories. System Categorization and the person's changes are kept
 /// apart, per Category, so a later pass or merge can never undo a User Override.
-struct CategoryAssignments: Codable {
+struct CategoryAssignments: Codable, Equatable {
   struct Assignment: Codable, Equatable {
     var system = Set<SystemCategory>()
     var added = Set<SystemCategory>()
-    /// Each removal has its own identity, so that a choice can tell which one it had seen.
-    var removed = [SystemCategory: UUID]()
+    /// Each removal has its own identity, so that a choice can tell which ones it had seen.
+    var removed = [SystemCategory: Set<UUID>]()
+    /// The removals that a later choice, made knowing them, has replaced.
+    var replaced = Set<UUID>()
     /// The Message-ID of a corrected IMAP message, to find it again after a move.
     var messageID: String?
 
@@ -18,57 +20,34 @@ struct CategoryAssignments: Codable {
     /// Only a Category the person changed from what was `shown` becomes an override. A removal
     /// that this choice had not seen wins over adding the Category.
     mutating func correct(_ shown: Assignment, to wanted: Set<SystemCategory>) {
-      for category in wanted.subtracting(shown.categories)
-      where removed[category] == shown.removed[category] {
+      for category in wanted.subtracting(shown.categories) {
         added.insert(category)
-        removed[category] = nil
+        replaced.formUnion(shown.removed[category] ?? [])
       }
       for category in shown.categories.subtracting(wanted) {
-        added.remove(category)
-        removed[category] = UUID()
+        removed[category, default: []].insert(UUID())
       }
+      applyRemovals()
     }
 
-    /// Joins the entry that the same message had before it moved here.
-    mutating func merge(_ earlier: Assignment) {
-      if !earlier.system.isEmpty { system = earlier.system }
-      removed.merge(earlier.removed) { current, _ in current }
-      added = added.union(earlier.added).subtracting(removed.keys)
-      messageID = messageID ?? earlier.messageID
-    }
-
-    /// The Category Conflict Rule. The first System Categorization stands, changes to different
-    /// Categories merge, and a removal in `remote` that this device had not seen wins over what it
-    /// did with the same Category.
-    func merged(with remote: Assignment, over unsent: Unsent) -> Assignment {
+    /// The Category Conflict Rule, from the two copies alone: a write whose reply was lost needs
+    /// no other record. The first System Categorization, which is `remote`'s, stands. Changes to
+    /// different Categories merge, and a removal wins until a choice that had seen it replaces it.
+    func merged(with remote: Assignment) -> Assignment {
       var result = remote
       if remote.system.isEmpty { result.system = system }
       result.messageID = remote.messageID ?? messageID
-      let base = unsent.base
-      for category in SystemCategory.allCases
-      where added.contains(category) != base.added.contains(category)
-        || removed[category] != base.removed[category]
-      {
-        if let removal = remote.removed[category], removal != base.removed[category],
-          !unsent.seen.contains(removal)
-        {
-          continue
-        }
-        result.added.remove(category)
-        if added.contains(category) { result.added.insert(category) }
-        result.removed[category] = removed[category]
-      }
+      result.added.formUnion(added)
+      result.removed.merge(removed) { $0.union($1) }
+      result.replaced.formUnion(replaced)
+      result.applyRemovals()
       return result
     }
-  }
 
-  /// A message whose changes Private Sync has not confirmed.
-  struct Unsent: Codable {
-    /// What Private Sync last held.
-    var base = Assignment()
-    /// Every removal the person has since replaced, which can include one whose write was stored
-    /// but never confirmed.
-    var seen = Set<UUID>()
+    private mutating func applyRemovals() {
+      removed = removed.mapValues { $0.subtracting(replaced) }.filter { !$0.value.isEmpty }
+      added.subtract(removed.keys)
+    }
   }
 
   var version = 1
@@ -78,61 +57,86 @@ struct CategoryAssignments: Codable {
   var messages = [String: Assignment]()
   /// The saved history pages that hold no more mail to categorize. Their content never changes.
   var pages = Set<String>()
-  /// Where a message with an entry moved, for a correction made on its earlier row.
+  /// Where a message moved, for a correction made on its earlier row here or on another device.
   var moved = [String: String]()
-  /// Nil in a file from before Private Sync carried Categories.
-  var unsent: [String: Unsent]? = [:]
+  /// The messages whose changes Private Sync has not confirmed. Nil in a file from before Private
+  /// Sync carried Categories.
+  var unsent: Set<String>? = []
+
+  /// Where the message is now.
+  func current(_ id: String) -> String {
+    var id = id
+    while let next = moved[id] { id = next }
+    return id
+  }
 
   mutating func move(_ id: String, to target: String) {
-    guard let earlier = messages.removeValue(forKey: id) else { return }
-    let sending = unsent?.removeValue(forKey: id)
-    let known = messages[target] ?? .init()
-    var assignment = known
-    assignment.merge(earlier)
-    messages[target] = assignment
-    // The new place has a record of its own.
-    if assignment != known {
-      var changes = unsent?[target] ?? .init(base: known)
-      changes.seen.formUnion(sending?.seen ?? [])
-      changes.seen.formUnion(earlier.removed.values)
-      unsent?[target] = changes
-    }
+    let earlier = messages.removeValue(forKey: id)
+    unsent?.remove(id)
     // The newest place never points on, so following these always ends.
     moved[target] = nil
     moved[id] = target
+    // The new place has a record of its own.
+    if let earlier { join(earlier, at: target) }
   }
 
   mutating func correct(
     _ id: String, _ shown: Assignment, to wanted: Set<SystemCategory>, messageID: String?
   ) {
-    var id = id
-    while let next = moved[id] { id = next }
-    let known = messages[id] ?? .init()
-    var assignment = known
-    assignment.correct(shown, to: wanted)
-    assignment.messageID = messageID
-    messages[id] = assignment
-    var changes = unsent?[id] ?? .init(base: known)
-    changes.seen.formUnion(known.removed.values)
-    unsent?[id] = changes
+    let id = current(id)
+    messages[id, default: .init()].correct(shown, to: wanted)
+    messages[id]?.messageID = messageID
+    unsent?.insert(id)
   }
 
-  /// Joins what Private Sync holds for a message. A message that has moved is shared where it is.
+  /// Joins what Private Sync holds for a message. What another device stored before it knew of a
+  /// move joins the message where it is now.
   mutating func receive(_ remote: Assignment, for id: String) {
-    guard moved[id] == nil else { return }
-    guard let changes = unsent?[id], let local = messages[id] else {
-      messages[id] = remote
-      return
-    }
-    let merged = local.merged(with: remote, over: changes)
+    let place = current(id)
+    guard place == id else { return join(remote, at: place) }
+    let merged = (messages[id] ?? .init()).merged(with: remote)
     messages[id] = merged
-    unsent?[id] = merged == remote ? nil : .init(base: remote, seen: changes.seen)
+    if merged == remote { unsent?.remove(id) } else { unsent?.insert(id) }
+  }
+
+  private mutating func join(_ other: Assignment, at id: String) {
+    let known = messages[id] ?? .init()
+    let merged = known.merged(with: other)
+    // Even an empty entry says that the message has been categorized.
+    messages[id] = merged
+    if merged != known { unsent?.insert(id) }
+  }
+
+  /// Another device stored a record that does not open here, so this device's own System
+  /// Categorization, which never reached Private Sync, was not the first.
+  mutating func withdraw(_ id: String) {
+    guard unsent?.contains(id) == true else { return }
+    messages[id]?.system = []
+    if messages[id]?.corrected != true { unsent?.remove(id) }
   }
 
   /// Private Sync stored `sent`. The person can have changed the message again meanwhile.
   mutating func settle(_ sent: Assignment, for id: String) {
-    guard let changes = unsent?[id] else { return }
-    unsent?[id] = messages[id] == sent ? nil : .init(base: sent, seen: changes.seen)
+    if messages[id] == sent { unsent?.remove(id) }
+  }
+}
+
+extension CategoryAssignments.Assignment {
+  private enum CodingKeys: String, CodingKey { case system, added, removed, replaced, messageID }
+
+  init(from decoder: any Decoder) throws {
+    let values = try decoder.container(keyedBy: CodingKeys.self)
+    system = try values.decode(Set<SystemCategory>.self, forKey: .system)
+    added = try values.decode(Set<SystemCategory>.self, forKey: .added)
+    replaced = try values.decodeIfPresent(Set<UUID>.self, forKey: .replaced) ?? []
+    // A file from before Private Sync carried Categories holds one removal for each.
+    removed =
+      if values.contains(.replaced) {
+        try values.decode([SystemCategory: Set<UUID>].self, forKey: .removed)
+      } else {
+        try values.decode([SystemCategory: UUID].self, forKey: .removed).mapValues { [$0] }
+      }
+    messageID = try values.decodeIfPresent(String.self, forKey: .messageID)
   }
 }
 
@@ -255,7 +259,7 @@ extension MailboxWorker {
         try await updateAssignments(in: store) { value in
           for (id, categories) in found where value.messages[id] == nil {
             value.messages[id] = .init(system: categories)
-            if !categories.isEmpty { value.unsent?[id] = .init() }
+            if !categories.isEmpty { value.unsent?.insert(id) }
           }
           value.pages = value.pages.union(done).intersection(names)
         }
@@ -274,9 +278,9 @@ extension MailboxWorker {
     var records = [String: CollectionRecord]()
   }
 
-  /// Loads the records of new mail, of unsent changes and of shown mail: the newest every time, and
-  /// the rest once, a few pages a pass. When Private Sync cannot be reached the mail is categorized
-  /// here, and the conditional write later keeps the record another device stored first.
+  /// Loads the records of new mail, of unsent changes and of shown mail, also under the places a
+  /// message moved from. When Private Sync cannot be reached the mail is categorized here, and the
+  /// conditional write later keeps the record another device stored first.
   private func pullCategories(_ arrivals: [String], in store: any CategoryStore) async throws
     -> SharedCategories
   {
@@ -284,10 +288,10 @@ extension MailboxWorker {
     guard let sync = store as? any CategorySync, let value = assignments?.value else {
       return shared
     }
-    let newest = shown.sorted { ($0.value, $0.key) > ($1.value, $1.key) }.map(\.key)
-    let older = newest.dropFirst(100).filter { !compared.contains($0) }.prefix(400)
+    let earlier = Dictionary(grouping: value.moved.keys, by: value.current)
     var seen = Set<String>()
-    let ids = (arrivals + (value.unsent ?? [:]).keys + newest.prefix(100) + older)
+    let ids = (arrivals + (value.unsent ?? []).sorted() + shownToCompare())
+      .flatMap { [$0] + (earlier[$0] ?? []).sorted() }
       .filter { seen.insert($0).inserted }
     var received = [String: CategoryAssignments.Assignment]()
     for start in stride(from: 0, to: ids.count, by: 100) {
@@ -309,17 +313,33 @@ extension MailboxWorker {
       }
       shared.read.formUnion(page)
     }
-    shared.read.subtract(shared.unreadable)
     compared.formUnion(shared.read)
-    let changed = received.filter { id, remote in
-      value.unsent?[id] != nil || assignments?.value.messages[id] != remote
-    }
-    if !changed.isEmpty {
-      try await updateAssignments(in: store) { value in
-        for (id, remote) in changed { value.receive(remote, for: id) }
+    shared.read.subtract(shared.unreadable)
+    let unreadable = shared.unreadable
+    func receive(_ value: inout CategoryAssignments) {
+      for id in ids {
+        if let remote = received[id] { value.receive(remote, for: id) }
+        if unreadable.contains(id) { value.withdraw(id) }
       }
     }
+    var next = assignments?.value ?? value
+    receive(&next)
+    if next != assignments?.value { try await updateAssignments(in: store, receive) }
     return shared
+  }
+
+  /// The newest 100 shown messages every time. The others are compared as soon as they are shown,
+  /// at most 400 a pass, and then again in turn, 100 a pass, for later corrections.
+  private func shownToCompare() -> [String] {
+    let newest = shown.sorted { ($0.value, $0.key) > ($1.value, $1.key) }.map(\.key)
+    let others = Array(newest.dropFirst(100))
+    var next = Array(others.filter { !compared.contains($0) }.prefix(400))
+    if next.isEmpty {
+      if nextCompared >= others.count { nextCompared = 0 }
+      next = Array(others.dropFirst(nextCompared).prefix(100))
+      nextCompared += 100
+    }
+    return newest.prefix(100) + next
   }
 
   /// Writes each unsent change over the record this pass read. One that another device replaced
@@ -329,7 +349,7 @@ extension MailboxWorker {
   {
     guard let sync = store as? any CategorySync, let value = assignments?.value else { return }
     var sent = [String: CategoryAssignments.Assignment]()
-    for id in (value.unsent ?? [:]).keys.sorted() where shared.read.contains(id) {
+    for id in (value.unsent ?? []).sorted() where shared.read.contains(id) {
       guard !Task.isCancelled, let assignment = value.messages[id],
         let content = try? JSONEncoder().encode(SharedAssignment(assignment)),
         let stored = try? await sync.pushCategories(
@@ -431,9 +451,11 @@ extension MailboxWorker {
       }
       searched = coverage.failedFolders.isEmpty
     }
-    if moves.contains(where: { saved.messages[$0.from] != nil }) {
+    if moves.contains(where: { saved.messages[$0.from] != nil || saved.moved[$0.from] == nil }) {
       try await updateAssignments(in: store) { value in
-        for (id, target) in moves { value.move(id, to: target) }
+        for (id, target) in moves where value.messages[id] != nil || value.moved[id] == nil {
+          value.move(id, to: target)
+        }
       }
     }
     if searched { searchedForMoves = mail }
@@ -491,7 +513,7 @@ extension MailboxWorker {
       value.version == 1
     else { throw MailboxFailure.unavailable }
     value.unsent =
-      value.unsent ?? value.messages.filter { $0.value != .init() }.mapValues { _ in .init() }
+      value.unsent ?? Set(value.messages.filter { $0.value != .init() }.keys)
     return (saved.revision, value)
   }
 

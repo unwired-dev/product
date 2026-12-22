@@ -1122,6 +1122,47 @@ describe('productSync encrypted payloads', () => {
     ).rejects.toThrow('Trusted device required');
   });
 
+  it('requires the device credential to read named encrypted payloads', async () => {
+    expect.assertions(3);
+
+    const t = convexTest(schema, modules);
+    const asUser = t.withIdentity(appleIdentity);
+    const connect = await connectTrusted(t, asUser, {
+      deviceIdentifier: 'device-001',
+      platform: 'ios',
+      supportsDeviceCredentials: true,
+    });
+    const read = async (trustedDeviceCredential?: string) =>
+      asUser.query(api.productSync.getEncryptedPayloadsForTrustedDevice, {
+        payloadIdentifiers: ['payload-001'],
+        trustedDeviceCredential,
+        trustedDeviceId: connect.trustedDeviceId,
+      });
+
+    // The first use of the credential makes it required.
+    await expect(
+      asUser.fetch('/product-sync/recovery-material', {
+        body: JSON.stringify({
+          encryptedPayload,
+          recoveryVerifier,
+          trustedDeviceCredential: connect.trustedDeviceCredential,
+          trustedDeviceId: connect.trustedDeviceId,
+        }),
+        headers: {
+          authorization: `Bearer ${appleIdentityToken(Math.floor(Date.now() / 1000))}`,
+          'content-type': 'application/json',
+        },
+        method: 'POST',
+      }),
+    ).resolves.toMatchObject({ status: 200 });
+    await expect(read()).rejects.toMatchObject({
+      data: { code: 'TRUSTED_DEVICE_RECONNECT_REQUIRED' },
+    });
+    await expect(read(connect.trustedDeviceCredential)).resolves.toStrictEqual(
+      [],
+    );
+  });
+
   it('rejects encrypted payload reads and writes using another Product Account device', async () => {
     expect.assertions(3);
 

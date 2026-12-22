@@ -5,13 +5,28 @@ import Testing
 
 // The provider accepts duplicate COPY and APPEND. Only the worker and Outbox
 // prevent repeats. A new worker sees just the encrypted-store contract.
-actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategoryStore {
+actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
   private var categoryFile: (revision: Int, document: String?) = (0, nil)
   func categories() -> (revision: Int, document: String?) { categoryFile }
   func commitCategories(_ document: String, expectedRevision: Int) throws(MailboxFailure) -> Int {
     guard expectedRevision == categoryFile.revision else { throw .conflict }
     categoryFile = (expectedRevision + 1, document)
     return categoryFile.revision
+  }
+  // The records every trusted device shares. Without them Private Sync cannot be reached.
+  private var sharedCategories: CategoryRecords?
+  func share(_ records: CategoryRecords) { sharedCategories = records }
+  func pullCategories(_ messages: [String]) async throws -> (
+    records: [CollectionRecord], unreadable: [String]
+  ) {
+    guard let sharedCategories else { throw MailboxFailure.unavailable }
+    return try await sharedCategories.pull(messages)
+  }
+  func pushCategories(_ content: String, message: String, over stored: CollectionRecord?)
+    async throws -> Bool
+  {
+    guard let sharedCategories else { throw MailboxFailure.unavailable }
+    return try await sharedCategories.push(content, message: message, over: stored)
   }
 
   nonisolated let scope: MailboxScope

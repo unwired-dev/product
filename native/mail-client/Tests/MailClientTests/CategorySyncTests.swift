@@ -61,12 +61,18 @@ private struct Device {
   let window: SearchCoordinator
 
   init(_ records: CategoryRecords, count: Int = 1) async throws {
-    gmail = Gmail(count: count)
+    let gmail = Gmail(count: count)
     await gmail.share(records)
+    try self.init(reopening: gmail)
+    try await refresh()
+  }
+
+  /// The device after a restart, with what it had saved.
+  init(reopening gmail: Gmail) throws {
+    self.gmail = gmail
     worker = MailboxWorker(mailbox: gmail, profile: "personal", now: { start })
     window = try SearchCoordinator(
       account: worker.scope.account, profile: "personal", workers: [worker])
-    try await refresh()
   }
 
   /// An open window lists the mailbox before a refresh ends. Private Sync compares what it shows.
@@ -196,12 +202,59 @@ private struct Device {
   await phone.receipt("11")
   try await phone.refresh()
   #expect(try await phone.categories("11") == [.orders])
+
+  // The same for a Category that the person had added.
+  try await mac.correct("11", to: [.orders, .flights])
+  await records.loseReplies(true)
+  try await mac.correct("11", to: [.orders])
+  await records.reach(false)
+  try await mac.correct("11", to: [.orders, .flights])
+  await records.loseReplies(false)
+  await records.reach(true)
+  try await mac.refresh()
+  #expect(try await mac.categories("11") == [.orders, .flights])
+}
+
+@Test(arguments: [false, true])
+func aLostReplyNeverUndoesAnotherDevicesLaterCorrection(restarts: Bool) async throws {
+  let records = CategoryRecords()
+  let mac = try await Device(records), phone = try await Device(records)
+  for device in [mac, phone] {
+    await device.receipt("11")
+    try await device.refresh()
+  }
+  await records.loseReplies(true)
+  try await mac.correct("11", to: [])
+  await records.loseReplies(false)
+  try await phone.refresh()
+  #expect(try await phone.categories("11") == [])
+  try await phone.correct("11", to: [.orders])
+
+  let later = restarts ? try Device(reopening: mac.gmail) : mac
+  try await later.refresh()
+  try await phone.refresh()
+  #expect(try await later.categories("11") == [.orders])
+  #expect(try await phone.categories("11") == [.orders])
+}
+
+@Test func correctionsToOlderMailKeepArriving() async throws {
+  let records = CategoryRecords()
+  let mac = try await Device(records, count: 230), phone = try await Device(records, count: 230)
+  let shown = try await mac.window.project(.inboxes).rows.map(\.message.id)
+  let oldest = try #require(shown.last)
+  #expect(shown.count > 100)
+  try await mac.refresh()
+  for wanted in [Set<SystemCategory>([.invites]), [.flights]] {
+    try await phone.correct(oldest, to: wanted)
+    for _ in 0..<3 { try await mac.refresh() }
+    #expect(try await mac.categories(oldest) == wanted)
+  }
 }
 
 @Test func anUnreadableRecordLeavesItsMessageUncategorizedAndIsNeverReplaced() async throws {
   let records = CategoryRecords()
   _ = try await records.push(
-    #"{"system":["custom:later"],"added":[],"removed":{}}"#, message: "11", over: nil)
+    #"{"system":["custom:later"],"added":[],"removed":{},"replaced":[]}"#, message: "11", over: nil)
   _ = try await records.push("sealed with another key", message: "12", over: nil)
   await records.corrupt("12")
   let mac = try await Device(records)
@@ -214,6 +267,24 @@ private struct Device {
   #expect(try await mac.categories("12") == [.people])
   #expect(await records.content("11")?.contains("custom:later") == true)
   #expect(await records.content("12") == "sealed with another key")
+}
+
+@Test func anUnreadableRecordWithdrawsWhatWasCategorizedOffline() async throws {
+  let records = CategoryRecords()
+  _ = try await records.push(
+    #"{"system":["custom:later"],"added":[],"removed":{},"replaced":[]}"#, message: "11", over: nil)
+  let mac = try await Device(records)
+  await records.reach(false)
+  for id in ["11", "12"] { await mac.receipt(id) }
+  try await mac.refresh()
+  #expect(try await mac.categories("11") == [.orders])
+  await records.reach(true)
+  try await mac.refresh()
+  #expect(try await mac.categories("11") == [])
+  #expect(try await mac.categories("12") == [.orders])
+  try await mac.refresh()
+  #expect(try await mac.categories("11") == [])
+  #expect(await records.content("11")?.contains("custom:later") == true)
 }
 
 @Test(.timeLimit(.minutes(1))) func aSlowPrivateSyncHoldsUpNoCorrection() async throws {
@@ -249,10 +320,59 @@ private struct Device {
   saved.settle(saved.messages["7.1.INBOX"] ?? .init(), for: "7.1.INBOX")
   #expect(saved.unsent?.isEmpty == true)
   saved.move("7.1.INBOX", to: "9.4.Saved")
-  #expect(saved.unsent?.keys.sorted() == ["9.4.Saved"])
-  // A late reply for the earlier place does not bring its entry back.
+  #expect(saved.unsent == ["9.4.Saved"])
+  // A record for the earlier place does not bring its entry back.
   saved.receive(.init(added: [.flights]), for: "7.1.INBOX")
   #expect(saved.messages.keys.sorted() == ["9.4.Saved"])
+  #expect(saved.messages["9.4.Saved"]?.categories == [.people, .flights])
+}
+
+@Test(arguments: [false, true])
+func aCorrectionStoredBeforeAMoveWasKnownFollowsTheMessage(moveFirst: Bool) async throws {
+  let records = CategoryRecords()
+  func device() async throws -> (IMAPFixture, MailboxWorker, SearchCoordinator) {
+    let store = IMAPFixture()
+    await store.allowMoves()
+    await store.share(records)
+    let worker = MailboxWorker(mailbox: store, profile: "personal", now: { 1000 })
+    let window = try SearchCoordinator(
+      account: worker.scope.account, profile: "personal", workers: [worker])
+    try await worker.refresh(allowBackfill: { false })
+    return (store, worker, window)
+  }
+  let (store, mac, macWindow) = try await device()
+  let (_, phone, phoneWindow) = try await device()
+  func correct() async throws {
+    let row = try #require(try await phoneWindow.project(.inboxes).rows.first)
+    try await phoneWindow.correct(row.id, to: [.people, .invites])
+    await phone.categorizationEnds()
+  }
+  func move() async throws {
+    let row = try #require(try await macWindow.project(.inboxes).rows.first)
+    try await macWindow.select([row.id])
+    _ = try await macWindow.apply(.archive)
+    try await mac.reconnect()
+    let inbox = try await mac.open(profile: "personal")
+    _ = try await mac.folder("Saved", in: inbox)
+    await mac.categorizationEnds()
+  }
+  if moveFirst {
+    try await move()
+    try await correct()
+  } else {
+    try await correct()
+    try await move()
+  }
+  // A restarted Mac lists the message only where it is now.
+  let restarted = MailboxWorker(mailbox: store, profile: "personal", now: { 1000 })
+  let window = try SearchCoordinator(
+    account: restarted.scope.account, profile: "personal", workers: [restarted])
+  _ = try await window.project(.unified(.archive))
+  try await restarted.refresh(allowBackfill: { false })
+  let moved = try await window.project(.unified(.archive)).rows
+  #expect(moved.map(\.categories) == [[.people, .invites]])
+  let id = try #require(moved.first?.message.id)
+  #expect(await records.content(id)?.contains("system:invites") == true)
 }
 
 @Test @MainActor func mailViewsSyncPerProfileAndSurviveAnotherClientsPublish() async throws {
