@@ -505,7 +505,7 @@ public actor MailboxWorker {
     return (
       folders.unique("archive") != nil, folders.unique("trash") != nil,
       folders.unique("junk") != nil,
-      folders.contains { $0.selectable && $0.name == "INBOX" }
+      folders.contains { $0.selectable && $0.name == "INBOX" && !$0.roles.contains("drafts") }
     )
   }
 

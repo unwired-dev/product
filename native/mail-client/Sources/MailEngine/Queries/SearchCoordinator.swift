@@ -466,6 +466,12 @@ public actor SearchCoordinator {
     {
       return Outcome()
     }
+    // Not Spam moves the whole Thread and Move to Inbox one message, so neither becomes the other.
+    if action == .restore, let latest = current.row(row.id),
+      current.removed(latest) != current.removed(row)
+    {
+      throw MailboxFailure.invalidated
+    }
     try select([row.id])
     return try await apply(action, reportSpamFailure: reportSpamFailure)
   }

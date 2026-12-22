@@ -1337,6 +1337,45 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
   await worker.close(inbox)
 }
 
+@Test func moveToInboxNeverTurnsIntoNotSpam() async throws {
+  let gmail = Gmail(count: 1)
+  let worker = await gmail.worker()
+  try await worker.refresh()
+  await gmail.change(["1"], to: ["TRASH"], event: "labelsAdded")
+  try await open(.trash, on: worker)
+  try await worker.refresh()
+  let window = try SearchCoordinator(
+    account: gmail.scope.account, profile: "personal", workers: [worker])
+  let offered = try #require(try await window.project(.unified(.trash)).rows.first)
+  await gmail.change(["1"], to: ["SPAM"], event: "labelsAdded")
+  try await open(.spam, on: worker)
+  try await worker.refresh()
+  _ = try await window.project(.unified(.spam))
+  await #expect(throws: MailboxFailure.invalidated) {
+    try await window.apply(.restore, to: offered) {}
+  }
+  #expect(try await window.reconnect().isEmpty)
+  #expect(await gmail.effects == 0)
+  await window.close()
+}
+
+@Test func imapInboxForDraftsOffersNoRestore() async throws {
+  let store = IMAPFixture()
+  await store.allowMoves()
+  await store.markInbox(as: "\\Drafts")
+  let worker = MailboxWorker(mailbox: store, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  _ = try await worker.folder("Bin", in: inbox)
+  let window = try SearchCoordinator(
+    account: store.scope.account, profile: "personal", workers: [worker])
+  let row = try #require(try await window.project(.unified(.trash)).rows.first)
+  try await window.select([row.id])
+  #expect(await !window.offers(.restore))
+  await window.close()
+  await worker.close(inbox)
+}
+
 @Test func imapHistoryKeepsTheDraftStatusOfARefusedRestore() async throws {
   let store = IMAPFixture(choices: ["junk": "Filed"])
   await store.allowMoves()
