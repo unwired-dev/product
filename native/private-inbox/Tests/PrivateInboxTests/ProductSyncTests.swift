@@ -1025,23 +1025,26 @@ extension PrivateInboxTests {
 
   enum RefusedRequest: CaseIterable {
     case aRevokedDevicesProfile, aDeletedAccountsProfile, aDeletedAccountsLink
-    case aDeletedAccountsReconnection
+    case aRevokedDevicesReconnection, aDeletedAccountsReconnection, aDeletedAccountsReenrollment
   }
 
   // A caller that keeps the refusal to itself, as creating a Mail Profile does, may be the last to
-  // reach the server.
+  // reach the server. The device may lock while it waits for the reply.
   @Test(.timeLimit(.minutes(1)), arguments: RefusedRequest.allCases)
   @MainActor func aRefusalItselfClosesTheWindows(of request: RefusedRequest) async throws {
-    let keys = device()
-    defer { remove(keys, accounts: ["account-synthetic-product-subject"]) }
+    let keychain = RecordingKeychain()
+    // Keeps no copy, as on a locked iPhone.
+    let keys = DeviceKeychain(
+      service: "dev.unwired.product-sync.tests.\(UUID().uuidString)",
+      items: .init(keychain, available: false))
     let backend = SyntheticProductSyncBackend()
     let store = backend.store(keys: keys, google: SyntheticGoogleRegistrationProvider())
     _ = try await store.signInIdentity(.google, hint: false)
     try store.saveIdentity(replacing: true)
     try await store.connectIdentity(.establish)
-    _ = try store.createKeyRing()
     let saved = try store.saved()
     let product = try #require(saved.product)
+    backend.beforeRefusal = { keychain.lock(true) }
     let open = store.revocations(of: product.trustedDeviceId)
     backend.refusal = ["code": "PRODUCT_ACCOUNT_DELETED"]
     switch request {
@@ -1063,7 +1066,11 @@ extension PrivateInboxTests {
       #expect(store.removedDevice == nil)
       backend.refusal?["productAccountId"] = product.productAccountId
       _ = try await store.registrationRequest(link, saved: saved)
+    case .aRevokedDevicesReconnection:
+      backend.refusal = ["code": "TRUSTED_DEVICE_REVOKED"]
+      try? await store.connectIdentity(.establish)
     case .aDeletedAccountsReconnection: try? await store.connectIdentity(.establish)
+    case .aDeletedAccountsReenrollment: try? await store.reenroll()
     }
     #expect(await closes(on: open))
   }
