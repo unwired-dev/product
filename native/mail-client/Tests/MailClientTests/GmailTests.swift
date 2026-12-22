@@ -71,6 +71,8 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategoryStore
     savedBodies[id] = document
   }
 
+  private var failCategories = false
+  func failNextCategoryCommit() { failCategories = true }
   private var categoryFile: (revision: Int, document: String?) = (0, nil)
   func categories() throws(MailboxFailure) -> (revision: Int, document: String?) {
     guard !locked else { throw .locked }
@@ -79,6 +81,10 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategoryStore
   func commitCategories(_ document: String, expectedRevision: Int) throws(MailboxFailure) -> Int {
     guard !locked else { throw .locked }
     guard expectedRevision == categoryFile.revision else { throw .conflict }
+    if failCategories {
+      failCategories = false
+      throw .unavailable
+    }
     categoryFile = (expectedRevision + 1, document)
     return categoryFile.revision
   }

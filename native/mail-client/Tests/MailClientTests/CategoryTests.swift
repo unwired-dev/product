@@ -138,6 +138,15 @@ private let receipt = (from: "Blue Fern <orders@bluefern.example>", subject: "Yo
   try await other.correct(try await id(in: other), to: [.people, .invites, .orders])
   try await first.refresh(allowBackfill: { false })
   #expect(categories(try await inbox(first))["11"] == [.people, .invites, .orders])
+
+  // Both see Orders removed. One adds and removes it again before the other adds it.
+  try await window.correct(try await id(in: window), to: [.people])
+  try await second.refresh(allowBackfill: { false })
+  let removed = try await id(in: other)
+  try await window.correct(try await id(in: window), to: [.people, .orders])
+  try await window.correct(try await id(in: window), to: [.people])
+  try await other.correct(removed, to: [.people, .orders])
+  #expect(categories(try await inbox(worker(gmail)))["11"] == [.people])
 }
 
 @Test func categorizesNewMailThatOnlyDownloadedHistoryHolds() async throws {
@@ -158,6 +167,40 @@ private let receipt = (from: "Blue Fern <orders@bluefern.example>", subject: "Yo
   let reads = await gmail.segmentReads
   try await reopened.refresh(allowBackfill: { false })
   #expect(await gmail.segmentReads == reads)
+}
+
+@Test func aFailedWriteLeavesHistoryMailToTheNextPass() async throws {
+  let gmail = Gmail(count: 1)
+  let worker = MailboxWorker(mailbox: gmail, profile: "personal", now: { 0 })
+  try await worker.refresh(allowBackfill: { false })
+  await gmail.deliver("4", from: receipt.from, subject: receipt.subject, labels: ["Label_1"])
+  // This one waits for a body, so its page stays open.
+  await gmail.deliver(
+    "5", from: "No Reply <noreply@bluefern.example>", subject: "An update", labels: ["Label_1"])
+  await gmail.failNextCategoryCommit()
+  try await worker.refresh()
+  let window = try SearchCoordinator(
+    account: worker.scope.account, profile: "personal", workers: [worker])
+  func archived() async throws -> MailboxProjection {
+    try await window.savedMail(.unified(.archive))
+  }
+  #expect(categories(try await archived()) == ["4": [], "5": []])
+  #expect(try await archived().coverage.first?.categoryFailure == .unavailable)
+  try await worker.refresh(allowBackfill: { false })
+  #expect(categories(try await archived()) == ["4": [.orders], "5": []])
+  #expect(try await archived().coverage.first?.categoryFailure == nil)
+
+  // Its body is saved by the next launch, but it is in Trash before that launch categorizes.
+  let body = CachedBody(
+    version: 2, id: "5", text: "Thank you for your order. Order number 4417", html: nil,
+    excluded: nil, images: nil, attachments: [])
+  try await gmail.cache(
+    String(decoding: JSONEncoder().encode(body), as: UTF8.self), id: "5", protectedIDs: [],
+    revision: gmail.read().revision)
+  await gmail.change(["5"], to: ["TRASH"], event: "labelsAdded")
+  try await MailboxWorker(mailbox: gmail, profile: "personal", now: { 0 })
+    .refresh(allowBackfill: { false })
+  #expect(try await !#require(gmail.categories().document).contains(#""5""#))
 }
 
 @Test func countsIncludeMailBeforeAHistoryPageExists() async throws {
@@ -185,6 +228,16 @@ private let receipt = (from: "Blue Fern <orders@bluefern.example>", subject: "Yo
   #expect(projection.rows.count == 2)
   #expect(projection.coverage.first?.categoryFailure == .unavailable)
   #expect(try await gmail.categories().document == #"{"version":2}"#)
+}
+
+@Test func categoriesThatBecomeUnreadableStayReported() async throws {
+  let gmail = Gmail(count: 1)
+  let worker = worker(gmail)
+  try await worker.refresh(allowBackfill: { false })
+  let revision = try await gmail.categories().revision
+  _ = try await gmail.commitCategories(#"{"version":2}"#, expectedRevision: revision)
+  try await worker.refresh(allowBackfill: { false })
+  #expect(try await inbox(worker).coverage.first?.categoryFailure == .unavailable)
 }
 
 @Test func mailViewsFilterAndCountThreadsAcrossMailboxes() async throws {
@@ -288,6 +341,50 @@ private let receipt = (from: "Blue Fern <orders@bluefern.example>", subject: "Yo
   try await worker.refresh(allowBackfill: { false })
   let archived = try await window.project(.unified(.archive)).rows
   #expect(archived.map(\.categories) == [[.people, .invites]])
+}
+
+@Test func aStaleCorrectionJoinsTheMessageWhereItMoved() async throws {
+  let store = IMAPFixture()
+  await store.allowMoves()
+  let first = MailboxWorker(mailbox: store, profile: "personal", now: { 1000 })
+  let second = MailboxWorker(mailbox: store, profile: "personal", now: { 1000 })
+  try await first.refresh(allowBackfill: { false })
+  let window = try SearchCoordinator(
+    account: first.scope.account, profile: "personal", workers: [first])
+  let other = try SearchCoordinator(
+    account: second.scope.account, profile: "personal", workers: [second])
+  let row = try #require(try await window.project(.inboxes).rows.first)
+  let stale = try #require(try await other.project(.inboxes).rows.first)
+  try await window.correct(row.id, to: [.people, .invites])
+  try await window.select([row.id])
+  _ = try await window.apply(.archive)
+  try await first.reconnect()
+  let inbox = try await first.open(profile: "personal")
+  _ = try await first.folder("Saved", in: inbox)
+  try await other.correct(stale.id, to: [.people, .flights])
+  _ = try await first.refresh(allowBackfill: { false })
+  let moved = try await window.project(.unified(.archive)).rows
+  #expect(moved.map(\.categories) == [[.people, .invites, .flights]])
+}
+
+@Test func aCorrectionFollowsOnceOnlyOneCopyIsLeft() async throws {
+  let store = IMAPFixture()
+  let worker = MailboxWorker(mailbox: store, profile: "personal", now: { 1000 })
+  try await worker.refresh(allowBackfill: { false })
+  let window = try SearchCoordinator(
+    account: worker.scope.account, profile: "personal", workers: [worker])
+  let row = try #require(try await window.project(.inboxes).rows.first)
+  try await window.correct(row.id, to: [.people, .invites])
+  let inbox = try await worker.open(profile: "personal")
+  _ = try await worker.folder("Saved", in: inbox)
+  _ = try await worker.folder("Bin", in: inbox)
+  await store.expungeSource()
+  try await worker.refresh(allowBackfill: { false })
+  #expect(try await window.project(.unified(.archive)).rows.map(\.categories) == [[.people]])
+  _ = try await worker.folder("Bin", in: inbox)
+  #expect(
+    try await window.project(.unified(.archive)).rows.map(\.categories)
+      == [[.people, .invites]])
 }
 
 @Test func categorizesIMAPFoldersThatWereNeverOpened() async throws {

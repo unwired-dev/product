@@ -693,7 +693,8 @@ read the sender, subject, preview and whether a mailing-list header is present, 
 English and Czech. When those are not enough they read a body that is already saved.
 No body is fetched and no server is asked, not even for the device check that opening a
 body makes. Such a message is tried again after a body is saved. IMAP rows
-have no preview and depend on the saved body more often.
+have no preview and the vault saves no IMAP bodies, so more of that mail stays
+Uncategorized.
 
 The [Category file](../private-inbox-storage.md#gmail-mailbox-cache) keeps System
 Categorization, added Categories and removed Categories apart for each message. A
@@ -704,7 +705,8 @@ had not seen wins over adding that Category. Each synchronization reads the file
 to show another process's corrections. An unreadable file is reported in the
 connection's coverage as `categoryFailure` and is never replaced. An IMAP
 message is named by its folder and UID, so copies with one Message-ID stay apart. Its
-Categories follow a move that the server confirmed with a new UID. When that UID is
+Categories follow a move that the server confirmed with a new UID, as does a correction
+made on a row that had not caught up. When that UID is
 missing, or another client moved the message out of the Inbox, a correction follows it to
 the only saved copy with its Message-ID outside the Inbox.
 Private Sync does not carry Categories yet.

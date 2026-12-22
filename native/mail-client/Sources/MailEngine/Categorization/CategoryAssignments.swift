@@ -7,21 +7,34 @@ struct CategoryAssignments: Codable {
   struct Assignment: Codable {
     var system = Set<SystemCategory>()
     var added = Set<SystemCategory>()
-    var removed = Set<SystemCategory>()
+    /// Each removal has its own identity, so that a choice can tell which one it had seen.
+    var removed = [SystemCategory: UUID]()
     /// The Message-ID of a corrected IMAP message, to find it again after a move.
     var messageID: String?
 
-    var categories: Set<SystemCategory> { system.union(added).subtracting(removed) }
+    var categories: Set<SystemCategory> { system.union(added).subtracting(removed.keys) }
     var corrected: Bool { !added.isEmpty || !removed.isEmpty }
 
     /// Only a Category the person changed from what was `shown` becomes an override. A removal
     /// that this choice had not seen wins over adding the Category.
     mutating func correct(_ shown: Assignment, to wanted: Set<SystemCategory>) {
-      let adding = wanted.subtracting(shown.categories)
-        .subtracting(removed.subtracting(shown.removed))
-      let removing = shown.categories.subtracting(wanted)
-      added = added.union(adding).subtracting(removing)
-      removed = removed.union(removing).subtracting(adding)
+      for category in wanted.subtracting(shown.categories)
+      where removed[category] == shown.removed[category] {
+        added.insert(category)
+        removed[category] = nil
+      }
+      for category in shown.categories.subtracting(wanted) {
+        added.remove(category)
+        removed[category] = UUID()
+      }
+    }
+
+    /// Joins the entry that the same message had before it moved here.
+    mutating func merge(_ earlier: Assignment) {
+      if !earlier.system.isEmpty { system = earlier.system }
+      removed.merge(earlier.removed) { current, _ in current }
+      added = added.union(earlier.added).subtracting(removed.keys)
+      messageID = messageID ?? earlier.messageID
     }
   }
 
@@ -32,9 +45,20 @@ struct CategoryAssignments: Codable {
   /// The saved history pages that hold no more mail to categorize. Their content never changes.
   var pages = Set<String>()
 
+  /// A correction made on a row that had not caught up starts a new entry under the earlier `id`,
+  /// which the next pass joins here again.
   mutating func move(_ id: String, to target: String) {
-    guard let assignment = messages.removeValue(forKey: id) else { return }
-    if messages[target]?.corrected != true { messages[target] = assignment }
+    guard let earlier = messages.removeValue(forKey: id) else { return }
+    messages[target, default: .init()].merge(earlier)
+  }
+
+  mutating func correct(
+    _ id: String, _ shown: Assignment, to wanted: Set<SystemCategory>, messageID: String?
+  ) {
+    var assignment = messages[id] ?? .init()
+    assignment.correct(shown, to: wanted)
+    assignment.messageID = messageID
+    messages[id] = assignment
   }
 }
 
@@ -69,7 +93,7 @@ extension MailboxWorker {
   /// synchronization passes the moment it began, where New-Mail-Only Categorization starts.
   func loadCategories(beginning since: String? = nil) async {
     guard let store = mailbox as? any CategoryStore else { return }
-    let known = assignments?.revision
+    let known = (assignments?.revision, categoryFailure)
     do {
       try await assignmentChanges.run {
         let saved = try await readAssignments(from: store)
@@ -78,17 +102,18 @@ extension MailboxWorker {
       if assignments == nil, let since {
         try await updateAssignments(in: store, since: since) { _ in }
       }
-      categoryFailure = nil
+      // Opening a window categorizes nothing, so it leaves a failed pass reported.
+      if since != nil { categoryFailure = nil }
     } catch { report(categories: error) }
-    if assignments?.revision != known { republish() }
+    if known != (assignments?.revision, categoryFailure) { republish() }
   }
 
   /// Categorizes saved mail that arrived since categorization began and has no assignment yet.
   /// Reading saved mail, rather than one refresh's arrivals, also covers an interrupted pass.
   func categorize() async {
-    guard let store = mailbox as? any CategoryStore, let published, let known = assignments
+    guard let store = mailbox as? any CategoryStore, let published, assignments != nil
     else { return }
-    let failed = categoryFailure != nil
+    let known = (assignments?.revision, categoryFailure)
     do {
       try await followMoves(published, in: store)
       guard let saved = assignments?.value else { return }
@@ -109,8 +134,6 @@ extension MailboxWorker {
       }
       let open = mail.pages.filter { !waiting.isDisjoint(with: $0.value) }.keys
       let done = Set(mail.pages.keys).subtracting(open)
-      // A body saved during this pass may be one of those it waits for.
-      if bodies == bodySaves { awaitingBody.formUnion(waiting.union(open)) }
       if !found.isEmpty || !done.isEmpty {
         let names = published.historyNames ?? []
         try await updateAssignments(in: store, since: saved.since) { value in
@@ -120,9 +143,11 @@ extension MailboxWorker {
           value.pages = value.pages.union(done).intersection(names)
         }
       }
-      categoryFailure = nil
+      // Only now, so that a failed write leaves every page to the next pass. A body saved during
+      // this pass may be one of those it waits for.
+      if bodies == bodySaves { awaitingBody.formUnion(waiting.union(open)) }
     } catch { report(categories: error) }
-    if failed || categoryFailure != nil || assignments?.revision != known.revision { republish() }
+    if known != (assignments?.revision, categoryFailure) { republish() }
   }
 
   /// Received mail in the saved windows, and in the history pages not `read` yet with the messages
@@ -158,12 +183,15 @@ extension MailboxWorker {
     for history in [state.history].compactMap(\.self)
       + (state.graphHistory?.folders ?? []).map(\.history)
     {
-      messages += history.changes.compactMap(\.message).received(since: since)
+      // The latest change to a message replaces its row in a page, or withdraws it.
+      let changes = Dictionary(
+        history.changes.map { ($0.id, $0.message) }, uniquingKeysWith: { _, last in last })
+      messages += changes.values.compactMap(\.self).received(since: since)
       for segment in (history.previous?.segments ?? []) + history.current.segments
       where !read.contains(segment.name) {
         try Task.checkCancellation()
         guard let store, let rows = try? await segment.read(from: store) else { continue }
-        add(rows.received(since: since), from: segment.name)
+        add(rows.received(since: since).filter { changes[$0.id] == nil }, from: segment.name)
       }
     }
     return (messages, pages)
@@ -183,10 +211,11 @@ extension MailboxWorker {
     let lost = saved.messages.filter {
       left.contains($0.key) && $0.value.corrected && $0.value.messageID != nil
     }
-    // Reading every saved page again finds nothing until there is other saved mail.
+    // Reading every saved page again finds nothing until the saved mail differs.
     let mail = imap.names.union(lost.keys)
       .union(imap.mailboxes.flatMap { $0.cache.messages.map(\.id) })
-    if !lost.isEmpty && !mail.isSubset(of: searchedForMoves) {
+    var searched = false
+    if !lost.isEmpty && mail != searchedForMoves {
       var coverage = coverage(state, cacheOnly: false, view: .pins)
       coverage.revealed = coverage.pages
       let rows = try await savedRows(
@@ -198,12 +227,15 @@ extension MailboxWorker {
           coverage: coverage)
         if let target = copy.keys.first, target != id { moves.append((id, target)) }
       }
-      if coverage.failedFolders.isEmpty { searchedForMoves = mail }
+      searched = coverage.failedFolders.isEmpty
     }
-    guard moves.contains(where: { saved.messages[$0.from] != nil }) else { return }
-    try await updateAssignments(in: store, since: saved.since) { value in
-      for (id, target) in moves { value.move(id, to: target) }
+    if moves.contains(where: { saved.messages[$0.from] != nil }) {
+      try await updateAssignments(in: store, since: saved.since) { value in
+        for (id, target) in moves { value.move(id, to: target) }
+      }
     }
+    // Another correction under an earlier ID needs its own search.
+    if searched { searchedForMoves = mail.subtracting(moves.map(\.from)) }
   }
 
   /// Nil when the message needs a body that is not saved here. None is fetched to categorize it.
@@ -236,8 +268,8 @@ extension MailboxWorker {
     try validate(row, in: inbox)
     guard let store = mailbox as? any CategoryStore else { throw MailboxFailure.unavailable }
     try await updateAssignments(in: store, since: timestamp()) {
-      $0.messages[row.message.id, default: .init()].correct(row.assignment, to: categories)
-      if let id = row.imap?.messageID { $0.messages[row.message.id]?.messageID = id }
+      $0.correct(
+        row.message.id, row.assignment, to: categories, messageID: row.imap?.messageID)
     }
     republish()
   }
@@ -277,6 +309,7 @@ extension MailboxWorker {
         do {
           let revision = try await store.commitCategories(document, expectedRevision: base.revision)
           assignments = (revision, next)
+          categoryFailure = nil
           return
         } catch MailboxFailure.conflict where conflicts < 2 {
           base = try await readAssignments(from: store)
