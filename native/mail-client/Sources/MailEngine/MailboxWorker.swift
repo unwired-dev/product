@@ -806,7 +806,7 @@ public actor MailboxWorker {
             action, id: id, message: original, owner: owner,
             choices: imap?.transport.imapChoices ?? [:],
             protectingDraft: change.kind == .restore,
-            folderRole: change.kind == .restore ? (notSpam ? "junk" : "trash") : nil, quiet: quiet)
+            folderRole: notSpam ? "junk" : change.remove == ["TRASH"] ? "trash" : nil, quiet: quiet)
         } else {
           guard folderState == nil, change.kind != .archive || message.inView("INBOX")
           else { throw MailboxFailure.invalidated }

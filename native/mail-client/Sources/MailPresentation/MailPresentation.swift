@@ -426,6 +426,8 @@ import Observation
   }
 
   func acknowledgeFailure() {
+    // A refused restore stays unconfirmed once its failure is gone.
+    if !confirmsRestore { restoration = nil }
     notices.actionRejected = false
     failed = false
   }

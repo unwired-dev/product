@@ -1379,6 +1379,19 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
   await worker.close(inbox)
 }
 
+@Test func imapRestoreFromAnOrdinaryFolderNeedsNoRole() async throws {
+  let store = IMAPFixture()
+  await store.allowMoves()
+  let worker = MailboxWorker(mailbox: store, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  let row = try #require(try await worker.folder("Filed", in: inbox).first)
+  try await worker.organize(.restore(from: "ARCHIVED"), row, in: inbox)
+  try await worker.reconnect()
+  #expect(await store.changes == ["move"])
+  await worker.close(inbox)
+}
+
 @Test func imapMoveToInboxNeverTurnsIntoNotSpam() async throws {
   let store = IMAPFixture()
   await store.allowMoves()
@@ -2680,6 +2693,8 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
     inbox.run(.restore)
     try await waitFor { !inbox.model.saving && inbox.model.actionFailed }
     #expect(!inbox.model.confirmsRestore && inbox.model.snapshot?.rows.count == 1)
+    await inbox.model.reconnect()
+    #expect(!inbox.model.actionFailed && !inbox.model.confirmsRestore)
   }
 
   @Test(.timeLimit(.minutes(1))) @MainActor func macZoomStopsAtTheFirstAndLastLevel()
