@@ -815,7 +815,8 @@ public actor MailboxWorker {
           try state.validate(message)
           pending.append(
             Pending(
-              id: id, owner: owner, message: message, action: change, quiet: quiet ? true : nil))
+              id: id, owner: owner, message: message, action: change, quiet: quiet ? true : nil,
+              direct: change.kind == .restore && change.remove == ["TRASH"] ? true : nil))
         }
         if notSpam {
           items.append(Undo.Item(id: id, message: message, change: .init(.spam)))
@@ -1080,9 +1081,9 @@ public actor MailboxWorker {
       // through the normal rejection path without sending a modification.
       if !discarding && protectsDraft && draft && head.refused != true { labels = nil }
       // Reconcile but don't move mail again after another client has already taken it out of Spam,
-      // or out of Trash before Move to Inbox. Undo of Move to Trash still returns it.
+      // or out of Trash before Move to Inbox. Undo of a move to Trash still returns it.
       let alreadyRestored =
-        (undoSpam || (fromTrash && head.undoes == nil))
+        (undoSpam || head.direct == true)
         && labels?.contains(head.action.remove[0]) == false
       // Undo of Not Spam leaves mail that has since been filed elsewhere.
       let filedElsewhere =

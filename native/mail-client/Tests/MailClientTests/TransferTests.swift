@@ -42,7 +42,9 @@ private func firstRow(_ worker: MailboxWorker) async throws -> (
   return (inbox, try #require(await snapshots.next()?.rows.first))
 }
 
-@Test func gmailMessageMovesIntoICloudByteForByteAndUndoes() async throws {
+@Test(arguments: [false, true]) func gmailMessageMovesIntoICloudByteForByteAndUndoes(
+  archivedSince: Bool
+) async throws {
   let (gmail, source, icloud, target) = try await connections()
   let (inbox, row) = try await firstRow(source)
   let id = try await source.transfer(row, in: inbox, to: target, folder: "Saved")
@@ -54,6 +56,8 @@ private func firstRow(_ worker: MailboxWorker) async throws -> (
   #expect(copy.flags.isEmpty && copy.date != nil)
   let trashed = await gmail.state("1")
   #expect(trashed.contains("TRASH") && !trashed.contains("INBOX"))
+  // Undo returns the original even after another client took it out of Trash.
+  if archivedSince { await gmail.change(["1"], to: [], event: "labelsRemoved") }
 
   #expect(await source.permitsTransferUndo(id))
   try await source.undoTransfer(id)

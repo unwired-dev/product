@@ -106,6 +106,8 @@ struct Pending: Codable, Equatable, Sendable {
   var quiet: Bool?
   // The queued change this one reverses. It leaves the queue with a change that never happened.
   var undoes: UUID?
+  // Move to Inbox from Trash, which unlike an Undo leaves mail that has since left Trash.
+  var direct: Bool?
   var count: Int { attempts.count - (retryFrom ?? 0) }
 }
 
