@@ -125,9 +125,9 @@ have their own `categories.enc` in the connection's directory, sealed under its 
 associated data and revision. A mail commit therefore neither rewrites nor conflicts
 with them. The file opens only for the address and account that wrote it, as the
 mailbox document does, and leaves with the connection. It names messages, their
-Categories, the Message-ID of a corrected IMAP message and the history pages already
-categorized, and holds no message content. A correction reaches no provider, so it is
-also saved while the mailbox is cache-only.
+Categories, the Message-ID of a corrected IMAP message, where a moved IMAP message
+went and the history pages already categorized, and holds no message content. A
+correction reaches no provider, so it is also saved while the mailbox is cache-only.
 
 ## Saved registration
 

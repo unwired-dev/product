@@ -287,7 +287,7 @@ private let receipt = (from: "Blue Fern <orders@bluefern.example>", subject: "Yo
   let gmail = Gmail(count: 240), failing = Gmail(count: 1)
   // The oldest message, which only downloaded history holds.
   _ = try await gmail.commitCategories(
-    #"{"version":1,"since":"2026","messages":{"1":{"system":["system:flights"],"added":[],"removed":[]}},"pages":[]}"#,
+    #"{"version":1,"since":"2026","messages":{"1":{"system":["system:flights"],"added":[],"removed":[]}},"pages":[],"moved":{}}"#,
     expectedRevision: 0)
   let worker = worker(gmail)
   try await worker.refresh()
@@ -354,8 +354,13 @@ private let receipt = (from: "Blue Fern <orders@bluefern.example>", subject: "Yo
   let other = try SearchCoordinator(
     account: second.scope.account, profile: "personal", workers: [second])
   let row = try #require(try await window.project(.inboxes).rows.first)
+  try await window.correct(row.id, to: [])
+  try await second.refresh(allowBackfill: { false })
+  // The other window has seen People removed, but not Invites added or the move.
   let stale = try #require(try await other.project(.inboxes).rows.first)
-  try await window.correct(row.id, to: [.people, .invites])
+  #expect(stale.categories == [])
+  try await window.correct(
+    try #require(try await window.project(.inboxes).rows.first).id, to: [.invites])
   try await window.select([row.id])
   _ = try await window.apply(.archive)
   try await first.reconnect()

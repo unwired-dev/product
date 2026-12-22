@@ -44,17 +44,22 @@ struct CategoryAssignments: Codable {
   var messages = [String: Assignment]()
   /// The saved history pages that hold no more mail to categorize. Their content never changes.
   var pages = Set<String>()
+  /// Where a message with an entry moved, for a correction made on its earlier row.
+  var moved = [String: String]()
 
-  /// A correction made on a row that had not caught up starts a new entry under the earlier `id`,
-  /// which the next pass joins here again.
   mutating func move(_ id: String, to target: String) {
     guard let earlier = messages.removeValue(forKey: id) else { return }
     messages[target, default: .init()].merge(earlier)
+    // The newest place never points on, so following these always ends.
+    moved[target] = nil
+    moved[id] = target
   }
 
   mutating func correct(
     _ id: String, _ shown: Assignment, to wanted: Set<SystemCategory>, messageID: String?
   ) {
+    var id = id
+    while let next = moved[id] { id = next }
     var assignment = messages[id] ?? .init()
     assignment.correct(shown, to: wanted)
     assignment.messageID = messageID
@@ -78,6 +83,7 @@ extension [InboxMessage] {
   fileprivate func received(since: String) -> Self {
     filter {
       $0.receivedAt >= since && $0.inView("ALL_MAIL") && !$0.isDraft && !$0.inView("SENT")
+        && $0.left != true
     }
   }
 }
@@ -179,13 +185,15 @@ extension MailboxWorker {
       }
       return (messages, pages)
     }
-    messages = (state.messages + (state.views ?? []).flatMap(\.messages)).received(since: since)
-    for history in [state.history].compactMap(\.self)
-      + (state.graphHistory?.folders ?? []).map(\.history)
-    {
-      // The latest change to a message replaces its row in a page, or withdraws it.
+    let histories =
+      [state.history].compactMap { $0.map { ("ALL_MAIL", $0) } }
+      + (state.graphHistory?.folders ?? []).map { ($0.folder, $0.history) }
+    var changed = [String: [String: InboxMessage?]]()
+    for (folder, history) in histories {
+      // The latest change to a message replaces its row in a page or window, or withdraws it.
       let changes = Dictionary(
         history.changes.map { ($0.id, $0.message) }, uniquingKeysWith: { _, last in last })
+      changed[folder] = changes
       messages += changes.values.compactMap(\.self).received(since: since)
       for segment in (history.previous?.segments ?? []) + history.current.segments
       where !read.contains(segment.name) {
@@ -193,6 +201,12 @@ extension MailboxWorker {
         guard let store, let rows = try? await segment.read(from: store) else { continue }
         add(rows.received(since: since).filter { changes[$0.id] == nil }, from: segment.name)
       }
+    }
+    for (folder, rows) in [("INBOX", state.messages)]
+      + (state.views ?? []).map({ ($0.label, $0.messages) })
+    {
+      let changes = changed[state.isGraph ? folder : "ALL_MAIL"] ?? [:]
+      messages += rows.received(since: since).filter { changes[$0.id] == nil }
     }
     return (messages, pages)
   }
@@ -234,8 +248,7 @@ extension MailboxWorker {
         for (id, target) in moves { value.move(id, to: target) }
       }
     }
-    // Another correction under an earlier ID needs its own search.
-    if searched { searchedForMoves = mail.subtracting(moves.map(\.from)) }
+    if searched { searchedForMoves = mail }
   }
 
   /// Nil when the message needs a body that is not saved here. None is fetched to categorize it.
