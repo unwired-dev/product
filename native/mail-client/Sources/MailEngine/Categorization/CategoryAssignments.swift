@@ -455,9 +455,7 @@ extension MailboxWorker {
     let relocations = imap.relocations ?? []
     var moves = relocations.compactMap { move in move.to.map { (from: move.from, to: $0) } }
     let left = Self.departed(from: imap).subtracting(moves.map(\.from))
-    let lost = saved.messages.filter {
-      left.contains($0.key) && $0.value.corrected && $0.value.messageID != nil
-    }
+    let lost = saved.messages.filter { left.contains($0.key) && $0.value.corrected }
     // Reading every saved page again finds nothing until the saved mail differs.
     let mail = imap.names.union(lost.keys)
       .union(imap.mailboxes.flatMap { $0.cache.messages.map(\.id) })

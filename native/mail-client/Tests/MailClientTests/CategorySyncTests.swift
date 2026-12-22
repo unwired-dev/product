@@ -421,7 +421,8 @@ func aCancelledRefreshLeavesACorrectionToTheNextPass() async throws {
   #expect(await records.content("1") != nil)
 }
 
-@Test func aCorrectionFollowsAMoveAnotherAppMadeBeforeARestart() async throws {
+@Test(arguments: [false, true])
+func aCorrectionFollowsAMoveAnotherAppMadeBeforeARestart(namesMessage: Bool) async throws {
   let records = CategoryRecords()
   let (store, mac, _) = try await imapDevice(records)
   let (_, phone, phoneWindow) = try await imapDevice(records)
@@ -434,6 +435,13 @@ func aCancelledRefreshLeavesACorrectionToTheNextPass() async throws {
   let row = try #require(try await phoneWindow.project(.inboxes).rows.first)
   try await phoneWindow.correct(row.id, to: [.people, .invites])
   await phone.categorizationEnds()
+  if !namesMessage {
+    // A phone that saved the message before it read Message-IDs. The Mac knows this one's.
+    let stored = try #require(try await records.pull([row.message.id]).records.first)
+    _ = try await records.push(
+      #"{"system":["system:people"],"added":["system:invites"],"removed":{},"replaced":[]}"#,
+      message: row.message.id, over: stored)
+  }
 
   let restarted = MailboxWorker(mailbox: store, profile: "personal", now: { 1000 })
   let window = try SearchCoordinator(
