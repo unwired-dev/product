@@ -48,7 +48,9 @@ revision, the Sending Identity, every recipient, Profile Lock, device trust and 
 ordinary send warnings. A Draft that passes uses the ordinary Outbox under
 [ADR 0062](outbox.md#adr-0062-keep-queued-delivery-on-its-originating-device): the
 granting Mac owns delivery, the person's Undo Send setting applies, and an uncertain
-outcome is never resubmitted automatically.
+outcome is never resubmitted automatically. Unwired also recognizes a repeated request
+to send the same Draft. A lost response or the person's Undo never leads to a second
+send from the original request.
 
 **Held Drafts.** A Draft that fails a check is not sent. It stays editable in Drafts
 under Needs Attention with the reason. The person can send it, which does not widen
@@ -61,9 +63,10 @@ recalled. Activity history records each send and hold without message text.
 **Remaining risk.** Mail is untrusted, and a message can try to steer an agent.
 Recipient scope limits who can receive the result, not what the agent writes: a
 participant in an allowed Thread could still receive content from other mail the
-connection can read. Requiring the person's own earlier message keeps a stranger's
-first email from opening that path. The permission sets no limit on the number of
-messages.
+connection can read. Requiring the person's own earlier message keeps a stranger who
+starts a new Thread from opening that path. It does not stop someone who joins a Thread
+the person has already written in: they become a participant like any other. The
+permission sets no limit on the number of messages.
 
 Apple Shortcuts follow the same recipient scopes, checks and holds with their own
 grant on each device

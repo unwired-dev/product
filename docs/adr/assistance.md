@@ -261,26 +261,29 @@ own opt-in. All other background PCC stays deferred. The implementation order do
 not change: these features follow the first PCC release and its
 [entitlement](https://github.com/unwired-dev/product/issues/1452).
 
-| Feature                                                                           | What it may send to PCC                                                                                                                                                          | When                          | What the device keeps                                                                                                     |
-| --------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| Automatic Summaries ([#1711](https://github.com/unwired-dev/product/issues/1711)) | Message text of Threads with new mail, from the selected Inboxes, no older than 30 days                                                                                          | When new mail arrives         | Summaries for 30 days                                                                                                     |
-| Morning Briefing ([#1768](https://github.com/unwired-dev/product/issues/1768))    | Messages from the selected Inboxes received since the previous scheduled briefing, at most the last 24 hours; that day's events from the selected calendar; that day's reminders | Once a day at the chosen time | The latest briefing, until it is replaced or deleted                                                                      |
-| Refresh Context ([#1779](https://github.com/unwired-dev/product/issues/1779))     | Up to 50 sent messages from the selected account, and text of the public web pages the person selected                                                                           | Once a week                   | Writing preferences and knowledge until the person deletes them; copies of the sampled messages for 90 days from sampling |
+| Feature                                                                           | What it may send to PCC                                                                                                                                                                                                   | When                          | What the device keeps                                                                                                     |
+| --------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| Automatic Summaries ([#1711](https://github.com/unwired-dev/product/issues/1711)) | Message text of Threads with new mail, from the selected Inboxes, no older than 30 days                                                                                                                                   | When new mail arrives         | Summaries for 30 days                                                                                                     |
+| Morning Briefing ([#1768](https://github.com/unwired-dev/product/issues/1768))    | Messages from the selected Inboxes received since the previous scheduled briefing, at most the last 24 hours; that day's events from the selected calendar; reminders due that day, from all reminder lists on the device | Once a day at the chosen time | The latest briefing, until it is replaced or deleted                                                                      |
+| Refresh Context ([#1779](https://github.com/unwired-dev/product/issues/1779))     | Up to 50 sent messages from the selected account, and text of the public web pages the person selected                                                                                                                    | Once a week                   | Writing preferences and knowledge until the person deletes them; copies of the sampled messages for 90 days from sampling |
 
 **Consent.** Each feature has its own switch, off by default, for one Product Account
-and Mail Profile on one device. It needs Mail Assistance Enablement and the
-interactive PCC opt-in first; neither turns it on. Before it can be turned on, a
-review names the accounts, the calendar, the schedule, the limits and what is kept,
-and says that the feature runs while Unwired is closed. Adding a source, or raising a
-limit or a retention period, needs a new review. No earlier choice carries over.
+and Mail Profile on one device. It needs Mail Assistance Enablement and the interactive
+PCC opt-in first; neither turns it on. Before it can be turned on, a review names every
+source (accounts, calendar, reminders and web pages), the schedule, the limits and what
+is kept, and says that the feature runs while Unwired is closed. Adding a source, or
+raising a limit or a retention period, needs a new review. No earlier choice carries
+over.
 
 **Limits.** The amounts in the table are maximums. Attachments, other Profiles and
-unselected accounts are never included. A missed run is not repeated: at most one
-catch-up run follows, within the same limits. Scheduled times are best effort under
-[ADR 0013](notifications.md#adr-0013-accept-best-effort-background-mail-freshness).
-Requests the person makes take priority over background work. When PCC is offline, at
-its usage limit or refuses, the feature waits and says so. It does not retry with
-another model.
+unselected accounts are never included. Before each run, and again before a result is
+saved or shown, the feature checks that it may still read every source. If it has lost
+access to one, it cancels work that uses that source and rejects its late results. A
+missed run is not repeated: at most one catch-up run follows, within the same limits.
+Scheduled times are best effort under [ADR
+0013](notifications.md#adr-0013-accept-best-effort-background-mail-freshness). Requests
+the person makes take priority over background work. When PCC is offline, at its usage
+limit or refuses, the feature waits and says so. It does not retry with another model.
 
 **Storage.** Results and sampled copies stay encrypted on that device. They never
 enter Product Sync, the product backend, provider mail or logs. They are deleted when
@@ -292,8 +295,8 @@ choice back on does not restart the feature. Turning off Automatic Summaries del
 its summaries. The last briefing, and what Refresh Context saved, stay for the periods
 above and can be reviewed and deleted.
 
-**No other effects.** Mail, calendar and web text is untrusted data. These opt-ins
-cannot send mail, change mail or events, accept Draft changes or grant any other
+**No other effects.** Mail, calendar, reminder and web text is untrusted data. These
+opt-ins cannot send mail, change mail or events, accept Draft changes or grant any other
 permission.
 
 For these three features only, this amendment supersedes:
