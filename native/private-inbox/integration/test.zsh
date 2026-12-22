@@ -38,13 +38,23 @@ imap_server=''
 smtp_server=''
 dispose_device() {
   [[ -n "$owned_device" ]] || return 0
-  $stage_runner shutdown 30 0 xcrun simctl shutdown "$owned_device" ||
+  # Split the time through minute 56, leaving four minutes for process stops,
+  # DerivedData cleanup and shell overhead. Cap each simctl call at five minutes.
+  local outcome=0 limit=$(( (verification_limit + 360 - SECONDS) / 2 ))
+  (( limit <= 300 )) || limit=300
+  if ! $stage_runner "shutdown-$attempt" "$limit" 0 xcrun simctl shutdown "$owned_device"; then
     print -u2 'Failed to shut down the storage simulator. Attempting deletion.'
-  $stage_runner delete 30 0 xcrun simctl delete "$owned_device" || {
+    # Deletion can recover an already stopped device, but cannot prove a
+    # timed-out shutdown command and its descendants are gone.
+    grep -Eq " shutdown-$attempt (exited |process group stopped)" "$UNWIRED_STORAGE_PROBE/progress.log" || outcome=1
+  fi
+  if ! $stage_runner delete "$limit" 0 xcrun simctl delete "$owned_device"; then
     print -u2 "Failed to delete the storage simulator $owned_device"
-    return 1
-  }
+    outcome=1
+  fi
+  # The exit trap must not spend the disposal budget again after a failed retry setup.
   owned_device=''
+  return "$outcome"
 }
 cleanup() {
   local outcome=$?
@@ -110,11 +120,29 @@ for attempt in 1 2; do
 done
 print 'Built the storage suite'
 
-lost_destination() {
-  # Xcode can lose the booted UDID before starting the suite.
-  grep -Fq 'xcodebuild: error: Unable to find a device matching the provided destination specifier:' "$log" &&
-    grep -Fq "id:$owned_device }" "$log" &&
-    ! grep -Eq 'Test run started|Test Case .* started' "$log"
+retryable_session() {
+  # Swift Testing prints the run banner even when it selects zero tests.
+  # Recheck the final log for individual starts and unfinished runs.
+  awk -v result="$result" '
+    /Test Case .* started/ { exit 1 }
+    /◇ Test .* started/ && !/◇ Test run started/ { exit 1 }
+    /Test run started/ { unfinished = 1 }
+    /Test run with 0 tests .*passed/ && result == 0 { unfinished = 0 }
+    END { if (unfinished) exit 1 }
+  ' "$log" || return 1
+  if (( result == 124 )); then
+    # Preserve the watchdog status even if cleanup failed. Only positive
+    # confirmation that the old group is gone permits reusing the build.
+    grep -Fq " test-$attempt process group stopped" "$UNWIRED_STORAGE_PROBE/progress.log"
+    return
+  fi
+  (( result == 0 )) && return 0
+  grep -Fq " test-$attempt exited " "$UNWIRED_STORAGE_PROBE/progress.log" || return 1
+  if grep -Fq 'xcodebuild: error: Unable to find a device matching the provided destination specifier:' "$log" &&
+    grep -Fq "id:$owned_device }" "$log"; then
+    return 0
+  fi
+  grep -Eqi 'testmanagerd.*(socket.*(missing|not found|failed|unavailable)|failed to (connect|establish)|connection.*(invalid|interrupted|lost))|CoreSimulator.*(disconnected|connection.*invalid|service.*invalid)' "$log"
 }
 
 simulator() {
@@ -181,14 +209,10 @@ for attempt in 1 2; do
     print "Private Inbox integration evidence: $UNWIRED_STORAGE_PROBE"
     exit 0
   fi
-  # Exit 124 is reserved for a watchdog expiry before tests started.
-  if [[ "$platform" != macos && "$attempt" == 1 ]] && (( SECONDS < verification_limit )) && {
-      (( result == 0 )) || lost_destination ||
-        { (( result == 124 )) && ! grep -Eq 'Test run started|Test Case .* started|◇ Test .* started' "$log"; } ||
-        grep -Eqi 'testmanagerd.*(socket.*(missing|not found|failed|unavailable)|failed to (connect|establish)|connection.*(invalid|interrupted|lost))|CoreSimulator.*(disconnected|connection.*invalid|service.*invalid)' "$log"
-    }; then
+  if [[ "$platform" != macos && "$attempt" == 1 ]] && (( SECONDS < verification_limit )) && retryable_session; then
+    dispose_device || exit 1
+    (( SECONDS < verification_limit )) || exit 1
     print -u2 'Storage test infrastructure failure. Retrying once on a fresh simulator.'
-    dispose_device
     continue
   fi
   tail -60 "$log" >&2

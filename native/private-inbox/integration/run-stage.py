@@ -25,18 +25,39 @@ def record(event):
 
 
 def stop_group(process):
-    # The leader can exit on TERM while a descendant keeps the result bundle open.
+    # Keep the leader unreaped until the last signal so its PID cannot be
+    # reused for another group. Descendants can outlive a leader that took TERM.
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        try:
+            os.killpg(process.pid, sig)
+        except ProcessLookupError:
+            break
+        except OSError as error:
+            record(f"cleanup {sig.name} failed: {type(error).__name__}")
+        if sig == signal.SIGTERM:
+            time.sleep(2)
+
+    # Darwin can deny a signal to an exiting group. Reap the leader and
+    # verify absence separately. After wait, never send a real signal again.
+    end = time.monotonic() + 5
     try:
-        os.killpg(process.pid, signal.SIGTERM)
-        end = time.monotonic() + 2
-        while time.monotonic() < end:
-            process.poll()
+        process.wait(timeout=5)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        record(f"cleanup unconfirmed waiting for leader: {type(error).__name__}")
+        return
+    reported = False
+    while time.monotonic() < end:
+        try:
             os.killpg(process.pid, 0)
-            time.sleep(0.05)
-        os.killpg(process.pid, signal.SIGKILL)
-    except ProcessLookupError:
-        pass
-    process.wait(timeout=5)
+        except ProcessLookupError:
+            record("process group stopped")
+            return
+        except OSError as error:
+            if not reported:
+                record(f"cleanup group check failed: {type(error).__name__}")
+                reported = True
+        time.sleep(0.05)
+    record("cleanup unconfirmed for process group")
 
 
 def interrupt(signum, frame):
