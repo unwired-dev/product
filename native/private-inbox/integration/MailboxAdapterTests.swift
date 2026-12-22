@@ -195,6 +195,10 @@ extension PrivateInboxTests {
     #expect(address == google.address && exported.document == document)
     let missing = try await adapter.exportBody(id: "101")
     #expect(missing == nil)
+    // On-device categorization reads and saves without asking the server anything.
+    #expect(try await adapter.categories().document == nil)
+    #expect(try await adapter.commitCategories("{}", expectedRevision: 0) == 1)
+    #expect(try await adapter.categories().document == "{}")
     #expect(queries.withLock { $0 } == beforeExport)
     google.subject = "second-mailbox"
     _ = try await store.authorizeGmail(chooseAccount: true)

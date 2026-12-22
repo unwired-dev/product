@@ -586,7 +586,7 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
   let window = try SearchCoordinator(
     account: first.scope.account, profile: "personal",
     workers: [worker, revoked.worker()])
-  let inbox = MailView.folder(connection: "a", name: "INBOX")
+  let inbox = MailboxSelection.folder(connection: "a", name: "INBOX")
   let row = try #require(try await window.project(inbox).rows.first)
   try await window.select([row.id])
   await #expect(throws: MailboxFailure.deviceRevoked) { try await window.project(.inboxes) }
@@ -894,7 +894,7 @@ func closingDuringPeerOpenStillRevokesOtherWindows() async throws {
   await worker.close(inbox)
   let window = try SearchCoordinator(
     account: store.scope.account, profile: "personal", workers: [worker])
-  let view = MailView.folder(connection: store.scope.connection.id, name: folder)
+  let view = MailboxSelection.folder(connection: store.scope.connection.id, name: folder)
   #expect(try await window.project(view, query: "is:unread").rows.map(\.message.id) == ["1"])
   #expect(try await window.project(.unified(.all), query: "is:unread").rows.isEmpty)
   await window.close()
@@ -1225,9 +1225,14 @@ func closingDuringPeerOpenStillRevokesOtherWindows() async throws {
         folders: ["INBOX", "SENT", "ARCHIVE"].map { .init(folder: $0, history: history) }))
     _ = try await store.commit(
       document: state.encoded(over: nil), expectedRevision: store.read().revision)
+    _ = try await store.commitCategories(
+      #"{"version":1,"since":"2026","messages":{},"pages":[],"moved":{}}"#, expectedRevision: 0)
     let window = try SearchCoordinator(
       account: store.scope.account, profile: "personal", workers: [worker])
     let search = try await window.project(.inboxes, query: "Trip")
+    // Mail that left is not categorized, before or after its change is folded.
+    await worker.categorize()
+    #expect(try await !#require(store.categories().document).contains("gone"))
     #expect(search.rows.isEmpty && search.coverage.first?.complete == true)
     let trash = try await window.project(.unified(.trash))
     #expect(trash.coverage.first?.folders == ["TRASH"] && trash.coverage.first?.complete == false)
@@ -1235,6 +1240,8 @@ func closingDuringPeerOpenStillRevokesOtherWindows() async throws {
     let folded = try JSONDecoder().decode(
       InboxState.self, from: Data(try #require(await store.read().document).utf8))
     #expect(folded.graphHistory?.folders.first?.history.changes.isEmpty == true)
+    await worker.categorize()
+    #expect(try await !#require(store.categories().document).contains("gone"))
     #expect(try await window.project(.inboxes, query: "Trip").rows.isEmpty)
     await window.close()
     await store.close()
@@ -1429,7 +1436,7 @@ func closingDuringPeerOpenStillRevokesOtherWindows() async throws {
   let local = MailCollections(a, profile: "personal", workers: workers)
   let remote = MailCollections(b, profile: "personal", workers: workers)
   let work = MailCollections(a, profile: "work", workers: workers)
-  let view = MailView.folder(connection: "one", name: "INBOX")
+  let view = MailboxSelection.folder(connection: "one", name: "INBOX")
   try await local.save(name: "Travel", query: " Café ", view: view)
   let original = try #require(try await local.searches().first)
   #expect(original.pending && original.query == " Café " && original.view == view)

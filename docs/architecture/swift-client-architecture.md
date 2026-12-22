@@ -681,6 +681,46 @@ lists retain their existing presentation. [Window and scheduler traces](../../na
 exercise the shared adapter, including repeated message IDs, Profile changes,
 storage recovery and one Archive effect across two windows.
 
+#### Categories and Mail Views
+
+After each synchronization, history download and opened folder, the worker [categorizes](../../native/mail-client/Sources/MailEngine/Categorization/CategoryAssignments.swift)
+saved mail received since the connection's first one began. Earlier mail stays
+Uncategorized, as do Drafts, sent mail, Spam and Trash. The pass covers the saved
+windows and each history page once, so mail in a folder nobody opened is included. The
+[rules](../../native/mail-client/Sources/MailEngine/Categorization/RuleClassifier.swift)
+behind [ADR 0007](../adr/categories.md#adr-0007-classification-engine-interface)
+read the sender, subject, preview and whether a mailing-list header is present, in
+English and Czech. When those are not enough they read a body that is already saved.
+No body is fetched and no server is asked, not even for the device check that opening a
+body makes. Such a message is tried again after a body is saved. IMAP rows
+have no preview and the vault saves no IMAP bodies, so more of that mail stays
+Uncategorized.
+
+The [Category file](../private-inbox-storage.md#gmail-mailbox-cache) keeps System
+Categorization, added Categories and removed Categories apart for each message. A
+later pass never changes a message that has an entry, and `SearchCoordinator.correct`
+records only the Categories the person changed from what the row showed. A write that
+loses a conflict is applied again to the document that won, where a removal the person
+had not seen wins over adding that Category. Each synchronization reads the file again
+to show another process's corrections. An unreadable file is reported in the
+connection's coverage as `categoryFailure` and is never replaced. An IMAP
+message is named by its folder and UID, so copies with one Message-ID stay apart. Its
+Categories follow a move that the server confirmed with a new UID, as does a correction
+made on a row that had not caught up. When that UID is
+missing, or another client moved the message out of the Inbox, a correction follows it to
+the only saved copy with its Message-ID outside the Inbox.
+Private Sync does not carry Categories yet.
+
+[MailViews](../../native/mail-client/Sources/MailEngine/Queries/MailViews.swift) holds
+the ordered views and Important's Categories. Filter the window's projection with
+`filtered(by:in:)` and keep requesting pages while the end of the list is visible,
+because an older page can add a match. For the counts, call
+`SearchCoordinator.savedMail` and then `unreadThreads(in:)`, so scrolling does not
+change them. That call reads every saved page of both history passes, so make it after changes settle. When
+a connection's coverage is incomplete, its count is not a total. Keep the selected
+view in the window, start on `.all` and pass it through `resolved` when the
+configuration changes. `MailboxSelection` is the mailbox scope, not a Mail View.
+
 #### Aggregation workload
 
 Run the 250-Thread workload separately from the other tests. It reads five
@@ -1902,19 +1942,20 @@ Implement the following as **feature folders within one target**. Each row
 names the code to write and the behavior to carry forward. Internal services
 can call each other without exporting their storage models to UI code.
 
-| Folder         | Build                                                     | Maintained behavior to preserve                                                                                                                                                       |
-| -------------- | --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Session/`     | `SessionCoordinator`, `AccountSession`                    | [Registration](../../packages/mail-core/src/registration-flow.ts), [linking](linked-sign-in.md), mailbox consent, restore, sign-out and [pending account removal](account-removal.md) |
-| `PrivateSync/` | `TrustCoordinator`, `SyncCoordinator`, `ProfileDirectory` | [Enrollment, recovery, rotation, revocation](private-product-sync.md), sealed record merging and Profile ownership                                                                    |
-| `Providers/`   | `GmailReader`, `GraphReader`, `IMAPReader`                | Provider-specific request planning, validated page decoding, cursor recovery, mutations, capabilities and Sent evidence                                                               |
-| `Mailbox/`     | `MailboxWorker`, `ActionQueue`, `ReadScheduler`           | [Local-first Inbox](../../packages/mail-core/src/inbox-store.ts), incremental commits, history, bounded loads, optimistic actions and Undo                                            |
-| `Queries/`     | `MailboxProjection`, `SearchCoordinator`                  | Unified views, scoped Threads, saved searches, pins, offline coverage and provider search                                                                                             |
-| `Reader/`      | `MessageLoader`, `ResourcePolicy`                         | Body cache, consent, link inspection, remote images, attachment admission, invitations and unsubscribe                                                                                |
-| `Composition/` | `DraftRepository`, `DraftSession`                         | [Draft lifecycle](../drafts.md), autosave, conflict preservation, recipients, replies, signatures, templates and assets                                                               |
-| `Delivery/`    | `OutboxProcessor`, `DeliveryReconciler`                   | [Atomic admission](outbox.md), Undo deadlines, claims, submission, reconciliation and Sent filing                                                                                     |
-| `Background/`  | `RefreshCoordinator`, `NotificationPolicy`                | Coalesced wakes, [arrival rules](new-mail-notifications.md), actions, badges and reminders                                                                                            |
-| `Preferences/` | `PreferenceStore`, `ReportingPolicy`                      | Account, Profile and device preferences, blocked senders, [consent and reporting](telemetry.md)                                                                                       |
-| `Assistance/`  | `AssistanceSession`                                       | [Bounded local input](../message-summaries.md), availability, cancellation, Draft assistance and [translation](message-translation.md)                                                |
+| Folder            | Build                                                     | Maintained behavior to preserve                                                                                                                                                       |
+| ----------------- | --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Session/`        | `SessionCoordinator`, `AccountSession`                    | [Registration](../../packages/mail-core/src/registration-flow.ts), [linking](linked-sign-in.md), mailbox consent, restore, sign-out and [pending account removal](account-removal.md) |
+| `PrivateSync/`    | `TrustCoordinator`, `SyncCoordinator`, `ProfileDirectory` | [Enrollment, recovery, rotation, revocation](private-product-sync.md), sealed record merging and Profile ownership                                                                    |
+| `Providers/`      | `GmailReader`, `GraphReader`, `IMAPReader`                | Provider-specific request planning, validated page decoding, cursor recovery, mutations, capabilities and Sent evidence                                                               |
+| `Mailbox/`        | `MailboxWorker`, `ActionQueue`, `ReadScheduler`           | [Local-first Inbox](../../packages/mail-core/src/inbox-store.ts), incremental commits, history, bounded loads, optimistic actions and Undo                                            |
+| `Queries/`        | `MailboxProjection`, `SearchCoordinator`                  | Unified views, scoped Threads, saved searches, pins, offline coverage and provider search                                                                                             |
+| `Categorization/` | `RuleClassifier`, `CategoryAssignments`                   | [On-device System Categorization](#categories-and-mail-views), New-Mail-Only Categorization and User Overrides                                                                        |
+| `Reader/`         | `MessageLoader`, `ResourcePolicy`                         | Body cache, consent, link inspection, remote images, attachment admission, invitations and unsubscribe                                                                                |
+| `Composition/`    | `DraftRepository`, `DraftSession`                         | [Draft lifecycle](../drafts.md), autosave, conflict preservation, recipients, replies, signatures, templates and assets                                                               |
+| `Delivery/`       | `OutboxProcessor`, `DeliveryReconciler`                   | [Atomic admission](outbox.md), Undo deadlines, claims, submission, reconciliation and Sent filing                                                                                     |
+| `Background/`     | `RefreshCoordinator`, `NotificationPolicy`                | Coalesced wakes, [arrival rules](new-mail-notifications.md), actions, badges and reminders                                                                                            |
+| `Preferences/`    | `PreferenceStore`, `ReportingPolicy`                      | Account, Profile and device preferences, blocked senders, [consent and reporting](telemetry.md)                                                                                       |
+| `Assistance/`     | `AssistanceSession`                                       | [Bounded local input](../message-summaries.md), availability, cancellation, Draft assistance and [translation](message-translation.md)                                                |
 
 Provider readers are not interchangeable transports. Gmail advances a history
 ID and backfill checkpoint; Graph follows validated delta links; IMAP maintains

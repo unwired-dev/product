@@ -209,6 +209,20 @@ extension AppleMailbox: WritableBodyStore {
   }
 }
 
+extension AppleMailbox: CategoryStore {
+  public func categories() async throws(MailboxFailure) -> (revision: Int, document: String?) {
+    do { return try await access.categories() } catch { throw failure(error) }
+  }
+
+  public func commitCategories(_ document: String, expectedRevision: Int)
+    async throws(MailboxFailure) -> Int
+  {
+    do {
+      return try await access.commitCategories(document, expectedRevision: expectedRevision)
+    } catch { throw failure(error) }
+  }
+}
+
 extension AppleMailbox: IMAPTransport {
   public func closeIMAP(_ session: IMAPSession.ID) async {
     await access.closeIMAP(session.rawValue)

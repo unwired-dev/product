@@ -33,7 +33,7 @@ public actor SearchCoordinator {
     case older(MailboxProjection.Page)
   }
 
-  private var view: MailView = .inboxes
+  private var view: MailboxSelection = .inboxes
   private var observer: AsyncStream<Update>.Continuation?
   private var refreshes = [UUID: CheckedContinuation<Void, Never>]()
   private let workers: [MailboxWorker]
@@ -130,13 +130,14 @@ public actor SearchCoordinator {
     return source
   }
 
-  private func includes(_ worker: MailboxWorker, in view: MailView) -> Bool {
+  private func includes(_ worker: MailboxWorker, in view: MailboxSelection) -> Bool {
     if case .folder(let connection, _) = view { return worker.scope.connection.id == connection }
     return true
   }
 
   private func localMail(
-    _ view: MailView, source: Source, filter: SavedQuery?, pins: Set<MailboxProjection.PinID>,
+    _ view: MailboxSelection, source: Source, filter: SavedQuery?,
+    pins: Set<MailboxProjection.PinID>,
     token: UUID, pages: Int = 0, previous: MailboxProjection? = nil,
     openResult: @MainActor @Sendable () -> MailboxProjection.ID? = { nil }
   ) async throws -> MailboxProjection {
@@ -172,7 +173,7 @@ public actor SearchCoordinator {
 
   /// Publish saved matches before starting provider work. An older search never publishes over a newer one.
   public func project(
-    _ view: MailView, query: String = "", online: Bool = false,
+    _ view: MailboxSelection, query: String = "", online: Bool = false,
     pins: Set<MailboxProjection.PinID> = [],
     saved: @Sendable (MailboxProjection) -> Void = { _ in }
   ) async throws -> MailboxProjection {
@@ -253,6 +254,34 @@ public actor SearchCoordinator {
     result.online.sort(by: MailboxProjection.Row.newer)
     current = result
     return result
+  }
+
+  /// All saved mail of a view, whatever the window's list has revealed, so that scrolling does not
+  /// change a Mail View's count. It reads every saved page: call it once changes settle, not per
+  /// row. Coverage says which connections are missing or still downloading history.
+  public func savedMail(_ view: MailboxSelection, pins: Set<MailboxProjection.PinID> = [])
+    async throws -> MailboxProjection
+  {
+    let token = request
+    var parts = [MailboxProjection]()
+    for worker in workers where includes(worker, in: view) {
+      do {
+        let source = try await open(worker, token: token)
+        parts.append(
+          try await localMail(
+            view, source: source, filter: nil, pins: pins, token: token, pages: .max))
+      } catch MailboxFailure.deviceRevoked {
+        throw await revoke()
+      } catch MailboxFailure.conflict {
+        throw MailboxFailure.conflict
+      } catch {
+        try check(token)
+        parts.append(
+          .init(failure: error as? MailboxFailure ?? .unavailable, scope: worker.scope))
+      }
+    }
+    try check(token)
+    return MailboxProjection(parts: parts, subscription: token, pages: 0)
   }
 
   public func reader(_ id: MailboxProjection.ID) async throws -> ReaderBody {
@@ -490,6 +519,12 @@ public actor SearchCoordinator {
     return row.source.searchRevision != nil
   }
 
+  /// Applies the Categories a person chose for a message as one User Override. It reaches no
+  /// provider, so it also applies while the mailbox is offline.
+  public func correct(_ id: MailboxProjection.ID, to categories: Set<SystemCategory>) async throws {
+    try await read(id) { try await $0.correct($1, to: categories, in: $2) }
+  }
+
   public func canUndo() async -> Bool {
     if let moved {
       guard !closed, let source = sources[moved.scope] else { return false }
@@ -620,7 +655,7 @@ extension SearchCoordinator {
   package func showOlder(_ page: MailboxProjection.Page) { observer?.yield(.older(page)) }
 
   package func observe(
-    _ view: MailView, pins: Set<MailboxProjection.PinID>, query: String = "",
+    _ view: MailboxSelection, pins: Set<MailboxProjection.PinID>, query: String = "",
     initialPages: Int = 0, observeRecovery: Bool = false,
     openResult: @MainActor @Sendable () -> MailboxProjection.ID?,
     show: @MainActor @Sendable (MailboxProjection, Bool) -> Void

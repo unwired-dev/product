@@ -59,7 +59,7 @@ extension MailboxWorker {
 
   /// One revision for the requested windows, history, overlays and saved bodies.
   func saved(
-    _ view: MailView, in inbox: Inbox, query: SavedQuery?, pins: Set<String>,
+    _ view: MailboxSelection, in inbox: Inbox, query: SavedQuery?, pins: Set<String>,
     pages: Int = 0, previous: MailboxProjection? = nil, byConversation: Bool = false,
     only match: (id: String, thread: Bool)? = nil
   ) async throws
@@ -68,7 +68,8 @@ extension MailboxWorker {
     let (base, state, initial) = try await savedState(view, in: inbox)
     var coverage = initial
     if coverage.dropped && query != nil { throw MailboxFailure.invalidated }
-    let scan = query != nil || view == .pins
+    // Without a page limit, count both passes and the changes the list cannot scroll to yet.
+    let scan = query != nil || view == .pins || pages == .max
     coverage.revision = base.revision.number
     coverage.revealed = scan ? coverage.pages : min(coverage.pages, pages)
     var departed: String?
@@ -110,7 +111,7 @@ extension MailboxWorker {
         guard query.matches(message, body: body) else { continue }
       }
       var entry = MailboxProjection.Row(
-        row, scope: scope, profile: owner.profile, savedBody: available)
+        categorized(row), scope: scope, profile: owner.profile, savedBody: available)
       if query?.unreadOnly == true || match != nil {
         entry.readerRevision = row.searchRevision
       }
@@ -128,7 +129,7 @@ extension MailboxWorker {
     return found.rows.min(by: MailboxProjection.Row.newer)
   }
 
-  private func matching(
+  func matching(
     _ id: String, thread: Bool, in rows: [String: Row], imap: IMAPState?, departed: String?,
     coverage: MailboxProjection.Coverage
   ) -> [String: Row] {

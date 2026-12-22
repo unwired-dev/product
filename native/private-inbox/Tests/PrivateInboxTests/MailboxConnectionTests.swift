@@ -403,6 +403,54 @@ extension PrivateInboxTests {
         id: "new") == nil)
   }
 
+  // Categories are sealed beside their mailbox under their own revision, so mail commits neither
+  // rewrite nor conflict with them, and removing the connection removes them.
+  @Test func categoriesStaySealedAndLeaveWithTheirConnection() throws {
+    let service = "dev.unwired.private-inbox.tests.\(UUID().uuidString)"
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer {
+      try? DeviceKeychain(service: service + ".database").remove("encryption-key")
+      try? FileManager.default.removeItem(at: directory)
+    }
+    let cache = PrivateInboxStore(directory: directory, service: service)
+    let first = MailboxConnection.id(subject: "synthetic-first")
+    let second = MailboxConnection.id(subject: "synthetic-second")
+    func write(_ document: String, to connection: String, over revision: Int) throws -> Int {
+      try cache.writeCategories(
+        connection: connection, address: "me@example.invalid", subject: "synthetic",
+        expectedRevision: revision, document: document)
+    }
+    func read(_ connection: String, subject: String = "synthetic") throws -> String? {
+      try cache.readCategories(
+        connection: connection, address: "me@example.invalid", subject: subject
+      ).document
+    }
+    #expect(try write("system:flights", to: first, over: 0) == 1)
+    #expect(try write("system:people", to: second, over: 0) == 1)
+    _ = try cache.commitMailbox(
+      connection: first, address: "me@example.invalid", subject: "synthetic", expectedRevision: 0,
+      document: "{}")
+    #expect(throws: PrivateInboxError.conflict) { try write("stale", to: first, over: 0) }
+    #expect(try read(first) == "system:flights")
+    #expect(try read(first, subject: "synthetic-other-account") == nil)
+
+    let files = [first, second].map {
+      directory.appending(path: "mailboxes/\($0)/categories.enc")
+    }
+    #expect(try Data(contentsOf: files[0]).range(of: Data("flights".utf8)) == nil)
+    // Bytes sealed for another purpose cannot stand in for Categories.
+    let sealed = try Data(contentsOf: files[1])
+    try Data(contentsOf: directory.appending(path: "mailboxes/\(first)/mailbox.enc"))
+      .write(to: files[1])
+    #expect(throws: PrivateInboxError.invalidStore) { try read(second) }
+    try sealed.write(to: files[1])
+
+    try cache.removeMailbox(connection: first)
+    #expect(!FileManager.default.fileExists(atPath: files[0].path))
+    #expect(try read(first) == nil)
+    #expect(try read(second) == "system:people")
+  }
+
   // Legacy adoption keeps bodies already saved for the connection. How connections from before
   // epochs converge and stay fenced moved to TypeScript: "converges connections from before epochs
   // on the legacy epoch and fences later incarnations" in packages/mail-core/test/product-sync.test.ts.

@@ -3,7 +3,7 @@
   import MailEngine
   import SwiftUI
 
-  extension MailView.Role {
+  extension MailboxSelection.Role {
     var titleKey: String {
       switch self {
       case .sent: "mailboxes.sent"
@@ -146,7 +146,8 @@
               SidebarRow(
                 destination: .pins, symbol: "pin",
                 title: catalog.text("mailboxes.pins")))
-            ForEach([MailView.Role.sent, .archive, .all, .spam, .trash], id: \.self) { role in
+            ForEach([MailboxSelection.Role.sent, .archive, .all, .spam, .trash], id: \.self) {
+              role in
               row(
                 SidebarRow(
                   destination: .unified(role), symbol: role.symbol,

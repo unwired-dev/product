@@ -10,6 +10,9 @@ public actor MailboxWorker {
     var folder: String?
     var searchRevision: Int?
     var source: (segment: String?, original: InboxMessage)?
+    // The Categories this row shows, which a correction is made against.
+    var assignment = CategoryAssignments.Assignment()
+    var categories: Set<SystemCategory> { assignment.categories }
 
     func current(in state: InboxState) -> InboxMessage? {
       // A message moving to another connection has left every view of this one.
@@ -112,11 +115,20 @@ public actor MailboxWorker {
   // A pilot's scripted provider answers no listing or history, so its seeded views stand in.
   private let readsOpenedViews: Bool
   private let categoryEdits = WaitLine()
+  // Message Categories, saved apart from the mailbox document. Nil until they are read.
+  var assignments: (revision: Int, value: CategoryAssignments)?
+  let assignmentChanges = WaitLine()
+  var categoryFailure: MailboxFailure?
+  // New mail whose Category needs a body this device has not saved, and the history pages that
+  // hold it, until another body is saved.
+  var awaitingBody = Set<String>()
+  private(set) var bodySaves = 0
+  var searchedForMoves = Set<String>()
   private var historyRun = GraphReader.HistoryRun()
   let owner: MailboxOwner
   private let now: @Sendable () -> Int64
   private var windows: [UUID: AsyncStream<Snapshot>.Continuation] = [:]
-  private var shownViews = [UUID: MailView]()
+  private var shownViews = [UUID: MailboxSelection]()
   private let viewOpenings = WaitLine()
   private var bodyObservers = [UUID: @Sendable () -> Void]()
   private var searches = [UUID: UUID]()
@@ -294,6 +306,7 @@ public actor MailboxWorker {
 
   public func open(profile: String) async throws -> Inbox {
     guard profile == owner.profile else { throw MailboxFailure.invalidated }
+    await loadCategories()
     let (document, state) = try await read(displayOnly: true)
     try Task.checkCancellation()
     let id = UUID()
@@ -305,7 +318,7 @@ public actor MailboxWorker {
     return Inbox(id: id, snapshots: stream)
   }
 
-  private func coverage(_ state: InboxState, cacheOnly: Bool, view: MailView = .inboxes)
+  func coverage(_ state: InboxState, cacheOnly: Bool, view: MailboxSelection = .inboxes)
     -> MailboxProjection.Coverage
   {
     let choices = imap?.transport.imapChoices ?? [:]
@@ -343,6 +356,7 @@ public actor MailboxWorker {
     result.paused = paused || gmailPause != nil
     result.refreshing = refreshing
     result.syncFailure = reportedFailure
+    result.categoryFailure = categoryFailure
     (result.canArchive, result.canTrash, result.canSpam) = moves(state.imap)
     if let folders = state.imap?.folders.resolving(choices) {
       result.protectedFolders = Set(
@@ -357,7 +371,7 @@ public actor MailboxWorker {
   private func sectionFolders(_ state: InboxState, choices: [String: String]) -> [GmailLabel] {
     guard let folders = state.imap?.folders.resolving(choices) else { return state.labels ?? [] }
     // Favorites lists these. All Mail lists many folders, and none when one is the server's \All.
-    let unified = [MailView.Role.sent, .archive, .spam, .trash].flatMap {
+    let unified = [MailboxSelection.Role.sent, .archive, .spam, .trash].flatMap {
       state.route(.unified($0), roles: [], choices: choices)
     }
     return folders.filter { folder in
@@ -428,6 +442,8 @@ public actor MailboxWorker {
   }
 
   private func bodiesChanged() {
+    awaitingBody = []
+    bodySaves += 1
     // Admission may evict other bodies without changing the mailbox revision.
     for changed in bodyObservers.values { changed() }
   }
@@ -440,7 +456,7 @@ public actor MailboxWorker {
     }
   }
 
-  func savedState(_ view: MailView, in inbox: Inbox) async throws -> (
+  func savedState(_ view: MailboxSelection, in inbox: Inbox) async throws -> (
     MailboxDocument, InboxState, MailboxProjection.Coverage
   ) {
     let (base, state) = try await read(displayOnly: true)
@@ -502,7 +518,7 @@ public actor MailboxWorker {
         Snapshot(
           revision: revision,
           rows: visible.map { row in
-            Row(window: id, message: row, imap: inbox?.first { $0.id == row.id })
+            categorized(Row(window: id, message: row, imap: inbox?.first { $0.id == row.id }))
           },
           pending: progress.pending,
           blocked: progress.changes.first?.token,
@@ -578,7 +594,7 @@ public actor MailboxWorker {
     let revision: MailboxRevision
     if let files {
       guard let store = mailbox as? any GmailHistoryStore,
-        let names = state.imap?.names ?? state.graphHistory?.names ?? state.history?.names
+        let names = state.historyNames
       else {
         throw MailboxFailure.unavailable
       }
@@ -894,7 +910,7 @@ public actor MailboxWorker {
     return changes
   }
 
-  private func publishRecovery() {
+  func republish() {
     guard !windows.isEmpty, let published else { return }
     publish(
       published, revision: .init(scope: scope, number: latest.revision), cacheOnly: latest.cacheOnly
@@ -907,10 +923,10 @@ public actor MailboxWorker {
     let intent = blockedMove.flatMap { $0.token == id ? UUID(uuidString: $0.id) : nil }
     recovering[id] = .init(action: action, intent: intent ?? id)
     failedRetries.remove(id)
-    publishRecovery()
+    republish()
     defer {
       recovering[id] = nil
-      publishRecovery()
+      republish()
     }
     do {
       try await ActionQueue.shared.drain(self, recovery: (id, action))
@@ -1133,6 +1149,7 @@ public actor MailboxWorker {
   private func synchronize(automatic: Bool = false) async throws {
     try checkGmailLimit(automatic: automatic)
     let previous = gmailPause?.id
+    await loadCategories(beginning: timestamp())
     do { try await synchronizeMailbox() } catch MailboxFailure.gmailLimit(let until) {
       pauseGmail(until: until)
       if !automatic && !windows.isEmpty { _ = await savedInbox() }
@@ -1155,11 +1172,16 @@ public actor MailboxWorker {
       completedSync()
       if recovering && !windows.isEmpty { _ = await savedInbox() }
     }
+    await categorize()
+  }
+
+  func timestamp() -> String {
+    Date(timeIntervalSince1970: Double(now()) / 1000).ISO8601Format(
+      .init(includingFractionalSeconds: true))
   }
 
   private func synchronizeMailbox() async throws {
-    let started = Date(timeIntervalSince1970: Double(now()) / 1000).ISO8601Format(
-      .init(includingFractionalSeconds: true))
+    let started = timestamp()
     if let imap {
       settled.removeAll()
       failedFolders.removeAll()
@@ -1226,6 +1248,7 @@ public actor MailboxWorker {
       let more = try await download()
       endGmailPause(previous)
       if !more && !paused { completedSync(backfill: true) }
+      if !more { await categorize() }
       if previous != nil && !windows.isEmpty { _ = await savedInbox() }
       return more
     } catch {
@@ -1353,9 +1376,10 @@ public actor MailboxWorker {
       guard message.inView(graph == nil ? "ALL_MAIL" : folder), !state.moving(row.id) else {
         return nil
       }
-      return Row(
-        window: inbox.id, message: message, folder: graph == nil ? nil : folder,
-        source: (segment, row))
+      return categorized(
+        Row(
+          window: inbox.id, message: message, folder: graph == nil ? nil : folder,
+          source: (segment, row)))
     }
   }
 }
@@ -1606,6 +1630,7 @@ extension MailboxWorker {
         try await synchronizeIMAP(
           imap, folder: label,
           started: Date().ISO8601Format(.init(includingFractionalSeconds: true)))
+        await categorize()
       }
       guard let current = try await read(displayOnly: true).1.imap,
         let cache = current.cache(label),
@@ -1621,7 +1646,7 @@ extension MailboxWorker {
       else { throw MailboxFailure.unavailable }
       return view.messages.map(state.project).filter { $0.inView(label) && !state.moving($0.id) }
         .map {
-          Row(window: inbox.id, message: $0, folder: label)
+          categorized(Row(window: inbox.id, message: $0, folder: label))
         }
     }
     guard let graph, windows[inbox.id] != nil, GraphReader.valid(label), label != "INBOX",
@@ -1630,16 +1655,19 @@ extension MailboxWorker {
     else { throw MailboxFailure.invalidated }
     shownViews[inbox.id] = .folder(connection: scope.connection.id, name: label)
     let (base, _) = try await read(displayOnly: true)
-    if !base.cacheOnly { try await synchronizeGraph(graph, started: "", requested: label) }
+    if !base.cacheOnly {
+      try await synchronizeGraph(graph, started: "", requested: label)
+      await categorize()
+    }
     let (_, state) = try await read(displayOnly: true)
     guard windows[inbox.id] != nil, let view = state.views?.first(where: { $0.label == label })
     else { throw MailboxFailure.unavailable }
     return view.messages.map(state.project).filter { $0.inView(label) }.map {
-      Row(window: inbox.id, message: $0, folder: label)
+      categorized(Row(window: inbox.id, message: $0, folder: label))
     }
   }
 
-  func retainUnified(_ role: MailView.Role, in inbox: Inbox) {
+  func retainUnified(_ role: MailboxSelection.Role, in inbox: Inbox) {
     guard imap == nil, windows[inbox.id] != nil else { return }
     shownViews[inbox.id] = .unified(role)
   }
@@ -1680,7 +1708,7 @@ extension MailboxWorker {
   // reads free to join a refresh already under way.
   private func selectView(_ label: String, in inbox: Inbox) async throws -> Bool {
     guard windows[inbox.id] != nil, label != "INBOX" else { throw MailboxFailure.invalidated }
-    let view = MailView.folder(connection: scope.connection.id, name: label)
+    let view = MailboxSelection.folder(connection: scope.connection.id, name: label)
     shownViews[inbox.id] = view
     return try await viewOpenings.run {
       let (base, saved, coverage) = try await savedState(view, in: inbox)
@@ -1757,7 +1785,8 @@ extension MailboxWorker {
     searchLimited = results.limited
     return (
       results.rows.filter { !state.moving($0.id) }.map {
-        Row(window: inbox.id, message: state.project($0), searchRevision: base.revision.number)
+        categorized(
+          Row(window: inbox.id, message: state.project($0), searchRevision: base.revision.number))
       },
       results.limited
     )
@@ -1840,9 +1869,10 @@ extension MailboxWorker {
   ) -> [Row] {
     rows.compactMap { original in
       guard let message = state.visible([original]).first else { return nil }
-      return Row(
-        window: inbox.id, message: message, imap: original, folder: original.folder,
-        searchRevision: revision)
+      return categorized(
+        Row(
+          window: inbox.id, message: message, imap: original, folder: original.folder,
+          searchRevision: revision))
     }
   }
 
@@ -1920,6 +1950,7 @@ extension MailboxWorker {
           }
           movedInto.remove(folder)
         }
+        await categorize()
         return
       }
       // Only a fresh send saves its attempt first. A head already stopped is only reconciled.

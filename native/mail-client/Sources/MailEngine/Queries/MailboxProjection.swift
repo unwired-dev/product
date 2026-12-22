@@ -2,7 +2,7 @@ import Foundation
 import MailDomain
 
 /// The view stored by profile-windows.ts. A missing connection must never widen a saved query.
-public enum MailView: Sendable, Equatable {
+public enum MailboxSelection: Sendable, Equatable {
   public enum Role: String, Sendable, Codable {
     case sent = "SENT"
     case archive = "ARCHIVE"
@@ -46,6 +46,7 @@ public struct MailboxProjection: Sendable {
     /// Held messages and is:unread results keep their reader current across mailbox commits.
     package internal(set) var readerRevision: Int?
     let source: MailboxWorker.Row
+    public var categories: Set<SystemCategory> { source.categories }
     /// The folder or label this row was listed from, when its view names one.
     package var folder: String? { source.folder ?? source.imap?.folder }
 
@@ -90,6 +91,8 @@ public struct MailboxProjection: Sendable {
     public internal(set) var paused = false
     public internal(set) var refreshing = false
     public internal(set) var syncFailure: MailboxFailure?
+    /// Why saved Categories could not be read or saved. Category views may then miss mail.
+    public internal(set) var categoryFailure: MailboxFailure?
     var downloading = false
     var pages = 0
     var revision: Int?
@@ -136,7 +139,7 @@ public struct MailboxProjection: Sendable {
 
 extension InboxState {
   // Resolve roles from provider evidence only. A virtual IMAP folder may also contain Junk.
-  func route(_ view: MailView, roles: Set<String>, choices: [String: String]) -> [String] {
+  func route(_ view: MailboxSelection, roles: Set<String>, choices: [String: String]) -> [String] {
     let folders = imap?.folders.resolving(choices).filter(\.selectable)
     let custom = (labels ?? []).map(\.id)
     let graphViews = roles.union((views ?? []).map(\.label)).union(

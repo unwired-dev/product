@@ -573,6 +573,27 @@ extension RegistrationStore {
     return ["document": document ?? NSNull()]
   }
 
+  func readCategories(connection: String, address: String, generation: String) async throws
+    -> (revision: Int, document: String?)
+  {
+    try await bodyWork(
+      connection: connection, address: address, generation: generation, verified: false
+    ) { try $0.readCategories(connection: connection, address: address, subject: $1) }
+  }
+
+  // A correction reaches no provider, so it is also saved while the mailbox is cache-only.
+  func writeCategories(
+    connection: String, address: String, generation: String, expectedRevision: Int, document: String
+  ) async throws -> Int {
+    try await bodyWork(
+      connection: connection, address: address, generation: generation, verified: false
+    ) {
+      try $0.writeCategories(
+        connection: connection, address: address, subject: $1, expectedRevision: expectedRevision,
+        document: document)
+    }
+  }
+
   // The connection's Google account, when the caller's mailbox is still the open one. Saved
   // bodies open in cache-only mode; storing and pruning need the verified mailbox.
   private func bodyOwner(connection id: String, address: String, generation: String, verified: Bool)
