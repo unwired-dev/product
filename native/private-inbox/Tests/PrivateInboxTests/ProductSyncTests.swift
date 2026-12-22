@@ -758,14 +758,15 @@ extension PrivateInboxTests {
   }
 
   enum Finder: CaseIterable {
-    case thePull, theAnswerToThePull, aReadDuringThePull, aReadThePullWaitsFor
+    case thePull, theAnswerToThePull, theAnswerDuringASignIn, aReadDuringThePull
+    case aReadThePullWaitsFor
   }
   enum Purge: CaseIterable {
     case isLockedOut, failsBeforeAccessEnds, failsAfterAccessEnds, succeeds
   }
 
   // Once a purge has dropped mailbox access, no later read can discover the removal again.
-  @Test(arguments: Finder.allCases, Purge.allCases)
+  @Test(.timeLimit(.minutes(1)), arguments: Finder.allCases, Purge.allCases)
   @MainActor func categorySyncReportsARemovedDevice(found by: Finder, purge: Purge) async throws {
     let keychain = RecordingKeychain()
     // Keeps no copy, as on a locked iPhone.
@@ -793,7 +794,8 @@ extension PrivateInboxTests {
     let id = try #require(try store.load()?.connections.first?.id)
     try store.recordMailboxChanges(
       connections: [["id": id, "epoch": "first", "published": true]], settledRemovals: [])
-    let mailbox = try SessionVault(store).mailbox(
+    let vault = SessionVault(store)
+    let mailbox = try vault.mailbox(
       account: account, connection: id, profile: "default")
     backend.revoked.insert(try #require(try store.load()?.product?.trustedDeviceId))
     switch purge {
@@ -827,6 +829,18 @@ extension PrivateInboxTests {
         lockDevice()
       }
       startPull()
+    case .theAnswerDuringASignIn:
+      let revoked = backend.revoked
+      backend.revoked = []
+      backend.beforeGet = {
+        backend.revoked = revoked
+        lockDevice()
+        try vault.beginCommand()
+      }
+      startPull()
+      // The windows close while the prompt still holds registration.
+      #expect(await closes(on: mailbox.revocations()))
+      vault.endCommand()
     case .aReadDuringThePull:
       backend.duringRevocationCheck = {
         backend.duringRevocationCheck = lockDevice
