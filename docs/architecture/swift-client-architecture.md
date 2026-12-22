@@ -1736,7 +1736,7 @@ that another client had already moved out. Move to Inbox from Trash moves one
 message and offers none. Both exclude Drafts, including on replay, and report a
 permanent refusal to the initiating window. On iPhone and iPad, which list only
 the Inbox, they appear in the reader when a notification opens such mail. On iPhone the
-reader then closes, so that the toast with Undo shows. Microsoft must report an Inbox
+reader then closes, which for Not Spam shows the toast with Undo. Microsoft must report an Inbox
 folder and IMAP must support moves
 ([#845](https://github.com/unwired-dev/product/issues/845)).
 IMAP keeps a copied message pending while deletion of its source is uncertain.

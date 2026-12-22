@@ -1163,7 +1163,8 @@ func closingDuringPeerOpenStillRevokesOtherWindows() async throws {
 
 @Test(arguments: [true, false]) func gmailNotSpamUndoReturnsTheThreadToSpam(sent: Bool) async throws
 {
-  let gmail = Gmail(count: 1)
+  let gmail = Gmail(count: 2)
+  await gmail.groupThreads()
   let worker = await gmail.worker()
   try await worker.refresh()
   let window = try SearchCoordinator(
@@ -1179,15 +1180,17 @@ func closingDuringPeerOpenStillRevokesOtherWindows() async throws {
   #expect(try await window.apply(.restore).hasUndo)
   if sent {
     #expect(try await window.reconnect().isEmpty)
-    #expect(await gmail.state("1").contains("INBOX"))
+    for id in ["1", "2"] { #expect(await gmail.state(id).contains("INBOX")) }
   }
-  #expect(try await window.undo().changed == 1)
+  #expect(try await window.undo().changed == 2)
   #expect(await !window.canUndo())
   #expect(try await window.project(.inboxes).rows.isEmpty)
   #expect(try await window.reconnect().isEmpty)
-  #expect(await gmail.state("1").contains("SPAM"))
-  #expect(await !gmail.state("1").contains("INBOX"))
-  #expect(await gmail.effects == effects + (sent ? 2 : 0))
+  for id in ["1", "2"] {
+    let labels = await gmail.state(id)
+    #expect(labels.contains("SPAM") && !labels.contains("INBOX"))
+  }
+  #expect(await gmail.effects == effects + (sent ? 4 : 0))
   await window.close()
 }
 
@@ -1681,9 +1684,12 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
 
   await store.moves(false)
   try await worker.refresh(allowBackfill: { false })
+  let reopened = try await worker.open(profile: "personal")
+  _ = try await worker.folder(folder, in: reopened)
+  await worker.close(reopened)
   let still = try SearchCoordinator(
     account: store.scope.account, profile: "personal", workers: [worker])
-  let other = try #require(try await still.project(.inboxes).rows.first)
+  let other = try #require(try await still.project(.unified(role)).rows.first)
   try await still.select([other.id])
   #expect(await !still.offers(.restore))
   await still.close()
