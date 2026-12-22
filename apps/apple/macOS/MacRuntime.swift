@@ -232,6 +232,7 @@ import Observation
             readOnOpen: reading.readOnOpen
           ) {
             session.activate()
+            await refresh.retry(worker.scope.connection.id)
           }
         }
         // Drafts from removed mailboxes still belong to the Default Profile.

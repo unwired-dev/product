@@ -1,0 +1,128 @@
+#if os(macOS)
+  import MailEngine
+  import SwiftUI
+
+  extension MacInbox {
+    var syncRows: [SyncRow] { model.syncRows(connections) }
+    var syncSummary: SyncSummary? { SyncSummary(model.syncStatus, catalog: catalog) }
+
+    /// Sync Status above the search bar, centered over the list.
+    public func syncStatus(readerWidth: CGFloat) -> some View {
+      MacSyncStatus(inbox: self)
+        .frame(maxWidth: .infinity)
+        .padding(.leading, sidebarShown ? 252 : 0).padding(.trailing, readerWidth)
+        .id(ObjectIdentifier(model))
+    }
+  }
+
+  private struct MacSyncStatus: View {
+    let inbox: MacInbox
+    @State private var waited = false
+    @State private var details = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+      let status = inbox.outgoing?.folder == nil ? inbox.syncSummary : nil
+      // The shown sidebar reports Gmail's pause in the capsule's place.
+      let said = status.flatMap {
+        switch $0.kind {
+        case .progress: waited || !inbox.model.asking.isEmpty ? $0 : nil
+        case .attention: $0
+        case .paused: inbox.sidebarShown ? nil : $0
+        }
+      }
+      VStack(spacing: 0) {
+        if let said {
+          let failing = inbox.syncRows.filter {
+            $0.coverage.failing && ($0.coverage.gmailDeadline ?? .now) <= .now
+          }
+          Group {
+            if said.kind == .paused {
+              MacPausedStatus(said: said, catalog: inbox.catalog, sidebar: false) { details = true }
+                .padding(.horizontal, MailSpacing.l).frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+              SyncCapsuleContent(
+                said: said, catalog: inbox.catalog,
+                tryAgain: failing.isEmpty
+                  ? nil : { Task { await inbox.model.tryAgain(failing) } },
+                showDetails: { details = true })
+            }
+          }
+          .frame(maxWidth: 300).modifier(MacControlGlass())
+          .syncDetails(inbox, shown: $details, edge: .top)
+          // 12pt above the toast, or above Search, whose bar has 16pt of its own.
+          .padding(.bottom, inbox.showsToast ? MailSpacing.m : -MailSpacing.xs)
+          .transition(.syncCapsule(reduceMotion: reduceMotion))
+        }
+      }
+      .animation(.easeOut(duration: 0.2), value: said == nil)
+      .syncProgress(status, waited: $waited)
+      .announcing(status, inbox.catalog)
+      .onChange(of: said == nil) { if said == nil { details = false } }
+    }
+  }
+
+  /// Gmail's pause at the sidebar's foot, which opens Sync Status beside the sidebar.
+  struct MacSyncWarning: View {
+    let inbox: MacInbox
+    let colors: MailColors
+    @State private var details = false
+
+    var body: some View {
+      let said = inbox.syncSummary.flatMap { $0.kind == .paused ? $0 : nil }
+      VStack(spacing: 0) {
+        if let said {
+          MacPausedStatus(said: said, catalog: inbox.catalog, sidebar: true) { details = true }
+            .padding(.horizontal, MailSpacing.s)
+            .background(
+              details ? colors.control : .clear, in: .rect(cornerRadius: MailRadius.control)
+            )
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.bottom, MailSpacing.xs)
+        }
+      }
+      .syncDetails(inbox, shown: $details, edge: .trailing)
+      .onChange(of: said == nil) { if said == nil { details = false } }
+    }
+  }
+
+  private struct MacPausedStatus: View {
+    let said: SyncSummary
+    let catalog: InterfaceCatalog
+    let sidebar: Bool
+    let showDetails: () -> Void
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+      let colors = MailColors(scheme: scheme)
+      Button(action: showDetails) {
+        HStack(spacing: sidebar ? 6 : MailSpacing.s) {
+          Image(systemName: "clock").font(.system(size: sidebar ? 13 : 16))
+            .foregroundStyle(colors.warning)
+          Text(said.label).foregroundStyle(colors.primary)
+          if let detail = said.detail { Text(detail).foregroundStyle(colors.secondary) }
+        }
+        .font(sidebar ? .callout : .body).lineLimit(1)
+        .frame(minHeight: sidebar ? 25 : 37).contentShape(.rect)
+      }
+      .buttonStyle(.plain)
+      .accessibilityLabel(said.spoken(catalog))
+      .accessibilityHint(catalog.text("syncStatus.showDetails"))
+    }
+  }
+
+  extension View {
+    /// The details beside or above this view, in the system's popover.
+    fileprivate func syncDetails(_ inbox: MacInbox, shown: Binding<Bool>, edge: Edge) -> some View {
+      popover(isPresented: shown, arrowEdge: edge) {
+        let rows = inbox.syncRows
+        SyncPopover {
+          SyncDetails(rows: rows, catalog: inbox.catalog) { row in
+            Task { await inbox.model.tryAgain([row]) }
+          }
+        }
+        .frame(width: SyncDetails.paused(rows) ? 320 : 340)
+      }
+    }
+  }
+#endif

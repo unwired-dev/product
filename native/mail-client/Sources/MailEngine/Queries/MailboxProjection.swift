@@ -91,6 +91,10 @@ public struct MailboxProjection: Sendable {
     public internal(set) var paused = false
     public internal(set) var refreshing = false
     public internal(set) var syncFailure: MailboxFailure?
+    /// How many times Gmail's usage limit stopped this mailbox today, for its status text.
+    public internal(set) var limits = 0
+    /// When the Inbox last finished synchronizing.
+    public internal(set) var synchronizedAt: Date?
     /// Why saved Categories could not be read or saved. Category views may then miss mail.
     public internal(set) var categoryFailure: MailboxFailure?
     var downloading = false
@@ -185,6 +189,31 @@ extension InboxState {
   }
 }
 
+extension MailboxProjection.Coverage {
+  /// What synchronization is doing for one connection. A failure replaces progress.
+  package enum Sync: Equatable {
+    case current, checking, downloading, limited(until: Int64?), refused, failed
+    case unreadable(MailboxFailure)
+  }
+
+  package var sync: Sync {
+    if let failure { return .unreadable(failure) }
+    if !failedFolders.isEmpty { return .failed }
+    switch syncFailure {
+    case .gmailLimit(let until): return .limited(until: until)
+    case .authorizationRequired: return .refused
+    case .some: return .failed
+    case nil:
+      return paused ? .failed : downloading ? .downloading : refreshing ? .checking : .current
+    }
+  }
+
+  /// One a person asked to synchronize again is checking until that attempt ends.
+  package func sync(asking: Set<MailboxScope>) -> Sync {
+    asking.contains(scope) && sync != .downloading ? .checking : sync
+  }
+}
+
 extension MailboxProjection {
   package func canTrash(_ row: Row) -> Bool { removalSource(row)?.canTrash == true }
   package func canSpam(_ row: Row) -> Bool { removalSource(row)?.canSpam == true }
@@ -245,26 +274,29 @@ extension MailboxProjection {
     case attention(count: Int)
   }
 
+  public var syncStatus: SyncStatus { syncStatus(asking: []) }
+
   /// Only the connections in this projection participate. Count a connection once,
-  /// even if a failed storage read hides a previous Gmail pause.
-  public var syncStatus: SyncStatus {
+  /// even if a failed storage read hides a previous Gmail pause. One a person asked to
+  /// synchronize again counts as updating until that attempt ends.
+  package func syncStatus(asking: Set<MailboxScope>) -> SyncStatus {
     var failures = 0, limits = 0, updating = 0
     var until: Int64?
     var downloaded = 0.0, total = 0.0
     for item in coverage {
-      if item.failure != nil || !item.failedFolders.isEmpty {
-        failures += 1
-      } else if case .gmailLimit(let deadline) = item.syncFailure {
+      switch item.sync(asking: asking) {
+      case .unreadable, .refused, .failed: failures += 1
+      case .limited(let deadline):
         limits += 1
         until = deadline
-      } else if item.syncFailure != nil || item.paused {
-        failures += 1
-      } else if item.refreshing || item.downloading {
+      case .checking: updating += 1
+      case .downloading:
         updating += 1
-        if item.downloading, let size = item.total, size > 0 {
+        if let size = item.total, size > 0 {
           downloaded += Double(min(item.downloaded, size))
           total += Double(size)
         }
+      case .current: break
       }
     }
     if failures > 0 { return .attention(count: failures + limits) }

@@ -673,12 +673,25 @@ either sequence. A refused grant ends the pause and needs attention.
 The local delay stays out of the displayed status. A superseded storage read retries once
 and leaves newer rows visible if commits continue to overtake it.
 
-The maintained mobile summary can hide a storage failure beside a Gmail
-pause. The Swift hosts follow the documented rule above. The iPhone toolbar,
-iPad sheet or popover and Mac sidebar placement remain host concerns for
-[#4290](https://github.com/unwired-dev/product/issues/4290) and
-[#4291](https://github.com/unwired-dev/product/issues/4291). The pilot
-lists retain their existing presentation. [Window and scheduler traces](../../native/mail-client/Tests/MailClientTests/QueryTests.swift)
+The Swift Mac, iPhone and iPad hosts show that summary in the capsule and its
+details ([#845](https://github.com/unwired-dev/product/issues/845)), with these
+differences from the maintained clients:
+
+- The maintained mobile summary can hide a storage failure beside a Gmail
+  pause. The Swift hosts follow the documented rule above.
+- The details are plain rows. They become an inset group with bold titles and
+  green checkmarks while Gmail pauses a shown connection, as the frames draw them.
+- On Mac the details open in the system popover, which has an arrow.
+- At the accessibility text sizes **Try Again** moves below its text, and iPhone's
+  paused capsule sits above the search bar instead of in Filter's place.
+- A refused grant on Mac offers **Try Again**. On iPhone and iPad it offers the
+  authorization instead, which opens Email Accounts in Settings.
+
+A pull, **Refresh** (⌘R) and **Try Again** call `InboxModel.synchronize`. It asks
+the chosen connections at once, skips those waiting for a time that Gmail named,
+and counts the rest as updating until their attempt ends. Each connection's host
+closure calls `RefreshCoordinator.retry`, which runs one manual pass and one step
+of a history pass that stopped. [Window and scheduler traces](../../native/mail-client/Tests/MailClientTests/QueryTests.swift)
 exercise the shared adapter, including repeated message IDs, Profile changes,
 storage recovery and one Archive effect across two windows.
 

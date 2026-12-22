@@ -30,12 +30,33 @@ import Observation
   @Observable final class Notices { var actionRejected = false }
   var notices = Notices()
   var actionFailed: Bool { notices.actionRejected || failed || snapshot?.needsAttention == true }
-  #if os(macOS)
-    var otherFailure: Bool {
-      if case .attention = snapshot?.syncStatus { return true }
-      return notices.actionRejected || failed || snapshot?.recoveryUnavailable == true
-    }
+  /// A failure that neither Sync Status nor a blocked change's own notice shows.
+  var otherFailure: Bool {
+    notices.actionRejected || failed || snapshot?.recoveryUnavailable == true
+  }
 
+  /// The mailboxes a person asked to synchronize again. They count as updating until that ends.
+  private(set) var asking = Set<MailboxScope>()
+  var syncStatus: MailboxProjection.SyncStatus { snapshot?.syncStatus(asking: asking) ?? .idle }
+
+  /// Asks each mailbox at once, except those that Gmail told to wait until a time.
+  func synchronize(_ connections: [InboxConnection]) async {
+    let waiting = snapshot?.coverage.filter { ($0.gmailDeadline ?? .distantPast) > .now }
+    let asked = connections.filter { connection in
+      connection.id.map { !asking.contains($0) } != false
+        && waiting?.contains { $0.scope == connection.id } != true
+    }
+    asking.formUnion(asked.compactMap { $0.id })
+    let requests = asked.map { connection in
+      Task {
+        await connection.reconnect()
+        if let id = connection.id { asking.remove(id) }
+      }
+    }
+    for request in requests { await request.value }
+  }
+
+  #if os(macOS)
     private(set) var recoveryReturns = 0
 
     var recoverySources: [MailboxProjection.Coverage] {
@@ -461,10 +482,9 @@ import Observation
       reset()
       await active?.close()
     }
-    for connection in connections where scopes.contains(connection.worker.scope) {
-      await connection.reconnect()
-      if changed { try? await connection.worker.reconnect() }
-    }
+    let visible = connections.filter { scopes.contains($0.worker.scope) }
+    await synchronize(visible)
+    if changed { for connection in visible { try? await connection.worker.reconnect() } }
     if !changed, window === active { await reconnect() }
     return changed && !Task.isCancelled && window == nil
   }
@@ -472,7 +492,11 @@ import Observation
   private func refresh(_ window: SearchCoordinator) async {
     do {
       let failures = try await window.reconnect()
-      if self.window === window && !failures.isEmpty { failed = true }
+      // Sync Status already shows a mailbox that could not be reached.
+      let reached = failures.keys.filter { scope in
+        snapshot?.coverage.contains { $0.scope == scope && $0.failing } != true
+      }
+      if self.window === window && !reached.isEmpty { failed = true }
     } catch {
       if self.window === window { failed = true }
     }

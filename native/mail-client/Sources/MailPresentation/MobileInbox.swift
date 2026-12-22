@@ -55,6 +55,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
     @Environment(\.horizontalSizeClass) private var size
     @Environment(\.scenePhase) private var phase
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.dynamicTypeSize) private var type
     @SceneStorage("mailbox") private var mailbox: String?
     @SceneStorage("unifiedProfile") private var unifiedProfile: String?
     @SceneStorage("reader") private var reader: String?
@@ -89,13 +90,19 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
       let diameter: CGFloat = compact ? 48 : 46
       let fieldWidth: CGFloat = 460
       let colors = MailColors(scheme: scheme)
-      let filtered = scene.filtering && !scene.searching
+      // On iPhone, Gmail's pause takes Filter's place.
+      let paused = scene.syncSummary.flatMap {
+        compact && !type.isAccessibilitySize && $0.kind == .paused ? $0 : nil
+      }
+      let filtered = (scene.filtering || paused != nil) && !scene.searching
       let spacing: CGFloat = compact ? MailSpacing.m : MailSpacing.s
       // Center Search alone, or the summary and Search together when filtering.
       let beforeSearch = scene.searching ? 0 : filterWidth + spacing
       let leading = (windowWidth - fieldWidth) / 2 - (filtered ? beforeSearch / 2 : beforeSearch)
       return HStack(spacing: spacing) {
-        if !scene.searching {
+        if !scene.searching, let paused {
+          PausedCapsule(scene: scene, said: paused, compact: true)
+        } else if !scene.searching {
           FilterControl(scene: scene, compact: compact)
             .onGeometryChange(for: CGFloat.self) {
               $0.size.width
@@ -198,6 +205,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
             || (scene.composer == nil && (size != .compact || scene.inbox.selection == nil))
         {
           VStack(spacing: 0) {
+            MobileSyncStatus(scene: scene, compact: size == .compact).zIndex(1)
             // Above the search bar's background fade, which reaches up behind it.
             ChangeToast(model: scene.inbox, catalog: scene.catalog, mobile: scene).zIndex(1)
             searchBar

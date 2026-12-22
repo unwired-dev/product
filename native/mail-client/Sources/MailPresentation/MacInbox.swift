@@ -279,8 +279,11 @@
     public var showZoom: () -> Void = {}
 
     /// The last change with any Undo it has, which Edit ▸ Undo (⌘Z) also runs.
+    var showsToast: Bool {
+      (allows(.undo) || model.confirmsRestore) && outgoing?.folder == nil
+    }
     @ViewBuilder public func changeToast(colors: MailColors) -> some View {
-      if allows(.undo) || model.confirmsRestore, outgoing?.folder == nil {
+      if showsToast {
         HStack(spacing: 26) {
           ChangeLabel(change: model.lastChange, catalog: catalog)
             .labelReservedIconWidth(22).labelIconToTitleSpacing(10).font(.title3).lineLimit(1)
@@ -712,7 +715,7 @@
       guard allows(.refresh) else { return }
       let current = model
       let selected = destination.scope == nil ? Array(connections.dropFirst()) : [listed]
-      for connection in selected { await connection.reconnect() }
+      await current.synchronize(selected)
       if model === current { await current.reconnect() }
     }
 
@@ -813,6 +816,7 @@
 
     func sidebarActions(colors: MailColors) -> some View {
       VStack(alignment: .leading, spacing: 6) {
+        MacSyncWarning(inbox: self, colors: colors)
         colors.separator.frame(height: 1)
         outgoing?.sidebar(colors: colors)
         Button(action: settings) {

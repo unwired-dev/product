@@ -122,7 +122,7 @@ Graphite neutrals with a single warm seal.
 | Destructive hover fill | `status/destructive-hover-bg`   | Hovered destructive secondary button fill                                       |
 | Destructive press fill | `status/destructive-pressed-bg` | Pressed destructive secondary button fill                                       |
 | Destructive menu fill  | `status/destructive-menu-fill`  | Highlighted destructive menu item fill with white text                          |
-| Success                | `status/success`                | Mac Sync Status: a connection that is up to date                                |
+| Success                | `status/success`                | Sync Status: a connection that is up to date                                    |
 
 Contrast (WCAG 2.x, AA is 4.5:1 for text and 3:1 for non-text):
 

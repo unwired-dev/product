@@ -390,6 +390,98 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   #expect(await runtime.handleWake(.foreground) == .synchronized)
 }
 
+@Test(.timeLimit(.minutes(1))) @MainActor func tryAgainWaitsOnlyForATimeGmailNamed() async throws {
+  let store = Gmail(count: 1)
+  let worker = MailboxWorker(mailbox: store, profile: "personal", now: { 0 })
+  try await worker.refresh()
+  let vault = DeliveryFixture()
+  let runtime = RefreshCoordinator(
+    outbox: vault.reopen(), workers: [worker],
+    hold: { _ in false }, release: {}, route: { _ in nil }, reconcile: { _ in })
+  defer { runtime.retire() }
+  let id = store.scope.connection.id
+  let connection = InboxConnection(address: "mara@novak.cz", worker: worker) {
+    await runtime.retry(id)
+  }
+  let list = InboxModel(workers: [worker])
+  let browsing = Task { await list.observe(profile: "personal") }
+  defer { browsing.cancel() }
+  try await waitFor { list.syncStatus == .idle }
+
+  // A wait that Gmail did not name holds back automatic work only.
+  await store.failLabels(.init(status: 429, body: ""))
+  #expect(await runtime.handleWake(.foreground) == .failed)
+  try await waitFor { list.syncStatus == .paused(count: 1, until: nil) }
+  var reads = await store.labelReads
+  #expect(await runtime.handleWake(.background) == .failed)
+  #expect(await store.labelReads == reads)
+  await list.synchronize([connection])
+  #expect(await store.labelReads == reads + 1)
+  try await waitFor { list.snapshot?.coverage.first?.limits == 2 }
+
+  // The mailbox counts as updating while the attempt runs.
+  let (gate, release) = AsyncStream.makeStream(of: Void.self)
+  defer { release.finish() }
+  await store.failLabels(nil)
+  await store.beforeLabels { for await _ in gate {} }
+  let attempt = Task { await list.synchronize([connection]) }
+  try await waitFor { list.syncStatus == .updating(count: 1, percent: nil) }
+  release.finish()
+  await attempt.value
+  try await waitFor { list.syncStatus == .idle }
+  #expect(list.asking.isEmpty && list.snapshot?.coverage.first?.synchronizedAt != nil)
+
+  // Gmail's own time holds back a person's attempt too.
+  await store.failLabels(
+    .init(status: 429, body: #"{"error":{"message":"Retry after 2100-01-01T00:00:00Z"}}"#))
+  await list.synchronize([connection])
+  try await waitFor { list.syncStatus == .paused(count: 1, until: 4_102_444_800_000) }
+  reads = await store.labelReads
+  await list.synchronize([connection])
+  await runtime.retry(id)
+  #expect(await store.labelReads == reads)
+}
+
+@Test @MainActor func syncStatusSaysWhatEachMailboxNeeds() throws {
+  let defaults = try #require(UserDefaults(suiteName: UUID().uuidString))
+  let directory = URL(filePath: #filePath).deletingLastPathComponent()
+    .appending(path: "../../../../packages/localization/catalogs.bundle")
+  let catalog = InterfaceCatalog(directory: directory, defaults: defaults, preferred: { ["en"] })
+  let until = Date(timeIntervalSince1970: 1_893_456_000)
+  let deadline = Int64(1_893_456_000_000)
+
+  let progress = SyncSummary(.updating(count: 2, percent: 64), catalog: catalog)
+  #expect(progress?.label == "Updating 2 accounts · 64%")
+  let paused = SyncSummary(.paused(count: 1, until: deadline), catalog: catalog)
+  #expect(paused?.label == "Gmail paused" && paused?.detail == "until \(catalog.clock(until))")
+  #expect(SyncSummary(.idle, catalog: catalog) == nil)
+
+  let store = Gmail(count: 1)
+  let worker = MailboxWorker(mailbox: store, profile: "personal")
+  func status(_ change: (inout MailboxProjection.Coverage) -> Void) -> String {
+    var coverage = MailboxProjection.Coverage(scope: store.scope)
+    change(&coverage)
+    let connection = InboxConnection(address: "mara@novak.cz", worker: worker) {}
+    return SyncRow(connection: connection, coverage: coverage, sync: coverage.sync)
+      .status(catalog, brief: true) { _ in "just now" }
+  }
+  #expect(
+    status { $0.syncFailure = .gmailLimit(until: deadline) }
+      == "Limited by Gmail until \(catalog.clock(until))")
+  #expect(
+    status {
+      $0.syncFailure = .gmailLimit(until: nil)
+      $0.limits = 3
+    }.hasPrefix("Limited by Gmail, 3rd time today."))
+  #expect(
+    status {
+      $0.downloading = true
+      $0.downloaded = 12480
+      $0.total = 19500
+    } == "Downloading history · \(catalog.number(12480)) of \(catalog.number(19500)) messages")
+  #expect(status { $0.synchronizedAt = until } == "Up to date · just now")
+}
+
 @Test func backfillWaitSurvivesSuccessfulInboxRefresh() async throws {
   let store = Gmail(count: 1)
   let clock = Mutex<Int64>(0)

@@ -178,6 +178,17 @@ import MailDomain
     return await finishWake(result)
   }
 
+  /// One attempt for a person's pull or Try Again, which also resumes a history pass that stopped.
+  public func retry(_ id: MailboxScope.Connection.ID) async {
+    guard !retired, let worker = workers.first(where: { $0.scope.connection.id == id }) else {
+      return
+    }
+    let result = await refresh(worker, manual: true).value
+    if active, observers[.backfill(id)] == nil { _ = try? await worker.backfillStep() }
+    _ = await finishWake(result)
+    if active { observe() }
+  }
+
   private func finishWake(_ result: Result) async -> Result {
     guard !retired, !Task.isCancelled else { return .failed }
     await refreshReminderPreferences()
@@ -186,7 +197,9 @@ import MailDomain
     return Task.isCancelled ? .failed : result
   }
 
-  private func refresh(_ worker: MailboxWorker, signal: Signal? = nil) -> Task<Result, Never> {
+  private func refresh(_ worker: MailboxWorker, signal: Signal? = nil, manual: Bool = false)
+    -> Task<Result, Never>
+  {
     let scope = worker.scope
     let id = scope.connection.id
     // A provider signal can follow the last committed page. Polls just join the pass.
@@ -208,7 +221,7 @@ import MailDomain
         status.syncFailure = nil
         progress[id] = status
         do {
-          try await worker.scheduledRefresh()
+          try await worker.scheduledRefresh(manual: manual)
         } catch {
           if pendingSignal[id] == nil {
             progress[id]?.syncFailure = error as? MailboxFailure ?? .unavailable

@@ -159,6 +159,8 @@ public actor MailboxWorker {
   // private to automatic work and must never be shown as Gmail's deadline.
   private var gmailPause: (until: Int64?, retryAt: Int64, id: UUID)?
   private var gmailDelay: Int64 = 0
+  // Kept in memory only, for the status text.
+  private var gmailLimits = (day: Date.distantPast, count: 0)
   private var limitedBackfill = false
   private var limitedQueue = false
 
@@ -174,6 +176,8 @@ public actor MailboxWorker {
     if let current = gmailPause?.until, current > time, current >= (named ?? time) { return }
     gmailDelay = min(1_800_000, max(60_000, gmailDelay * 2))
     gmailPause = (named, named ?? (time + gmailDelay), UUID())
+    let day = Calendar.current.startOfDay(for: Date(timeIntervalSince1970: Double(time) / 1000))
+    gmailLimits = (day, gmailLimits.day == day ? gmailLimits.count + 1 : 1)
   }
 
   private func endGmailPause(_ previous: UUID?) {
@@ -372,6 +376,12 @@ public actor MailboxWorker {
     result.paused = paused || gmailPause != nil
     result.refreshing = refreshing
     result.syncFailure = reportedFailure
+    result.limits = gmailLimits.count
+    let synchronizedAt =
+      state.imap.map { $0.cache("INBOX")?.synchronizedAt } ?? state.synchronizedAt
+    result.synchronizedAt = synchronizedAt.flatMap {
+      try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse($0)
+    }
     result.categoryFailure = categoryFailure
     (result.canArchive, result.canTrash, result.canSpam, result.canRestore) = moves(state.imap)
     if let folders = state.imap?.folders.resolving(choices) {
@@ -1197,12 +1207,13 @@ public actor MailboxWorker {
   }
 
   // The account scheduler owns the pass. Publish its state to all subscribed windows.
-  func scheduledRefresh() async throws {
-    try checkGmailLimit(automatic: true)
+  // A person's attempt can come before a wait that Gmail did not name.
+  func scheduledRefresh(manual: Bool = false) async throws {
+    try checkGmailLimit(automatic: !manual)
     refreshing = true
     if !windows.isEmpty { _ = await savedInbox() }
     do {
-      try await reads.refresh { try await self.synchronize(automatic: true) }
+      try await reads.refresh { try await self.synchronize(automatic: !manual) }
       try Task.checkCancellation()
       try await reconnect()
       syncFailure = nil

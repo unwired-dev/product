@@ -279,6 +279,9 @@ struct InboxFilter: Equatable {
   var filter = InboxFilter()
   var filtering = false
   var editingFilters = false
+  /// Whether Sync Status shows its details. They stay open as a pause turns into a failure.
+  var syncDetails = false
+  var syncSummary: SyncSummary? { SyncSummary(inbox.syncStatus, catalog: catalog) }
   var sidebarWidth: CGFloat = 0
   var searchFocused = false {
     didSet { moveRequests += 1 }
