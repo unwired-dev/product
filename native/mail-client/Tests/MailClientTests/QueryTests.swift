@@ -328,6 +328,14 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   await #expect(throws: limit) { try await worker.backfillStep() }
   try await waitFor { window.snapshot?.coverage.first?.failure == .locked }
   #expect(window.snapshot?.coverage.first?.syncFailure == limit)
+  // Try Again waits for Gmail's time behind the storage failure too.
+  #expect(window.snapshot?.syncStatus == .attention(count: 1))
+  #expect(window.snapshot?.coverage.first?.waitsForGmail == true)
+  var asked = 0
+  await window.synchronize([
+    InboxConnection(address: "mara@novak.cz", worker: worker) { asked += 1 }
+  ])
+  #expect(asked == 0)
   await store.lock(false)
   await #expect(throws: limit) { try await worker.backfillStep() }
   await #expect(throws: limit) { try await worker.refresh() }
@@ -529,26 +537,93 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   defer { browsing.cancel() }
   try await waitFor { list.snapshot?.rows.isEmpty == false }
 
-  // History waits for the open message.
+  // The attempt's history is under way when the app is suspended.
   let (started, start) = AsyncStream.makeStream(of: Void.self)
   let (gate, release) = AsyncStream.makeStream(of: Void.self)
-  await store.beforeReply {
+  await store.beforePage {
     start.finish()
     for await _ in gate {}
   }
-  list.select(list.snapshot?.rows.first?.id)
-  for await _ in started {}
   let attempt = Task { await runtime.retry(id) }
-  try await waitUntil { await store.labelReads == 2 }
-  try await waitUntil { runtime.progress[id]?.refreshing == false }
+  for await _ in started {}
   runtime.suspend()
-  await attempt.value
   release.finish()
-  try await waitFor { list.body != nil }
-  #expect(await store.pages.isEmpty)
+  await attempt.value
+  for _ in 0..<3 { try await worker.refresh(allowBackfill: { false }) }
+  #expect(await store.pages == [0])
   await runtime.resumeDelivery(foreground: true)
   await runtime.retry(id)
-  #expect(await store.pages.first == 0)
+  try await waitUntil { await store.pages.last == 100 }
+}
+
+@Test(.timeLimit(.minutes(1))) @MainActor func tryAgainRestartsHistoryBeforeNotificationsSettle()
+  async throws
+{
+  let store = Gmail(count: 150)
+  let worker = await store.worker()
+  try await worker.refresh(allowBackfill: { false })
+  let vault = DeliveryFixture()
+  let id = store.scope.connection.id
+  let (started, start) = AsyncStream.makeStream(of: Void.self)
+  let (gate, release) = AsyncStream.makeStream(of: Void.self)
+  defer { release.finish() }
+  let runtime = RefreshCoordinator(
+    outbox: vault.reopen(), workers: [worker],
+    hold: { _ in false }, release: {}, route: { _ in nil },
+    reconcile: { _ in
+      guard await store.pages == [0] else { return }
+      start.finish()
+      for await _ in gate {}
+    })
+  defer { runtime.retire() }
+  await runtime.resumeDelivery(foreground: true)
+  await store.failPage(.init(status: 503, body: ""))
+  runtime.observe()
+  for await _ in started {}
+  let attempt = Task { await runtime.retry(id) }
+  try await waitUntil { await store.pages == [0, 0, 100] }
+  release.finish()
+  await attempt.value
+}
+
+@Test @MainActor func aReplacedWorkerKeepsGmailsWait() async throws {
+  let store = Gmail(count: 1)
+  let waits = GmailWaits()
+  let first = MailboxWorker(mailbox: store, profile: "personal", waits: waits)
+  await store.failLabels(
+    .init(status: 429, body: #"{"error":{"message":"Retry after 2100-01-01T00:00:00Z"}}"#))
+  let limit = MailboxFailure.gmailLimit(until: 4_102_444_800_000)
+  await #expect(throws: limit) { try await first.refresh() }
+  let second = MailboxWorker(mailbox: store, profile: "personal", waits: waits)
+  await #expect(throws: limit) { try await second.scheduledRefresh(manual: true) }
+  #expect(await store.labelReads == 1)
+  let coverage = await second.savedInbox().coverage
+  #expect(coverage.syncFailure == limit && coverage.limits == 1)
+  #expect(waits.connections(in: store.scope.account) == [store.scope.connection.id])
+  // Removing the connection, or adding it again, ends the wait.
+  waits.keep([store.scope])
+  #expect(!waits.connections(in: store.scope.account).isEmpty)
+  waits.keep([])
+  #expect(waits.connections(in: store.scope.account).isEmpty)
+}
+
+@Test(.timeLimit(.minutes(1))) @MainActor func tryAgainKeepsAnotherMailboxesRefusal() async throws {
+  let store = Gmail(count: 1), other = Gmail(count: 1)
+  let workers = [await store.worker(), await other.worker()]
+  for worker in workers { try await worker.refresh() }
+  let connections = workers.map { InboxConnection(address: "mara@novak.cz", worker: $0) {} }
+  let list = InboxModel(workers: workers)
+  let browsing = Task { await list.observe(profile: "personal") }
+  defer { browsing.cancel() }
+  try await waitFor { list.snapshot?.rows.count == 2 }
+  await other.failWrite(.init(status: 400, body: ""))
+  let row = try #require(list.snapshot?.rows.first { $0.id.thread.scope == other.scope })
+  list.change(.spam, row.id)
+  try await waitFor { !list.saving && list.otherFailure }
+  await list.synchronize([connections[0]])
+  #expect(list.otherFailure)
+  await list.synchronize([connections[1]])
+  #expect(!list.otherFailure)
 }
 
 @Test @MainActor func syncStatusSaysWhatEachMailboxNeeds() throws {

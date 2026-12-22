@@ -68,6 +68,33 @@ private func firstRow(_ worker: MailboxWorker) async throws -> (
   #expect(pending?.map(\.message.uid) == [4] && pending?.first?.action.kind == .trash)
 }
 
+// A move waits with Gmail on either side, without asking Gmail or spending an attempt.
+@Test(arguments: [false, true]) func moveWaitsForGmailsTime(destination: Bool) async throws {
+  let limit = GmailReply(
+    status: 429, body: #"{"error":{"message":"Retry after 2100-01-01T00:00:00Z"}}"#)
+  let gmail: Gmail, source: MailboxWorker, target: MailboxWorker
+  if destination {
+    let account = UUID().uuidString
+    source = try await icloudSource(account: account).worker
+    (gmail, target) = try await gmailDestination(account: account)
+  } else {
+    (gmail, source, _, target) = try await connections()
+  }
+  let (inbox, row) = try await firstRow(source)
+  _ = try await source.transfer(
+    row, in: inbox, to: target, folder: destination ? "Label_1" : "Saved")
+  await gmail.failLabels(limit)
+  await #expect(throws: MailboxFailure.gmailLimit(until: 4_102_444_800_000)) {
+    try await (destination ? target : source).refresh()
+  }
+  let asked = await gmail.labelReads
+  try await source.reconnect()
+  #expect(await gmail.sourceReads == 0)
+  #expect(await gmail.labelReads == asked)
+  #expect(await gmail.imported.isEmpty)
+  #expect(try await source.read().1.transfers?.map(\.attempts) == [0])
+}
+
 // The APPEND lands but its reply is lost, and the app restarts. The folder already held the same
 // message at UID 2. The restarted queue finds the copy at UID 4 instead of appending again.
 @Test func interruptedCopyResumesWithoutAnotherAppend() async throws {

@@ -25,15 +25,15 @@ import Observation
   private(set) var unavailable = false
   private(set) var saving = false
   private(set) var readerFailed = false
-  private var failed = false
+  // The mailboxes whose failure this window reports. Nil is a failure of no one mailbox.
+  private var failures = Set<MailboxScope?>()
   // A queued refusal belongs to this scene even after its query subscription closes.
-  @Observable final class Notices { var actionRejected = false }
+  @Observable final class Notices { var rejected = Set<MailboxScope?>() }
   var notices = Notices()
-  var actionFailed: Bool { notices.actionRejected || failed || snapshot?.needsAttention == true }
+  private var failed: Bool { !failures.isEmpty || !notices.rejected.isEmpty }
+  var actionFailed: Bool { failed || snapshot?.needsAttention == true }
   /// A failure that neither Sync Status nor a blocked change's own notice shows.
-  var otherFailure: Bool {
-    notices.actionRejected || failed || snapshot?.recoveryUnavailable == true
-  }
+  var otherFailure: Bool { failed || snapshot?.recoveryUnavailable == true }
 
   /// The mailboxes a person asked to synchronize again. They count as updating until that ends.
   private(set) var asking = Set<MailboxScope>()
@@ -42,13 +42,18 @@ import Observation
   /// Asks each mailbox at once, except those that Gmail told to wait until a time.
   /// Other mailboxes in the window stay as they are.
   func synchronize(_ connections: [InboxConnection]) async {
-    // Before the attempt, which can report a new failure.
-    acknowledgeFailure()
     let active = window
-    let waiting = snapshot?.coverage.filter { ($0.gmailDeadline ?? .distantPast) > .now }
+    let shown = snapshot?.coverage ?? []
     let asked = connections.filter { connection in
       connection.id.map { !asking.contains($0) } != false
-        && waiting?.contains { $0.scope == connection.id } != true
+        && !shown.contains { $0.scope == connection.id && $0.waitsForGmail }
+    }
+    // Before the attempt, which can report a new failure. One mailbox's attempt leaves the others'
+    // failures reported, and a mailbox that has to wait keeps its own.
+    let requested = Set(connections.map(\.id)), scopes = Set(asked.map(\.id))
+    let all = shown.allSatisfy { requested.contains($0.scope) }
+    acknowledgeFailure {
+      all ? requested.subtracting(scopes).contains($0) : !scopes.contains($0)
     }
     asking.formUnion(asked.compactMap { $0.id })
     let requests = asked.map { connection in
@@ -59,7 +64,7 @@ import Observation
     }
     for request in requests { await request.value }
     if let active, window === active {
-      await refresh(active, Set(connections.compactMap { $0.id }))
+      await refresh(active, Set(asked.compactMap { $0.id }))
     }
   }
 
@@ -87,11 +92,11 @@ import Observation
         do {
           try await window.recover(change, action)
         } catch is MailboxWorker.RecoveryRefused {
-          notices.actionRejected = true
+          notices.rejected.insert(change.scope)
         } catch {
           // A failed retry publishes its own notice. A stale command may already
           // have settled in another window.
-          if self.window === window && action == .discard { failed = true }
+          if self.window === window && action == .discard { failures.insert(change.scope) }
         }
         if self.window === window { await window.settleActions(in: change.scope) }
       }
@@ -100,8 +105,8 @@ import Observation
   private var archived = false
   private var restoration: UUID?
   /// Whether to say that mail left Trash or Spam. Without an Undo, the toast leaves on its own.
-  var confirmsRestore: Bool { restoration != nil && !notices.actionRejected && !failed }
-  func actionRefused() { failed = true }
+  var confirmsRestore: Bool { restoration != nil && !failed }
+  func actionRefused() { failures.insert(nil) }
   private(set) var lastChange = SearchCoordinator.Action.archive
   private let comparison: Bool
   var readOnly: Bool { comparison || snapshot?.cacheOnly != false }
@@ -258,7 +263,7 @@ import Observation
           }
         #endif
         snapshot = value
-        if value.refused { failed = true }
+        if let refused = value.refused { failures.insert(refused) }
         loadedQuery = query
         if let id = restoring(value) { select(id) }
         if !saving { archived = ready }
@@ -287,7 +292,7 @@ import Observation
     saving = false
     archived = false
     restoration = nil
-    failed = false
+    failures = []
   }
 
   /// Opens a message the list does not show from its connection's saved mail, unless the
@@ -456,11 +461,11 @@ import Observation
     loadReader(id, in: window)
   }
 
-  func acknowledgeFailure() {
+  func acknowledgeFailure(except kept: (MailboxScope?) -> Bool = { _ in false }) {
     // A refused restore stays unconfirmed once its failure is gone.
     if !confirmsRestore { restoration = nil }
-    notices.actionRejected = false
-    failed = false
+    notices.rejected = notices.rejected.filter(kept)
+    failures = failures.filter(kept)
   }
 
   // A pull must preserve this window's reader and Undo when the same mailboxes are still visible.
@@ -496,9 +501,9 @@ import Observation
       let reached = failures.keys.filter { scope in
         snapshot?.coverage.contains { $0.scope == scope && $0.failing } != true
       }
-      if self.window === window && !reached.isEmpty { failed = true }
+      if self.window === window { self.failures.formUnion(reached) }
     } catch {
-      if self.window === window { failed = true }
+      if self.window === window { failures.insert(nil) }
     }
     let ready = await window.canUndo()
     if self.window === window { archived = ready }
@@ -521,7 +526,7 @@ import Observation
       action != .restore || canRestore(row)
     else { return }
     let report: @Sendable () -> Void = { [weak notices] in
-      Task { @MainActor in notices?.actionRejected = true }
+      Task { @MainActor in notices?.rejected.insert(id.thread.scope) }
     }
     let removed = offered ?? snapshot?.removed(row)
     apply(action, in: id.thread.scope, then: then) { window in
@@ -591,12 +596,12 @@ import Observation
           if action == .restore { confirmRestore() }
           then?()
         }
-        failed = !outcome.failures.isEmpty
+        failures = Set(outcome.failures.keys)
         await refresh(window)
         if self.window === window { await window.settleActions(in: scope) }
       } catch {
         guard self.window === window else { return }
-        failed = true
+        failures.insert(scope)
         let ready = await window.canUndo()
         if self.window === window { archived = ready }
       }

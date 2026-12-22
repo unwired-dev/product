@@ -241,6 +241,8 @@ import SwiftUI
     let catalog = InterfaceCatalog()
     private(set) var adapter: AppleSession?
     private var coordinator: SessionCoordinator?
+    // Gmail's waits outlive the runtime that found them.
+    private let gmailWaits = GmailWaits()
     private static let logger = Logger(subsystem: "dev.unwired.mail", category: "startup")
     private var writing: (account: MailboxScope.Account, model: WritingSettings)?
 
@@ -289,7 +291,7 @@ import SwiftUI
         #if os(iOS)
           mobile.startupFailure = nil
         #endif
-        coordinator = SessionCoordinator(opened)
+        coordinator = SessionCoordinator(opened, waits: gmailWaits)
       } catch {
         guard adapter == nil else { return }
         let failure = error as? AppleSession.StartupFailure ?? .unexpected
@@ -382,6 +384,12 @@ import SwiftUI
 
     // A failed step stays due, so the next activation registers again.
     private func registerPush() async {
+      // Renewing a watch asks Gmail, so it waits with a mailbox that Gmail paused.
+      if case .account(let session) = try? adapter?.state(),
+        !gmailWaits.connections(in: session.account).isEmpty
+      {
+        return
+      }
       do { try await adapter?.registerPush(token) } catch { reporting.record(error) }
     }
 
@@ -454,9 +462,10 @@ import SwiftUI
               mailbox: store, profile: store.scope.profile ?? "default",
               arrived: {
                 await policy.arrived($0, in: store.scope)
-              })
+              }, waits: gmailWaits)
           }
           let outbox = try drafts.outbox()
+          gmailWaits.keep(stores.map(\.scope))
           refresh?.retire()
           refresh = RefreshCoordinator(
             outbox: outbox, workers: workers, hold: adapter.holdDelivery,
@@ -544,7 +553,10 @@ import SwiftUI
       #if os(iOS)
         mobile.update(self)
       #endif
-      await current?.retry(id)
+      guard let current else { return }
+      // A replaced runtime has not taken over delivery and history yet.
+      if active, !current.active { await current.resumeDelivery(foreground: true) }
+      await current.retry(id)
     }
 
     func deliver() async -> Bool {

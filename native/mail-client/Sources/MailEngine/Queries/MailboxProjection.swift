@@ -135,8 +135,8 @@ public struct MailboxProjection: Sendable {
     let index: Int
   }
   package internal(set) var nextPage: Page?
-  /// A Spam report or cross-provider move this window queued was refused.
-  package internal(set) var refused = false
+  /// The mailbox that refused a Spam report or cross-provider move this window queued.
+  package internal(set) var refused: MailboxScope?
   public var unread: Int { rows.count { $0.message.unread } }
   package func row(_ id: ID) -> Row? {
     rows.first { $0.id == id } ?? held.first { $0.id == id }

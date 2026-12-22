@@ -670,6 +670,10 @@ each consecutive limit up to 30 minutes. A limit during backfill keeps that
 sequence until the pass finishes. A limit on queued changes keeps it until
 the queue drains. A manual Inbox refresh can retry earlier without resetting
 either sequence. A refused grant ends the pause and needs attention.
+The account runtime keeps each connection's wait, so a worker that replaces another
+keeps Gmail's time. Until then, registration verification skips that connection,
+push watch renewal waits, and a queued move from or to it spends no attempt.
+Removing the connection, or a grant it needs again, ends its wait.
 The local delay stays out of the displayed status. A superseded storage read retries once
 and leaves newer rows visible if commits continue to overtake it.
 

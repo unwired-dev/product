@@ -28,8 +28,12 @@ extension IMAPLogin {
 // second prompt that could run against a different registration.
 @MainActor public final class SessionCoordinator {
   private let vault: any SessionOperations
+  private let waits: GmailWaits
 
-  public init(_ vault: any SessionOperations) { self.vault = vault }
+  public init(_ vault: any SessionOperations, waits: GmailWaits = GmailWaits()) {
+    self.vault = vault
+    self.waits = waits
+  }
 
   private func perform(
     restoring: Bool = false, removing: Removal? = nil,
@@ -152,8 +156,10 @@ extension IMAPLogin {
   {
     let state = try await synchronizeIfAvailable()
     guard case .account(let account) = state, !account.pendingDevice else { return state }
+    // Verification asks Gmail too, so a mailbox keeps its access until the time Gmail named.
+    let waiting = waits.connections(in: account.account)
     for mailbox in account.mailboxes {
-      if let routed, mailbox.id != routed {
+      if (routed != nil && mailbox.id != routed) || waiting.contains(mailbox.id) {
         if mailbox.access == .unverified { try vault.mark(mailbox, offline: true) }
         continue
       }

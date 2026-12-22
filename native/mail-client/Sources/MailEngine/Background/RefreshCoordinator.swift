@@ -293,7 +293,8 @@ import MailDomain
         await Task.yield()
       }
       stepped()
-      if !Task.isCancelled { await self?.updateNotifications() }
+      // Not awaited: Try Again resumes only a pass that has ended.
+      if !Task.isCancelled { self?.notifications() }
     }
   }
 

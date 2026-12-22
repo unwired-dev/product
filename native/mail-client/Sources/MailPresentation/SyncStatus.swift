@@ -10,11 +10,14 @@ extension MailboxProjection.Coverage {
     }
   }
 
-  /// The time Gmail asked to wait until. A local delay has none.
+  /// The time Gmail asked to wait until, even while another failure hides it. A local delay has
+  /// none.
   var gmailDeadline: Date? {
-    guard case .limited(let until?) = sync else { return nil }
+    guard case .gmailLimit(let until?) = syncFailure else { return nil }
     return Date(timeIntervalSince1970: Double(until) / 1000)
   }
+
+  var waitsForGmail: Bool { gmailDeadline.map { $0 > .now } == true }
 }
 
 /// What the capsule, the iPhone toolbar and the Mac sidebar say about the shown mailboxes.
@@ -375,6 +378,7 @@ struct SyncDetails: View {
         catalog.text("syncStatus.tryAgain"),
         spoken: catalog.text("syncStatus.tryAgainFor", values: ["account": title])
       ) { tryAgain(row) }
+      .disabled(row.coverage.waitsForGmail).opacity(row.coverage.waitsForGmail ? 0.3 : 1)
     case .limited, .checking, .downloading, .current: EmptyView()
     }
   }

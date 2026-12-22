@@ -34,7 +34,7 @@
       VStack(spacing: 0) {
         if let said {
           let failing = inbox.syncRows.filter {
-            $0.coverage.failing && ($0.coverage.gmailDeadline ?? .now) <= .now
+            $0.coverage.failing && !$0.coverage.waitsForGmail
           }
           Group {
             if said.kind == .paused {

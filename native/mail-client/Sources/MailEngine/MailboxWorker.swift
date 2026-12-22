@@ -155,16 +155,12 @@ public actor MailboxWorker {
       return GmailReader(transport: transport, reads: reads)
     }
   }
-  // Only a time named by Gmail blocks a manual retry. A local delay is
-  // private to automatic work and must never be shown as Gmail's deadline.
-  private var gmailPause: (until: Int64?, retryAt: Int64, id: UUID)?
-  private var gmailDelay: Int64 = 0
-  // Kept in memory only, for the status text.
-  private var gmailLimits = (day: Date.distantPast, count: 0)
+  private let waits: GmailWaits
+  private var gmailPause: (until: Int64?, retryAt: Int64, id: UUID)? { waits[scope].pause }
   private var limitedBackfill = false
   private var limitedQueue = false
 
-  private func checkGmailLimit(automatic: Bool = false) throws {
+  func checkGmailLimit(automatic: Bool = false) throws {
     if let pause = gmailPause, automatic || pause.until != nil, now() < pause.retryAt {
       throw MailboxFailure.gmailLimit(until: pause.until)
     }
@@ -174,16 +170,18 @@ public actor MailboxWorker {
     let time = now()
     let named = until.flatMap { $0 > time ? $0 : nil }
     if let current = gmailPause?.until, current > time, current >= (named ?? time) { return }
-    gmailDelay = min(1_800_000, max(60_000, gmailDelay * 2))
-    gmailPause = (named, named ?? (time + gmailDelay), UUID())
+    var wait = waits[scope]
+    wait.delay = min(1_800_000, max(60_000, wait.delay * 2))
+    wait.pause = (named, named ?? (time + wait.delay), UUID())
     let day = Calendar.current.startOfDay(for: Date(timeIntervalSince1970: Double(time) / 1000))
-    gmailLimits = (day, gmailLimits.day == day ? gmailLimits.count + 1 : 1)
+    wait.limits = (day, wait.limits.day == day ? wait.limits.count + 1 : 1)
+    waits[scope] = wait
   }
 
   private func endGmailPause(_ previous: UUID?) {
     // Only the wait that admitted this request can be cleared by its result.
     guard gmailPause?.id == previous else { return }
-    gmailPause = nil
+    waits[scope].pause = nil
   }
 
   private func completedSync(backfill: Bool = false) {
@@ -191,7 +189,7 @@ public actor MailboxWorker {
     // An Inbox refresh can succeed while history or queued changes still
     // need to finish the work that hit Gmail's limit.
     if backfill { limitedBackfill = false }
-    if !limitedBackfill && !limitedQueue { gmailDelay = 0 }
+    if !limitedBackfill && !limitedQueue { waits[scope].delay = 0 }
   }
 
   private func queueRequest<Value: Sendable>(
@@ -299,8 +297,9 @@ public actor MailboxWorker {
     mailbox: some MailboxStore, profile: String,
     arrived: @escaping @Sendable ([InboxMessage]) async -> Void = { _ in },
     now: @escaping @Sendable () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) },
-    transferPeer: Bool = true, readsOpenedViews: Bool = true
+    waits: GmailWaits = GmailWaits(), transferPeer: Bool = true, readsOpenedViews: Bool = true
   ) {
+    self.waits = waits
     self.mailbox = mailbox
     self.readsOpenedViews = readsOpenedViews
     if let transport = mailbox as? any GraphTransport, transport.isMicrosoft {
@@ -376,7 +375,7 @@ public actor MailboxWorker {
     result.paused = paused || gmailPause != nil
     result.refreshing = refreshing
     result.syncFailure = reportedFailure
-    result.limits = gmailLimits.count
+    result.limits = waits[scope].limits.count
     let synchronizedAt =
       state.imap.map { $0.cache("INBOX")?.synchronizedAt } ?? state.synchronizedAt
     result.synchronizedAt = synchronizedAt.flatMap {

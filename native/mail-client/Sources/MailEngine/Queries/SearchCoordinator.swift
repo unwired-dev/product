@@ -846,7 +846,8 @@ extension SearchCoordinator {
         if case .snapshot(let snapshot) = update, snapshot.rejected != nil,
           let source = sources[snapshot.revision.scope]
         {
-          current.refused = await source.worker.takeRefusal(in: source.inbox)
+          let refused = await source.worker.takeRefusal(in: source.inbox)
+          current.refused = refused ? source.worker.scope : nil
         }
         let ready = await canUndo()
         try check(token)

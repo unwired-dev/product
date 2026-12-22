@@ -72,7 +72,7 @@
 
     private func capsule(_ said: SyncSummary) -> some View {
       let failing = rows.filter {
-        $0.coverage.failing && ($0.coverage.gmailDeadline ?? .now) <= .now
+        $0.coverage.failing && !$0.coverage.waitsForGmail
       }
       // The frames draw the paused details wider, from the capsule's leading edge.
       let width: CGFloat = SyncDetails.paused(rows) ? 380 : 360

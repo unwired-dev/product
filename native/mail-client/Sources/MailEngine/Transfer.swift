@@ -443,7 +443,7 @@ extension MailboxWorker {
     guard readsSource, let target = TransferPeers.shared.worker(item.destination) else {
       throw MailboxFailure.unavailable
     }
-    try await run(item, into: target)
+    try await run(item, into: target, manual: true)
     if try await read().1.transfers?.contains(where: { $0.id == item.id }) == true {
       throw MailboxFailure.unavailable
     }
@@ -469,7 +469,7 @@ extension MailboxWorker {
       } catch is CancellationError {
         throw CancellationError()
       } catch {
-        // The attempt is recorded. The next reconnect reconciles before any new copy.
+        // An attempt that began is recorded. The next reconnect reconciles before any new copy.
       }
     }
   }
@@ -496,8 +496,7 @@ extension MailboxWorker {
   /// again after the message leaves the list.
   public func source(of message: InboxMessage) async throws -> Data {
     try await BodyReads.shared.load(scope) {
-      guard self.imap == nil, self.graph == nil else { return try await self.sourceBytes(message) }
-      return try await self.gmailRead { _ in try await self.sourceBytes(message) }
+      try await self.sourceBytes(message)
     }
   }
 
@@ -510,7 +509,8 @@ extension MailboxWorker {
   private func sourceBytes(_ message: InboxMessage) async throws -> Data {
     guard imap != nil else {
       guard let source = mailbox as? any GmailSource else { throw MailboxFailure.invalidated }
-      return try await source.source(id: message.id)
+      guard graph == nil else { return try await source.source(id: message.id) }
+      return try await gmailRead { _ in try await source.source(id: message.id) }
     }
     guard let store = mailbox as? any IMAPBodyStore, let original = IMAPState.message(message)
     else { throw MailboxFailure.invalidated }
@@ -519,9 +519,14 @@ extension MailboxWorker {
     return try await store.source().read(id).bytes
   }
 
-  private func run(_ transfer: Transfer, into target: MailboxWorker) async throws {
+  private func run(_ transfer: Transfer, into target: MailboxWorker, manual: Bool = false)
+    async throws
+  {
     let destination = transfer.destination
     guard target.receives(destination) else { return try await refuse(transfer) }
+    // Neither side's wait after Gmail's usage limit costs the move an attempt.
+    try checkGmailLimit(automatic: !manual)
+    try await target.checkGmailLimit(automatic: !manual)
     var item = transfer
     item.attempts += 1
     try await replace(transfer, with: item)
