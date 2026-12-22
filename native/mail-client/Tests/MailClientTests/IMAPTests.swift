@@ -5,7 +5,15 @@ import Testing
 
 // The provider accepts duplicate COPY and APPEND. Only the worker and Outbox
 // prevent repeats. A new worker sees just the encrypted-store contract.
-actor IMAPFixture: IMAPTransport, GmailHistoryStore {
+actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategoryStore {
+  private var categoryFile: (revision: Int, document: String?) = (0, nil)
+  func categories() -> (revision: Int, document: String?) { categoryFile }
+  func commitCategories(_ document: String, expectedRevision: Int) throws(MailboxFailure) -> Int {
+    guard expectedRevision == categoryFile.revision else { throw .conflict }
+    categoryFile = (expectedRevision + 1, document)
+    return categoryFile.revision
+  }
+
   nonisolated let scope: MailboxScope
   nonisolated let isIMAP = true
   nonisolated let imapChoices: [String: String]

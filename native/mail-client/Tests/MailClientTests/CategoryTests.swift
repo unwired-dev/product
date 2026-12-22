@@ -1,0 +1,246 @@
+import Foundation
+import MailDomain
+@testable import MailEngine
+import Testing
+
+// Message 10 arrives at `start`; the fixture dates each message by its number of seconds.
+private let start: Int64 = 1_797_242_410_000
+
+private func worker(_ gmail: Gmail) -> MailboxWorker {
+  MailboxWorker(mailbox: gmail, profile: "personal", now: { start })
+}
+
+private func inbox(_ workers: MailboxWorker...) async throws -> MailboxProjection {
+  let window = try SearchCoordinator(
+    account: workers[0].scope.account, profile: "personal", workers: workers)
+  let projection = try await window.project(.inboxes)
+  await window.close()
+  return projection
+}
+
+private func categories(_ projection: MailboxProjection) -> [String: Set<SystemCategory>] {
+  Dictionary(uniqueKeysWithValues: projection.rows.map { ($0.message.id, $0.categories) })
+}
+
+private let receipt = (from: "Blue Fern <orders@bluefern.example>", subject: "Your order receipt")
+
+@Test func categorizesOnlyNewMailOnDevice() async throws {
+  let gmail = Gmail(count: 3)
+  await gmail.deliver("4", from: receipt.from, subject: receipt.subject)
+  let first = worker(gmail)
+  try await first.refresh(allowBackfill: { false })
+  #expect(categories(try await inbox(first)).values.allSatisfy(\.isEmpty))
+  // Downloaded history also records mail outside the Inbox.
+  try await first.backfillStep()
+
+  await gmail.deliver("11", from: receipt.from, subject: receipt.subject)
+  await gmail.deliver("12", from: "Ada Byron <ada@example.org>", subject: "Lunch on Friday?")
+  await gmail.deliver(
+    "13", from: "Sky Air <booking@skyair.example>",
+    subject: "Flight itinerary, boarding pass and payment receipt")
+  await gmail.deliver(
+    "14", from: "me@example.org", subject: "Lunch on Friday?", labels: ["SENT", "Label_2"])
+  // Old mail that returns to the Inbox is not new.
+  await gmail.change(["2"], to: ["INBOX", "UNREAD"], event: "messagesAdded")
+  try await first.refresh(allowBackfill: { false })
+  let expected: [String: Set<SystemCategory>] = [
+    "1": [], "2": [], "3": [], "4": [], "11": [.orders], "12": [.people],
+    "13": [.flights, .orders],
+  ]
+  #expect(categories(try await inbox(first)) == expected)
+  #expect(try await !#require(gmail.categories().document).contains(#""14""#))
+  // A new process reads the saved Categories without a provider request.
+  await gmail.failRequests(.unavailable)
+  #expect(categories(try await inbox(worker(gmail))) == expected)
+  #expect(await gmail.bodyRequests == 0)
+}
+
+@Test func readsOnlyASavedBodyWhenTheRestIsNotEnough() async throws {
+  let gmail = Gmail(count: 1)
+  let worker = worker(gmail)
+  try await worker.refresh(allowBackfill: { false })
+  for id in ["11", "12"] {
+    await gmail.deliver(id, from: "No Reply <noreply@bluefern.example>", subject: "An update")
+  }
+  try await worker.refresh(allowBackfill: { false })
+  let window = try SearchCoordinator(
+    account: worker.scope.account, profile: "personal", workers: [worker])
+  let before = try await window.project(.inboxes)
+  #expect(categories(before)["11"] == [] && categories(before)["12"] == [])
+  #expect(await gmail.bodyRequests == 0)
+
+  // Opening the message saves its body, which the next pass may read.
+  await gmail.supplyMessage(
+    #"{"id":"11","threadId":"11","payload":{"mimeType":"text/plain","body":{"size":43,"data":"\#(Data("Thank you for your order. Order number 4417".utf8).base64EncodedString())"}}}"#
+  )
+  _ = try await window.reader(try #require(before.rows.first { $0.message.id == "11" }).id)
+  let opened = await gmail.bodyRequests
+  try await worker.refresh(allowBackfill: { false })
+  let after = categories(try await window.project(.inboxes))
+  #expect(after["11"] == [.orders] && after["12"] == [])
+  #expect(await gmail.bodyRequests == opened)
+}
+
+@Test func aCorrectionOutlivesLaterPassesAndMergesWithAnotherWriter() async throws {
+  let gmail = Gmail(count: 1)
+  let first = worker(gmail), second = worker(gmail)
+  try await first.refresh(allowBackfill: { false })
+  await gmail.deliver("11", from: receipt.from, subject: receipt.subject)
+  await gmail.deliver("12", from: receipt.from, subject: receipt.subject)
+  try await first.refresh(allowBackfill: { false })
+  let window = try SearchCoordinator(
+    account: first.scope.account, profile: "personal", workers: [first])
+  let other = try SearchCoordinator(
+    account: second.scope.account, profile: "personal", workers: [second])
+  func id(_ message: String, _ window: SearchCoordinator) async throws -> MailboxProjection.ID {
+    try #require(try await window.project(.inboxes).rows.first { $0.message.id == message }).id
+  }
+  let old = try await id("1", other), new = try await id("11", window)
+  // Offline, and each from what its own process last read.
+  await gmail.failRequests(.unavailable)
+  try await window.correct(new, to: [.people, .flights])
+  try await other.correct(old, to: [.invites])
+  await gmail.failRequests(nil)
+  try await first.refresh(allowBackfill: { false })
+  let saved = categories(try await inbox(worker(gmail)))
+  #expect(saved == ["1": [.invites], "11": [.people, .flights], "12": [.orders]])
+}
+
+@Test func unreadableCategoriesAreReportedAndNeverReplaced() async throws {
+  let gmail = Gmail(count: 1)
+  _ = try await gmail.commitCategories(#"{"version":2}"#, expectedRevision: 0)
+  let worker = worker(gmail)
+  await gmail.deliver("11", from: receipt.from, subject: receipt.subject)
+  try await worker.refresh(allowBackfill: { false })
+  let projection = try await inbox(worker)
+  #expect(projection.rows.count == 2)
+  #expect(projection.coverage.first?.categoryFailure == .unavailable)
+  #expect(try await gmail.categories().document == #"{"version":2}"#)
+}
+
+@Test func mailViewsFilterAndCountThreadsAcrossMailboxes() async throws {
+  let home = Gmail(count: 1), work = Gmail(count: 1)
+  let workers = (worker(home), worker(work))
+  try await workers.0.refresh(allowBackfill: { false })
+  try await workers.1.refresh(allowBackfill: { false })
+  // The receipt is read. The unread reply in its Thread still counts the Thread in Orders.
+  await home.deliver(
+    "11", from: receipt.from, subject: receipt.subject, thread: "order", labels: ["INBOX"])
+  await home.deliver(
+    "12", from: "Ada Byron <ada@example.org>", subject: "Re: Your order receipt", thread: "order")
+  await home.deliver(
+    "16", from: "Ada Byron <ada@example.org>", subject: "Re: Your order receipt", thread: "order",
+    labels: ["INBOX"])
+  await work.deliver(
+    "13", from: "Sky Air <booking@skyair.example>",
+    subject: "Flight itinerary, boarding pass and payment receipt")
+  await work.deliver("14", from: receipt.from, subject: receipt.subject, labels: ["INBOX"])
+  await work.deliver(
+    "15", from: "Shop News <newsletter@shop.example>", subject: "Weekly newsletter: 20% off sale",
+    list: "<news.shop.example>")
+  try await workers.0.refresh(allowBackfill: { false })
+  try await workers.1.refresh(allowBackfill: { false })
+  let all = try await inbox(workers.0, workers.1)
+  let views = MailViews()
+  func shown(_ view: MailView) -> [String] {
+    all.filtered(by: view, in: views).rows.map(\.message.id)
+  }
+  #expect(views.ordered.first == .all && shown(.all) == all.rows.map(\.message.id))
+  #expect(shown(.important) == ["16", "14", "13", "12", "11"])
+  #expect(shown(.category(.orders)) == ["16", "14", "13", "12", "11"])
+  #expect(shown(.category(.flights)) == ["13"])
+  #expect(shown(.category(.promotions)) == ["15"])
+  #expect(
+    all.unreadThreads(in: views) == [
+      .all: 5, .important: 2, .category(.orders): 2, .category(.promotions): 1,
+      .category(.flights): 1,
+    ])
+  // Another mailbox scope changes only which Threads count.
+  let one = try await inbox(workers.0)
+  #expect(one.unreadThreads(in: views)[.category(.flights)] == 0)
+  #expect(one.unreadThreads(in: views)[.important] == 1)
+}
+
+@Test func countsCoverSavedMailTheListHasNotRevealed() async throws {
+  let gmail = Gmail(count: 240), failing = Gmail(count: 1)
+  // The oldest message, which only downloaded history holds.
+  _ = try await gmail.commitCategories(
+    #"{"version":1,"since":"2026","messages":{"1":{"system":["system:flights"],"added":[],"removed":[]}}}"#,
+    expectedRevision: 0)
+  let worker = worker(gmail)
+  try await worker.refresh()
+  await failing.lock(true)
+  let window = try SearchCoordinator(
+    account: worker.scope.account, profile: "personal",
+    workers: [worker, MailboxWorker(mailbox: failing, profile: "personal")])
+  let listed = try await window.project(.inboxes)
+  #expect(listed.unreadThreads(in: .init())[.category(.flights)] == 0)
+  let saved = try await window.savedMail(.inboxes)
+  let counts = saved.unreadThreads(in: .init())
+  #expect(counts[.all] == 240 && counts[.important] == 1 && counts[.category(.flights)] == 1)
+  #expect(saved.coverage.map(\.complete) == [true, false])
+  #expect(saved.coverage.last?.failure == .locked)
+}
+
+@Test func categoriesFollowAnIMAPMessageToItsNewFolder() async throws {
+  let store = IMAPFixture()
+  await store.allowMoves()
+  let worker = MailboxWorker(mailbox: store, profile: "personal", now: { 1000 })
+  try await worker.refresh(allowBackfill: { false })
+  let window = try SearchCoordinator(
+    account: worker.scope.account, profile: "personal", workers: [worker])
+  let row = try #require(try await window.project(.inboxes).rows.first)
+  #expect(row.categories == [.people])
+  try await window.correct(row.id, to: [.people, .invites])
+  try await window.select([row.id])
+  _ = try await window.apply(.archive)
+  try await worker.reconnect()
+  let inbox = try await worker.open(profile: "personal")
+  _ = try await worker.folder("Saved", in: inbox)
+  let moved = try await window.project(.unified(.archive)).rows
+  #expect(moved.count == 1 && moved.first?.message.id != row.message.id)
+  #expect(moved.first?.categories == [.people, .invites])
+}
+
+@Test func anOpenWindowShowsACorrectionWithoutAMailboxChange() async throws {
+  let gmail = Gmail(count: 1)
+  let worker = worker(gmail)
+  try await worker.refresh(allowBackfill: { false })
+  await gmail.deliver(
+    "11", from: receipt.from, subject: receipt.subject, labels: ["INBOX", "Label_2"])
+  try await worker.refresh(allowBackfill: { false })
+  // The Inbox shows snapshots. Pins are read again from saved mail.
+  let pin = MailboxProjection.PinID(scope: worker.scope, profile: "personal", key: "11")
+  for view in [MailboxSelection.inboxes, .pins] {
+    let window = try SearchCoordinator(
+      account: worker.scope.account, profile: "personal", workers: [worker])
+    let (shown, sink) = AsyncStream.makeStream(of: MailboxProjection.self)
+    let observing = Task {
+      try await window.observe(view, pins: [pin], openResult: { nil }) { projection, _ in
+        sink.yield(projection)
+      }
+    }
+    var corrected = false
+    let wanted: Set<SystemCategory> = view == .pins ? [.people] : [.flights]
+    for await projection in shown {
+      guard let row = projection.rows.first(where: { $0.message.id == "11" }) else { continue }
+      if row.categories == wanted { break }
+      if !corrected { try await window.correct(row.id, to: wanted) }
+      corrected = true
+    }
+    #expect(corrected)
+    observing.cancel()
+    await window.close()
+  }
+}
+
+@Test func mailViewConfigurationKeepsItsPositionsAndFallsBack() {
+  let views = MailViews(configurable: [.flights, .flights, .people, .orders, .invites])
+  #expect(
+    views.ordered == [
+      .all, .important, .category(.flights), .category(.people), .category(.orders),
+    ])
+  #expect(views.resolved(.category(.people)) == .category(.people))
+  #expect(views.resolved(.category(.promotions)) == .all)
+  #expect(MailView.label(unread: 99) == "99" && MailView.label(unread: 100) == "99+")
+}

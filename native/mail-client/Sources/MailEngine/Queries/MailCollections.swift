@@ -4,10 +4,10 @@ import MailDomain
 // Preserve the maintained MailViewSchema representation, including an omitted Inbox folder.
 private struct StoredView: Codable, Equatable {
   var mailbox, folder: String?
-  var unified: MailView.Role?
+  var unified: MailboxSelection.Role?
   var pins: Bool?
 
-  init(_ view: MailView) {
+  init(_ view: MailboxSelection) {
     switch view {
     case .inboxes: break
     case .pins: pins = true
@@ -16,7 +16,7 @@ private struct StoredView: Codable, Equatable {
     }
   }
 
-  var view: MailView? {
+  var view: MailboxSelection? {
     if let mailbox {
       guard let connection = MailboxScope.Connection.ID(rawValue: mailbox), folder != "",
         unified == nil,
@@ -48,7 +48,7 @@ private struct Search: Codable, Equatable {
 public struct SavedSearch: Sendable, Equatable {
   public let account: MailboxScope.Account
   public let id, profile, name, query: String
-  public let view: MailView
+  public let view: MailboxSelection
   public let pending, conflict: Bool
 }
 
@@ -241,7 +241,9 @@ private func decode<T: Codable>(_ type: T.Type, _ text: String) throws -> T {
     }
   }
 
-  public func save(name: String, query: String, view: MailView, replacing shown: SavedSearch? = nil)
+  public func save(
+    name: String, query: String, view: MailboxSelection, replacing shown: SavedSearch? = nil
+  )
     async throws
   {
     let item = Search(

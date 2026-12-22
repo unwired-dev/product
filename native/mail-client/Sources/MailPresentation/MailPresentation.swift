@@ -171,7 +171,7 @@ import Observation
   }
 
   func observe(
-    profile: String, view: MailView = .inboxes, pins: Set<MailboxProjection.PinID> = [],
+    profile: String, view: MailboxSelection = .inboxes, pins: Set<MailboxProjection.PinID> = [],
     query: String = "", initialPages: Int = 0, observeRecovery: Bool = false,
     restoring: @escaping @MainActor (MailboxProjection) -> MailboxProjection.ID? = { _ in nil }
   ) async {

@@ -59,7 +59,7 @@ extension MailboxWorker {
 
   /// One revision for the requested windows, history, overlays and saved bodies.
   func saved(
-    _ view: MailView, in inbox: Inbox, query: SavedQuery?, pins: Set<String>,
+    _ view: MailboxSelection, in inbox: Inbox, query: SavedQuery?, pins: Set<String>,
     pages: Int = 0, previous: MailboxProjection? = nil, byConversation: Bool = false,
     only match: (id: String, thread: Bool)? = nil
   ) async throws
@@ -110,7 +110,7 @@ extension MailboxWorker {
         guard query.matches(message, body: body) else { continue }
       }
       var entry = MailboxProjection.Row(
-        row, scope: scope, profile: owner.profile, savedBody: available)
+        categorized(row), scope: scope, profile: owner.profile, savedBody: available)
       if query?.unreadOnly == true || match != nil {
         entry.readerRevision = row.searchRevision
       }

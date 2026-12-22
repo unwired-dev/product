@@ -208,7 +208,7 @@
 
     /// What the window's list shows.
     enum Destination: Equatable {
-      case allInboxes, pins, unified(MailView.Role), mailbox(MailboxScope, folder: String?)
+      case allInboxes, pins, unified(MailboxSelection.Role), mailbox(MailboxScope, folder: String?)
       case search(SavedSearch)
 
       /// Nil for the views that combine every mailbox.
@@ -453,7 +453,7 @@
       var start = Destination.allInboxes
       var resolved = false
       if let view = saved?.view, view.outbox != true, view.drafts != true, view.folder != "" {
-        let role = view.unified.flatMap(MailView.Role.init(rawValue:))
+        let role = view.unified.flatMap(MailboxSelection.Role.init(rawValue:))
         if let restored, let mailbox = restored.id, view.unified == nil, view.pins != true {
           let folder = view.folder == "INBOX" ? nil : view.folder
           // Only Gmail has the local Archive view.
@@ -552,7 +552,7 @@
         }
       }
       var text = query
-      let view: MailView
+      let view: MailboxSelection
       switch destination {
       case .allInboxes: view = .inboxes
       case .pins: view = .pins

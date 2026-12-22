@@ -120,6 +120,14 @@ digits, and opening one checks the same connection, address, account and
 generation as opening the mailbox. Removing the connection removes its segments with
 its directory.
 
+[Message Categories](architecture/swift-client-architecture.md#categories-and-mail-views)
+have their own `categories.enc` in the connection's directory, sealed under its own
+associated data and revision. A mail commit therefore neither rewrites nor conflicts
+with them. The file opens only for the address and account that wrote it, as the
+mailbox document does, and leaves with the connection. It names messages and their
+Categories and holds no message content. A correction reaches no provider, so it is
+also saved while the mailbox is cache-only.
+
 ## Saved registration
 
 The native vault keeps the full saved registration in device-only Keychain storage,

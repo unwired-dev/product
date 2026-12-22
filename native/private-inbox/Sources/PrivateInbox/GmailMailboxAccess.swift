@@ -184,6 +184,21 @@ public struct MailboxSnapshot: Sendable {
     }
   }
 
+  public func categories() async throws -> (revision: Int, document: String?) {
+    try await perform(preflight: false) {
+      try await store.readCategories(
+        connection: connection, address: owner.address, generation: generation)
+    }
+  }
+
+  public func commitCategories(_ document: String, expectedRevision: Int) async throws -> Int {
+    try await perform(preflight: false) {
+      try await store.writeCategories(
+        connection: connection, address: owner.address, generation: generation,
+        expectedRevision: expectedRevision, document: document)
+    }
+  }
+
   public enum Request: Sendable {
     case profile, labels, search(String)
     case history(after: String)

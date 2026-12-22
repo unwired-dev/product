@@ -73,6 +73,7 @@ public final class PrivateInboxStore: Sendable {
   private let remoteLimit: Int
   private let associatedData = Data("dev.unwired.private-inbox.v1".utf8)
   private let mailboxAssociatedData = Data("dev.unwired.private-inbox.mailbox.v1".utf8)
+  private let categoriesAssociatedData = Data("dev.unwired.private-inbox.categories.v1".utf8)
   private let draftsAssociatedData = Data("dev.unwired.private-inbox.drafts.v1".utf8)
   private let mailTemplatesAssociatedData = Data("dev.unwired.private-inbox.mail-templates.v1".utf8)
   private let sendRemindersAssociatedData = Data(
@@ -459,6 +460,39 @@ public final class PrivateInboxStore: Sendable {
           file: try segmentPath(connection, name), authenticating: segmentAssociatedData(name))
       else { return nil }
       return segment.address == address && segment.subject == subject ? segment.document : nil
+    }
+  }
+
+  // The connection's Message Categories, apart from the mailbox so a mail commit never rewrites
+  // them. As with the mailbox, another account's file reads as empty and is replaced.
+  func readCategories(connection: String, address: String, subject: String) throws
+    -> (revision: Int, document: String?)
+  {
+    try transaction {
+      let stored = try readMailbox(
+        file: try connectionPath(connection, "categories.enc"),
+        authenticating: categoriesAssociatedData)
+      let owned = stored.flatMap { $0.address == address && $0.subject == subject ? $0 : nil }
+      return (stored?.revision ?? 0, owned?.document)
+    }
+  }
+
+  func writeCategories(
+    connection: String, address: String, subject: String, expectedRevision: Int, document: String
+  ) throws -> Int {
+    try transaction {
+      let file = try connectionPath(connection, "categories.enc")
+      let stored = try readMailbox(file: file, authenticating: categoriesAssociatedData)
+      guard (stored?.revision ?? 0) == expectedRevision else { throw PrivateInboxError.conflict }
+      let key = try writingKey(replacing: stored != nil)
+      try FileManager.default.createDirectory(
+        at: directory.appending(path: try connectionPath(connection, "")),
+        withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+      let next = MailboxCache(
+        revision: expectedRevision + 1, address: address, subject: subject, document: document)
+      try write(
+        JSONEncoder().encode(next), file: file, key: key, authenticating: categoriesAssociatedData)
+      return next.revision
     }
   }
 
