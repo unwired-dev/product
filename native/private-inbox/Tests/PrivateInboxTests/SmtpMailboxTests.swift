@@ -252,7 +252,7 @@ extension PrivateInboxTests {
     )
     // A session's Message-ID search finds no copy, the append stores one, and the search finds it.
     let sent = ImapSearchCriterion.messageId("m1.sentcopy1@example.invalid")
-    let session = try await SwiftMailImap().open(imap, password: hostedImapPassword)
+    let session = try await hostedImap.open(imap, password: hostedImapPassword)
     do {
       #expect(try await session.search("Sent", for: sent, newest: 1).total == 0)
       _ = try await session.append("Sent", message: copy, flags: [.seen], date: nil)

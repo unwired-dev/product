@@ -6,6 +6,9 @@ import Testing
 
 // Names this launch of the test process to the hosted IMAP fixture, whose state is per launch.
 let hostedImapPassword = "synthetic-password-\(UUID().uuidString)"
+// The unchanged engine, except that it waits out a hosted Mac that pauses for longer than
+// SwiftMail's five-second waits, which would read as `.offline` (#2341, #4529).
+let hostedImap = SwiftMailImap(minimumWaitSeconds: 60)
 
 // A controlled IMAP server: logins and folder reads answer as configured, and every request names
 // the account and password it presented.
@@ -755,19 +758,8 @@ extension PrivateInboxTests {
     let account = try JSONDecoder().decode(
       ImapAccount.self,
       from: Data(#"{"host":"localhost","port":\#(port),"username":"synthetic"}"#.utf8))
-    let provider = SwiftMailImap()
-    // A freshly booted Simulator's first verified TLS handshakes can outlast SwiftMail's
-    // five-second greeting wait on a loaded runner, which reads as `.offline` (#2341). Open one
-    // verified session first, so the failures below are classified once the handshake is warm.
-    let ready = ContinuousClock.now + .seconds(30)
-    while true {
-      do {
-        try await provider.verify(account, password: hostedImapPassword)
-        break
-      } catch ImapFailure.offline where ContinuousClock.now < ready {
-        try await Task.sleep(for: .milliseconds(500))
-      }
-    }
+    let provider = hostedImap
+    try await provider.verify(account, password: hostedImapPassword)
     let mismatchedHost = try JSONDecoder().decode(
       ImapAccount.self,
       from: Data(#"{"host":"127.0.0.1","port":\#(port),"username":"synthetic"}"#.utf8))
@@ -1042,7 +1034,7 @@ extension PrivateInboxTests {
         ImapAccount.self,
         from: Data(#"{"host":"localhost","port":\#(port),"username":"\#(user)"}"#.utf8))
     }
-    let provider = SwiftMailImap()
+    let provider = hostedImap
     let synthetic = try account("synthetic")
     let password = hostedImapPassword
     // TypeScript runs each organizing step in a session of its own.

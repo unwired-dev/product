@@ -803,7 +803,8 @@ GitHub's hosted Macs sometimes stop running the whole Simulator for minutes
 ([#4529](https://github.com/unwired-dev/product/issues/4529)), and tests then fail on
 timeouts of their own. StorageHost keeps a thread that only sleeps, and prints
 `StorageHost did not run for N seconds` when it wakes at least 10 seconds late.
-A test that hangs cannot delay that thread. A run that recorded a freeze on its
+A test that hangs cannot delay that thread. Shorter pauses are not recorded; the IMAP
+tests wait them out. A run that recorded a freeze on its
 first attempt gets the same single retry. The first attempt's failures stay in
 the job output, `test-1.log` and `result-1.xcresult`.
 

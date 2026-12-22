@@ -163,6 +163,9 @@ protocol ImapProvider: Sendable {
   struct SwiftMailImap: ImapProvider {
     // SwiftMail logs hosts, folder names and server replies; none of them leaves this process.
     static let quiet: Void = LoggingSystem.bootstrap { _ in SwiftLogNoOpLogHandler() }
+    // Raises SwiftMail's shorter waits for a greeting or reply, which start at 5 seconds. Only the
+    // hosted tests set it.
+    var minimumWaitSeconds = 0
 
     // Connects and logs in; a failure closes the connection.
     private func connected(
@@ -177,7 +180,8 @@ protocol ImapProvider: Sendable {
         // stop reading a folder list past 1,000 folders.
         parserLimits: IMAPParserLimits(
           bodySizeLimit: UInt64(literalLimit), messageAttributeLimit: 64,
-          maximumListResponses: 1_000))
+          maximumListResponses: 1_000),
+        minimumCommandTimeoutSeconds: minimumWaitSeconds)
       do {
         try await server.connect()
         do {

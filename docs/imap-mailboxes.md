@@ -951,7 +951,9 @@ earlier interruptions remain safe to retry. The IMAP fixture checks
 a session's Message-ID search of the Sent folder and a single APPEND that the search
 then finds. XCTest can relaunch the tests against the same fixture, so each launch names
 itself in its password and the fixture keeps copies, Sent messages and namespace changes
-per launch. Its certificate
+per launch. The hosted IMAP tests wait at least 60 seconds for each reply, because a busy
+hosted Mac can pause for longer than SwiftMail's 5-second default; the app keeps that
+default. Its certificate
 never changes production validation or trust on the host Mac.
 
 ### Controlled standards server
