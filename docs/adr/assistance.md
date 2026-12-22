@@ -271,9 +271,16 @@ not change: these features follow the first PCC release and its
 and Mail Profile on one device. It needs Mail Assistance Enablement and the interactive
 PCC opt-in first; neither turns it on. Before it can be turned on, a review names every
 source (accounts, calendar, reminders and web pages), the schedule, the limits and what
-is kept, and says that the feature runs while Unwired is closed. Adding a source, or
+is kept, and explains when the feature may run in the background. Adding a source, or
 raising a limit or a retention period, needs a new review. No earlier choice carries
 over.
+
+**Background running.** [ADR
+0059](platform.md#adr-0059-replace-the-client-for-a-shared-cross-platform-product) still
+applies. A Mac can run these features with every window closed, but not after Quit.
+iPhone and iPad run them when the system allows. Running after Quit needs the separate
+Mac helper that [#1768](https://github.com/unwired-dev/product/issues/1768) asks for,
+which the person must turn on.
 
 **Limits.** The amounts in the table are maximums. Attachments, other Profiles and
 unselected accounts are never included. Before each run, and again before a result is
