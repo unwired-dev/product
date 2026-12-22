@@ -1118,6 +1118,12 @@ public actor MailboxWorker {
     }
   }
 
+  // An Original Message window can outlive the last Inbox window, which would relay the removal.
+  func closeWindows(after error: any Error) async {
+    guard error as? MailboxFailure == .deviceRevoked else { return }
+    await SearchCoordinator.revokeWindows(of: scope.account)
+  }
+
   // The account scheduler owns the pass. Publish its state to all subscribed windows.
   func scheduledRefresh() async throws {
     try checkGmailLimit(automatic: true)
@@ -1137,6 +1143,7 @@ public actor MailboxWorker {
       }
       refreshing = false
       if !windows.isEmpty { _ = await savedInbox() }
+      await closeWindows(after: error)
       throw error
     }
     refreshing = false

@@ -297,6 +297,26 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   await worker.close(inbox)
 }
 
+@Test(.timeLimit(.minutes(1)), arguments: [false, true])
+func aRemovedDeviceClosesTheLastSourceWindow(whileDownloading: Bool) async throws {
+  let gmail = Gmail(count: 1, account: "source-removed-\(whileDownloading)")
+  let worker = await gmail.worker()
+  try await worker.refresh()
+  let inbox = try await worker.open(profile: "personal")
+  var updates = inbox.snapshots.makeAsyncIterator()
+  let message = try #require(await updates.next()?.rows.first?.message)
+  await worker.close(inbox)
+  let original = Task.immediate { await worker.revocation() }
+  if whileDownloading {
+    await gmail.refuseSource(.deviceRevoked)
+    await #expect(throws: MailboxFailure.deviceRevoked) { try await worker.source(of: message) }
+  } else {
+    await gmail.failRequests(.deviceRevoked)
+    await #expect(throws: MailboxFailure.deviceRevoked) { try await worker.scheduledRefresh() }
+  }
+  #expect(await original.value)
+}
+
 @Test(.timeLimit(.minutes(1))) @MainActor func backfillLimitSurvivesAStorageLock() async throws {
   let store = Gmail(count: 1)
   let time = Mutex<Int64>(0)
