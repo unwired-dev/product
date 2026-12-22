@@ -1,6 +1,8 @@
+@testable import func AppleAdapters.failure
 import Foundation
 import MailDomain
 import Observation
+@testable import class PrivateInbox.GmailMailboxAccess
 import Synchronization
 @testable import MailEngine
 @testable import MailPresentation
@@ -261,6 +263,38 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   #expect(!saved.coverage.paused && saved.coverage.syncFailure == nil)
   try await waitFor { list.body != nil || list.selection == nil || list.readerFailed }
   #expect(list.selection == id && list.body?.plainText == "Invoice 1")
+}
+
+@Test(
+  .timeLimit(.minutes(1)),
+  arguments: [
+    (429, #"{"error":{"message":"Retry after 1970-01-01T00:01:00Z"}}"#),
+    (
+      403,
+      #"{"error":{"errors":[{"reason":"userRateLimitExceeded"}],"message":"Retry after 1970-01-01T00:01:00Z"}}"#
+    ),
+  ]) func aLimitedSourceWaitsForGmailsDeadline(status: Int, body: String) async throws
+{
+  let store = Gmail(count: 1)
+  let time = Mutex<Int64>(0)
+  let worker = MailboxWorker(mailbox: store, profile: "personal", now: { time.withLock { $0 } })
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  var updates = inbox.snapshots.makeAsyncIterator()
+  let message = try #require(await updates.next()?.rows.first?.message)
+  let original = Data("Subject: 1\r\n\r\nbody\r\n".utf8)
+  await store.supplyRaw(message.id, original)
+  await store.refuseSource(
+    failure(GmailMailboxAccess.SourceRefusal(status: status, body: body)))
+  let limit = MailboxFailure.gmailLimit(until: 60_000)
+  await #expect(throws: limit) { try await worker.source(of: message) }
+  // Gmail would answer now, but a second try before its deadline must not ask.
+  await store.refuseSource(nil)
+  await #expect(throws: limit) { try await worker.source(of: message) }
+  #expect(await store.sourceReads == 1)
+  time.withLock { $0 = 60_000 }
+  #expect(try await worker.source(of: message) == original)
+  await worker.close(inbox)
 }
 
 @Test(.timeLimit(.minutes(1))) @MainActor func backfillLimitSurvivesAStorageLock() async throws {

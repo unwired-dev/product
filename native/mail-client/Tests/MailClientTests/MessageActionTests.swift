@@ -185,10 +185,7 @@ private actor Letters: WritableBodyStore, GmailSource, RemoteImages {
 }
 
 extension Gmail: GmailSource {
-  func source(id: String) throws -> Data {
-    guard let raw = rawSources[id] else { throw MailboxFailure.unavailable }
-    return raw
-  }
+  func source(id: String) throws -> Data { try readSource(id) }
   func save(name: String, bytes: Data, message: String, protecting: Set<String>)
     throws(MailboxFailure) -> String
   {

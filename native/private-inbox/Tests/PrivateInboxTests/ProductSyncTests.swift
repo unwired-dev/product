@@ -687,6 +687,33 @@ extension PrivateInboxTests {
     #expect(try store.registration()?["productSync"] as? String == "unreadable")
   }
 
+  // Gmail names its retry deadline in the refusal, so the reader needs the whole answer.
+  @Test @MainActor func aRefusedSourceKeepsGmailsAnswer() async throws {
+    let keys = device()
+    let account = "account-synthetic-product-subject"
+    defer { remove(keys, accounts: [account]) }
+    let google = SyntheticGoogleRegistrationProvider()
+    google.scopes = [RegistrationStore.gmailScope]
+    let store = SyntheticProductSyncBackend().store(keys: keys, google: google)
+    _ = try await store.signInIdentity(.google, hint: false)
+    try store.saveIdentity(replacing: true)
+    try await store.connectIdentity(.establish)
+    _ = try store.createKeyRing()
+    try store.recordInitialization(true)
+    _ = try await store.signInMailbox(nil, suggest: false)
+    _ = try await store.verifyGmail()
+    try store.storeMailbox()
+    let id = try #require(try store.load()?.connections.first?.id)
+    let mailbox = try SessionVault(store).mailbox(
+      account: account, connection: id, profile: "default")
+    let body = #"{"error":{"message":"Retry after 2030-01-01T00:00:00Z"}}"#
+    google.gmailResponse = (429, Data(body.utf8))
+    let refusal = await #expect(throws: GmailMailboxAccess.SourceRefusal.self) {
+      _ = try await mailbox.source(id: "42")
+    }
+    #expect(refusal?.status == 429 && refusal?.body == body)
+  }
+
   // A mailbox that is removed and added again keeps its connection identifier, but none of the
   // Categories its earlier connection stored.
   @Test @MainActor func messageCategoriesBelongToOneConnectionEpoch() async throws {

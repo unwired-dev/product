@@ -143,6 +143,8 @@ func failure(_ error: any Error) -> MailboxFailure {
   case PrivateInboxError.mailboxInvalidated: .invalidated
   case GmailMailboxAccess.AuthorizationFailure.grantRefused: .authorizationRequired
   case GmailMailboxAccess.AuthorizationFailure.deviceRevoked: .deviceRevoked
+  case let refusal as GmailMailboxAccess.SourceRefusal:
+    GmailReply(status: refusal.status, body: refusal.body).gmailLimit ?? .unavailable
   case is CancellationError: .cancelled
   default: .unavailable
   }
