@@ -174,6 +174,9 @@ import Observation
     canChange && snapshot?.canSpam(row) == true
   }
 
+  /// Whether the selected message is in Spam or Trash, where Move to Inbox replaces the removals.
+  var removed: MailboxSelection.Role? { selected.flatMap { snapshot?.removed($0) } }
+
   func canRestore(_ row: MailboxProjection.Row) -> Bool {
     canChange && snapshot?.canRestore(row) == true
   }
@@ -486,6 +489,9 @@ import Observation
     _ action: SearchCoordinator.Action, _ id: MailboxProjection.ID,
     removed offered: MailboxSelection.Role? = nil, then: (() -> Void)? = nil
   ) {
+    if canChange, let offered, let row = snapshot?.row(id), snapshot?.removed(row) != offered {
+      return actionRefused()
+    }
     guard canChange, let row = snapshot?.row(id),
       action != .toggleRead || canMarkRead(row), action != .spam || canSpam(row),
       action != .restore || canRestore(row)

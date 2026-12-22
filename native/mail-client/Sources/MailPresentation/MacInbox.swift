@@ -309,7 +309,7 @@
     }
     /// Whether the open message is in Spam or Trash, where Move to Inbox replaces the removals.
     public var removed: MailboxSelection.Role? {
-      selectedID == nil ? nil : model.selected.flatMap { model.snapshot?.removed($0) }
+      selectedID == nil ? nil : model.removed
     }
     /// The message and the role are those the person was offered, which can change under an open menu.
     public func restore(_ id: MailboxProjection.ID, from role: MailboxSelection.Role) {

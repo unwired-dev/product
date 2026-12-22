@@ -394,6 +394,7 @@ struct CommandPanel: View {
       if let selection = host.moveSelection { await host.inbox?.loadMoveTargets(for: selection) }
     }
     .onChange(of: host.inbox?.selectedID) { moved = true }
+    .onChange(of: host.inbox?.removed) { moved = true }
     .onChange(of: host.inbox.map(ObjectIdentifier.init)) { stale = true }
     .onChange(of: host.composer.map(ObjectIdentifier.init)) { stale = true }
   }
