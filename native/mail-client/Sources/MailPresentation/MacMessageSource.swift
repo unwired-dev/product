@@ -203,8 +203,9 @@
       ]
       view.string = text
       view.setAccessibilityLabel(label)
-      // The first layout leaves out a last line that shows only in part.
-      Task { view.needsLayout = true }
+      // TextKit's first layout does not draw a last line that shows only in part, so it runs
+      // here, before the window's own.
+      scroll.layoutSubtreeIfNeeded()
       return scroll
     }
 
