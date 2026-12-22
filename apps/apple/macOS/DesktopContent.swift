@@ -3,6 +3,9 @@ import MailDomain
 import MailEngine
 import MailPresentation
 import SwiftUI
+#if PILOT_TESTING
+  import MailScenarios
+#endif
 
 struct DesktopContent: View {
   @Environment(\.colorScheme) private var scheme
@@ -23,6 +26,15 @@ struct DesktopContent: View {
             if let inbox = host.inbox {
               inbox.view { IsolatedDocument(rich: $0, fallback: $1, overrideZoom: inbox.zoom) }
                 .environment(current.writing.list(inbox.profile))
+                #if PILOT_TESTING
+                  .transformEnvironment(\.dynamicTypeSize) { size in
+                    if ProcessInfo.processInfo.environment["UNWIRED_MAC_DESIGN"]
+                      == MacRecoveryFixture.larger.rawValue
+                    {
+                      size = .xxxLarge
+                    }
+                  }
+                #endif
                 .task(id: current.version) {
                   await inbox.outgoing?.reload()
                   await inbox.refreshCollections()

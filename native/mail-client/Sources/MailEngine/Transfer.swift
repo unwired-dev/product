@@ -431,23 +431,21 @@ extension MailboxWorker {
     moved[id] = nil
   }
 
-  // Retry starts the attempts again; discard leaves the source where it is.
-  func recoverTransfer(_ id: UUID, _ action: Recovery) async throws -> Bool {
-    guard try await read().1.transfers?.contains(where: { $0.id == id }) == true else {
-      return false
+  // Keep the stop marker through the attempt. A failed manual retry, even before
+  // the first network call, must still be immediately discardable.
+  func recoverTransfer(_ item: Transfer, _ action: Recovery) async throws {
+    if action == .discard {
+      try await replace(item, with: nil)
+      refusalOrigins[item.id] = nil
+      return
     }
-    try await update { state in
-      guard let index = state.transfers?.firstIndex(where: { $0.id == id && $0.isBlocked })
-      else { throw MailboxFailure.invalidated }
-      switch action {
-      case .retry:
-        state.transfers?[index].attempts = 0
-        state.transfers?[index].blocked = nil
-      case .discard: state.transfers?.remove(at: index)
-      }
+    guard readsSource, let target = TransferPeers.shared.worker(item.destination) else {
+      throw MailboxFailure.unavailable
     }
-    if action == .discard { refusalOrigins[id] = nil }
-    return true
+    try await run(item, into: target)
+    if try await read().1.transfers?.contains(where: { $0.id == item.id }) == true {
+      throw MailboxFailure.unavailable
+    }
   }
 
   func dispatchTransfers() async throws {

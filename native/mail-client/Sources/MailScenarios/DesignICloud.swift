@@ -12,10 +12,14 @@ public actor DesignICloud: IMAPTransport, GmailHistoryStore, IMAPBodyStore, Mess
   private var document: String?
   private var revision = 0
   private var segments = [String: String]()
-  private var next: UInt32 = 4
+  private var next: UInt32
   private let start: Double
+  private let interrupted: Bool
 
-  public init(trace: PilotTrace) {
+  /// An interrupted Inbox also holds a read message whose move to Family lost its reply.
+  public init(trace: PilotTrace, interrupted: Bool = false) {
+    self.interrupted = interrupted
+    next = interrupted ? 5 : 4
     scope = MailboxScope(
       account: MacInboxFixture.personal.scope.account.id, connection: "icloud", epoch: "1",
       generation: "1", profile: "personal")
@@ -24,18 +28,44 @@ public actor DesignICloud: IMAPTransport, GmailHistoryStore, IMAPBodyStore, Mess
   }
 
   private var inbox: [[String: Any]] {
-    let examples = [
+    var examples = [
       ("Mum", "mum@example.test", "Family dinner on Sunday"),
       ("Lukas Brandt", "lukas@example.test", "Prints from the wedding"),
       ("Jonas Weber", "jonas@example.test", "Lisbon train tickets"),
     ]
+    if interrupted { examples.append(("Camp Office", "camp@example.test", "Summer camp forms")) }
     return examples.enumerated().map { index, item in
       [
-        "uid": index + 1, "flags": [String](), "received": start - Double(index) * 3_600_000,
+        "uid": index + 1, "flags": flags(index + 1), "received": start - Double(index) * 3_600_000,
         "sender": item.0, "address": item.1, "subject": item.2,
         "recipients": [address], "messageId": "<icloud\(index + 1)@example.test>",
       ]
     }
+  }
+
+  private func flags(_ uid: Int) -> [String] { interrupted && uid == 4 ? ["\\Seen"] : [] }
+
+  /// The document a worker saves before its first refresh, with the interrupted move.
+  public func seed() throws -> String {
+    var document: [String: Any] = ["version": 1, "folders": [Any](), "mailboxes": [Any]()]
+    guard interrupted, let row = inbox.last, let uid = row["uid"] as? Int,
+      let received = row["received"] as? Double
+    else { return try json(document) }
+    var message = row.filter { ["uid", "sender", "address", "subject"].contains($0.key) }
+    message["id"] = "1.\(uid).INBOX"
+    message["folder"] = "INBOX"
+    message["uidValidity"] = 1
+    message["preview"] = ""
+    message["receivedAt"] = Date(timeIntervalSince1970: received / 1000)
+      .ISO8601Format(.init(includingFractionalSeconds: true))
+    message["unread"] = false
+    // One attempt without a copy receipt: the worker cannot tell where the message is.
+    let move: [String: Any] = [
+      "id": UUID().uuidString, "owner": MacRecoveryFixture.owner(scope), "message": message,
+      "action": ["kind": "move", "destination": "Family"], "attempts": 1,
+    ]
+    document["pending"] = [move]
+    return try json(document)
   }
 
   public func read() -> MailboxDocument {
@@ -111,7 +141,7 @@ public actor DesignICloud: IMAPTransport, GmailHistoryStore, IMAPBodyStore, Mess
       let listed = inbox.filter { ($0["uid"] as? Int).map { uids.contains(UInt32($0)) } == true }
       return try json(["messages": listed])
     case .flags(let uids):
-      return try json(["flags": uids.map { ["uid": $0, "flags": [String]()] }])
+      return try json(["flags": uids.map { ["uid": $0, "flags": flags(Int($0))] }])
     case .history(let folder, _, _, _):
       let found = rows(folder)
       return try json([

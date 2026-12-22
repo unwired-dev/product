@@ -19,6 +19,8 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore {
   private var rejectCommit = false
   private var rejectToken = false
   private var failures = 0
+  private var requestFailure: MailboxFailure?
+  func failRequests(_ failure: MailboxFailure?) { requestFailure = failure }
   private var lost = false
   private var stopped: Int?
   private var history = [Int: [String: Any]]()
@@ -178,6 +180,7 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore {
   func duringWrite(_ action: @Sendable @escaping () async -> Void) { onWrite = action }
 
   func request(_ request: GmailRequest) async throws(MailboxFailure) -> GmailReply {
+    if let requestFailure { throw requestFailure }
     func json(_ data: [String: Any]) -> GmailReply {
       // The fixtures hold only JSON values.
       // swiftlint:disable:next force_try
@@ -462,16 +465,73 @@ func blockedActionResumesTheTailAfterRecovery(recovery: MailboxWorker.Recovery) 
   let blocked = try await snapshot(inbox)
   #expect(blocked.pending == 2 && blocked.rows.first?.message.unread == false)
   #expect(await gmail.requests == 5)
-  // The Inbox shows its failure line while the change waits for the person.
   #expect(blocked.coverage.blocked)
   let reopened = await gmail.worker()
-  try await reopened.recover(try #require(blocked.blocked), recovery)
+  let id = try #require(blocked.blocked)
+  await gmail.failWrites(1)
+  await #expect(throws: MailboxFailure.unavailable) { try await reopened.recover(id, .retry) }
+  let afterFailure = try await reopened.open(profile: "personal")
+  #expect(try await snapshot(afterFailure).coverage.blocked)
+  #expect(await gmail.requests == 6)
+  try await reopened.recover(id, recovery)
   let window = try await reopened.open(profile: "personal")
   let settled = try await snapshot(window)
   #expect(settled.pending == 0 && settled.rows.first?.message.labels.contains("STARRED") == true)
   #expect(!settled.coverage.blocked)
   #expect(settled.rows.first?.message.unread == (recovery == .discard))
   #expect(await gmail.effects == (recovery == .discard ? 1 : 2))
+}
+
+@Test(arguments: [true, false])
+func offlineRetryStillAllowsDiscardWithoutSendingAnotherArchive(offline: Bool) async throws {
+  let gmail = Gmail(count: 1)
+  let worker = await gmail.worker()
+  try await worker.refresh()
+  let inbox = try await worker.open(profile: "personal")
+  let row = try #require(try await snapshot(inbox).rows.first)
+  let undo = try await worker.archive(row, in: inbox)
+  await gmail.failWrites(5)
+  for _ in 0..<5 {
+    await #expect(throws: MailboxFailure.unavailable) { try await worker.reconnect() }
+  }
+  let id = try #require(try await snapshot(inbox).blocked)
+  await gmail.failRequests(.unavailable)
+  await #expect(throws: MailboxFailure.unavailable) { try await worker.recover(id, .retry) }
+  let stopped = try await snapshot(inbox)
+  #expect(stopped.blocked == id && stopped.rows.isEmpty)
+  #expect(stopped.coverage.changes.first?.failed == true)
+  if !offline { await gmail.failRequests(nil) }
+  try await worker.recover(id, .discard)
+  let restored = try await snapshot(inbox)
+  #expect(restored.pending == 0 && restored.rows.first?.message.id == row.message.id)
+  await gmail.failRequests(nil)
+  await #expect(throws: MailboxFailure.invalidated) { try await worker.undo(undo, in: inbox) }
+  try await worker.reconnect()
+  #expect(await gmail.requests == 5)
+}
+
+@Test func discardRechecksMembershipWhenRefreshEvictsTheMessage() async throws {
+  let gmail = Gmail(count: 1)
+  let worker = await gmail.worker()
+  try await worker.refresh()
+  let inbox = try await worker.open(profile: "personal")
+  let row = try #require(try await snapshot(inbox).rows.first)
+  _ = try await worker.archive(row, in: inbox)
+  await gmail.failWrites(5)
+  for _ in 0..<5 {
+    await #expect(throws: MailboxFailure.unavailable) { try await worker.reconnect() }
+  }
+  let id = try #require(try await snapshot(inbox).blocked)
+  // The provider still has the message. A newer first page wins the discard's first commit.
+  await gmail.duringCommit {
+    await gmail.change((2...205).map(String.init), to: ["INBOX"], event: "messagesAdded")
+    await gmail.expire()
+    do { try await worker.refresh(allowBackfill: { false }) } catch { Issue.record(error) }
+  }
+  try await worker.recover(id, .discard)
+  let settled = try await snapshot(inbox)
+  #expect(settled.pending == 0 && settled.rows.first?.message.id == "205")
+  #expect(await gmail.requests == 5)
 }
 
 @Test func mixedDeltaRefillsTheNewestTwoHundred() async throws {

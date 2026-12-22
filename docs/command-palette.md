@@ -118,10 +118,11 @@ results never appear in the palette. The vocabulary lives in the
   each folder or label by name. The Swift Mac picker lists these folders below
   the message's own, under each connection's heading, in every view of the
   Profile ([#4390](https://github.com/unwired-dev/product/issues/4390)). A
-  refused move, and any change that stops until someone acts, shows the
-  Inbox's Couldn't update Inbox line. Retry and Discard for a stopped change
-  follow in
-  [#4451](https://github.com/unwired-dev/product/issues/4451). The Swift iPhone
+  refused move shows Couldn't update Inbox. A stopped change has its own
+  [Inbox notice](https://github.com/unwired-dev/product/issues/4451) with
+  Retry and Discard. Retry checks an unconfirmed IMAP move before proceeding.
+  Discard of a move between mailboxes brings the message back and leaves
+  any destination copy in place. The Swift iPhone
   and iPad picker lists the same sections
   ([#4391](https://github.com/unwired-dev/product/issues/4391)). On iPhone it
   follows the

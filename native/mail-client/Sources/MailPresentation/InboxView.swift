@@ -211,11 +211,16 @@ public struct InboxConnection: Identifiable {
     readOnly ? catalog.text("inbox.allInboxes") : address
   }
 
+  func providerName(_ catalog: InterfaceCatalog) -> String {
+    guard let worker = workers.first else { return "" }
+    return catalog.text(
+      isICloud ? "invitation.providers.icloud" : "mailProviders." + worker.provider)
+  }
+
   /// The connection's heading: its provider and address.
   func title(_ catalog: InterfaceCatalog) -> String? {
-    guard !readOnly, let worker = workers.first else { return nil }
-    let provider = catalog.text(
-      isICloud ? "invitation.providers.icloud" : "mailProviders." + worker.provider)
+    guard !readOnly else { return nil }
+    let provider = providerName(catalog)
     return catalog.text(
       "mailboxes.connectionTitle", values: ["provider": provider, "address": address])
   }
@@ -238,6 +243,8 @@ struct MailWindow<Document: View, Settings: View>: View {
     @AppStorage("dev.unwired.preference.command-palette-hint") private var hint = ""
   #else
     private var desktop: MacInbox?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.controlActiveState) private var active
   #endif
   @State private var attempt = 0
   @State private var visibility = NavigationSplitViewVisibility.automatic
@@ -666,6 +673,9 @@ struct MailWindow<Document: View, Settings: View>: View {
   private var subtitle: String {
     let unread = catalog.text("inbox.unread", count: model.unread)
     #if os(macOS)
+      if let desktop, !model.blockedChanges.isEmpty {
+        return desktop.recoverySubtitle(unread: unread)
+      }
       if let desktop, desktop.outgoing != nil {
         let unread = model.unread == 0 ? catalog.text("inbox.noUnread") : unread
         if let updated = desktop.updatedAt,
@@ -781,6 +791,20 @@ struct MailWindow<Document: View, Settings: View>: View {
         let showHint = false
         let showDays = true
       #endif
+      #if os(macOS)
+        let notices = desktop == nil ? [] : model.blockedChanges
+        let pending =
+          snapshot.pending
+          - (desktop == nil
+            ? 0
+            : snapshot.coverage.reduce(0) {
+              $0 + $1.changes.count
+            })
+        let showFailure = notices.isEmpty ? model.actionFailed : model.otherFailure
+      #else
+        let pending = snapshot.pending
+        let showFailure = model.actionFailed
+      #endif
       VStack(alignment: .leading, spacing: 0) {
         VStack(alignment: compact ? .center : .leading, spacing: 1) {
           if !compact && !searching {
@@ -788,13 +812,18 @@ struct MailWindow<Document: View, Settings: View>: View {
               Text(catalog.text(mobile?.allInboxes == true ? "inbox.allInboxes" : "inbox.title"))
                 .font(text.title3Emphasized).frame(minHeight: 23).padding(.top, narrow ? 0 : 7)
             #endif
-            Text(subtitle).font(text.subheadline).foregroundStyle(
-              colors.secondary)
+            #if os(macOS)
+              Text(subtitle)
+                .font(!notices.isEmpty && type > .large ? .body : text.subheadline)
+                .foregroundStyle(colors.secondary)
+            #else
+              Text(subtitle).font(text.subheadline).foregroundStyle(colors.secondary)
+            #endif
           }
           if model.readOnly && !snapshot.coverage.isEmpty {
             Text(catalog.text("inbox.readOnly")).font(.caption)
           }
-          if model.actionFailed {
+          if showFailure {
             Text(catalog.text("inbox.updateFailed")).font(.caption)
             #if os(iOS)
               if searching {
@@ -805,8 +834,8 @@ struct MailWindow<Document: View, Settings: View>: View {
               }
             #endif
           }
-          if snapshot.pending > 0 {
-            Text(catalog.text("inbox.pending", count: snapshot.pending)).font(.caption)
+          if pending > 0 {
+            Text(catalog.text("inbox.pending", count: pending)).font(.caption)
           }
         }
         .frame(maxWidth: .infinity, alignment: compact ? .center : .leading)
@@ -860,6 +889,15 @@ struct MailWindow<Document: View, Settings: View>: View {
                   }
                 }
               #endif
+              #if os(macOS)
+                if let desktop {
+                  ForEach(notices) { change in
+                    RecoveryNotice(inbox: desktop, change: change, colors: colors)
+                      .padding(
+                        .bottom, change.id == notices.last?.id ? MailSpacing.xs : MailSpacing.s)
+                  }
+                }
+              #endif
               ForEach(rows.enumerated(), id: \.element.id) { index, row in
                 let day = row.message.day(catalog)
                 let marks = InboxDayMarks(
@@ -888,13 +926,22 @@ struct MailWindow<Document: View, Settings: View>: View {
                 Color.clear.frame(height: 0).accessibilityHidden(true)
                   .task(id: page) { await model.showOlder(page) }
               }
-            }.padding(.horizontal, compact ? MailSpacing.l : 6 * scale)
+            }
+            .padding(.horizontal, compact ? MailSpacing.l : 6 * scale)
+            #if os(macOS)
+              .animation(
+                reduceMotion ? nil : .easeInOut(duration: 0.2), value: model.recoveryReturns)
+            #endif
           }
           #if os(macOS)
+            .onChange(of: notices, initial: true) {
+              if active == .key { desktop?.announceRecoveryChanges() }
+            }
             .onChange(of: model.selection) { if let id = model.selection { proxy.scrollTo(id) } }
             .overlay {
               if let desktop, let catalog = desktop.outgoing?.catalog, desktop.query.isEmpty,
-                snapshot.rows.isEmpty, !model.actionFailed, desktop.destination.isInbox,
+                snapshot.rows.isEmpty, notices.isEmpty, !model.actionFailed,
+                desktop.destination.isInbox,
                 !model.readOnly
               {
                 VStack(spacing: 7) {

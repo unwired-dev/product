@@ -255,6 +255,8 @@
     }
     private var pending: MacPlace.Selection?
     private(set) var model: InboxModel
+    // A search replaces the list and its model, but the window already spoke these states.
+    @ObservationIgnored var announcedRecoveries = [BlockedChange.ID: String]()
     private(set) var query = ""
     public private(set) var searchRequest = 0
     public var updatedAt: Date?
@@ -565,7 +567,7 @@
       }
       await current.observe(
         profile: profile, view: view, pins: pins ?? [], query: text,
-        initialPages: pending?.pages ?? 0
+        initialPages: pending?.pages ?? 0, observeRecovery: true
       ) { [weak self] value in
         // A replaced model's last projection belongs to the view it showed.
         guard let self, model === current else { return nil }
@@ -628,9 +630,12 @@
       if !keepingPending { pending = nil }
       // Leaving the view forgets its summary before the next render.
       model.dismissAssistance()
+      // A delayed provider refusal belongs to this window even after a search edit.
+      let notices = model.notices
       model = InboxModel(
         workers: listed.workers, assistance: listed.assistance, readOnOpen: listed.readOnOpen,
         peers: connections.dropFirst().flatMap(\.workers))
+      model.notices = notices
     }
 
     func go(_ next: Destination) {

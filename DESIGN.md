@@ -577,6 +577,14 @@ form accessories, keyboards, status bar).
   capsule buttons or text links. Inline, for a notice without a title: a 13pt
   symbol on the first line of the summary, which wraps beside it. A warning
   tints the banner with `status/warning` at 12%. iPad draws both at 1.15.
+- **[Mac Inbox recovery](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3608-62410):**
+  stack one warning banner per blocked change above the first day in the
+  scrolling list. Name the mailbox and message. Keep the attention count in
+  the pinned subtitle. Retry and Discard stay visible during Retry, disabled
+  beside each other under a neutral progress message. If Retry fails, restore
+  both actions at once. An uncertain IMAP move checks with the server first.
+  For a move between providers, explain that Discard restores the source
+  message and leaves any copy in the destination.
 - **Compact notices:** the Mac automatic replies notice (36) and iPhone reader
   offers (37) put one action beside the status when both fit. Stack the action
   below the text when space is tight.
@@ -917,6 +925,12 @@ These frame sizes differ from the device on purpose. Here the system wins, as th
 [native component rule](docs/agents/native-components.md#native-behavior-and-design)
 decides for what cannot be customized in a provided control:
 
+- **Mac Inbox retry** ([Light](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3608-65810)
+  and [Dark](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3608-66232)):
+  SwiftUI’s small progress indicator keeps its system size, gray spokes and
+  spinning motion. The frames use `text/secondary` for the spokes. On macOS
+  27.3 the spinner ignores `tint` and `foregroundStyle` in both appearances.
+  The two capsule buttons keep native press and keyboard focus behavior.
 - **iPad Move picker:** by the owner's decision of 2026-12-19
   ([#4391](https://github.com/unwired-dev/product/issues/4391)), the iPad
   Command Palette's Move picker is the Mac's, at the

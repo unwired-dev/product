@@ -469,7 +469,9 @@ import Observation
   {
     // Earlier synthetic caches have Lisbon read or archived, Revolut unread and no attachments.
     let empty = design == "no-mail"
-    let name = identifier + (empty ? ".design-no-mail-v2" : ".design-v7")
+    let recovery = MacRecoveryFixture(rawValue: design)
+    let cache = recovery.map { $0.rawValue + "-v3" } ?? (empty ? "no-mail-v2" : "v7")
+    let name = identifier + ".design-" + cache
     let directory = URL.applicationSupportDirectory.appending(path: name)
     try await createDirectory(directory)
     var connections = [InboxConnection]()
@@ -478,13 +480,15 @@ import Observation
     let assistance = AssistanceSettings(models, model: models, translation: models)
     for (index, fixture) in MacInboxFixture.allCases.enumerated() {
       if fixture == .work && design == "empty" { continue }
-      let provider = try fixture.provider(trace: trace, directory: directory, empty: empty)
+      let provider = try fixture.provider(
+        trace: trace, directory: directory, empty: empty, recovery: recovery)
       let store = PilotMailbox(
         provider: provider, directory: directory, identifier: name, slot: index)
-      let seed = try fixture.seed(trace: trace, empty: empty)
+      var seed = try fixture.seed(trace: trace, empty: empty)
+      if fixture == .personal, let recovery { seed = try recovery.blocking(seed) }
       try await store.prepare(seed: seed.document, bodies: seed.bodies)
       await store.reconnect()
-      let movable = fixture == .personal && design == "1"
+      let movable = fixture == .personal && (design == "1" || recovery != nil)
       let worker =
         movable
         ? MailboxWorker(
@@ -497,8 +501,17 @@ import Observation
         })
       // The frames' Personal Profile also has an iCloud mailbox that takes moved messages.
       if movable {
-        let icloud = DesignICloud(trace: trace)
-        let worker = MailboxWorker(mailbox: icloud, profile: fixture.rawValue)
+        let icloud = DesignICloud(trace: trace, interrupted: recovery?.interruptsICloud == true)
+        let mailbox: any MailboxStore
+        if recovery == nil {
+          mailbox = icloud
+        } else {
+          let stored = StoredICloud(
+            icloud, directory: directory, identifier: name, slot: MacInboxFixture.allCases.count)
+          try await stored.prepare()
+          mailbox = stored
+        }
+        let worker = MailboxWorker(mailbox: mailbox, profile: fixture.rawValue)
         try await worker.refresh()
         connections.append(
           InboxConnection(address: icloud.address, worker: worker, assistance: assistance) {
@@ -507,5 +520,49 @@ import Observation
       }
     }
     return connections
+  }
+
+  /// The design iCloud mailbox with its document, and so its queue, in the encrypted store.
+  private actor StoredICloud: IMAPBodyStore {
+    nonisolated let scope: MailboxScope
+    nonisolated let isIMAP = true
+    nonisolated let imapChoices: [String: String] = [:]
+    private let server: DesignICloud
+    private let store: PilotMailbox
+
+    // The pilot store also carries Gmail requests, which an IMAP worker never sends.
+    private nonisolated struct NoGmail: GmailTransport {
+      let scope: MailboxScope
+      func request(_ request: GmailRequest) async throws(MailboxFailure) -> GmailReply {
+        throw .invalidated
+      }
+    }
+
+    init(_ server: DesignICloud, directory: URL, identifier: String, slot: Int) {
+      self.server = server
+      scope = server.scope
+      store = PilotMailbox(
+        provider: NoGmail(scope: server.scope), directory: directory, identifier: identifier,
+        slot: slot)
+    }
+
+    func prepare() async throws {
+      try await store.prepare(seed: server.seed(), bodies: [:])
+      await store.reconnect()
+    }
+
+    func read() async throws(MailboxFailure) -> MailboxDocument { try await store.read() }
+
+    func commit(document: String, expectedRevision: MailboxRevision) async throws(MailboxFailure)
+      -> MailboxRevision
+    { try await store.commit(document: document, expectedRevision: expectedRevision) }
+
+    func imap(_ request: IMAPRequest, session: IMAPSession.ID?) async throws -> Data {
+      try await server.imap(request, session: session)
+    }
+
+    func closeIMAP(_ session: IMAPSession.ID) async { await server.closeIMAP(session) }
+
+    func source() async throws -> any MessageSource { await server.source() }
   }
 #endif

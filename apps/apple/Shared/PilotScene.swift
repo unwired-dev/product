@@ -110,6 +110,7 @@ import SwiftUI
       let previewing = environment["XCODE_RUNNING_FOR_PREVIEWS"] == "1"
       if let design = environment["UNWIRED_MAC_DESIGN"] ?? (previewing ? "1" : nil),
         ["1", "empty", "no-mail", "delivery"].contains(design)
+          || MacRecoveryFixture(rawValue: design) != nil
       {
         return try await designConnections(trace: trace, identifier: identifier, design: design)
       }

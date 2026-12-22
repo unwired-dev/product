@@ -291,6 +291,8 @@ func mobileMoveShortcutRespectsAvailabilityAndFocus(offersMove: Bool) async thro
   }()
   for _ in 0..<5 { try await source.reconnect() }
   #expect(try await source.read().1.transfers?.first?.isBlocked == true)
+  await #expect(throws: MailboxFailure.unavailable) { try await source.recover(id, .retry) }
+  #expect(await source.savedInbox().coverage.blocked)
   try await source.recover(id, .discard)
   #expect(try await source.read().1.projected.contains { $0.id == "1" })
 }
@@ -711,5 +713,142 @@ private func gmailDestination(account: String) async throws -> (Gmail, MailboxWo
     try await source.reconnect()
     #expect(await gmail.imported["900"]?.labels == ["Label_2", "UNREAD"])
     #expect(try await !source.read().1.projected.contains { $0.id == row.message.id })
+  }
+#endif
+
+#if os(macOS)
+  @Test(.timeLimit(.minutes(1)), arguments: [true, false]) @MainActor
+  func recoveryFromAnotherMailboxHandlesRefusalAndRevocation(revoked: Bool) async throws {
+    let (gmail, source, _, target) = try await connections()
+    let (inbox, row) = try await firstRow(source)
+    try await source.organize(.archive, row, in: inbox)
+    await gmail.failWrites(5)
+    for _ in 0..<5 {
+      await #expect(throws: MailboxFailure.unavailable) { try await source.reconnect() }
+    }
+    let list = InboxModel(workers: [source])
+    let other = try #require(
+      MacInbox(
+        profile: "personal",
+        connections: [
+          InboxConnection(address: "pat@example.org", worker: source) {},
+          InboxConnection(address: "pat@icloud.com", worker: target) {},
+        ]))
+    other.choose(target.scope)
+    let first = Task { await list.observe(profile: "personal") }
+    let second = Task { await other.observe() }
+    defer { first.cancel(); second.cancel() }
+    try await waitUntil { list.snapshot != nil && !other.model.blockedChanges.isEmpty }
+    let (gate, release) = AsyncStream.makeStream(of: Void.self)
+    defer { release.finish() }
+    if revoked {
+      await gmail.failRequests(.deviceRevoked)
+    } else {
+      await gmail.failWrite(.init(status: 400, body: ""))
+      await gmail.duringWrite { for await _ in gate { break } }
+    }
+    other.model.recover(try #require(other.model.blockedChanges.first), .retry)
+    if revoked {
+      try await waitUntil { list.snapshot == nil && other.model.snapshot == nil }
+      #expect(await gmail.requests == 5)
+    } else {
+      try await waitUntil { other.model.blockedChanges.first?.recovery == .retry }
+      other.search("is:unread")
+      second.cancel()
+      let replacement = Task { await other.observe() }
+      defer { replacement.cancel() }
+      try await waitUntil { other.model.blockedChanges.first?.recovery == .retry }
+      release.finish()
+      try await waitUntil { other.model.blockedChanges.isEmpty && other.model.otherFailure }
+      try await waitUntil { list.snapshot?.rows.first?.message.id == row.message.id }
+      #expect(await gmail.requests == 6)
+    }
+  }
+
+  // Two windows share the stop and its recovery. The folder window lists the other
+  // mailbox, so a change here must not leak the source's rows into that window.
+  @Test(.timeLimit(.minutes(1))) @MainActor
+  func recoveringOneOfSeveralChangesKeepsTheOthers() async throws {
+    let account = UUID().uuidString
+    let gmail = Gmail(count: 2, account: account)
+    let worker = await gmail.worker()
+    try await worker.refresh()
+    let server = IMAPFixture(account: account)
+    await server.allowMoves()
+    let peer = MailboxWorker(mailbox: server, profile: "personal")
+    try await peer.refresh()
+    let (inbox, first) = try await firstRow(worker)
+    var updates = inbox.snapshots.makeAsyncIterator()
+    try await worker.organize(.archive, first, in: inbox)
+    let second = try #require(await updates.next()?.rows.first)
+    await gmail.supplyRaw(second.message.id, original)
+    await server.loseAppend()
+    let transfer = try await worker.transfer(second, in: inbox, to: peer, folder: "Saved")
+    await gmail.failWrites(6)
+    for index in 0..<5 {
+      if index == 1 { await server.resetArchive() }
+      await #expect(throws: MailboxFailure.unavailable) { try await worker.reconnect() }
+    }
+
+    let all = InboxModel(workers: [worker, peer])
+    // A folder-scoped Saved Search supplies all workers, then narrows its view.
+    let other = InboxModel(workers: [worker, peer], peers: [worker, peer])
+    let firstWindow = Task { await all.observe(profile: "personal") }
+    defer { firstWindow.cancel() }
+    try await waitUntil { all.blockedChanges.count == 2 }
+    // The Saved Search can open its listed folder while the other store is locked.
+    await gmail.lock(true)
+    let secondWindow = Task {
+      await other.observe(
+        profile: "personal", view: .folder(connection: peer.scope.connection.id, name: "INBOX"),
+        query: "is:unread", observeRecovery: true)
+    }
+    defer { secondWindow.cancel() }
+    try await waitUntil { other.actionFailed }
+    #expect(other.blockedChanges.isEmpty)
+    await gmail.lock(false)
+    await other.reconnect()
+    try await waitUntil { other.blockedChanges.count == 2 }
+    #expect(!other.otherFailure)
+    let archive = try #require(all.blockedChanges.first { $0.operation == .archive })
+    let move = try #require(other.blockedChanges.first { $0.token == transfer })
+    #expect(archive.subject == first.message.subject)
+    #expect(archive.scope == worker.scope && move.scope == worker.scope)
+    let gate = Gate()
+    defer { gate.open() }
+    await gmail.duringWrite { try? await gate.hold() }
+    let retry = Task { try await worker.recover(archive.token, .retry) }
+    await gate.entered()
+    try await waitUntil { other.blockedChanges.first?.recovery == .retry }
+    #expect(!other.canRecover(archive) && other.canRecover(move))
+    other.recover(archive, .discard)
+    // Completing Retry while storage is locked must leave the failed read visible to Refresh.
+    await gmail.lock(true)
+    _ = await worker.savedInbox()
+    try await waitUntil {
+      other.otherFailure && other.blockedChanges.isEmpty && all.blockedChanges.isEmpty
+    }
+    gate.open()
+    await #expect(throws: MailboxFailure.unavailable) { try await retry.value }
+    try #require(await updates.next()?.coverage.failure == .locked)
+    // Another refresh before unlock has no evidence that the failed change settled.
+    #expect(await worker.savedInbox().coverage.failure == .locked)
+    await gmail.lock(false)
+    await other.reconnect()
+    try await waitUntil { all.blockedChanges.count == 2 && other.blockedChanges.count == 2 }
+    #expect(!other.otherFailure)
+    #expect(all.blockedChanges.first?.failed == true)
+    #expect(await gmail.requests == 6)
+    other.recover(move, .discard)
+    try await waitUntil { all.blockedChanges.count == 1 }
+    #expect(all.blockedChanges.first?.token == archive.token)
+    #expect(all.snapshot?.rows.contains { $0.message.id == second.message.id } == true)
+    #expect(await server.appended.count == 1)
+    #expect(other.snapshot?.rows.allSatisfy { $0.id.thread.scope == peer.scope } == true)
+    let failed = try #require(all.blockedChanges.first)
+    #expect(all.canRecover(failed))
+    all.recover(failed, .discard)
+    try await waitUntil { all.blockedChanges.isEmpty && other.blockedChanges.isEmpty }
+    #expect(all.snapshot?.rows.contains { $0.message.id == first.message.id } == true)
   }
 #endif

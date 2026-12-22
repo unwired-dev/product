@@ -14,6 +14,7 @@ import Testing
 private struct Offline: GmailHistoryStore, CachedBodyStore {
   let scope: MailboxScope
   let failure: MailboxFailure?
+  var readGate: Gate?
   var cachedResponse: String?
 
   init(
@@ -37,7 +38,8 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
       labels: ["INBOX", "UNREAD"], recipients: nil, attachment: true, list: nil)
   }
 
-  func read() throws(MailboxFailure) -> MailboxDocument {
+  func read() async throws(MailboxFailure) -> MailboxDocument {
+    if let readGate { await withTaskCancellationShield { try? await readGate.hold() } }
     if let failure { throw failure }
     let history = GmailHistory(
       total: 100, current: .init(segments: [.init(name: "new", count: 1)]),
@@ -595,6 +597,28 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
   await #expect(throws: MailboxFailure.deviceRevoked) { try await window.project(inbox) }
 }
 
+@Test(.timeLimit(.minutes(1))) @MainActor
+func closingDuringPeerOpenStillRevokesOtherWindows() async throws {
+  let account = UUID().uuidString
+  let worker = Offline("a", account: account).worker()
+  let other = InboxModel(workers: [worker])
+  let watching = Task { await other.observe(profile: "personal") }
+  defer { watching.cancel() }
+  try await waitFor { other.snapshot?.rows.isEmpty == false }
+
+  let gate = Gate()
+  defer { gate.open() }
+  var revoked = Offline("b", account: account, failure: .deviceRevoked)
+  revoked.readGate = gate
+  let opening = InboxModel(workers: [worker], peers: [revoked.worker()])
+  let observation = Task { await opening.observe(profile: "personal", observeRecovery: true) }
+  await gate.entered()
+  await opening.window?.close()
+  gate.open()
+  await observation.value
+  try await waitUntil(.seconds(5)) { other.snapshot == nil }
+}
+
 @Test(arguments: [true, false]) func groupedUndoStaysInItsWindow(failSecond: Bool) async throws {
   let first = Gmail(count: 2), second = Gmail(count: 2)
   let workers = [await first.worker(), await second.worker()]
@@ -947,6 +971,9 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
   #expect(try await window.apply(.spam).changed == 1)
   try await worker.reconnect()
   #expect(try await window.undo().changed == 1)
+  await gmail.lock(true)
+  #expect(await worker.savedInbox().coverage.failure == .locked)
+  await gmail.lock(false)
   await gmail.change(["1"], to: ["SPAM", "DRAFT"], event: "labelsAdded")
   try await worker.reconnect()
   #expect(try await other.reconnect().isEmpty)
