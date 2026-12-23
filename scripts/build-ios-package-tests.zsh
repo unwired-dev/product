@@ -5,6 +5,8 @@ set -euo pipefail
 cd "${0:A:h}/../native/mail-client"
 derived=$(mktemp -d "${TMPDIR:-/tmp}/ios-package-tests.XXXXXX")
 trap 'rm -rf -- "$derived"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 xcodebuild build-for-testing -quiet -scheme MailClient-Package \
   -destination 'generic/platform=iOS Simulator' -derivedDataPath "$derived" \
   -clonedSourcePackagesDirPath "${UNWIRED_SWIFT_SOURCE_PACKAGES:-$derived/SourcePackages}" \

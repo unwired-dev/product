@@ -287,12 +287,13 @@ Run from the repository root and wrap each command in
 - **Compile check:** `swift build --package-path <package> --build-tests --force-resolved-versions`
 - **One test:** `swift test --package-path <package> --force-resolved-versions --filter <name>`
 - **iOS-only code:** `swift build` compiles for macOS only. Code under
-  `#if os(iOS)` and iOS deprecations reach the compiler only in the
-  `UnwiredMobile` build from the [pilot commands](../architecture/swift-client-architecture.md#build-the-pilot).
-  For the `native/mail-client` tests, run `scripts/build-ios-package-tests.zsh`
-  under the native build lock. CI compiles them for iOS but runs them only on
-  macOS. To run them on a simulator, use `xcodebuild test -scheme
-  MailClient-Package` from the package directory.
+  `#if os(iOS)` and iOS deprecations reach the compiler only in an iOS build:
+  - App code: the `UnwiredMobile` build from the
+    [pilot commands](../architecture/swift-client-architecture.md#build-the-pilot).
+  - `native/mail-client` and its tests: `zsh scripts/build-ios-package-tests.zsh`.
+    CI compiles these tests for iOS but runs them only on macOS. To run them on
+    a simulator, use this from the package directory:
+    `xcodebuild test -scheme MailClient-Package -destination 'platform=iOS Simulator,id=<udid>' -onlyUsePackageVersionsFromResolvedFile CODE_SIGNING_ALLOWED=NO`
 - **Errors only:** add `-quiet` to `xcodebuild` to print only warnings and
   errors.
 - **Keychain:** unsigned `swift test` has no Keychain, so vault tests that
