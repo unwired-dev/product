@@ -688,8 +688,9 @@ differences from the maintained clients:
 - On Mac the details open in the system popover, which has an arrow.
 - At the accessibility text sizes **Try Again** moves below its text, and iPhone's
   paused capsule sits above the search bar instead of in Filter's place.
-- A refused grant on Mac offers **Try Again**. On iPhone and iPad it offers the
-  authorization instead, which opens Email Accounts in Settings.
+- A refused grant on Mac offers **Try Again**. On iPhone and iPad **Allow Gmail
+  Access**, named for its provider, closes the details and asks the provider for
+  access again. **Enter the Password…** opens Email Accounts in Settings.
 
 A pull, **Refresh** (⌘R) and **Try Again** call `InboxModel.synchronize`. It asks
 the chosen connections at once, skips those waiting for a time that Gmail named,

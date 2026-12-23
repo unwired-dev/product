@@ -198,10 +198,11 @@ extension MailboxProjection.Coverage {
 
   package var sync: Sync {
     if let failure { return .unreadable(failure) }
+    // Nothing else recovers before the grant does.
+    if syncFailure == .authorizationRequired { return .refused }
     if !failedFolders.isEmpty { return .failed }
     switch syncFailure {
     case .gmailLimit(let until): return .limited(until: until)
-    case .authorizationRequired: return .refused
     case .some: return .failed
     case nil:
       return paused ? .failed : downloading ? .downloading : refreshing ? .checking : .current

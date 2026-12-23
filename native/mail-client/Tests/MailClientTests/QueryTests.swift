@@ -433,6 +433,9 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   await list.synchronize([connection])
   #expect(await store.labelReads == reads + 1)
   try await waitFor { list.snapshot?.coverage.first?.limits == 2 }
+  // The attempt after the first wait respects this newer one.
+  await runtime.retry(id, automatic: true)
+  #expect(await store.labelReads == reads + 1)
 
   // The mailbox counts as updating while the attempt runs.
   let (gate, release) = AsyncStream.makeStream(of: Void.self)
@@ -719,6 +722,12 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
       $0.total = 19500
     } == "Downloading history · \(catalog.number(12480)) of \(catalog.number(19500)) messages")
   #expect(status { $0.synchronizedAt = until } == "Up to date · just now")
+  // A refused grant offers authorization, also when a folder failed in the same pass.
+  var refused = MailboxProjection.Coverage(scope: store.scope)
+  refused.failedFolders = ["Label_1"]
+  #expect(refused.sync == .failed)
+  refused.syncFailure = .authorizationRequired
+  #expect(refused.sync == .refused)
 }
 
 // Reconnecting can also replace the worker between two limits.

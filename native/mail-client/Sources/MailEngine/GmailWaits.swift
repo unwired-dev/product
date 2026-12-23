@@ -112,7 +112,8 @@ public final class GmailWaits: Sendable {
 }
 
 /// Stops an operation of several requests once Gmail names a time, even when another request
-/// learned it. It answers as Gmail would.
+/// learned it. It answers as Gmail would. A request already handed to the transport still finishes,
+/// also while it renews its token.
 struct AdmittedGmail: GmailTransport {
   let base: any GmailTransport
   let waits: GmailWaits

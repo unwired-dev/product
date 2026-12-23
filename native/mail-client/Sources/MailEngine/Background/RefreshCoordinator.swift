@@ -179,11 +179,12 @@ import MailDomain
   }
 
   /// One attempt for a person's pull or Try Again, which also resumes a history pass that stopped.
-  public func retry(_ id: MailboxScope.Connection.ID) async {
+  /// An `automatic` one after a wait respects a newer wait.
+  public func retry(_ id: MailboxScope.Connection.ID, automatic: Bool = false) async {
     guard !retired, let worker = workers.first(where: { $0.scope.connection.id == id }) else {
       return
     }
-    let result = await refresh(worker, manual: true).value
+    let result = await refresh(worker, manual: !automatic).value
     if active, !retired {
       // The first step settles the status of a history pass that stopped.
       let (stepped, step) = AsyncStream.makeStream(of: Void.self)

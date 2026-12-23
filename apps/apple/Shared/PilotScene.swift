@@ -299,7 +299,7 @@ import SwiftUI
         Task {
           for await connection in gmailWaits.ended where active {
             // Gmail may have refused the grant meanwhile, so it is verified again first.
-            Task { await retry(connection, verifying: true) }
+            Task { await retry(connection, automatic: true) }
           }
         }
       } catch {
@@ -557,17 +557,17 @@ import SwiftUI
       return await refresh.handleWake(route.map(RefreshCoordinator.Wake.push) ?? .background)
     }
 
-    /// A person's attempt for one connection, or the automatic one after its wait. Only its own
-    /// access is confirmed again, if `verifying` or if a start without a network left it unconfirmed.
-    func retry(_ id: MailboxScope.Connection.ID, verifying: Bool = false) async {
-      let current = await prepare(routed: id, verifying: verifying)
+    /// A person's attempt for one connection, or the `automatic` one after its wait. Only its own
+    /// access is confirmed again, if automatic or if a start without a network left it unconfirmed.
+    func retry(_ id: MailboxScope.Connection.ID, automatic: Bool = false) async {
+      let current = await prepare(routed: id, verifying: automatic)
       #if os(iOS)
         mobile.update(self)
       #endif
       guard let current else { return }
       // A replaced runtime has not taken over delivery and history yet.
       if active, !current.active { await current.resumeDelivery(foreground: true) }
-      await current.retry(id)
+      await current.retry(id, automatic: automatic)
     }
 
     func deliver() async -> Bool {
