@@ -654,19 +654,22 @@ form accessories, keyboards, status bar).
   refusal state follows the [Outbox delivery rules](docs/outbox.md#delivery-rules).
 - **Search Bar:** search and New Message share one floating glass bar at the
   bottom of the window, as the [organization requirements](docs/product/organization.md)
-  specify. The search field is 400pt wide on Mac and 460pt on iPad, centered. New
-  Message sits at the trailing edge, and Close replaces it while search is open. On
-  iPad with the sidebar shown, a filtered Inbox's "Filtered by" control, an 8pt gap
+  specify. The centered search field is 400pt wide on Mac and 460pt on
+  regular-width iPad. New Message sits at the trailing edge, and Close replaces it
+  while search is open. On iPad with the sidebar shown, a filtered Inbox's
+  "Filtered by" control, an 8pt gap
   and the field center together, the control starting no further left than the
   list's content, and the Filters popover opens with its
-  leading edge on the control's. On compact layouts it spans the screen width and
-  sits 4pt above the bottom safe area, or 12pt above the software keyboard. Rows
-  scroll under it behind a 72pt scroll edge fade. On iPhone, Filter, the system
+  leading edge on the control's. In compact-width iPad windows the bar spans the
+  screen width and sits 4pt above the bottom safe area, or 12pt above the software
+  keyboard. Rows scroll under it behind a 72pt scroll edge fade. On iPhone, Filter, the system
   search field and New Message are items of the system toolbar instead, which
   UIKit places and lifts above the software keyboard: 48pt glass with its bottom
   edge 28pt above the screen's bottom and 28pt from each side, a 226pt field and
-  12pt gaps. The Quick Look, Select Messages and Ask About Calendar bars sit on the
-  same line. Whether it shows while composing
+  12pt gaps. While searching, Filter disappears, the field
+  [widens to 286pt](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3711-3958)
+  and Close replaces New Message. The Quick Look, Select Messages and Ask About
+  Calendar bars sit on the same line. Whether it shows while composing
   follows [Drafts](docs/drafts.md#composing).
   In regular-width iPad portrait windows, search
   [rests as a glass circle](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3684-28574)
