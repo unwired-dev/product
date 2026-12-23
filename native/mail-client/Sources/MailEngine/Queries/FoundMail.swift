@@ -17,6 +17,9 @@ extension MailboxWorker {
     // What this device had saved of an IMAP match counts only once it changes, as above.
     private var imap = [(match: IMAPState.Message, saved: IMAPState.Message?)]()
     private var folders = [IMAPState.Folder]()
+    private var passes = Set<String>()
+    /// Whether the saved history was replaced since the last look, as after it expired.
+    var replaced = false
     let limited: Bool
     let revision: MailboxRevision
 
@@ -25,6 +28,7 @@ extension MailboxWorker {
     ) {
       let saved = state.saved(Set(rows.map(\.id)))
       matches = rows.map { .init(message: $0, place: state.place(of: $0), saved: saved[$0.id]) }
+      passes = state.passes
       self.limited = limited
       self.revision = revision
     }
@@ -51,9 +55,13 @@ extension MailboxWorker {
           }
         }
         return imap.compactMap { entry in
-          current.visible([entry.match]).first.map { ($0, entry.match) }
+          guard !current.lost(entry.match, known: entry.saved != nil) else { return nil }
+          return current.visible([entry.match]).first.map { ($0, entry.match) }
         }
       }
+      let latest = state.passes
+      if !passes.isSubset(of: latest) { replaced = true }
+      passes = latest
       let saved = state.saved(Set(matches.map(\.message.id)))
       var shown = [Shown]()
       for index in matches.indices {
@@ -77,9 +85,28 @@ extension IMAPState {
   fileprivate func saved(_ match: Message) -> Message? {
     cache(match.folder)?.messages.first { $0.id == match.id }
   }
+
+  /// Whether the server no longer has the message there, and not just this device's window of it.
+  fileprivate func lost(_ match: Message, known: Bool) -> Bool {
+    guard let cache = cache(match.folder) else { return false }
+    if cache.uidValidity > match.uidValidity { return true }
+    if cache.departures?.contains(where: { $0.uid == match.uid }) == true { return true }
+    // The window keeps the newest UIDs, so only its oldest can leave it and stay in the folder.
+    return known && !cache.messages.contains { $0.id == match.id }
+      && (cache.whole == true || cache.messages.contains { $0.uid < match.uid })
+  }
 }
 
 extension InboxState {
+  private var histories: [GmailHistory] {
+    [history].compactMap(\.self) + (graphHistory?.folders ?? []).map(\.history)
+  }
+
+  /// Names each shown history by its newest segment. Older pages only add to it.
+  fileprivate var passes: Set<String> {
+    Set(histories.compactMap { $0.displayed.segments.first?.name })
+  }
+
   /// What this device last saved of each message. One without a message has left the saved mail.
   fileprivate func saved(_ ids: Set<String>) -> [String: GmailHistory.Change] {
     var found = [String: GmailHistory.Change]()
@@ -89,7 +116,7 @@ extension InboxState {
     for message in messages + (views ?? []).flatMap(\.messages) {
       add(.init(id: message.id, message: message))
     }
-    for history in [history].compactMap(\.self) + (graphHistory?.folders ?? []).map(\.history) {
+    for history in histories {
       let last = Dictionary(history.changes.map { ($0.id, $0) }, uniquingKeysWith: { $1 })
       last.values.forEach(add)
     }

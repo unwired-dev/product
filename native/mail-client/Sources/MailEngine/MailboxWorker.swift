@@ -1910,6 +1910,7 @@ extension MailboxWorker {
     var found = found
     let (base, state) = try await read(displayOnly: true)
     guard windows[inbox.id] != nil else { throw MailboxFailure.invalidated }
+    guard !base.cacheOnly else { throw MailboxFailure.unavailable }
     let revision = base.revision.number
     let rows = found.rows(in: state, moved: false)
     return (found, rows.map { row(for: $0, in: inbox, revision: revision) }, revision)

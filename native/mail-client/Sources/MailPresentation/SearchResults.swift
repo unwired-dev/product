@@ -20,11 +20,15 @@ struct SearchStatus {
   let matches: Bool
   private let found: Bool
   private let asksServers: Bool
+  // A server has more matches than it sent.
+  private var partial = false
 
   /// Nothing matches in saved mail, and every mail server says so too.
   var noResults: Bool { !matches && !found && !searching && notes.isEmpty }
   /// The servers add nothing to the saved matches.
-  var nothingFound: Bool { asksServers && matches && !found && !searching && notes.isEmpty }
+  var nothingFound: Bool {
+    asksServers && matches && !found && !searching && !partial && notes.isEmpty
+  }
   var hasHeading: Bool { found || !notes.isEmpty }
 
   init(
@@ -58,7 +62,12 @@ struct SearchStatus {
       // The note describes IMAP's folders. Other servers list their newest matches first.
       case (nil, .limited) where connection?.workers.first?.provider == "imap":
         reason = "foldersLimited"
-      case (nil, .complete), (nil, .limited): continue
+      // Its newest matches have all gone, so older ones are still to be asked for.
+      case (nil, .limited) where !matches && !found: reason = "unavailable.failed"
+      case (nil, .limited):
+        partial = true
+        continue
+      case (nil, .complete): continue
       case (nil, .offline):
         guard status.cacheOnly else { continue }
         if sync == .checking {

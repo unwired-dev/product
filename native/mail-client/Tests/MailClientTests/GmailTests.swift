@@ -70,6 +70,7 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
     ("me@example.org", try read())
   }
   func exportBody(id: String) -> String? { savedBodies[id] }
+  func evictBody(_ id: String) { savedBodies[id] = nil }
   func body(id: String, readOnly: Bool) async throws -> String? {
     checkedBodyReads += 1
     let action = onBody
@@ -251,8 +252,8 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
   private var searchFailure: MailboxFailure?
   func failSearch(_ failure: MailboxFailure?) { searchFailure = failure }
   // By default Gmail finds every message and offers another page.
-  private var matches: [String]?
-  func find(_ ids: [String]) { matches = ids }
+  private var matches: (ids: [String], more: Bool)?
+  func find(_ ids: [String], more: Bool = false) { matches = (ids, more) }
 
   private var onReply: (@Sendable () async -> Void)?
   func beforeReply(_ action: @Sendable @escaping () async -> Void) { onReply = action }
@@ -317,7 +318,11 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
       let failure = searchFailure, matches = matches
       await onSearch?()
       if let failure { throw failure }
-      if let matches { return json(["messages": matches.map { ["id": $0] }]) }
+      if let matches {
+        var reply: [String: Any] = ["messages": matches.ids.map { ["id": $0] }]
+        if matches.more { reply["nextPageToken"] = "more" }
+        return json(reply)
+      }
       return json(["messages": labels.keys.map { ["id": $0] }, "nextPageToken": "more"])
     case .body(let message, let part):
       guard message.scope == scope else { throw .invalidated }
