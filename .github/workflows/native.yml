@@ -111,6 +111,11 @@ jobs:
           ruby apps/apple/check-graph.rb
           swift test --package-path native/mail-client --force-resolved-versions \
             --cache-path "$HOME/Library/Caches/org.swift.swiftpm"
+      # Compile only: `swift test` covers these tests on macOS, and simulators can stall the runner.
+      - name: Compile the Swift client tests for iPhone and iPad
+        run: |
+          UNWIRED_SWIFT_SOURCE_PACKAGES="$HOME/Library/Caches/unwired-swift-packages" \
+          zsh scripts/build-ios-package-tests.zsh
       - name: Check both pilot Release archives for test fixtures
         run: |
           UNWIRED_PILOT_ARCHIVE_DERIVED_DATA="$HOME/Library/Caches/unwired-pilot-archives/DerivedData" \

@@ -1406,7 +1406,11 @@ func graphEditDiscardsOnlyKnownUnsentPreparation(uncertain: Bool) async throws {
   let composer = try #require(scene.composer)
   composer.edit { $0.subject = "Lunch" }
   composer.editor.mount()
-  composer.editor.view.string = "Last input"
+  #if os(macOS)
+    composer.editor.view.string = "Last input"
+  #else
+    composer.editor.view.text = "Last input"
+  #endif
   let unsaved = try #require(scene.retire())
   let next = DraftRepository(vault)
   next.adopt([unsaved])

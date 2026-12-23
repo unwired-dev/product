@@ -193,11 +193,14 @@ Both packages treat every warning as an error (`treatAllWarnings` in each
 manifest), and so do the pilot app targets (`SWIFT_TREAT_WARNINGS_AS_ERRORS`).
 Fix the cause.
 
-Demote a diagnostic group only in one target's `swiftSettings`, and only for
-one of two reasons: the compiler reports a false positive, or the code
-deliberately keeps an API. Add a comment naming the reason. `PrivateInbox`
-keeps `DeprecatedDeclaration` as a warning for one deprecated iOS call; add no
-new deprecated calls.
+Demote a diagnostic group only on one function with `@diagnose` or in one
+target's `swiftSettings`, and only for one of two reasons: the compiler reports
+a false positive, or the code deliberately keeps an API. Add a comment naming
+the reason. `PrivateInbox`
+keeps `DeprecatedDeclaration` as a warning for one deprecated iOS call. One
+`MailClientTests` helper ignores it with `@diagnose`, because package tests run
+without an app and so have no scene for `UIWindow(windowScene:)`. Add no new
+deprecated calls.
 
 ## Follow the Google Swift Style Guide
 
@@ -286,6 +289,10 @@ Run from the repository root and wrap each command in
 - **iOS-only code:** `swift build` compiles for macOS only. Code under
   `#if os(iOS)` and iOS deprecations reach the compiler only in the
   `UnwiredMobile` build from the [pilot commands](../architecture/swift-client-architecture.md#build-the-pilot).
+  For the `native/mail-client` tests, run `scripts/build-ios-package-tests.zsh`
+  under the native build lock. CI compiles them for iOS but runs them only on
+  macOS. To run them on a simulator, use `xcodebuild test -scheme
+  MailClient-Package` from the package directory.
 - **Errors only:** add `-quiet` to `xcodebuild` to print only warnings and
   errors.
 - **Keychain:** unsigned `swift test` has no Keychain, so vault tests that

@@ -1,0 +1,12 @@
+#!/bin/zsh
+# Compile the Swift client's package tests for iPhone and iPad; `swift test` compiles them for macOS only.
+# Run after apps/apple/create-project.rb, which copies the lockfile, under the native build lock.
+set -euo pipefail
+cd "${0:A:h}/../native/mail-client"
+derived=$(mktemp -d "${TMPDIR:-/tmp}/ios-package-tests.XXXXXX")
+trap 'rm -rf -- "$derived"' EXIT
+xcodebuild build-for-testing -quiet -scheme MailClient-Package \
+  -destination 'generic/platform=iOS Simulator' -derivedDataPath "$derived" \
+  -clonedSourcePackagesDirPath "${UNWIRED_SWIFT_SOURCE_PACKAGES:-$derived/SourcePackages}" \
+  -onlyUsePackageVersionsFromResolvedFile \
+  CODE_SIGNING_ALLOWED=NO ARCHS=arm64 COMPILER_INDEX_STORE_ENABLE=NO

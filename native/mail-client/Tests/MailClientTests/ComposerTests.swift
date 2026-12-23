@@ -1189,7 +1189,10 @@ private let sender = Draft.Sender(
       rootView: Color.clear.composer(
         .constant(model), readerWidth: 480, catalog: catalog,
         focus: { _ = $0.becomeFirstResponder() }, sheetGuard: { _ in EmptyView() }))
-    let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 1100, height: 900))
+    // Package tests run without an app, so no scene exists for init(windowScene:).
+    @diagnose(DeprecatedDeclaration, as: ignored)
+    func sceneless() -> UIWindow { UIWindow(frame: CGRect(x: 0, y: 0, width: 1100, height: 900)) }
+    let window = sceneless()
     window.rootViewController = host
     host.traitOverrides.horizontalSizeClass = .regular
     window.makeKeyAndVisible()
