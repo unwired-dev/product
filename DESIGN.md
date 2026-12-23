@@ -45,8 +45,8 @@ moments such as Welcome and the Recovery Key.
 The palette is called "Graphite & Cinnabar". Graphite keeps selection, buttons
 and links close to Apple's own Graphite accent, so the interface recedes behind
 the mail. Cinnabar is the seal: it marks summaries, incoming translations and
-unaccepted Mail Assistance previews and suggestions as made on this device,
-and the one brand action on Welcome. Accepted assistance becomes ordinary Draft
+unaccepted on-device Mail Assistance previews and suggestions as made on this
+device, and the one brand action on Welcome. Accepted assistance becomes ordinary Draft
 content without the marker.
 
 **Key characteristics:**
@@ -71,7 +71,7 @@ Graphite neutrals with a single warm seal.
 | Subtle selection       | `accent/selection-subtle`       | Selected sidebar item, pressed controls                                         |
 | Focus ring             | `accent/focus-ring`             | iPad Command Palette outline around the focused query                           |
 | On device ink          | `on-device/ink`                 | The cinnabar seal: On device marker text and icon                               |
-| On device surface      | `on-device/surface`             | Summary card and Mail Assistance surfaces                                       |
+| On device surface      | `on-device/surface`             | Summary card and on-device Mail Assistance surfaces                             |
 | Brand deep             | `brand/deep`                    | Welcome, Recovery Key                                                           |
 | On brand deep          | `brand/on-deep`                 | Text and icons on brand deep; the Recovery Key steps' action                    |
 | Brand seal             | `brand/seal`                    | Welcome "Continue" only                                                         |
@@ -552,7 +552,7 @@ form accessories, keyboards, status bar).
   Add New, per the
   [Category control requirements](docs/product/organization.md#category-controls).
 - **On Device Marker / Summary Card:** the cinnabar `cpu` symbol with "On device" marks
-  Mail Assistance output while it is a summary, an incoming translation, or a
+  on-device Mail Assistance output while it is a summary, an incoming translation, or a
   preview or suggestion awaiting acceptance. On a result it heads the card as
   "<Kind> · On device" (Summary · On device, Rewrite · Shorter · On device), never a
   sentence; Shorten Text, Expand Text, Make More Friendly and Make More Neutral
@@ -583,6 +583,39 @@ form accessories, keyboards, status bar).
   assistance controls while device-local, default-off
   [Mail Assistance Enablement](docs/message-summaries.md#mail-assistance-enablement)
   is off.
+- **Prepared Reply** ([#1757](https://github.com/unwired-dev/product/issues/1757);
+  [iPhone](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3726-4079),
+  [iPad](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3728-8256),
+  [Mac](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3727-7515)):
+  a reply prepared with Private Cloud follows the newest message, like the next
+  message in the Thread, marked Not sent. It uses no cinnabar surface or On device
+  marker. Its outlined field is edited in place, and
+  the first change saves it as a Draft and marks it Draft. The field holds "Prepared
+  with Private Cloud" with the `cloud` symbol, Expand, which opens the full composer
+  with the same text, and Send. A missing fact is a bracketed blank that a tap or click
+  selects, and Send waits until every blank is filled. A reply taller than the reader
+  scrolls with the Thread, with Send at its end. When the reply starts below the edge,
+  a Reply ready bar shows its first words and goes to it. The bar has no Send. On
+  iPhone it takes the place of Reply and New Message.
+  The bar turns into the reply as the Thread scrolls
+  ([iPhone](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3734-24274),
+  [iPad](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3735-15862),
+  [Mac](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3735-26745)):
+  only the scroll position drives the change, so it runs backward too. Send works from
+  the end of the change, when the bar has become the reply. Activating the
+  bar scrolls with a spring (response 0.5 s, no bounce). A finger that lets go in
+  between goes on to the nearer end; on Mac the page stays where it stops. With Reduce
+  Motion, the bar and the reply cross-fade in 0.2 s.
+  A close button named Dismiss Reply sits beside Not sent and in the bar
+  ([iPhone](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3760-163626),
+  [iPad](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3758-148154),
+  [Mac](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3758-146694)),
+  also where older frames do not draw it. In the iPhone bar it takes the place of the
+  arrow; the words still go to the reply. An untouched reply leaves at once, the Thread
+  closes up, a toast offers Undo, and the reply does not return for the same message.
+  An edited reply is a Draft, so the button first asks the composer's
+  [Close question](docs/drafts.md#saving): Delete Draft or Save Draft on iPhone and
+  iPad; Save, Don't Save or Cancel on Mac.
 - **Banners:** Translation, Remote Content and Authorization Needed use the quiet
   fill and 10pt radius. Stack actions below the message. Wrap for localization
   and larger type rather than clipping, shrinking targets or hiding consent
@@ -634,19 +667,37 @@ form accessories, keyboards, status bar).
   refusal state follows the [Outbox delivery rules](docs/outbox.md#delivery-rules).
 - **Search Bar:** search and New Message share one floating glass bar at the
   bottom of the window, as the [organization requirements](docs/product/organization.md)
-  specify. The search field is 400pt wide and centered, with New Message pinned to
-  the trailing edge. On iPad with the sidebar shown, a filtered Inbox's "Filtered
-  by" control, an 8pt gap and the field center together, the control starting no
-  further left than the list's content, and the Filters popover opens with its
-  leading edge on the control's. On compact layouts it spans the screen width and
-  sits 4pt above the bottom safe area, or 12pt above the software keyboard. Rows
-  scroll under it behind a 72pt scroll edge fade. On iPhone, Filter, the system
+  specify. The centered search field is 400pt wide on Mac and 460pt on
+  regular-width iPad. New Message sits at the trailing edge, and Close replaces it
+  while search is open. On iPad with the sidebar shown, a filtered Inbox's
+  "Filtered by" control, an 8pt gap
+  and the field center together, the control starting no further left than the
+  list's content, and the Filters popover opens with its
+  leading edge on the control's. In compact-width iPad windows the bar spans the
+  screen width and sits 4pt above the bottom safe area, or 12pt above the software
+  keyboard. Rows scroll under it behind a 72pt scroll edge fade. On iPhone, Filter, the system
   search field and New Message are items of the system toolbar instead, which
   UIKit places and lifts above the software keyboard: 48pt glass with its bottom
   edge 28pt above the screen's bottom and 28pt from each side, a 226pt field and
-  12pt gaps. The Quick Look, Select Messages and Ask About Calendar bars sit on the
-  same line. Whether it shows while composing
+  12pt gaps. While searching, Filter disappears, the field
+  [widens to 286pt](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3711-3958)
+  and Close replaces New Message. The Quick Look, Select Messages and Ask About
+  Calendar bars sit on the same line. Whether it shows while composing
   follows [Drafts](docs/drafts.md#composing).
+  In regular-width iPad portrait windows, search
+  [rests as a glass circle](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3684-28574)
+  the size of New Message, 8pt before it. Tapping it opens the centered field
+  and closes Mailboxes if it is open; closing an empty or cleared search returns to
+  the icon. Filtered by starts at the list's leading edge.
+  A focused empty search field shows Recent Searches in the list, or Search Mail when
+  there are none to show, on
+  [iPhone](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3711-3933),
+  [iPad](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3693-30768) and
+  [Mac](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3711-12853).
+  Swiping a recent search or opening its context menu offers Remove, in the
+  destructive color and without confirmation; a full swipe removes it. On iPad and Mac
+  the reader is empty until a result is opened; closing search restores the mail
+  that was open.
 - **Command Palette:** on the Mac a glass command input (command symbol,
   "Commands", ⌘K key cap) sits in the window's toolbar row: 36pt at the leading
   end of the Inbox reader's row, beside its glass groups, and 32pt at the trailing
@@ -926,8 +977,8 @@ form accessories, keyboards, status bar).
   action and the app icon's seal. **Don't** use it on routine or destructive
   actions; it sits too close to system red.
 - **Do** mark summaries, incoming translations and unaccepted assistance
-  previews and suggestions with the On device marker. **Don't** keep the marker
-  on accepted Draft content.
+  previews and suggestions made on this device with the On device marker.
+  **Don't** keep the marker on accepted Draft content.
 - **Do** pair every Category icon and color with its text label. **Don't**
   communicate meaning by color alone.
 - **Do** design Light and Dark explicitly, and check AA contrast in both.
