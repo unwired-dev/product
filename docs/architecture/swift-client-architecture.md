@@ -1670,8 +1670,8 @@ check for the same account and mailbox incarnation.
 On the Mac, the account's windows share one
 [MacSenders](../../native/mail-client/Sources/MailPresentation/MacSenders.swift). It
 reads each mailbox's aliases when the mail runtime starts and at each activation or
-reconnect, and applies the same rules to New Message, From, replies, forwards and the
-Draft warnings. A failed read keeps the last list. Until a read succeeds, From lists
+reconnect. Refresh and Try Again read them again only for the mailboxes they ask. The
+same rules apply to New Message, From, replies, forwards and the Draft warnings. A failed read keeps the last list. Until a read succeeds, From lists
 the aliases this Mac remembers. A reply waits only for the first read to end. From has no
 **Manage Sending Identities…** until Mac Settings lists them
 ([#4430](https://github.com/unwired-dev/product/issues/4430)).

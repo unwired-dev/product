@@ -235,6 +235,8 @@ import Observation
             Task { try? await refresh.drafts.synchronize() }
             self?.mail?.synchronizeCollections()
             await session.retry(worker.scope.connection.id)
+            // The retry can recover the access that the mailbox's aliases need.
+            Task { await self?.mail?.senders.refresh(worker.scope) }
           }
         }
         // Drafts from removed mailboxes still belong to the Default Profile.

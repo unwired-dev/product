@@ -2945,7 +2945,11 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
     #expect(senders.offered(in: "personal") == remembered)
     var changes = 0
     senders.changed = { changes += 1 }
-    await senders.refresh()
+    // Try Again for another mailbox leaves this one's list.
+    await senders.refresh(
+      MailboxScope(account: vault.accountID, connection: "work", epoch: "1", generation: "1"))
+    #expect(senders.offered(in: "personal") == remembered)
+    await senders.refresh(connection.id)
     #expect(
       senders.offered(in: "personal").map(\.address)
         == ["from@example.org", "alias@example.org", "second@example.org"])
