@@ -293,7 +293,7 @@ Run from the repository root and wrap each command in
   - `native/mail-client` and its tests: `zsh scripts/build-ios-package-tests.zsh`.
     CI compiles these tests for iOS but runs them only on macOS. To run them on
     a simulator, use this from the package directory:
-    `xcodebuild test -scheme MailClient-Package -destination 'platform=iOS Simulator,id=<udid>' -onlyUsePackageVersionsFromResolvedFile CODE_SIGNING_ALLOWED=NO`
+    `zsh ../../scripts/with-native-build-lock.zsh xcodebuild test -scheme MailClient-Package -destination 'platform=iOS Simulator,id=<udid>' -derivedDataPath <temporary folder> -onlyUsePackageVersionsFromResolvedFile CODE_SIGNING_ALLOWED=NO`
 - **Errors only:** add `-quiet` to `xcodebuild` to print only warnings and
   errors.
 - **Keychain:** unsigned `swift test` has no Keychain, so vault tests that
