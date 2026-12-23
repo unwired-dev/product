@@ -1,4 +1,4 @@
-import AppKit
+import Foundation
 import MailDomain
 import SwiftUI
 import Synchronization
@@ -6,6 +6,10 @@ import Testing
 
 @testable import MailEngine
 @testable import MailPresentation
+
+#if os(macOS)
+  import AppKit
+#endif
 
 // A window's search follows saved mail and asks the mail servers (#4504).
 @MainActor @Suite(.timeLimit(.minutes(1))) struct LiveSearchTests {
@@ -962,44 +966,92 @@ import Testing
     try await waitUntil { try !status().searching }
   }
 
-  @Test func tryAgainDoesNotWaitForTheOtherMailServers() async throws {
-    let first = Gmail(count: 1), second = Gmail(count: 1)
-    let workers = [await first.worker(), await second.worker()]
-    var snapshot = MailboxProjection(searching: workers, in: .inboxes)
-    snapshot.coverage[0].server = .failed(.unavailable)
-    let status = SearchStatus(
-      snapshot,
-      connections: [
-        connection(workers[0], "a@example.org"), connection(workers[1], "b@example.org"),
-      ], catalog: catalog)
-    try #require(status.searching && status.canRetry)
-    var retried = false
-    let content = NSHostingView(
-      rootView: ServerResults(
-        status: status, query: "invoice", catalog: catalog, colors: MailColors(scheme: .light),
-        compact: false, scale: 1, retry: { retried = true }, rows: { EmptyView() }
-      ).frame(width: 400))
-    let window = NSWindow(
-      contentRect: NSRect(origin: .zero, size: content.fittingSize), styleMask: [.titled],
-      backing: .buffered, defer: false)
-    window.isReleasedWhenClosed = false
-    defer { window.close() }
-    window.contentView = content
-    window.orderFront(nil)
-    content.layoutSubtreeIfNeeded()
-    // Only the button takes a click.
-    for y in stride(from: 4, to: content.bounds.height, by: 8) {
-      for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-        window.sendEvent(
-          try #require(
-            NSEvent.mouseEvent(
-              with: type, location: NSPoint(x: 40, y: y), modifierFlags: [],
-              timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-              context: nil, eventNumber: 0, clickCount: 1, pressure: 1)))
+  // One server answers while the window still reads the other mailbox for the first time.
+  @Test(arguments: 1...6)
+  func anEarlyAnswerKeepsThePlaceOfItsView(read: Int) async throws {
+    let mailboxes = [Gmail(count: 1), Gmail(count: 1)]
+    var workers = [MailboxWorker]()
+    for gmail in mailboxes {
+      await gmail.find(["1"])
+      workers.append(await gmail.worker())
+      try await workers.last?.refresh()
+    }
+    let first = Mutex<Int?>(nil)
+    for (index, gmail) in mailboxes.enumerated() {
+      let reads = Mutex(0)
+      await gmail.beforeRead {
+        let count = reads.withLock {
+          $0 += 1
+          return $0
+        }
+        guard count == read else { return }
+        let leader = first.withLock {
+          $0 = $0 ?? index
+          return $0
+        }
+        guard let leader, leader != index else { return }
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        while await mailboxes[leader].searches.isEmpty, .now < deadline {
+          try? await Task.sleep(for: .milliseconds(10))
+        }
+        try? await Task.sleep(for: .milliseconds(200))
       }
     }
-    try await waitUntil { retried }
+    let model = InboxModel(workers: workers)
+    let observing = Task {
+      await model.observe(profile: "personal", view: .unified(.all), query: "invoice")
+    }
+    defer { observing.cancel() }
+    try await waitUntil { model.snapshot?.online.count == 2 }
+    for (gmail, worker) in zip(mailboxes, workers) {
+      await gmail.change(["1"], to: ["UNREAD"], event: "labelsRemoved")
+      try await worker.refresh()
+    }
+    try await waitUntil {
+      model.snapshot?.online.map { $0.message.labels.contains("INBOX") } == [false, false]
+    }
   }
+
+  #if os(macOS)
+    @Test func tryAgainDoesNotWaitForTheOtherMailServers() async throws {
+      let first = Gmail(count: 1), second = Gmail(count: 1)
+      let workers = [await first.worker(), await second.worker()]
+      var snapshot = MailboxProjection(searching: workers, in: .inboxes)
+      snapshot.coverage[0].server = .failed(.unavailable)
+      let status = SearchStatus(
+        snapshot,
+        connections: [
+          connection(workers[0], "a@example.org"), connection(workers[1], "b@example.org"),
+        ], catalog: catalog)
+      try #require(status.searching && status.canRetry)
+      var retried = false
+      let content = NSHostingView(
+        rootView: ServerResults(
+          status: status, query: "invoice", catalog: catalog, colors: MailColors(scheme: .light),
+          compact: false, scale: 1, retry: { retried = true }, rows: { EmptyView() }
+        ).frame(width: 400))
+      let window = NSWindow(
+        contentRect: NSRect(origin: .zero, size: content.fittingSize), styleMask: [.titled],
+        backing: .buffered, defer: false)
+      window.isReleasedWhenClosed = false
+      defer { window.close() }
+      window.contentView = content
+      window.orderFront(nil)
+      content.layoutSubtreeIfNeeded()
+      // Only the button takes a click.
+      for y in stride(from: 4, to: content.bounds.height, by: 8) {
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+          window.sendEvent(
+            try #require(
+              NSEvent.mouseEvent(
+                with: type, location: NSPoint(x: 40, y: y), modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, eventNumber: 0, clickCount: 1, pressure: 1)))
+        }
+      }
+      try await waitUntil { retried }
+    }
+  #endif
 
   // The first synchronization fails, but the server answers the search without one folder.
   @Test func aLimitedAnswerDoesNotHideAFailedFirstListing() async throws {

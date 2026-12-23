@@ -124,6 +124,16 @@ struct ServerResults<Rows: View>: View {
           .foregroundStyle(colors.secondary)
           .frame(maxWidth: .infinity, alignment: .leading).padding(MailSpacing.xl)
       }
+      // Above the progress, so the button stays in place when the other servers answer.
+      if status.canRetry {
+        Button(catalog.text("search.retry"), action: retry)
+          #if os(iOS)
+            .frame(minHeight: 44).foregroundStyle(colors.ink)
+          #endif
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .padding(.horizontal, MailSpacing.xl)
+          .padding(.vertical, compact ? MailSpacing.s : MailSpacing.m)
+      }
       if status.searching {
         #if os(macOS)
           SearchSkeleton(colors: colors).accessibilityElement()
@@ -134,15 +144,6 @@ struct ServerResults<Rows: View>: View {
             SearchProgress(status: status, catalog: catalog, colors: colors, compact: compact)
           }
         #endif
-      }
-      if status.canRetry {
-        Button(catalog.text("search.retry"), action: retry)
-          #if os(iOS)
-            .frame(minHeight: 44).foregroundStyle(colors.ink)
-          #endif
-          .frame(maxWidth: .infinity, alignment: .leading)
-          .padding(.horizontal, MailSpacing.xl)
-          .padding(.vertical, compact ? MailSpacing.s : MailSpacing.m)
       }
     }
   }

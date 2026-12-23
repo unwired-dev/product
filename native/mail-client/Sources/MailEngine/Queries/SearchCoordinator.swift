@@ -47,6 +47,8 @@ public actor SearchCoordinator {
     var bodiesChanged = false
     var revision = -1
     var stale = false
+    // The view the search was sent from. Its answer can come before the saved mail is read.
+    var view: MailboxProjection.Coverage?
     // Whether `found` answers the latest request, and not the one before it.
     var current = false
   }
@@ -179,6 +181,7 @@ public actor SearchCoordinator {
     answer.stale = false
     answer.current = false
     answer.server = .searching
+    answer.view = status
     answers[scope] = answer
     group.addTask {
       try await Task.sleep(until: due, clock: .continuous)
@@ -982,7 +985,7 @@ extension SearchCoordinator {
           switch result {
           case .success(var found):
             reload = []
-            found.keepPlaces(&places[scope, default: [:]], in: parts[scope]?.coverage.first)
+            found.keepPlaces(&places[scope, default: [:]], in: answer.view)
             answer.found = found
             answer.current = true
             answer.revision = -1
