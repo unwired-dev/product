@@ -257,7 +257,7 @@ func mobileInboxMovesIntoAnotherConnectionAndUndoes() async throws {
     ],
     drafts: DraftRepository(DraftFixture()), outbox: nil, catalog: InterfaceCatalog())
   let inbox = scene.inbox
-  let observing = Task { await inbox.observe(profile: "personal") }
+  var observing = Task { await inbox.observe(profile: "personal") }
   defer { observing.cancel() }
   try await waitUntil { inbox.snapshot?.rows.isEmpty == false }
   let rows = try #require(inbox.snapshot?.rows)
@@ -271,6 +271,11 @@ func mobileInboxMovesIntoAnotherConnectionAndUndoes() async throws {
   try await waitUntil { inbox.canUndo }
   _ = try await source.reconnect()
   #expect(await gmail.state("1").contains("TRASH"))
+  // A search in the same mailbox keeps the Undo of a move into another one.
+  observing.cancel()
+  observing = Task { await inbox.observe(profile: "personal", query: "invoice") }
+  try await waitUntil { inbox.loadedQuery == "invoice" }
+  #expect(inbox.canUndo)
   inbox.restore()
   try await waitUntil { await icloud.moved == ["4 Saved -> Bin"] }
 }

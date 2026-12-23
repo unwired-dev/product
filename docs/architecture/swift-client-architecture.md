@@ -669,8 +669,12 @@ per connection. Each worker saves its intents together before reporting success.
 Read the changed count and failures separately. The initiating window can undo
 removals from the Inbox while the receipts are current. A later move of any
 message in a group invalidates that group's Undo, including across windows.
-Actions on unrelated messages in another window leave it available. Reconnect the affected
-workers to dispatch queued changes and report failures for each connection.
+Actions on unrelated messages in another window leave it available. Each edit of
+a search opens a new coordinator, so the window keeps its latest Undo in one
+[WindowUndo](../../native/mail-client/Sources/MailEngine/Queries/WindowUndo.swift)
+and passes it to each of them. Give another window, mailbox or Profile its own.
+Reconnect the affected workers to dispatch queued changes and report failures
+for each connection.
 
 #### Saved history and sync status
 
@@ -963,8 +967,8 @@ Keep failures and skipped steps visible. A safety failure blocks sign-off.
 
 The account supplies one [MailboxWorker](../../native/mail-client/Sources/MailEngine/MailboxWorker.swift)
 per admitted Gmail connection and its resolved Profile. Each window opens its own
-subscription and closes it before changing Profiles. Its rows and Undo receipt
-belong to that subscription. Closing the last window leaves the durable queue
+subscription and closes it before changing Profiles. Its rows belong to that
+subscription, and its Undo receipt to the window. Closing the last window leaves the durable queue
 available to the account. A Profile reassignment invalidates the vault handle.
 
 The worker opens the [v1 document](../../packages/mail-core/src/mailbox-document.ts)

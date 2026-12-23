@@ -46,6 +46,19 @@ import Observation
     }
   }
   var notices = Notices()
+
+  /// The last change and whether Undo reverses it. An edited search keeps them.
+  @Observable final class LastChange {
+    fileprivate(set) var action = SearchCoordinator.Action.archive
+    fileprivate var undoable = false
+    @ObservationIgnored fileprivate let undo = WindowUndo()
+
+    fileprivate func check() async { undoable = (try? await undo.permitted()) == true }
+  }
+  private var last = LastChange()
+  var lastChange: SearchCoordinator.Action { last.action }
+  /// Only for a model that searches the same mailbox in the same window.
+  func keepUndo(of previous: InboxModel) { last = previous.last }
   /// Lets the notices outlive this model with the failures it reports.
   func keepFailures() { notices.rejected.formUnion(failures) }
   private var failed: Bool { !failures.isEmpty || !notices.rejected.isEmpty }
@@ -118,12 +131,10 @@ import Observation
       }
     }
   #endif
-  private var archived = false
   private var restoration: UUID?
   /// Whether to say that mail left Trash or Spam. Without an Undo, the toast leaves on its own.
   var confirmsRestore: Bool { restoration != nil && !failed }
   func actionRefused() { failures.insert(nil) }
-  private(set) var lastChange = SearchCoordinator.Action.archive
   private let comparison: Bool
   var readOnly: Bool { comparison || snapshot?.cacheOnly != false }
 
@@ -208,7 +219,11 @@ import Observation
   var selected: MailboxProjection.Row? { selection.flatMap { snapshot?.row($0) } }
   var unread: Int { snapshot?.unread ?? 0 }
   var canArchive: Bool { canChange && selected.map { snapshot?.canArchive($0) == true } == true }
-  var canUndo: Bool { archived && canChange }
+  var canUndo: Bool { offersUndo && window != nil }
+  /// Stays while an edit of the search reads the list again, so that Undo does not blink.
+  var offersUndo: Bool {
+    last.undoable && !saving && !comparison && !unavailable && snapshot?.cacheOnly != true
+  }
   private var canChange: Bool { !saving && !readOnly }
 
   func showOlder(_ page: MailboxProjection.Page) async { await window?.showOlder(page) }
@@ -259,7 +274,8 @@ import Observation
       }
       if searches { starting = MailboxProjection(searching: eligible, in: view) }
       coordinator = try SearchCoordinator(
-        account: account, profile: profile, workers: eligible, peers: peers)
+        account: account, profile: profile, workers: eligible, peers: peers,
+        undo: last.undo)
     } catch {
       if !Task.isCancelled { unavailable = true }
       return
@@ -298,7 +314,7 @@ import Observation
           if id == settled { endOpening() }
           settled = nil
         }
-        if !saving { archived = ready }
+        if !saving { last.undoable = ready }
         if previous?.message.subject != selected?.message.subject { assistance?.cancel() }
         if selection != nil && selected == nil { select(nil) }
         // A mailbox commit can advance the open row even when another message changed.
@@ -324,7 +340,6 @@ import Observation
     starting = nil
     loadedQuery = nil
     saving = false
-    archived = false
     restoration = nil
     failures = []
   }
@@ -575,8 +590,7 @@ import Observation
     } catch {
       if self.window === window { failures.insert(nil) }
     }
-    let ready = await window.canUndo()
-    if self.window === window { archived = ready }
+    await last.check()
   }
 
   func archive() {
@@ -646,6 +660,7 @@ import Observation
   ) {
     guard let window else { return }
     saving = true
+    last.undoable = false
     restoration = nil
     acknowledgeFailure()
     let automatic = reading
@@ -659,21 +674,22 @@ import Observation
       await automatic?.value
       do {
         let outcome = try await change(window)
-        guard self.window === window else { return }
         // Undo still belongs to the last change that went through.
-        if let action, outcome.changed > 0 {
-          lastChange = action
-          if action == .restore { confirmRestore() }
+        let applied = outcome.changed > 0 ? action : nil
+        if let applied { last.action = applied }
+        await last.check()
+        guard self.window === window else { return }
+        if let applied {
+          if applied == .restore { confirmRestore() }
           then?()
         }
         failures = Set(outcome.failures.keys)
         await refresh(window)
         if self.window === window { await window.settleActions(in: scope) }
       } catch {
+        await last.check()
         guard self.window === window else { return }
         failures.insert(scope)
-        let ready = await window.canUndo()
-        if self.window === window { archived = ready }
       }
     }
   }

@@ -225,14 +225,14 @@
 
     /// The last change with any Undo it has, which Edit ▸ Undo (⌘Z) also runs.
     var showsToast: Bool {
-      (allows(.undo) || model.confirmsRestore) && outgoing?.folder == nil
+      (model.offersUndo || model.confirmsRestore) && outgoing?.folder == nil
     }
     @ViewBuilder public func changeToast(colors: MailColors) -> some View {
       if showsToast {
         HStack(spacing: 26) {
           ChangeLabel(change: model.lastChange, catalog: catalog)
             .labelReservedIconWidth(22).labelIconToTitleSpacing(10).font(.title3).lineLimit(1)
-          if allows(.undo) {
+          if model.offersUndo {
             Button(catalog.text("native.undo")) { self.run(.undo) }
               .buttonStyle(.plain).font(.title2).fixedSize()
               .foregroundStyle(colors.scheme == .light ? colors.ink : colors.primary)
@@ -559,9 +559,10 @@
       guard text != query else { return }
       query = text
       // An edited query is not a new opening of its view.
-      let opened = model.opened
+      let previous = model
       reload()
-      model.opened = opened
+      model.opened = previous.opened
+      model.keepUndo(of: previous)
     }
 
     /// A refused action stays reported when a mailbox's attempt replaces the runtime.

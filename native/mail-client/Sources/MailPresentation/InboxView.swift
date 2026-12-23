@@ -144,7 +144,7 @@ extension InterfaceCatalog {
 
     var body: some View {
       let colors = MailColors(scheme: scheme)
-      if model.canUndo {
+      if model.offersUndo {
         HStack(spacing: 26) {
           ChangeLabel(change: model.lastChange, catalog: catalog)
             .labelReservedIconWidth(22).labelIconToTitleSpacing(10).font(.subheadline)

@@ -1,0 +1,220 @@
+import Foundation
+import MailDomain
+import SwiftUI
+import Synchronization
+import Testing
+
+@testable import MailEngine
+@testable import MailPresentation
+
+#if os(macOS)
+  import AppKit
+
+  // Every edit of a search observes the mailbox again. The window's latest Undo outlasts it.
+  @MainActor @Suite(.timeLimit(.minutes(1))) struct SearchUndoTests {
+    private let gmail = Gmail(count: 1)
+
+    /// Message 2 matches "invoice" on this device and message 1 doesn't. Gmail finds nothing more.
+    private func mailbox() async throws -> InboxConnection {
+      await gmail.deliver("2", from: "Lena <lena@example.org>", subject: "Your invoice")
+      await gmail.find([])
+      let worker = await gmail.worker()
+      try await worker.refresh()
+      return InboxConnection(address: "home@example.org", worker: worker) {}
+    }
+
+    private func open(_ home: InboxConnection) throws -> MacInbox {
+      try #require(MacInbox(profile: "personal", connections: [home]))
+    }
+
+    private func ids(_ inbox: MacInbox) -> [String]? {
+      inbox.model.snapshot?.rows.map(\.message.id)
+    }
+
+    /// Archives a message and waits until Gmail has it.
+    private func archive(_ id: String, in inbox: MacInbox) async throws {
+      try await waitUntil { inbox.model.snapshot != nil }
+      inbox.model.select(inbox.model.snapshot?.rows.first { $0.message.id == id }?.id)
+      inbox.run(.archive)
+      try await waitUntil { inbox.allows(.undo) }
+      #expect(await !gmail.state(id).contains("INBOX"))
+    }
+
+    /// Observes as the window does, which restarts whenever the search replaces the list.
+    @MainActor private final class Watch {
+      private let inbox: MacInbox
+      private var task: Task<Void, Never>?
+
+      init(_ inbox: MacInbox) {
+        self.inbox = inbox
+        restart()
+      }
+
+      func search(_ text: String) async throws {
+        inbox.search(text)
+        restart()
+        try await waitUntil { self.inbox.model.loadedQuery == text || self.inbox.model.unavailable }
+      }
+
+      private func restart() {
+        task?.cancel()
+        task = Task { [inbox] in await inbox.observe() }
+      }
+
+      deinit { task?.cancel() }
+    }
+
+    @Test(
+      arguments: [["invoice"], ["inv", "invoice"], ["invoice", ""]], ["1", "2"])
+    func undoRestoresTheMessageAfterASearch(edits: [String], id: String) async throws {
+      let home = try await mailbox()
+      let inbox = try open(home), other = try open(home)
+      let watch = Watch(inbox), second = Watch(other)
+      try await archive(id, in: inbox)
+      for text in edits {
+        try await watch.search(text)
+        #expect(inbox.allows(.undo) && inbox.showsToast && inbox.model.lastChange == .archive)
+        try await second.search(text)
+        #expect(!other.allows(.undo) && !other.showsToast)
+      }
+      inbox.run(.undo)
+      try await waitUntil { await gmail.state(id).contains("INBOX") && !inbox.model.saving }
+      #expect(!inbox.allows(.undo) && !inbox.model.actionFailed)
+      // The restored message is listed only where it matches.
+      #expect(ids(inbox) == (edits.last == "" ? ["2", "1"] : ["2"]))
+      #expect(await gmail.effects == 2)
+    }
+
+    @Test func theToastsButtonUndoesAfterASearch() async throws {
+      let inbox = try open(try await mailbox())
+      let watch = Watch(inbox)
+      try await archive("2", in: inbox)
+      try await watch.search("invoice")
+      let content = NSHostingView(
+        rootView: inbox.changeToast(colors: MailColors(scheme: .light)).frame(width: 340))
+      let window = NSWindow(
+        contentRect: NSRect(origin: .zero, size: content.fittingSize), styleMask: [.titled],
+        backing: .buffered, defer: false)
+      window.isReleasedWhenClosed = false
+      defer { window.close() }
+      window.contentView = content
+      window.orderFront(nil)
+      content.layoutSubtreeIfNeeded()
+      // Only the button takes a click.
+      for x in stride(from: 4, to: content.bounds.width, by: 12) where inbox.allows(.undo) {
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+          window.sendEvent(
+            try #require(
+              NSEvent.mouseEvent(
+                with: type, location: NSPoint(x: x, y: content.bounds.midY), modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, eventNumber: 0, clickCount: 1, pressure: 1)))
+        }
+      }
+      try await waitUntil { await gmail.state("2").contains("INBOX") }
+      try await waitUntil { ids(inbox) == ["2"] && !inbox.showsToast }
+    }
+
+    // The provider can take longer than the person who already searches.
+    @Test func aSearchDuringTheArchiveKeepsItsUndo() async throws {
+      let inbox = try open(try await mailbox())
+      let watch = Watch(inbox)
+      try await waitUntil { inbox.model.snapshot != nil }
+      let (sending, sent) = AsyncStream.makeStream(of: Void.self)
+      let (gate, release) = AsyncStream.makeStream(of: Void.self)
+      defer { release.finish() }
+      await gmail.duringWrite {
+        sent.finish()
+        for await _ in gate {}
+      }
+      inbox.model.select(inbox.model.snapshot?.rows.first?.id)
+      inbox.model.change(.trash, try #require(inbox.selectedID))
+      for await _ in sending {}
+      #expect(!inbox.allows(.undo))
+      try await watch.search("invoice")
+      #expect(inbox.allows(.undo) && inbox.model.lastChange == .trash)
+      release.finish()
+      try await waitUntil { await gmail.state("2").contains("TRASH") }
+      inbox.run(.undo)
+      try await waitUntil { await gmail.state("2").contains("INBOX") }
+      #expect(await !gmail.state("2").contains("TRASH"))
+    }
+
+    @Test func anotherWindowsMoveEndsTheUndoDuringASearch() async throws {
+      let home = try await mailbox()
+      let inbox = try open(home), other = try open(home)
+      let watch = Watch(inbox), second = Watch(other)
+      try await archive("2", in: inbox)
+      try await watch.search("invoice")
+      try await waitUntil { ids(other) == ["1"] }
+      other.go(.mailbox(home.worker.scope, folder: "ARCHIVED"))
+      try await second.search("invoice")
+      let row = try #require(other.model.snapshot?.rows.first { $0.message.id == "2" })
+      other.model.change(.trash, row.id)
+      try await waitUntil { !inbox.allows(.undo) && !other.model.saving }
+      try await watch.search("")
+      #expect(!inbox.allows(.undo) && !inbox.showsToast)
+      #expect(await gmail.state("2").contains("TRASH"))
+    }
+
+    @Test func undoWaitsForReadableMailAndEndsWithTheView() async throws {
+      let home = try await mailbox()
+      let inbox = try open(home)
+      let watch = Watch(inbox)
+      try await archive("2", in: inbox)
+      await gmail.lock(true)
+      try await watch.search("invoice")
+      #expect(inbox.model.unavailable && !inbox.allows(.undo) && !inbox.showsToast)
+      await gmail.lock(false)
+      try await watch.search("")
+      #expect(inbox.allows(.undo))
+      inbox.go(.mailbox(home.worker.scope, folder: nil))
+      try await watch.search("invoice")
+      #expect(!inbox.allows(.undo) && !inbox.showsToast)
+    }
+
+    // iPhone and iPad keep one model for a mailbox's search, and replace it to search every one.
+    @Test(arguments: [false, true]) func mobileUndoOutlastsASearch(everywhere: Bool) async throws {
+      let home = try await mailbox()
+      let away = InboxConnection(
+        address: "away@example.org", worker: await Gmail(count: 1).worker()) {}
+      try await away.worker.refresh()
+      let scene = MobileScene(
+        connections: [home, away], drafts: DraftRepository(DraftFixture()), outbox: nil,
+        catalog: InterfaceCatalog())
+      var observing: Task<Void, Never>?
+      defer { observing?.cancel() }
+      func watch() async throws {
+        observing?.cancel()
+        observing = Task { await scene.observe() }
+        try await waitUntil { scene.inbox.loadedQuery == scene.query }
+      }
+      try await watch()
+      let row = try #require(scene.inbox.snapshot?.rows.first { $0.message.id == "2" })
+      scene.inbox.change(.archive, row.id)
+      try await waitUntil { scene.inbox.canUndo }
+      scene.navigate(.search)
+      scene.query = "invoice"
+      try await watch()
+      #expect(scene.inbox.canUndo)
+      if everywhere {
+        scene.searchAll = true
+        try await watch()
+        #expect(scene.inbox.canUndo && scene.combined)
+      }
+      scene.searching = false
+      try await watch()
+      #expect(scene.inbox.canUndo && scene.inbox.lastChange == .archive && !scene.combined)
+      scene.inbox.restore()
+      try await waitUntil { scene.inbox.snapshot?.rows.count == 2 && !scene.inbox.canUndo }
+      try await waitUntil { await gmail.state("2").contains("INBOX") && !scene.inbox.saving }
+      #expect(await gmail.effects == 2)
+      // Another mailbox starts without it.
+      scene.inbox.change(.archive, row.id)
+      try await waitUntil { scene.inbox.canUndo }
+      scene.navigate(.list(.mailbox(away.worker.scope, folder: nil)))
+      try await watch()
+      #expect(!scene.inbox.canUndo)
+    }
+  }
+#endif
