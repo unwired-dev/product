@@ -640,6 +640,12 @@
       }
     }
 
+    /// A refused action stays reported when a mailbox's attempt replaces the runtime.
+    public func keepNotices(of previous: MacInbox) {
+      model.notices = previous.model.notices
+      model.notices.keep(connections)
+    }
+
     private func reload(keepingPending: Bool = false) {
       if !keepingPending { pending = nil }
       // Leaving the view forgets its summary before the next render.

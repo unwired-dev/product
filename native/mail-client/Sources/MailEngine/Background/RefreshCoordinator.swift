@@ -33,6 +33,8 @@ import MailDomain
     case idle(MailboxScope.Connection.ID), backfill(MailboxScope.Connection.ID)
   }
   private var observers = [Observation: Task<Void, Never>]()
+  // Work that the next runtime continues. History that stopped at a failure waits for a person.
+  private var continuing = Set<Observation>()
   private var retired = false
   public private(set) var active = false
   private var held = false
@@ -47,8 +49,13 @@ import MailDomain
   private var dirty = false
   public private(set) var progress = [MailboxScope.Connection.ID: MailboxProjection.Coverage]()
 
+  /// The workers that the next runtime can keep, with their requests, failures and history.
+  public var reusable: [MailboxWorker] { outbox.vault.isCurrent ? workers : [] }
+
+  /// Retires the `previous` runtime, except for the workers that this one keeps.
   public init(
     outbox: OutboxProcessor, workers: [MailboxWorker],
+    replacing previous: RefreshCoordinator? = nil,
     hold: @escaping (@escaping @MainActor () -> Void) -> Bool,
     release: @escaping () -> Void, route: @escaping (String) -> MailboxScope.Connection.ID?,
     refreshReminderPreferences: @escaping () async -> Void = {},
@@ -67,6 +74,8 @@ import MailDomain
     self.reconcile = reconcile
     self.reminders = reminders
     self.notificationsAllowed = notificationsAllowed
+    previous?.retire(keeping: workers)
+    continuing = previous?.continuing ?? []
     outbox.activeMailbox = { [workers = self.workers] scope in workers.first { $0.scope == scope } }
     outbox.repository.syncWarningsChanged = { [weak self] in self?.outgoingChanged?() }
     outbox.repository.committed = { [weak self] revision, document, draftsChanged in
@@ -76,13 +85,17 @@ import MailDomain
     }
   }
 
-  /// The next runtime can keep workers, whose requests then finish.
-  public func retire(keeping kept: [MailboxWorker] = []) {
+  public func retire() { retire(keeping: []) }
+
+  // The requests of kept workers finish.
+  private func retire(keeping kept: [MailboxWorker]) {
     retired = true
+    continuing.formUnion(observers.keys)
     suspend()
     expire()
-    let ids = Set(kept.map(\.scope.connection.id))
-    for (id, task) in running where !ids.contains(id) { task.cancel() }
+    for worker in workers where !kept.contains(where: { $0 === worker }) {
+      running[worker.scope.connection.id]?.cancel()
+    }
     reconciling?.cancel()
   }
 
@@ -186,8 +199,10 @@ import MailDomain
     guard !retired, let worker = workers.first(where: { $0.scope.connection.id == id }) else {
       return
     }
+    continuing.formUnion([.idle(id), .backfill(id)])
     let result = await refresh(worker, manual: !automatic).value
     if active, !retired {
+      continuing.subtract([.idle(id), .backfill(id)])
       // The first step settles the status of a history pass that stopped.
       let (stepped, step) = AsyncStream.makeStream(of: Void.self)
       if observers[.backfill(id)] == nil {
@@ -201,13 +216,13 @@ import MailDomain
   }
 
   /// Continues the other mailboxes after one mailbox's attempt replaced the runtime. Kept workers
-  /// resume their history. A new one has not asked its mailbox yet.
+  /// resume the work that was running. A new one has not asked its mailbox yet.
   public func takeOver(except id: MailboxScope.Connection.ID) async {
     for worker in workers where worker.scope.connection.id != id {
       if await !worker.asked {
         Task { await retry(worker.scope.connection.id, automatic: true) }
       } else if active, !retired {
-        observe(worker)
+        observe(worker, continuing)
       }
     }
   }
@@ -266,6 +281,7 @@ import MailDomain
     _ key: Observation, priority: TaskPriority? = nil,
     _ work: @escaping @MainActor () async -> Void
   ) {
+    continuing.remove(key)
     guard observers[key] == nil else { return }
     observers[key] = Task(priority: priority) { [weak self] in
       await work()
@@ -289,9 +305,11 @@ import MailDomain
     for worker in workers { observe(worker) }
   }
 
-  private func observe(_ worker: MailboxWorker, stepped: @escaping () -> Void = {}) {
+  private func observe(
+    _ worker: MailboxWorker, _ wanted: Set<Observation>? = nil, stepped: @escaping () -> Void = {}
+  ) {
     let id = worker.scope.connection.id
-    if worker.imap != nil {
+    if worker.imap != nil, wanted?.contains(.idle(id)) != false {
       observe(.idle(id)) { [weak self] in
         try? await worker.watchIMAP { [weak self] in
           guard let self else { throw MailboxFailure.cancelled }
@@ -300,6 +318,7 @@ import MailDomain
         }
       }
     }
+    guard wanted?.contains(.backfill(id)) != false else { return }
     observe(.backfill(id), priority: .utility) { [weak self] in
       while !Task.isCancelled {
         let more = try? await worker.backfillStep()

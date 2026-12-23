@@ -701,8 +701,9 @@ without a network left it unconfirmed. `RefreshCoordinator.retry` then runs one 
 pass, and restarts a history pass that stopped while the app is active. A provider
 signal during the manual pass is automatic work, so it keeps Gmail's wait. When one
 connection's attempt replaces the runtime, unchanged mailboxes keep their workers, so
-their requests finish, their failures stay reported and their history resumes. Workers
-made because the account changed ask their mailboxes automatically.
+their requests finish and their failures stay reported. The next runtime resumes only the
+history that was running, and the window keeps its notices. Workers made because the
+account changed ask their mailboxes automatically.
 [Window and scheduler traces](../../native/mail-client/Tests/MailClientTests/QueryTests.swift)
 exercise the shared adapter, including repeated message IDs, Profile changes,
 storage recovery and one Archive effect across two windows.

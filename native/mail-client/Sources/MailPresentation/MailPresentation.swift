@@ -28,7 +28,15 @@ import Observation
   // The mailboxes whose failure this window reports. Nil is a failure of no one mailbox.
   private var failures = Set<MailboxScope?>()
   // A queued refusal belongs to this scene even after its query subscription closes.
-  @Observable final class Notices { var rejected = Set<MailboxScope?>() }
+  @Observable final class Notices {
+    var rejected = Set<MailboxScope?>()
+
+    /// Forgets the mailboxes that a replaced runtime no longer has.
+    func keep(_ connections: [InboxConnection]) {
+      let scopes = connections.flatMap(\.workers).map(\.scope)
+      rejected = rejected.filter { $0.map(scopes.contains) == true }
+    }
+  }
   var notices = Notices()
   private var failed: Bool { !failures.isEmpty || !notices.rejected.isEmpty }
   var actionFailed: Bool { failed || snapshot?.needsAttention == true }

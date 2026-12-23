@@ -124,6 +124,7 @@ import SwiftUI
 
   func connect(_ current: MacMail?) {
     guard !closed, mail !== current else { return }
+    let previous = inbox
     if mail != nil {
       pendingMessage = false
       composer?.tearDown()
@@ -142,6 +143,7 @@ import SwiftUI
     }
     let restored = place.flatMap { current.profiles[$0.profile] == nil ? nil : $0.profile }
     select(restored ?? current.startupProfile, place: place)
+    if let previous { inbox?.keepNotices(of: previous) }
     preservingPlace = place != nil && restored == nil
   }
 

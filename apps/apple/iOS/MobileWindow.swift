@@ -449,6 +449,7 @@
     private func load() {
       #if REGISTRATION
         if scene != nil { pending = nil }
+        let previous = scene
         scene?.retire()
         scene = nil
         unavailable = false
@@ -476,7 +477,7 @@
             preferences: PreferenceStore(adapter, account: first.scope.account),
             writing: session.writingSettings(for: active.account, adapter: adapter),
             pins: try installation.pins(for: first.scope.account, using: adapter),
-            savePDF: saveMessagePDF, transfer: { AppleRemoteImages() })
+            savePDF: saveMessagePDF, transfer: { AppleRemoteImages() }, replacing: previous)
           scene?.authorize = authorize
           scene?.updateDefaults(
             sending.values, revisions: sending.revisions, aliasProfiles: sending.aliasProfiles)

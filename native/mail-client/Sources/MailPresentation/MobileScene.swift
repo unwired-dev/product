@@ -465,7 +465,7 @@ struct InboxFilter: Equatable {
     defaultSenders: [String: Draft.Sender] = [:], catalog: InterfaceCatalog,
     preferences: PreferenceStore? = nil, writing: WritingSettings? = nil,
     pins: MobilePins = MobilePins(), settings: Bool = false, savePDF: SavePDF? = nil,
-    transfer: (@Sendable () -> any RemoteImages)? = nil
+    transfer: (@Sendable () -> any RemoteImages)? = nil, replacing previous: MobileScene? = nil
   ) {
     precondition(!connections.isEmpty && connections.allSatisfy { $0.workers.count == 1 })
     self.connections = connections
@@ -486,6 +486,10 @@ struct InboxFilter: Equatable {
       } ?? connections[0]
     selection = initial.worker.scope
     inbox = initial.model(peers: connections.map(\.worker))
+    // A refused action stays reported when a mailbox's attempt replaces the runtime.
+    notices = previous?.notices ?? [:]
+    for notice in notices.values { notice.keep(connections) }
+    if let previous = notices[initial.profileBookmark] { inbox.notices = previous }
     notices[initial.profileBookmark] = inbox.notices
     inbox.transfer = transfer
     for item in connections {

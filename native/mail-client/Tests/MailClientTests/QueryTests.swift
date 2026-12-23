@@ -604,17 +604,33 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   async throws
 {
   let store = Gmail(count: 150), failing = Gmail(count: 1), changed = Gmail(count: 1)
+  let running = Gmail(count: 150), stopped = Gmail(count: 150)
   let vault = DeliveryFixture()
-  func runtime(_ workers: [MailboxWorker]) -> RefreshCoordinator {
+  func runtime(
+    _ workers: [MailboxWorker], replacing previous: RefreshCoordinator? = nil
+  ) -> RefreshCoordinator {
     RefreshCoordinator(
-      outbox: vault.reopen(), workers: workers,
+      outbox: vault.reopen(), workers: workers, replacing: previous,
       hold: { _ in false }, release: {}, route: { _ in nil }, reconcile: { _ in })
   }
-  let kept = [await store.worker(), await failing.worker()]
-  try await kept[0].refresh(allowBackfill: { false })
+  let kept = [
+    await store.worker(), await failing.worker(), await running.worker(), await stopped.worker(),
+  ]
+  for index in [0, 2, 3] { try await kept[index].refresh(allowBackfill: { false }) }
   let old = runtime(kept)
+  await old.resumeDelivery(foreground: true)
   await failing.failLabels(.init(status: 503, body: ""))
   await old.retry(failing.scope.connection.id)
+  await stopped.failPage(.init(status: 503, body: ""))
+  await old.retry(stopped.scope.connection.id)
+  let pages = await stopped.pages
+  let (paging, page) = AsyncStream.makeStream(of: Void.self)
+  await running.beforePage {
+    page.finish()
+    try? await Task.sleep(for: .seconds(60))
+  }
+  let history = Task { await old.retry(running.scope.connection.id) }
+  for await _ in paging {}
   let (started, start) = AsyncStream.makeStream(of: Void.self)
   let (gate, release) = AsyncStream.makeStream(of: Void.self)
   await store.beforeLabels {
@@ -625,19 +641,25 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   let updated = try #require(await kept[0].savedInbox().coverage.synchronizedAt)
   let attempt = Task { await old.retry(store.scope.connection.id) }
   for await _ in started {}
-  old.retire(keeping: kept)
 
-  let new = runtime(kept + [await changed.worker()])
+  // A second attempt can replace the runtime before the first one takes over.
+  let middle = runtime(old.reusable, replacing: old)
+  await running.beforePage {}
+  let new = runtime(middle.reusable + [await changed.worker()], replacing: middle)
   defer { new.retire() }
   await new.resumeDelivery(foreground: true)
   await new.takeOver(except: "refused")
   release.finish()
   await attempt.value
+  await history.value
   // The attempt finishes once and its history resumes. A new worker asks for its mailbox.
   #expect(await store.labelReads == reads + 1)
   #expect(try #require(await kept[0].savedInbox().coverage.synchronizedAt) > updated)
   try await waitUntil { await store.pages.last == 100 }
+  try await waitUntil { await running.pages.last == 100 }
   try await waitUntil { await changed.labelReads == 1 }
+  // History that stopped waits for its own attempt.
+  #expect(await stopped.pages == pages)
   // The other failure stays reported without another request.
   #expect(await kept[1].savedInbox().coverage.syncFailure == .unavailable)
   #expect(await failing.labelReads == failures)
@@ -701,6 +723,18 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   try await waitFor { single.snapshot?.rows.count == 1 }
   await single.synchronize([connections[0]])
   #expect(single.otherFailure)
+  // The attempt can replace the runtime, and with it the window's scene.
+  let vault = DeliveryFixture()
+  func scene(_ connections: [InboxConnection], replacing previous: MobileScene?) -> MobileScene {
+    MobileScene(
+      connections: connections, drafts: DraftRepository(vault), outbox: nil,
+      catalog: InterfaceCatalog(), replacing: previous)
+  }
+  let first = scene(connections, replacing: nil)
+  first.inbox.notices.rejected = [other.scope]
+  let second = scene(connections, replacing: first)
+  #expect(second.inbox.otherFailure)
+  #expect(!scene([connections[0]], replacing: second).inbox.otherFailure)
   await list.synchronize([connections[1]])
   #expect(!list.otherFailure)
 }

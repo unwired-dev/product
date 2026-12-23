@@ -468,8 +468,7 @@ import SwiftUI
           ) { [catalog] in
             catalog.text($0, values: $1)
           }
-          // An unchanged mailbox keeps its worker, with its requests, failure and history.
-          let kept = refresh?.outbox.vault.isCurrent == true ? refresh?.workers ?? [] : []
+          let kept = refresh?.reusable ?? []
           let workers = stores.map { store in
             kept.first { $0.scope == store.scope }
               ?? MailboxWorker(
@@ -480,9 +479,8 @@ import SwiftUI
           }
           let outbox = try drafts.outbox()
           gmailWaits.keep(stores.map(\.scope))
-          refresh?.retire(keeping: workers.filter { worker in kept.contains { $0 === worker } })
           refresh = RefreshCoordinator(
-            outbox: outbox, workers: workers, hold: adapter.holdDelivery,
+            outbox: outbox, workers: workers, replacing: refresh, hold: adapter.holdDelivery,
             release: adapter.releaseDelivery, route: adapter.pushRoute,
             refreshReminderPreferences: {
               await policy.refreshReminderPreferences { profile in
@@ -571,9 +569,9 @@ import SwiftUI
       // This attempt replaced the runtime, which has not taken over delivery and the others yet.
       if active, !current.active {
         await current.resumeDelivery(foreground: true)
+        await current.takeOver(except: id)
         // Another mailbox's attempt can replace it again meanwhile.
         if let refresh, refresh !== current { return await retry(id, automatic: automatic) }
-        await current.takeOver(except: id)
       }
       await current.retry(id, automatic: automatic)
     }
