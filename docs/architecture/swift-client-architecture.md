@@ -698,8 +698,9 @@ and counts the rest as updating until their attempt ends. Other connections in t
 window keep their queue, history and notices. Each connection's host closure calls
 `ApplicationSession.retry`, which confirms only that connection's access if a start
 without a network left it unconfirmed. `RefreshCoordinator.retry` then runs one manual
-pass, and restarts a history pass that stopped while the app is active. A provider
-signal during the manual pass is automatic work, so it keeps Gmail's wait. When one
+pass, and restarts a history pass that stopped while the app is active. A person who
+joins a pass already under way shares its result. A provider signal during the manual
+pass is automatic work, so it keeps Gmail's wait. When one
 connection's attempt replaces the runtime, unchanged mailboxes keep their workers, so
 their requests finish and their failures stay reported. The next runtime resumes only the
 history that was running, and the window keeps its notices. An activation that was

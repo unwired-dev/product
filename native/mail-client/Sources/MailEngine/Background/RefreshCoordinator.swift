@@ -29,7 +29,7 @@ import MailDomain
   private var running = [MailboxScope.Connection.ID: Task<Result, Never>]()
   private enum Signal { case push(String), idle }
   private var pendingSignal = [MailboxScope.Connection.ID: Signal]()
-  // A person's attempts that no pass has started yet.
+  // A person's attempts, which make the pass that starts next a manual one.
   private var requested = Set<MailboxScope.Connection.ID>()
   private enum Observation: Hashable {
     case idle(MailboxScope.Connection.ID), backfill(MailboxScope.Connection.ID)
@@ -264,21 +264,17 @@ import MailDomain
         status.refreshing = true
         status.syncFailure = nil
         progress[id] = status
-        // A signal's later pass is automatic work again.
-        let manual = requested.remove(id) != nil
+        // The pass answers everyone who joins it. A signal's later pass is automatic work again.
+        defer { requested.remove(id) }
         do {
-          try await worker.scheduledRefresh(manual: manual)
-          requested.remove(id)
+          try await worker.scheduledRefresh(manual: requested.contains(id))
         } catch {
-          // This attempt answers everyone who joined it. A person who joined an automatic pass
-          // that failed still gets their own.
-          if manual { requested.remove(id) }
-          if pendingSignal[id] == nil, !requested.contains(id) {
+          if pendingSignal[id] == nil {
             progress[id]?.syncFailure = error as? MailboxFailure ?? .unavailable
             return .failed
           }
         }
-      } while pendingSignal[id] != nil || requested.contains(id)
+      } while pendingSignal[id] != nil
       return .synchronized
     }
     running[id] = task
