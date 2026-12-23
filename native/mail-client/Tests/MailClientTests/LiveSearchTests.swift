@@ -609,8 +609,10 @@ private final class TypingPause: Sendable {
   }
 
   // The folder goes after it was listed, so the download of older mail is the first to miss it.
-  @Test(arguments: [0, 3])
-  func aMatchLeavesWithAFolderMissedByTheHistoryDownload(conflicts: Int) async throws {
+  @Test(arguments: [0, 3], [true, false])
+  func aMatchLeavesWithAFolderMissedByTheHistoryDownload(conflicts: Int, opensInbox: Bool)
+    async throws
+  {
     let store = IMAPFixture()
     let worker = MailboxWorker(mailbox: store, profile: "personal")
     try await worker.refresh(allowBackfill: { false })
@@ -623,8 +625,10 @@ private final class TypingPause: Sendable {
     }
     try await waitUntil { finds(["INBOX", "Filed", "Saved"]) }
     await store.removeArchive(conflicts: conflicts)
+    if !opensInbox { await store.refuseInbox() }
     while try await worker.backfillStep() {}
     try await waitUntil { finds(["INBOX", "Filed"]) }
+    #expect(try IMAPState.decode(await store.read().document).pass("Filed") != nil)
   }
 
   @Test func aRefusedInboxDoesNotStopTheOtherFoldersHistory() async throws {

@@ -1393,11 +1393,8 @@ public actor MailboxWorker {
           do {
             step = try await imap.backfill(&current, folder: folder.name, store: store)
           } catch IMAPFailure.missingFolder {
-            // Listing the folders again drops this one's mail, also from an open search. That reads
-            // the Inbox too, so it cannot help when the Inbox is what the server refuses.
-            if folder.name != "INBOX" {
-              try await synchronizeIMAP(imap, folder: "INBOX", started: timestamp())
-            }
+            // Listing the folders again drops this one's mail, also from an open search.
+            try await synchronizeIMAP(imap, folder: nil, started: timestamp())
             // Only now, so that a conflict above does not skip the folder with its mail still listed.
             failedFolders.insert(folder.name)
             return true
@@ -2106,7 +2103,8 @@ extension MailboxWorker {
       imap, folder: folder, started: Date().ISO8601Format(.init(includingFractionalSeconds: true)))
   }
 
-  private func synchronizeIMAP(_ imap: IMAPReader, folder: String, started: String) async throws {
+  // Without a folder, only the list of folders.
+  private func synchronizeIMAP(_ imap: IMAPReader, folder: String?, started: String) async throws {
     for attempt in 0...2 {
       do {
         let (base, state) = try await read()
@@ -2114,9 +2112,13 @@ extension MailboxWorker {
         var (next, arrivals, changes) = try await imap.synchronize(
           current, folder: folder, started: started)
         var files: [String: String]?
-        if let store = mailbox as? any GmailHistoryStore, let cache = next.cache(folder) {
-          files = try await next.reviseHistory(
-            folder, validity: cache.uidValidity, changes: changes, store: store)
+        if let store = mailbox as? any GmailHistoryStore {
+          // Even without new files, this commit deletes those of a folder that is gone.
+          files = [:]
+          if let folder, let cache = next.cache(folder) {
+            files = try await next.reviseHistory(
+              folder, validity: cache.uidValidity, changes: changes, store: store)
+          }
         }
         try Task.checkCancellation()
         try await commit(next.snapshot(), over: base, files: files)

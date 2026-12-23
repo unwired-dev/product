@@ -148,15 +148,18 @@ struct IMAPReader: Sendable {
     let messages: Int
   }
 
-  func synchronize(_ original: IMAPState, folder: String, started: String)
+  // Without a folder, only the list of folders. A list that lacks the Inbox is not trusted.
+  func synchronize(_ original: IMAPState, folder: String?, started: String)
     async throws -> (IMAPState, [InboxMessage], [UInt32: IMAPState.Revision])
   {
     try await session { session in
       let capabilities = try await session.capabilities()
       let listing = try await session.listing()
+      let expected = folder ?? "INBOX"
       guard
-        listing.folders.contains(where: { $0.selectable && $0.name.utf8.elementsEqual(folder.utf8) }
-        )
+        listing.folders.contains(where: {
+          $0.selectable && $0.name.utf8.elementsEqual(expected.utf8)
+        })
       else { throw MailboxFailure.unavailable }
       var state = original
       state.folders = listing.folders
@@ -179,6 +182,7 @@ struct IMAPReader: Sendable {
           state.mailboxes[i].cache.messages[j].sentAt = nil
         }
       }
+      guard let folder else { return (state, [], [:]) }
       let selected: Selection = try await session.read(.examine(folder))
       guard selected.uidValidity > 0, selected.messages >= 0 else {
         throw MailboxFailure.unavailable

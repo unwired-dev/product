@@ -433,8 +433,8 @@ failure pauses both kinds of work until the next Inbox synchronization.
   Gmail. A failed read pauses the download until the next Inbox synchronization and
   keeps its checkpoints. A refused password marks the connection as needing its
   password again, as synchronization does. A folder that is gone or refuses its
-  UIDVALIDITY is skipped until the next launch. For any folder but the Inbox, the device
-  first lists the folders again, so a removed folder's mail leaves at once.
+  UIDVALIDITY is skipped until the next Inbox synchronization. The device first lists the
+  folders again, without opening the Inbox, so a removed folder's mail leaves at once.
 
 At the end of a cached IMAP folder, including Inbox, each page request reveals
 up to 50 more downloaded messages without contacting the server. On iPhone and
