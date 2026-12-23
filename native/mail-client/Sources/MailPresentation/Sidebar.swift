@@ -223,13 +223,15 @@ struct SidebarList<Profile: View, Outbox: View>: View {
   @Environment(\.dynamicTypeSize) private var type
 
   private var colors: MailColors { MailColors(scheme: scheme) }
-  private var text: MailType { scale == 1 ? .standard : .ipadList }
+  /// iPad's rows and headers are 44pt targets that touch each other.
+  private var touch: Bool { scale != 1 }
+  private var text: MailType { touch ? .ipadList : .standard }
   private var lines: Int? { type.isAccessibilitySize ? nil : 1 }
 
   var body: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 0) {
-        profile.padding(.bottom, MailSpacing.xs * scale)
+        profile.padding(.bottom, touch ? 0 : MailSpacing.xs)
         section("favorites", catalog.text("mailboxes.favorites")) {
           ForEach(mailboxes.favorites(connections, catalog: catalog)) { favorite in
             row(favorite)
@@ -267,12 +269,14 @@ struct SidebarList<Profile: View, Outbox: View>: View {
         Text(title).lineLimit(lines).truncationMode(.middle)
         Spacer(minLength: 0)
         Image(systemName: hidden ? "chevron.right" : "chevron.down")
-          .font(.system(size: 10 * scale)).frame(width: 12 * scale).accessibilityHidden(true)
+          .font(.system(size: 10 * scale)).frame(width: touch ? nil : 12).accessibilityHidden(true)
       }
       .font(text.subheadline.weight(.semibold)).foregroundStyle(colors.secondary)
-      .padding(.horizontal, MailSpacing.s * scale).padding(.bottom, 5)
-      // The iPad frames' headers are a little taller than the Mac's times the scale.
-      .frame(maxWidth: .infinity, minHeight: scale == 1 ? 30 : 35.6, alignment: .bottomLeading)
+      .padding(.horizontal, MailSpacing.s * scale).padding(.bottom, touch ? 0 : 5)
+      .frame(
+        maxWidth: .infinity, minHeight: touch ? 44 : 30,
+        alignment: touch ? .leading : .bottomLeading
+      )
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
@@ -295,7 +299,7 @@ struct SidebarList<Profile: View, Outbox: View>: View {
         SidebarCount(row: row, catalog: catalog, colors: colors)
       }
       .padding(.horizontal, MailSpacing.s * scale)
-      .frame(maxWidth: .infinity, minHeight: 28 * scale, alignment: .leading)
+      .frame(maxWidth: .infinity, minHeight: touch ? 44 : 28, alignment: .leading)
       .background(
         active ? colors.selection : .clear, in: .rect(cornerRadius: MailRadius.control * scale)
       )

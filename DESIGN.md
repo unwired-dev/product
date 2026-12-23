@@ -342,6 +342,10 @@ styles) so the file stays editable.
   The [iPad Signatures toolbar](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=101-56528)
   is an [owner-approved exception](https://github.com/unwired-dev/product/issues/4373#issuecomment-7911672102).
   Its 32.2pt-wide buttons have 4.6pt gaps and retain 44pt of vertical touch reach.
+  In iPad Mailboxes, contiguous list rows have a minimum height of 44pt and share vertical
+  edges. The 8pt dead zone applies between independent controls within a row and between
+  toolbar controls
+  ([iPad Mailboxes: 44pt rows](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3659-202202)).
 
 ## Elevation & Depth
 
@@ -524,6 +528,8 @@ form accessories, keyboards, status bar).
   ([macOS](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=2806-213514)).
   Section headers collapse with a trailing disclosure chevron whose pointer
   hover uses `hover/subtle`; the Settings sidebar turns that off.
+  On iPad, rows, headers and the Profile Switcher are at least 44pt tall and grow with
+  Dynamic Type. Use the iPad variant instead of scaling a 28pt Mac row.
 - **Profile Switcher / Profile Menu:** monogram, Mail Profile name and chevron.
   The menu lists Mail Profiles with their Mailbox Connections, unread counts and
   a checkmark, then New Profile… and Manage Profiles…, which opens
@@ -1070,8 +1076,8 @@ decides for what cannot be customized in a provided control:
   ([#847](https://github.com/unwired-dev/product/issues/847)), and the Profile menu's New Profile…
   and Manage Profiles…, because Settings › Profiles only lists them. In the menu the system draws a
   Profile's Needs sign-in line in its own secondary color. A Unified Mailbox does not yet name the
-  connections it leaves out ([#4570](https://github.com/unwired-dev/product/issues/4570)). The
-  sidebar's rows keep the iPad frames' 32.2pt and touch each other, as the Expo sidebar's do.
+  connections it leaves out ([#4570](https://github.com/unwired-dev/product/issues/4570)). Drafts has no
+  badge, because the Swift iPad client does not yet count the Drafts that need attention.
 - **iPhone Settings Row symbols:** the frames resize each row's symbol instance
   into the same 22.5 × 16.3pt box, stretching it wider and shorter than its
   artwork (`at` 19 × 19.5pt, `bell` 18 × 19pt). The app keeps the symbols'

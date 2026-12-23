@@ -135,31 +135,38 @@
     var body: some View {
       let colors = MailColors(scheme: scheme)
       VStack(alignment: .leading, spacing: 0) {
-        // The frames draw it inside the panel. The system's button floats above it.
-        Button(action: hide) {
-          Label(scene.catalog.text("native.hideSidebar"), systemImage: "sidebar.leading")
-            .frame(width: 44, height: 44).contentShape(Rectangle())
-        }
-        .labelStyle(.iconOnly).buttonStyle(.plain).font(.body.weight(.light))
-        .frame(maxWidth: .infinity, alignment: .trailing)
-        .padding(.top, 14).padding(.trailing, 14)
         SidebarList(
           mailboxes: scene.mailboxes, connections: scene.profileMailboxes,
           collapsed: $scene.collapsed, catalog: scene.catalog, scale: MailScale.ipadList,
           shows: { scene.destination == $0 }, open: { scene.navigate(.list($0)) },
-          profile: { ProfileSwitcher(scene: scene) }, outbox: {})
+          profile: { ProfileSwitcher(scene: scene) }, outbox: {}
+        )
+        .contentMargins(.top, 6, for: .scrollContent)
+        .safeAreaBar(edge: .top, spacing: 0) {
+          // The frames draw it inside the panel. The system's button floats above it.
+          Button(action: hide) {
+            Label(scene.catalog.text("native.hideSidebar"), systemImage: "sidebar.leading")
+              .frame(width: 44, height: 44).contentShape(Rectangle())
+          }
+          .labelStyle(.iconOnly).buttonStyle(.plain).font(.body.weight(.light))
+          .frame(maxWidth: .infinity, alignment: .trailing)
+          .padding(.top, 14).padding(.bottom, 2).padding(.horizontal, inset)
+        }
         VStack(alignment: .leading, spacing: 0) {
-          colors.separator.frame(height: 1).padding(.bottom, MailSpacing.xs)
+          colors.separator.frame(height: 1).padding(.top, MailSpacing.xs).padding(.bottom, 3)
           action("doc", "drafts.heading", colors) { scene.navigate(.drafts) }
           if scene.hasSettings {
             action("gearshape", "settings.title", colors) { scene.navigate(.account) }
           }
         }
         .font(MailType.ipadList.body)
-        .padding(.horizontal, MailSpacing.s + MailSpacing.s * MailScale.ipadList)
+        .padding(.horizontal, inset)
       }
       .foregroundStyle(colors.primary)
     }
+
+    /// The panel's margin and the rows' inset in it.
+    private var inset: CGFloat { MailSpacing.s + MailSpacing.s * MailScale.ipadList }
 
     private func action(
       _ symbol: String, _ title: String, _ colors: MailColors, run: @escaping () -> Void
@@ -171,7 +178,7 @@
           Text(scene.catalog.text(title))
         }
         .padding(.horizontal, MailSpacing.s * MailScale.ipadList)
-        .frame(maxWidth: .infinity, minHeight: 34 * MailScale.ipadList, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
         .contentShape(Rectangle())
       }
       .buttonStyle(.plain)
@@ -206,7 +213,7 @@
           }
         }
       } label: {
-        HStack(spacing: compact ? 10 : MailSpacing.s * scale) {
+        HStack(spacing: 10) {
           ProfileAvatar(name: profile.name, icon: profile.icon, color: profile.color, size: 28)
           Text(profile.name).font(compact ? .headline : MailType.ipadList.body.weight(.semibold))
             .lineLimit(type.isAccessibilitySize ? nil : 1)
@@ -216,7 +223,7 @@
         }
         .foregroundStyle(colors.primary)
         .padding(.horizontal, compact ? MailSpacing.m : MailSpacing.s * scale)
-        .frame(minHeight: compact ? 48 : 28 * scale)
+        .frame(minHeight: compact ? 48 : 44)
         .background(
           colors.quiet,
           in: .rect(cornerRadius: compact ? MailRadius.profileSwitcher : MailRadius.control * scale)
