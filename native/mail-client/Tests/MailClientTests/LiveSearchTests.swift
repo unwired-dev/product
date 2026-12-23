@@ -11,6 +11,33 @@ import Testing
   import AppKit
 #endif
 
+// Typing pauses when the test says so, however long each edit takes to load.
+private final class TypingPause: Sendable {
+  private struct State {
+    var gates = [Gate]()
+    var ended = 0
+  }
+  private let state = Mutex(State())
+  var began: Int { state.withLock { $0.gates.count } }
+  /// Counts the pauses that a later edit cancelled too.
+  var ended: Int { state.withLock { $0.ended } }
+
+  /// The searches that `start` begins wait for this pause.
+  func during<Search>(_ start: () -> Search) -> Search {
+    SearchCoordinator.$pause.withValue({ _ in try await self.hold() }, operation: start)
+  }
+
+  private func hold() async throws {
+    let gate = Gate()
+    state.withLock { $0.gates.append(gate) }
+    defer { state.withLock { $0.ended += 1 } }
+    try await gate.hold()
+  }
+
+  /// Ends the pauses that have begun, the oldest first.
+  func end() { for gate in state.withLock({ $0.gates }) { gate.open() } }
+}
+
 // A window's search follows saved mail and asks the mail servers (#4504).
 @MainActor @Suite(.timeLimit(.minutes(1))) struct LiveSearchTests {
   private let catalog = InterfaceCatalog(
@@ -137,28 +164,37 @@ import Testing
     let worker = await gmail.worker()
     try await worker.refresh()
     let model = InboxModel(workers: [worker])
+    let pause = TypingPause()
     // Each edit replaces the observation, as the views do. A space is an edit too.
     var observing: Task<Void, Never>?
     func type(_ query: String) {
       observing?.cancel()
-      observing = Task { await model.observe(profile: "personal", query: query) }
+      observing = pause.during {
+        Task { await model.observe(profile: "personal", query: query) }
+      }
     }
     defer { observing?.cancel() }
-    for query in ["is:unread", "invoice", "invoice "] {
+    for (edit, query) in ["is:unread", "invoice", "invoice "].enumerated() {
       type(query)
-      try await waitUntil { model.loadedQuery == query }
+      try await waitUntil { model.loadedQuery == query && pause.began == edit + 1 }
     }
+    try await waitUntil { pause.ended == 2 }
     #expect(await gmail.searches.isEmpty)
+    pause.end()
     try await waitUntil { model.snapshot?.online.count == 1 }
     #expect(await gmail.searches == ["invoice "])
 
-    // Clearing the field before the pause asks nothing.
+    // Clearing the field before the pause asks nothing. The search after it would come later.
     type("invoice")
-    try await waitUntil { model.loadedQuery == "invoice" }
+    try await waitUntil { model.loadedQuery == "invoice" && pause.began == 4 }
     type("")
-    try await waitUntil { model.loadedQuery == "" }
-    try await Task.sleep(for: .milliseconds(700))
-    #expect(await gmail.searches == ["invoice "])
+    try await waitUntil { model.loadedQuery == "" && pause.ended == 4 }
+    type("receipt")
+    try await waitUntil { model.loadedQuery == "receipt" && pause.began == 5 }
+    pause.end()
+    try await waitUntil { model.snapshot?.online.count == 1 }
+    #expect(await gmail.searches == ["invoice ", "receipt"])
+    #expect(pause.began == 5)
   }
 
   @Test func closingDuringThePauseAsksNothingWhileAMailboxIsStillRead() async throws {
@@ -182,17 +218,35 @@ import Testing
         await Task { try? await second.hold() }.value
       }
     }
-    let observing = Task {
-      try await window.observe(.inboxes, pins: { [] }, query: "invoice", openResult: { nil }) {
-        _, _ in
+    let pause = TypingPause()
+    func search(_ query: String) -> Task<Void, any Error> {
+      pause.during {
+        Task {
+          try await window.observe(.inboxes, pins: { [] }, query: query, openResult: { nil }) {
+            _, _ in
+          }
+        }
       }
     }
+    let closed = search("invoice")
     await second.entered()
-    observing.cancel()
-    try await Task.sleep(for: .milliseconds(700))
-    for gmail in gmails { #expect(await gmail.searches.isEmpty) }
+    try await waitUntil { pause.began == 1 }
+    closed.cancel()
+    // The pause ends although the window still reads the second mailbox.
+    try await waitUntil { pause.ended == 1 }
     second.open()
-    _ = await observing.result
+    _ = await closed.result
+    // Anything that the closed search sent would come before the next one.
+    let next = search("receipt")
+    defer { next.cancel() }
+    try await waitUntil { pause.began == 3 }
+    pause.end()
+    for gmail in gmails {
+      try await waitUntil { await !gmail.searches.isEmpty }
+      #expect(await gmail.searches == ["receipt"])
+    }
+    next.cancel()
+    _ = await next.result
     await window.close()
   }
 
@@ -207,21 +261,32 @@ import Testing
     let worker = await gmail.worker()
     try await worker.refresh()
     let model = InboxModel(workers: [worker])
-    let first = Task { await model.observe(profile: "personal", query: "invoice") }
+    let pause = TypingPause()
+    func search(_ query: String) -> Task<Void, Never> {
+      pause.during { Task { await model.observe(profile: "personal", query: query) } }
+    }
+    let first = search("invoice")
+    try await waitUntil { pause.began == 1 }
+    pause.end()
     await slow.entered()
-    // The same query again, after another one.
+    // The same query again, after another one that is not sent.
     first.cancel()
-    let other = Task { await model.observe(profile: "personal", query: "is:unread") }
-    try await waitUntil { model.loadedQuery == "is:unread" }
+    let other = search("is:unread")
+    try await waitUntil { model.loadedQuery == "is:unread" && pause.began == 2 }
     other.cancel()
     await gmail.beforeSearchReply {}
     await gmail.failSearch(nil)
     await gmail.find(["2"])
-    let again = Task { await model.observe(profile: "personal", query: "invoice") }
+    let again = search("invoice")
     defer { again.cancel() }
+    try await waitUntil { pause.began == 3 }
+    pause.end()
     try await waitUntil { model.snapshot?.online.map(\.id.message) == ["2"] }
     slow.open()
-    try await Task.sleep(for: .milliseconds(100))
+    // The window shows a change made after the slow reply.
+    await gmail.change(["2"], to: ["INBOX"], event: "labelsRemoved")
+    try await worker.refresh()
+    try await waitUntil { model.snapshot?.online.first?.message.unread == false }
     #expect(model.snapshot?.online.map(\.id.message) == ["2"])
     #expect(model.snapshot?.coverage.first?.server == .complete)
     #expect(await gmail.searches == ["invoice", "invoice"])
@@ -531,6 +596,9 @@ import Testing
     await store.expungeSource()
     try await worker.refresh()
     try await waitUntil { !folders().contains("INBOX") }
+    await store.removeArchive()
+    try await worker.refresh()
+    try await waitUntil { !folders().contains("Saved") }
   }
 
   @Test func aMatchWhoseSavedBodyIsEvictedStaysInTheSearch() async throws {
@@ -686,12 +754,12 @@ import Testing
         && shown.last?.pending == 0
     }
     #expect(await window.canUndo())
-    await gmail.beforeRead {
+    await gmail.beforeRead { [weak gmail] in
       let count = reads.withLock {
         $0 += 1
         return $0
       }
-      if count == read { await gmail.lock(true) }
+      if count == read { await gmail?.lock(true) }
     }
     await window.recheckBodies(in: worker.scope)
     try await waitUntil { afterLock != nil }
@@ -726,7 +794,7 @@ import Testing
             opened.withLock { $0 = result }
             done.signal()
           }
-          _ = done.wait(timeout: .now() + 10)
+          #expect(done.wait(timeout: .now() + 30) == .success)
           return id
         },
         show: { projection, _ in shown.append(projection) })
@@ -873,7 +941,7 @@ import Testing
     observing.cancel()
     await observing.value
     reply.open()
-    try await waitUntil(.seconds(5)) { other.snapshot == nil }
+    try await waitUntil { other.snapshot == nil }
   }
 
   // Gmail first answers after the match has left the Inbox, and finds it in All Mail.
@@ -983,31 +1051,19 @@ import Testing
     }
     let order = Mutex(Order())
     for (index, gmail) in mailboxes.enumerated() {
-      await gmail.beforeRead {
+      let scope = gmail.scope, other = mailboxes[1 - index]
+      await gmail.beforeRead { [weak model, weak other] in
         let (count, early, handled) = order.withLock {
           $0.reads[index] += 1
           return ($0.reads[index], $0.early, $0.handled)
         }
-        let deadline = ContinuousClock.now.advanced(by: .seconds(10))
         if early == index, !handled {
           // Reading saved mail before the answer is handled would hold the window here.
-          while await model.window?.answers[gmail.scope]?.current != true {
-            guard .now < deadline else {
-              Issue.record("The window read its saved mail before the answer")
-              return
-            }
-            try? await Task.sleep(for: .milliseconds(10))
-          }
+          try? await waitUntil { await model?.window?.answers[scope]?.current == true }
           order.withLock { $0.handled = true }
         } else if early == nil, count == 2, order.withLock({ $0.reads[1 - index] }) >= 2 {
-          while await mailboxes[1 - index].searches.isEmpty {
-            guard .now < deadline else {
-              Issue.record("The other server was not asked")
-              return
-            }
-            try? await Task.sleep(for: .milliseconds(10))
-          }
-          try? await Task.sleep(for: .milliseconds(500))
+          guard let other else { return }
+          try? await waitUntil { await model?.window?.answers[other.scope]?.received == true }
           order.withLock {
             // Opening, the view's coverage and the search itself. None lists saved mail.
             #expect($0.reads[1 - index] == 3)
@@ -1044,13 +1100,13 @@ import Testing
     let label = MailboxSelection.folder(connection: gmail.scope.connection.id, name: "Label_2")
     try await earlier.openView(label, in: try await earlier.open(profile: "personal"))
     let reads = Mutex(0)
-    await gmail.beforeRead {
+    await gmail.beforeRead { [weak gmail] in
       let count = reads.withLock {
         $0 += 1
         return $0
       }
       // The first read opens the mailbox. The second is the view that the search is sent from.
-      if count <= 2 { await gmail.returnOnce(unlabeled) }
+      if count <= 2 { await gmail?.returnOnce(unlabeled) }
     }
     let worker = await gmail.worker()
     let model = InboxModel(workers: [worker])
@@ -1103,6 +1159,28 @@ import Testing
       }
       try await waitUntil { retried }
     }
+
+    // Its opened view or its history finds the folder gone. Neither names the mail that was there.
+    @Test(arguments: [true, false])
+    func aMatchLeavesWithItsRemovedFolder(opened: Bool) async throws {
+      let store = try Outlook()
+      defer { Task { await store.close() } }
+      try await store.command("move")
+      let worker = MailboxWorker(mailbox: store, profile: "personal")
+      try await worker.refresh()
+      if opened {
+        _ = try await worker.folder("ARCHIVE", in: try await worker.open(profile: "personal"))
+      }
+      while try await worker.backfillStep() {}
+      let model = InboxModel(workers: [worker])
+      let observing = Task { await model.observe(profile: "personal", query: "Itinerary") }
+      defer { observing.cancel() }
+      try await waitUntil { model.snapshot?.online.map(\.message.labels.first) == ["ARCHIVE"] }
+      try await store.command("purgeArchive")
+      try await worker.refresh(allowBackfill: { false })
+      if !opened { while try await worker.backfillStep() {} }
+      try await waitUntil { model.snapshot?.online.isEmpty == true }
+    }
   #endif
 
   // The first synchronization fails, but the server answers the search without one folder.
@@ -1140,10 +1218,7 @@ import Testing
     let observing = Task { await model.observe(profile: "personal", query: "invoice") }
     defer { observing.cancel() }
     await reading.entered()
-    let deadline = ContinuousClock.now.advanced(by: .seconds(5))
-    while await gmail.searches.isEmpty, .now < deadline {
-      try await Task.sleep(for: .milliseconds(10))
-    }
+    try await waitUntil { await !gmail.searches.isEmpty }
     #expect(await gmail.searches == ["invoice"] && model.snapshot == nil)
     // The list already reads as Searching.
     let waiting = try SearchStatus(
@@ -1179,16 +1254,23 @@ import Testing
     let worker = await gmail.worker()
     try await worker.refresh()
     let model = InboxModel(workers: [worker])
-    let observing = Task { await model.observe(profile: "personal", query: "invoice") }
+    let pause = TypingPause()
+    let observing = pause.during {
+      Task { await model.observe(profile: "personal", query: "invoice") }
+    }
     defer { observing.cancel() }
-    try await waitUntil { model.snapshot?.coverage.first?.server == .searching }
+    try await waitUntil {
+      model.snapshot?.coverage.first?.server == .searching && pause.began == 1
+    }
     await gmail.useCache(true)
     try? await worker.refresh()
     try await waitUntil { model.snapshot?.coverage.first?.cacheOnly == true }
     await gmail.useCache(false)
     try await worker.refresh()
+    // The mailbox pauses again. The search from before it disconnected is not sent.
+    try await waitUntil { pause.began == 2 }
+    pause.end()
     try await waitUntil { model.snapshot?.online.count == 1 }
-    try await Task.sleep(for: .milliseconds(100))
     #expect(await gmail.searches == ["invoice"])
   }
 
@@ -1197,14 +1279,20 @@ import Testing
     let worker = await gmail.worker()
     try await worker.refresh()
     let model = InboxModel(workers: [worker])
-    let observing = Task { await model.observe(profile: "personal", view: .pins, query: "invoice") }
+    let pause = TypingPause()
+    let observing = pause.during {
+      Task { await model.observe(profile: "personal", view: .pins, query: "invoice") }
+    }
     defer { observing.cancel() }
     try await waitUntil { model.snapshot != nil }
     let status = try SearchStatus(
       #require(model.snapshot), connections: [connection(worker, "a@example.org")],
       catalog: catalog)
     #expect(status.noResults)
-    try await Task.sleep(for: .milliseconds(700))
+    // Ending the search waits for every pause that it began.
+    observing.cancel()
+    await observing.value
+    #expect(pause.began == 0)
     #expect(await gmail.searches.isEmpty)
   }
 }

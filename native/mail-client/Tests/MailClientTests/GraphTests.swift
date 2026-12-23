@@ -78,6 +78,7 @@
         let refuseFiles = false
         let replaceFile = false
         let deliverAfterDelta = false
+        let purged = false
         let draft = false
         for await (const line of createInterface({input:process.stdin})) {
           const {url,change,command,document,cache,imported} = JSON.parse(line)
@@ -124,6 +125,12 @@
               continue
             }
             if (command === 'move') graph.move(item,'archive')
+            // Its mail goes with it, and no other folder's delta names that mail.
+            if (command === 'purgeArchive') {graph.withoutFolder('archive'); purged = true}
+            if (purged && url?.includes('$search')) {
+              console.log(JSON.stringify({status:200,body:JSON.stringify({value:[]})}))
+              continue
+            }
             if (command === 'draft') draft = true
             if (command === 'categorize') graph.categorize(item,['Work','Elsewhere'])
             if (command === 'lost') graph.failModify({lost:true})

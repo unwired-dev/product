@@ -127,6 +127,8 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
   func skipShared(_ value: Bool = true) { skipped = value }
   private var extra: String?
   func listFolder(_ name: String?) { extra = name }
+  private var archiveRemoved = false
+  func removeArchive() { archiveRemoved = true }
   func expungeSource() { absent = true }
   func expunge(_ uid: UInt32, in folder: String) { expunged.insert("\(uid).\(folder)") }
   private var messageID = "<reply@example.org>"
@@ -212,6 +214,7 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
       if let extra { folders.append(["name": extra, "attributes": []]) }
       if combined { folders[2]["attributes"] = ["\\Sent", "\\All"] }
       if let filedAttribute { folders[2]["attributes"] = [filedAttribute] }
+      if archiveRemoved { folders.remove(at: 1) }
       if skipped {
         folders.remove(at: 1)
         return try json(["folders": folders, "skippable": ["s%v*D"]])

@@ -51,6 +51,13 @@ public actor SearchCoordinator {
     var view: MailboxProjection.Coverage?
     // Whether `found` answers the latest request, and not the one before it.
     var current = false
+    // Whether the latest request's reply has joined the window's updates. Tests wait for it.
+    var received = false
+  }
+
+  // How a live search waits for typing to pause. Tests end the pause themselves.
+  @TaskLocal static var pause: @Sendable (ContinuousClock.Instant) async throws -> Void = {
+    try await Task.sleep(until: $0, clock: .continuous)
   }
 
   private var view: MailboxSelection = .inboxes
@@ -180,11 +187,12 @@ public actor SearchCoordinator {
     answer.id = id
     answer.stale = false
     answer.current = false
+    answer.received = false
     answer.server = .searching
     answer.view = status
     answers[scope] = answer
     group.addTask {
-      try await Task.sleep(until: due, clock: .continuous)
+      try await Self.pause(due)
       await self.send(query, to: source, id: id)
     }
   }
@@ -204,6 +212,7 @@ public actor SearchCoordinator {
       } catch {
         result = .failure(error as? MailboxFailure ?? .unavailable)
       }
+      if answers[scope]?.id == id { answers[scope]?.received = true }
       observer?.yield(.answered(scope, id, result))
     }
   }

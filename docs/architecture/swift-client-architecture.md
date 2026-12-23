@@ -1153,6 +1153,8 @@ and Travel, and its in-memory iCloud mailbox. Open Ana’s Lisbon message and
 choose Move to… in Commands to see both mailboxes' folders.
 Every Gmail fixture, on Mac too, answers a server search after six seconds. Only `timetable` finds
 a message there, which no fixture saves, so other words without a saved match end in No Results.
+The exception is `tram` in the Move variant's All Inboxes: the iCloud mailbox fails that search, so the
+list names the failure and offers Try Again.
 No variant supplies registration, provider
 delivery or access to personal files.
 

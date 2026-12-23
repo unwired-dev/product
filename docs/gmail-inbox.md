@@ -375,7 +375,8 @@ Servers** and **Try Again** are system buttons
   the result is in, whatever view the search started from: the Inbox's for mail in the
   Inbox, Restore for mail in Spam or Trash, All Mail's for other Gmail mail (no Archive), and its
   folder's for Microsoft and IMAP mail. Opening a result follows the Mail Profile's **Mark as Read**
-  setting, as opening listed mail does. In the Swift client, an `is:unread` result stays open
+  setting, as opening listed mail does. The Swift client offers **Pin**, the organizing actions and
+  both kinds of read change only for a result that this device has saved. There, an `is:unread` result stays open
   and listed after an automatic read or **Mark as Read** in the reader. Its row shows it as
   read until you leave the message or change the search. If Gmail must be searched again
   while the message is open, mainly just after you add a mailbox or after its history has

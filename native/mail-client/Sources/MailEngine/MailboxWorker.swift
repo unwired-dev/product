@@ -1404,6 +1404,7 @@ public actor MailboxWorker {
           guard state.checkpoint.kind == "graph-current" else { return false }
           if roles.isEmpty { roles = try await graph.discover() }
           var run = historyRun
+          let folders = Set(state.graphHistory?.folders.map(\.folder) ?? [])
           guard
             let files = try await graph.backfill(
               &state, roles: roles, run: &run,
@@ -1412,7 +1413,10 @@ public actor MailboxWorker {
           try Task.checkCancellation()
           paused = false
           try await commit(state, over: base, files: files)
-          if run.restarted != historyRun.restarted || !changed.isSubset(of: state.changed) {
+          // Nothing names the mail that went with a removed folder.
+          if run.restarted != historyRun.restarted || !changed.isSubset(of: state.changed)
+            || !folders.isSubset(of: state.graphHistory?.folders.map(\.folder) ?? [])
+          {
             followable = latest.revision
           }
           historyRun = run
@@ -1725,8 +1729,9 @@ extension MailboxWorker {
             &state, view: view, roles: roles, initial: base.document == nil)
         } catch GraphReader.Missing.folder {
           guard view != "INBOX" else { throw MailboxFailure.unavailable }
+          // Nothing names the mail that went with it.
           state.views?.removeAll { $0.label == view }
-          step = (true, false, [], [])
+          step = (true, true, [], [])
         } catch MailboxFailure.unavailable where view != "INBOX" {
           // A single unavailable folder leaves its saved rows readable.
           failedFolders.insert(view)
@@ -2106,6 +2111,10 @@ extension MailboxWorker {
         }
         try Task.checkCancellation()
         try await commit(next.snapshot(), over: base, files: files)
+        // Nothing names the mail that went with a removed folder.
+        if !Set(current.folders.map(\.name)).isSubset(of: next.folders.map(\.name)) {
+          followable = latest.revision
+        }
         await report(arrivals)
         return
       } catch MailboxFailure.conflict where attempt < 2 { continue }
