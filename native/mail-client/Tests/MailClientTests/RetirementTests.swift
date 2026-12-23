@@ -715,7 +715,7 @@
         Scenario(
           test: Reference(
             archive,
-            "@Test(.timeLimit(.minutes(1))) @MainActor\n  func windowsShareMailButNotSelection("),
+            "@Test(.hangLimit) @MainActor\n  func windowsShareMailButNotSelection("),
           covers: [.scopedSelection])
       ]),
     Workflow(

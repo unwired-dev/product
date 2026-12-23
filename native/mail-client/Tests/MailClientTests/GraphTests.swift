@@ -323,7 +323,7 @@
     return try #require(await stream.next())
   }
 
-  @Test(.timeLimit(.minutes(1))) func graphDeltaExpiryAndStalePages() async throws {
+  @Test(.hangLimit) func graphDeltaExpiryAndStalePages() async throws {
     let store = try Outlook()
     defer { Task { await store.close() } }
     let worker = MailboxWorker(mailbox: store, profile: "personal")
@@ -376,7 +376,7 @@
     try await store.command("validate")
   }
 
-  @Test(.timeLimit(.minutes(1))) func graphSettingsGrantAndStoredCategory() async throws {
+  @Test(.hangLimit) func graphSettingsGrantAndStoredCategory() async throws {
     let store = try Outlook()
     defer { Task { await store.close() } }
     let worker = MailboxWorker(mailbox: store, profile: "personal")
@@ -408,7 +408,7 @@
     func image(_ url: URL) async throws(MailboxFailure) -> Data? { nil }
   }
 
-  @Test(.timeLimit(.minutes(1))) @MainActor func graphSearchResponseAdvancesOnlyItsOwnRevision()
+  @Test(.hangLimit) @MainActor func graphSearchResponseAdvancesOnlyItsOwnRevision()
     async throws
   {
     let store = try Outlook(
@@ -439,7 +439,7 @@
     #expect(vault.submissions.count == 1)
   }
 
-  @Test(.timeLimit(.minutes(1))) func graphBodyCacheAndTransientSearch() async throws {
+  @Test(.hangLimit) func graphBodyCacheAndTransientSearch() async throws {
     let store = try Outlook()
     defer { Task { await store.close() } }
     try await store.command("bodies")
@@ -494,8 +494,7 @@
       try await worker.reader(photo, in: inbox).rich?.inlineImages[0]?.source == online.source)
   }
 
-  @Test(.timeLimit(.minutes(1))) func graphCalendarFailureKeepsInlineImageAndRetries() async throws
-  {
+  @Test(.hangLimit) func graphCalendarFailureKeepsInlineImageAndRetries() async throws {
     let store = try Outlook()
     defer { Task { await store.close() } }
     try await store.command("bodies")
@@ -512,7 +511,7 @@
     #expect(await store.bodyReads == 2)
   }
 
-  @Test(.timeLimit(.minutes(1))) func graphLatePartialReadPreservesCompleteCopy() async throws {
+  @Test(.hangLimit) func graphLatePartialReadPreservesCompleteCopy() async throws {
     let store = try Outlook()
     defer { Task { await store.close() } }
     let worker = MailboxWorker(mailbox: store, profile: "personal")
@@ -531,7 +530,7 @@
     #expect(offline.attachments.count == 2)
   }
 
-  @Test(.timeLimit(.minutes(1))) func graphPartialActionRefreshPreservesCache() async throws {
+  @Test(.hangLimit) func graphPartialActionRefreshPreservesCache() async throws {
     let store = try Outlook()
     defer { Task { await store.close() } }
     let worker = MailboxWorker(mailbox: store, profile: "personal")
@@ -557,7 +556,7 @@
     #expect(offline.attachments == reader.attachments)
   }
 
-  @Test(.timeLimit(.minutes(1))) func graphOpenSurvivesUnrelatedHistoryCommit() async throws {
+  @Test(.hangLimit) func graphOpenSurvivesUnrelatedHistoryCommit() async throws {
     let store = try Outlook()
     defer { Task { await store.close() } }
     let worker = MailboxWorker(mailbox: store, profile: "personal")
@@ -581,7 +580,7 @@
     #expect(try await snapshot(inbox).revision.number > revision.number)
   }
 
-  @Test(.timeLimit(.minutes(1))) func graphRefillLeavesArrivalsForTheirDeltaPage() async throws {
+  @Test(.hangLimit) func graphRefillLeavesArrivalsForTheirDeltaPage() async throws {
     let store = try Outlook(messages: 200, pageSize: 50)
     defer { Task { await store.close() } }
     let arrivals = Mutex([String]())
@@ -596,7 +595,7 @@
     #expect(arrivals.withLock { $0 } == ["New arrival"])
   }
 
-  @Test(.timeLimit(.minutes(1))) func graphLostMoveAndLateSearch() async throws {
+  @Test(.hangLimit) func graphLostMoveAndLateSearch() async throws {
     let store = try Outlook()
     defer { Task { await store.close() } }
     let worker = MailboxWorker(mailbox: store, profile: "personal")

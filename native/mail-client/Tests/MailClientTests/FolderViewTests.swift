@@ -7,7 +7,7 @@
 
   // Opening a label in a window saves its view and reads it, as React Native's `openView` does,
   // so the Mac sidebar counts it.
-  @Suite(.timeLimit(.minutes(1))) @MainActor struct FolderViewTests {
+  @Suite(.hangLimit) @MainActor struct FolderViewTests {
     private func window(_ worker: MailboxWorker, folder: String) throws -> MacInbox {
       let inbox = try #require(
         MacInbox(

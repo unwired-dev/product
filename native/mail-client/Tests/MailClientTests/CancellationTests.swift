@@ -21,7 +21,7 @@ struct Gate {
 // Long enough for a new task to reach the line it waits in.
 private func queueUp() async throws { try await Task.sleep(for: .milliseconds(50)) }
 
-@Test(.timeLimit(.minutes(1))) func cancelledDrainLeavesWhileTheHeadIsSending() async throws {
+@Test(.hangLimit) func cancelledDrainLeavesWhileTheHeadIsSending() async throws {
   let gmail = Gmail(count: 1)
   let worker = await gmail.worker()
   try await worker.refresh()
@@ -44,7 +44,7 @@ private func queueUp() async throws { try await Task.sleep(for: .milliseconds(50
   #expect(await gmail.effects == 1)
 }
 
-@Test(.timeLimit(.minutes(1))) func cancelledMetadataReadLeavesWhileEverySlotIsBusy() async throws {
+@Test(.hangLimit) func cancelledMetadataReadLeavesWhileEverySlotIsBusy() async throws {
   let reads = ReadScheduler()
   let slot = Gate()
   defer { slot.open() }
@@ -70,7 +70,7 @@ private func queueUp() async throws { try await Task.sleep(for: .milliseconds(50
   #expect(try await reads.metadata { reply }.status == 200)
 }
 
-@Test(.timeLimit(.minutes(1))) func waitLineKeepsItsOrderWhenACallerLeaves() async throws {
+@Test(.hangLimit) func waitLineKeepsItsOrderWhenACallerLeaves() async throws {
   let line = WaitLine()
   let head = Gate()
   defer { head.open() }
@@ -89,7 +89,7 @@ private func queueUp() async throws { try await Task.sleep(for: .milliseconds(50
   #expect(order.withLock { $0 } == [0, 2, 3])
 }
 
-@Test(.timeLimit(.minutes(1))) func sharedWorkStopsWithItsLastCaller() async throws {
+@Test(.hangLimit) func sharedWorkStopsWithItsLastCaller() async throws {
   let gate = Gate()
   defer { gate.open() }
   let work = SharedWork(Task { try await gate.hold() })
@@ -104,7 +104,7 @@ private func queueUp() async throws { try await Task.sleep(for: .milliseconds(50
   }
 }
 
-@Test(.timeLimit(.minutes(1)), arguments: [false, true])
+@Test(.hangLimit, arguments: [false, true])
 func cancelledSynchronizationEndsBeforeTheNextOneRuns(backfill: Bool) async throws {
   let reads = ReadScheduler()
   let gate = Gate()
@@ -137,7 +137,7 @@ func cancelledSynchronizationEndsBeforeTheNextOneRuns(backfill: Bool) async thro
   #expect(ran.withLock { $0 })
 }
 
-@Test(.timeLimit(.minutes(1))) func cancelledSavedSearchThrowsOnItsLastMessage() async throws {
+@Test(.hangLimit) func cancelledSavedSearchThrowsOnItsLastMessage() async throws {
   let gmail = Gmail(count: 1)
   let worker = await gmail.worker()
   try await worker.refresh()
@@ -155,7 +155,7 @@ func cancelledSynchronizationEndsBeforeTheNextOneRuns(backfill: Bool) async thro
 
 // An opened view's second pass needs a synchronization after the one it joined. That one stays
 // joinable until its first caller resumes, which here resumes last.
-@Test(.timeLimit(.minutes(1))) func aRefreshThatMustNotJoinRunsAfterAFinishedOne() async throws {
+@Test(.hangLimit) func aRefreshThatMustNotJoinRunsAfterAFinishedOne() async throws {
   let reads = ReadScheduler()
   let gate = Gate()
   defer { gate.open() }

@@ -294,7 +294,7 @@
     try await session.close()
   }
 
-  @Test(.timeLimit(.minutes(1)), arguments: [false, true]) @MainActor
+  @Test(.hangLimit, arguments: [false, true]) @MainActor
   func invitationUsesOnlyTheOpenedMailboxAndNeverQueuesOffline(otherMailbox: Bool) async throws {
     let source = try MobileMailbox.gmail.seed(tablet: true, sample: .invitation)
     let other = try MobileMailbox.icloud.seed(tablet: true, sample: .invitation)
@@ -358,7 +358,7 @@
     #expect(await provider.requests == 0)
   }
 
-  @Test(.timeLimit(.minutes(1))) @MainActor
+  @Test(.hangLimit) @MainActor
   func windowsShareMailButNotSelection() async throws {
     let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: url) }
@@ -476,7 +476,7 @@
     #expect(InboxFilter().includes(row, now: now, calendar: calendar))
   }
 
-  @Test(.timeLimit(.minutes(1))) @MainActor
+  @Test(.hangLimit) @MainActor
   func emptySearchHidesInboxUntilCancelledAndResultsBypassUnread() async throws {
     let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: url) }
@@ -518,7 +518,7 @@
     #expect(scene.visibleRows(rows, now: .now).count == 1)
   }
 
-  @Test(.timeLimit(.minutes(1))) @MainActor
+  @Test(.hangLimit) @MainActor
   func allInboxesScopesFiltersAndRestorationToTheOwningMailbox() async throws {
     let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: url) }
@@ -588,7 +588,7 @@
     #expect(scene.undo == nil)
   }
 
-  @Test(.timeLimit(.minutes(1)), arguments: [false, true]) @MainActor
+  @Test(.hangLimit, arguments: [false, true]) @MainActor
   func searchScopeKeepsTheSelectedMailboxForReplies(receiveOnly: Bool) async throws {
     _ = NSApplication.shared
     let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
@@ -668,7 +668,7 @@
     scene.retire()
   }
 
-  @Test(.timeLimit(.minutes(1))) @MainActor
+  @Test(.hangLimit) @MainActor
   func coldNotificationAndCancelledNavigationStayInTheReceivingScene() async throws {
     _ = NSApplication.shared
     let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
@@ -756,7 +756,7 @@
 
   // Mail past the first Inbox page, or archived since its notification arrived, opens from its
   // connection's saved mail without paging the Inbox, and the reader acts on it where it is.
-  @Test(.timeLimit(.minutes(1))) @MainActor func savedMailOpensBeyondTheListedInbox() async throws {
+  @Test(.hangLimit) @MainActor func savedMailOpensBeyondTheListedInbox() async throws {
     let store = Gmail(count: 310)
     let worker = await store.worker()
     try await worker.refresh()
@@ -891,7 +891,7 @@
     #expect(draft.subject == "A B" && draft.body.text == "x\ny" && draft.response == nil)
   }
 
-  @Test(.timeLimit(.minutes(1))) @MainActor
+  @Test(.hangLimit) @MainActor
   func assistanceStaysInTheOpenReader() async throws {
     let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: url) }
@@ -973,7 +973,7 @@
     #expect(MacInboxFixture.seedsDrafts(for: populated))
   }
 
-  @Test(.timeLimit(.minutes(1))) @MainActor
+  @Test(.hangLimit) @MainActor
   func macArchiveDestinationFollowsOnlyTheSelectedConnection() async throws {
     let file = URL(filePath: #filePath).deletingLastPathComponent().appending(
       path: "../Fixtures/archive-v1.json")
@@ -1071,7 +1071,7 @@
     await worker.close(inbox)
   }
 
-  @Test(.timeLimit(.minutes(1))) @MainActor
+  @Test(.hangLimit) @MainActor
   func macSidebarCountsInboxesAndRestoresAFavoritesView() async throws {
     let file = URL(filePath: #filePath).deletingLastPathComponent().appending(
       path: "../Fixtures/archive-v1.json")

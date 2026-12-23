@@ -1304,7 +1304,7 @@ func graphEditDiscardsOnlyKnownUnsentPreparation(uncertain: Bool) async throws {
   #expect(vault.claims == [entry.id] && vault.submissions == [entry.message])
 }
 
-@Test(.timeLimit(.minutes(1))) @MainActor func backgroundDeliveryOutlastsAFailedOutboxRead()
+@Test(.hangLimit) @MainActor func backgroundDeliveryOutlastsAFailedOutboxRead()
   async throws
 {
   let vault = DeliveryFixture()
@@ -1330,7 +1330,7 @@ func graphEditDiscardsOnlyKnownUnsentPreparation(uncertain: Bool) async throws {
   #expect(failures == 0 && vault.submissions == [entry.message])
 }
 
-@Test(.timeLimit(.minutes(1))) @MainActor func failedSnapshotReadKeepsTheProvidersBackoff()
+@Test(.hangLimit) @MainActor func failedSnapshotReadKeepsTheProvidersBackoff()
   async throws
 {
   let vault = DeliveryFixture()
@@ -1358,7 +1358,7 @@ func graphEditDiscardsOnlyKnownUnsentPreparation(uncertain: Bool) async throws {
   #expect(!fail && vault.submissions.count == 1)
 }
 
-@Test(.timeLimit(.minutes(1))) @MainActor func interruptedOutboxRetryReleasesItsBackgroundTime()
+@Test(.hangLimit) @MainActor func interruptedOutboxRetryReleasesItsBackgroundTime()
   async throws
 {
   let vault = DeliveryFixture()
@@ -1414,7 +1414,7 @@ func graphEditDiscardsOnlyKnownUnsentPreparation(uncertain: Bool) async throws {
   #expect(offered.map(\.subject) == ["Lunch"] && offered.map(\.body.text) == ["Last input"])
 }
 
-@Test(.timeLimit(.minutes(1))) @MainActor
+@Test(.hangLimit) @MainActor
 func verifiedAliasReachesSendingIdentitiesAndFromAndOutlivesOtherReads() async throws {
   let vault = DeliveryFixture()
   vault.provider = .imap

@@ -182,6 +182,9 @@ API you reach for is the current one.
 - **Waiting in tests:** await a stream, continuation or task, or poll with
   `waitUntil`, which ends the test at a deadline. A fixed sleep only proves that
   nothing changes, and a comment says so.
+  Limit a test that could hang with `.hangLimit`, not a shorter time limit: its
+  clock also counts the tests that run beside it. Assert the time an app timer
+  is set for, because a slow fallback can pass within the limit.
 - **Dependencies:** a new Swift package needs the owner's approval. The vault's
   dependencies are pinned and checked by `scripts/private-inbox-pins.test.mjs`.
 
