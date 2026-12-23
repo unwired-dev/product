@@ -676,7 +676,8 @@ and passes it to each of them. Give another window, mailbox or Profile its own.
 A search cannot make a change until the one before it is saved, or the older one
 could replace the newer one's Undo. Reconnect the affected workers to dispatch
 queued changes and report failures for each connection. Undo reconnects those the
-current list leaves out, as after a search of every mailbox.
+current list leaves out, as after a search of every mailbox. An Undo given before
+a search replaced the list still runs, and the scene's notices report its failure.
 
 #### Saved history and sync status
 

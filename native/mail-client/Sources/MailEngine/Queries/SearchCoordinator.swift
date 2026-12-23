@@ -693,12 +693,13 @@ public actor SearchCoordinator {
     }
   }
 
+  /// Also works once a search has replaced this window's list, since the Undo is the window's.
   public func undo() async throws -> Outcome {
-    guard !changing, !closed else { throw MailboxFailure.invalidated }
+    guard !changing else { throw MailboxFailure.invalidated }
     changing = true
     if observer == nil { request = UUID() }
     defer { changing = false }
-    let refreshed = Set(workers.filter { includes($0, in: view) }.map(\.scope))
+    let refreshed = closed ? [] : Set(workers.filter { includes($0, in: view) }.map(\.scope))
     do { return try await latest.undo(refreshed: refreshed) } catch MailboxFailure.deviceRevoked {
       throw await revoke()
     }
@@ -1099,10 +1100,12 @@ extension SearchCoordinator {
     }
   }
 
-  /// Sends a change that was saved after a search had replaced this window's list. The mailbox
-  /// reports a refusal to the new list.
-  package func sendAfterClosing() async {
-    do { _ = try await WindowUndo.send(workers) } catch { _ = await revoke() }
+  /// Sends a change that was saved after a search had replaced this window's list.
+  package func sendAfterClosing() async -> [MailboxScope: MailboxFailure] {
+    do { return try await WindowUndo.send(workers) } catch {
+      _ = await revoke()
+      return [:]
+    }
   }
 
   /// Sends queued changes, unless `sending` says an attempt just did, and opens mailboxes that

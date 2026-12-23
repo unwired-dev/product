@@ -59,18 +59,11 @@ package actor WindowUndo {
 
   /// Between two searches the window has no coordinator to report a removed device.
   package func offered() async -> Bool {
-    let account = scopes.first?.account, moved = moved
-    do {
-      if try await permitted() { return true }
-      // A move into another connection only says that it can't be undone, not why.
-      if let moved {
-        _ = try await moved.source.read()
-        _ = try await moved.target.read()
-      }
-    } catch MailboxFailure.deviceRevoked {
+    let account = scopes.first?.account
+    do { return try await permitted() } catch {
       if let account { await SearchCoordinator.revokeWindows(of: account) }
-    } catch {}
-    return false
+      return false
+    }
   }
 
   /// Throws only when this device was removed.
@@ -81,6 +74,12 @@ package actor WindowUndo {
 
   private func permits() async throws -> Bool {
     if let moved {
+      // The move itself doesn't tell that this device was removed.
+      for worker in [moved.source, moved.target] {
+        do { _ = try await worker.read() } catch MailboxFailure.deviceRevoked {
+          throw MailboxFailure.deviceRevoked
+        } catch {}
+      }
       return await moved.source.permitsTransferUndo(moved.id) && self.moved?.id == moved.id
     }
     let ids = receipts.mapValues(\.undo.id)

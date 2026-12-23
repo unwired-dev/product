@@ -226,7 +226,7 @@ private func firstRow(_ worker: MailboxWorker) async throws -> (
 }
 
 // Whether a move can be undone may be the first read to find that this device was removed.
-@Test func movesUndoFindsTheRemovedDevice() async throws {
+@Test(arguments: [false, true]) func movesUndoFindsTheRemovedDevice(sent: Bool) async throws {
   let (gmail, source, _, target) = try await connections()
   let undo = WindowUndo()
   let window = try SearchCoordinator(
@@ -238,6 +238,7 @@ private func firstRow(_ worker: MailboxWorker) async throws -> (
   try await window.select([try #require(try await window.project(.inboxes).rows.first).id])
   let targets = await window.moveTargets()
   _ = try await window.move(to: try #require(targets.first { $0.folder == "Saved" }))
+  if sent { try await source.reconnect() }
   await window.close()
   #expect(await undo.offered())
   await gmail.removeDevice()

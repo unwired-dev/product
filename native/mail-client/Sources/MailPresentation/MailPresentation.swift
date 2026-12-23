@@ -600,15 +600,18 @@ import Observation
   ) async {
     do {
       let failures = try await window.reconnect(scopes, sending: sending)
-      // Sync Status already shows a mailbox that could not be reached.
-      let reached = failures.keys.filter { scope in
-        snapshot?.coverage.contains { $0.scope == scope && $0.failing } != true
-      }
-      if self.window === window { self.failures.formUnion(reached) }
+      if self.window === window { self.failures.formUnion(reached(failures)) }
     } catch {
       if self.window === window { failures.insert(nil) }
     }
     await last.check()
+  }
+
+  /// Sync Status already shows a mailbox that could not be reached.
+  private func reached(_ failures: [MailboxScope: MailboxFailure]) -> [MailboxScope?] {
+    failures.keys.filter { scope in
+      snapshot?.coverage.contains { $0.scope == scope && $0.failing } != true
+    }
   }
 
   func archive() {
@@ -709,13 +712,18 @@ import Observation
         if self.window === window {
           await window.settleActions(in: scope)
         } else {
-          await window.sendAfterClosing()
+          // The list that asked is gone, so the scene reports what failed.
+          let unsent = await window.sendAfterClosing()
+          notices.rejected.formUnion(reached(unsent) + outcome.failures.keys.map(Optional.some))
         }
       } catch {
         last.changing = false
         await last.check()
-        guard self.window === window else { return }
-        failures.insert(scope)
+        if self.window === window {
+          failures.insert(scope)
+        } else {
+          notices.rejected.insert(scope)
+        }
       }
     }
   }

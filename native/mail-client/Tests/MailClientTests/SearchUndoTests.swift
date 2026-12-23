@@ -181,6 +181,26 @@ import Testing
       try await waitUntil { ids(inbox) == ["2", "1"] && !inbox.showsToast }
     }
 
+    // An automatic read holds the Undo back until the list that asked for it is gone.
+    @Test func aSearchWhileUndoWaitsStillUndoes() async throws {
+      let worker = try await mailbox().worker
+      let inbox = try open(
+        InboxConnection(address: "home@example.org", worker: worker, readOnOpen: .immediately) {})
+      let watch = Watch(inbox)
+      try await archive("1", in: inbox)
+      let write = Gate()
+      defer { write.open() }
+      await gmail.duringWrite { try? await write.hold() }
+      inbox.model.select(inbox.model.snapshot?.rows.first?.id)
+      await write.entered()
+      inbox.run(.undo)
+      #expect(inbox.model.saving)
+      try await watch.search("lena")
+      write.open()
+      try await waitUntil { await gmail.state("1").contains("INBOX") && !inbox.model.saving }
+      #expect(!inbox.model.actionFailed && !inbox.showsToast && ids(inbox) == ["2"])
+    }
+
     @Test func aSlowCheckOfTheFirstArchiveKeepsTheSecondsUndo() async throws {
       let home = try await mailbox().worker
       let last = InboxModel.LastChange()
@@ -338,7 +358,8 @@ import Testing
     }
 
     // The mailbox's own list doesn't send another mailbox's changes.
-    @Test func mobileUndoReachesAMailboxOnlyTheSearchListed() async throws {
+    @Test(arguments: [false, true])
+    func mobileUndoReachesAMailboxOnlyTheSearchListed(searchesMeanwhile: Bool) async throws {
       let home = try await mailbox()
       let provider = Gmail(count: 1)
       let away = InboxConnection(address: "away@example.org", worker: await provider.worker()) {}
@@ -363,8 +384,20 @@ import Testing
       observing = Task { await scene.observe() }
       try await waitUntil { scene.inbox.loadedQuery == "" && scene.inbox.canUndo }
       // The list doesn't show that mailbox, so only the window can say the restore still waits.
+      let write = Gate()
+      defer { write.open() }
+      await provider.duringWrite { try? await write.hold() }
       await provider.failWrites(1)
       scene.inbox.restore()
+      await write.entered()
+      if searchesMeanwhile {
+        scene.navigate(.search)
+        scene.query = "lena"
+        observing.cancel()
+        observing = Task { await scene.observe() }
+        try await waitUntil { scene.inbox.loadedQuery == "lena" }
+      }
+      write.open()
       try await waitUntil { scene.inbox.otherFailure }
       #expect(await !provider.state("3").contains("INBOX"))
       try await away.worker.reconnect()
