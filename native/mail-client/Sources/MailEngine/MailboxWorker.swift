@@ -1855,14 +1855,18 @@ extension MailboxWorker {
   /// only a view that was not read yet, and leaves a mailbox that failed or waits alone.
   func openView(_ view: MailboxSelection, in inbox: Inbox, automatic: Bool = false) async throws {
     guard readsOpenedViews, imap == nil else { return }
+    var discovered = false
     if graph != nil, case .unified = view, roles.isEmpty,
       try await !read(displayOnly: true).0.cacheOnly
     {
       guard !automatic || (reportedFailure == nil && !paused) else { return }
       // A synchronization finds the role's folder, and reports a refusal as any other does.
       try await reads.refresh(manual: { !automatic }) { try await self.synchronize(manual: $0) }
+      discovered = true
     }
     guard let label = try await selectView(view, in: inbox) else { return }
+    // That synchronization also reads the folder, unless it passed its views too early.
+    if discovered, try await !needsReading(label) { return }
     if automatic {
       guard reportedFailure == nil, !paused, failedFolders.isEmpty,
         try await needsReading(label)

@@ -575,10 +575,13 @@
       model.dismissAssistance()
       // A delayed provider refusal belongs to this window even after a search edit.
       let notices = model.notices
+      // An edited query is not a new opening of its view.
+      let opened = model.opened
       model = InboxModel(
         workers: listed.workers, assistance: listed.assistance, readOnOpen: listed.readOnOpen,
         peers: connections.dropFirst().flatMap(\.workers))
       model.notices = notices
+      model.opened = opened
     }
 
     func go(_ next: Destination) {

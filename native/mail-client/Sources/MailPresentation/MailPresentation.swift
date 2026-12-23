@@ -10,7 +10,7 @@ import Observation
   private let preferences: PreferenceStore?
   private(set) var window: SearchCoordinator?
   /// The view last read from the provider when it was opened.
-  private var opened: MailboxSelection?
+  var opened: MailboxSelection?
   private var reader: Task<Void, Never>?
   private(set) var loadedQuery: String?
   private(set) var snapshot: MailboxProjection?

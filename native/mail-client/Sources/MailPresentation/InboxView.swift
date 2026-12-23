@@ -338,11 +338,11 @@ struct MailWindow<Document: View, Settings: View>: View {
                 }
                 .frame(width: listWidth)
                 // The search bar keeps clear of Mailboxes, as beside three columns.
-                .onChange(of: mobile?.showsMailboxes == true ? listWidth : 0, initial: true) {
+                .onChange(of: mobile?.showsMailboxes == true ? listWidth + 1 : 0, initial: true) {
                   let width = $1
                   withAnimation { mobile?.sidebarWidth = width }
                 }
-                Divider()
+                colors.rule.frame(width: 1).ignoresSafeArea(edges: .bottom)
                 NavigationStack { detail(narrow: true) }
                   .onGeometryChange(for: CGFloat.self) {
                     $0.size.width
@@ -350,6 +350,7 @@ struct MailWindow<Document: View, Settings: View>: View {
                     mobile?.readerWidth = $0
                   }
               }
+              .background(colors.content.ignoresSafeArea())
               // Not on disappearance: a replaced window disappears after its successor is measured.
               .onAppear {
                 // Each rotation starts with the list beside the reader.

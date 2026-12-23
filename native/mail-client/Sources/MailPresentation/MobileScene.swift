@@ -606,16 +606,16 @@ struct InboxFilter: Equatable {
   var place: Place? {
     guard !retired else { return nil }
     let owner = readerMailbox ?? connection
+    let open = inbox.selection
     let view: String? =
       switch destination {
       case .allInboxes, .search: nil
       case .pins: "PINS"
       case .unified(let role): role.rawValue
-      // A Search result from another mailbox reopens in that mailbox's Inbox.
-      case .mailbox(let mailbox, let folder):
-        owner.worker.scope == mailbox ? folder.map { owner.bookmark(folder: $0) } : nil
+      // A result of a Search in every mailbox reopens in its mailbox's Inbox.
+      case .mailbox(_, let folder):
+        searchAll && open != nil ? nil : folder.map { owner.bookmark(folder: $0) }
       }
-    let open = inbox.selection
     return Place(
       mailbox: owner.bookmark(),
       unifiedProfile: destination.scope == nil ? connection.profileBookmark : nil,

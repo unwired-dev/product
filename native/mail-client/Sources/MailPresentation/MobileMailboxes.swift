@@ -115,14 +115,19 @@
     ) -> some View {
       Button(action: action) {
         HStack(spacing: MailSpacing.m) {
-          Image(systemName: symbol).frame(width: icon).foregroundStyle(colors.ink)
-            .accessibilityHidden(true)
+          Image(systemName: symbol).font(.subheadline).frame(width: icon)
+            .foregroundStyle(colors.ink).accessibilityHidden(true)
           Text(title).lineLimit(type.isAccessibilitySize ? nil : 1)
           Spacer(minLength: 0)
-          if let item { SidebarCount(row: item, catalog: scene.catalog, colors: colors) }
-          Image(systemName: "chevron.right").fontWeight(.semibold)
-            .foregroundStyle((scheme == .light ? Color.black : .white).opacity(0.25))
-            .accessibilityHidden(true)
+          HStack(spacing: MailSpacing.s) {
+            if let item {
+              SidebarCount(row: item, catalog: scene.catalog, colors: colors)
+                .foregroundStyle(scheme == .light ? colors.secondary : .white.opacity(0.55))
+            }
+            Image(systemName: "chevron.right").fontWeight(.semibold)
+              .foregroundStyle((scheme == .light ? Color.black : .white).opacity(0.25))
+              .accessibilityHidden(true)
+          }
         }
         .padding(.horizontal, MailSpacing.l)
         // The rows' separators are part of their 52pt.
@@ -246,7 +251,7 @@
           Text(profile.name).font(compact ? .headline : MailType.ipadList.body.weight(.semibold))
             .lineLimit(type.isAccessibilitySize ? nil : 1)
           Spacer(minLength: 0)
-          Image(systemName: "chevron.down").font(compact ? .caption : .system(size: 10 * scale))
+          Image(systemName: "chevron.down").font(compact ? .caption : .system(size: 8 * scale))
             .foregroundStyle(colors.secondary).accessibilityHidden(true)
         }
         .foregroundStyle(colors.primary)

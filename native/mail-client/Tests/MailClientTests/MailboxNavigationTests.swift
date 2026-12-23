@@ -271,6 +271,51 @@
       }
     }
 
+    @Test func editingAMacSearchDoesNotReadTheMailboxAgain() async throws {
+      let store = Gmail(count: 1)
+      let worker = await store.worker()
+      try await worker.refresh(allowBackfill: { false })
+      let window = try #require(
+        MacInbox(
+          profile: "personal", connections: [InboxConnection(address: "a", worker: worker) {}]))
+      window.go(.unified(.trash))
+      let reads = await store.labelReads
+      for query in ["", "a", "ab", ""] {
+        window.search(query)
+        let watch = Task { await window.observe() }
+        try await waitUntil { window.model.loadedQuery == query }
+        try await waitUntil { await store.labelReads > reads }
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(await store.labelReads == reads + 1)
+        watch.cancel()
+        await watch.value
+      }
+    }
+
+    @Test func anInboxResultFoundFromAFolderReopensInItsInbox() async throws {
+      let store = Gmail(count: 1)
+      let worker = await store.worker()
+      try await worker.refresh(allowBackfill: { false })
+      let first = scene([worker])
+      first.navigate(.list(.mailbox(store.scope, folder: "ARCHIVED")))
+      first.searching = true
+      first.searchAll = true
+      let watch = Task { await first.observe() }
+      try await waitUntil { first.inbox.snapshot?.rows.isEmpty == false }
+      let id = try #require(first.inbox.snapshot?.rows.first?.id)
+      first.inbox.select(id)
+      let place = try #require(first.place)
+      watch.cancel()
+      await watch.value
+
+      let second = scene([worker])
+      second.restore(place)
+      let reopened = Task { await second.observe() }
+      defer { reopened.cancel() }
+      try await waitUntil { second.inbox.selection == id }
+      #expect(second.destination == .mailbox(store.scope, folder: nil))
+    }
+
     @Test func relaunchPagesBackToAnOlderMessage() async throws {
       let worker = await Gmail(count: 310).worker()
       try await worker.refresh()
@@ -387,6 +432,23 @@
       try await waitUntil { await worker.published?.views?.first?.label == "TRASH" }
       try await waitUntil { await worker.published?.views?.first?.checkpoint != nil }
       try await waitUntil { mobile.inbox.snapshot?.coverage.first?.folders == ["TRASH"] }
+    }
+
+    @Test func findingMicrosoftTrashReadsTheMailboxOnce() async throws {
+      let store = try Outlook()
+      defer { Task { await store.close() } }
+      try await MailboxWorker(mailbox: store, profile: "personal").refresh(
+        allowBackfill: { false })
+      let worker = MailboxWorker(mailbox: store, profile: "personal")
+      let inbox = try await worker.open(profile: "personal")
+      await worker.retainUnified(.trash, in: inbox)
+      let before = await store.urls.count
+      try await worker.openView(.unified(.trash), in: inbox)
+      let reads = await store.urls.dropFirst(before).filter {
+        $0.contains("('inbox')/messages/delta")
+      }
+      #expect(reads.count == 1)
+      #expect(await worker.published?.views?.first?.checkpoint != nil)
     }
 
     @Test func aRefusedSearchForMicrosoftTrashIsReported() async throws {

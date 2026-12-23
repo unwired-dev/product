@@ -273,7 +273,8 @@ struct SidebarList<Profile: View, Outbox: View>: View {
           .minimumScaleFactor(type.isAccessibilitySize ? 0.6 : 1)
         Spacer(minLength: 0)
         Image(systemName: hidden ? "chevron.right" : "chevron.down")
-          .font(.system(size: 10 * scale)).frame(width: touch ? nil : 12).accessibilityHidden(true)
+          .font(.system(size: touch ? 8 * scale : 10)).frame(width: touch ? nil : 12)
+          .accessibilityHidden(true)
       }
       .font(text.subheadline.weight(.semibold)).foregroundStyle(colors.secondary)
       .padding(.horizontal, MailSpacing.s * scale).padding(.bottom, touch ? rim : 5).padding(
@@ -303,7 +304,7 @@ struct SidebarList<Profile: View, Outbox: View>: View {
           .foregroundStyle(colors.ink)
         Text(row.title).fontWeight(active ? .semibold : .regular).lineLimit(lines)
         Spacer(minLength: 0)
-        SidebarCount(row: row, catalog: catalog, colors: colors)
+        SidebarCount(row: row, catalog: catalog, colors: colors).foregroundStyle(colors.secondary)
           .dynamicTypeSize(...DynamicTypeSize.accessibility2)
       }
       .padding(.horizontal, MailSpacing.s * scale).padding(.vertical, rim)
@@ -342,8 +343,7 @@ struct SidebarCount: View {
       Image(systemName: "exclamationmark.triangle").foregroundStyle(colors.warning)
         .accessibilityHidden(true)
     } else if row.count > 0 {
-      Text(row.count.formatted(.number.locale(catalog.locale))).foregroundStyle(colors.secondary)
-        .accessibilityHidden(true)
+      Text(row.count.formatted(.number.locale(catalog.locale))).accessibilityHidden(true)
     }
   }
 }

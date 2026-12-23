@@ -119,7 +119,8 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
           startPoint: .top, endPoint: .bottom
         )
         .padding(.leading, compact ? 0 : scene.sidebarWidth)
-        .padding(.top, compact ? -60 : -16).ignoresSafeArea(edges: .bottom)
+        .padding(.top, !compact ? -16 : scene.showsMailboxes ? 4 : -60)
+        .ignoresSafeArea(edges: .bottom)
         .allowsHitTesting(false)
       }
     }
