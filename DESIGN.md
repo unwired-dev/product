@@ -592,8 +592,9 @@ form accessories, keyboards, status bar).
   with Private Cloud" with the `cloud` symbol, Expand, which opens the full composer
   with the same text, and Send. A missing fact is a bracketed blank that a tap or click
   selects. Send is available only once the whole reply shows and every blank is
-  filled. When the reply starts below the edge, a Reply ready bar shows its first words and goes to it. The bar has no Send.
-  On iPhone it takes the place of Reply and New Message.
+  filled. When the reply starts below the edge, a Reply ready bar shows its first
+  words and goes to it. The bar has no Send. On iPhone it takes the place of Reply
+  and New Message.
   The bar turns into the reply as the Thread scrolls
   ([iPhone](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3734-24274),
   [iPad](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3735-15862),
@@ -655,8 +656,9 @@ form accessories, keyboards, status bar).
   bottom of the window, as the [organization requirements](docs/product/organization.md)
   specify. The search field is 400pt wide on Mac and 460pt on iPad, centered. New
   Message sits at the trailing edge, and Close replaces it while search is open. On
-  iPad with the sidebar shown, a filtered Inbox's "Filtered by" control, an 8pt gap and the field center together, the control starting no
-  further left than the list's content, and the Filters popover opens with its
+  iPad with the sidebar shown, a filtered Inbox's "Filtered by" control, an 8pt gap
+  and the field center together, the control starting no further left than the
+  list's content, and the Filters popover opens with its
   leading edge on the control's. On compact layouts it spans the screen width and
   sits 4pt above the bottom safe area, or 12pt above the software keyboard. Rows
   scroll under it behind a 72pt scroll edge fade. On iPhone, Filter, the system
@@ -669,7 +671,8 @@ form accessories, keyboards, status bar).
   In regular-width iPad portrait windows, search
   [rests as a glass circle](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3684-28574)
   the size of New Message, 8pt before it. Tapping it opens the centered field
-  and closes Mailboxes if it is open; closing an empty or cleared search returns to the icon. Filtered by starts at the list's leading edge.
+  and closes Mailboxes if it is open; closing an empty or cleared search returns to
+  the icon. Filtered by starts at the list's leading edge.
   A focused empty search field shows Recent Searches in the list, or Search Mail when
   there are none to show, on
   [iPhone](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3711-3933),
