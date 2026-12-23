@@ -225,7 +225,7 @@ import Observation
   func observe(
     profile: String, view: MailboxSelection = .inboxes, pins: Set<MailboxProjection.PinID> = [],
     query: String = "", initialPages: Int = 0, observeRecovery: Bool = false,
-    automatic: Bool = false,
+    observeOthers: Bool = false, automatic: Bool = false,
     restoring: @escaping @MainActor (MailboxProjection) -> MailboxProjection.ID? = { _ in nil }
   ) async {
     guard !Task.isCancelled else { return }
@@ -253,7 +253,7 @@ import Observation
     do {
       try await coordinator.observe(
         view, pins: pins, query: query, initialPages: initialPages,
-        observeRecovery: observeRecovery, automatic: automatic,
+        observeOthers: observeOthers || observeRecovery, automatic: automatic,
         openResult: { [weak self] in self?.selection }
       ) { [weak self] value, ready in
         guard let self, window === coordinator else { return }
@@ -271,7 +271,7 @@ import Observation
             recoveryReturns += 1
           }
         #endif
-        snapshot = value
+        snapshot = observeRecovery ? value : value.listed
         if let refused = value.refused { failures.insert(refused) }
         loadedQuery = query
         if let id = restoring(value) { select(id) }

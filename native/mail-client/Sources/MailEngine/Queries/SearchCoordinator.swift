@@ -677,7 +677,7 @@ extension SearchCoordinator {
 
   package func observe(
     _ view: MailboxSelection, pins: Set<MailboxProjection.PinID>, query: String = "",
-    initialPages: Int = 0, observeRecovery: Bool = false, automatic: Bool = false,
+    initialPages: Int = 0, observeOthers: Bool = false, automatic: Bool = false,
     openResult: @MainActor @Sendable () -> MailboxProjection.ID?,
     show: @MainActor @Sendable (MailboxProjection, Bool) -> Void
   ) async throws {
@@ -712,9 +712,8 @@ extension SearchCoordinator {
     try await withThrowingTaskGroup(of: Void.self) { group in
       defer { group.cancelAll() }
       var others = [MailboxScope: MailboxProjection.Coverage]()
-      // Only a window with recovery notices opens unlisted mailboxes. Other scenes
-      // read those folders on demand when the person asks to move a message.
-      let unlisted = observeRecovery ? peers + workers.filter { !includes($0, in: view) } : []
+      // A window with a sidebar follows the mailboxes it does not list.
+      let unlisted = observeOthers ? peers + workers.filter { !includes($0, in: view) } : []
       var observing = Set<MailboxScope>()
       if !unlisted.isEmpty { sink.yield(.observePeers) }
       var subscribed = Set<UUID>()
@@ -781,9 +780,11 @@ extension SearchCoordinator {
           }
           // Saved rows show first. The provider read commits, and its snapshots list it here. A
           // failed read marks the folder in the coverage.
-          if case .folder(_, let name) = view {
+          switch view {
+          case .inboxes, .pins: break
+          case .folder, .unified:
             group.addTask {
-              try? await source.worker.openView(name, in: inbox, automatic: automatic)
+              try? await source.worker.openView(view, in: inbox, automatic: automatic)
             }
           }
           continue

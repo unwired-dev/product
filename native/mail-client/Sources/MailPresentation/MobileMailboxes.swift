@@ -1,0 +1,221 @@
+#if os(iOS)
+  import MailDomain
+  import MailEngine
+  import SwiftUI
+
+  /// iPhone's Mailboxes page, one Back away from each list.
+  struct MobileMailboxes: View {
+    let scene: MobileScene
+    @ScaledMetric private var icon: CGFloat = 24
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.dynamicTypeSize) private var type
+
+    private var colors: MailColors { MailColors(scheme: scheme) }
+
+    var body: some View {
+      let connections = scene.profileMailboxes
+      ScrollView {
+        VStack(alignment: .leading, spacing: 0) {
+          ProfileSwitcher(scene: scene).padding(.bottom, MailSpacing.s)
+          section("favorites", scene.catalog.text("mailboxes.favorites")) {
+            group(scene.mailboxes.favorites(connections, catalog: scene.catalog))
+          }
+          ForEach(scene.mailboxes.sections(connections, catalog: scene.catalog)) { mailbox in
+            section(mailbox.id, mailbox.title) { group(mailbox.rows) }
+          }
+          card {
+            row("doc", scene.catalog.text("drafts.heading")) { scene.navigate(.drafts) }
+          }
+          .padding(.top, 30)
+        }
+        .padding(.horizontal, MailSpacing.l).padding(.vertical, MailSpacing.xs)
+      }
+      .foregroundStyle(colors.primary)
+      .background(colors.content.ignoresSafeArea())
+      .navigationTitle(scene.catalog.text("mailboxes.title"))
+      .navigationBarTitleDisplayMode(
+        UIDevice.current.userInterfaceIdiom == .phone ? .large : .inline
+      )
+      .toolbar {
+        if UIDevice.current.userInterfaceIdiom == .pad {
+          ToolbarItem(placement: .principal) { CommandInput(scene: scene) }
+        }
+        if scene.hasSettings {
+          ToolbarItem(placement: .primaryAction) {
+            Button(scene.catalog.text("settings.title"), systemImage: "gearshape") {
+              scene.navigate(.account)
+            }
+          }
+        }
+      }
+    }
+
+    @ViewBuilder private func section<Rows: View>(
+      _ key: String, _ title: String, @ViewBuilder rows: () -> Rows
+    ) -> some View {
+      let hidden = scene.collapsed.contains(key)
+      Button {
+        withAnimation { scene.collapsed.formSymmetricDifference([key]) }
+      } label: {
+        HStack(spacing: MailSpacing.s) {
+          Text(title).font(.headline).lineLimit(type.isAccessibilitySize ? nil : 1)
+            .truncationMode(.middle)
+          Spacer(minLength: 0)
+          Image(systemName: hidden ? "chevron.right" : "chevron.down").font(.caption)
+            .foregroundStyle(colors.secondary).accessibilityHidden(true)
+        }
+        .padding(.leading, MailSpacing.xs).padding(.top, MailSpacing.l).padding(.bottom, 10)
+        .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      // A button, so VoiceOver lists the disclosure with the controls.
+      .accessibilityLabel(title)
+      .accessibilityValue(hidden ? scene.catalog.text("mailboxes.collapsed") : "")
+      if !hidden { rows() }
+    }
+
+    private func group(_ rows: [SidebarRow]) -> some View {
+      card {
+        ForEach(rows) { item in
+          if item.id != rows.first?.id {
+            colors.rule.frame(height: 1).padding(.horizontal, MailSpacing.l)
+          }
+          row(item.symbol, item.title, item: item) { scene.navigate(.list(item.destination)) }
+        }
+      }
+    }
+
+    private func card<Rows: View>(@ViewBuilder rows: () -> Rows) -> some View {
+      VStack(spacing: 0, content: rows)
+        .background(colors.quiet, in: .rect(cornerRadius: MailRadius.mailboxGroup))
+    }
+
+    private func row(
+      _ symbol: String, _ title: String, item: SidebarRow? = nil, action: @escaping () -> Void
+    ) -> some View {
+      Button(action: action) {
+        HStack(spacing: MailSpacing.m) {
+          Image(systemName: symbol).frame(width: icon).foregroundStyle(colors.ink)
+            .accessibilityHidden(true)
+          Text(title).lineLimit(type.isAccessibilitySize ? nil : 1)
+          Spacer(minLength: 0)
+          if let item { SidebarCount(row: item, catalog: scene.catalog, colors: colors) }
+          Image(systemName: "chevron.right").foregroundStyle(colors.secondary.opacity(0.5))
+            .accessibilityHidden(true)
+        }
+        .padding(.horizontal, MailSpacing.l)
+        // The rows' separators are part of their 52pt.
+        .frame(maxWidth: .infinity, minHeight: item == nil ? 52 : 51, alignment: .leading)
+        .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      .accessibilityLabel(item?.label ?? title)
+      .accessibilityValue(item?.value(scene.catalog) ?? "")
+    }
+  }
+
+  /// iPad's Mailboxes: a column beside the list, or in its place where three columns do not fit.
+  struct MobileSidebar: View {
+    @Bindable var scene: MobileScene
+    let hide: () -> Void
+    @ScaledMetric(relativeTo: .subheadline) private var icon: CGFloat = 16
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+      let colors = MailColors(scheme: scheme)
+      VStack(alignment: .leading, spacing: 0) {
+        // The frames draw it inside the panel. The system's button floats above it.
+        Button(action: hide) {
+          Label(scene.catalog.text("native.hideSidebar"), systemImage: "sidebar.leading")
+            .frame(width: 44, height: 44).contentShape(Rectangle())
+        }
+        .labelStyle(.iconOnly).buttonStyle(.plain).font(.body.weight(.light))
+        .frame(maxWidth: .infinity, alignment: .trailing)
+        .padding(.top, 14).padding(.trailing, 14)
+        SidebarList(
+          mailboxes: scene.mailboxes, connections: scene.profileMailboxes,
+          collapsed: $scene.collapsed, catalog: scene.catalog, scale: MailScale.ipadList,
+          shows: { scene.destination == $0 }, open: { scene.navigate(.list($0)) },
+          profile: { ProfileSwitcher(scene: scene) }, outbox: {})
+        VStack(alignment: .leading, spacing: 0) {
+          colors.separator.frame(height: 1).padding(.bottom, MailSpacing.xs)
+          action("doc", "drafts.heading", colors) { scene.navigate(.drafts) }
+          if scene.hasSettings {
+            action("gearshape", "settings.title", colors) { scene.navigate(.account) }
+          }
+        }
+        .font(MailType.ipadList.body)
+        .padding(.horizontal, MailSpacing.s + MailSpacing.s * MailScale.ipadList)
+      }
+      .foregroundStyle(colors.primary)
+    }
+
+    private func action(
+      _ symbol: String, _ title: String, _ colors: MailColors, run: @escaping () -> Void
+    ) -> some View {
+      Button(action: run) {
+        HStack(spacing: MailSpacing.s * MailScale.ipadList) {
+          Image(systemName: symbol).frame(width: icon * MailScale.ipadList)
+            .foregroundStyle(colors.ink).accessibilityHidden(true)
+          Text(scene.catalog.text(title))
+        }
+        .padding(.horizontal, MailSpacing.s * MailScale.ipadList)
+        .frame(maxWidth: .infinity, minHeight: 34 * MailScale.ipadList, alignment: .leading)
+        .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+    }
+  }
+
+  /// The window's Mail Profile, with a menu of the Profiles that own a mailbox.
+  private struct ProfileSwitcher: View {
+    let scene: MobileScene
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.dynamicTypeSize) private var type
+
+    var body: some View {
+      let colors = MailColors(scheme: scheme)
+      let compact = scene.compact
+      let scale = MailScale.ipadList
+      let profile = scene.profile(scene.activeProfile)
+      Menu {
+        ForEach(scene.openProfiles, id: \.self) { id in
+          let mailboxes = scene.connections(in: id)
+          Toggle(
+            isOn: Binding(
+              get: { id == scene.activeProfile }, set: { _ in scene.navigate(.profile(id)) })
+          ) {
+            Text(scene.profile(id).name)
+            Text(
+              scene.catalog.profileDetail(
+                providers: mailboxes.map { $0.providerName(scene.catalog) },
+                signIn: mailboxes.contains {
+                  scene.mailboxes.signedOut.contains($0.worker.scope.connection.id)
+                }, unread: scene.mailboxes.inboxUnread(mailboxes)))
+          }
+        }
+      } label: {
+        HStack(spacing: compact ? 10 : MailSpacing.s * scale) {
+          ProfileAvatar(name: profile.name, icon: profile.icon, color: profile.color, size: 28)
+          Text(profile.name).font(compact ? .headline : MailType.ipadList.body.weight(.semibold))
+            .lineLimit(type.isAccessibilitySize ? nil : 1)
+          Spacer(minLength: 0)
+          Image(systemName: "chevron.down").font(compact ? .caption : .system(size: 10 * scale))
+            .foregroundStyle(colors.secondary).accessibilityHidden(true)
+        }
+        .foregroundStyle(colors.primary)
+        .padding(.horizontal, compact ? MailSpacing.m : MailSpacing.s * scale)
+        .frame(minHeight: compact ? 48 : 28 * scale)
+        .background(
+          colors.quiet,
+          in: .rect(cornerRadius: compact ? MailRadius.profileSwitcher : MailRadius.control * scale)
+        )
+        .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      .accessibilityLabel(scene.catalog.text("profiles.mailProfile"))
+      .accessibilityValue(
+        scene.catalog.profileValue(profile.name, icon: profile.icon, color: profile.color))
+    }
+  }
+#endif

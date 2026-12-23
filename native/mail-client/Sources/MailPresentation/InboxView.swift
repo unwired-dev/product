@@ -309,64 +309,39 @@ struct MailWindow<Document: View, Settings: View>: View {
   var body: some View {
     Group {
       if compact {
-        NavigationStack {
-          list()
-            .navigationTitle(catalog.text("inbox.title"))
-            #if os(iOS)
-              .toolbarVisibility(
-                mobile?.searching == true && UIDevice.current.userInterfaceIdiom == .phone
-                  ? .hidden : .automatic,
-                for: .navigationBar
-              )
-              .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .toolbar {
-              ToolbarItem(placement: .navigation) { accounts }
-              ToolbarItem(placement: .principal) {
-                #if os(iOS)
-                  if let mobile, UIDevice.current.userInterfaceIdiom == .pad {
-                    CommandInput(scene: mobile)
-                  } else {
-                    VStack(spacing: 0) {
-                      Text(catalog.text("inbox.title")).font(.headline)
-                        .foregroundStyle(colors.primary)
-                      Text(subtitle).font(.caption).foregroundStyle(colors.secondary)
-                    }
-                    .lineLimit(type.isAccessibilitySize ? nil : 1).frame(maxWidth: .infinity)
-                    .accessibilityElement(children: .combine)
-                    .commandHeader(mobile)
-                  }
-                #endif
-              }
-            }
-            .navigationDestination(
-              isPresented: Binding(
-                get: { model.selected != nil }, set: { if !$0 { model.select(nil) } }
-              )
-            ) { detail() }
-            #if os(iOS)
-              .navigationDestination(
-                isPresented: Binding(
-                  get: { UIDevice.current.userInterfaceIdiom == .phone && mobile?.account == true },
-                  set: { mobile?.account = $0 }
-                )
-              ) { settings() }
-            #endif
-        }
         #if os(iOS)
-          // A window can also grow from here straight to three columns.
-          .onAppear { visibility = .all }
+          if let mobile {
+            stack(mobile)
+              // A window can also grow from here straight to three columns.
+              .onAppear { visibility = .all }
+          }
         #endif
       } else {
         #if os(iOS)
           GeometryReader { bounds in
             if bounds.size.width < 1100 || type.isAccessibilitySize {
               // A three-column split overlays the reader in portrait. Keep both mail panes visible.
+              let listWidth = min(391, bounds.size.width * 0.47)
               HStack(spacing: 0) {
                 NavigationStack {
-                  list(narrow: true).toolbar { ToolbarItem(placement: .navigation) { accounts } }
+                  Group {
+                    if let mobile, mobile.showsMailboxes {
+                      MobileSidebar(scene: mobile) {
+                        withAnimation { mobile.showsMailboxes = false }
+                      }
+                      .sidebarPanel(scale: scale)
+                    } else {
+                      list(narrow: true)
+                    }
+                  }
+                  .toolbarVisibility(.hidden, for: .navigationBar)
                 }
-                .frame(width: min(391, bounds.size.width * 0.47))
+                .frame(width: listWidth)
+                // The search bar keeps clear of Mailboxes, as beside three columns.
+                .onChange(of: mobile?.showsMailboxes == true ? listWidth : 0, initial: true) {
+                  let width = $1
+                  withAnimation { mobile?.sidebarWidth = width }
+                }
                 Divider()
                 NavigationStack { detail(narrow: true) }
                   .onGeometryChange(for: CGFloat.self) {
@@ -377,12 +352,13 @@ struct MailWindow<Document: View, Settings: View>: View {
               }
               // Not on disappearance: a replaced window disappears after its successor is measured.
               .onAppear {
-                mobile?.sidebarWidth = 0
+                // Each rotation starts with the list beside the reader.
+                mobile?.showsMailboxes = false
                 // The columns return with a rotation. The system can otherwise leave only the reader.
                 visibility = .all
               }
             } else {
-              columns
+              columns.onAppear { mobile?.showsMailboxes = false }
             }
           }
         #else
@@ -398,10 +374,9 @@ struct MailWindow<Document: View, Settings: View>: View {
       ) { _ in
         today = .now
       }
-      .task(id: mobile?.query ?? "") {
-        await model.observe(profile: current.profile, query: mobile?.query ?? "")
+      .task(id: Observation(listing: mobile?.listing, attempt: attempt)) {
+        await mobile?.observe()
       }
-      .id(attempt)
     #else
       .task(id: attempt) { await desktop?.observe() }
       // Drafts and the Outbox replace the reader, so its summary goes.
@@ -411,6 +386,69 @@ struct MailWindow<Document: View, Settings: View>: View {
     #endif
   }
 
+  #if os(iOS)
+    private struct Observation: Equatable {
+      let listing: MobileScene.Listing?
+      let attempt: Int
+    }
+
+    /// iPhone's one stack: Mailboxes, the list and the reader, or Settings over either.
+    private func stack(_ mobile: MobileScene) -> some View {
+      func settingsShown(over mailboxes: Bool) -> Binding<Bool> {
+        Binding(
+          get: {
+            UIDevice.current.userInterfaceIdiom == .phone && mobile.account
+              && mobile.showsMailboxes == mailboxes
+          },
+          set: { mobile.account = $0 })
+      }
+      return NavigationStack {
+        MobileMailboxes(scene: mobile)
+          .navigationDestination(
+            isPresented: Binding(
+              get: { !mobile.showsMailboxes }, set: { mobile.showsMailboxes = !$0 })
+          ) {
+            list()
+              .navigationTitle(title)
+              .toolbarVisibility(
+                mobile.searching && UIDevice.current.userInterfaceIdiom == .phone
+                  ? .hidden : .automatic,
+                for: .navigationBar
+              )
+              .navigationBarTitleDisplayMode(.inline)
+              .toolbar {
+                ToolbarItem(placement: .principal) {
+                  if UIDevice.current.userInterfaceIdiom == .pad {
+                    CommandInput(scene: mobile)
+                  } else {
+                    VStack(spacing: 0) {
+                      Text(title).font(.headline).foregroundStyle(colors.primary)
+                      Text(subtitle).font(.caption).foregroundStyle(colors.secondary)
+                    }
+                    .lineLimit(type.isAccessibilitySize ? nil : 1).frame(maxWidth: .infinity)
+                    .accessibilityElement(children: .combine)
+                    .commandHeader(mobile)
+                  }
+                }
+              }
+              .navigationDestination(
+                isPresented: Binding(
+                  get: { model.selected != nil }, set: { if !$0 { model.select(nil) } }
+                )
+              ) { detail() }
+              .navigationDestination(isPresented: settingsShown(over: false)) { settings() }
+          }
+          .navigationDestination(isPresented: settingsShown(over: true)) { settings() }
+      }
+    }
+
+    /// The iPhone frames call All Inboxes "Inbox" over a subtitle that names it.
+    private var title: String {
+      guard let mobile, !(compact && mobile.allInboxes) else { return catalog.text("inbox.title") }
+      return mobile.title
+    }
+  #endif
+
   private var columns: some View {
     NavigationSplitView(columnVisibility: $visibility) {
       VStack(alignment: .leading, spacing: 0) {
@@ -418,84 +456,7 @@ struct MailWindow<Document: View, Settings: View>: View {
           desktop?.sidebar(colors: colors)
         #else
           if let mobile {
-            // The frames draw it inside the panel. The system's button floats above it.
-            Button {
-              withAnimation { visibility = .doubleColumn }
-            } label: {
-              Label(mobile.catalog.text("native.hideSidebar"), systemImage: "sidebar.leading")
-                .frame(width: 44, height: 44).contentShape(Rectangle())
-            }
-            .labelStyle(.iconOnly).buttonStyle(.plain).font(.body.weight(.light))
-            .frame(maxWidth: .infinity, alignment: .trailing)
-            .padding(.top, 14).padding(.trailing, 14)
-          }
-          ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-              HStack(spacing: MailSpacing.s * scale) {
-                // The #2193 frames keep this 28pt monogram at the largest text size too.
-                let diameter: CGFloat = scale == 1 ? 22 : 28
-                Image(systemName: "person.fill")
-                  .font(.system(size: diameter / 2))
-                  .foregroundStyle(colors.accentOnFill)
-                  .frame(width: diameter, height: diameter)
-                  .background(colors.monogram, in: Circle())
-                  .accessibilityHidden(true)
-                Text(
-                  catalog.text(mobile?.hasAccount == true ? "profiles.title" : "profiles.sample")
-                ).fontWeight(.semibold)
-              }
-              .padding(.leading, MailSpacing.s)
-              .frame(minHeight: 32 * scale)
-              .padding(.top, scale == 1 ? MailSpacing.xs : 5)
-              let section = catalog.text("mailboxes.title")
-              Text(section).font(text.subheadline)
-                .fontWeight(.semibold).foregroundStyle(colors.secondary)
-                .padding(.leading, MailSpacing.s).padding(.top, 14).padding(.bottom, MailSpacing.xs)
-              if let mobile {
-                Button(mobile.catalog.text("inbox.allInboxes"), systemImage: "tray.2") {
-                  mobile.navigate(.allInboxes)
-                }
-                .fontWeight(mobile.allInboxes ? .semibold : .regular)
-                .buttonStyle(.plain).padding(.horizontal, MailSpacing.s)
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                .background(
-                  mobile.allInboxes ? colors.ink.opacity(0.12) : .clear,
-                  in: .rect(cornerRadius: 7)
-                )
-                .accessibilityAddTraits(mobile.allInboxes ? .isSelected : [])
-              }
-              ForEach(connections) { item in
-                let active = item.id == connection && mobile?.allInboxes != true
-                Button {
-                  connection = item.id
-                } label: {
-                  HStack {
-                    Image(systemName: "tray").foregroundStyle(colors.ink).accessibilityHidden(true)
-                    Text(item.name(catalog)).fontWeight(active ? .semibold : .regular)
-                  }
-                  .padding(.horizontal, MailSpacing.s)
-                  .frame(maxWidth: .infinity, minHeight: scale == 1 ? 28 : 44, alignment: .leading)
-                  .background(
-                    active ? colors.selection : .clear,
-                    in: RoundedRectangle(cornerRadius: MailRadius.control * scale)
-                  )
-                  .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(active ? .isSelected : [])
-              }
-            }
-            .font(text.body)
-            .foregroundStyle(colors.primary)
-            .padding(.horizontal, MailSpacing.l * scale)
-          }
-          if let mobile {
-            VStack(alignment: .leading, spacing: 0) {
-              Divider()
-              mobileMenu
-            }
-            .font(.subheadline).padding(.horizontal, 29)
-            .padding(.bottom, mobile.hasSettings ? 0 : 34)
+            MobileSidebar(scene: mobile) { withAnimation { visibility = .doubleColumn } }
           }
         #endif
       }
@@ -616,46 +577,6 @@ struct MailWindow<Document: View, Settings: View>: View {
     await model.synchronize([current])
   }
 
-  #if os(iOS)
-    @ViewBuilder private var mobileMenu: some View {
-      if let mobile {
-        Button(catalog.text("drafts.heading"), systemImage: "doc") { mobile.navigate(.drafts) }
-          .frame(minHeight: 44)
-        if mobile.hasSettings {
-          Button(mobile.catalog.text("settings.title"), systemImage: "gearshape") {
-            mobile.navigate(.account)
-          }
-          .frame(minHeight: 44)
-        }
-      }
-    }
-  #endif
-
-  private var accounts: some View {
-    Menu(catalog.text("mailboxes.title"), systemImage: "tray") {
-      #if os(iOS)
-        mobileMenu
-        let selection = Binding<InboxConnection.ID>(
-          get: { mobile?.allInboxes == true ? nil : connection },
-          set: { if let id = $0 { connection = id } else { mobile?.navigate(.allInboxes) } })
-        Picker(catalog.text("inbox.title"), selection: selection) {
-          if let mobile {
-            Text(mobile.catalog.text("inbox.allInboxes")).tag(nil as InboxConnection.ID)
-          }
-          ForEach(connections) { item in
-            Text(item.address).tag(item.id)
-          }
-        }
-      #else
-        Picker(catalog.text("inbox.title"), selection: $connection) {
-          ForEach(connections) { item in
-            Text(item.name(catalog)).tag(item.id)
-          }
-        }
-      #endif
-    }
-  }
-
   @ViewBuilder private func detail(narrow: Bool = false) -> some View {
     if let message = model.selected?.message {
       #if os(macOS)
@@ -699,11 +620,14 @@ struct MailWindow<Document: View, Settings: View>: View {
         return unread
       }
     #else
-      if mobile?.allInboxes == true {
-        return compact
-          ? catalog.text(
-            "inbox.subtitleLabel",
-            values: ["scope": catalog.text("inbox.allInboxes"), "status": unread]) : unread
+      if let mobile {
+        let unread =
+          model.unread > 0
+          ? unread : catalog.text(compact ? "inbox.allRead" : "inbox.noUnread")
+        // Beside the sidebar, the title alone names a view of every mailbox.
+        if !compact && mobile.destination.scope == nil { return unread }
+        return catalog.text(
+          "inbox.subtitleLabel", values: ["scope": mobile.scopeName, "status": unread])
       }
     #endif
     return catalog.text(
@@ -718,9 +642,11 @@ struct MailWindow<Document: View, Settings: View>: View {
         VStack(alignment: .leading, spacing: 1) {
           HStack(spacing: 10) {
             // The hidden navigation bar would otherwise carry the system's button.
-            if !narrow && (visibility == .doubleColumn || visibility == .detailOnly) {
+            if narrow || visibility == .doubleColumn || visibility == .detailOnly {
               Button {
-                withAnimation { visibility = .all }
+                withAnimation {
+                  if narrow { mobile.showsMailboxes = true } else { visibility = .all }
+                }
               } label: {
                 Label(mobile.catalog.text("native.showSidebar"), systemImage: "sidebar.leading")
                   .frame(width: 44, height: 44).contentShape(Rectangle())
@@ -728,25 +654,23 @@ struct MailWindow<Document: View, Settings: View>: View {
               .labelStyle(.iconOnly).buttonStyle(.plain).font(.body.weight(.light))
             }
             CommandInput(scene: mobile)
-            if !narrow {
-              Spacer(minLength: 0)
-              Button(catalog.text("native.refresh"), systemImage: "arrow.clockwise") {
-                Task { await refresh() }
-              }
-              .labelStyle(.iconOnly).buttonStyle(.glass)
-              // The Move picker's wider field covers it, and the open palette takes every tap.
-              .opacity(mobile.movePicker ? 0 : 1)
+            Spacer(minLength: 0)
+            Button(catalog.text("native.refresh"), systemImage: "arrow.clockwise") {
+              Task { await refresh() }
             }
+            .labelStyle(.iconOnly).buttonStyle(.glass)
+            // The Move picker's wider field covers it, and the open palette takes every tap.
+            .opacity(mobile.movePicker ? 0 : 1)
           }
-          .padding(.horizontal, 14 * scale).padding(.top, narrow ? MailSpacing.s : 14)
-          listContents(narrow: narrow).frame(maxWidth: .infinity, maxHeight: .infinity)
+          .padding(.horizontal, 14 * scale).padding(.top, 14)
+          listContents.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(colors.content.ignoresSafeArea())
       } else {
-        listContents(narrow: narrow)
+        listContents
       }
     #else
-      listContents(narrow: narrow)
+      listContents
     #endif
   }
 
@@ -787,7 +711,7 @@ struct MailWindow<Document: View, Settings: View>: View {
     }
   #endif
 
-  @ViewBuilder private func listContents(narrow: Bool) -> some View {
+  @ViewBuilder private var listContents: some View {
     if let snapshot = model.snapshot {
       #if os(iOS)
         let rows = mobile?.visibleRows(snapshot.rows, now: today) ?? snapshot.rows
@@ -822,8 +746,7 @@ struct MailWindow<Document: View, Settings: View>: View {
         VStack(alignment: compact ? .center : .leading, spacing: 1) {
           if !compact && !searching {
             #if os(iOS)
-              Text(catalog.text(mobile?.allInboxes == true ? "inbox.allInboxes" : "inbox.title"))
-                .font(text.title3Emphasized).frame(minHeight: 23).padding(.top, narrow ? 0 : 7)
+              Text(title).font(text.title3Emphasized).frame(minHeight: 23).padding(.top, 7)
             #endif
             #if os(macOS)
               Text(subtitle)
@@ -860,7 +783,9 @@ struct MailWindow<Document: View, Settings: View>: View {
         ).padding(
           .horizontal, 14 * scale)
         #if os(iOS)
-          if searching, let mobile, !mobile.allInboxes, mobile.profileMailboxes.count > 1 {
+          if searching, let mobile, mobile.destination.scope != nil,
+            mobile.profileMailboxes.count > 1
+          {
             @Bindable var scene = mobile
             Picker(scene.catalog.text("search.title"), selection: $scene.searchAll) {
               Text(scene.catalog.text("search.allMailboxes")).tag(true)
@@ -973,6 +898,8 @@ struct MailWindow<Document: View, Settings: View>: View {
         }
         .refreshable { await refresh() }
         #if os(iOS)
+          // Another mailbox's list starts at its top.
+          .id(ObjectIdentifier(model))
           .safeAreaInset(edge: .bottom) {
             // The window draws the toast above its search bar, which a docked Draft hides on iPad.
             if let mobile, !mobile.compact, let composer = mobile.composer,
@@ -1192,6 +1119,13 @@ struct MailWindow<Document: View, Settings: View>: View {
             Button(catalog.text("native.delete"), systemImage: "trash", role: .destructive) {
               model.change(.trash, row.id)
             }
+          }
+          if let mobile, let removed = model.snapshot?.removed(row), model.canRestore(row) {
+            Button(
+              catalog.text(
+                removed == .spam ? "contextMenu.notSpam" : "contextMenu.restore"),
+              systemImage: "tray.and.arrow.down"
+            ) { mobile.moveToInbox(row.id, from: removed) }
           }
           if model.snapshot?.canArchive(row) == true {
             Button(catalog.text("native.archive"), systemImage: "archivebox") {

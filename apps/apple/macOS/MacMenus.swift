@@ -211,7 +211,7 @@ extension UnwiredMac: NSMenuItemValidation {
       item.state = profile.id == current ? .on : .off
       item.subtitle = profiles.detail(profile.id, unread: 0)
       let monogram = ImageRenderer(
-        content: MacProfileAvatar(name: name, icon: profile.icon, color: profile.color, size: 20)
+        content: ProfileAvatar(name: name, icon: profile.icon, color: profile.color, size: 20)
           .environment(\.colorScheme, dark ? .dark : .light))
       monogram.scale = host.window.backingScaleFactor
       item.image = monogram.nsImage

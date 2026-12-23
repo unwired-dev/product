@@ -1,0 +1,357 @@
+import MailDomain
+import MailEngine
+import SwiftUI
+
+/// What a window's message list shows.
+enum MailboxDestination: Equatable {
+  case allInboxes, pins, unified(MailboxSelection.Role), mailbox(MailboxScope, folder: String?)
+  case search(SavedSearch)
+
+  /// Nil for the views that combine every mailbox.
+  var scope: MailboxScope? {
+    if case .mailbox(let mailbox, _) = self { return mailbox }
+    return nil
+  }
+  /// Nil for an Inbox.
+  var folder: String? {
+    if case .mailbox(_, let folder) = self { return folder }
+    return nil
+  }
+  var isInbox: Bool { self == .allInboxes || (scope != nil && folder == nil) }
+  var selection: MailboxSelection {
+    switch self {
+    case .allInboxes: .inboxes
+    case .pins: .pins
+    case .unified(let role): .unified(role)
+    case .mailbox(let mailbox, let folder):
+      folder.map { .folder(connection: mailbox.connection.id, name: $0) } ?? .inboxes
+    case .search(let saved): saved.view
+    }
+  }
+}
+
+extension MailboxSelection.Role {
+  var titleKey: String {
+    switch self {
+    case .sent: "mailboxes.sent"
+    case .archive: "mailboxes.archive"
+    case .all: "mailboxes.allMail"
+    case .spam: "mailboxes.spam"
+    case .trash: "mailboxes.trash"
+    }
+  }
+
+  var symbol: String {
+    switch self {
+    case .sent: "paperplane"
+    case .archive: "archivebox"
+    case .all: "tray.2"
+    case .spam: "xmark.bin"
+    case .trash: "trash"
+    }
+  }
+}
+
+/// Each mailbox's folders, unread counts and failed folders, learned from the coverage a window
+/// reads. A mailbox that has not answered yet keeps its last known values.
+struct SidebarMailboxes: Equatable {
+  /// Unread mail by folder, with the Inbox as "INBOX".
+  private(set) var unread: [MailboxScope.Connection.ID: [String: Int]] = [:]
+  private(set) var folders: [MailboxScope.Connection.ID: [GmailLabel]] = [:]
+  /// The folders whose last read failed, which the sidebar marks in place of their counts.
+  private(set) var failed: [MailboxScope.Connection.ID: Set<String>] = [:]
+  /// The mailboxes whose provider refused this device's access.
+  private(set) var signedOut = Set<MailboxScope.Connection.ID>()
+
+  mutating func learn(_ value: MailboxProjection) {
+    for status in value.coverage + value.otherConnections {
+      let id = status.scope.connection.id
+      if status.syncFailure == .authorizationRequired {
+        signedOut.insert(id)
+      } else {
+        signedOut.remove(id)
+      }
+      guard status.failure == nil else {
+        unread[id] = nil
+        continue
+      }
+      // Saved mail alone may not know an IMAP server's folders yet.
+      if !status.sectionFolders.isEmpty || !status.cacheOnly { folders[id] = status.sectionFolders }
+      unread[id] = status.unread
+      failed[id] = status.failedFolders.subtracting(["INBOX"])
+    }
+  }
+
+  func title(_ destination: MailboxDestination, catalog: InterfaceCatalog) -> String {
+    switch destination {
+    case .allInboxes: return catalog.text("inbox.allInboxes")
+    case .pins: return catalog.text("mailboxes.pins")
+    case .unified(let role): return catalog.text(role.titleKey)
+    case .mailbox(_, nil): return catalog.text("inbox.title")
+    case .mailbox(_, "ARCHIVED"): return catalog.text("mailboxes.archive")
+    case .mailbox(let mailbox, let folder?):
+      return folders[mailbox.connection.id]?.first { $0.id == folder }?.name ?? folder
+    case .search(let saved): return saved.name
+    }
+  }
+
+  /// The unread mail in the Inboxes of `connections`.
+  func inboxUnread(_ connections: [InboxConnection]) -> Int {
+    connections.reduce(0) { total, connection in
+      total + (connection.id.flatMap { unread[$0.connection.id]?["INBOX"] } ?? 0)
+    }
+  }
+
+  func favorites(_ connections: [InboxConnection], catalog: InterfaceCatalog) -> [SidebarRow] {
+    let roles = [MailboxSelection.Role.sent, .archive, .all, .spam, .trash]
+    return [
+      SidebarRow(
+        destination: .allInboxes, symbol: "tray.2", title: title(.allInboxes, catalog: catalog),
+        count: inboxUnread(connections)),
+      SidebarRow(destination: .pins, symbol: "pin", title: title(.pins, catalog: catalog)),
+    ]
+      + roles.map {
+        SidebarRow(
+          destination: .unified($0), symbol: $0.symbol, title: title(.unified($0), catalog: catalog)
+        )
+      }
+  }
+
+  func sections(_ connections: [InboxConnection], catalog: InterfaceCatalog) -> [SidebarSection] {
+    connections.compactMap { connection in
+      guard let worker = connection.workers.first else { return nil }
+      let mailbox = worker.scope
+      let id = mailbox.connection.id
+      let counts = unread[id] ?? [:]
+      @MainActor func row(_ folder: String?, _ symbol: String, failure: String? = nil) -> SidebarRow
+      {
+        let destination = MailboxDestination.mailbox(mailbox, folder: folder)
+        let title = title(destination, catalog: catalog)
+        return SidebarRow(
+          destination: destination, symbol: symbol, title: title,
+          count: counts[folder ?? "INBOX"] ?? 0, failure: failure,
+          label: catalog.text(
+            "inbox.rowLabel_mailbox", values: ["row": title, "mailbox": connection.address]))
+      }
+      var rows = [row(nil, "tray")]
+      rows += (folders[id] ?? []).map { folder in
+        // As in the React Native sidebar, a failed read names the folder, or the view and provider.
+        let failure =
+          failed[id]?.contains(folder.id) != true
+          ? nil
+          : worker.provider == "imap"
+            ? catalog.text("imap.foldersUnavailable")
+            : catalog.text(
+              "mailboxes.viewUnavailable",
+              values: [
+                "view": folder.name, "provider": catalog.text("mailProviders." + worker.provider),
+              ])
+        return row(folder.id, "folder", failure: failure)
+      }
+      if worker.hasGmailArchive { rows.append(row("ARCHIVED", "archivebox")) }
+      return SidebarSection(
+        id: "mailbox:" + id.rawValue, title: connection.title(catalog) ?? connection.address,
+        rows: rows)
+    }
+  }
+}
+
+struct SidebarSection: Identifiable {
+  let id, title: String
+  let rows: [SidebarRow]
+}
+
+struct SidebarRow: Identifiable {
+  let destination: MailboxDestination
+  let symbol, title: String
+  var count = 0
+  /// A failed read, shown in place of the count.
+  var failure: String?
+  var label: String?
+  var id: String {
+    let mailbox = destination.scope?.connection.id.rawValue ?? ""
+    return symbol + "/" + title + "/" + mailbox + "/" + (destination.folder ?? "")
+  }
+
+  /// What VoiceOver says after the row's name.
+  func value(_ catalog: InterfaceCatalog) -> String {
+    failure ?? (count > 0 ? catalog.text("mailboxes.unread", count: count) : "")
+  }
+}
+
+extension InterfaceCatalog {
+  /// The line under a Profile in the Profile menu.
+  func profileDetail(providers: [String], signIn: Bool, unread: Int) -> String {
+    let joined = providers.dropFirst().reduce(providers.first ?? text("profiles.noMailboxes")) {
+      text("profiles.connections", values: ["connections": $0, "provider": $1])
+    }
+    return text(
+      signIn ? "profiles.detail_authorization" : "profiles.detail", count: unread,
+      values: ["connections": joined])
+  }
+
+  /// What VoiceOver says for a Profile Switcher's value.
+  func profileValue(_ name: String, icon: String?, color: String?) -> String {
+    text(
+      "profiles.appearanceValue",
+      values: [
+        "name": name, "icon": text("profiles.icons." + (icon ?? "firstLetter")),
+        "color": text("profiles.colors." + (color ?? "graphite")),
+      ])
+  }
+}
+
+/// The approved Mac and iPad frames' sidebar: Profile, Favorites, each mailbox and Saved Searches.
+/// The footer and the inset glass come from the window.
+struct SidebarList<Profile: View, Outbox: View>: View {
+  let mailboxes: SidebarMailboxes
+  let connections: [InboxConnection]
+  var searches = [SavedSearch]()
+  @Binding var collapsed: Set<String>
+  let catalog: InterfaceCatalog
+  var scale: CGFloat = 1
+  let shows: (MailboxDestination) -> Bool
+  let open: (MailboxDestination) -> Void
+  @ViewBuilder let profile: Profile
+  @ViewBuilder let outbox: Outbox
+  @ScaledMetric(relativeTo: .subheadline) private var icon: CGFloat = 16
+  @Environment(\.colorScheme) private var scheme
+  @Environment(\.dynamicTypeSize) private var type
+
+  private var colors: MailColors { MailColors(scheme: scheme) }
+  private var text: MailType { scale == 1 ? .standard : .ipadList }
+  private var lines: Int? { type.isAccessibilitySize ? nil : 1 }
+
+  var body: some View {
+    ScrollView {
+      VStack(alignment: .leading, spacing: 0) {
+        profile.padding(.bottom, MailSpacing.xs * scale)
+        section("favorites", catalog.text("mailboxes.favorites")) {
+          ForEach(mailboxes.favorites(connections, catalog: catalog)) { favorite in
+            row(favorite)
+            if favorite.destination == .unified(.sent) { outbox }
+          }
+        }
+        ForEach(mailboxes.sections(connections, catalog: catalog)) { mailbox in
+          section(mailbox.id, mailbox.title) {
+            ForEach(mailbox.rows) { row($0) }
+          }
+        }
+        if !searches.isEmpty {
+          section("saved-searches", catalog.text("savedSearches.heading")) {
+            ForEach(searches, id: \.id) { search in
+              row(
+                SidebarRow(
+                  destination: .search(search), symbol: "magnifyingglass", title: search.name))
+            }
+          }
+        }
+      }
+      .font(text.body).foregroundStyle(colors.primary)
+      .padding(.horizontal, MailSpacing.s + MailSpacing.s * scale)
+    }
+  }
+
+  @ViewBuilder private func section<Rows: View>(
+    _ key: String, _ title: String, @ViewBuilder rows: () -> Rows
+  ) -> some View {
+    let hidden = collapsed.contains(key)
+    Button {
+      collapsed.formSymmetricDifference([key])
+    } label: {
+      HStack(spacing: 6) {
+        Text(title).lineLimit(lines).truncationMode(.middle)
+        Spacer(minLength: 0)
+        Image(systemName: hidden ? "chevron.right" : "chevron.down")
+          .font(.system(size: 10 * scale)).frame(width: 12 * scale).accessibilityHidden(true)
+      }
+      .font(text.subheadline.weight(.semibold)).foregroundStyle(colors.secondary)
+      .padding(.horizontal, MailSpacing.s * scale).padding(.bottom, 5)
+      // The iPad frames' headers are a little taller than the Mac's times the scale.
+      .frame(maxWidth: .infinity, minHeight: scale == 1 ? 30 : 35.6, alignment: .bottomLeading)
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    // A button, so VoiceOver lists the disclosure with the controls.
+    .accessibilityLabel(title)
+    .accessibilityValue(hidden ? catalog.text("mailboxes.collapsed") : "")
+    if !hidden { rows() }
+  }
+
+  private func row(_ row: SidebarRow) -> some View {
+    let active = shows(row.destination)
+    return Button {
+      open(row.destination)
+    } label: {
+      HStack(spacing: MailSpacing.s * scale) {
+        Image(systemName: row.symbol).frame(width: icon * scale)
+          .foregroundStyle(colors.ink).accessibilityHidden(true)
+        Text(row.title).fontWeight(active ? .semibold : .regular).lineLimit(lines)
+        Spacer(minLength: 0)
+        SidebarCount(row: row, catalog: catalog, colors: colors)
+      }
+      .padding(.horizontal, MailSpacing.s * scale)
+      .frame(maxWidth: .infinity, minHeight: 28 * scale, alignment: .leading)
+      .background(
+        active ? colors.selection : .clear, in: .rect(cornerRadius: MailRadius.control * scale)
+      )
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .accessibilityLabel(row.label ?? row.title)
+    .accessibilityValue(row.value(catalog))
+    .accessibilityAddTraits(active ? .isSelected : [])
+  }
+}
+
+/// A row's unread mail, or the mark of a folder whose last read failed.
+struct SidebarCount: View {
+  let row: SidebarRow
+  let catalog: InterfaceCatalog
+  let colors: MailColors
+
+  var body: some View {
+    if row.failure != nil {
+      Image(systemName: "exclamationmark.triangle").foregroundStyle(colors.warning)
+        .accessibilityHidden(true)
+    } else if row.count > 0 {
+      Text(row.count.formatted(.number.locale(catalog.locale))).foregroundStyle(colors.secondary)
+        .accessibilityHidden(true)
+    }
+  }
+}
+
+public struct ProfileAvatar: View {
+  // Same curated identifiers as mail-core's profile-windows.ts.
+  public static let symbols = [
+    "person": "person.fill", "people": "person.2", "laptop": "laptopcomputer",
+    "book": "text.book.closed", "airplane": "airplane", "cart": "cart",
+    "paintbrush": "paintbrush", "star": "star",
+  ]
+  @Environment(\.colorScheme) private var scheme
+  private let name: String
+  private let icon, color: String?
+  private let size: CGFloat
+
+  public init(name: String, icon: String?, color: String?, size: CGFloat) {
+    self.name = name
+    self.icon = icon
+    self.color = color
+    self.size = size
+  }
+
+  public var body: some View {
+    // The Mac's avatars keep one symbol size. The larger ones of iPhone and iPad scale it.
+    let scale = max(1, size / 24)
+    Group {
+      if let symbol = Self.symbols[icon ?? ""] {
+        Image(systemName: symbol).symbolRenderingMode(.monochrome)
+          .font(.system(size: 10 * scale)).accessibilityHidden(true)
+      } else {
+        Text(String(name.prefix(1)).uppercased())
+          .font(.system(size: 11 * scale, weight: .semibold)).accessibilityHidden(true)
+      }
+    }.foregroundStyle(MailColors.brandOnDeep).frame(width: size, height: size)
+      .background(MailColors(scheme: scheme).profile(color ?? "graphite"), in: Circle())
+  }
+}

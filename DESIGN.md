@@ -1063,6 +1063,13 @@ decides for what cannot be customized in a provided control:
     window's bottom.
   - The iPhone's inset sheet scales its content to 386/402 of its width, as in Swift Generate a
     Draft prompt below.
+- **Swift Mailboxes:** iPhone's page and iPad's sidebar
+  ([#845](https://github.com/unwired-dev/product/issues/845)) leave out what the Swift client
+  does not have yet: Snoozed ([#851](https://github.com/unwired-dev/product/issues/851)), Edit
+  ([#2106](https://github.com/unwired-dev/product/issues/2106)), Saved Searches
+  ([#847](https://github.com/unwired-dev/product/issues/847)), and the Profile menu's New Profile…
+  and Manage Profiles…, because Settings › Profiles only lists them. In the menu the system draws a
+  Profile's Needs sign-in line in its own secondary color.
 - **iPhone Settings Row symbols:** the frames resize each row's symbol instance
   into the same 22.5 × 16.3pt box, stretching it wider and shorter than its
   artwork (`at` 19 × 19.5pt, `bell` 18 × 19pt). The app keeps the symbols'
@@ -1337,8 +1344,7 @@ app follows under the issue named:
 - **Recovery Key:** the Mac has Copy and Print… (#2807) and leaves out Save to
   Passwords…: macOS offers no public way to save a secret that is not a website
   login. iPhone and iPad have Copy and Save to Files (#2616).
-- **Copy:** one name per action, Spam and Thread wait for #2083. The iPhone
-  heading's "All read" waits for #2068.
+- **Copy:** one name per action, Spam and Thread wait for #2083.
 - **Reader loading:** the reader's states for a message that is loading, failed
   or unavailable wait for #2091.
 - **Blocked Send:** the reason beside Send, and the Attachment Chip's Importing
