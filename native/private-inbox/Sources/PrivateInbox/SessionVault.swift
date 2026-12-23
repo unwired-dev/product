@@ -29,7 +29,7 @@ import Foundation
   }
 
   let store: RegistrationStore
-  private let gate = RegistrationOperationGate()
+  let gate = RegistrationOperationGate()
   var link: (ticket: String, provider: SignInProvider, account: String)?
 
   init(_ store: RegistrationStore) { self.store = store }

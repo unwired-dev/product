@@ -210,7 +210,9 @@ import Testing
 @Test @MainActor func deliveryCheckWaitsForTheRegistrationAndRemovesARevokedDevice() async throws {
   let fixture = SyncFixture()
   defer { fixture.cleanup() }
-  let (store, adapter, session) = fixture.device()
+  let (store, _, session) = fixture.device()
+  let vault = SessionVault(store)
+  let adapter = AppleSession(vault)
   guard case .account(let signedIn) = try await session.signIn(.google) else {
     Issue.record("Missing account")
     return
@@ -224,10 +226,14 @@ import Testing
   fixture.backend.revoked.insert(try #require(try store.saved().product?.trustedDeviceId))
 
   try adapter.beginCommand()
-  let check = Task.immediate { try await delivery.verify(mailbox) }
-  // The check settles Keychain reads first, then queues on the gate.
-  await DeviceKeychain.Items.settle()
-  await Task.yield()
+  var finished = false
+  let check = Task {
+    defer { finished = true }
+    try await delivery.verify(mailbox)
+  }
+  // Release the registration only once the check waits for it, or gave up.
+  while vault.gate.waiting.isEmpty && !finished { await Task.yield() }
+  #expect(!finished)
   adapter.endCommand()
   await #expect(throws: SessionFailure.revoked) { try await check.value }
   #expect(try store.load() == nil)
