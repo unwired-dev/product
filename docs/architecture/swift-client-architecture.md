@@ -622,7 +622,7 @@ earlier request is discarded. Such a match opens in the reader, but offers actio
 reading only through a saved copy. Show **No Results** only when `SearchStatus.noResults` is true:
 nothing saved matches, every server has answered that nothing does, and every mailbox has listed its
 mail once (`Coverage.listed`). Until that first listing arrives the search reads as Searching, and
-when it fails the mailbox offers Try Again. `searchAgain` asks the servers that failed, and each one
+when it fails the mailbox offers Try Again, also while other servers have still to answer. `searchAgain` asks the servers that failed, and each one
 with more matches to send while none of that mailbox's mail is shown. `observe`
 asks a server again when its answer can have missed a change: the mailbox replaced its expired
 history, folded its saved changes, or changed before its first page of history downloaded. The
@@ -640,7 +640,8 @@ saved results whose cached body is evicted after that. The owner accepted both l
 2026 ([#4504](https://github.com/unwired-dev/product/issues/4504), amending
 [#3683](https://github.com/unwired-dev/product/issues/3683)). A match keeps the place where the
 search first found it, in saved mail or in an answer, so one archived since does not return when
-the server finds it again. An IMAP move is followed only when the server names the message's new
+the server finds it again. In a Gmail label's view that place is the label, so a match moved out of
+it leaves too. An IMAP move is followed only when the server names the message's new
 UID; without one, a later answer can list the message in its new folder. A mailbox
 that locks withdraws its saved, online and open mail in the same update. IMAP and Microsoft receive
 `is:unread` as search text, so their read matches stay. This was not checked against a live server.

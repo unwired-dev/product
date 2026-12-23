@@ -982,7 +982,7 @@ extension SearchCoordinator {
           switch result {
           case .success(var found):
             reload = []
-            found.keepPlaces(&places[scope, default: [:]])
+            found.keepPlaces(&places[scope, default: [:]], in: parts[scope]?.coverage.first)
             answer.found = found
             answer.current = true
             answer.revision = -1
@@ -1017,11 +1017,10 @@ extension SearchCoordinator {
               parts[scope] = try await localMail(
                 view, source: source, filter: filter, pins: await pins(), token: token,
                 pages: pages, previous: parts[scope], openResult: openResult)
-              if searchesServers, let part = parts[scope] {
-                let graph = part.coverage.first?.graph == true
+              if searchesServers, let part = parts[scope], let status = part.coverage.first {
                 for row in part.rows where places[scope]?[row.message.id] == nil {
                   places[scope, default: [:]].updateValue(
-                    row.source.place(graph: graph), forKey: row.message.id)
+                    row.source.place(in: status), forKey: row.message.id)
                 }
               }
             } catch MailboxFailure.conflict where parts[scope] != nil {

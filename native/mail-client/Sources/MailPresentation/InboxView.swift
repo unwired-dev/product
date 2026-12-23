@@ -1098,10 +1098,6 @@ struct MailWindow<Document: View, Settings: View>: View {
       if pinned {
         label = catalog.text("inbox.rowLabel_pinned", values: ["row": label])
       }
-      if let mobile, mobile.searching, let saved = row.savedBody {
-        label = catalog.rowLabel(
-          label, adding: catalog.text(saved ? "search.saved" : "search.download"))
-      }
     #else
       strongSender = message.unread
       let time = message.listTime(catalog)
@@ -1113,6 +1109,10 @@ struct MailWindow<Document: View, Settings: View>: View {
         label = catalog.text("inbox.rowLabel_pinned", values: ["row": label])
       }
     #endif
+    if model.isSearch, let saved = row.savedBody {
+      label = catalog.rowLabel(
+        label, adding: catalog.text(saved ? "search.saved" : "search.download"))
+    }
     return Button {
       model.select(row.id)
     } label: {

@@ -43,7 +43,9 @@ extension MailboxWorker {
 
     /// A match stays bound to the place where the search first found it, in saved mail or in an
     /// earlier answer, also when an answer in between did not name it.
-    mutating func keepPlaces(_ places: inout [String: String?]) {
+    mutating func keepPlaces(
+      _ places: inout [String: String?], in view: MailboxProjection.Coverage?
+    ) {
       for (match, _) in imap where places[match.id] == nil {
         places.updateValue(match.folder, forKey: match.id)
       }
@@ -53,7 +55,8 @@ extension MailboxWorker {
         if let place = places[match.message.id] {
           matches[index].place = place
         } else {
-          places.updateValue(match.place, forKey: match.message.id)
+          matches[index].place = view.map(match.message.place) ?? match.place
+          places.updateValue(matches[index].place, forKey: match.message.id)
         }
       }
     }
@@ -92,7 +95,11 @@ extension MailboxWorker {
         let match = matches[index]
         guard !match.gone, !state.moving(match.message.id) else { continue }
         let message = state.project(match.message)
-        if moved || state.place(of: message) == match.place { shown.append((message, nil)) }
+        let stays =
+          state.isGraph
+          ? state.place(of: message) == match.place
+          : match.place.map(message.inView) ?? (state.place(of: message) == nil)
+        if moved || stays { shown.append((message, nil)) }
       }
       return shown
     }
@@ -146,8 +153,16 @@ extension InboxMessage {
   fileprivate func place(graph: Bool) -> String? {
     graph ? labels.first : ["INBOX", "SPAM", "TRASH"].first(where: inView)
   }
+
+  /// Where a search from this view finds the message. In a Gmail label's view that is the label.
+  fileprivate func place(in view: MailboxProjection.Coverage) -> String? {
+    let label = view.graph ? nil : view.folders.first(where: inView)
+    return label ?? place(graph: view.graph)
+  }
 }
 
 extension MailboxWorker.Row {
-  func place(graph: Bool) -> String? { imap?.folder ?? message.place(graph: graph) }
+  func place(in view: MailboxProjection.Coverage) -> String? {
+    imap?.folder ?? message.place(in: view)
+  }
 }

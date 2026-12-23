@@ -24,24 +24,26 @@ extension MailboxProjection.Coverage {
       covered = !folders.contains("SPAM") && !folders.contains("TRASH")
       if covered || folders.contains("ALL_MAIL") { pages = history.displayed.segments.count }
     }
+    let unfinished = !complete
     downloading =
-      !complete && (state.history != nil || state.graphHistory != nil || state.imap?.history != nil)
+      unfinished
+      && (state.history != nil || state.graphHistory != nil || state.imap?.history != nil)
     complete =
       complete && covered && !folders.isEmpty && !dropped && failedFolders.isEmpty
       && state.labelsLimited != true
     // A renumbered IMAP Inbox has only its downloaded history until the next synchronization.
     listed =
       (synchronizedAt != nil || !state.projected.isEmpty || state.imap?.pass("INBOX") != nil)
-      && !folders.contains { state.awaits($0, downloading: downloading) }
+      && !folders.contains { state.awaits($0, unfinished: unfinished) }
   }
 }
 
 extension InboxState {
   /// Whether a folder other than the Inbox lists nothing because its first listing is to come.
-  fileprivate func awaits(_ folder: String, downloading: Bool) -> Bool {
+  fileprivate func awaits(_ folder: String, unfinished: Bool) -> Bool {
     guard folder != "INBOX" else { return false }
     if let imap {
-      return downloading && imap.cache(folder) == nil && imap.pass(folder) == nil
+      return unfinished && imap.cache(folder) == nil && imap.pass(folder) == nil
     }
     guard let view = views?.first(where: { $0.label == folder }), view.messages.isEmpty
     else { return false }

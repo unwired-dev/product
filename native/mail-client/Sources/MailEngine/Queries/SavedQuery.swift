@@ -52,21 +52,35 @@ struct SavedQuery: Sendable {
     }
   }
 
-  // Gmail's syntax: a term is required unless it is beside OR or in braces. Parentheses require
-  // what stands in them.
+  // Gmail's syntax: terms joined by OR, or in braces, are alternatives, which require only what
+  // each of them does. Parentheses require what stands in them.
   private static func requiresUnread(_ text: String) -> Bool {
     var text = text.replacing(#/"[^"]*"/#, with: "x").replacing("|", with: " OR ")
     while let group = text.firstMatch(of: #/\([^(){}]*\)|\{[^(){}]*\}/#) {
-      let required =
-        group.output.first == "(" && requiresUnread(String(group.output.dropFirst().dropLast()))
+      let terms = group.output.dropFirst().dropLast()
+      let required = requiresUnread(
+        group.output.first == "("
+          ? String(terms) : terms.split(whereSeparator: \.isWhitespace).joined(separator: " OR "))
       text.replaceSubrange(group.range, with: required ? "is:unread" : "x")
     }
-    let terms = text.split(whereSeparator: \.isWhitespace)
-    return !text.contains { "\"(){}".contains($0) }
-      && terms.indices.contains { index in
-        fold(String(terms[index])) == "IS:UNREAD"
-          && !terms[max(0, index - 1)..<min(terms.count, index + 2)].contains("OR")
+    guard !text.contains(where: { "\"(){}".contains($0) }) else { return false }
+    var required = [Bool](), joined = false
+    for term in text.split(whereSeparator: \.isWhitespace) {
+      if term == "OR" {
+        // An OR without a term before it does not count as requiring anything.
+        if required.isEmpty { required = [false] }
+        joined = true
+        continue
       }
+      let unread = fold(String(term)) == "IS:UNREAD"
+      if joined {
+        required[required.count - 1] = required.last == true && unread
+      } else {
+        required.append(unread)
+      }
+      joined = false
+    }
+    return (joined ? required.dropLast() : required[...]).contains(true)
   }
 
   private static func day(_ value: String, zone: TimeZone) -> Date? {

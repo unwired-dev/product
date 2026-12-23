@@ -92,6 +92,8 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
   private var searchFails = false, lostFolder: String?
   func failSearch(_ value: Bool) { searchFails = value }
   func loseFolder(_ name: String) { lostFolder = name }
+  private var findsNothing = false
+  func findNothing() { findsNothing = true }
 
   func cancelOnReply() { cancelReply = true }
   func setFlags(_ values: [String]) { flags = values }
@@ -250,7 +252,7 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
         #expect(fields.map(\.value) == ["pat", "2026-01-01"])
       }
       #expect(["INBOX", "Filed", "Saved"].contains(folder))
-      let left = folder == "INBOX" && !moved.isEmpty
+      let left = findsNothing || folder == "INBOX" && !moved.isEmpty
       return try json([
         "uidValidity": folder == "Saved" ? archiveValidity : validity, "uids": left ? [] : [uid],
         "total": left ? 0 : 1,

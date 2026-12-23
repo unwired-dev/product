@@ -1,5 +1,6 @@
-import Foundation
+import AppKit
 import MailDomain
+import SwiftUI
 import Synchronization
 import Testing
 
@@ -356,6 +357,7 @@ import Testing
   @Test(arguments: [
     "is:unread OR from:anna", "from:anna|is:unread", "{from:anna is:unread }",
     "\"mark is:unread now\"", "(is:unread invoice) OR from:anna", "-(is:unread invoice)",
+    "is:unread OR is:unread OR from:anna", "is:unread OR",
   ])
   func readMatchesStayWhereUnreadIsNotRequired(query: String) async throws {
     let gmail = Gmail(count: 1)
@@ -373,6 +375,7 @@ import Testing
 
   @Test(arguments: [
     "is:unread {invoice payment}", "is:unread \"a bill\" from:a OR from:b", "(is:unread invoice)",
+    "(is:unread invoice) OR (is:unread payment)", "{(is:unread invoice) (is:unread payment)}",
   ])
   func readMatchesLeaveWhereUnreadIsRequired(query: String) async throws {
     let gmail = Gmail(count: 1)
@@ -912,6 +915,90 @@ import Testing
     await model.searchAgain([connection(worker, "a@example.org")])
     try await waitUntil { model.snapshot?.coverage.first?.server == .complete }
     #expect(model.snapshot?.online.map(\.message.imapFolder) == ["Filed"])
+  }
+
+  // Gmail searches the whole mailbox, and its answer can still name the message.
+  @Test func aMatchMovedOutOfItsLabelDoesNotReturn() async throws {
+    let gmail = Gmail(count: 1)
+    await gmail.find(["1"])
+    let worker = await gmail.worker()
+    try await worker.refresh()
+    let inbox = try await worker.open(profile: "personal")
+    _ = try await worker.folder("Label_2", in: inbox)
+    let model = InboxModel(workers: [worker])
+    let label = MailboxSelection.folder(connection: gmail.scope.connection.id, name: "Label_2")
+    let observing = Task {
+      await model.observe(profile: "personal", view: label, query: "is:unread")
+    }
+    defer { observing.cancel() }
+    try await waitUntil { model.snapshot?.coverage.first?.server == .complete }
+    #expect(model.snapshot?.rows.count == 1 && model.snapshot?.online.isEmpty == true)
+    let row = try #require(try await worker.folder("Label_2", in: inbox).first)
+    _ = try await worker.organize(.move(to: "Label_1", from: "Label_2"), row, in: inbox)
+    try await worker.reconnect()
+    try await waitUntil { model.snapshot?.rows.isEmpty == true && model.snapshot?.pending == 0 }
+    #expect(model.snapshot?.online.isEmpty == true)
+    #expect(await Set(gmail.state("1")) == ["INBOX", "UNREAD", "Label_1"])
+  }
+
+  // The server's empty answer comes before the folder has listed any mail here.
+  @Test func noResultsNeedsTheFirstListingOfAnIMAPFolder() async throws {
+    let store = IMAPFixture()
+    await store.findNothing()
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let mailbox = [connection(worker, "a@example.org")]
+    let model = InboxModel(workers: [worker])
+    let observing = Task {
+      await model.observe(profile: "personal", view: .unified(.sent), query: "is:unread status")
+    }
+    defer { observing.cancel() }
+    func status() throws -> SearchStatus {
+      SearchStatus(try #require(model.snapshot), connections: mailbox, catalog: catalog)
+    }
+    try await waitUntil { model.snapshot?.coverage.first?.server == .complete }
+    #expect(try status().searching && !status().noResults)
+    while try await worker.backfillStep() {}
+    try await waitUntil { try !status().searching }
+  }
+
+  @Test func tryAgainDoesNotWaitForTheOtherMailServers() async throws {
+    let first = Gmail(count: 1), second = Gmail(count: 1)
+    let workers = [await first.worker(), await second.worker()]
+    var snapshot = MailboxProjection(searching: workers, in: .inboxes)
+    snapshot.coverage[0].server = .failed(.unavailable)
+    let status = SearchStatus(
+      snapshot,
+      connections: [
+        connection(workers[0], "a@example.org"), connection(workers[1], "b@example.org"),
+      ], catalog: catalog)
+    try #require(status.searching && status.canRetry)
+    var retried = false
+    let content = NSHostingView(
+      rootView: ServerResults(
+        status: status, query: "invoice", catalog: catalog, colors: MailColors(scheme: .light),
+        compact: false, scale: 1, retry: { retried = true }, rows: { EmptyView() }
+      ).frame(width: 400))
+    let window = NSWindow(
+      contentRect: NSRect(origin: .zero, size: content.fittingSize), styleMask: [.titled],
+      backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+    window.contentView = content
+    window.orderFront(nil)
+    content.layoutSubtreeIfNeeded()
+    // Only the button takes a click.
+    for y in stride(from: 4, to: content.bounds.height, by: 8) {
+      for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+        window.sendEvent(
+          try #require(
+            NSEvent.mouseEvent(
+              with: type, location: NSPoint(x: 40, y: y), modifierFlags: [],
+              timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+              context: nil, eventNumber: 0, clickCount: 1, pressure: 1)))
+      }
+    }
+    try await waitUntil { retried }
   }
 
   // The first synchronization fails, but the server answers the search without one folder.

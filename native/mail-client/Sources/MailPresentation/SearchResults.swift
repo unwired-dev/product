@@ -134,7 +134,8 @@ struct ServerResults<Rows: View>: View {
             SearchProgress(status: status, catalog: catalog, colors: colors, compact: compact)
           }
         #endif
-      } else if status.canRetry {
+      }
+      if status.canRetry {
         Button(catalog.text("search.retry"), action: retry)
           #if os(iOS)
             .frame(minHeight: 44).foregroundStyle(colors.ink)
