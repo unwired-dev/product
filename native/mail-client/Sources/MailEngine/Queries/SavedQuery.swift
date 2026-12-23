@@ -20,11 +20,7 @@ struct SavedQuery: Sendable {
   }
 
   init(_ text: String, timeZone: TimeZone = .current) {
-    let unquoted = text.replacing(#/"[^"]*"/#, with: " ")
-    let terms = unquoted.split(whereSeparator: \.isWhitespace)
-    requiresUnread =
-      terms.contains { Self.fold(String($0)) == "IS:UNREAD" }
-      && !terms.contains("OR") && !unquoted.contains { "\"(){}|".contains($0) }
+    requiresUnread = Self.requiresUnread(text)
     for token in Self.fold(text).split(whereSeparator: \.isWhitespace) {
       let pair = token.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
       let value = String(pair.last ?? "")
@@ -54,6 +50,20 @@ struct SavedQuery: Sendable {
       }
       words.append(String(token))
     }
+  }
+
+  // Gmail's syntax: a term is required unless it is in a group or beside OR.
+  private static func requiresUnread(_ text: String) -> Bool {
+    var text = text.replacing(#/"[^"]*"/#, with: "x").replacing("|", with: " OR ")
+    while let group = text.firstMatch(of: #/\([^(){}]*\)|\{[^(){}]*\}/#) {
+      text.replaceSubrange(group.range, with: "x")
+    }
+    let terms = text.split(whereSeparator: \.isWhitespace)
+    return !text.contains { "\"(){}".contains($0) }
+      && terms.indices.contains { index in
+        fold(String(terms[index])) == "IS:UNREAD"
+          && !terms[max(0, index - 1)..<min(terms.count, index + 2)].contains("OR")
+      }
   }
 
   private static func day(_ value: String, zone: TimeZone) -> Date? {

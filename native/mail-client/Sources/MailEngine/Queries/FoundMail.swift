@@ -8,7 +8,7 @@ extension MailboxWorker {
 
     private struct Match {
       var message: InboxMessage
-      let place: String?
+      var place: String?
       // What this device had saved of the message when the labels above were read.
       var saved: GmailHistory.Change?
       var gone = false
@@ -38,6 +38,15 @@ extension MailboxWorker {
       self.folders = folders
       self.limited = limited
       self.revision = revision
+    }
+
+    /// A match that both answers name stays bound to the place where the search first found it.
+    mutating func keepPlaces(of earlier: Found) {
+      let places = Dictionary(
+        earlier.matches.map { ($0.message.id, $0.place) }, uniquingKeysWith: { $1 })
+      for index in matches.indices {
+        if let place = places[matches[index].message.id] { matches[index].place = place }
+      }
     }
 
     /// The matches with this device's own changes. Without `moved`, a match that has left the

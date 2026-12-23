@@ -203,6 +203,11 @@ public actor SearchCoordinator {
       try check(token)
       answers[scope]?.found = latest.found
       answers[scope]?.rows = latest.rows
+      if answer.revision >= 0, latest.missed || !answer.current {
+        // Until the server answers again, a match that has left the list does not return to it.
+        let shown = Set(answer.rows.map(\.message.id))
+        answers[scope]?.rows.removeAll { !shown.contains($0.message.id) }
+      }
       answers[scope]?.revision = latest.revision
       if latest.missed { answers[scope]?.stale = true }
       if answer.current { answers[scope]?.server = found.limited ? .limited : .complete }
@@ -914,7 +919,8 @@ extension SearchCoordinator {
           guard answers[scope]?.id == id else { continue }
           reload = []
           switch result {
-          case .success(let found):
+          case .success(var found):
+            if let earlier = answers[scope]?.found { found.keepPlaces(of: earlier) }
             answers[scope]?.found = found
             answers[scope]?.current = true
             answers[scope]?.revision = -1
