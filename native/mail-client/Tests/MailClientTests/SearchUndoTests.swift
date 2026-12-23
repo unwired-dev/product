@@ -211,7 +211,8 @@ import Testing
 
     // Saving the first change after a second one would leave Undo with neither.
     @Test func aSearchWaitsForTheChangeBeforeIt() async throws {
-      let inbox = try open(try await mailbox())
+      let home = try await mailbox()
+      let inbox = try open(home)
       let watch = Watch(inbox)
       try await waitUntil { inbox.model.snapshot != nil }
       let first = try #require(inbox.model.snapshot?.rows.first { $0.message.id == "1" })
@@ -224,7 +225,9 @@ import Testing
       #expect(inbox.selectedMessage?.id == "2" && !inbox.allows(.archive) && !inbox.showsToast)
       save.open()
       try await waitUntil { inbox.allows(.undo) && inbox.allows(.archive) }
-      try await waitUntil { await !gmail.state("1").contains("INBOX") }
+      // The mailbox refuses a command on a list from before Gmail confirmed the first change.
+      try await home.worker.reconnect()
+      await inbox.model.window?.settleActions(in: nil)
       inbox.run(.archive)
       try await waitUntil { await !gmail.state("2").contains("INBOX") && inbox.allows(.undo) }
       inbox.run(.undo)
