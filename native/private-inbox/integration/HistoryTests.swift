@@ -20,10 +20,13 @@ import Testing
   private var messages = Array((1...count).reversed())
   private(set) var relaunched = false
   // The history pages each provider was asked for.
-  private(set) var gmailPages = [String](), graphPages = [String]()
-  var imapPages: [String] {
-    // A completed pass checks its saved UIDs at the floor, UID 1.
-    imap.requests().map(\.0).filter { $0.hasPrefix("history") && $0 != "history INBOX 1" }
+  private var gmailPages = [String](), graphPages = [String]()
+  var pages: [[String]] {
+    // A completed IMAP pass checks its saved UIDs at the floor, UID 1.
+    let imapPages = imap.requests().map(\.0).filter {
+      $0.hasPrefix("history") && $0 != "history INBOX 1"
+    }
+    return [gmailPages, graphPages, imapPages]
   }
 
   init() {
@@ -33,6 +36,7 @@ import Testing
   }
 
   func cleanup() {
+    microsoft.graphReply = nil
     sync.cleanup()
     try? DeviceKeychain(service: service + ".database").remove("encryption-key")
     try? FileManager.default.removeItem(at: folder)
@@ -205,6 +209,7 @@ import Testing
     saved[connection] = stopped.downloaded
   }
 
+  let interrupted = server.pages
   server.relaunch()
   let (_, reopened, restarted) = try server.device(reopening: store)
   _ = try await restarted.restore(resuming: true)
@@ -244,8 +249,9 @@ import Testing
       #expect(try Data(contentsOf: file).range(of: Data("Message ".utf8)) == nil)
     }
   }
-  // Only the interrupted page is asked for again.
-  for pages in [server.gmailPages, server.graphPages, server.imapPages] {
+  // Each download resumes with the interrupted page and asks for no other page again.
+  for (before, pages) in zip(interrupted, server.pages) {
+    #expect(pages.dropFirst(before.count).first == before.last)
     #expect(pages.count == Set(pages).count + 1)
   }
 }
