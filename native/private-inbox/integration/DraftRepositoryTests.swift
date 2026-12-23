@@ -225,6 +225,9 @@ import Testing
 
   try adapter.beginCommand()
   let check = Task.immediate { try await delivery.verify(mailbox) }
+  // The check settles Keychain reads first, then queues on the gate.
+  await DeviceKeychain.Items.settle()
+  await Task.yield()
   adapter.endCommand()
   await #expect(throws: SessionFailure.revoked) { try await check.value }
   #expect(try store.load() == nil)
