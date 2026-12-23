@@ -56,7 +56,7 @@ import Testing
     #expect(Set(stored.mailboxes.map(\.account)) == ["Gmail", "iCloud Mail"])
     #expect(stored.downloaded == 100 && stored.index == 10 && stored.clearable == 90)
     #expect(stored.mailboxes.allSatisfy { $0.bytes == $0.messages * 25 })
-    #expect(model.selectedMessages == 18 && model.selectedBytes == 180)
+    #expect(model.selectedMessages == 19 && model.selectedBytes == 190)
     #expect(model.folderName == "Unwired Mail Export 1" && !model.unreadable)
     let shared = StoredMail(
       storage.mailboxes, providers: ["gmail": "IMAP", "icloud": "IMAP"], downloaded: 0, index: 0,

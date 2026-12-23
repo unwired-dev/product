@@ -4,7 +4,7 @@
   import SwiftUI
 
   /// Sync Status above the search bar, centered over the list, and its details: a sheet on iPhone,
-  /// a popover on the capsule on iPad.
+  /// a popover on the capsule on iPad. Mailboxes in the list's place hides it.
   struct MobileSyncStatus: View {
     @Bindable var scene: MobileScene
     let compact: Bool
@@ -27,7 +27,9 @@
       VStack(spacing: 0) {
         // The search bar shows iPhone's pause in Filter's place, except at the text sizes that need
         // more room.
-        if let said, !(compact && paused && !scene.searching && !type.isAccessibilitySize) {
+        if let said, !scene.showsMailboxes,
+          !(compact && paused && !scene.searching && !type.isAccessibilitySize)
+        {
           capsule(said)
             .padding(.horizontal, MailSpacing.l).padding(.bottom, MailSpacing.m)
             .frame(maxWidth: .infinity, alignment: paused && !compact ? .leading : .center)

@@ -1254,12 +1254,13 @@ says, as [Gmail Inbox](../gmail-inbox.md) describes for every provider.
 reads the choice through [`ReadOnOpen`](../../native/mail-client/Sources/MailPresentation/ReadOnOpen.swift)
 at each opening and, once the reader has loaded, makes a quiet `.read` change on
 the open row's worker. For a row pinned to a mailbox revision, as in search,
-Pins, a folder or a paged list, the reader validates its actions against the
-new row while reusing the parsed message. In an `is:unread` search, an automatic read or
+Pins, a folder or a paged list, the reader follows every later commit: it
+validates its actions against the new row while reusing the parsed message. In
+an `is:unread` search, an automatic read or
 **Mark as Read** in the reader leaves the open result in place with its current
 read state. It still has to match the view and all other search terms. Closing
 the reader, opening another message or changing the search ends that exception.
-Each window follows the result's revision independently. If the read overtakes
+Each window follows the row's revision independently. If a commit overtakes
 the initial body request, the window restarts it from the current row.
 For an open message, the reader retries a transient validation failure once
 against the latest row without downloading the body again. If it still cannot
@@ -1272,7 +1273,7 @@ change stale. After 2 seconds counts only time with the app active, and returnin
 starts it again. An opening ends once it marks or sees the message read, in any
 window. Selecting the open message again keeps it, so Mark as Unread stands.
 The interactive synthetic pilot follows the choice in Reading for the rest
-of the session. On iPhone and iPad, open Settings from the mailbox menu or
+of the session. On iPhone and iPad, open Settings from Mailboxes or
 command palette. Design, fixture and performance mailboxes keep their seeded
 read state.
 
@@ -1491,8 +1492,8 @@ The sidebar follows the approved Populated Inbox frames
 Inboxes, Pins and the Unified Mailboxes Sent, Archive, All Mail, Spam and Trash; each
 Mailbox Connection has a section with its Inbox, folders or labels and, for Gmail,
 Archive; Saved Searches follow. Each section collapses per window. The engine counts
-each mailbox's unread mail in the coverage of every list, so the sidebar keeps the
-counts of the mailboxes the window last listed: each Inbox counts its saved mail, and a
+each mailbox's unread mail in its coverage, and a window follows the mailboxes it does
+not list too, so every count stays current: each Inbox counts its saved mail, and a
 Gmail label or Microsoft folder its saved view, as the React Native sidebar does; All
 Mail, Spam, Trash, Archive and IMAP folders show none. Opening a Gmail label, Gmail's
 Archive or a Microsoft folder lists its saved rows first, then saves its view as the
@@ -1765,9 +1766,8 @@ reader’s More menu (Reply menu on iPhone) for mail in Spam. Not Spam includes 
 messages in Spam and offers Undo, which returns them to Spam but leaves any
 that another client had already moved out. Move to Inbox from Trash moves one
 message and offers none. Both exclude Drafts, including on replay, and report a
-permanent refusal to the initiating window. On iPhone and iPad, which list only
-the Inbox, they appear in the reader when a notification opens such mail. On iPhone the
-reader then closes, which for Not Spam shows the toast with Undo. Microsoft must report an Inbox
+permanent refusal to the initiating window. On iPhone and iPad a row's menu offers them
+too. On iPhone the reader then closes, which for Not Spam shows the toast with Undo. Microsoft must report an Inbox
 folder and IMAP must support moves
 ([#845](https://github.com/unwired-dev/product/issues/845)).
 IMAP keeps a copied message pending while deletion of its source is uncertain.
@@ -1780,6 +1780,19 @@ the Profile default, or the first usable sender if no default is set. A
 default awaiting authorization stays in From and blocks Send until the
 user selects a usable sender. During Search only the covering iPhone reader
 offers New Message.
+
+[MobileMailboxes](../../native/mail-client/Sources/MailPresentation/MobileMailboxes.swift)
+lists the same [destinations](../../native/mail-client/Sources/MailPresentation/Sidebar.swift)
+as the Mac sidebar, except Saved Searches, which
+[#847](https://github.com/unwired-dev/product/issues/847) owns, and the Outbox. On iPhone it is
+the page before each list, with Drafts as its last row and Settings in its header. On iPad it
+is the sidebar. Where three columns do not fit, Show Sidebar puts it in the list's place, and
+choosing a mailbox or rotating brings the list back. The Profile Switcher lists the Profiles
+that own a mailbox. Choosing one opens its All Inboxes. The window also follows the mailboxes
+it does not list, so their counts and failed folders stay current
+([#4476](https://github.com/unwired-dev/product/issues/4476)). Opening a Unified Mailbox reads
+each Gmail or Microsoft mailbox's view from its provider, as opening a label does. Microsoft's
+All Mail shows saved mail only, because it spans every folder.
 
 The All Inboxes command opens the current Profile’s visible Inboxes.
 Filters offers Include Mail From when more than one mailbox is visible.
@@ -1806,10 +1819,13 @@ Pins in memory. Move to… stays visible with a reason while the reader has
 no folder picker. Snooze remains unavailable. The pilot has no delivery
 service or access to personal files.
 
-Scene storage holds digests for the mailbox and selected message. All Inboxes
-also saves a digest of the account and Profile so it can reopen without a
-selection if the reader’s mailbox disappears. Restoration matches these
-digests only against the current workers and visible rows. Search text,
+Scene storage holds digests for the mailbox, its folder and the selected message. All
+Inboxes, Pins and a Unified Mailbox also save a digest of the account and Profile, so they can
+reopen without a selection if the reader’s mailbox disappears. A Unified Mailbox saves its
+role, and an open message the number of older pages its list showed, so a relaunch pages back to
+it. Restoration matches these digests only against the current workers, their saved
+folders and visible rows. A folder that is gone reopens its mailbox's Inbox. Saved mail that
+cannot be read offers Try Again and keeps the place. Search text,
 Draft content and authorization callbacks stay out of scene storage. Cold
 routes take precedence over a saved selection. A link to a message outside
 the loaded Inbox cannot reveal it. A thread link selects its matching Inbox

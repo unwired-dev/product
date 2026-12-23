@@ -79,14 +79,9 @@
 
     /// The line under a Profile in the Profile menu.
     public func detail(_ id: String, unread: Int) -> String {
-      let names = providers(id)
-      let joined = names.dropFirst().reduce(names.first ?? catalog.text("profiles.noMailboxes")) {
-        catalog.text("profiles.connections", values: ["connections": $0, "provider": $1])
-      }
-      let signIn = accounts.contains { $0.profile == id && $0.needsSignIn }
-      return catalog.text(
-        signIn ? "profiles.detail_authorization" : "profiles.detail", count: unread,
-        values: ["connections": joined])
+      catalog.profileDetail(
+        providers: providers(id),
+        signIn: accounts.contains { $0.profile == id && $0.needsSignIn }, unread: unread)
     }
 
     public func create(name: String) async throws {

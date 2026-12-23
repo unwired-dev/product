@@ -28,6 +28,7 @@
     private var settings = [GmailReply]()
     private var beforeRead: (@Sendable () async -> Void)?
     private(set) var fileReads = 0
+    private(set) var urls = [String]()
     private(set) var bodyReads = 0
     private var cacheOnly = false
     private var bodies = [String: String]()
@@ -214,6 +215,7 @@
         if url.hasSuffix("/masterCategories") { return try settingsReply() }
         if url.contains("/attachments/") { fileReads += 1 }
         let reply = try send(["url": url])
+        urls.append(url)
         if let (path, race) = afterRead, url.contains(path) {
           afterRead = nil
           do { try await race() } catch { throw .unavailable }

@@ -217,8 +217,8 @@ extension CachedMailExport {
     let counts = Dictionary(grouping: manifest.mailboxes, by: \.address).mapValues {
       $0.reduce(0) { $0 + $1.messages }
     }
-    #expect(counts == [MobileMailbox.gmail.address: 15, MobileMailbox.icloud.address: 3])
-    #expect(summary.messages == 18 && summary.mailboxes == manifest.mailboxes.count)
+    #expect(counts == [MobileMailbox.gmail.address: 16, MobileMailbox.icloud.address: 3])
+    #expect(summary.messages == 19 && summary.mailboxes == manifest.mailboxes.count)
     #expect(manifest.mailboxes.allSatisfy { $0.messages > 0 })
     var complete = 0
     for mailbox in manifest.mailboxes {
@@ -336,7 +336,7 @@ func anMBOXSeparatorPadsTheDayWithASpace(received: String, separator: String) th
     let (folder, summary) = try await LocalMailExport.save(in: documents) {
       try await CachedMailExport.write(account: mail.account, workers: mail.workers, to: $0)
     }
-    #expect(try summary.messages == 18 && Manifest(in: folder).complete)
+    #expect(try summary.messages == 19 && Manifest(in: folder).complete)
   }
 }
 
@@ -348,7 +348,7 @@ func anMBOXSeparatorPadsTheDayWithASpace(received: String, separator: String) th
         try await CachedMailExport.write(
           account: mail.account, workers: mail.workers, to: output,
           progress: {
-            #expect($0.total == 18 && $0.bytes > 0)
+            #expect($0.total == 19 && $0.bytes > 0)
             if $0.written == 2 { withUnsafeCurrentTask { $0?.cancel() } }
           })
       }
@@ -416,7 +416,7 @@ private struct FullDisk: MailExportDestination {
         account: mail.account,
         workers: mail.workers, to: LockingDisk(base: output, mail: mail.first), unlocked: unlocked)
     }
-    #expect(summary.complete && summary.messages == 18)
+    #expect(summary.complete && summary.messages == 19)
     #expect(waits.withLock { $0 } == 2)
   }
 }
@@ -431,7 +431,7 @@ private struct FullDisk: MailExportDestination {
         account: mail.account, workers: mail.workers, selected: selected, to: output,
         unlocked: { await mail.second.lock(false) })
     }
-    #expect(summary.complete && summary.messages == 18)
+    #expect(summary.complete && summary.messages == 19)
   }
 }
 

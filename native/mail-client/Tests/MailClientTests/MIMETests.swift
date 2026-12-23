@@ -1,13 +1,15 @@
 import Foundation
+import ImageIO
 import MailContent
 import MailDomain
 import MailEngine
 import Testing
+import UniformTypeIdentifiers
 
 private let scope = MailboxScope(
   account: "account", connection: "one", epoch: "epoch", generation: "current", profile: "default")
 private let id = IMAPMessageID(scope: scope, folder: "INBOX", uidValidity: 7, uid: 11)
-private let png =
+let png =
   "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGP4z8AARAwQCgAf7gP9i18U1AAAAABJRU5ErkJggg=="
 
 private func mime(_ text: String) throws -> MIMEMessage {
@@ -577,6 +579,35 @@ private actor Transfer: RemoteImages {
   #expect(try await reader.inspectLink(at: 1).warnings.isEmpty)
   await reader.close()
   await #expect(throws: MailboxFailure.invalidated) { _ = try await reader.inspectLink(at: 0) }
+}
+
+@Test(.timeLimit(.minutes(1))) func anImageOverTheDisplayLimitIsNotKept() async throws {
+  // Two of these fill the limit of 32 million pixels.
+  let context = try #require(
+    CGContext(
+      data: nil, width: 4096, height: 4096, bitsPerComponent: 8, bytesPerRow: 0,
+      space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue))
+  let png = NSMutableData()
+  let output = try #require(
+    CGImageDestinationCreateWithData(png, UTType.png.identifier as CFString, 1, nil))
+  CGImageDestinationAddImage(output, try #require(context.makeImage()), nil)
+  try #require(CGImageDestinationFinalize(output))
+  let images = ["a", "b", "c"].map { "<img src='https://images.example/\($0)'>" }.joined()
+  let source = Source(
+    try MIMEInput(message: id, bytes: Data(("Content-Type: text/html\n\n" + images).utf8)))
+  let transport = Transfer()
+  await transport.respond(Data(), then: png as Data)
+  let reader = try await MessageReader.open(id, from: source, transfer: { transport })
+  await reader.visibleImages([0, 1, 2])
+  await reader.configure(device: .always)
+  #expect(try await reader.remoteImage(at: 0) != nil)
+  #expect(try await reader.remoteImage(at: 1) != nil)
+  #expect(try await reader.remoteImage(at: 2) == nil)
+  #expect(try await reader.remoteImage(at: 1) != nil)
+  #expect(await transport.count == 3)
+  // The refused image was not kept, so it is requested again.
+  #expect(try await reader.remoteImage(at: 2) == nil)
+  #expect(await transport.count == 4)
 }
 
 @Test func rejectedAlternativesPreserveReadableText() throws {

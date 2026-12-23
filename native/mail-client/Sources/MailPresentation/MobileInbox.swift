@@ -58,7 +58,9 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
     @Environment(\.dynamicTypeSize) private var type
     @SceneStorage("mailbox") private var mailbox: String?
     @SceneStorage("unifiedProfile") private var unifiedProfile: String?
+    @SceneStorage("view") private var view: String?
     @SceneStorage("reader") private var reader: String?
+    @SceneStorage("pages") private var pages = 0
     private struct Recovery: Identifiable {
       let id: Draft.ID
       let profile: String
@@ -68,6 +70,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
     @State private var bottomInset: CGFloat = 0
     @State private var windowWidth: CGFloat = 0
     @State private var filterWidth: CGFloat = 0
+    private let fieldWidth: CGFloat = 460
     @FocusState private var focused: Bool
     @AppStorage("dev.unwired.preference.command-palette-hint") private var hint = ""
 
@@ -88,7 +91,6 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
     private var searchBar: some View {
       let compact = size == .compact
       let diameter: CGFloat = compact ? 48 : 46
-      let fieldWidth: CGFloat = 460
       let colors = MailColors(scheme: scheme)
       // On iPhone, Gmail's pause takes Filter's place.
       let paused = scene.syncSummary.flatMap {
@@ -100,66 +102,11 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
       let beforeSearch = scene.searching ? 0 : filterWidth + spacing
       let leading = (windowWidth - fieldWidth) / 2 - (filtered ? beforeSearch / 2 : beforeSearch)
       return HStack(spacing: spacing) {
-        if !scene.searching, let paused {
-          PausedCapsule(scene: scene, said: paused, compact: true)
-        } else if !scene.searching {
-          FilterControl(scene: scene, compact: compact)
-            .onGeometryChange(for: CGFloat.self) {
-              $0.size.width
-            } action: {
-              filterWidth = $0
-            }
-        }
-        if compact && filtered {
+        if compact && scene.showsMailboxes {
           Spacer(minLength: 0)
-          Button {
-            scene.navigate(.search)
-          } label: {
-            Label(scene.catalog.text("search.title"), systemImage: "magnifyingglass")
-              .labelStyle(.iconOnly)
-              .foregroundStyle(colors.primary)
-              .frame(width: diameter, height: diameter).glassEffect(
-                .regular.tint(colors.glassTint), in: Circle())
-          }
-        } else {
-          HStack(spacing: MailSpacing.s) {
-            Image(systemName: "magnifyingglass").font(.subheadline).foregroundStyle(
-              colors.secondary
-            )
-            .accessibilityHidden(true)
-            TextField(
-              scene.catalog.text("search.placeholder"), text: $scene.query,
-              prompt: Text(scene.catalog.text("search.placeholder")).foregroundStyle(
-                colors.secondary)
-            )
-            .font(compact ? .body : .subheadline)
-            .foregroundStyle(colors.primary)
-            .padding(.leading, compact && scene.searching ? 3 : 0)
-            .focused($focused)
-            .autocorrectionDisabled().textInputAutocapitalization(.never)
-            .commandHeader(scene)
-          }
-          .padding(.horizontal, MailSpacing.l).frame(
-            maxWidth: compact ? .infinity : fieldWidth, minHeight: diameter
-          )
-          .glassEffect(.regular.tint(colors.glassTint))
-        }
-        if !compact { Spacer(minLength: 0) }
-        if scene.searching {
-          Button {
-            focused = false
-            scene.searching = false
-          } label: {
-            Image(systemName: "xmark")
-              .font(compact ? .body : .title3)
-              .foregroundStyle(compact ? colors.primary : colors.ink)
-              .frame(width: diameter, height: diameter)
-              .contentShape(Circle()).glassEffect(.regular.tint(colors.glassTint), in: Circle())
-          }
-          .accessibilityLabel(scene.catalog.text("search.close"))
-        } else {
           NewMessage(scene: scene, diameter: diameter)
-            .foregroundStyle(compact && filtered ? colors.primary : colors.ink)
+        } else {
+          searchControls(paused: paused, filtered: filtered, diameter: diameter)
         }
       }
       .buttonStyle(.plain).tint(colors.ink).foregroundStyle(colors.ink)
@@ -172,19 +119,86 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
           startPoint: .top, endPoint: .bottom
         )
         .padding(.leading, compact ? 0 : scene.sidebarWidth)
-        .padding(.top, compact ? -60 : -16).ignoresSafeArea(edges: .bottom)
+        .padding(.top, !compact ? -16 : scene.showsMailboxes ? 4 : -60)
+        .ignoresSafeArea(edges: .bottom)
         .allowsHitTesting(false)
+      }
+    }
+
+    @ViewBuilder private func searchControls(
+      paused: SyncSummary?, filtered: Bool, diameter: CGFloat
+    ) -> some View {
+      let compact = size == .compact
+      let colors = MailColors(scheme: scheme)
+      if !scene.searching, let paused {
+        PausedCapsule(scene: scene, said: paused, compact: true)
+      } else if !scene.searching {
+        FilterControl(scene: scene, compact: compact)
+          .onGeometryChange(for: CGFloat.self) {
+            $0.size.width
+          } action: {
+            filterWidth = $0
+          }
+      }
+      if compact && filtered {
+        Spacer(minLength: 0)
+        Button {
+          scene.navigate(.search)
+        } label: {
+          Label(scene.catalog.text("search.title"), systemImage: "magnifyingglass")
+            .labelStyle(.iconOnly)
+            .foregroundStyle(colors.primary)
+            .frame(width: diameter, height: diameter).glassEffect(
+              .regular.tint(colors.glassTint), in: Circle())
+        }
+      } else {
+        HStack(spacing: MailSpacing.s) {
+          Image(systemName: "magnifyingglass").font(.subheadline).foregroundStyle(
+            colors.secondary
+          )
+          .accessibilityHidden(true)
+          TextField(
+            scene.catalog.text("search.placeholder"), text: $scene.query,
+            prompt: Text(scene.catalog.text("search.placeholder")).foregroundStyle(
+              colors.secondary)
+          )
+          .font(compact ? .body : .subheadline)
+          .foregroundStyle(colors.primary)
+          .padding(.leading, compact && scene.searching ? 3 : 0)
+          .focused($focused)
+          .autocorrectionDisabled().textInputAutocapitalization(.never)
+          .commandHeader(scene)
+        }
+        .padding(.horizontal, MailSpacing.l).frame(
+          maxWidth: compact ? .infinity : fieldWidth, minHeight: diameter
+        )
+        .glassEffect(.regular.tint(colors.glassTint))
+      }
+      if !compact { Spacer(minLength: 0) }
+      if scene.searching {
+        Button {
+          focused = false
+          scene.searching = false
+        } label: {
+          Image(systemName: "xmark")
+            .font(compact ? .body : .title3)
+            .foregroundStyle(compact ? colors.primary : colors.ink)
+            .frame(width: diameter, height: diameter)
+            .contentShape(Circle()).glassEffect(.regular.tint(colors.glassTint), in: Circle())
+        }
+        .accessibilityLabel(scene.catalog.text("search.close"))
+      } else {
+        NewMessage(scene: scene, diameter: diameter)
+          .foregroundStyle(compact && filtered ? colors.primary : colors.ink)
       }
     }
 
     private var mailboxWindow: some View {
       MailWindow(
         model: scene.inbox, connections: scene.connections,
-        connection: Binding(get: { scene.selection }, set: { if let id = $0 { scene.choose(id) } }),
-        catalog: scene.catalog,
+        connection: .constant(scene.selection), catalog: scene.catalog,
         render: render, settings: account
       )
-      .id(ObjectIdentifier(scene.inbox))
       .allowsHitTesting(!scene.palette)
       .safeAreaInset(edge: .bottom) {
         if let entry = scene.undo {
@@ -209,6 +223,11 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
             // Above the search bar's background fade, which reaches up behind it.
             ChangeToast(model: scene.inbox, catalog: scene.catalog, mobile: scene).zIndex(1)
             searchBar
+              .onGeometryChange(for: CGFloat.self) {
+                $0.size.height
+              } action: {
+                scene.listEnd = size == .compact ? $0 + MailSpacing.xl : 0
+              }
           }
           .allowsHitTesting(!scene.palette)
         }
@@ -236,28 +255,24 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
       .onAppear {
         guard !started else { return }
         started = true
-        scene.restore(mailbox: mailbox, message: reader, unifiedProfile: unifiedProfile)
+        scene.restore(
+          .init(
+            mailbox: mailbox, unifiedProfile: unifiedProfile, view: view, reader: reader,
+            pages: pages))
       }
       .onChange(of: scene.inbox.loadedQuery, initial: true) { scene.loaded() }
       .onChange(of: scene.inbox.snapshot?.coverage.map(\.scope)) {
-        if scene.allInboxes, let snapshot = scene.inbox.snapshot {
+        if scene.destination.scope == nil, let snapshot = scene.inbox.snapshot {
           scene.reconcileFilter(visible: snapshot.coverage.map(\.scope))
         }
       }
-      .onChange(of: scene.allInboxes) {
-        unifiedProfile = scene.allInboxes ? scene.connection.profileBookmark : nil
-        mailbox = scene.connection.bookmark()
-        reader = nil
-      }
-      .onChange(of: scene.selection) {
-        mailbox = scene.connection.bookmark()
-        reader = nil
+      .onChange(of: scene.place) {
+        guard let place = scene.place else { return }
+        (mailbox, unifiedProfile, view) = (place.mailbox, place.unifiedProfile, place.view)
+        (reader, pages) = (place.reader, place.pages)
       }
       .onChange(of: scene.inbox.selection) {
         if scene.compact && scene.inbox.selection != nil { focused = false }
-        let owner = scene.readerMailbox ?? scene.connection
-        mailbox = owner.bookmark()
-        reader = scene.inbox.selection.map { owner.bookmark($0.message) }
       }
     }
 
