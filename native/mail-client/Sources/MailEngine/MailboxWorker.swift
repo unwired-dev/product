@@ -1198,7 +1198,7 @@ public actor MailboxWorker {
     if !windows.isEmpty { _ = await savedInbox() }
     do {
       try await reads.refresh(manual: manual) {
-        try await self.synchronize(automatic: true, manual: $0)
+        try await self.synchronize(scheduled: true, manual: $0)
       }
       try Task.checkCancellation()
       try await reconnect()
@@ -1228,14 +1228,15 @@ public actor MailboxWorker {
     await categorizationEnds()
   }
 
-  private func synchronize(automatic: Bool = false, manual: () -> Bool = { false }) async throws {
+  /// `scheduledRefresh` publishes the result of a `scheduled` pass itself.
+  private func synchronize(scheduled: Bool = false, manual: () -> Bool = { true }) async throws {
     // Read before the check, so this pass never ends a wait that starts after it.
     let previous = gmailPause?.id
-    try checkGmailLimit(automatic: automatic && !manual())
+    try checkGmailLimit(automatic: !manual())
     await loadCategories(beginning: timestamp())
     do { try await synchronizeMailbox() } catch MailboxFailure.gmailLimit(let until) {
       pauseGmail(until: until)
-      if !automatic && !windows.isEmpty { _ = await savedInbox() }
+      if !scheduled && !windows.isEmpty { _ = await savedInbox() }
       throw MailboxFailure.gmailLimit(until: until)
     } catch {
       if error is CancellationError || error as? MailboxFailure == .cancelled { throw error }
@@ -1245,13 +1246,13 @@ public actor MailboxWorker {
         endGmailPause(previous)
       }
       syncFailure = error as? MailboxFailure ?? .unavailable
-      if !automatic && !windows.isEmpty { _ = await savedInbox() }
+      if !scheduled && !windows.isEmpty { _ = await savedInbox() }
       throw error
     }
     let recovering = previous != nil || syncFailure != nil
     endGmailPause(previous)
     syncFailure = nil
-    if !automatic {
+    if !scheduled {
       waits.settle(scope)
       if recovering && !windows.isEmpty { _ = await savedInbox() }
     }
@@ -1534,13 +1535,13 @@ actor ReadScheduler {
   }
 
   // Says whether a person made or joined a read, also while the read waits for its turn.
-  private final class Requests: Sendable {
-    private let callers: Mutex<[@Sendable () -> Bool]>
+  final class Requests: Sendable {
+    let callers: Mutex<[@Sendable () -> Bool]>
     init(_ caller: @escaping @Sendable () -> Bool) { callers = Mutex([caller]) }
     func add(_ caller: @escaping @Sendable () -> Bool) { callers.withLock { $0.append(caller) } }
     func manual() -> Bool { callers.withLock { $0.contains { $0() } } }
   }
-  private var requests: Requests?
+  private(set) var requests: Requests?
   private var current: SharedWork<Void>?
   private var speculative: SharedWork<Bool>?
   private struct BodyLoad {
@@ -1609,7 +1610,13 @@ actor ReadScheduler {
         try await operation { requests.manual() }
       })
     current = work
-    defer { if current === work { current = nil } }
+    defer {
+      if current === work {
+        current = nil
+        // Its callers can hold the runtime that owns this scheduler.
+        self.requests = nil
+      }
+    }
     try await work.value()
   }
 
@@ -1840,16 +1847,11 @@ extension MailboxWorker {
     }
     // One synchronization at a time. A refresh already under way may have passed its views.
     for pass in 0...1 {
-      try await reads.refresh(joining: pass == 0) {
-        try await self.readViews(automatic: automatic, manual: $0)
+      try await reads.refresh(joining: pass == 0) { manual in
+        try await self.synchronize(manual: { !automatic || manual() })
       }
       guard !failedFolders.contains(label), try await needsReading(label) else { return }
     }
-  }
-
-  private func readViews(automatic: Bool, manual: () -> Bool) async throws {
-    try checkGmailLimit(automatic: automatic && !manual())
-    try await synchronize()
   }
 
   private func needsReading(_ label: String) async throws -> Bool {

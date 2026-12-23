@@ -538,8 +538,7 @@ func tryAgainThatJoinsWaitingWorkIsNotRefused(_ waiting: Waiting) async throws {
     }
   }
   if waiting == .folder {
-    try await waitUntil { try await worker.read().1.views?.first?.label == "Label_2" }
-    try await Task.sleep(for: .milliseconds(200))
+    try await waitUntil { await worker.reads.requests?.callers.withLock(\.count) == 1 }
   } else {
     try await waitUntil { await worker.savedInbox().coverage.refreshing }
   }
@@ -548,12 +547,69 @@ func tryAgainThatJoinsWaitingWorkIsNotRefused(_ waiting: Waiting) async throws {
   let runtime = waiting == .replaced ? runtime(replacing: first) : first
   defer { runtime.retire() }
   let tap = Task.immediate { await runtime.retry(id) }
-  try await waitUntil { await worker.savedInbox().coverage.refreshing }
+  if waiting == .folder {
+    try await waitUntil { await worker.reads.requests?.callers.withLock(\.count) == 2 }
+  }
   release.finish()
   await work.value
   await tap.value
   _ = try? await history.value
   #expect(await store.labelReads == reads + 1)
+}
+
+@Test(.timeLimit(.minutes(1))) func automaticFolderReadKeepsAWaitThatStartsWithIt() async throws {
+  let store = Gmail(count: 150)
+  let waits = GmailWaits()
+  // The first wait passes, and another request meets a limit while the read checks it.
+  let armed = Mutex(false)
+  let worker = MailboxWorker(
+    mailbox: store, profile: "personal",
+    now: {
+      if armed.withLock({
+        let was = $0; $0 = false; return was
+      }) {
+        waits.pause(store.scope, until: nil, at: 60_000)
+      }
+      return 60_000
+    }, waits: waits)
+  try await worker.refresh(allowBackfill: { false })
+  let (entered, enter) = AsyncStream.makeStream(of: Void.self)
+  let (gate, release) = AsyncStream.makeStream(of: Void.self)
+  defer { release.finish() }
+  await store.beforePage {
+    enter.finish()
+    for await _ in gate {}
+  }
+  let history = Task { try await worker.backfillStep() }
+  for await _ in entered {}
+  let reads = await store.labelReads
+  let inbox = try await worker.open(profile: "personal")
+  let opening = Task { try await worker.openView("Label_2", in: inbox, automatic: true) }
+  try await waitUntil { await worker.reads.requests != nil }
+  waits.pause(store.scope, until: nil, at: 0)
+  let first = try #require(waits[store.scope].pause?.id)
+  armed.withLock { $0 = true }
+  release.finish()
+  _ = try? await history.value
+  try await opening.value
+  #expect(await store.labelReads == reads + 1)
+  let pause = try #require(waits[store.scope].pause)
+  #expect(pause.id != first)
+}
+
+@Test(.timeLimit(.minutes(1))) @MainActor func aRetiredRuntimeIsReleased() async throws {
+  let store = Gmail(count: 1)
+  let worker = await store.worker()
+  weak var released: RefreshCoordinator?
+  do {
+    let runtime = RefreshCoordinator(
+      outbox: DeliveryFixture().reopen(), workers: [worker],
+      hold: { _ in false }, release: {}, route: { _ in nil }, reconcile: { _ in })
+    released = runtime
+    await runtime.retry(store.scope.connection.id)
+    runtime.retire()
+  }
+  try await waitUntil(.seconds(5)) { released == nil }
 }
 
 // A push during the pass still gets its own pass, unless the last runtime retires.
