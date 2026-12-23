@@ -197,7 +197,9 @@
       try await waitUntil { mobile.composer != nil && !mobile.opening }
       mobile.navigate(.profile(mobile.activeProfile))
       try await Task.sleep(for: .milliseconds(100))
-      #expect(mobile.composer?.closed == false)
+      // No editor is attached, so an attempt to close would report a problem.
+      let composer = try #require(mobile.composer)
+      #expect(!composer.closed && composer.problem == nil)
       mobile.retire()
     }
 
