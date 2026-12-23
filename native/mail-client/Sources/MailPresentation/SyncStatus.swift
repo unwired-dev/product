@@ -137,7 +137,7 @@ extension InboxModel {
     }
   }
 
-  /// Synchronizes the connections that need attention, or just one of them.
+  /// Synchronizes the given connections: all shown, those that need attention, or just one.
   func tryAgain(_ rows: [SyncRow]) async {
     await synchronize(rows.map(\.connection))
   }

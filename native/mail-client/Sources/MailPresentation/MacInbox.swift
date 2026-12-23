@@ -713,8 +713,8 @@
 
     func refresh() async {
       guard allows(.refresh) else { return }
-      await model.synchronize(
-        destination.scope == nil ? Array(connections.dropFirst()) : [listed])
+      // A saved search can show fewer connections than the window has.
+      await model.tryAgain(syncRows)
     }
 
     public func run(_ command: Command) {

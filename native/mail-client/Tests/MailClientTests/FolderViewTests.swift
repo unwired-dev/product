@@ -16,6 +16,36 @@
       return inbox
     }
 
+    @Test func refreshAsksOnlyTheConnectionsASavedSearchShows() async throws {
+      let workers = [await Gmail(count: 1).worker(), await Gmail(count: 1).worker()]
+      for worker in workers { try await worker.refresh(allowBackfill: { false }) }
+      var asked = [MailboxScope]()
+      let connections = workers.map { worker in
+        InboxConnection(address: "a", worker: worker) { asked.append(worker.scope) }
+      }
+      let inbox = try #require(MacInbox(profile: "personal", connections: connections))
+      let shown = workers[0].scope
+      let view = MailboxSelection.folder(connection: shown.connection.id, name: "INBOX")
+      inbox.go(
+        .search(
+          SavedSearch(
+            account: shown.account, id: "s", profile: "personal", name: "Travel", query: "",
+            view: view, pending: false, conflict: false)))
+      let watch = Task { await inbox.observe() }
+      defer { watch.cancel() }
+      try await waitUntil { inbox.model.snapshot != nil }
+      await inbox.refresh()
+      #expect(asked == [shown])
+
+      inbox.go(.allInboxes)
+      let reopened = Task { await inbox.observe() }
+      defer { reopened.cancel() }
+      try await waitUntil { inbox.model.snapshot?.coverage.count == 2 }
+      asked = []
+      await inbox.refresh()
+      #expect(Set(asked) == Set(workers.map(\.scope)))
+    }
+
     @Test func gmailLabelSavesItsViewAndCountsIt() async throws {
       let store = Gmail(count: 2)
       // Outside the Inbox and before the first listing, so only the label's own listing finds it.
