@@ -170,13 +170,13 @@ struct ServerResults<Rows: View>: View {
         .padding(.top, status.matches ? MailSpacing.s : 0).accessibilityAddTraits(.isHeader)
     } else {
       ListDivider(title: title, colors: colors, compact: false, scale: scale)
-        .padding(.top, status.matches ? MailSpacing.xs : 0)
+        .padding(.top, status.matches ? 5 * scale : 0)
     }
   }
 
   private var text: MailType { scale == 1 ? .standard : .ipadList }
   /// Where a row's text starts.
-  private var inset: CGFloat { compact ? MailSpacing.xl : 22 * scale }
+  private var inset: CGFloat { compact ? 18 : 22 * scale }
 }
 
 extension SearchStatus {
