@@ -653,8 +653,14 @@ import Observation
   ) {
     guard let window else { return }
     saving = true
-    restoration = nil
-    acknowledgeFailure()
+    let reported = failures.union(notices.rejected)
+    func acknowledge() {
+      restoration = nil
+      acknowledgeFailure { !reported.contains($0) }
+    }
+    // A message can already be as the person asked once its automatic read has settled. The
+    // command then changes nothing and leaves every notice.
+    if action != .toggleRead { acknowledge() }
     let automatic = reading
     Task {
       defer {
@@ -667,6 +673,10 @@ import Observation
       do {
         let outcome = try await change(window)
         guard self.window === window else { return }
+        if action == .toggleRead {
+          if outcome.changed == 0 && outcome.failures.isEmpty { return }
+          acknowledge()
+        }
         // Undo still belongs to the last change that went through.
         if let action, outcome.changed > 0 {
           lastChange = action
@@ -678,6 +688,7 @@ import Observation
         if self.window === window { await window.settleActions(in: scope) }
       } catch {
         guard self.window === window else { return }
+        if action == .toggleRead { acknowledge() }
         failures.insert(scope)
         let ready = await window.canUndo()
         if self.window === window { archived = ready }

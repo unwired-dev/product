@@ -148,7 +148,7 @@ struct CommandPanel: View {
         message == nil ? "commands.selectConversation" : "commands.unavailable")
       func command(
         _ action: MacInbox.Command, _ key: String, _ hint: String, _ word: String?,
-        in group: String? = nil, always: Bool = false
+        in group: String? = nil, always: Bool = false, run: (() -> Void)? = nil
       ) {
         // Message commands end with the selection they were opened for. Draft ones do not.
         guard !moved || group != nil else { return }
@@ -167,7 +167,7 @@ struct CommandPanel: View {
           guard host.inbox === inbox, host.allows(action),
             group != nil || inbox.selectedID == target
           else { return }
-          host.run(action)
+          if let run { run() } else { host.run(action) }
         }
       }
       command(.reply, "native.reply", "R", "reply", always: true)
@@ -183,7 +183,8 @@ struct CommandPanel: View {
       let unread = message?.unread == true
       command(
         .toggleRead, unread ? "message.markRead" : "message.markUnread", "⇧⌘U",
-        unread ? "read" : "unread")
+        unread ? "read" : "unread",
+        run: target.map { id in { host.toggleRead(id, unread: unread, in: inbox) } })
       command(
         .pin, inbox.pinned ? "contextMenu.unpin" : "contextMenu.pin", "⇧L",
         inbox.pinned ? "unpin" : "pin")

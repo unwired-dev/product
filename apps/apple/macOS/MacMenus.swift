@@ -158,7 +158,7 @@ extension UnwiredMac: NSMenuItemValidation {
       .toggleRead, unread ? "message.markRead" : "message.markUnread",
       unread ? "envelope.open" : "envelope.badge", "u", [.command, .shift])
     if let inbox = host.inbox, let id = inbox.selectedID {
-      menu.items.last?.representedObject = { inbox.toggleRead(id, unread: unread) }
+      menu.items.last?.representedObject = { host.toggleRead(id, unread: unread, in: inbox) }
     }
     // The toolbar has Move to Inbox for mail in Trash.
     switch host.inbox?.removed {
