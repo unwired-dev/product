@@ -81,7 +81,7 @@
           Text(title).font(.headline).lineLimit(type.isAccessibilitySize ? nil : 1)
             .truncationMode(.middle)
           Spacer(minLength: 0)
-          Image(systemName: hidden ? "chevron.right" : "chevron.down").font(.caption)
+          Image(systemName: hidden ? "chevron.right" : "chevron.down").font(.caption2)
             .foregroundStyle(colors.secondary).accessibilityHidden(true)
         }
         .padding(.leading, MailSpacing.xs).padding(.top, MailSpacing.l).padding(.bottom, 10)
@@ -98,7 +98,7 @@
       card {
         ForEach(rows) { item in
           if item.id != rows.first?.id {
-            colors.rule.frame(height: 1).padding(.horizontal, MailSpacing.l)
+            colors.separator.frame(height: 1).padding(.horizontal, MailSpacing.l)
           }
           row(item.symbol, item.title, item: item) { scene.navigate(.list(item.destination)) }
         }
@@ -120,7 +120,8 @@
           Text(title).lineLimit(type.isAccessibilitySize ? nil : 1)
           Spacer(minLength: 0)
           if let item { SidebarCount(row: item, catalog: scene.catalog, colors: colors) }
-          Image(systemName: "chevron.right").foregroundStyle(colors.secondary.opacity(0.5))
+          Image(systemName: "chevron.right").fontWeight(.semibold)
+            .foregroundStyle((scheme == .light ? Color.black : .white).opacity(0.25))
             .accessibilityHidden(true)
         }
         .padding(.horizontal, MailSpacing.l)
@@ -185,7 +186,7 @@
       Button(action: run) {
         HStack(spacing: MailSpacing.s * MailScale.ipadList) {
           SidebarSymbol(name: symbol, scale: MailScale.ipadList)
-            .foregroundStyle(colors.ink).accessibilityHidden(true)
+            .foregroundStyle(colors.ink)
           Text(scene.catalog.text(title))
         }
         .padding(.horizontal, MailSpacing.s * MailScale.ipadList)
@@ -234,7 +235,9 @@
                 signIn: mailboxes.contains {
                   scene.mailboxes.signedOut.contains($0.worker.scope.connection.id)
                 }, unread: scene.mailboxes.inboxUnread(mailboxes)))
-            if let monogram = monogram(scene.profile(id)) { Image(uiImage: monogram) }
+            if let monogram = monogram(scene.profile(id)) {
+              Image(uiImage: monogram).accessibilityHidden(true)
+            }
           }
         }
       } label: {

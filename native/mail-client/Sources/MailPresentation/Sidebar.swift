@@ -298,7 +298,7 @@ struct SidebarList<Profile: View, Outbox: View>: View {
     } label: {
       HStack(spacing: MailSpacing.s * scale) {
         SidebarSymbol(name: row.symbol, scale: scale)
-          .foregroundStyle(colors.ink).accessibilityHidden(true)
+          .foregroundStyle(colors.ink)
         Text(row.title).fontWeight(active ? .semibold : .regular).lineLimit(lines)
         Spacer(minLength: 0)
         SidebarCount(row: row, catalog: catalog, colors: colors)
@@ -325,6 +325,7 @@ struct SidebarSymbol: View {
 
   var body: some View {
     Image(systemName: name).frame(width: 16 * scale).dynamicTypeSize(.large)
+      .accessibilityHidden(true)
   }
 }
 
