@@ -124,6 +124,7 @@ import Observation
   private let assistanceSettings: AssistanceSettings?
   // Opening an unread message reads it as its Mail Profile's Mark as Read choice says.
   private let readOnOpen: ReadOnOpen?
+  var settled: MailboxProjection.ID?
   private var opening: Opening? {
     willSet { if newValue?.id != opening?.id { opening?.task?.cancel() } }
   }
@@ -279,7 +280,12 @@ import Observation
         snapshot = observeRecovery ? value : value.listed
         if let refused = value.refused { failures.insert(refused) }
         loadedQuery = query
-        if let id = restoring(value) { select(id) }
+        if let id = restoring(value) {
+          select(id)
+          // The list was read again, not the message opened again.
+          if id == settled { endOpening() }
+          settled = nil
+        }
         if !saving { archived = ready }
         if previous?.message.subject != selected?.message.subject { assistance?.cancel() }
         if selection != nil && selected == nil { select(nil) }
@@ -299,6 +305,7 @@ import Observation
   }
 
   private func reset() {
+    settled = settledReader
     window = nil
     select(nil)
     snapshot = nil
@@ -398,6 +405,13 @@ import Observation
     }
   }
 
+  /// The open message, once its opening marks nothing more. A list that replaces this one passes
+  /// it on through `settled`, so that Mark as Unread stands when the message comes back.
+  var settledReader: MailboxProjection.ID? {
+    guard let opening else { return settled }
+    return opening.ended ? opening.id : nil
+  }
+
   // Until the stored choice is read, opening marks nothing. When it cannot be read, it marks
   // immediately. After 2 seconds waits only for an opening that began unread.
   private func open(_ id: MailboxProjection.ID) {
@@ -460,11 +474,10 @@ import Observation
     else { return }
     self.opening?.marking = true
     reading = Task {
-      let pinned = try? await window.readOpened(row.id)
+      let marked: Void? = try? await window.readOpened(row.id)
       if self.window === window { await window.settleActions(in: row.id.thread.scope) }
-      if pinned == true && selected?.readerRevision == nil { reopenReader(row.id) }
       guard self.opening?.id == row.id, self.opening?.ended == false else { return }
-      if pinned != nil { endOpening() } else { self.opening?.marking = false }
+      if marked != nil { endOpening() } else { self.opening?.marking = false }
     }
   }
 

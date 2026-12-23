@@ -1856,7 +1856,7 @@ extension MailboxWorker {
   func openView(_ view: MailboxSelection, in inbox: Inbox, automatic: Bool = false) async throws {
     guard readsOpenedViews, imap == nil else { return }
     var discovered = false
-    if graph != nil, case .unified = view, roles.isEmpty,
+    if graph != nil, case .unified(let role) = view, role != .all, roles.isEmpty,
       try await !read(displayOnly: true).0.cacheOnly
     {
       guard !automatic || (reportedFailure == nil && !paused) else { return }

@@ -524,10 +524,8 @@ public actor SearchCoordinator {
   }
 
   /// Marks a listed message the person opened as read, as Mark as Read does, without touching the
-  /// selection or the latest Undo. A refusal settles quietly, as for any quiet change. Returns
-  /// whether the row was pinned to a mailbox revision, which the read has now moved on, so a
-  /// reader opened from it must open again.
-  @discardableResult package func readOpened(_ id: MailboxProjection.ID) async throws -> Bool {
+  /// selection or the latest Undo. A refusal settles quietly, as for any quiet change.
+  package func readOpened(_ id: MailboxProjection.ID) async throws {
     guard !closed, let row = current.row(id), row.message.unread,
       row.message.draft != true,
       let status = current.coverage.first(where: { $0.scope == id.thread.scope }),
@@ -542,7 +540,6 @@ public actor SearchCoordinator {
     } catch MailboxFailure.deviceRevoked {
       throw await revoke()
     }
-    return row.source.searchRevision != nil
   }
 
   /// Applies the Categories a person chose for a message as one User Override. It reaches no
@@ -840,15 +837,8 @@ extension SearchCoordinator {
         current = MailboxProjection(
           parts: shown.compactMap { parts[$0.scope] }, subscription: token, pages: pages)
         current.otherConnections = unlisted.compactMap { others[$0.scope] }
-        // Paging can bring the open message into the list. Keep tracking the listed row's
-        // revision without also publishing it outside the list.
-        if let message = held.first,
-          let index = current.rows.firstIndex(where: { $0.id == message.id })
-        {
-          current.rows[index].readerRevision = current.rows[index].source.searchRevision
-        } else {
-          current.held = held
-        }
+        // Paging can bring the open message into the list, which then publishes it.
+        current.held = held.filter { current.row($0.id) == nil }
         if case .snapshot(let snapshot) = update, snapshot.rejected != nil,
           let source = sources[snapshot.revision.scope]
         {

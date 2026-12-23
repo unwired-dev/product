@@ -1254,12 +1254,13 @@ says, as [Gmail Inbox](../gmail-inbox.md) describes for every provider.
 reads the choice through [`ReadOnOpen`](../../native/mail-client/Sources/MailPresentation/ReadOnOpen.swift)
 at each opening and, once the reader has loaded, makes a quiet `.read` change on
 the open row's worker. For a row pinned to a mailbox revision, as in search,
-Pins, a folder or a paged list, the reader validates its actions against the
-new row while reusing the parsed message. In an `is:unread` search, an automatic read or
+Pins, a folder or a paged list, the reader follows every later commit: it
+validates its actions against the new row while reusing the parsed message. In
+an `is:unread` search, an automatic read or
 **Mark as Read** in the reader leaves the open result in place with its current
 read state. It still has to match the view and all other search terms. Closing
 the reader, opening another message or changing the search ends that exception.
-Each window follows the result's revision independently. If the read overtakes
+Each window follows the row's revision independently. If a commit overtakes
 the initial body request, the window restarts it from the current row.
 For an open message, the reader retries a transient validation failure once
 against the latest row without downloading the body again. If it still cannot

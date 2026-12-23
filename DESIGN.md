@@ -1083,10 +1083,12 @@ decides for what cannot be customized in a provided control:
   connections it leaves out ([#4570](https://github.com/unwired-dev/product/issues/4570)). Drafts has no
   badge, because the Swift clients do not yet count the Drafts that need attention. The system's
   navigation bar places iPhone's Settings button 4pt and its Large Title 17pt higher than the frames
-  and draws the gear at its own size, and once the list scrolls its inline title 4pt higher. At
-  the largest text sizes the iPad panel's text stops at the system's third accessibility step, 36pt
-  in 51pt rows where the frames draw 35pt in 50pt rows, and its counts at the second, 30pt for the
-  frames' 27pt.
+  and draws the gear at its own size, and once the list scrolls its inline title 4pt higher. On
+  iPhone and in the iPad panel, the scrolled bar ends in the hairline of the system's scroll edge
+  effect, #DFDFDF in Light and about #282828 in Dark, where the frames draw a 4–5pt glass rim. The
+  soft effect has no hairline, but shows the rows through the bar. At the largest text sizes the
+  iPad panel's text stops at the system's third accessibility step, 36pt in 51pt rows where the
+  frames draw 35pt in 50pt rows, and its counts at the second, 30pt for the frames' 27pt.
 - **iPhone Settings Row symbols:** the frames resize each row's symbol instance
   into the same 22.5 × 16.3pt box, stretching it wider and shorter than its
   artwork (`at` 19 × 19.5pt, `bell` 18 × 19pt). The app keeps the symbols'

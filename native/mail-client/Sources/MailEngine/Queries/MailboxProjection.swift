@@ -43,8 +43,9 @@ public struct MailboxProjection: Sendable {
       .init(scope: id.thread.scope, profile: id.thread.profile, key: source.pinKey)
     }
     public let savedBody: Bool?
-    /// Held messages and is:unread results keep their reader current across mailbox commits.
-    package internal(set) var readerRevision: Int?
+    /// The mailbox revision this row was listed at, so that its open reader follows later commits.
+    /// The Inbox's first page lists rows that need none.
+    package var readerRevision: Int? { source.searchRevision }
     let source: MailboxWorker.Row
     public var categories: Set<SystemCategory> { source.categories }
     /// The folder or label this row was listed from, when its view names one.

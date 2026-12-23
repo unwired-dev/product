@@ -705,14 +705,17 @@ struct InboxFilter: Equatable {
       learned.learn(value.coverage + value.otherConnections)
       if learned != mailboxes { mailboxes = learned }
       // A folder the provider removed lists its mailbox's Inbox, so the window names the Inbox.
-      if case .mailbox(let mailbox, let folder?) = destination, folder != "ARCHIVED",
+      if case .mailbox(let mailbox, let folder?) = destination,
+        folder != "ARCHIVED" || !connection.worker.hasGmailArchive,
         value.coverage.contains(where: \.dropped)
       {
         // The open message reopens if the Inbox lists it.
         if let open = current.selection { restored = readerMailbox?.bookmark(open.message) }
+        let settled = current.settledReader
         destination = .mailbox(mailbox, folder: nil)
         // A new read, so the folder's return does not list its mail as the Inbox.
         replaceInbox()
+        inbox.settled = settled
         return nil
       }
       return reopen(in: value)

@@ -91,9 +91,10 @@ struct SidebarMailboxes: Equatable {
     case .pins: return catalog.text("mailboxes.pins")
     case .unified(let role): return catalog.text(role.titleKey)
     case .mailbox(_, nil): return catalog.text("inbox.title")
-    case .mailbox(_, "ARCHIVED"): return catalog.text("mailboxes.archive")
     case .mailbox(let mailbox, let folder?):
-      return folders[mailbox.connection.id]?.first { $0.id == folder }?.name ?? folder
+      // Gmail's local Archive is not a folder, but a mail server can have a folder of that name.
+      return folders[mailbox.connection.id]?.first { $0.id == folder }?.name
+        ?? (folder == "ARCHIVED" ? catalog.text("mailboxes.archive") : folder)
     case .search(let saved): return saved.name
     }
   }
