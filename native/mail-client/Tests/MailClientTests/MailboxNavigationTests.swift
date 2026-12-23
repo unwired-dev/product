@@ -5,7 +5,7 @@
   import MailScenarios
   import Testing
 
-  @Suite(.timeLimit(.minutes(1))) @MainActor struct MailboxNavigationTests {
+  @Suite(.hangLimit) @MainActor struct MailboxNavigationTests {
     // A refresh can join the one that opening the label began, which has already read the labels.
     private func listed(_ label: String, by worker: MailboxWorker) async throws {
       try await waitUntil {

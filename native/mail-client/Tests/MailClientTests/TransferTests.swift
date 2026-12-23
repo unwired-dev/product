@@ -241,7 +241,7 @@ private func firstRow(_ worker: MailboxWorker) async throws -> (
 
 // The iPhone and iPad Inbox of one connection offers the Profile's other connections' folders, and
 // Undo returns a message moved into one of them.
-@Test(.timeLimit(.minutes(1))) @MainActor
+@Test(.hangLimit) @MainActor
 func mobileInboxMovesIntoAnotherConnectionAndUndoes() async throws {
   let (gmail, source, icloud, target) = try await connections()
   // Another Profile's mailbox of the same account is never a destination.
@@ -303,7 +303,7 @@ func mobileInboxMovesIntoAnotherConnectionAndUndoes() async throws {
 
 // A selected message alone is not enough for V. The server must offer a destination, and
 // the shortcut must leave text entry and a palette already in use alone.
-@Test(.timeLimit(.minutes(1)), arguments: [false, true]) @MainActor
+@Test(.hangLimit, arguments: [false, true]) @MainActor
 func mobileMoveShortcutRespectsAvailabilityAndFocus(offersMove: Bool) async throws {
   let store = IMAPFixture(account: UUID().uuidString)
   await store.moves(offersMove)
@@ -607,7 +607,7 @@ private func gmailDestination(account: String) async throws -> (Gmail, MailboxWo
 #if os(macOS)
   // With no Archive or user folder, V waits for the other mailbox's saved folders. Opening
   // and dismissing Commands during that read must not let the pending shortcut reopen it.
-  @Test(.timeLimit(.minutes(1))) @MainActor
+  @Test(.hangLimit) @MainActor
   func dismissedPaletteSupersedesPendingMoveShortcut() async throws {
     let source = try Outlook(moveFolders: false)
     defer { Task { await source.close() } }
@@ -645,7 +645,7 @@ private func gmailDestination(account: String) async throws -> (Gmail, MailboxWo
 
   // A Microsoft message moves into an iCloud folder byte for byte, read from Graph's MIME, and the
   // Outlook message goes to Deleted Items. Undo returns it to the Inbox.
-  @Test(.timeLimit(.minutes(1))) func outlookMessageMovesIntoICloudAndUndoes() async throws {
+  @Test(.hangLimit) func outlookMessageMovesIntoICloudAndUndoes() async throws {
     let account = UUID().uuidString
     let outlook = try Outlook(
       scope: MailboxScope(
@@ -684,7 +684,7 @@ private func gmailDestination(account: String) async throws -> (Gmail, MailboxWo
 
   // A Microsoft account offers its folders as destinations only once its grant takes imported
   // mail. An iCloud message then imports into an Outlook folder, and Undo trashes that copy.
-  @Test(.timeLimit(.minutes(1))) func icloudMessageImportsIntoOutlookOnlyWithTheGrant()
+  @Test(.hangLimit) func icloudMessageImportsIntoOutlookOnlyWithTheGrant()
     async throws
   {
     let account = UUID().uuidString
@@ -720,7 +720,7 @@ private func gmailDestination(account: String) async throws -> (Gmail, MailboxWo
 
   // The import lands but its reply is lost, and the app restarts. The folder's one message with the
   // Message-ID that the mark did not hold is the copy, so nothing is imported again.
-  @Test(.timeLimit(.minutes(1))) func interruptedOutlookImportResumesWithoutAnotherImport()
+  @Test(.hangLimit) func interruptedOutlookImportResumesWithoutAnotherImport()
     async throws
   {
     let account = UUID().uuidString
@@ -748,7 +748,7 @@ private func gmailDestination(account: String) async throws -> (Gmail, MailboxWo
   }
 
   // A Gmail message imports into an Outlook folder whose account holds the grant.
-  @Test(.timeLimit(.minutes(1))) func gmailMessageImportsIntoOutlook() async throws {
+  @Test(.hangLimit) func gmailMessageImportsIntoOutlook() async throws {
     let (gmail, source, _, _) = try await connections()
     let outlook = try Outlook(
       scope: MailboxScope(
@@ -767,7 +767,7 @@ private func gmailDestination(account: String) async throws -> (Gmail, MailboxWo
 
   // An Outlook message's APPEND lands but its reply is lost. The next attempt reads the Microsoft
   // source again, finds the copy and moves the Outlook message to Deleted Items once.
-  @Test(.timeLimit(.minutes(1))) func interruptedCopyFromOutlookResumes() async throws {
+  @Test(.hangLimit) func interruptedCopyFromOutlookResumes() async throws {
     let account = UUID().uuidString
     let outlook = try Outlook(
       scope: MailboxScope(
@@ -794,7 +794,7 @@ private func gmailDestination(account: String) async throws -> (Gmail, MailboxWo
   }
 
   // A Microsoft message moves into a Gmail label, and Gmail's copy keeps it unread.
-  @Test(.timeLimit(.minutes(1))) func outlookMessageImportsIntoGmail() async throws {
+  @Test(.hangLimit) func outlookMessageImportsIntoGmail() async throws {
     let account = UUID().uuidString
     let outlook = try Outlook(
       scope: MailboxScope(
@@ -816,7 +816,7 @@ private func gmailDestination(account: String) async throws -> (Gmail, MailboxWo
 #endif
 
 #if os(macOS)
-  @Test(.timeLimit(.minutes(1)), arguments: [true, false]) @MainActor
+  @Test(.hangLimit, arguments: [true, false]) @MainActor
   func recoveryFromAnotherMailboxHandlesRefusalAndRevocation(revoked: Bool) async throws {
     let (gmail, source, _, target) = try await connections()
     let (inbox, row) = try await firstRow(source)
@@ -866,7 +866,7 @@ private func gmailDestination(account: String) async throws -> (Gmail, MailboxWo
 
   // Two windows share the stop and its recovery. The folder window lists the other
   // mailbox, so a change here must not leak the source's rows into that window.
-  @Test(.timeLimit(.minutes(1))) @MainActor
+  @Test(.hangLimit) @MainActor
   func recoveringOneOfSeveralChangesKeepsTheOthers() async throws {
     let account = UUID().uuidString
     let gmail = Gmail(count: 2, account: account)

@@ -769,7 +769,7 @@ func deletedDuringWriteStaysDeleted(afterMutation: Bool) async throws {
   #expect(await gmail.state("1") == ["INBOX"])
 }
 
-@Test(.timeLimit(.minutes(1))) @MainActor func concurrentWakesAndActionsAfterLastWindowCloses()
+@Test(.hangLimit) @MainActor func concurrentWakesAndActionsAfterLastWindowCloses()
   async throws
 {
   let gmail = Gmail(count: 2)

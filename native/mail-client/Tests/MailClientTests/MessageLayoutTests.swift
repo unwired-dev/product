@@ -4,7 +4,7 @@
   @testable import MailPresentation
   import Testing
 
-  @Test(.timeLimit(.minutes(1)), arguments: [false, true]) @MainActor
+  @Test(.hangLimit, arguments: [false, true]) @MainActor
   func messageZoomHoldsWrappedText(direct: Bool) async throws {
     let paragraph = (1...180).map { "Lisbon stop \($0)" }.joined(separator: " ")
     let html =
@@ -54,7 +54,7 @@
     return view
   }
 
-  @Test(.timeLimit(.minutes(1))) @MainActor
+  @Test(.hangLimit) @MainActor
   func messageZoomFitsWideContentAndHoldsAnObjectInPlace() async throws {
     let view = try await loadedMessage("<p>Invoice</p>")
     // A wide inline image can exceed the viewport even at the smallest level.
@@ -92,7 +92,7 @@
     #expect(abs(position - 450) <= 2)
   }
 
-  @Test(.timeLimit(.minutes(1)), arguments: [false, true]) @MainActor
+  @Test(.hangLimit, arguments: [false, true]) @MainActor
   func messageZoomKeepsTheVisiblePointOfAnImageBesideText(wrapped: Bool) async throws {
     let view = try await loadedMessage("<p>Invoice</p>")
     _ = try await view.callAsyncJavaScript(

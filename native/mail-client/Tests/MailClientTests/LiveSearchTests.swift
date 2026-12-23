@@ -39,7 +39,7 @@ private final class TypingPause: Sendable {
 }
 
 // A window's search follows saved mail and asks the mail servers (#4504).
-@MainActor @Suite(.timeLimit(.minutes(1))) struct LiveSearchTests {
+@MainActor @Suite(.hangLimit) struct LiveSearchTests {
   private let catalog = InterfaceCatalog(
     directory: URL(filePath: #filePath).appending(
       path: "../../../../../packages/localization/catalogs.bundle"

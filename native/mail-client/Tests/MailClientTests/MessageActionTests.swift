@@ -287,7 +287,7 @@ extension Gmail: GmailSource {
 }
 
 #if os(macOS)
-  @Test(.timeLimit(.minutes(1)), arguments: [false, true])
+  @Test(.hangLimit, arguments: [false, true])
   @MainActor func macForwardCannotDropResolvedInlineImages(cached: Bool) async throws {
     let letters = Letters()
     await letters.oldImageBody()
@@ -477,7 +477,7 @@ extension Gmail: GmailSource {
   return observing
 }
 
-@Test(.timeLimit(.minutes(1))) @MainActor
+@Test(.hangLimit) @MainActor
 func followedInvitationReportsARefusedMailbox() async throws {
   let directory = URL(filePath: #filePath).deletingLastPathComponent()
     .appending(path: "../../../../packages/localization/catalogs.bundle").standardizedFileURL
@@ -505,7 +505,7 @@ func followedInvitationReportsARefusedMailbox() async throws {
   #expect(!response.underWay && notice?.title == "IMAP needs you to sign in again")
 }
 
-@Test(.timeLimit(.minutes(1))) @MainActor
+@Test(.hangLimit) @MainActor
 func failedFirstAliasReadStillAllowsReplies() async throws {
   let letters = Letters()
   await letters.oldBody()
@@ -520,7 +520,7 @@ func failedFirstAliasReadStillAllowsReplies() async throws {
   #expect(scene.canRespond)
 }
 
-@Test(.timeLimit(.minutes(1))) @MainActor
+@Test(.hangLimit) @MainActor
 func imageConsentBelongsToTheMessageThatAsked() async throws {
   let name = UUID().uuidString
   let defaults = try #require(UserDefaults(suiteName: name))
@@ -553,7 +553,7 @@ func imageConsentBelongsToTheMessageThatAsked() async throws {
 
 // Storage that fails before the request proves nothing was sent. Failing afterwards does not.
 @Test(
-  .timeLimit(.minutes(1)),
+  .hangLimit,
   arguments: [
     (0, "Not sent", "Nothing was sent."), (1, "Delivery unknown", "may have sent"),
   ]) @MainActor
@@ -1246,7 +1246,7 @@ extension IMAPFixture: CachedBodyStore {
 }
 
 @Test(
-  .timeLimit(.minutes(1)), arguments: [MailboxSelection.Role.spam, .trash], [false, true]
+  .hangLimit, arguments: [MailboxSelection.Role.spam, .trash], [false, true]
 ) @MainActor
 func aNotifiedMessageLeavesTrashAndSpam(
   role: MailboxSelection.Role, compact: Bool
@@ -1294,7 +1294,7 @@ func aNotifiedMessageLeavesTrashAndSpam(
   #expect((inbox.selection == nil) == compact)
 }
 
-@Test(.timeLimit(.minutes(1)), arguments: [false, true]) @MainActor
+@Test(.hangLimit, arguments: [false, true]) @MainActor
 func heldReaderFollowsMailboxCommits(pageIntoList: Bool) async throws {
   let store = Gmail(count: 310)
   let worker = await store.worker()
@@ -1337,7 +1337,7 @@ func heldReaderFollowsMailboxCommits(pageIntoList: Bool) async throws {
   await store.change(["310"], to: ["INBOX"], event: "labelsRemoved")
   try await worker.refresh()
   try await waitUntil { inbox.snapshot?.rows.first?.message.unread == false }
-  try await waitUntil(.seconds(5)) {
+  try await waitUntil {
     try #require(inbox.body?.plainText == "hi" && inbox.presentation != nil)
     guard inbox.readings != readings else { return false }
     return (try? await inbox.presentation?.requireCurrent()) != nil

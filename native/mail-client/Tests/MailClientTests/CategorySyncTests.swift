@@ -355,7 +355,7 @@ func aLateCorrectionFollowsAMoveWhileMailKeepsLeaving(movedHere: Bool) async thr
   #expect(await records.content("11")?.contains("custom:later") == true)
 }
 
-@Test(.timeLimit(.minutes(1))) func aSlowPrivateSyncHoldsUpNoCorrection() async throws {
+@Test(.hangLimit) func aSlowPrivateSyncHoldsUpNoCorrection() async throws {
   let records = CategoryRecords()
   let mac = try await Device(records)
   let (gate, release) = AsyncStream.makeStream(of: Void.self)
@@ -464,7 +464,7 @@ private func archiveMessage(on worker: MailboxWorker, _ window: SearchCoordinato
   }
 }
 
-@Test(.timeLimit(.minutes(1)))
+@Test(.hangLimit)
 func aCancelledRefreshLeavesACorrectionToTheNextPass() async throws {
   let records = CategoryRecords()
   let mac = try await Device(records)

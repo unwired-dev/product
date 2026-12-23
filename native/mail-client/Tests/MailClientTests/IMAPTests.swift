@@ -783,7 +783,7 @@ private func imapLinkSurvivesPruningOlderInboxDepartures(source: DepartureSource
   #expect(fresh.compactMap { $0.message.recipients } == [["sam@example.org"]])
 }
 
-@Test(.timeLimit(.minutes(1))) @MainActor
+@Test(.hangLimit) @MainActor
 func idleRefreshesReminderPreferencesBeforeReconciliation() async throws {
   let vault = DeliveryFixture()
   let store = IMAPFixture(account: vault.accountID)
@@ -806,7 +806,7 @@ func idleRefreshesReminderPreferencesBeforeReconciliation() async throws {
   #expect(reconciled)
 }
 
-@Test(.timeLimit(.minutes(1))) func imapResetSearchAndCancellation() async throws {
+@Test(.hangLimit) func imapResetSearchAndCancellation() async throws {
   let store = IMAPFixture()
   let worker = MailboxWorker(mailbox: store, profile: "personal", now: { 1_000 })
   try await worker.refresh()

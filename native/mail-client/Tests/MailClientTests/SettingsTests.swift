@@ -22,7 +22,7 @@ import Testing
       .inbox, account: account, profile: "default", document: other, over: before))
 }
 
-@Test(.timeLimit(.minutes(1))) @MainActor
+@Test(.hangLimit) @MainActor
 func quietOffSurvivesAnEarlierOnPublishFinishingLast() async throws {
   let sync = ScenarioPreferences.Sync()
   let phone = ScenarioPreferences(sync: sync)
@@ -72,7 +72,7 @@ func quietOffSurvivesAnEarlierOnPublishFinishingLast() async throws {
   #expect(published.choice == .quietEnabled(false) && published.edit == local.edit)
 }
 
-@Test(.timeLimit(.minutes(1))) @MainActor
+@Test(.hangLimit) @MainActor
 func quietEditsSurviveConfirmationAndAnOlderClientsUnrelatedPublish() async throws {
   let phone = ScenarioPreferences()
   let account = MacInboxFixture.personal.scope.account
@@ -99,7 +99,7 @@ func quietEditsSurviveConfirmationAndAnOlderClientsUnrelatedPublish() async thro
   #expect(try await store.selection(.density, profile: "default").choice == .density(.compact))
 }
 
-@Test(.timeLimit(.minutes(1))) @MainActor
+@Test(.hangLimit) @MainActor
 func quietChoicesRequireTheDisplayedEditsAndConfirmSeparately()
   async throws
 {
@@ -155,7 +155,7 @@ func quietChoicesRequireTheDisplayedEditsAndConfirmSeparately()
   #expect(!model.waiting(work))
 }
 
-@Test(.timeLimit(.minutes(1))) @MainActor func markReadRetriesLocallyAndFollowsTheProfile()
+@Test(.hangLimit) @MainActor func markReadRetriesLocallyAndFollowsTheProfile()
   async throws
 {
   let sync = ScenarioPreferences.Sync()
@@ -196,7 +196,7 @@ func quietChoicesRequireTheDisplayedEditsAndConfirmSeparately()
   #expect(try await ReadOnOpen(mac).choice("default") == .immediately)
 }
 
-@Test(.timeLimit(.minutes(1))) @MainActor func markReadKeepsAnEditDuringARefusedSave()
+@Test(.hangLimit) @MainActor func markReadKeepsAnEditDuringARefusedSave()
   async throws
 {
   let phone = ScenarioPreferences()
@@ -214,7 +214,7 @@ func quietChoicesRequireTheDisplayedEditsAndConfirmSeparately()
   #expect(!row.failed && row.choice == .afterTwoSeconds)
 }
 
-@Test(.timeLimit(.minutes(1))) @MainActor func markReadOpeningWaitsForTheLastLocalEdit()
+@Test(.hangLimit) @MainActor func markReadOpeningWaitsForTheLastLocalEdit()
   async throws
 {
   let phone = ScenarioPreferences()
@@ -235,7 +235,7 @@ func quietChoicesRequireTheDisplayedEditsAndConfirmSeparately()
   #expect(try await opening.value == .manually)
 }
 
-@Test(.timeLimit(.minutes(1))) @MainActor func markReadLoadSurvivesClosingAnotherWindow()
+@Test(.hangLimit) @MainActor func markReadLoadSurvivesClosingAnotherWindow()
   async throws
 {
   let phone = ScenarioPreferences()
@@ -255,7 +255,7 @@ func quietChoicesRequireTheDisplayedEditsAndConfirmSeparately()
   #expect(row.loaded && !row.unavailable)
 }
 
-@Test(.timeLimit(.minutes(1))) @MainActor func listLoadSurvivesClosingAnotherWindow()
+@Test(.hangLimit) @MainActor func listLoadSurvivesClosingAnotherWindow()
   async throws
 {
   let device = ScenarioPreferences()
@@ -276,7 +276,7 @@ func quietChoicesRequireTheDisplayedEditsAndConfirmSeparately()
   #expect(list.choice != nil && !list.failed)
 }
 
-@Test(.timeLimit(.minutes(1))) @MainActor func markReadRefusalReconcilesAConcurrentRefresh()
+@Test(.hangLimit) @MainActor func markReadRefusalReconcilesAConcurrentRefresh()
   async throws
 {
   let phone = ScenarioPreferences()
@@ -330,7 +330,7 @@ func quietChoicesRequireTheDisplayedEditsAndConfirmSeparately()
 #if os(macOS)
   import AppKit
 
-  @Test(.timeLimit(.minutes(1))) @MainActor func markReadMenuKeepsOneDetailWhenHighlightMoves()
+  @Test(.hangLimit) @MainActor func markReadMenuKeepsOneDetailWhenHighlightMoves()
     async throws
   {
     _ = NSApplication.shared
@@ -600,7 +600,7 @@ private final class Receiver: URLProtocol, @unchecked Sendable {
   override func stopLoading() {}
 }
 
-@Test(.timeLimit(.minutes(1))) @MainActor func withdrawalCancelsAndPurgesBeforeReopening()
+@Test(.hangLimit) @MainActor func withdrawalCancelsAndPurgesBeforeReopening()
   async throws
 {
   let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
@@ -774,7 +774,7 @@ private final class Receiver: URLProtocol, @unchecked Sendable {
 }
 
 #if os(macOS)
-  @Test(.timeLimit(.minutes(1))) @MainActor func previewLengthRetriesWithoutChangingReading()
+  @Test(.hangLimit) @MainActor func previewLengthRetriesWithoutChangingReading()
     async throws
   {
     let device = ScenarioPreferences()
@@ -834,7 +834,7 @@ private final class Receiver: URLProtocol, @unchecked Sendable {
     #expect(try await store.selection(.previewLines, profile: "work").choice == .previewLines(3))
   }
 
-  @Test(.timeLimit(.minutes(1))) @MainActor func macPreviewUsesTheProfileUntilSettingsChangesAll()
+  @Test(.hangLimit) @MainActor func macPreviewUsesTheProfileUntilSettingsChangesAll()
     async throws
   {
     let device = ScenarioPreferences()
