@@ -93,7 +93,8 @@ The follow-ups are tracked separately:
 
 ## Retention and cancellation
 
-- Generated previews and temporary extracted context remain ephemeral. Neither
+- Generated previews and temporary extracted context remain ephemeral, except
+  for what the three [background features](#background-feature-scope) keep. Neither
   is synchronized or included in content logs. Downloaded mail follows the
   normal encrypted cache rules; explicit acceptance stores generated Draft
   content through the existing Draft behavior.
@@ -104,9 +105,17 @@ The follow-ups are tracked separately:
 
 ## Background feature scope
 
+Three planned features may use PCC in the background after the first PCC release,
+each with its own default-off opt-in: Automatic Summaries
+([#1711](https://github.com/unwired-dev/product/issues/1711)), Morning Briefing
+([#1768](https://github.com/unwired-dev/product/issues/1768)) and Refresh Context
+([#1779](https://github.com/unwired-dev/product/issues/1779)). The
+[background features amendment](../adr/assistance.md#background-features-amendment--2026-12-22)
+sets what each one may send, when it runs and what the device keeps.
+
 Catch Up summaries, categorization and Mail Commitment Suggestions retain their
-existing on-device requirements for the first PCC release. Cloud processing for
-those features requires a separate evaluation of scope, consent and quota use.
+existing on-device requirements. Cloud processing for them, or for any other
+background feature, requires a separate decision on scope, consent and quota use.
 
 ## Scope of the existing requirements
 
