@@ -487,6 +487,78 @@ func tryAgainThatJoinsAPassBeforeItStartsIsNotRefused(expiredPush: Bool) async t
 }
 
 @Test(.timeLimit(.minutes(1)), arguments: [false, true]) @MainActor
+func tryAgainThatJoinsAWaitingPassIsNotRefused(replaced: Bool) async throws {
+  let store = Gmail(count: 150)
+  let waits = GmailWaits()
+  let worker = MailboxWorker(mailbox: store, profile: "personal", now: { 0 }, waits: waits)
+  try await worker.refresh(allowBackfill: { false })
+  let id = store.scope.connection.id
+  let vault = DeliveryFixture()
+  func runtime(replacing previous: RefreshCoordinator? = nil) -> RefreshCoordinator {
+    RefreshCoordinator(
+      outbox: vault.reopen(), workers: [worker], replacing: previous,
+      hold: { _ in false }, release: {}, route: { _ in nil }, reconcile: { _ in })
+  }
+  let first = runtime()
+  defer { first.retire() }
+  let (entered, enter) = AsyncStream.makeStream(of: Void.self)
+  let (gate, release) = AsyncStream.makeStream(of: Void.self)
+  defer { release.finish() }
+  await store.beforePage {
+    enter.finish()
+    for await _ in gate {}
+  }
+  let history = Task { try await worker.backfillStep() }
+  for await _ in entered {}
+  let reads = await store.labelReads
+  let wake = Task { await first.handleWake(.foreground) }
+  try await waitUntil { await worker.savedInbox().coverage.refreshing }
+  // Another request meets a limit without a time while the pass waits for the history page.
+  waits.pause(store.scope, until: nil, at: 0)
+  let runtime = replaced ? runtime(replacing: first) : first
+  defer { runtime.retire() }
+  let tap = Task.immediate { await runtime.retry(id) }
+  release.finish()
+  _ = await wake.value
+  await tap.value
+  _ = try? await history.value
+  #expect(await store.labelReads == reads + 1)
+}
+
+@Test(.timeLimit(.minutes(1))) @MainActor func retiringEndsAPassThatAReplacedRuntimeStarted()
+  async throws
+{
+  let store = Gmail(count: 1)
+  let worker = await store.worker()
+  let vault = DeliveryFixture()
+  let id = store.scope.connection.id
+  func runtime(replacing previous: RefreshCoordinator? = nil) -> RefreshCoordinator {
+    RefreshCoordinator(
+      outbox: vault.reopen(), workers: [worker], replacing: previous,
+      hold: { _ in false }, release: {}, route: { _ in id }, reconcile: { _ in })
+  }
+  let first = runtime()
+  let (entered, enter) = AsyncStream.makeStream(of: Void.self)
+  let (gate, release) = AsyncStream.makeStream(of: Void.self)
+  defer { release.finish() }
+  await store.beforeLabels {
+    enter.finish()
+    for await _ in gate {}
+  }
+  let wake = Task { await first.handleWake(.foreground) }
+  for await _ in entered {}
+  let push = Task.immediate { await first.handleWake(.push("hint")) }
+  // The middle runtime started nothing, but it still leads to the first one's pass.
+  let middle = runtime(replacing: first)
+  let last = runtime(replacing: middle)
+  last.retire()
+  release.finish()
+  _ = await wake.value
+  _ = await push.value
+  #expect(await store.labelReads <= 1)
+}
+
+@Test(.timeLimit(.minutes(1)), arguments: [false, true]) @MainActor
 func tryAgainSharesTheResultOfAPassUnderWay(automatic: Bool) async throws {
   let store = Gmail(count: 1)
   let runtime = RefreshCoordinator(
@@ -741,7 +813,7 @@ func tryAgainSharesTheResultOfAPassUnderWay(automatic: Bool) async throws {
   let limit = MailboxFailure.gmailLimit(until: 4_102_444_800_000)
   await #expect(throws: limit) { try await first.refresh() }
   let second = MailboxWorker(mailbox: store, profile: "personal", waits: waits)
-  await #expect(throws: limit) { try await second.scheduledRefresh(manual: true) }
+  await #expect(throws: limit) { try await second.scheduledRefresh { true } }
   #expect(await store.labelReads == 1)
   let coverage = await second.savedInbox().coverage
   #expect(coverage.syncFailure == limit && coverage.limits == 1)
@@ -1362,7 +1434,7 @@ func closingDuringPeerOpenStillRevokesOtherWindows() async throws {
   await store.change(["2"], to: nil, event: "messagesDeleted")
   await second.synchronize([
     InboxConnection(address: "test@example.org", worker: worker) {
-      try? await worker.scheduledRefresh(manual: true)
+      try? await worker.scheduledRefresh { true }
     }
   ])
   try await waitFor { !first.canUndo }
@@ -3313,7 +3385,7 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
     try await waitFor { !inbox.model.saving }
     await gmail.failWrite(GmailReply(status: 400, body: ""))
     let online = InboxConnection(address: "home@example.org", worker: worker) {
-      try? await worker.scheduledRefresh(manual: true)
+      try? await worker.scheduledRefresh { true }
     }
     await inbox.model.synchronize([online])
     try await waitFor { inbox.model.actionFailed && inbox.model.snapshot?.rows.count == 1 }

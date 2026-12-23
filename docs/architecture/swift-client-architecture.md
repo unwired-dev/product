@@ -699,10 +699,11 @@ window keep their queue, history and notices. Each connection's host closure cal
 `ApplicationSession.retry`, which confirms only that connection's access if a start
 without a network left it unconfirmed. `RefreshCoordinator.retry` then runs one manual
 pass, and restarts a history pass that stopped while the app is active. A person who
-joins a pass already under way shares its result. A provider signal during the manual
-pass is automatic work, so it keeps Gmail's wait. When one
-connection's attempt replaces the runtime, unchanged mailboxes keep their workers, so
-their requests finish and their failures stay reported. The next runtime resumes only the
+joins a pass already asking the provider shares its result, and one still waiting for its
+turn becomes manual. A provider signal during the manual pass is automatic work, so it
+keeps Gmail's wait. When one connection's attempt replaces the runtime, unchanged
+mailboxes keep their workers, so their requests finish and their failures stay reported.
+The next runtime joins those passes and can cancel them. It resumes only the
 history that was running, and the window keeps its notices. An activation that was
 under way starts again with that runtime. An open composer's last text is journaled for
 recovery, and a Mac window that reopens a label or folder reads it only if it was never

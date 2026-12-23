@@ -109,7 +109,7 @@ private func firstRow(_ worker: MailboxWorker) async throws -> (
   #expect(await gmail.labelReads == before + 1)
   #expect(await gmail.imported.isEmpty)
   await #expect(throws: MailboxFailure.gmailLimit(until: 4_102_444_800_000)) {
-    try await target.scheduledRefresh(manual: true)
+    try await target.scheduledRefresh { true }
   }
 }
 

@@ -1,5 +1,6 @@
 import Foundation
 import MailDomain
+import Synchronization
 
 /// Retained by the account, never by a scene. A wake is permission to refresh
 /// metadata only. The Outbox owns the sole delivery timer and durable deadlines.
@@ -29,8 +30,11 @@ import MailDomain
   private var running = [MailboxScope.Connection.ID: Task<Result, Never>]()
   private enum Signal { case push(String), idle }
   private var pendingSignal = [MailboxScope.Connection.ID: Signal]()
-  // A person's attempts, which make the pass that starts next a manual one.
-  private var requested = Set<MailboxScope.Connection.ID>()
+  // A person's attempts, which the pass reads when it asks whether Gmail's wait refuses it.
+  nonisolated private let requested = Mutex(Set<MailboxScope.Connection.ID>())
+  // The runtime that this one replaced, while its passes for kept workers may still run.
+  private var previous: RefreshCoordinator?
+  private var busy: Bool { !running.isEmpty || previous?.busy == true }
   private enum Observation: Hashable {
     case idle(MailboxScope.Connection.ID), backfill(MailboxScope.Connection.ID)
   }
@@ -78,6 +82,7 @@ import MailDomain
     self.notificationsAllowed = notificationsAllowed
     previous?.retire(keeping: workers)
     continuing = previous?.continuing ?? []
+    if let previous, previous.busy { self.previous = previous }
     outbox.activeMailbox = { [workers = self.workers] scope in workers.first { $0.scope == scope } }
     outbox.repository.syncWarningsChanged = { [weak self] in self?.outgoingChanged?() }
     outbox.repository.committed = { [weak self] revision, document, draftsChanged in
@@ -95,10 +100,15 @@ import MailDomain
     continuing.formUnion(observers.keys)
     suspend()
     expire()
+    cancelPasses(keeping: kept)
+    reconciling?.cancel()
+  }
+
+  private func cancelPasses(keeping kept: [MailboxWorker]) {
     for worker in workers where !kept.contains(where: { $0 === worker }) {
       running[worker.scope.connection.id]?.cancel()
     }
-    reconciling?.cancel()
+    previous?.cancelPasses(keeping: kept)
   }
 
   private func pending(_ number: Int, _ document: DraftDocument) {
@@ -242,21 +252,18 @@ import MailDomain
   {
     let scope = worker.scope
     let id = scope.connection.id
-    // A provider signal can follow the last committed page. Polls just join the pass.
-    if let signal { pendingSignal[id] = signal }
-    if manual { requested.insert(id) }
-    if let task = running[id] { return task }
+    if let task = join(worker, signal: signal, manual: manual) { return task }
     let task = Task<Result, Never> {
       defer {
         running[id] = nil
         pendingSignal[id] = nil
-        requested.remove(id)
+        _ = requested.withLock { $0.remove(id) }
         progress[id]?.refreshing = false
       }
       repeat {
         guard !Task.isCancelled else { return .ignored }
         if case .push(let hint) = pendingSignal.removeValue(forKey: id), route(hint) != id,
-          !requested.contains(id)
+          !requested.withLock({ $0.contains(id) })
         {
           return .ignored
         }
@@ -265,9 +272,9 @@ import MailDomain
         status.syncFailure = nil
         progress[id] = status
         // The pass answers everyone who joins it. A signal's later pass is automatic work again.
-        defer { requested.remove(id) }
+        defer { _ = requested.withLock { $0.remove(id) } }
         do {
-          try await worker.scheduledRefresh(manual: requested.contains(id))
+          try await worker.scheduledRefresh { self.requested.withLock { $0.contains(id) } }
         } catch {
           if pendingSignal[id] == nil {
             progress[id]?.syncFailure = error as? MailboxFailure ?? .unavailable
@@ -278,6 +285,19 @@ import MailDomain
       return .synchronized
     }
     running[id] = task
+    return join(worker, signal: signal, manual: manual) ?? task
+  }
+
+  /// Joins the worker's pass, also one that a replaced runtime started.
+  private func join(_ worker: MailboxWorker, signal: Signal?, manual: Bool) -> Task<Result, Never>?
+  {
+    let id = worker.scope.connection.id
+    guard let task = running[id], workers.contains(where: { $0 === worker }) else {
+      return previous?.join(worker, signal: signal, manual: manual)
+    }
+    // A provider signal can follow the last committed page. Polls just join the pass.
+    if let signal { pendingSignal[id] = signal }
+    if manual { _ = requested.withLock { $0.insert(id) } }
     return task
   }
 

@@ -1189,14 +1189,15 @@ public actor MailboxWorker {
   }
 
   // The account scheduler owns the pass. Publish its state to all subscribed windows.
-  // A person's attempt can come before a wait that Gmail did not name.
-  func scheduledRefresh(manual: Bool = false) async throws {
+  // A person's attempt can come before a wait that Gmail did not name, also when the person joins
+  // a pass that still waits for its turn.
+  func scheduledRefresh(manual: @escaping @Sendable () -> Bool = { false }) async throws {
     asked = true
-    try checkGmailLimit(automatic: !manual)
+    try checkGmailLimit(automatic: !manual())
     refreshing = true
     if !windows.isEmpty { _ = await savedInbox() }
     do {
-      try await reads.refresh { try await self.synchronize(automatic: !manual) }
+      try await reads.refresh { try await self.synchronize(manual: manual) }
       try Task.checkCancellation()
       try await reconnect()
       syncFailure = nil
@@ -1225,9 +1226,10 @@ public actor MailboxWorker {
     await categorizationEnds()
   }
 
-  private func synchronize(automatic: Bool = false) async throws {
+  private func synchronize(manual: @Sendable () -> Bool = { true }) async throws {
     // Read before the check, so this pass never ends a wait that starts after it.
     let previous = gmailPause?.id
+    let automatic = !manual()
     try checkGmailLimit(automatic: automatic)
     await loadCategories(beginning: timestamp())
     do { try await synchronizeMailbox() } catch MailboxFailure.gmailLimit(let until) {
