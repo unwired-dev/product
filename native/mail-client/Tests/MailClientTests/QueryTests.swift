@@ -460,16 +460,20 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   #expect(await store.labelReads == reads)
 }
 
-@Test(.timeLimit(.minutes(1)), arguments: [false, true]) @MainActor
-func tryAgainKeepsItsOwnAttemptWhenItJoinsAutomaticWork(running: Bool) async throws {
+@Test(.timeLimit(.minutes(1)), arguments: [(false, false), (true, false), (true, true)])
+@MainActor
+func tryAgainKeepsItsOwnAttemptWhenItJoinsAutomaticWork(running: Bool, expiredPush: Bool)
+  async throws
+{
   let store = Gmail(count: 1)
   let worker = MailboxWorker(mailbox: store, profile: "personal", now: { 0 })
   try await worker.refresh()
+  let id = store.scope.connection.id
+  var route: MailboxScope.Connection.ID? = id
   let runtime = RefreshCoordinator(
     outbox: DeliveryFixture().reopen(), workers: [worker],
-    hold: { _ in false }, release: {}, route: { _ in nil }, reconcile: { _ in })
+    hold: { _ in false }, release: {}, route: { _ in route }, reconcile: { _ in })
   defer { runtime.retire() }
-  let id = store.scope.connection.id
   if !running {
     // A wait that Gmail did not name refuses the automatic pass, and the person's pass runs.
     await store.failLabels(.init(status: 429, body: ""))
@@ -487,10 +491,13 @@ func tryAgainKeepsItsOwnAttemptWhenItJoinsAutomaticWork(running: Bool) async thr
     }
   }
   let reads = await store.labelReads
-  let wake = Task { await runtime.handleWake(.foreground) }
+  let wake = Task.immediate { await runtime.handleWake(.foreground) }
   if running { for await _ in entered { break } }
-  let taps = (0..<2).map { _ in Task { await runtime.retry(id) } }
-  await Task.yield()
+  let taps = (0..<2).map { _ in Task.immediate { await runtime.retry(id) } }
+  if expiredPush {
+    Task.immediate { _ = await runtime.handleWake(.push("hint")) }
+    route = nil
+  }
   release.finish()
   #expect(await wake.value == (running ? .failed : .synchronized))
   for tap in taps { await tap.value }
@@ -514,8 +521,7 @@ func tryAgainKeepsItsOwnAttemptWhenItJoinsAutomaticWork(running: Bool) async thr
   }
   let first = Task { await runtime.retry(id) }
   for await _ in entered { break }
-  let second = Task { await runtime.retry(id) }
-  await Task.yield()
+  let second = Task.immediate { await runtime.retry(id) }
   release.finish()
   await first.value
   await second.value
@@ -587,10 +593,12 @@ func tryAgainKeepsItsOwnAttemptWhenItJoinsAutomaticWork(running: Bool) async thr
   }
   let attempt = Task { await runtime.retry(id) }
   for await _ in started {}
+  let second = Task.immediate { await runtime.retry(id) }
   let push = Task.immediate { await runtime.handleWake(.push("hint")) }
   release.finish()
   #expect(await push.value == .failed)
   await attempt.value
+  await second.value
   #expect(await store.labelReads == 1)
 }
 

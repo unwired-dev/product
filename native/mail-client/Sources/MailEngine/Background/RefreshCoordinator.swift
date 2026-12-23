@@ -255,7 +255,9 @@ import MailDomain
       }
       repeat {
         guard !Task.isCancelled else { return .ignored }
-        if case .push(let hint) = pendingSignal.removeValue(forKey: id), route(hint) != id {
+        if case .push(let hint) = pendingSignal.removeValue(forKey: id), route(hint) != id,
+          !requested.contains(id)
+        {
           return .ignored
         }
         var status = progress[id] ?? .init(scope: scope)
@@ -268,8 +270,10 @@ import MailDomain
           try await worker.scheduledRefresh(manual: manual)
           requested.remove(id)
         } catch {
-          // A person who joined an automatic pass that failed still gets their own attempt.
-          if pendingSignal[id] == nil, manual || !requested.contains(id) {
+          // This attempt answers everyone who joined it. A person who joined an automatic pass
+          // that failed still gets their own.
+          if manual { requested.remove(id) }
+          if pendingSignal[id] == nil, !requested.contains(id) {
             progress[id]?.syncFailure = error as? MailboxFailure ?? .unavailable
             return .failed
           }
