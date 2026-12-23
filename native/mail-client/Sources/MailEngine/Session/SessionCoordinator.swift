@@ -83,8 +83,11 @@ extension IMAPLogin {
         } catch SessionFailure.offline
           where account.mailboxes.contains(where: { $0.access != .authorizationRequired })
         {
-          for mailbox in account.mailboxes where mailbox.access != .authorizationRequired {
-            try vault.mark(mailbox, offline: true)
+          guard case .account(let current) = try vault.state() else { return try vault.state() }
+          for mailbox in current.mailboxes where mailbox.access != .authorizationRequired {
+            if try !skips(mailbox, of: current, routed: routed) {
+              try vault.mark(mailbox, offline: true)
+            }
           }
           return try vault.state()
         } catch let failure as SessionFailure
@@ -151,18 +154,26 @@ extension IMAPLogin {
     }
   }
 
+  // Only the routed mailbox is confirmed again, and none before the time Gmail named, as that asks
+  // Gmail too. A skipped mailbox keeps its access, or opens from its cache if it was not verified.
+  private func skips(
+    _ mailbox: SessionMailbox, of account: AccountSession, routed: MailboxScope.Connection.ID?
+  ) throws -> Bool {
+    guard
+      (routed != nil && mailbox.id != routed)
+        || waits.connections(in: account.account).contains(mailbox.id)
+    else { return false }
+    if mailbox.access == .unverified { try vault.mark(mailbox, offline: true) }
+    return true
+  }
+
   private func verifyMailboxes(routed: MailboxScope.Connection.ID? = nil) async throws
     -> SessionState
   {
     let state = try await synchronizeIfAvailable()
     guard case .account(let account) = state, !account.pendingDevice else { return state }
-    // Verification asks Gmail too, so a mailbox keeps its access until the time Gmail named.
-    let waiting = waits.connections(in: account.account)
     for mailbox in account.mailboxes {
-      if (routed != nil && mailbox.id != routed) || waiting.contains(mailbox.id) {
-        if mailbox.access == .unverified { try vault.mark(mailbox, offline: true) }
-        continue
-      }
+      if try skips(mailbox, of: account, routed: routed) { continue }
       do {
         try await vault.verify(mailbox)
       } catch let failure as SessionFailure {

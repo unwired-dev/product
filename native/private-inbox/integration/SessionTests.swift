@@ -473,6 +473,11 @@ extension PrivateInboxTests {
       return
     }
     #expect(online.mailboxes.map(\.access) == [.verified])
+    // Another mailbox's attempt that finds no network leaves this one's access.
+    fixture.google.refreshFailure = URLError(.notConnectedToInternet)
+    let other = MailboxScope.Connection.ID(rawValue: "other")
+    #expect(try await engine.restore(routed: other, resuming: true) == .account(online))
+    fixture.google.refreshFailure = nil
     fixture.loseSignOut = true
     await #expect(throws: SessionFailure.offline) { try await engine.signOut() }
     let connects = fixture.connections
