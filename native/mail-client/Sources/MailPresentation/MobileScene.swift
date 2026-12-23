@@ -304,6 +304,9 @@ struct InboxFilter: Equatable {
   var syncDetails = false
   var syncSummary: SyncSummary? { SyncSummary(inbox.syncStatus, catalog: catalog) }
   var sidebarWidth: CGFloat = 0
+  /// The room iPhone's lists leave to end above the search bar and most of its fade. The bar's
+  /// inset does not reach into the navigation stack.
+  var listEnd: CGFloat = 0
   var searchFocused = false {
     didSet { moveRequests += 1 }
   }

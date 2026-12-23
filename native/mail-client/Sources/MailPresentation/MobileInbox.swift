@@ -222,6 +222,11 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
             // Above the search bar's background fade, which reaches up behind it.
             ChangeToast(model: scene.inbox, catalog: scene.catalog, mobile: scene).zIndex(1)
             searchBar
+              .onGeometryChange(for: CGFloat.self) {
+                $0.size.height
+              } action: {
+                scene.listEnd = size == .compact ? $0 + MailSpacing.xl : 0
+              }
           }
           .allowsHitTesting(!scene.palette)
         }

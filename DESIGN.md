@@ -1074,10 +1074,18 @@ decides for what cannot be customized in a provided control:
   does not have yet: Snoozed ([#851](https://github.com/unwired-dev/product/issues/851)), Edit
   ([#2106](https://github.com/unwired-dev/product/issues/2106)), Saved Searches
   ([#847](https://github.com/unwired-dev/product/issues/847)), and the Profile menu's New Profile…
-  and Manage Profiles…, because Settings › Profiles only lists them. In the menu the system draws a
-  Profile's Needs sign-in line in its own secondary color. A Unified Mailbox does not yet name the
+  and Manage Profiles…, because Settings › Profiles only lists them. SwiftUI's `Menu` keeps the
+  system's anchor over the switcher, size, corner radius, text weight, leading checkmark and image,
+  and secondary color, also for Needs sign-in; the frames
+  ([iPhone](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=716-213696),
+  [iPad](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=716-93388)) hang it below the
+  switcher with the monogram trailing. A Unified Mailbox does not yet name the
   connections it leaves out ([#4570](https://github.com/unwired-dev/product/issues/4570)). Drafts has no
-  badge, because the Swift iPad client does not yet count the Drafts that need attention.
+  badge, because the Swift clients do not yet count the Drafts that need attention. The system's
+  navigation bar places iPhone's Settings button 4pt and its Large Title 17pt higher than the frames
+  and draws the gear at its own size. At the largest text sizes the iPad panel's text stops at the
+  system's third accessibility step, 36pt where the frames draw 35pt, and its counts at the second,
+  30pt for the frames' 27pt.
 - **iPhone Settings Row symbols:** the frames resize each row's symbol instance
   into the same 22.5 × 16.3pt box, stretching it wider and shorter than its
   artwork (`at` 19 × 19.5pt, `bell` 18 × 19pt). The app keeps the symbols'

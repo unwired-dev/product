@@ -7,6 +7,7 @@
   struct MobileMailboxes: View {
     let scene: MobileScene
     @ScaledMetric private var icon: CGFloat = 24
+    @State private var scrolled = false
     @Environment(\.colorScheme) private var scheme
     @Environment(\.dynamicTypeSize) private var type
 
@@ -30,6 +31,13 @@
         }
         .padding(.horizontal, MailSpacing.l).padding(.vertical, MailSpacing.xs)
       }
+      .contentMargins(.bottom, scene.listEnd, for: .scrollContent)
+      // The top inset shrinks with the large title, so this passes 0 once the title is gone.
+      .onScrollGeometryChange(for: Bool.self) {
+        $0.contentOffset.y + $0.contentInsets.top > 1
+      } action: {
+        scrolled = $1
+      }
       .foregroundStyle(colors.primary)
       .background(colors.content.ignoresSafeArea())
       .navigationTitle(scene.catalog.text("mailboxes.title"))
@@ -44,7 +52,8 @@
           ToolbarItem(placement: .largeTitle) {
             title(.largeTitle.bold()).frame(maxWidth: .infinity, alignment: .leading)
           }
-          ToolbarItem(placement: .title) { title(.headline) }
+          // A custom small title would also show at rest, over the large one.
+          if scrolled { ToolbarItem(placement: .title) { title(.headline) } }
         }
         if scene.hasSettings {
           ToolbarItem(placement: .primaryAction) {
@@ -129,7 +138,6 @@
   struct MobileSidebar: View {
     @Bindable var scene: MobileScene
     let hide: () -> Void
-    @ScaledMetric(relativeTo: .subheadline) private var icon: CGFloat = 16
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
@@ -149,6 +157,7 @@
               .frame(width: 44, height: 44).contentShape(Rectangle())
           }
           .labelStyle(.iconOnly).buttonStyle(.plain).font(.body.weight(.light))
+          .dynamicTypeSize(.large)
           .frame(maxWidth: .infinity, alignment: .trailing)
           .padding(.top, 14).padding(.bottom, 2).padding(.horizontal, inset)
         }
@@ -162,6 +171,8 @@
         .font(MailType.ipadList.body)
         .padding(.horizontal, inset)
       }
+      // The largest text the frames draw in the panel's width.
+      .dynamicTypeSize(...DynamicTypeSize.accessibility3)
       .foregroundStyle(colors.primary)
     }
 
@@ -173,11 +184,12 @@
     ) -> some View {
       Button(action: run) {
         HStack(spacing: MailSpacing.s * MailScale.ipadList) {
-          Image(systemName: symbol).frame(width: icon * MailScale.ipadList)
+          SidebarSymbol(name: symbol, scale: MailScale.ipadList)
             .foregroundStyle(colors.ink).accessibilityHidden(true)
           Text(scene.catalog.text(title))
         }
         .padding(.horizontal, MailSpacing.s * MailScale.ipadList)
+        .padding(.vertical, MailSpacing.xs)
         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
         .contentShape(Rectangle())
       }
@@ -189,7 +201,19 @@
   private struct ProfileSwitcher: View {
     let scene: MobileScene
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.displayScale) private var pixels
     @Environment(\.dynamicTypeSize) private var type
+
+    /// A menu draws images only, so the avatar becomes one.
+    private func monogram(_ profile: ProfileDetails) -> UIImage? {
+      let renderer = ImageRenderer(
+        content: ProfileAvatar(
+          name: profile.name, icon: profile.icon, color: profile.color,
+          size: scene.compact ? 28 : 24
+        ).environment(\.colorScheme, scheme))
+      renderer.scale = pixels
+      return renderer.uiImage?.withRenderingMode(.alwaysOriginal)
+    }
 
     var body: some View {
       let colors = MailColors(scheme: scheme)
@@ -210,6 +234,7 @@
                 signIn: mailboxes.contains {
                   scene.mailboxes.signedOut.contains($0.worker.scope.connection.id)
                 }, unread: scene.mailboxes.inboxUnread(mailboxes)))
+            if let monogram = monogram(scene.profile(id)) { Image(uiImage: monogram) }
           }
         }
       } label: {
@@ -223,6 +248,7 @@
         }
         .foregroundStyle(colors.primary)
         .padding(.horizontal, compact ? MailSpacing.m : MailSpacing.s * scale)
+        .padding(.vertical, compact ? 0 : MailSpacing.xs)
         .frame(minHeight: compact ? 48 : 44)
         .background(
           colors.quiet,

@@ -218,7 +218,6 @@ struct SidebarList<Profile: View, Outbox: View>: View {
   let open: (MailboxDestination) -> Void
   @ViewBuilder let profile: Profile
   @ViewBuilder let outbox: Outbox
-  @ScaledMetric(relativeTo: .subheadline) private var icon: CGFloat = 16
   @Environment(\.colorScheme) private var scheme
   @Environment(\.dynamicTypeSize) private var type
 
@@ -227,6 +226,8 @@ struct SidebarList<Profile: View, Outbox: View>: View {
   private var touch: Bool { scale != 1 }
   private var text: MailType { touch ? .ipadList : .standard }
   private var lines: Int? { type.isAccessibilitySize ? nil : 1 }
+  /// Keeps larger text off the edges of its row.
+  private var rim: CGFloat { touch ? MailSpacing.xs : 0 }
 
   var body: some View {
     ScrollView {
@@ -266,13 +267,17 @@ struct SidebarList<Profile: View, Outbox: View>: View {
       collapsed.formSymmetricDifference([key])
     } label: {
       HStack(spacing: 6) {
-        Text(title).lineLimit(lines).truncationMode(.middle)
+        // An address shrinks to a line of its own before it breaks.
+        Text(title).lineLimit(type.isAccessibilitySize ? 2 : 1).truncationMode(.middle)
+          .minimumScaleFactor(type.isAccessibilitySize ? 0.6 : 1)
         Spacer(minLength: 0)
         Image(systemName: hidden ? "chevron.right" : "chevron.down")
           .font(.system(size: 10 * scale)).frame(width: touch ? nil : 12).accessibilityHidden(true)
       }
       .font(text.subheadline.weight(.semibold)).foregroundStyle(colors.secondary)
-      .padding(.horizontal, MailSpacing.s * scale).padding(.bottom, touch ? 0 : 5)
+      .padding(.horizontal, MailSpacing.s * scale).padding(.bottom, touch ? rim : 5).padding(
+        .top, rim
+      )
       .frame(
         maxWidth: .infinity, minHeight: touch ? 44 : 30,
         alignment: touch ? .leading : .bottomLeading
@@ -292,13 +297,14 @@ struct SidebarList<Profile: View, Outbox: View>: View {
       open(row.destination)
     } label: {
       HStack(spacing: MailSpacing.s * scale) {
-        Image(systemName: row.symbol).frame(width: icon * scale)
+        SidebarSymbol(name: row.symbol, scale: scale)
           .foregroundStyle(colors.ink).accessibilityHidden(true)
         Text(row.title).fontWeight(active ? .semibold : .regular).lineLimit(lines)
         Spacer(minLength: 0)
         SidebarCount(row: row, catalog: catalog, colors: colors)
+          .dynamicTypeSize(...DynamicTypeSize.accessibility2)
       }
-      .padding(.horizontal, MailSpacing.s * scale)
+      .padding(.horizontal, MailSpacing.s * scale).padding(.vertical, rim)
       .frame(maxWidth: .infinity, minHeight: touch ? 44 : 28, alignment: .leading)
       .background(
         active ? colors.selection : .clear, in: .rect(cornerRadius: MailRadius.control * scale)
@@ -309,6 +315,16 @@ struct SidebarList<Profile: View, Outbox: View>: View {
     .accessibilityLabel(row.label ?? row.title)
     .accessibilityValue(row.value(catalog))
     .accessibilityAddTraits(active ? .isSelected : [])
+  }
+}
+
+/// A row's symbol, which keeps its size while the text grows.
+struct SidebarSymbol: View {
+  let name: String
+  let scale: CGFloat
+
+  var body: some View {
+    Image(systemName: name).frame(width: 16 * scale).dynamicTypeSize(.large)
   }
 }
 

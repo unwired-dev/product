@@ -871,6 +871,9 @@ struct MailWindow<Document: View, Settings: View>: View {
                 reduceMotion ? nil : .easeInOut(duration: 0.2), value: model.recoveryReturns)
             #endif
           }
+          #if os(iOS)
+            .contentMargins(.bottom, mobile?.listEnd ?? 0, for: .scrollContent)
+          #endif
           #if os(macOS)
             .onChange(of: notices, initial: true) {
               if active == .key { desktop?.announceRecoveryChanges() }
