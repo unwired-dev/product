@@ -65,8 +65,9 @@ struct SearchStatus {
         reason = "foldersLimited"
       // Its newest matches have all gone, so older ones are still to be asked for.
       case (nil, .limited) where !shown.contains(status.scope): reason = "unavailable.failed"
-      // The server has answered, but saved mail is still to be listed for the first time.
-      case (nil, .limited) where !status.listed, (nil, .complete) where !status.listed:
+      // Saved mail is still to be listed for the first time. Until then a Unified Mailbox can
+      // also have no folder to search.
+      case (nil, _) where !status.cacheOnly && !status.listed:
         switch sync {
         case .refused: reason = "unavailable.authentication"
         case .failed, .limited: reason = "unavailable.failed"

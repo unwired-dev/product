@@ -29,8 +29,9 @@ extension MailboxProjection.Coverage {
     complete =
       complete && covered && !folders.isEmpty && !dropped && failedFolders.isEmpty
       && state.labelsLimited != true
+    // A renumbered IMAP Inbox has only its downloaded history until the next synchronization.
     listed =
-      (synchronizedAt != nil || !state.projected.isEmpty)
+      (synchronizedAt != nil || !state.projected.isEmpty || state.imap?.pass("INBOX") != nil)
       && !folders.contains { state.awaits($0, downloading: downloading) }
   }
 }

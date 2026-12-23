@@ -190,7 +190,13 @@ public actor SearchCoordinator {
     guard answers[scope]?.id == id else { return }
     Task {
       let result: Result<MailboxWorker.Found, MailboxFailure>
-      do { result = .success(try await source.worker.find(query, in: source.inbox)) } catch {
+      do {
+        result = .success(try await source.worker.find(query, in: source.inbox))
+      } catch MailboxFailure.deviceRevoked {
+        // This also closes the account's other windows, even when this search has ended.
+        _ = await revoke()
+        return
+      } catch {
         result = .failure(error as? MailboxFailure ?? .unavailable)
       }
       observer?.yield(.answered(scope, id, result))
@@ -788,6 +794,24 @@ extension SearchCoordinator {
     return true
   }
 
+  /// The mailboxes of the latest action that turn out to be locked, once its Undo is not offered.
+  /// Whether Undo applies can be the first read to find the lock.
+  private func lockedActions(token: UUID) async throws -> [MailboxScope] {
+    var scopes = Set(receipts.keys)
+    if let moved { scopes.formUnion([moved.scope, moved.target.scope]) }
+    var locked = [MailboxScope]()
+    for scope in scopes {
+      guard let source = sources[scope] else { continue }
+      do { _ = try await source.worker.savedState(view, in: source.inbox) } catch MailboxFailure
+        .deviceRevoked
+      {
+        throw await revoke()
+      } catch MailboxFailure.locked { locked.append(scope) } catch {}
+    }
+    try check(token)
+    return locked
+  }
+
   /// Asks the mail servers whose search failed. The other answers stay.
   package func searchAgain() { observer?.yield(.searchAgain) }
 
@@ -839,10 +863,13 @@ extension SearchCoordinator {
       if searchesServers {
         // Reading the saved bodies can take longer than the pause.
         for source in sources.values {
-          guard let status = try? await source.worker.savedState(view, in: source.inbox).2
-          else { continue }
-          try check(token)
-          ask(query, in: status, due: due, pausing: &group)
+          do {
+            let status = try await source.worker.savedState(view, in: source.inbox).2
+            try check(token)
+            ask(query, in: status, due: due, pausing: &group)
+          } catch MailboxFailure.deviceRevoked {
+            throw await revoke()
+          } catch { try check(token) }
         }
       }
       var others = [MailboxScope: MailboxProjection.Coverage]()
@@ -949,7 +976,6 @@ extension SearchCoordinator {
             answer.current = true
             answer.revision = -1
             answers[scope] = answer
-          case .failure(.deviceRevoked): throw await revoke()
           case .failure(let reason):
             fail(scope, reason)
             reload = [scope]
@@ -996,11 +1022,16 @@ extension SearchCoordinator {
             reload.append(status.scope)
           }
         } while !reload.isEmpty
-        if let changed, holding?.scope == changed, let source = sources[changed],
-          try await !locate(token: token)
-        {
-          parts[changed] = .init(unreadable: await source.worker.unreadable(MailboxFailure.locked))
-          withdrawHeld(in: changed)
+        var locked = [MailboxScope]()
+        if let changed, holding?.scope == changed, try await !locate(token: token) {
+          locked.append(changed)
+        }
+        let ready = await canUndo()
+        if !ready { locked += try await lockedActions(token: token) }
+        for scope in locked {
+          guard let source = sources[scope] else { continue }
+          parts[scope] = .init(unreadable: await source.worker.unreadable(MailboxFailure.locked))
+          withdrawHeld(in: scope)
         }
         if searchesServers {
           for status in parts.values.compactMap(\.coverage.first) {
@@ -1053,9 +1084,7 @@ extension SearchCoordinator {
         }
         next.refused = refused
         current = next
-        let ready = await canUndo()
-        try check(token)
-        await show(current, ready)
+        await show(next, ready)
       }
     }
     try check(token)
