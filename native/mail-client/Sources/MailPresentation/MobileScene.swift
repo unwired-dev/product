@@ -660,15 +660,27 @@ struct InboxFilter: Equatable {
     if let saved = restoredFolder {
       // Only the folder's digest is saved, so its mailbox's own folders name it before the first list.
       let mailbox = connection
-      let folders = await mailbox.worker.savedFolders().map(\.id)
+      current.markUnavailable(false)
+      let saves = await mailbox.worker.savedCoverage()
       guard current === inbox, !Task.isCancelled else { return }
+      // Saved mail that cannot be read now does not mean that the folder is gone.
+      guard saves.failure == nil else { current.markUnavailable(); return }
       restoredFolder = nil
-      let offered = folders + (mailbox.worker.hasGmailArchive ? ["ARCHIVED"] : [])
+      let offered =
+        saves.sectionFolders.map(\.id) + (mailbox.worker.hasGmailArchive ? ["ARCHIVED"] : [])
       if let folder = offered.first(where: { mailbox.bookmark(folder: $0) == saved }) {
         destination = .mailbox(selection, folder: folder)
       } else {
         restored = nil
       }
+    }
+    if let preferences,
+      let visible = try? await preferences.visibleInboxes(
+        profileMailboxes.map(\.worker), profile: activeProfile)
+    {
+      guard current === inbox, !Task.isCancelled else { return }
+      mailboxes.hidden = Set(profileMailboxes.map(\.worker.scope.connection.id))
+        .subtracting(visible.map(\.scope.connection.id))
     }
     let listing = listing
     guard let pinned = listing.pins else {
@@ -691,9 +703,41 @@ struct InboxFilter: Equatable {
         destination = .mailbox(mailbox, folder: nil)
       }
       var learned = mailboxes
-      learned.learn(value)
+      learned.learn(value.coverage + value.otherConnections)
       if learned != mailboxes { mailboxes = learned }
-      return nil
+      return reopen(in: value)
+    }
+  }
+
+  /// The restored message, once its mailbox lists it. A mailbox that failed may still bring it back.
+  private func reopen(in value: MailboxProjection) -> MailboxProjection.ID? {
+    guard let saved = restored, query.isEmpty else { return nil }
+    let owners = profileMailboxes
+    let row =
+      inbox.selection != nil
+      ? nil
+      : value.rows.first { row in
+        owners.contains {
+          $0.worker.scope == row.id.thread.scope && $0.bookmark(row.id.message) == saved
+        }
+      }
+    if row != nil || inbox.selection != nil
+      || !value.coverage.contains(where: { $0.failure != nil })
+    {
+      restored = nil
+      restoredPages = 0
+    }
+    return row?.id
+  }
+
+  /// Learns the saved mail of the other Profiles, which the window does not follow, for their menu.
+  func readOtherProfiles() async {
+    for connection in connections where connection.profile != activeProfile {
+      let status = await connection.worker.savedCoverage()
+      guard !Task.isCancelled else { return }
+      var learned = mailboxes
+      learned.learn([status])
+      if learned != mailboxes { mailboxes = learned }
     }
   }
 
@@ -718,16 +762,6 @@ struct InboxFilter: Equatable {
           failure = true
         }
       }
-    } else if let restored {
-      self.restored = nil
-      restoredPages = 0
-      let mailboxes = profileMailboxes
-      inbox.select(
-        snapshot.rows.first { row in
-          mailboxes.contains {
-            $0.worker.scope == row.id.thread.scope && $0.bookmark(row.id.message) == restored
-          }
-        }?.id)
     }
   }
 
@@ -763,6 +797,8 @@ struct InboxFilter: Equatable {
     let target = next.scope ?? mailbox ?? selection
     guard let owner = connections.first(where: { $0.worker.scope == target }) else { return }
     applyFilter(InboxFilter(unread: false))
+    // Going to the Inbox of a mailbox whose saved folder is still being found ends that search.
+    let finding = restoredFolder != nil
     requested = nil
     restored = nil
     restoredFolder = nil
@@ -770,7 +806,7 @@ struct InboxFilter: Equatable {
     reopened = false
     searching = false
     showsMailboxes = false
-    if target != selection || next != destination {
+    if target != selection || next != destination || finding {
       if owner.profileBookmark != connection.profileBookmark { undo = nil }
       selection = target
       destination = next
@@ -837,7 +873,7 @@ struct InboxFilter: Equatable {
 
   private func list(_ next: MailboxDestination) {
     inbox.select(nil)
-    if next != destination { switchTo(next) } else { searching = false }
+    if next != destination || restoredFolder != nil { switchTo(next) } else { searching = false }
     showsMailboxes = false
   }
 

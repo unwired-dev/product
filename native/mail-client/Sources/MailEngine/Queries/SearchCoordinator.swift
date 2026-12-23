@@ -384,7 +384,10 @@ public actor SearchCoordinator {
       guard selected.count == 1, let row = selected.first,
         current.destinations(for: row).contains(where: { $0.id == destination })
       else { return nil }
-      change = .move(to: destination, from: "INBOX")
+      // A label's list moves its message out of that label and keeps the others.
+      var source = "INBOX"
+      if case .folder(_, let label) = view, row.message.labels.contains(label) { source = label }
+      change = .move(to: destination, from: source)
     case .toggleRead:
       let markRead = selected.contains { $0.message.unread }
       if markRead { selected.removeAll { !$0.message.unread } }
@@ -708,7 +711,7 @@ extension SearchCoordinator {
       }
     }
     try check(token)
-    guard !sources.isEmpty else { throw MailboxFailure.unavailable }
+    guard !sources.isEmpty || shown.isEmpty else { throw MailboxFailure.unavailable }
     try await withThrowingTaskGroup(of: Void.self) { group in
       defer { group.cancelAll() }
       var others = [MailboxScope: MailboxProjection.Coverage]()

@@ -553,10 +553,9 @@
         mailbox: connections[1].bookmark(), unifiedProfile: savedProfile,
         reader: connections[1].bookmark("132")))
     let combined = scene.inbox
-    let observing = Task { await combined.observe(profile: "personal") }
+    let observing = Task { await scene.observe() }
     defer { observing.cancel() }
     try await waitUntil { combined.snapshot != nil }
-    scene.loaded()
     #expect(scene.readerMailbox?.address == "second@example.org")
     #expect(scene.newMessageSender == connections[0].sender)
     #expect(scene.filterMailboxes.map(\.address) == ["first@example.org", "second@example.org"])

@@ -63,8 +63,11 @@ struct SidebarMailboxes: Equatable {
   /// The mailboxes whose provider refused this device's access.
   private(set) var signedOut = Set<MailboxScope.Connection.ID>()
 
-  mutating func learn(_ value: MailboxProjection) {
-    for status in value.coverage + value.otherConnections {
+  /// The mailboxes that All Inboxes leaves out, and so its count.
+  var hidden = Set<MailboxScope.Connection.ID>()
+
+  mutating func learn(_ statuses: [MailboxProjection.Coverage]) {
+    for status in statuses {
       let id = status.scope.connection.id
       if status.syncFailure == .authorizationRequired {
         signedOut.insert(id)
@@ -107,7 +110,8 @@ struct SidebarMailboxes: Equatable {
     return [
       SidebarRow(
         destination: .allInboxes, symbol: "tray.2", title: title(.allInboxes, catalog: catalog),
-        count: inboxUnread(connections)),
+        count: inboxUnread(
+          connections.filter { $0.id.map { !hidden.contains($0.connection.id) } ?? true })),
       SidebarRow(destination: .pins, symbol: "pin", title: title(.pins, catalog: catalog)),
     ]
       + roles.map {

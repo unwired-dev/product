@@ -403,10 +403,8 @@ public actor MailboxWorker {
   /// Unread mail in the saved Inbox, or nil when it cannot be read.
   public func unreadInbox() async -> Int? { await savedInbox().unread }
 
-  /// The folders the mailbox's sidebar section lists, from saved mail.
-  package func savedFolders() async -> [GmailLabel] {
-    await savedInbox().coverage.sectionFolders
-  }
+  /// What a sidebar shows for the mailbox, from saved mail.
+  package func savedCoverage() async -> MailboxProjection.Coverage { await savedInbox().coverage }
 
   func savedInbox() async -> (coverage: MailboxProjection.Coverage, unread: Int?) {
     do {
@@ -1846,10 +1844,12 @@ extension MailboxWorker {
   /// only a view that was not read yet, and leaves a mailbox that failed or waits alone.
   func openView(_ view: MailboxSelection, in inbox: Inbox, automatic: Bool = false) async throws {
     guard readsOpenedViews, imap == nil else { return }
-    if let graph, case .unified = view, roles.isEmpty,
+    if graph != nil, case .unified = view, roles.isEmpty,
       try await !read(displayOnly: true).0.cacheOnly
     {
-      roles = try await graph.discover()
+      guard !automatic || (reportedFailure == nil && !paused) else { return }
+      // A synchronization finds the role's folder, and reports a refusal as any other does.
+      try await reads.refresh(manual: { !automatic }) { try await self.synchronize(manual: $0) }
     }
     guard let label = try await selectView(view, in: inbox) else { return }
     if automatic {

@@ -241,7 +241,7 @@ import Observation
       if eligible.isEmpty {
         snapshot = MailboxProjection()
         loadedQuery = query
-        return
+        if !observeOthers && !observeRecovery { return }
       }
       coordinator = try SearchCoordinator(
         account: account, profile: profile, workers: eligible, peers: peers)

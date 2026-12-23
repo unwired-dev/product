@@ -528,7 +528,7 @@
           destination = .mailbox(mailbox, folder: nil)
         }
         var learned = mailboxes
-        learned.learn(value)
+        learned.learn(value.coverage + value.otherConnections)
         if learned != mailboxes { mailboxes = learned }
         guard let restored = pending else { return nil }
         guard current.selection == nil else { pending = nil; return nil }

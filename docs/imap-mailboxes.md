@@ -314,7 +314,8 @@ code owns authenticated transport. Reading is read-only and never sets `\Seen`.
   Junk, Trash and mail found nowhere else. A server that doesn't mark exactly one
   selectable `\Junk` and one `\Trash` folder is not included either, with a notice
   that it doesn't say which folders hold Spam and Trash; a folder named like one is
-  never taken for it. The connection can instead store chosen Spam and Trash
+  never taken for it. The Swift clients leave out the same connections without a notice yet
+  ([#4570](https://github.com/unwired-dev/product/issues/4570)). The connection can instead store chosen Spam and Trash
   folders. Choose Folders… under that All Mail notice opens a sheet (on the Mac, an
   AppKit sheet on that window) listing the connection's folders by name in a system menu for each role the
   server leaves unmarked, with nothing chosen for the person; the Inbox, folders
@@ -376,7 +377,7 @@ closes its session at once.
 The unified Inbox lists each IMAP connection's Inbox folder. The Mailboxes sidebar
 lists the connection's selectable folders under it, whether or not the server can move
 messages; choosing one shows that folder, and each Mac window chooses its folder
-independently. The Swift Mac sidebar leaves out a folder that Favorites already lists,
+independently. The Swift sidebars on the Mac, iPhone and iPad leave out a folder that Favorites already lists,
 such as the Trash, Junk, Sent or Archive folder its role resolves to, as the approved
 frames show; the React Native sidebar lists every selectable folder. An IMAP folder
 shows no unread count; the Inbox counts its saved mail ([#4402](https://github.com/unwired-dev/product/issues/4402)). A folder

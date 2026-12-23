@@ -1821,9 +1821,10 @@ service or access to personal files.
 Scene storage holds digests for the mailbox, its folder and the selected message. All
 Inboxes, Pins and a Unified Mailbox also save a digest of the account and Profile, so they can
 reopen without a selection if the reader’s mailbox disappears. A Unified Mailbox saves its
-role, and every list the number of older pages it showed, so a relaunch pages back to an older
-message. Restoration matches these digests only against the current workers, their saved
-folders and visible rows. A folder that is gone reopens its mailbox's Inbox. Search text,
+role, and an open message the number of older pages its list showed, so a relaunch pages back to
+it. Restoration matches these digests only against the current workers, their saved
+folders and visible rows. A folder that is gone reopens its mailbox's Inbox. Saved mail that
+cannot be read offers Try Again and keeps the place. Search text,
 Draft content and authorization callbacks stay out of scene storage. Cold
 routes take precedence over a saved selection. A link to a message outside
 the loaded Inbox cannot reveal it. A thread link selects its matching Inbox

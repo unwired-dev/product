@@ -1069,7 +1069,9 @@ decides for what cannot be customized in a provided control:
   ([#2106](https://github.com/unwired-dev/product/issues/2106)), Saved Searches
   ([#847](https://github.com/unwired-dev/product/issues/847)), and the Profile menu's New Profile…
   and Manage Profiles…, because Settings › Profiles only lists them. In the menu the system draws a
-  Profile's Needs sign-in line in its own secondary color.
+  Profile's Needs sign-in line in its own secondary color. A Unified Mailbox does not yet name the
+  connections it leaves out ([#4570](https://github.com/unwired-dev/product/issues/4570)). The
+  sidebar's rows keep the iPad frames' 32.2pt and touch each other, as the Expo sidebar's do.
 - **iPhone Settings Row symbols:** the frames resize each row's symbol instance
   into the same 22.5 × 16.3pt box, stretching it wider and shorter than its
   artwork (`at` 19 × 19.5pt, `bell` 18 × 19pt). The app keeps the symbols'

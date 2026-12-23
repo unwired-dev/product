@@ -39,6 +39,12 @@
       .toolbar {
         if UIDevice.current.userInterfaceIdiom == .pad {
           ToolbarItem(placement: .principal) { CommandInput(scene: scene) }
+        } else {
+          // The system draws both titles in full black or white.
+          ToolbarItem(placement: .largeTitle) {
+            title(.largeTitle.bold()).frame(maxWidth: .infinity, alignment: .leading)
+          }
+          ToolbarItem(placement: .title) { title(.headline) }
         }
         if scene.hasSettings {
           ToolbarItem(placement: .primaryAction) {
@@ -48,6 +54,11 @@
           }
         }
       }
+    }
+
+    private func title(_ font: Font) -> some View {
+      Text(scene.catalog.text("mailboxes.title")).font(font).foregroundStyle(colors.primary)
+        .accessibilityAddTraits(.isHeader)
     }
 
     @ViewBuilder private func section<Rows: View>(
@@ -213,6 +224,7 @@
         .contentShape(Rectangle())
       }
       .buttonStyle(.plain)
+      .task(id: scene.mailboxes) { await scene.readOtherProfiles() }
       .accessibilityLabel(scene.catalog.text("profiles.mailProfile"))
       .accessibilityValue(
         scene.catalog.profileValue(profile.name, icon: profile.icon, color: profile.color))
