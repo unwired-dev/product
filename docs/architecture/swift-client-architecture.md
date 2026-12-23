@@ -621,10 +621,11 @@ earlier request is discarded. Such a match opens in the reader, but offers actio
 reading only through a saved copy. Show **No Results** only when `SearchStatus.noResults` is true:
 nothing saved matches and every server has answered that nothing does. `searchAgain` asks the
 servers that failed, and any with more matches to send while none of its mail is shown. `observe`
-asks a server again when its answer can have missed a change: the mailbox
-replaced its expired history, folded its saved changes, or changed before its first page of
-history downloaded. It searches again until that server answers. An IMAP match that another client removes leaves once the
-folder's cached window shows it gone, or with the next search. Pins never ask a server.
+asks a server again when its answer can have missed a change: the mailbox replaced its expired
+history, folded its saved changes, or changed before its first page of history downloaded. The
+search reads as Searching until that server answers. An IMAP match that another client removes
+leaves once the folder's cached window shows it gone, or with the next search. Pins never ask a
+server.
 Gmail sends the original query as the existing messages.list
 [`q` parameter](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages/list)
 and marks a continuation after the first 50 results as limited. Opening an
