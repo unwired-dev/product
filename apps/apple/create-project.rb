@@ -200,6 +200,13 @@ elsif testing
   scheme.configure_with_targets(app, tests, launch_target: true)
   scheme.save_as(project.path, tests.name)
 end
+if testing
+  # Xcode makes no scheme of its own for an app that a shared test scheme covers.
+  app = project.targets.find { |target| target.name == 'UnwiredMobile' }
+  scheme = Xcodeproj::XCScheme.new
+  scheme.configure_with_targets(app, nil, launch_target: true)
+  scheme.save_as(project.path, app.name)
+end
 project.save
 
 # Use the vault's dependency pins for both SwiftPM and Xcode.

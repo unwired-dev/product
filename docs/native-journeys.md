@@ -2371,7 +2371,7 @@ and open the same message again. The row is now read.
 ### Swift Mac warm-cache comparison
 
 Use the Mac [mock signing setup](macos-client.md#verification) on the reference
-host. Generate the Debug-only project. The Mac runner signs a disposable copy
+host. Generate the testing project. The Mac runner signs a disposable copy
 with the same [registration-performance](../apps/macos/native-tests/WindowTests.swift)
 scenario marker, writes timing evidence beside it and removes the copy and keys.
 Only mark the dedicated pilot build from this command.
@@ -2380,11 +2380,10 @@ Only mark the dedicated pilot build from this command.
 mise exec -- ruby apps/apple/create-project.rb --testing
 mise exec -- zsh scripts/with-native-build-lock.zsh xcodebuild \
   -project apps/apple/PilotTesting.xcodeproj -scheme UnwiredMac \
-  -configuration Debug -destination platform=macOS \
-  -derivedDataPath "$PWD/apps/apple/DerivedData" -onlyUsePackageVersionsFromResolvedFile \
-  SWIFT_OPTIMIZATION_LEVEL=-O SWIFT_COMPILATION_MODE=wholemodule \
-  GCC_OPTIMIZATION_LEVEL=s ENABLE_TESTABILITY=NO CODE_SIGNING_ALLOWED=NO build
-app="$PWD/apps/apple/DerivedData/Build/Products/Debug/UnwiredMac.app"
+  -configuration Release -destination platform=macOS \
+  -derivedDataPath "$PWD/apps/apple/DerivedData/timing" -onlyUsePackageVersionsFromResolvedFile \
+  'SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) DEBUG' CODE_SIGNING_ALLOWED=NO build || exit 1
+app="$PWD/apps/apple/DerivedData/timing/Build/Products/Release/UnwiredMac.app"
 codesign --force --sign "$UNWIRED_SIGNING_IDENTITY" "$app/Contents/Frameworks/Sentry.framework"
 plutil -replace UnwiredMockScenario -string registration-performance "$app/Contents/Info.plist"
 mise exec -- pnpm --dir apps/macos test:native "$app" testSwiftPilotPerformance
@@ -2402,8 +2401,11 @@ per connection. Use the runner's nearest-rank p95 from mouse release to the
 first successful accessibility query, or from the launch request for launches.
 `PERFORMANCE` reports the last app process's peak physical footprint in bytes.
 Compare the 100 ms stalls in `lifecycle.jsonl` with the preceding launch
-timestamp. Keep the samples and host load with the issue. This optimized
-Debug run cannot qualify a Release build or substitute for physical devices.
+timestamp. Keep the samples and host load with the issue. The app uses the
+Release configuration. `DEBUG` adds the synthetic mailbox and the pilot's local
+Draft storage, and also applies to Swift package dependencies. It is not the
+shipping archive, which [excludes the fixture](../apps/apple/check-archives.rb),
+and does not substitute for physical devices.
 
 ### iPhone and iPad warm-cache comparison
 
@@ -2425,7 +2427,7 @@ d="$PWD/scratchpad/comparison"
 mise exec -- zsh "$bench/build.zsh" "$d"
 timeout 30 xcrun devicectl device info apps --device "$device"
 timeout 90 xcrun devicectl device install app --device "$device" \
-  "$d/pilot/Build/Products/Debug-iphoneos/UnwiredMobile.app"
+  "$d/pilot/Build/Products/Release-iphoneos/UnwiredMobile.app"
 timeout 90 xcrun devicectl device install app --device "$device" \
   "$d/mobile/Build/Products/Release-iphoneos/UnwiredMail.app"
 mise exec -- zsh "$bench/run.zsh" "$d" "$device" pilot phone-pilot-1
@@ -2452,9 +2454,9 @@ selected view. Each timed launch must show both mailboxes without help.
 Both fixtures have 126 and 128 Threads. The maintained Release app uses the registration-performance Microsoft
 and Gmail mailboxes with plain and rich bodies. The Swift pilot uses the
 [Mac fixture](#swift-mac-warm-cache-comparison), two synthetic Gmail stores
-and HTML throughout. The pilot requires Debug with Swift `-O`, whole-module
-compilation and GCC `-Os`. It cannot qualify a Release archive. The Mac-only
-spare WebKit view does not run on iOS.
+and HTML throughout. Both apps use the Release configuration. The pilot also
+sets `DEBUG` for its synthetic mailbox, as on Mac, so it is not the shipping
+archive. The Mac-only spare WebKit view does not run on iOS.
 
 The app and runner share device uptime. Launch starts at the request. A
 selection starts at touch release, excluding the tap to reveal the sidebar or
