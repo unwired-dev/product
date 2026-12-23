@@ -116,23 +116,36 @@ struct ServerResults<Rows: View>: View {
     Group {
       if status.hasHeading {
         heading
-        ForEach(status.notes) { Text($0.text).modifier(footer) }
+        ForEach(status.notes) {
+          Text($0.text).font(compact ? .footnote : text.subheadline)
+            // The iPad list draws the Mac recipe larger, so its lines are closer than iPhone's.
+            .lineHeight(scale == 1 ? nil : .multiple(factor: 16 / 13))
+            .foregroundStyle(colors.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, inset).padding(.vertical, MailSpacing.xl)
+        }
       }
       rows
       if status.nothingFound {
-        Text(catalog.text("search.onlineEmpty", values: ["query": query])).font(.body)
+        Text(catalog.text("search.onlineEmpty", values: ["query": query])).font(text.body)
           .foregroundStyle(colors.secondary)
-          .frame(maxWidth: .infinity, alignment: .leading).padding(MailSpacing.xl)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .padding(.horizontal, inset).padding(.vertical, MailSpacing.xl)
       }
       // Above the progress, so the button stays in place when the other servers answer.
       if status.canRetry {
-        Button(catalog.text("search.retry"), action: retry)
-          #if os(iOS)
-            .frame(minHeight: 44).foregroundStyle(colors.ink)
-          #endif
-          .frame(maxWidth: .infinity, alignment: .leading)
-          .padding(.horizontal, MailSpacing.xl)
-          .padding(.vertical, compact ? MailSpacing.s : MailSpacing.m)
+        Button(action: retry) {
+          Text(catalog.text("search.retry")).font(text.body)
+            #if os(iOS)
+              .foregroundStyle(colors.ink).frame(minHeight: 44).contentShape(.rect)
+            #endif
+        }
+        #if os(macOS)
+          .buttonStyle(MacFilledStyle(tone: .secondary))
+        #endif
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, inset)
+        .padding(.vertical, compact ? MailSpacing.s : MailSpacing.m)
       }
       if status.searching {
         #if os(macOS)
@@ -161,21 +174,9 @@ struct ServerResults<Rows: View>: View {
     }
   }
 
-  private var footer: Footer { Footer(colors: colors) }
-
-  private struct Footer: ViewModifier {
-    let colors: MailColors
-    func body(content: Content) -> some View {
-      content
-        #if os(macOS)
-          .font(.subheadline)
-        #else
-          .font(.footnote)
-        #endif
-        .foregroundStyle(colors.secondary)
-        .frame(maxWidth: .infinity, alignment: .leading).padding(MailSpacing.xl)
-    }
-  }
+  private var text: MailType { scale == 1 ? .standard : .ipadList }
+  /// Where a row's text starts.
+  private var inset: CGFloat { compact ? MailSpacing.xl : 22 * scale }
 }
 
 extension SearchStatus {
