@@ -612,6 +612,40 @@ checks cached views, downloaded segments, the replacement pass and pending
 changes without fetching bodies or changing cache eviction order. It searches
 readable text from both alternatives in memory. Pass connectivity with the query.
 Online, the saved callback precedes the separate provider results. Another request supersedes the earlier one.
+A window's list observes its search instead, and `observe` asks each shown mailbox's server itself
+once half a second passes after the last edit
+([#4504](https://github.com/unwired-dev/product/issues/4504)). Until the saved mail is read,
+`InboxModel.displayed` stands in for the list, which then already reads as Searching. `MailboxProjection.online` holds the
+server's matches that saved mail does not list, and each connection's `server` coverage says whether
+its answer is still to come, complete, limited or failed. The answers stay in memory, follow each
+mailbox commit and leave with a query change, a closed search or a mailbox that locks. A reply to an
+earlier request is discarded. Such a match opens in the reader, but offers actions and automatic
+reading only through a saved copy. Show **No Results** only when `SearchStatus.noResults` is true:
+nothing saved matches, every server has answered that nothing does, and every mailbox has listed its
+mail once (`Coverage.listed`). Until that first listing arrives the search reads as Searching, and
+when it fails the mailbox offers Try Again, also while other servers have still to answer. `searchAgain` asks the servers that failed, and each one
+with more matches to send while none of that mailbox's mail is shown. `observe`
+asks a server again when its answer can have missed a change: the mailbox replaced its expired
+history, folded its saved changes, or changed before its first page of history downloaded. The
+search reads as Searching until that server answers. An IMAP match that another client removes
+leaves once the folder's cached window shows it gone, or with the next search. Pins never ask a
+server.
+
+The server's answer decides which online matches are listed. For a Gmail search that requires
+`is:unread`, a match read since then leaves the list, except while it is open. If Gmail has to be
+searched again meanwhile, mainly just after a mailbox is added or after its history has expired,
+its new answer no longer names the read message, or the search fails, and the open match leaves the
+list too. The message stays open in the reader while this window holds its saved copy. Without one
+the reader closes: for a server match that this device never saved, and for a match opened from the
+saved results whose cached body is evicted after that. The owner accepted both limits on 23 December
+2026 ([#4504](https://github.com/unwired-dev/product/issues/4504), amending
+[#3683](https://github.com/unwired-dev/product/issues/3683)). A match keeps the place where the
+search first found it, in saved mail or in an answer, so one archived since does not return when
+the server finds it again. In a Gmail label's view that place is the label, so a match moved out of
+it leaves too. An IMAP move is followed only when the server names the message's new
+UID; without one, a later answer can list the message in its new folder. A mailbox
+that locks withdraws its saved, online and open mail in the same update. IMAP and Microsoft receive
+`is:unread` as search text, so their read matches stay. This was not checked against a live server.
 Gmail sends the original query as the existing messages.list
 [`q` parameter](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages/list)
 and marks a continuation after the first 50 results as limited. Opening an
@@ -1122,6 +1156,10 @@ series, one meeting in a series, and an update that names no one meeting.
 The Move variant gives Personal the Mac design's Gmail mailbox, with Receipts
 and Travel, and its in-memory iCloud mailbox. Open Ana’s Lisbon message and
 choose Move to… in Commands to see both mailboxes' folders.
+Every Gmail fixture, on Mac too, answers a server search after six seconds. Only `timetable` finds
+a message there, which no fixture saves, so other words without a saved match end in No Results.
+The exception is `tram` in the Move variant's All Inboxes: the iCloud mailbox fails that search, so the
+list names the failure and offers Try Again.
 No variant supplies registration, provider
 delivery or access to personal files.
 
@@ -1263,7 +1301,9 @@ Pins, a folder or a paged list, the reader follows every later commit: it
 validates its actions against the new row while reusing the parsed message. In
 an `is:unread` search, an automatic read or
 **Mark as Read** in the reader leaves the open result in place with its current
-read state. It still has to match the view and all other search terms. Closing
+read state. It still has to match the view and, as a saved result, all other
+search terms. The live search above describes when a match that only Gmail
+lists leaves earlier. Closing
 the reader, opening another message or changing the search ends that exception.
 Each window follows the row's revision independently. If a commit overtakes
 the initial body request, the window restarts it from the current row.

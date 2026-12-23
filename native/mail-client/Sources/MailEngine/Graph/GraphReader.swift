@@ -14,7 +14,22 @@ struct GraphReader: Sendable {
   ]
   typealias Roles = [String: String]
 
-  static func valid(_ id: String) -> Bool { id.wholeMatch(of: #/[a-zA-Z0-9_=-]{1,512}/#) != nil }
+  // These checks run for every folder of each saved document. Swift parses a regex literal again on
+  // each use, which took most of that time.
+  static func valid(_ id: String) -> Bool { id.utf8.count <= 512 && named(id) }
+
+  static func named(_ id: some StringProtocol) -> Bool {
+    !id.isEmpty
+      && id.utf8.allSatisfy {
+        switch $0 {
+        case UInt8(ascii: "a")...UInt8(ascii: "z"), UInt8(ascii: "A")...UInt8(ascii: "Z"),
+          UInt8(ascii: "0")...UInt8(ascii: "9"), UInt8(ascii: "_"), UInt8(ascii: "="),
+          UInt8(ascii: "-"):
+          true
+        default: false
+        }
+      }
+  }
 
   static func path(_ view: String) -> String {
     "mailFolders/" + (roles[view] ?? view)
@@ -25,9 +40,12 @@ struct GraphReader: Sendable {
       !url.contains(where: \.isWhitespace), let query = url.firstIndex(of: "?"),
       url.index(after: query) < url.endIndex
     else { throw MailboxFailure.unavailable }
-    let path = String(url[..<query].dropFirst(root.count))
-    return path.replacing(#/^mailfolders/#, with: "mailFolders")
-      .replacing(#/^mailFolders\('([a-zA-Z0-9_=-]+)'\)/#) { "mailFolders/" + $0.1 }
+    var path = String(url[..<query].dropFirst(root.count))
+    let lowercase = "mailfolders"
+    if path.hasPrefix(lowercase) { path = "mailFolders" + path.dropFirst(lowercase.count) }
+    guard path.hasPrefix("mailFolders('") else { return path }
+    return
+      path.replacing(#/^mailFolders\('([a-zA-Z0-9_=-]+)'\)/#) { "mailFolders/" + $0.1 }
   }
 
   static func check(_ url: String?, path: String, roles: Roles = [:]) throws {

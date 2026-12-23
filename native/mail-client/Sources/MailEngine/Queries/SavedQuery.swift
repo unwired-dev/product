@@ -7,6 +7,9 @@ struct SavedQuery: Sendable {
   private var fields = [@Sendable (InboxMessage) -> Bool]()
   private var words = [String]()
   private(set) var unreadOnly = false
+  /// Whether Gmail finds only unread mail. It also reads alternatives, groups and quotes, which are
+  /// plain words here. IMAP and Microsoft look for the text itself.
+  let gmailRequiresUnread: Bool
   var openResult: MailboxProjection.ID?
 
   private static func fold(_ text: String) -> String {
@@ -17,6 +20,7 @@ struct SavedQuery: Sendable {
   }
 
   init(_ text: String, timeZone: TimeZone = .current) {
+    gmailRequiresUnread = Self.requiresUnread(text)
     for token in Self.fold(text).split(whereSeparator: \.isWhitespace) {
       let pair = token.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
       let value = String(pair.last ?? "")
@@ -46,6 +50,37 @@ struct SavedQuery: Sendable {
       }
       words.append(String(token))
     }
+  }
+
+  // Gmail's syntax: terms joined by OR, or in braces, are alternatives, which require only what
+  // each of them does. Parentheses require what stands in them.
+  private static func requiresUnread(_ text: String) -> Bool {
+    var text = text.replacing(#/"[^"]*"/#, with: "x").replacing("|", with: " OR ")
+    while let group = text.firstMatch(of: #/\([^(){}]*\)|\{[^(){}]*\}/#) {
+      let terms = group.output.dropFirst().dropLast()
+      let required = requiresUnread(
+        group.output.first == "("
+          ? String(terms) : terms.split(whereSeparator: \.isWhitespace).joined(separator: " OR "))
+      text.replaceSubrange(group.range, with: required ? "is:unread" : "x")
+    }
+    guard !text.contains(where: { "\"(){}".contains($0) }) else { return false }
+    var required = [Bool](), joined = false
+    for term in text.split(whereSeparator: \.isWhitespace) {
+      if term == "OR" {
+        // An OR without a term before it does not count as requiring anything.
+        if required.isEmpty { required = [false] }
+        joined = true
+        continue
+      }
+      let unread = fold(String(term)) == "IS:UNREAD"
+      if joined {
+        required[required.count - 1] = required.last == true && unread
+      } else {
+        required.append(unread)
+      }
+      joined = false
+    }
+    return (joined ? required.dropLast() : required[...]).contains(true)
   }
 
   private static func day(_ value: String, zone: TimeZone) -> Date? {

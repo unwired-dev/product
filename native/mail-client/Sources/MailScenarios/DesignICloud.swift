@@ -148,6 +148,9 @@ public actor DesignICloud: IMAPTransport, GmailHistoryStore, IMAPBodyStore, Mess
         "uidValidity": 1, "uidNext": next, "total": found.count, "messages": found, "below": 0,
         "present": [],
       ])
+    // As in ServerMail, one mailbox's search fails while the other is still searched.
+    case .search(_, let text, _) where text.localizedCaseInsensitiveContains("tram"):
+      throw MailboxFailure.unavailable
     case .search, .sent: return try json(["uidValidity": 1, "uids": [UInt32](), "total": 0])
     case .append:
       next += 1

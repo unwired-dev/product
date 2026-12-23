@@ -111,6 +111,10 @@ public actor MailboxWorker {
   private var movedInto = Set<String>()
   private let watches = WaitLine()
   public private(set) var searchLimited = false
+  // A search that last looked before this revision can have missed a change: saved mail was listed
+  // afresh because its history had expired, its changes were folded into history, or no history
+  // was there to keep them yet.
+  private var followable = 0
   var roles: GraphReader.Roles = [:]
   private var failedFolders = Set<String>()
   // A pilot's scripted provider answers no listing or history, so its seeded views stand in.
@@ -133,6 +137,8 @@ public actor MailboxWorker {
   var compared = [String: Int]()
   var comparisons = 0
   private var historyRun = GraphReader.HistoryRun()
+  // A Microsoft folder is gone, but no commit has said so yet.
+  private var lostFolder = false
   let owner: MailboxOwner
   private let now: @Sendable () -> Int64
   private var windows: [UUID: AsyncStream<Snapshot>.Continuation] = [:]
@@ -1143,6 +1149,7 @@ public actor MailboxWorker {
       let refusal =
         !discarding && head.refused == true
         && (head.quiet != true || recovering[head.id] != nil)
+      var followed = true
       let settled = try await update(rejection: refusal ? head.id : nil) { current in
         guard current.pending?.first == head else { throw MailboxFailure.invalidated }
         func target(in state: InboxState) -> GmailHistory.Change? {
@@ -1183,9 +1190,11 @@ public actor MailboxWorker {
           return row
         }
         current.apply([head.message.id], rows: row.map { [$0] } ?? [])
+        followed = current.changed.contains(head.message.id)
         return true
       }
       if !settled { continue }
+      if !followed { followable = latest.revision }
       if discarding { invalidateUndo(for: head.id) }
       if movedElsewhere { excludeFromUndo(head.id) }
       recovery = nil
@@ -1307,6 +1316,9 @@ public actor MailboxWorker {
           if step.done { state.synchronizedAt = max(started, state.synchronizedAt ?? "") }
           trimViews(&state)
           try await commit(state, over: base)
+          if step.restart || !step.changed.isSubset(of: state.changed) {
+            followable = latest.revision
+          }
           await report(step.arrivals)
           if step.done { return }
           break
@@ -1362,6 +1374,7 @@ public actor MailboxWorker {
       do {
         var (base, state) = try await read()
         guard !base.cacheOnly else { throw MailboxFailure.unavailable }
+        let changed = state.changed
         func finished() -> Bool {
           if paused {
             paused = false
@@ -1380,6 +1393,12 @@ public actor MailboxWorker {
           do {
             step = try await imap.backfill(&current, folder: folder.name, store: store)
           } catch IMAPFailure.missingFolder {
+            // Listing the folders again drops this one's mail, also from an open search. The limit
+            // ends the download even if every listing names a new folder that cannot be opened.
+            if failedFolders.count < 10 {
+              try await synchronizeIMAP(imap, folder: nil, started: timestamp())
+            }
+            // Only now, so that a conflict above does not skip the folder with its mail still listed.
             failedFolders.insert(folder.name)
             return true
           }
@@ -1393,6 +1412,7 @@ public actor MailboxWorker {
           guard state.checkpoint.kind == "graph-current" else { return false }
           if roles.isEmpty { roles = try await graph.discover() }
           var run = historyRun
+          let folders = Set(state.graphHistory?.folders.map(\.folder) ?? [])
           guard
             let files = try await graph.backfill(
               &state, roles: roles, run: &run,
@@ -1401,6 +1421,12 @@ public actor MailboxWorker {
           try Task.checkCancellation()
           paused = false
           try await commit(state, over: base, files: files)
+          // Nothing names the mail that went with a removed folder.
+          if run.restarted != historyRun.restarted || !changed.isSubset(of: state.changed)
+            || !folders.isSubset(of: state.graphHistory?.folders.map(\.folder) ?? [])
+          {
+            followable = latest.revision
+          }
           historyRun = run
           return true
         }
@@ -1426,6 +1452,7 @@ public actor MailboxWorker {
         paused = false
         state.history = history
         try await commit(state, over: base, files: files)
+        if !changed.isSubset(of: state.changed) { followable = latest.revision }
         return history.foldDue || history.current.complete != true
       } catch MailboxFailure.conflict where attempt < 2 { continue }
     }
@@ -1670,16 +1697,16 @@ extension MailboxWorker {
         if discover {
           let discovered = try await graph.discover()
           let catalog = try await graph.catalog(discovered)
+          let folders = Set((state.labels ?? []).map(\.id)).union(roles.keys)
+          if !folders.isSubset(of: catalog.labels.map(\.id) + discovered.keys) { lostFolder = true }
           roles = discovered
           // A Unified Mailbox opened before its folder was known is read once discovery succeeds.
           // The history pass reads All Mail.
           if readsOpenedViews {
-            for case .unified(let role) in shownViews.values where role != .all {
-              let folders = state.route(.unified(role), roles: Set(discovered.values), choices: [:])
-              if folders.count == 1,
-                state.views?.contains(where: { $0.label == folders[0] }) != true
-              {
-                try promote(folders[0], in: &state)
+            for case .unified(let role) in shownViews.values
+            where discovered.values.contains(role.rawValue) {
+              if state.views?.contains(where: { $0.label == role.rawValue }) != true {
+                try promote(role.rawValue, in: &state)
               }
             }
           }
@@ -1704,14 +1731,14 @@ extension MailboxWorker {
           if views.isEmpty { return }
           continue
         }
-        let step: (done: Bool, arrivals: [InboxMessage])
+        let step: (done: Bool, expired: Bool, arrivals: [InboxMessage], changed: Set<String>)
         do {
           step = try await graph.advance(
             &state, view: view, roles: roles, initial: base.document == nil)
         } catch GraphReader.Missing.folder {
           guard view != "INBOX" else { throw MailboxFailure.unavailable }
           state.views?.removeAll { $0.label == view }
-          step = (true, [])
+          step = (true, true, [], [])
         } catch MailboxFailure.unavailable where view != "INBOX" {
           // A single unavailable folder leaves its saved rows readable.
           failedFolders.insert(view)
@@ -1727,6 +1754,11 @@ extension MailboxWorker {
         failedFolders.remove(view)
         trimViews(&state)
         try await commit(state, over: base)
+        // Nothing names the mail that went with a removed folder.
+        if lostFolder || step.expired || !step.changed.isSubset(of: state.changed) {
+          followable = latest.revision
+          lostFolder = false
+        }
         discover = false
         await report(step.arrivals)
         pages += 1
@@ -1896,47 +1928,77 @@ extension MailboxWorker {
 
   func providerSearch(_ query: String, in inbox: Inbox) async throws -> (rows: [Row], limited: Bool)
   {
-    guard windows[inbox.id] != nil, !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    else { throw MailboxFailure.invalidated }
     let token = UUID()
     searches[inbox.id] = token
-    let (base, original) = try await read()
+    var found = try await find(query, in: inbox)
+    let (latest, state) = try await read()
+    guard searches[inbox.id] == token, latest.revision == found.revision, !latest.cacheOnly,
+      windows[inbox.id] != nil
+    else { throw MailboxFailure.conflict }
+    searchLimited = found.limited
+    return (
+      found.rows(in: state).map { row(for: $0, in: inbox, revision: latest.revision.number) },
+      found.limited
+    )
+  }
+
+  /// Asks the mail server. `list` shows the answer with what this device has changed since.
+  func find(_ query: String, in inbox: Inbox) async throws -> Found {
+    guard windows[inbox.id] != nil, !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    else { throw MailboxFailure.invalidated }
+    let (base, state) = try await read()
     guard !base.cacheOnly else { throw MailboxFailure.unavailable }
-    if let imap, var state = original.imap {
+    if let imap, let saved = state.imap {
       let result = try await imap.search(query)
-      let (latest, _) = try await read()
-      guard searches[inbox.id] == token, latest.revision == base.revision, !latest.cacheOnly,
-        windows[inbox.id] != nil
-      else { throw MailboxFailure.conflict }
-      // Project this search with its own LIST, retaining the saved queue and relocations.
-      state.folders = result.folders
-      searchLimited = result.limited
-      return (
-        imapRows(result.rows, state: state, inbox: inbox, revision: base.revision.number),
-        result.limited
-      )
+      return Found(
+        imap: result.rows, folders: result.folders, saved: saved, limited: result.limited,
+        revision: base.revision)
     }
-    let results: (rows: [InboxMessage], limited: Bool)
+    let result: (rows: [InboxMessage], limited: Bool)
     if let graph {
       if roles.isEmpty { roles = try await graph.discover() }
-      results = try await graph.search(query, roles: roles)
+      result = try await graph.search(query, roles: roles)
     } else {
-      results = try await gmail.search(query)
+      result = try await gmail.search(query)
     }
-    let (latest, state) = try await read()
-    guard searches[inbox.id] == token, latest.revision == base.revision, !latest.cacheOnly,
-      windows[inbox.id] != nil
-    else {
-      throw MailboxFailure.conflict
+    return Found(
+      result.rows, saved: state, limited: result.limited, revision: base.revision)
+  }
+
+  /// The found mail that is still in the place where the search found it, at one revision, which
+  /// of it has a saved body, and whether the last look was too long ago to follow every change
+  /// since.
+  func list(_ found: Found, in inbox: Inbox) async throws -> (
+    found: Found, rows: [Row], bodies: [String: Bool], revision: Int, missed: Bool
+  ) {
+    var found = found
+    let (base, state) = try await read(displayOnly: true)
+    guard windows[inbox.id] != nil else { throw MailboxFailure.invalidated }
+    guard !base.cacheOnly else { throw MailboxFailure.unavailable }
+    let revision = base.revision.number
+    let rows = found.rows(in: state, moved: false)
+    let missed = found.revision.number < followable
+    found.revision = base.revision
+    var bodies = [String: Bool]()
+    for (message, _) in rows {
+      do {
+        bodies[message.id] = try await cachedBody(message.id, readOnly: true) != nil
+      } catch let error as MailboxFailure where error != .unavailable {
+        throw error
+      } catch is CancellationError {
+        throw CancellationError()
+      } catch {}
     }
-    searchLimited = results.limited
     return (
-      results.rows.filter { !state.moving($0.id) }.map {
-        categorized(
-          Row(window: inbox.id, message: state.project($0), searchRevision: base.revision.number))
-      },
-      results.limited
+      found, rows.map { row(for: $0, in: inbox, revision: revision) }, bodies, revision, missed
     )
+  }
+
+  private func row(for match: Found.Shown, in inbox: Inbox, revision: Int) -> Row {
+    categorized(
+      Row(
+        window: inbox.id, message: match.message, imap: match.imap, folder: match.imap?.folder,
+        searchRevision: revision))
   }
 
   public enum CategoryEdit: Sendable {
@@ -2044,7 +2106,8 @@ extension MailboxWorker {
       imap, folder: folder, started: Date().ISO8601Format(.init(includingFractionalSeconds: true)))
   }
 
-  private func synchronizeIMAP(_ imap: IMAPReader, folder: String, started: String) async throws {
+  // Without a folder, only the list of folders.
+  private func synchronizeIMAP(_ imap: IMAPReader, folder: String?, started: String) async throws {
     for attempt in 0...2 {
       do {
         let (base, state) = try await read()
@@ -2052,12 +2115,21 @@ extension MailboxWorker {
         var (next, arrivals, changes) = try await imap.synchronize(
           current, folder: folder, started: started)
         var files: [String: String]?
-        if let store = mailbox as? any GmailHistoryStore, let cache = next.cache(folder) {
-          files = try await next.reviseHistory(
-            folder, validity: cache.uidValidity, changes: changes, store: store)
+        if let store = mailbox as? any GmailHistoryStore {
+          // Even without new files, this commit deletes those of a folder that is gone.
+          files = [:]
+          if let folder, let cache = next.cache(folder) {
+            files = try await next.reviseHistory(
+              folder, validity: cache.uidValidity, changes: changes, store: store)
+          }
         }
         try Task.checkCancellation()
         try await commit(next.snapshot(), over: base, files: files)
+        // Nothing names the mail that went with a folder that is gone or can no longer be opened.
+        func readable(_ state: IMAPState) -> Set<Data> {
+          Set(state.folders.filter(\.selectable).map { Data($0.name.utf8) })
+        }
+        if !readable(current).isSubset(of: readable(next)) { followable = latest.revision }
         await report(arrivals)
         return
       } catch MailboxFailure.conflict where attempt < 2 { continue }

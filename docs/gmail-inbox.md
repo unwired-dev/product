@@ -375,9 +375,17 @@ Servers** and **Try Again** are system buttons
   the result is in, whatever view the search started from: the Inbox's for mail in the
   Inbox, Restore for mail in Spam or Trash, All Mail's for other Gmail mail (no Archive), and its
   folder's for Microsoft and IMAP mail. Opening a result follows the Mail Profile's **Mark as Read**
-  setting, as opening listed mail does. In the Swift client, an `is:unread` result stays open
+  setting, as opening listed mail does. The Swift client also offers **Pin** for every result, but
+  the organizing actions and both kinds of read change only for a result that this device has saved.
+  There, an `is:unread` result stays open
   and listed after an automatic read or **Mark as Read** in the reader. Its row shows it as
-  read until you leave the message or change the search. A change shows at once and is saved
+  read until you leave the message or change the search. If Gmail must be searched again
+  while the message is open, mainly just after you add a mailbox or after its history has
+  expired, the row can leave the list sooner. The message normally stays open in the reader. The
+  reader closes too when this device has not saved the message, as with archived mail that only
+  the mail server found, or when you opened it from the saved results and its downloaded body
+  has since been removed to save space
+  ([#4504](https://github.com/unwired-dev/product/issues/4504)). A change shows at once and is saved
   and sent like any organizing change. The row then shows what the mail server confirmed,
   and a result the change takes out of the
   place it was found in, such as one deleted or reported as spam, leaves the open search

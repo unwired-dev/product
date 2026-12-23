@@ -67,9 +67,10 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
   // Only a body read through the vault's device check can reach Unwired's server.
   private(set) var checkedBodyReads = 0
   func exportSnapshot() throws -> (address: String, snapshot: MailboxDocument) {
-    ("me@example.org", try read())
+    ("me@example.org", try stored())
   }
   func exportBody(id: String) -> String? { savedBodies[id] }
+  func evictBody(_ id: String) { savedBodies[id] = nil }
   func body(id: String, readOnly: Bool) async throws -> String? {
     checkedBodyReads += 1
     let action = onBody
@@ -80,7 +81,7 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
   func cache(_ document: String, id: String, protectedIDs: [String], revision: MailboxRevision)
     throws(MailboxFailure)
   {
-    guard try revision == read().revision else { throw .conflict }
+    guard try revision == stored().revision else { throw .conflict }
     admissions.append(protectedIDs)
     savedBodies[id] = document
   }
@@ -167,7 +168,14 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
   private var superseded: MailboxDocument?
   func returnOnce(_ stale: MailboxDocument) { superseded = stale }
 
-  func read() throws(MailboxFailure) -> MailboxDocument {
+  private var onRead: (@Sendable () async -> Void)?
+  func beforeRead(_ action: (@Sendable () async -> Void)?) { onRead = action }
+  func read() async throws(MailboxFailure) -> MailboxDocument {
+    await onRead?()
+    return try stored()
+  }
+
+  private func stored() throws(MailboxFailure) -> MailboxDocument {
     if Task.isCancelled { throw .cancelled }
     mailboxReads += 1
     guard !locked else { throw .locked }
@@ -204,14 +212,14 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
     let action = onCommit
     onCommit = nil
     await action?()
-    guard try expectedRevision == read().revision else { throw .conflict }
+    guard try expectedRevision == stored().revision else { throw .conflict }
     if rejectCommit {
       rejectCommit = false
       throw .unavailable
     }
     self.document = document
     revision += 1
-    return try read().revision
+    return try stored().revision
   }
 
   func commit(
@@ -248,6 +256,13 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
 
   private var onSearch: (@Sendable () async -> Void)?
   func beforeSearchReply(_ action: @Sendable @escaping () async -> Void) { onSearch = action }
+  /// The searches sent here, as Gmail received them.
+  private(set) var searches = [String]()
+  private var searchFailure: MailboxFailure?
+  func failSearch(_ failure: MailboxFailure?) { searchFailure = failure }
+  // By default Gmail finds every message and offers another page.
+  private var matches: (ids: [String], more: Bool)?
+  func find(_ ids: [String], more: Bool = false) { matches = (ids, more) }
 
   private var onReply: (@Sendable () async -> Void)?
   func beforeReply(_ action: @Sendable @escaping () async -> Void) { onReply = action }
@@ -304,8 +319,20 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
       }
       return json(["id": id, "threadId": id, "labelIds": added])
     case .search(let text):
-      guard text == "invoice" || text == "is:unread" else { throw .invalidated }
+      searches.append(text)
+      guard
+        matches != nil
+          || ["invoice", "is:unread"].contains(text.trimmingCharacters(in: .whitespaces))
+      else { throw .invalidated }
+      // Failing, or finding other mail, is decided when the request arrives.
+      let failure = searchFailure, matches = matches
       await onSearch?()
+      if let failure { throw failure }
+      if let matches {
+        var reply: [String: Any] = ["messages": matches.ids.map { ["id": $0] }]
+        if matches.more { reply["nextPageToken"] = "more" }
+        return json(reply)
+      }
       return json(["messages": labels.keys.map { ["id": $0] }, "nextPageToken": "more"])
     case .body(let message, let part):
       guard message.scope == scope else { throw .invalidated }
