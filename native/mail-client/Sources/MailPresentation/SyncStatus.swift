@@ -127,6 +127,14 @@ struct SyncRow: Identifiable {
   }
 }
 
+extension [SyncRow] {
+  /// When all of them were last up to date, once each has been.
+  var updated: Date? {
+    let dates = compactMap(\.coverage.synchronizedAt)
+    return dates.count == count ? dates.min() : nil
+  }
+}
+
 extension InboxModel {
   /// The shown connections, in the list's order.
   func syncRows(_ connections: [InboxConnection]) -> [SyncRow] {
@@ -439,11 +447,8 @@ struct SyncDetails: View {
       if paused { return catalog.text("syncStatus.pausedFooter_mac") }
       let keys = (updated: "syncStatus.updatedAt", never: "syncStatus.refresh")
     #endif
-    // When all of them were last up to date.
-    guard let oldest = rows.compactMap(\.coverage.synchronizedAt).min() else {
-      return catalog.text(keys.never)
-    }
-    return catalog.text(keys.updated, values: ["time": catalog.clock(oldest)])
+    guard let updated = rows.updated else { return catalog.text(keys.never) }
+    return catalog.text(keys.updated, values: ["time": catalog.clock(updated)])
   }
 }
 

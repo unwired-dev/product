@@ -565,9 +565,11 @@ import SwiftUI
         mobile.update(self)
       #endif
       guard let current else { return }
-      // A replaced runtime has not taken over delivery and history yet.
-      if active, !current.active { await current.resumeDelivery(foreground: true) }
+      // A replaced runtime has not taken over delivery and the other mailboxes' history yet.
+      let replaced = active && !current.active
+      if replaced { await current.resumeDelivery(foreground: true) }
       await current.retry(id, automatic: automatic)
+      if replaced, active, current === refresh { current.observe() }
     }
 
     func deliver() async -> Bool {

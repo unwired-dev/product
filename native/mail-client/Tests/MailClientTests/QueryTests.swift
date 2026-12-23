@@ -700,12 +700,14 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
 
   let store = Gmail(count: 1)
   let worker = MailboxWorker(mailbox: store, profile: "personal")
-  func status(_ change: (inout MailboxProjection.Coverage) -> Void) -> String {
+  func row(_ change: (inout MailboxProjection.Coverage) -> Void) -> SyncRow {
     var coverage = MailboxProjection.Coverage(scope: store.scope)
     change(&coverage)
     let connection = InboxConnection(address: "mara@novak.cz", worker: worker) {}
     return SyncRow(connection: connection, coverage: coverage, sync: coverage.sync)
-      .status(catalog, brief: true) { _ in "just now" }
+  }
+  func status(_ change: (inout MailboxProjection.Coverage) -> Void) -> String {
+    row(change).status(catalog, brief: true) { _ in "just now" }
   }
   #expect(
     status { $0.syncFailure = .gmailLimit(until: deadline) }
@@ -722,6 +724,11 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
       $0.total = 19500
     } == "Downloading history · \(catalog.number(12480)) of \(catalog.number(19500)) messages")
   #expect(status { $0.synchronizedAt = until } == "Up to date · just now")
+  // One mailbox that was never up to date leaves no time for all of them.
+  let early = row { $0.synchronizedAt = until.addingTimeInterval(-60) }
+  let late = row { $0.synchronizedAt = until }
+  #expect([late, early].updated == until.addingTimeInterval(-60))
+  #expect([late, row { $0.syncFailure = .unavailable }].updated == nil)
   // A refused grant offers authorization, also when a folder failed in the same pass.
   var refused = MailboxProjection.Coverage(scope: store.scope)
   refused.failedFolders = ["Label_1"]
