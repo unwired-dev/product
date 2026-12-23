@@ -155,6 +155,7 @@ extension InterfaceCatalog {
             .disabled(blocked || !model.canUndo)
             .foregroundStyle(scheme == .light ? colors.ink : colors.primary)
             // The explicit colour would hide the system's disabled dimming.
+            // Not while an edited search opens, which would flicker at every letter.
             .opacity(blocked ? 0.4 : 1)
         }
         .fontWeight(.semibold).padding(.leading, MailSpacing.l).padding(.trailing, MailSpacing.xl)
