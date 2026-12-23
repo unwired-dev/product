@@ -592,7 +592,8 @@ form accessories, keyboards, status bar).
   with Private Cloud" with the `cloud` symbol, Expand, which opens the full composer
   with the same text, and Send. A missing fact is a bracketed blank that a tap or click
   selects. Send is available only once the whole reply shows and every blank is
-  filled. When the reply starts below the edge, a Reply ready bar shows its first
+  filled. A reply taller than the reader keeps Send unavailable and is
+  sent from the full composer, through Expand. When the reply starts below the edge, a Reply ready bar shows its first
   words and goes to it. The bar has no Send. On iPhone it takes the place of Reply
   and New Message.
   The bar turns into the reply as the Thread scrolls
