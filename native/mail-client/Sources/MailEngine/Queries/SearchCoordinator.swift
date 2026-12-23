@@ -585,13 +585,14 @@ public actor SearchCoordinator {
   }
 
   /// A reader command names the change offered when the person chose it. An automatic read
-  /// may have made that same change while the command waited for the mailbox.
+  /// may have made that same change while the command waited for the mailbox. `unread` is the state
+  /// a menu offered it for, when `row` can be newer.
   package func apply(
     _ action: Action, to row: MailboxProjection.Row, removed: MailboxSelection.Role?,
-    reportSpamFailure: @Sendable @escaping () -> Void
+    unread: Bool? = nil, reportSpamFailure: @Sendable @escaping () -> Void
   ) async throws -> Outcome {
     if action == .toggleRead, let latest = current.row(row.id),
-      latest.message.unread != row.message.unread
+      latest.message.unread != unread ?? row.message.unread
     {
       return Outcome()
     }

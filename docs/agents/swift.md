@@ -90,7 +90,9 @@ before the next UI update, durable write or provider request.
 The user sees a read message and chooses **Mark as Unread**. If the
 automatic read then rolls back, a queued toggle can reverse the user's
 choice ([#4491](https://github.com/unwired-dev/product/issues/4491)).
-Combine two techniques from [ReadOnOpenTests](../../native/mail-client/Tests/MailClientTests/ReadOnOpenTests.swift).
+`markAsUnreadOutlivesTheReadItReverses` in
+[ReadOnOpenTests](../../native/mail-client/Tests/MailClientTests/ReadOnOpenTests.swift)
+combines two techniques.
 
 1. Use a fresh [Gmail](../../native/mail-client/Tests/MailClientTests/GmailTests.swift)
    fixture. Hold the first write with `duringWrite` and arrange a single
@@ -105,16 +107,15 @@ Combine two techniques from [ReadOnOpenTests](../../native/mail-client/Tests/Mai
 4. Repeat with the first write accepted. The explicit action now needs a
    second write to reach the same final state.
 
-After [setup](#build-and-test-fast), run the two existing examples from
-the repository root. They cover the gate and refusal separately. Include
-the new regression's name in the filter when testing the combined case.
+After [setup](#build-and-test-fast), run it from the repository root with
+the two examples that cover the gate and the refusal separately.
 Check the names in the results. Swift can exit successfully with
 `No matching test cases were run`.
 
 ```sh
 mise exec -- zsh scripts/with-native-build-lock.zsh swift test \
   --package-path native/mail-client --force-resolved-versions \
-  --filter 'reselectingKeepsMarkAsUnread|refusedReadKeepsTheNoticeAndUndo'
+  --filter 'markAsUnreadOutlivesTheReadItReverses|reselectingKeepsMarkAsUnread|refusedReadKeepsTheNoticeAndUndo'
 ```
 
 ### Choose the fixture for the risk

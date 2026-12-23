@@ -263,6 +263,9 @@
     public func restore(_ id: MailboxProjection.ID, from role: MailboxSelection.Role) {
       model.change(.restore, id, removed: role) { [catalog] in announceRestore(catalog) }
     }
+    public func toggleRead(_ id: MailboxProjection.ID, unread: Bool) {
+      model.change(.toggleRead, id, unread: unread)
+    }
     public var pinned: Bool { model.selected.map(isPinned) ?? false }
     func isPinned(_ row: MailboxProjection.Row) -> Bool { pins?.contains(row.pin) == true }
     // Archive removes INBOX in Gmail. It is not a user label.
