@@ -271,6 +271,10 @@ struct SidebarList<Profile: View, Outbox: View>: View {
         // An address shrinks to a line of its own before it breaks.
         Text(title).lineLimit(type.isAccessibilitySize ? 2 : 1).truncationMode(.middle)
           .minimumScaleFactor(type.isAccessibilitySize ? 0.6 : 1)
+          // The frames' line height for an address of two lines.
+          .lineHeight(
+            touch && largest == .accessibility1 && type.isAccessibilitySize
+              ? .multiple(factor: 27 / 23) : nil)
         Spacer(minLength: 0)
         Image(systemName: hidden ? "chevron.right" : "chevron.down")
           .font(.system(size: touch ? 8 * scale : 10)).frame(width: touch ? nil : 12)

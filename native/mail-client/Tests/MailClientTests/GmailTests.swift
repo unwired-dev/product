@@ -229,7 +229,7 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
   func expireToken() { rejectToken = true }
   func failWrites(_ count: Int) { failures = count }
   func loseReply() { lost = true }
-  func recreate() { destination = "Label_3" }
+  func recreate(as id: String = "Label_3") { destination = id }
   func expire() { expired = head; head += 1 }
   func state(_ id: String) -> [String] { labels[id] ?? [] }
   func change(_ ids: [String], to value: [String]?, event: String) {

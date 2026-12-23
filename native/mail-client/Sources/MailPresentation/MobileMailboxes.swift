@@ -44,6 +44,7 @@
       .navigationBarTitleDisplayMode(
         UIDevice.current.userInterfaceIdiom == .phone ? .large : .inline
       )
+      .toolbarBackground(colors.barTint, for: .navigationBar)
       .toolbar {
         if UIDevice.current.userInterfaceIdiom == .pad {
           ToolbarItem(placement: .principal) { CommandInput(scene: scene) }
@@ -144,6 +145,7 @@
   struct MobileSidebar: View {
     @Bindable var scene: MobileScene
     let hide: () -> Void
+    @State private var scrolled = false
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
@@ -166,6 +168,12 @@
           .dynamicTypeSize(.large)
           .frame(maxWidth: .infinity, alignment: .trailing)
           .padding(.top, 14).padding(.bottom, 2).padding(.horizontal, inset)
+          .background((scrolled ? colors.barTint : .clear).ignoresSafeArea())
+        }
+        .onScrollGeometryChange(for: Bool.self) {
+          $0.contentOffset.y + $0.contentInsets.top > 1
+        } action: {
+          scrolled = $1
         }
         VStack(alignment: .leading, spacing: 0) {
           colors.separator.frame(height: 1).padding(.top, MailSpacing.xs).padding(.bottom, 3)

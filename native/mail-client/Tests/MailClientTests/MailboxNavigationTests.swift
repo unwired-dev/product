@@ -451,6 +451,54 @@
       #expect(await worker.published?.views?.first?.checkpoint != nil)
     }
 
+    @Test func aRefusedFirstReadOfMicrosoftTrashIsNotRepeated() async throws {
+      let store = try Outlook()
+      defer { Task { await store.close() } }
+      try await MailboxWorker(mailbox: store, profile: "personal").refresh(
+        allowBackfill: { false })
+      let worker = MailboxWorker(mailbox: store, profile: "personal")
+      let inbox = try await worker.open(profile: "personal")
+      await worker.retainUnified(.trash, in: inbox)
+      let before = await store.urls.count
+      await store.raceRead("deleteditems/messages") { throw MailboxFailure.unavailable }
+      try await worker.openView(.unified(.trash), in: inbox)
+      let reads = await store.urls.dropFirst(before).filter {
+        $0.contains("('inbox')/messages/delta")
+      }
+      #expect(reads.count == 1)
+      #expect(await worker.published?.views?.first?.checkpoint == nil)
+    }
+
+    @Test func aRemovedLabelThatReturnsLeavesTheInboxListed() async throws {
+      let store = Gmail(count: 2)
+      await store.change(["1"], to: ["INBOX", "Label_1"], event: "labelsAdded")
+      let worker = await store.worker()
+      try await worker.refresh(allowBackfill: { false })
+      let mobile = scene([worker])
+      mobile.navigate(.list(.mailbox(store.scope, folder: "Label_1")))
+      let watch = Task { await mobile.observe() }
+      try await waitUntil { mobile.inbox.snapshot?.rows.count == 1 }
+      mobile.inbox.select(mobile.inbox.snapshot?.rows.first?.id)
+      let listing = mobile.listing
+      await store.recreate()
+      try await worker.refresh(allowBackfill: { false })
+      try await waitUntil { mobile.destination == .mailbox(store.scope, folder: nil) }
+      // The window reads again when what it lists changes.
+      #expect(mobile.listing != listing)
+      watch.cancel()
+      await watch.value
+      let inbox = Task { await mobile.observe() }
+      defer { inbox.cancel() }
+      try await waitUntil { mobile.inbox.selection?.message == "1" }
+      await store.recreate(as: "Label_1")
+      try await worker.refresh(allowBackfill: { false })
+      try await waitUntil {
+        await worker.published?.labels?.contains { $0.id == "Label_1" } == true
+      }
+      try await Task.sleep(for: .milliseconds(100))
+      #expect(mobile.inbox.snapshot?.rows.count == 2)
+    }
+
     @Test func aRefusedSearchForMicrosoftTrashIsReported() async throws {
       let store = try Outlook()
       defer { Task { await store.close() } }

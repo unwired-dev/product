@@ -1083,12 +1083,10 @@ decides for what cannot be customized in a provided control:
   connections it leaves out ([#4570](https://github.com/unwired-dev/product/issues/4570)). Drafts has no
   badge, because the Swift clients do not yet count the Drafts that need attention. The system's
   navigation bar places iPhone's Settings button 4pt and its Large Title 17pt higher than the frames
-  and draws the gear at its own size. Once the list scrolls, the system draws the bar behind the
-  title, and iPad's panel title bar, in its own glass: about `#FFFFFF` in Light and `#282828` in
-  Dark, for the frames' `#F7F7F7` and `#1A1A1A`, and iPhone's inline title 4pt higher. At
+  and draws the gear at its own size, and once the list scrolls its inline title 4pt higher. At
   the largest text sizes the iPad panel's text stops at the system's third accessibility step, 36pt
-  in 51pt rows where the frames draw 35pt in 50pt rows, and its counts at the second, 30pt for the frames' 27pt. A mailbox's address there takes the system's
-  29pt lines for the frames' 27pt, so its header is about 3pt taller.
+  in 51pt rows where the frames draw 35pt in 50pt rows, and its counts at the second, 30pt for the
+  frames' 27pt.
 - **iPhone Settings Row symbols:** the frames resize each row's symbol instance
   into the same 22.5 × 16.3pt box, stretching it wider and shorter than its
   artwork (`at` 19 × 19.5pt, `bell` 18 × 19pt). The app keeps the symbols'
@@ -1097,7 +1095,7 @@ decides for what cannot be customized in a provided control:
   ([#2783](https://github.com/unwired-dev/product/issues/2783)). Mailboxes'
   rows are Settings Rows too, such as a Saved Search's `magnifyingglass`
   ([#3907](https://github.com/unwired-dev/product/issues/3907)). There the frames also draw
-  the `pin` about 3pt shorter than the app
+  the `pin` about 3pt shorter than the app and the `archivebox` about 3pt taller
   ([#845](https://github.com/unwired-dev/product/issues/845)).
 - **Mac quiet push buttons:** AppKit draws a quiet push button's bezel, such as
   Try Again and Close on a Writing tools card, with a slightly stronger tint than the frames'

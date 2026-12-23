@@ -1866,7 +1866,9 @@ extension MailboxWorker {
     }
     guard let label = try await selectView(view, in: inbox) else { return }
     // That synchronization also reads the folder, unless it passed its views too early.
-    if discovered, try await !needsReading(label) { return }
+    if discovered {
+      guard !failedFolders.contains(label), try await needsReading(label) else { return }
+    }
     if automatic {
       guard reportedFailure == nil, !paused, failedFolders.isEmpty,
         try await needsReading(label)

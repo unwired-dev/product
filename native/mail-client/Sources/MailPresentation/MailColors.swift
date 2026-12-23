@@ -21,6 +21,8 @@ public nonisolated struct MailColors {
   public var panel: Color { token(0xF8F8F8, 0x1A1A1A) }
   /// The Mac sidebars' panel. Dark backs the glass, so secondary text keeps its contrast.
   var macSidebar: Color { token(0xF8F8F8, 0x2A2A2C).opacity(scheme == .light ? 1 : 0.92) }
+  /// Over the system's glass behind a scrolled title, which is lighter than the frames' bar.
+  var barTint: Color { .black.opacity(scheme == .light ? 0.03 : 0.35) }
   /// Around a sidebar's inset panel, and along the inside of its top and bottom edges.
   var sidebarRim: Color { .black.opacity(scheme == .light ? 0.155 : 0.56) }
   var sidebarHighlight: Color { .white.opacity(scheme == .light ? 1 : 0.015) }
