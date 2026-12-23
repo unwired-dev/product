@@ -56,7 +56,7 @@ FileUtils.cp(File.join(root, 'Package.resolved'), 'StorageProbe.xcodeproj/projec
 Dir.glob(File.join(root, 'Tests/PrivateInboxTests/*.swift')).each do |file|
   tests.add_file_references([project.main_group.new_file(file)])
 end
-%w[MailboxAdapterTests SessionTests SyncTests DraftRepositoryTests GmailBetaTests].each do |name|
+%w[MailboxAdapterTests SessionTests SyncTests DraftRepositoryTests GmailBetaTests HistoryTests].each do |name|
   tests.add_file_references([project.main_group.new_file(File.join(root, "integration/#{name}.swift"))])
 end
 [host, tests].each do |target|

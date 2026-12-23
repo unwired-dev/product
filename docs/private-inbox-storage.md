@@ -780,6 +780,12 @@ UNWIRED_DEVELOPMENT_TEAM='<your team>' \
 mise exec -- zsh native/private-inbox/integration/test.zsh macos
 ```
 
+Its [history test](../native/private-inbox/integration/HistoryTests.swift) runs the
+Swift engine and Apple adapters over that store. Controlled Gmail, Microsoft and
+IMAP connections of 2,000 messages each stop partway through Historical Metadata
+Backfill. After reopening, every connection resumes at its saved page and drops
+the 200 messages that left meanwhile.
+
 The Mac probe also requires a profile for `dev.unwired.storage-probe.StorageHost`.
 Automatic signing only selects Xcode-managed profiles; for a profile created in
 the developer portal, set `UNWIRED_STORAGE_PROFILE` to its installed file's path.

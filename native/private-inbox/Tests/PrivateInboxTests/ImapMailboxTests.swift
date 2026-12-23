@@ -27,6 +27,9 @@ final class ControlledImap: ImapProvider, @unchecked Sendable {
       listIds: [])
   ]
 
+  // The Inbox. A test replaces it to serve a longer history or to expunge messages.
+  var inbox = ControlledImap.messages
+
   func requests() -> [(String, String)] {
     lock.withLock { calls }
   }
@@ -48,7 +51,8 @@ final class ControlledImap: ImapProvider, @unchecked Sendable {
   func sessions() -> [ControlledImapSession] { lock.withLock { opened } }
   func open(_ account: ImapAccount, password: String) async throws -> any ImapSession {
     try record("open", password)
-    let session = ControlledImapSession(hold: holdFolders, sentFolder: sentFolder, didMove: didMove)
+    let session = ControlledImapSession(
+      hold: holdFolders, sentFolder: sentFolder, inbox: inbox, didMove: didMove)
     lock.withLock { opened.append(session) }
     return session
   }
@@ -63,9 +67,14 @@ final class ControlledImap: ImapProvider, @unchecked Sendable {
     -> ImapHistoryPage
   {
     try record("history \(request.folder) \(request.below ?? 0)", password)
+    let range = inbox.filter { $0.uid >= request.above && $0.uid < request.below ?? .max }
+      .sorted { $0.uid > $1.uid }
+    let page = Array(range.prefix(request.limit))
+    let present = Set(inbox.map(\.uid))
     return ImapHistoryPage(
-      uidValidity: 7, uidNext: 12, total: Self.messages.count, messages: Self.messages, below: 1,
-      present: request.known)
+      uidValidity: 7, uidNext: (inbox.map(\.uid).max() ?? 0) + 1, total: inbox.count,
+      messages: page, below: page.count < range.count ? page.last?.uid ?? 1 : request.above,
+      present: request.known.filter(present.contains))
   }
   func headers(
     _ account: ImapAccount, password: String, folder: String, uidValidity: UInt32, uids: [UInt32]
@@ -89,12 +98,15 @@ final class ControlledImapSession: ImapSession, @unchecked Sendable {
   private var ended = false
   private var issued: [String] = []
   private let sentFolder: Bool
+  private let inbox: [ImapEnvelope]
   private let didMove: (@MainActor @Sendable () throws -> Void)?
   init(
-    hold: Bool, sentFolder: Bool = false, didMove: (@MainActor @Sendable () throws -> Void)? = nil
+    hold: Bool, sentFolder: Bool = false, inbox: [ImapEnvelope] = ControlledImap.messages,
+    didMove: (@MainActor @Sendable () throws -> Void)? = nil
   ) {
     self.hold = hold
     self.sentFolder = sentFolder
+    self.inbox = inbox.sorted { $0.uid > $1.uid }
     self.didMove = didMove
   }
 
@@ -110,10 +122,16 @@ final class ControlledImapSession: ImapSession, @unchecked Sendable {
   }
   func capabilities() async throws -> [String] { ["IMAP4rev1", "MOVE"] }
   func examine(_ folder: String) async throws -> ImapSelection {
-    ImapSelection(uidValidity: 7, uidNext: 12, messages: ControlledImap.messages.count)
+    ImapSelection(uidValidity: 7, uidNext: (inbox.first?.uid ?? 0) + 1, messages: inbox.count)
   }
   func envelopes(_ read: ImapEnvelopeRead) async throws -> [ImapEnvelope] {
-    ControlledImap.messages
+    switch read {
+    case .uids(let uids): return inbox.filter { uids.contains($0.uid) }
+    case .from(let uid):
+      let arrivals = inbox.filter { $0.uid >= uid }
+      return arrivals.isEmpty ? Array(inbox.prefix(1)) : arrivals
+    case .newest(let count, _): return Array(inbox.prefix(count))
+    }
   }
   // Messages appended, in order; a Message-ID search counts the appended copies that carry it.
   private var stored: [Data] = []
@@ -148,7 +166,8 @@ final class ControlledImapSession: ImapSession, @unchecked Sendable {
   }
   func flags(_ uids: [UInt32]) async throws -> [UInt32: [String]] {
     command("flags \(uids)")
-    return [uids[0]: ["\\Seen"]]
+    let present = inbox.map(\.uid).filter(uids.contains)
+    return Dictionary(uniqueKeysWithValues: present.map { ($0, ["\\Seen"]) })
   }
   func store(_ uid: UInt32, flag: ImapStoredFlag, set: Bool) async throws {
     command("store \(uid) \(flag.rawValue) \(set)")
