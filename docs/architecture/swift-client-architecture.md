@@ -871,9 +871,11 @@ and `pause()` on expiry. Keep this lifetime independent of window subscriptions.
 Each queued retry waits 30 seconds or until activation. One message’s timer
 cannot shorten another’s delay or repeat an inconclusive Sent check.
 The processor rechecks verified mailbox access before requesting the opaque
-Convex claim. The vault rechecks device trust, the Gmail grant and execution
-permission at submission. A lost claim reply repeats the claim. A durable
-handoff without a saved answer goes to [Sent reconciliation](../../native/mail-client/Sources/MailEngine/Delivery/DeliveryReconciler.swift).
+Convex claim. That check waits while a Draft sync or session command holds the
+registration, so contention does not skip its device revocation query. The
+vault rechecks device trust, the Gmail grant and execution permission at
+submission. A lost claim reply repeats the claim. A durable handoff without a
+saved answer goes to [Sent reconciliation](../../native/mail-client/Sources/MailEngine/Delivery/DeliveryReconciler.swift).
 The same processor keeps a live answer in memory after a refused write and
 retries saving it without another submission. If the account releases that
 processor, its replacement can only reconcile the durable handoff. Saving

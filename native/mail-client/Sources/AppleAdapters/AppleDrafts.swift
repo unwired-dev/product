@@ -221,7 +221,8 @@ extension AppleDrafts: UnsubscribeOperations {
   }
 
   func verify(_ mailbox: DeliveryMailbox) async throws {
-    try session.beginCommand()
+    // Wait for a Draft sync's local read. Refusing instead would skip the revocation check.
+    await session.beginRestoration()
     defer { session.endCommand() }
     guard try sender(mailbox.connection) == mailbox else { throw DraftFailure.stale }
     let target = SessionMailbox(

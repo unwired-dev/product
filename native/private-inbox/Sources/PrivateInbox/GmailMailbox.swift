@@ -3,7 +3,7 @@ import Foundation
 // Registration changes and mailbox access must not undo one another across suspension.
 @MainActor public final class RegistrationOperationGate {
   private var active = false
-  private var waiting: [CheckedContinuation<Void, Never>] = []
+  private(set) var waiting: [CheckedContinuation<Void, Never>] = []
   public init() {}
 
   public func perform<Value>(_ operation: () async throws -> Value) async rethrows -> Value {

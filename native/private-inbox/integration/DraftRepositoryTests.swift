@@ -206,6 +206,41 @@ import Testing
   await #expect(throws: DraftFailure.stale) { try await survivor.bytes(for: complete) }
 }
 
+// A Draft sync's local read can hold the registration when the Outbox checks its sender.
+@Test @MainActor func deliveryCheckWaitsForTheRegistrationAndRemovesARevokedDevice() async throws {
+  let fixture = SyncFixture()
+  defer { fixture.cleanup() }
+  let (store, _, session) = fixture.device()
+  let vault = SessionVault(store)
+  let adapter = AppleSession(vault)
+  guard case .account(let signedIn) = try await session.signIn(.google) else {
+    Issue.record("Missing account")
+    return
+  }
+  _ = try await session.authorize(.gmail)
+  let connection = try #require(adapter.localMailboxes().connections.first).id
+  try store.markMailbox(connection.rawValue, access: "cached")
+  let delivery = try #require(
+    try adapter.drafts(account: signedIn.account) as? any DeliveryOperations)
+  let mailbox = try #require(try delivery.sender(connection))
+  fixture.backend.revoked.insert(try #require(try store.saved().product?.trustedDeviceId))
+
+  try adapter.beginCommand()
+  var finished = false
+  let check = Task {
+    defer { finished = true }
+    try await delivery.verify(mailbox)
+  }
+  // Release the registration only once the check waits for it, or gave up.
+  do {
+    defer { adapter.endCommand() }
+    try await waitUntil { !vault.gate.waiting.isEmpty || finished }
+    #expect(!finished)
+  }
+  await #expect(throws: SessionFailure.revoked) { try await check.value }
+  #expect(try store.load() == nil)
+}
+
 // Real encrypted document, device proof and credential renewal. Only Convex
 // and Gmail are synthetic. Move the durable deadline into the past on disk.
 @Test(arguments: [true, false]) @MainActor
@@ -232,7 +267,8 @@ func encryptedOutboxFencesExpiryAndRevocationDuringRenewal(cacheOnly: Bool) asyn
   let connection = try #require(adapter.localMailboxes().connections.first).id
   let device = try #require(try store.saved().product?.trustedDeviceId)
   let access = try adapter.drafts(account: account)
-  let repository = DraftRepository(access)
+  // An automatic sync could change the document or hold the gate while this test uses them.
+  let repository = DraftRepository(access, automaticSync: false)
   let outbox = try repository.outbox()
   var draft = Draft(connection: connection, from: google.address, updatedAt: 1)
   draft.to = try JSONDecoder().decode(
@@ -258,7 +294,9 @@ func encryptedOutboxFencesExpiryAndRevocationDuringRenewal(cacheOnly: Bool) asyn
   store.session = nil
   store.deliveryAllowed = { true }
   google.gmailRequests = []
-  let reopened = try DraftRepository(adapter.drafts(account: account)).outbox()
+  let reopened = try DraftRepository(
+    adapter.drafts(account: account), automaticSync: false
+  ).outbox()
   if cacheOnly {
     try store.markMailbox(connection.rawValue, access: "cached")
     fixture.backend.revoked.insert(device)
