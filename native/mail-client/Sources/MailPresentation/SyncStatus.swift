@@ -242,6 +242,10 @@ struct SyncCapsuleContent: View {
         }
         .padding(.top, 10).padding(.bottom, said.percent == nil ? 10 : MailSpacing.m)
         .contentShape(.rect)
+        #if os(iOS)
+          // One footnote line between its 10pt paddings.
+          .touchTarget(height: said.percent == nil ? 38 : 44)
+        #endif
       }
       .accessibilityLabel(said.label)
       .accessibilityHint(catalog.text("syncStatus.showDetails"))

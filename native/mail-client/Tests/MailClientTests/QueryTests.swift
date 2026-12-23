@@ -460,6 +460,68 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   #expect(await store.labelReads == reads)
 }
 
+@Test(.timeLimit(.minutes(1)), arguments: [false, true]) @MainActor
+func tryAgainKeepsItsOwnAttemptWhenItJoinsAutomaticWork(running: Bool) async throws {
+  let store = Gmail(count: 1)
+  let worker = MailboxWorker(mailbox: store, profile: "personal", now: { 0 })
+  try await worker.refresh()
+  let runtime = RefreshCoordinator(
+    outbox: DeliveryFixture().reopen(), workers: [worker],
+    hold: { _ in false }, release: {}, route: { _ in nil }, reconcile: { _ in })
+  defer { runtime.retire() }
+  let id = store.scope.connection.id
+  if !running {
+    // A wait that Gmail did not name refuses the automatic pass, and the person's pass runs.
+    await store.failLabels(.init(status: 429, body: ""))
+    #expect(await runtime.handleWake(.foreground) == .failed)
+    await store.failLabels(nil)
+  }
+  let (entered, enter) = AsyncStream.makeStream(of: Void.self)
+  let (gate, release) = AsyncStream.makeStream(of: Void.self)
+  defer { release.finish() }
+  if running {
+    await store.failLabels(.init(status: 503, body: ""))
+    await store.beforeLabels {
+      enter.yield()
+      for await _ in gate { break }
+    }
+  }
+  let reads = await store.labelReads
+  let wake = Task { await runtime.handleWake(.foreground) }
+  if running { for await _ in entered { break } }
+  let taps = (0..<2).map { _ in Task { await runtime.retry(id) } }
+  await Task.yield()
+  release.finish()
+  #expect(await wake.value == (running ? .failed : .synchronized))
+  for tap in taps { await tap.value }
+  #expect(await store.labelReads == reads + (running ? 2 : 1))
+}
+
+@Test(.timeLimit(.minutes(1))) @MainActor func aSecondTapJoinsTheFirstAttempt() async throws {
+  let store = Gmail(count: 1)
+  let runtime = RefreshCoordinator(
+    outbox: DeliveryFixture().reopen(), workers: [await store.worker()],
+    hold: { _ in false }, release: {}, route: { _ in nil }, reconcile: { _ in })
+  defer { runtime.retire() }
+  let id = store.scope.connection.id
+  await store.failLabels(.init(status: 503, body: ""))
+  let (entered, enter) = AsyncStream.makeStream(of: Void.self)
+  let (gate, release) = AsyncStream.makeStream(of: Void.self)
+  defer { release.finish() }
+  await store.beforeLabels {
+    enter.yield()
+    for await _ in gate { break }
+  }
+  let first = Task { await runtime.retry(id) }
+  for await _ in entered { break }
+  let second = Task { await runtime.retry(id) }
+  await Task.yield()
+  release.finish()
+  await first.value
+  await second.value
+  #expect(await store.labelReads == 1)
+}
+
 @Test(.timeLimit(.minutes(1))) @MainActor func tryAgainLeavesOtherConnectionsAlone() async throws {
   let store = Gmail(count: 1), other = Gmail(count: 150)
   let workers = [await store.worker(), await other.worker()]

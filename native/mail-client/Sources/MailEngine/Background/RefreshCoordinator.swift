@@ -29,6 +29,8 @@ import MailDomain
   private var running = [MailboxScope.Connection.ID: Task<Result, Never>]()
   private enum Signal { case push(String), idle }
   private var pendingSignal = [MailboxScope.Connection.ID: Signal]()
+  // A person's attempts that no pass has started yet.
+  private var requested = Set<MailboxScope.Connection.ID>()
   private enum Observation: Hashable {
     case idle(MailboxScope.Connection.ID), backfill(MailboxScope.Connection.ID)
   }
@@ -242,12 +244,13 @@ import MailDomain
     let id = scope.connection.id
     // A provider signal can follow the last committed page. Polls just join the pass.
     if let signal { pendingSignal[id] = signal }
+    if manual { requested.insert(id) }
     if let task = running[id] { return task }
-    var manual = manual
     let task = Task<Result, Never> {
       defer {
         running[id] = nil
         pendingSignal[id] = nil
+        requested.remove(id)
         progress[id]?.refreshing = false
       }
       repeat {
@@ -260,16 +263,18 @@ import MailDomain
         status.syncFailure = nil
         progress[id] = status
         // A signal's later pass is automatic work again.
-        defer { manual = false }
+        let manual = requested.remove(id) != nil
         do {
           try await worker.scheduledRefresh(manual: manual)
+          requested.remove(id)
         } catch {
-          if pendingSignal[id] == nil {
+          // A person who joined an automatic pass that failed still gets their own attempt.
+          if pendingSignal[id] == nil, manual || !requested.contains(id) {
             progress[id]?.syncFailure = error as? MailboxFailure ?? .unavailable
             return .failed
           }
         }
-      } while pendingSignal[id] != nil
+      } while pendingSignal[id] != nil || requested.contains(id)
       return .synchronized
     }
     running[id] = task

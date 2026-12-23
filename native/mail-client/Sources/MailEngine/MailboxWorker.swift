@@ -173,6 +173,7 @@ public actor MailboxWorker {
     prepared: Pending? = nil, _ operation: @Sendable (GmailReader) async throws -> Value
   ) async throws -> Value {
     let reader: GmailReader
+    let previous = gmailPause?.id
     do {
       try checkGmailLimit(automatic: true)
       reader = try gmail
@@ -187,7 +188,6 @@ public actor MailboxWorker {
       }
       throw error
     }
-    let previous = gmailPause?.id
     let retryingAuthorization = syncFailure == .authorizationRequired
     do {
       let value = try await operation(reader)
@@ -1226,8 +1226,9 @@ public actor MailboxWorker {
   }
 
   private func synchronize(automatic: Bool = false) async throws {
-    try checkGmailLimit(automatic: automatic)
+    // Read before the check, so this pass never ends a wait that starts after it.
     let previous = gmailPause?.id
+    try checkGmailLimit(automatic: automatic)
     await loadCategories(beginning: timestamp())
     do { try await synchronizeMailbox() } catch MailboxFailure.gmailLimit(let until) {
       pauseGmail(until: until)
@@ -1321,8 +1322,8 @@ public actor MailboxWorker {
   }
 
   private func backfill() async throws -> Bool {
-    try checkGmailLimit(automatic: true)
     let previous = gmailPause?.id
+    try checkGmailLimit(automatic: true)
     do {
       let more = try await download()
       endGmailPause(previous)

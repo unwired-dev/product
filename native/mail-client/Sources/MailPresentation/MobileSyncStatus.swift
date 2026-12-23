@@ -151,6 +151,7 @@
         .frame(minHeight: compact ? 48 : 40)
         .syncGlass(colors)
         .contentShape(.capsule)
+        .touchTarget(height: compact ? 48 : 40)
       }
       .buttonStyle(.plain)
       .accessibilityLabel(said.spoken(scene.catalog))

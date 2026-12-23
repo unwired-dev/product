@@ -65,6 +65,7 @@
         await store.failListing("Label_2")
         let window = try window(worker, folder: "Label_2")
         let watch = Task { await window.observe() }
+        defer { watch.cancel() }
         try await waitUntil { window.failedFolders[id] == ["Label_2"] }
         watch.cancel()
         await watch.value
@@ -85,6 +86,7 @@
           restoring: MacPlace(
             profile: "personal", view: .init(mailbox: id, folder: "Label_2"), selected: nil)))
       let watch = Task { await inbox.observe() }
+      defer { watch.cancel() }
       try await waitUntil { try await worker.read().1.views?.first?.label == "Label_2" }
       try await Task.sleep(for: .milliseconds(200))
       #expect(await store.labelReads == reads)
