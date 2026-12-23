@@ -115,7 +115,7 @@ import Observation
         do {
           try await window.recover(change, action)
         } catch is MailboxWorker.RecoveryRefused {
-          notices.rejected.insert(change.scope)
+          notices.reject(change.scope)
         } catch {
           // A failed retry publishes its own notice. A stale command may already
           // have settled in another window.
@@ -678,7 +678,12 @@ import Observation
         let outcome = try await change(window)
         guard self.window === window else { return }
         if action == .toggleRead {
-          if outcome.changed == 0 && outcome.failures.isEmpty { return await refresh(window) }
+          if outcome.changed == 0 && outcome.failures.isEmpty {
+            // The read also sent what waited before it, so an earlier change can have lost its Undo.
+            let ready = await window.canUndo()
+            if self.window === window { archived = ready }
+            return
+          }
           acknowledge()
         }
         // Undo still belongs to the last change that went through.
