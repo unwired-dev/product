@@ -1223,7 +1223,7 @@ struct MailWindow<Document: View, Settings: View>: View {
               catalog.text(message.unread ? "message.markRead" : "message.markUnread"),
               systemImage: "envelope"
             ) {
-              model.change(.toggleRead, row.id)
+              model.toggleRead(row.id, unread: message.unread)
             }
           }
           if model.snapshot?.canTrash(row) == true {

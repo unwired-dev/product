@@ -734,7 +734,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
             group, text(unread ? "message.markRead" : "message.markUnread"),
             unread ? "envelope" : "envelope.badge", "⇧⌘U"
           ) {
-            inbox.change(.toggleRead, target)
+            inbox.toggleRead(target, unread: unread)
           }
         }
         let coveringReader =

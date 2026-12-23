@@ -135,7 +135,7 @@ import Observation
                 row.message.unread ? "message.markRead" : "message.markUnread"),
               systemImage: row.message.unread ? "envelope" : "envelope.badge"
             ) {
-              scene.inbox.change(.toggleRead, row.id)
+              scene.inbox.toggleRead(row.id, unread: row.message.unread)
             }
           }
           if scene.inbox.canSpam(row) {

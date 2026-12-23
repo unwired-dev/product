@@ -604,6 +604,13 @@ import Observation
     }
   }
 
+  /// `unread` is the state the command was offered for, which can change under an open menu. The
+  /// message is then already as the person asked.
+  func toggleRead(_ id: MailboxProjection.ID, unread: Bool) {
+    guard snapshot?.row(id)?.message.unread == unread else { return }
+    change(.toggleRead, id)
+  }
+
   /// The selected message's own folders or labels that it can move to.
   var destinations: [GmailLabel] {
     guard canChange, let selected else { return [] }
