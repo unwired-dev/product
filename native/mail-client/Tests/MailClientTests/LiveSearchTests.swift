@@ -591,20 +591,21 @@ private final class TypingPause: Sendable {
     let query = "from:pat after:2026/01/01 status before:2026-02-30"
     let observing = Task { await model.observe(profile: "personal", query: query) }
     defer { observing.cancel() }
-    func folders() -> Set<String> {
-      Set(model.snapshot?.online.map(\.message.imapFolder) ?? [])
+    func finds(_ folders: Set<String>) -> Bool {
+      model.snapshot?.coverage.first?.server == .complete
+        && Set(model.snapshot?.online.map(\.message.imapFolder) ?? []) == folders
     }
-    try await waitUntil { folders() == ["INBOX", "Filed", "Saved"] }
+    try await waitUntil { finds(["INBOX", "Filed", "Saved"]) }
     await store.expungeSource()
     try await worker.refresh()
-    try await waitUntil { !folders().contains("INBOX") }
+    try await waitUntil { finds(["Filed", "Saved"]) }
     await store.removeArchive()
     try await worker.refresh()
-    try await waitUntil { !folders().contains("Saved") }
+    try await waitUntil { finds(["Filed"]) }
     // A deleted folder that has children stays in the list, but nothing can open it.
     await store.markFiled(as: "\\Noselect")
     try await worker.refresh()
-    try await waitUntil { !folders().contains("Filed") }
+    try await waitUntil { finds([]) }
   }
 
   @Test func aMatchWhoseSavedBodyIsEvictedStaysInTheSearch() async throws {
@@ -1158,7 +1159,7 @@ private final class TypingPause: Sendable {
       try await waitUntil { retried }
     }
 
-    // Its opened view or its history finds the folder gone. Neither names the mail that was there.
+    // A window that shows the folder, or its history, finds it gone. Neither names its mail.
     @Test(arguments: [true, false])
     func aMatchLeavesWithItsRemovedFolder(opened: Bool) async throws {
       let store = try Outlook()
@@ -1166,26 +1167,20 @@ private final class TypingPause: Sendable {
       try await store.command("move")
       let worker = MailboxWorker(mailbox: store, profile: "personal")
       try await worker.refresh()
-      if opened {
-        _ = try await worker.folder("ARCHIVE", in: try await worker.open(profile: "personal"))
-      }
+      let window = try await worker.open(profile: "personal")
+      if opened { try await worker.openView(.unified(.archive), in: window) }
       while try await worker.backfillStep() {}
       let model = InboxModel(workers: [worker])
       let observing = Task { await model.observe(profile: "personal", query: "Itinerary") }
       defer { observing.cancel() }
       try await waitUntil { model.snapshot?.online.map(\.message.labels.first) == ["ARCHIVE"] }
       try await store.command("purgeArchive")
-      try await worker.refresh(allowBackfill: { false })
-      if !opened { while try await worker.backfillStep() {} }
-      try await waitUntil { model.snapshot?.online.isEmpty == true }
-      // The mailbox stays without the folder, which is no reason to ask again.
-      while try await worker.backfillStep() {}
-      try await waitUntil { model.snapshot?.coverage.first?.server == .complete }
-      let asked = await store.searches
-      for _ in 0..<2 {
+      // The search has followed this refresh, and any new answer that it needed.
+      func refresh() async throws {
         let revision = await store.read().revision.number
         try await worker.refresh(allowBackfill: { false })
-        while try await worker.backfillStep() {}
+        // Without a history pass, the window's folder stays in the saved history.
+        if !opened { while try await worker.backfillStep() {} }
         let latest = await store.read().revision.number
         try #require(latest > revision)
         try await waitUntil {
@@ -1194,7 +1189,13 @@ private final class TypingPause: Sendable {
           } == true
         }
       }
+      try await refresh()
+      try await waitUntil { model.snapshot?.online.isEmpty == true }
+      // The mailbox stays without the folder, which is no reason to ask again.
+      let asked = await store.searches
+      for _ in 0..<2 { try await refresh() }
       #expect(await store.searches == asked)
+      await worker.close(window)
     }
 
     // The folder goes before its history was ever read, so only the folder list tells.
