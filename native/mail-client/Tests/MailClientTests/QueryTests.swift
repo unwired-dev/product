@@ -528,7 +528,7 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   let push = Task.immediate { await runtime.handleWake(.push("hint")) }
   release.finish()
   #expect(await push.value == .failed)
-  await attempt.value
+  _ = await attempt.value
   #expect(await store.labelReads == 1)
 }
 
@@ -561,7 +561,7 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   for await _ in started {}
   runtime.suspend()
   release.finish()
-  await attempt.value
+  _ = await attempt.value
   for _ in 0..<3 { try await worker.refresh(allowBackfill: { false }) }
   #expect(await store.pages == [0])
   await runtime.resumeDelivery(foreground: true)
@@ -596,7 +596,45 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   let attempt = Task { await runtime.retry(id) }
   try await waitUntil { await store.pages == [0, 0, 100] }
   release.finish()
-  await attempt.value
+  _ = await attempt.value
+}
+
+// Another mailbox's attempt can find its grant refused, which replaces the runtime.
+@Test(.timeLimit(.minutes(1))) @MainActor func aReplacedRuntimeAsksForTheAttemptAgain()
+  async throws
+{
+  let store = Gmail(count: 150), other = Gmail(count: 150)
+  let workers = [await store.worker(), await other.worker()]
+  for worker in workers { try await worker.refresh(allowBackfill: { false }) }
+  let id = store.scope.connection.id
+  func runtime(_ workers: [MailboxWorker]) -> RefreshCoordinator {
+    RefreshCoordinator(
+      outbox: DeliveryFixture().reopen(), workers: workers,
+      hold: { _ in false }, release: {}, route: { _ in nil }, reconcile: { _ in })
+  }
+  let old = runtime(workers)
+  let (started, start) = AsyncStream.makeStream(of: Void.self)
+  let (gate, release) = AsyncStream.makeStream(of: Void.self)
+  await store.beforeLabels {
+    start.finish()
+    for await _ in gate {}
+  }
+  let attempt = Task { await old.retry(id) }
+  for await _ in started {}
+  old.retire()
+  release.finish()
+  #expect(await attempt.value == false)
+
+  // The new one resumes the others' history, but does not ask twice for a page that failed.
+  let new = runtime(workers)
+  defer { new.retire() }
+  await new.resumeDelivery(foreground: true)
+  await store.failPage(.init(status: 503, body: ""))
+  #expect(await new.retry(id))
+  let pages = await store.pages
+  new.observe(except: id)
+  try await waitUntil { await other.pages.last == 100 }
+  #expect(await store.pages == pages)
 }
 
 @Test(.timeLimit(.minutes(1))) func aWaitThatPassesAsksForAnotherAttempt() async throws {

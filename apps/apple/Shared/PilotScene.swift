@@ -568,8 +568,10 @@ import SwiftUI
       // A replaced runtime has not taken over delivery and the other mailboxes' history yet.
       let replaced = active && !current.active
       if replaced { await current.resumeDelivery(foreground: true) }
-      await current.retry(id, automatic: automatic)
-      if replaced, active, current === refresh { current.observe() }
+      let finished = await current.retry(id, automatic: automatic)
+      if replaced, active, current === refresh { current.observe(except: id) }
+      // Another mailbox's attempt replaced the runtime, so this one starts again on the new one.
+      if !finished, refresh != nil, !Task.isCancelled { await retry(id, automatic: automatic) }
     }
 
     func deliver() async -> Bool {

@@ -179,10 +179,11 @@ import MailDomain
   }
 
   /// One attempt for a person's pull or Try Again, which also resumes a history pass that stopped.
-  /// An `automatic` one after a wait respects a newer wait.
-  public func retry(_ id: MailboxScope.Connection.ID, automatic: Bool = false) async {
+  /// An `automatic` one after a wait respects a newer wait. False when retirement cut it short.
+  @discardableResult
+  public func retry(_ id: MailboxScope.Connection.ID, automatic: Bool = false) async -> Bool {
     guard !retired, let worker = workers.first(where: { $0.scope.connection.id == id }) else {
-      return
+      return !retired
     }
     let result = await refresh(worker, manual: !automatic).value
     if active, !retired {
@@ -196,6 +197,7 @@ import MailDomain
       for await _ in stepped {}
     }
     _ = await finishWake(result)
+    return !retired
   }
 
   private func finishWake(_ result: Result) async -> Result {
@@ -270,9 +272,9 @@ import MailDomain
   }
 
   /// Mac retains these through last-window close. Mobile drops them on suspension.
-  public func observe() {
+  public func observe(except id: MailboxScope.Connection.ID? = nil) {
     guard !retired else { return }
-    for worker in workers { observe(worker) }
+    for worker in workers where worker.scope.connection.id != id { observe(worker) }
   }
 
   private func observe(_ worker: MailboxWorker, stepped: @escaping () -> Void = {}) {
