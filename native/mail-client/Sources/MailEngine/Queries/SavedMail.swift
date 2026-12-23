@@ -29,6 +29,22 @@ extension MailboxProjection.Coverage {
     complete =
       complete && covered && !folders.isEmpty && !dropped && failedFolders.isEmpty
       && state.labelsLimited != true
+    listed =
+      (synchronizedAt != nil || !state.projected.isEmpty)
+      && !folders.contains { state.awaits($0, downloading: downloading) }
+  }
+}
+
+extension InboxState {
+  /// Whether a folder other than the Inbox lists nothing because its first listing is to come.
+  fileprivate func awaits(_ folder: String, downloading: Bool) -> Bool {
+    guard folder != "INBOX" else { return false }
+    if let imap {
+      return downloading && imap.cache(folder) == nil && imap.pass(folder) == nil
+    }
+    guard let view = views?.first(where: { $0.label == folder }), view.messages.isEmpty
+    else { return false }
+    return view.listing != nil || (isGraph && view.checkpoint == nil)
   }
 }
 

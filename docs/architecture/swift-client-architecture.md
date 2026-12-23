@@ -619,8 +619,10 @@ its answer is still to come, complete, limited or failed. The answers stay in me
 mailbox commit and leave with a query change, a closed search or a mailbox that locks. A reply to an
 earlier request is discarded. Such a match opens in the reader, but offers actions and automatic
 reading only through a saved copy. Show **No Results** only when `SearchStatus.noResults` is true:
-nothing saved matches and every server has answered that nothing does. `searchAgain` asks the
-servers that failed, and any with more matches to send while none of its mail is shown. `observe`
+nothing saved matches, every server has answered that nothing does, and every mailbox has listed its
+mail once (`Coverage.listed`). Until that first listing arrives the search reads as Searching, and
+when it fails the mailbox offers Try Again. `searchAgain` asks the servers that failed, and each one
+with more matches to send while none of that mailbox's mail is shown. `observe`
 asks a server again when its answer can have missed a change: the mailbox replaced its expired
 history, folded its saved changes, or changed before its first page of history downloaded. The
 search reads as Searching until that server answers. An IMAP match that another client removes

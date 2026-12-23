@@ -88,6 +88,8 @@ public struct MailboxProjection: Sendable {
     public internal(set) var downloaded = 0
     public internal(set) var total: Int?
     public internal(set) var complete = false
+    /// Whether the mailbox and the view's folders have listed their mail once.
+    package internal(set) var listed = false
     public internal(set) var failedFolders = Set<String>()
     public internal(set) var failure: MailboxFailure?
     public internal(set) var savedBodies = 0

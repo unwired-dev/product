@@ -48,6 +48,7 @@ struct SearchStatus {
     #endif
     scope = several ? catalog.text(all) : only?.address ?? catalog.text("inbox.allInboxes")
     guard asksServers else { return }
+    let shown = Set((snapshot.rows + snapshot.online).map(\.id.thread.scope))
     for status in snapshot.coverage {
       let connection = connections.first { $0.id == status.scope }
       let sync = status.sync(asking: asking)
@@ -63,7 +64,16 @@ struct SearchStatus {
       case (nil, .limited) where connection?.workers.first?.provider == "imap":
         reason = "foldersLimited"
       // Its newest matches have all gone, so older ones are still to be asked for.
-      case (nil, .limited) where !matches && !found: reason = "unavailable.failed"
+      case (nil, .limited) where !shown.contains(status.scope): reason = "unavailable.failed"
+      // The server has answered, but saved mail is still to be listed for the first time.
+      case (nil, .limited) where !status.listed, (nil, .complete) where !status.listed:
+        switch sync {
+        case .refused: reason = "unavailable.authentication"
+        case .failed, .limited: reason = "unavailable.failed"
+        default:
+          searching = true
+          continue
+        }
       case (nil, .limited):
         partial = true
         continue

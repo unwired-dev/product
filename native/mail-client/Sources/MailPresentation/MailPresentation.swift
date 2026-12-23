@@ -369,10 +369,12 @@ import Observation
   }
 
   /// Try Again under a search: asks the mail servers that failed, and reconnects the mailboxes
-  /// that could not ask theirs.
+  /// that could not ask theirs or have not listed their mail yet.
   func searchAgain(_ connections: [InboxConnection]) async {
     await window?.searchAgain()
-    let missing = snapshot?.coverage.filter { $0.failure != nil || $0.cacheOnly }.map(\.scope) ?? []
+    let missing =
+      snapshot?.coverage.filter { $0.failure != nil || $0.cacheOnly || !$0.listed }.map(\.scope)
+      ?? []
     let asked = connections.filter { $0.id.map(missing.contains) == true }
     if !asked.isEmpty { await synchronize(asked) }
   }

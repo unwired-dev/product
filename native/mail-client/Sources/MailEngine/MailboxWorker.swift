@@ -1921,10 +1921,11 @@ extension MailboxWorker {
       result.rows, saved: state, limited: result.limited, revision: base.revision)
   }
 
-  /// The found mail that is still in the place where the search found it, at one revision, and
-  /// whether the last look was too long ago to follow every change since.
+  /// The found mail that is still in the place where the search found it, at one revision, which
+  /// of it has a saved body, and whether the last look was too long ago to follow every change
+  /// since.
   func list(_ found: Found, in inbox: Inbox) async throws -> (
-    found: Found, rows: [Row], revision: Int, missed: Bool
+    found: Found, rows: [Row], bodies: [String: Bool], revision: Int, missed: Bool
   ) {
     var found = found
     let (base, state) = try await read(displayOnly: true)
@@ -1934,7 +1935,19 @@ extension MailboxWorker {
     let rows = found.rows(in: state, moved: false)
     let missed = found.revision.number < followable
     found.revision = base.revision
-    return (found, rows.map { row(for: $0, in: inbox, revision: revision) }, revision, missed)
+    var bodies = [String: Bool]()
+    for (message, _) in rows {
+      do {
+        bodies[message.id] = try await cachedBody(message.id, readOnly: true) != nil
+      } catch let error as MailboxFailure where error != .unavailable {
+        throw error
+      } catch is CancellationError {
+        throw CancellationError()
+      } catch {}
+    }
+    return (
+      found, rows.map { row(for: $0, in: inbox, revision: revision) }, bodies, revision, missed
+    )
   }
 
   private func row(for match: Found.Shown, in inbox: Inbox, revision: Int) -> Row {

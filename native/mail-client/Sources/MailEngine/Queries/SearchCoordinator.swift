@@ -43,6 +43,9 @@ public actor SearchCoordinator {
     // Where the search first found each message.
     var places = [String: String?]()
     var rows = [MailboxWorker.Row]()
+    // Whether this device has each match's body, by message ID. A failed read has no entry.
+    var bodies = [String: Bool]()
+    var bodiesChanged = false
     var revision = -1
     var stale = false
     // Whether `found` answers the latest request, and not the one before it.
@@ -207,13 +210,15 @@ public actor SearchCoordinator {
     -> Bool
   {
     guard let answer = answers[scope], let found = answer.found, let source = sources[scope],
-      answer.revision < revision ?? 0
+      answer.revision < revision ?? 0 || answer.bodiesChanged
     else { return true }
     do {
       let latest = try await source.worker.list(found, in: source.inbox)
       try check(token)
       answers[scope]?.found = latest.found
       answers[scope]?.rows = latest.rows
+      answers[scope]?.bodies = latest.bodies
+      answers[scope]?.bodiesChanged = false
       if answer.revision >= 0, latest.missed || !answer.current {
         // Until the server answers again, a match that has left the list does not return to it.
         let shown = Set(answer.rows.map(\.message.id))
@@ -753,29 +758,34 @@ extension SearchCoordinator {
     held = []
   }
 
-  private func locate(token: UUID) async throws {
-    guard let request = holding, let source = sources[request.scope] else { return }
+  /// Returns false when the mailbox turned out to be locked.
+  private func locate(token: UUID) async throws -> Bool {
+    guard let request = holding, let source = sources[request.scope] else { return true }
     for attempt in 0...1 {
       try check(token)
       do {
         let row = try await source.worker.located(
           request.id, thread: request.thread, in: source.inbox)
         try check(token)
-        guard holding == request else { return }
+        guard holding == request else { return true }
         held = row.map { [$0] } ?? []
         // Keep the message that opened, even when its Thread gains a newer one. A message
         // that is gone ends the hold.
         holding = row.map { Holding(scope: request.scope, id: $0.message.id, thread: false) }
-        return
+        return true
       } catch MailboxFailure.conflict where attempt == 0 {
         continue
       } catch MailboxFailure.deviceRevoked {
         throw await revoke()
+      } catch MailboxFailure.locked {
+        try check(token)
+        return false
       } catch {
         // Keep what is open. The next change of its connection looks again.
-        return
+        return true
       }
     }
+    return true
   }
 
   /// Asks the mail servers whose search failed. The other answers stay.
@@ -913,6 +923,7 @@ extension SearchCoordinator {
           continue
         case .rescan(let scope):
           changed = scope
+          answers[scope]?.bodiesChanged = true
           guard !usesSnapshot || holding?.scope == scope else { continue }
           reload = usesSnapshot ? [] : [scope]
         case .snapshot(let snapshot):
@@ -985,52 +996,63 @@ extension SearchCoordinator {
             reload.append(status.scope)
           }
         } while !reload.isEmpty
-        if let changed, holding?.scope == changed { try await locate(token: token) }
+        if let changed, holding?.scope == changed, let source = sources[changed],
+          try await !locate(token: token)
+        {
+          parts[changed] = .init(unreadable: await source.worker.unreadable(MailboxFailure.locked))
+          withdrawHeld(in: changed)
+        }
         if searchesServers {
           for status in parts.values.compactMap(\.coverage.first) {
             ask(query, in: status, due: due, pausing: &group)
           }
         }
         guard parts.count == shown.count else { continue }
-        current = MailboxProjection(
+        let open = searchesServers ? await openResult() : nil
+        var refused: MailboxScope?
+        if case .snapshot(let snapshot) = update, snapshot.rejected != nil,
+          let source = sources[snapshot.revision.scope],
+          await source.worker.takeRefusal(in: source.inbox)
+        {
+          refused = source.worker.scope
+        }
+        try check(token)
+        // The reader and the actions read `current` meanwhile, so replace it only once complete.
+        var next = MailboxProjection(
           parts: shown.compactMap { parts[$0.scope] }, subscription: token, pages: pages)
         if searchesServers {
-          current.searchesServers = true
-          let open = await openResult()
-          let saved = Set(current.rows.map(\.id))
-          for index in current.coverage.indices {
-            let scope = current.coverage[index].scope
+          next.searchesServers = true
+          let saved = Set(next.rows.map(\.id))
+          for index in next.coverage.indices {
+            let scope = next.coverage[index].scope
             let answer = answers[scope]
-            if let answer { current.coverage[index].server = answer.server }
+            if let answer { next.coverage[index].server = answer.server }
             let unreadOnly =
               filter?.gmailRequiresUnread == true && sources[scope]?.worker.provider == "gmail"
             let rows = (answer?.rows ?? []).map {
               MailboxProjection.Row(
-                $0, scope: scope, profile: profile, savedBody: false, found: true)
+                $0, scope: scope, profile: profile, savedBody: answer?.bodies[$0.message.id],
+                found: true)
             }
             // A match that has since been read no longer matches is:unread, but stays while open.
-            current.online += rows.filter {
+            next.online += rows.filter {
               !saved.contains($0.id) && (!unreadOnly || $0.message.unread || $0.id == open)
             }
           }
-          current.online.sort(by: MailboxProjection.Row.newer)
+          next.online.sort(by: MailboxProjection.Row.newer)
         }
-        current.otherConnections = unlisted.compactMap { others[$0.scope] }
+        next.otherConnections = unlisted.compactMap { others[$0.scope] }
         // Paging can bring the open message into the list. Keep tracking the listed row's
         // revision without also publishing it outside the list.
         if let message = held.first,
-          let index = current.rows.firstIndex(where: { $0.id == message.id })
+          let index = next.rows.firstIndex(where: { $0.id == message.id })
         {
-          current.rows[index].readerRevision = current.rows[index].source.searchRevision
+          next.rows[index].readerRevision = next.rows[index].source.searchRevision
         } else {
-          current.held = held
+          next.held = held
         }
-        if case .snapshot(let snapshot) = update, snapshot.rejected != nil,
-          let source = sources[snapshot.revision.scope]
-        {
-          let refused = await source.worker.takeRefusal(in: source.inbox)
-          current.refused = refused ? source.worker.scope : nil
-        }
+        next.refused = refused
+        current = next
         let ready = await canUndo()
         try check(token)
         await show(current, ready)
