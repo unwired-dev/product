@@ -7,8 +7,10 @@ extension InboxState.Checkpoint {
       kind == "graph-listing" || kind == "graph-current" && link != nil
     else { return false }
     guard let link else { return true }
-    return (try? GraphReader.resource(link))?.wholeMatch(
-      of: #/mailFolders\/[a-zA-Z0-9_=-]+\/messages\/delta/#) != nil
+    guard let path = try? GraphReader.resource(link) else { return false }
+    let parts = path.split(separator: "/", omittingEmptySubsequences: false)
+    return parts.count == 4 && parts[0] == "mailFolders" && GraphReader.named(parts[1])
+      && parts[2] == "messages" && parts[3] == "delta"
   }
 }
 

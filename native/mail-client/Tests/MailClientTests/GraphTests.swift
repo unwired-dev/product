@@ -8,6 +8,11 @@
   // Keep the maintained Graph fixture alive across worker restarts. Only
   // storage is substituted here. The hosted suite exercises the vault.
   actor Outlook: GraphTransport, GmailHistoryStore, WritableBodyStore, CategoryStore {
+    // Each request blocks until Node answers. It blocks this queue's thread, because Swift's shared
+    // threads are few on a CI runner and every other test needs them.
+    private let queue = DispatchSerialQueue(label: "Outlook")
+    nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
+
     private var categoryFile: (revision: Int, document: String?) = (0, nil)
     func categories() -> (revision: Int, document: String?) { categoryFile }
     func commitCategories(_ document: String, expectedRevision: Int) throws(MailboxFailure) -> Int {
