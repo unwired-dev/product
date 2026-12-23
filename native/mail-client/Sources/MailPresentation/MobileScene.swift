@@ -662,6 +662,11 @@ struct InboxFilter: Equatable {
 
   func observe() async {
     let current = inbox
+    // A changed set of Pins lists again. The open message stays open while it is still pinned.
+    // The read that this one replaces clears the selection when it ends, so keep it before waiting.
+    if query.isEmpty, current.loadedQuery == "", let open = current.selection {
+      restored = readerMailbox?.bookmark(open.message)
+    }
     if let saved = restoredFolder {
       // Only the folder's digest is saved, so its mailbox's own folders name it before the first list.
       let mailbox = connection
@@ -694,8 +699,6 @@ struct InboxFilter: Equatable {
       if !Task.isCancelled, pins.pinned(in: activeProfile) == nil { current.markUnavailable() }
       return
     }
-    // A changed set of Pins lists again. The open message stays open while it is still pinned.
-    if let open = current.selection { restored = readerMailbox?.bookmark(open.message) }
     await current.observe(
       profile: activeProfile, view: searchAll ? .inboxes : destination.selection, pins: pinned,
       query: query, initialPages: restoredPages, observeOthers: true, automatic: reopened

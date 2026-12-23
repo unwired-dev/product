@@ -1672,8 +1672,9 @@ extension MailboxWorker {
           let catalog = try await graph.catalog(discovered)
           roles = discovered
           // A Unified Mailbox opened before its folder was known is read once discovery succeeds.
+          // The history pass reads All Mail.
           if readsOpenedViews {
-            for case .unified(let role) in shownViews.values {
+            for case .unified(let role) in shownViews.values where role != .all {
               let folders = state.route(.unified(role), roles: Set(discovered.values), choices: [:])
               if folders.count == 1,
                 state.views?.contains(where: { $0.label == folders[0] }) != true

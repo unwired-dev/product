@@ -10,6 +10,7 @@ import MailDomain
   private let sync: Sync
   public var offline = false
   public var refuseSave = false
+  public var beforeOpen: (() async -> Void)?
   public var beforeAcquire: (() async -> Void)?
   public var beforePush: (() async throws -> Void)?
   public var beforeSave: (() async throws -> Void)?
@@ -17,7 +18,8 @@ import MailDomain
 
   public init(sync: Sync = Sync()) { self.sync = sync }
 
-  public func open(_ file: PreferenceFile, account: String) throws -> StoredPreferences {
+  public func open(_ file: PreferenceFile, account: String) async throws -> StoredPreferences {
+    await beforeOpen?()
     guard file == .reading || file == .inbox else { throw SyncFailure.rejected }
     return local[file] ?? (0, nil)
   }
@@ -26,7 +28,7 @@ import MailDomain
     async throws -> Int
   {
     try await beforeSave?()
-    guard !refuseSave, revision == (try open(file, account: account)).revision else {
+    guard !refuseSave, revision == (try await open(file, account: account)).revision else {
       throw SyncFailure.changed
     }
     local[file] = (revision + 1, document)

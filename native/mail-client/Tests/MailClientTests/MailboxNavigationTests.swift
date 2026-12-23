@@ -615,6 +615,34 @@
       try await waitUntil { mobile.inbox.snapshot?.coverage.first?.folders == ["TRASH"] }
     }
 
+    @Test func anotherPinKeepsTheOpenPinnedMessage() async throws {
+      let store = Gmail(count: 2)
+      let worker = await store.worker()
+      try await worker.refresh(allowBackfill: { false })
+      let preferences = ScenarioPreferences()
+      let mobile = scene(
+        [worker], preferences: PreferenceStore(preferences, account: store.scope.account))
+      let watch = Task { await mobile.observe() }
+      try await waitUntil { mobile.inbox.snapshot?.rows.count == 2 }
+      let rows = try #require(mobile.inbox.snapshot).rows
+      try await mobile.pins.set(rows[0], pinned: true, in: mobile.connections)
+      watch.cancel()
+      await watch.value
+      mobile.navigate(.list(.pins))
+      let first = Task { await mobile.observe() }
+      try await waitUntil { mobile.inbox.snapshot?.rows.count == 1 }
+      mobile.inbox.select(rows[0].id)
+      // Another window pins a message, so the view replaces its read. The first read ends, and
+      // clears the selection, while the second one waits for the hidden mailboxes.
+      preferences.beforeOpen = { await first.value }
+      try await mobile.pins.set(rows[1], pinned: true, in: mobile.connections)
+      first.cancel()
+      let second = Task { await mobile.observe() }
+      defer { second.cancel() }
+      try await waitUntil { mobile.inbox.snapshot?.rows.count == 2 }
+      #expect(mobile.inbox.selection == rows[0].id)
+    }
+
     @Test func anUnreadableMailboxKeepsTheOthersFolders() async throws {
       let locked = Gmail(count: 1), other = Gmail(count: 1)
       let workers = [await locked.worker(), await other.worker()]

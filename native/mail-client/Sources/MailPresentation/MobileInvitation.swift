@@ -203,6 +203,15 @@ struct InvitationNotice: Equatable {
     return entry.state != .failed && entry.state != .unknown
   }
 
+  /// Reads the status, and again after each commit that the reader follows. One read ends before
+  /// the next begins.
+  func refresh(reader: MessageReader, in scene: MobileScene) async {
+    for await _ in Observations({ scene.inbox.readings }) {
+      // A response keeps its own outcome.
+      if choice == nil { await update(reader: reader, in: scene) }
+    }
+  }
+
   /// Shows the Outbox's progress while a response is on its way.
   func follow(reader: MessageReader, in scene: MobileScene) async {
     while underWay, (try? await Task.sleep(for: .seconds(1))) != nil {
@@ -438,10 +447,7 @@ extension InvitationChoice {
         .font(compact ? .subheadline : .footnote)
         .lineHeight(.multiple(factor: compact ? 20 / 15 : 16 / 13))
         .padding(14).background(colors.commandField, in: .rect(cornerRadius: compact ? 16 : 10))
-        .task(id: scene.inbox.readings) {
-          // A response keeps its own outcome.
-          if response.choice == nil { await response.update(reader: reader, in: scene) }
-        }
+        .task { await response.refresh(reader: reader, in: scene) }
         .task(id: response.underWay) { await response.follow(reader: reader, in: scene) }
       }
     }
