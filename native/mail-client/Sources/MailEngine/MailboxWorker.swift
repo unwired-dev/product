@@ -1,5 +1,6 @@
 import Foundation
 import MailDomain
+import Synchronization
 
 /// One worker per admitted connection. Windows hold subscriptions, never a queue.
 public actor MailboxWorker {
@@ -108,7 +109,7 @@ public actor MailboxWorker {
   // The IMAP head whose provider change is being sent. Its saved attempt is not a stopped change.
   private var sending: String?
   private var movedInto = Set<String>()
-  private var watching = false
+  private let watches = WaitLine()
   public private(set) var searchLimited = false
   var roles: GraphReader.Roles = [:]
   private var failedFolders = Set<String>()
@@ -152,48 +153,28 @@ public actor MailboxWorker {
         throw MailboxFailure.invalidated
       }
       try checkGmailLimit()
-      return GmailReader(transport: transport, reads: reads)
+      let admitted = AdmittedGmail(base: transport, waits: waits, now: now)
+      return GmailReader(transport: admitted, reads: reads)
     }
   }
-  // Only a time named by Gmail blocks a manual retry. A local delay is
-  // private to automatic work and must never be shown as Gmail's deadline.
-  private var gmailPause: (until: Int64?, retryAt: Int64, id: UUID)?
-  private var gmailDelay: Int64 = 0
-  private var limitedBackfill = false
-  private var limitedQueue = false
+  private let waits: GmailWaits
+  private var gmailPause: (until: Int64?, retryAt: Int64, id: UUID)? { waits[scope].pause }
 
-  private func checkGmailLimit(automatic: Bool = false) throws {
+  func checkGmailLimit(automatic: Bool = false) throws {
     if let pause = gmailPause, automatic || pause.until != nil, now() < pause.retryAt {
       throw MailboxFailure.gmailLimit(until: pause.until)
     }
   }
 
-  private func pauseGmail(until: Int64?) {
-    let time = now()
-    let named = until.flatMap { $0 > time ? $0 : nil }
-    if let current = gmailPause?.until, current > time, current >= (named ?? time) { return }
-    gmailDelay = min(1_800_000, max(60_000, gmailDelay * 2))
-    gmailPause = (named, named ?? (time + gmailDelay), UUID())
-  }
+  private func pauseGmail(until: Int64?) { waits.pause(scope, until: until, at: now()) }
 
-  private func endGmailPause(_ previous: UUID?) {
-    // Only the wait that admitted this request can be cleared by its result.
-    guard gmailPause?.id == previous else { return }
-    gmailPause = nil
-  }
-
-  private func completedSync(backfill: Bool = false) {
-    guard gmailPause == nil else { return }
-    // An Inbox refresh can succeed while history or queued changes still
-    // need to finish the work that hit Gmail's limit.
-    if backfill { limitedBackfill = false }
-    if !limitedBackfill && !limitedQueue { gmailDelay = 0 }
-  }
+  private func endGmailPause(_ previous: UUID?) { waits.end(scope, previous) }
 
   private func queueRequest<Value: Sendable>(
     prepared: Pending? = nil, _ operation: @Sendable (GmailReader) async throws -> Value
   ) async throws -> Value {
     let reader: GmailReader
+    let previous = gmailPause?.id
     do {
       try checkGmailLimit(automatic: true)
       reader = try gmail
@@ -208,7 +189,6 @@ public actor MailboxWorker {
       }
       throw error
     }
-    let previous = gmailPause?.id
     let retryingAuthorization = syncFailure == .authorizationRequired
     do {
       let value = try await operation(reader)
@@ -224,7 +204,7 @@ public actor MailboxWorker {
       if !windows.isEmpty { _ = await savedInbox() }
       throw MailboxFailure.authorizationRequired
     } catch MailboxFailure.gmailLimit(let until) {
-      limitedQueue = true
+      waits.limited(scope, .queue)
       pauseGmail(until: until)
       if !windows.isEmpty { _ = await savedInbox() }
       throw MailboxFailure.gmailLimit(until: until)
@@ -287,6 +267,8 @@ public actor MailboxWorker {
     didSet { if !paused { backfillFailure = nil } }
   }
   private var refreshing = false
+  /// Whether a runtime has asked this mailbox for changes.
+  private(set) var asked = false
   private var syncFailure: MailboxFailure?
   private var backfillFailure: MailboxFailure?
   private let arrived: @Sendable ([InboxMessage]) async -> Void
@@ -295,8 +277,9 @@ public actor MailboxWorker {
     mailbox: some MailboxStore, profile: String,
     arrived: @escaping @Sendable ([InboxMessage]) async -> Void = { _ in },
     now: @escaping @Sendable () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) },
-    transferPeer: Bool = true, readsOpenedViews: Bool = true
+    waits: GmailWaits = GmailWaits(), transferPeer: Bool = true, readsOpenedViews: Bool = true
   ) {
+    self.waits = waits
     self.mailbox = mailbox
     self.readsOpenedViews = readsOpenedViews
     if let transport = mailbox as? any GraphTransport, transport.isMicrosoft {
@@ -372,6 +355,12 @@ public actor MailboxWorker {
     result.paused = paused || gmailPause != nil
     result.refreshing = refreshing
     result.syncFailure = reportedFailure
+    result.limits = waits[scope].limits.count
+    let synchronizedAt =
+      state.imap.map { $0.cache("INBOX")?.synchronizedAt } ?? state.synchronizedAt
+    result.synchronizedAt = synchronizedAt.flatMap {
+      try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse($0)
+    }
     result.categoryFailure = categoryFailure
     (result.canArchive, result.canTrash, result.canSpam, result.canRestore) = moves(state.imap)
     if let folders = state.imap?.folders.resolving(choices) {
@@ -402,6 +391,15 @@ public actor MailboxWorker {
     .map { GmailLabel(id: $0.name, name: $0.name) }
   }
 
+  /// The coverage of saved mail that cannot be read. Gmail's wait still holds behind the failure.
+  func unreadable(_ error: any Error) -> MailboxProjection.Coverage {
+    var status = MailboxProjection.Coverage(scope: scope)
+    status.failure = error as? MailboxFailure ?? .unavailable
+    status.syncFailure = reportedFailure
+    status.limits = waits[scope].limits.count
+    return status
+  }
+
   /// Unread mail in the saved Inbox, or nil when it cannot be read.
   public func unreadInbox() async -> Int? { await savedInbox().unread }
 
@@ -419,9 +417,7 @@ public actor MailboxWorker {
     } catch {
       // A scheduled read can lose protected storage after a window opened.
       // Withdraw its rows, even when no new revision could be committed.
-      var status = MailboxProjection.Coverage(scope: scope)
-      status.failure = error as? MailboxFailure ?? .unavailable
-      status.syncFailure = reportedFailure
+      let status = unreadable(error)
       if status.failure != .cancelled && status.failure != .conflict && !windows.isEmpty {
         let revision = MailboxRevision(scope: scope, number: latest.revision)
         publish(.init(checkpoint: .init()), revision: revision, cacheOnly: true, status: status)
@@ -1030,10 +1026,7 @@ public actor MailboxWorker {
       }
       guard !base.cacheOnly else { return }
       guard var head = state.pending?.first else {
-        if limitedQueue {
-          limitedQueue = false
-          completedSync()
-        }
+        if waits[scope].unfinished.contains(.queue) { waits.settle(scope, .queue) }
         return
       }
       var observed = state
@@ -1197,16 +1190,20 @@ public actor MailboxWorker {
   }
 
   // The account scheduler owns the pass. Publish its state to all subscribed windows.
-  func scheduledRefresh() async throws {
-    try checkGmailLimit(automatic: true)
+  // A person's attempt can come before a wait that Gmail did not name.
+  func scheduledRefresh(manual: @escaping @Sendable () -> Bool = { false }) async throws {
+    asked = true
+    try checkGmailLimit(automatic: !manual())
     refreshing = true
     if !windows.isEmpty { _ = await savedInbox() }
     do {
-      try await reads.refresh { try await self.synchronize(automatic: true) }
+      try await reads.refresh(manual: manual) {
+        try await self.synchronize(scheduled: true, manual: $0)
+      }
       try Task.checkCancellation()
       try await reconnect()
       syncFailure = nil
-      completedSync()
+      waits.settle(scope)
     } catch {
       if case .gmailLimit = error as? MailboxFailure {
         syncFailure = nil
@@ -1222,7 +1219,7 @@ public actor MailboxWorker {
   }
 
   public func refresh(allowBackfill: @Sendable () -> Bool = { true }) async throws {
-    try await reads.refresh { try await self.synchronize() }
+    try await reads.refresh(manual: { true }) { try await self.synchronize(manual: $0) }
     while mailbox is any GmailHistoryStore, allowBackfill() {
       try Task.checkCancellation()
       guard try await backfillStep() else { break }
@@ -1231,13 +1228,15 @@ public actor MailboxWorker {
     await categorizationEnds()
   }
 
-  private func synchronize(automatic: Bool = false) async throws {
-    try checkGmailLimit(automatic: automatic)
+  /// `scheduledRefresh` publishes the result of a `scheduled` pass itself.
+  private func synchronize(scheduled: Bool = false, manual: () -> Bool = { true }) async throws {
+    // Read before the check, so this pass never ends a wait that starts after it.
     let previous = gmailPause?.id
+    try checkGmailLimit(automatic: !manual())
     await loadCategories(beginning: timestamp())
     do { try await synchronizeMailbox() } catch MailboxFailure.gmailLimit(let until) {
       pauseGmail(until: until)
-      if !automatic && !windows.isEmpty { _ = await savedInbox() }
+      if !scheduled && !windows.isEmpty { _ = await savedInbox() }
       throw MailboxFailure.gmailLimit(until: until)
     } catch {
       if error is CancellationError || error as? MailboxFailure == .cancelled { throw error }
@@ -1247,14 +1246,14 @@ public actor MailboxWorker {
         endGmailPause(previous)
       }
       syncFailure = error as? MailboxFailure ?? .unavailable
-      if !automatic && !windows.isEmpty { _ = await savedInbox() }
+      if !scheduled && !windows.isEmpty { _ = await savedInbox() }
       throw error
     }
     let recovering = previous != nil || syncFailure != nil
     endGmailPause(previous)
     syncFailure = nil
-    if !automatic {
-      completedSync()
+    if !scheduled {
+      waits.settle(scope)
       if recovering && !windows.isEmpty { _ = await savedInbox() }
     }
     categorizeSoon()
@@ -1327,12 +1326,12 @@ public actor MailboxWorker {
   }
 
   private func backfill() async throws -> Bool {
-    try checkGmailLimit(automatic: true)
     let previous = gmailPause?.id
+    try checkGmailLimit(automatic: true)
     do {
       let more = try await download()
       endGmailPause(previous)
-      if !more && !paused { completedSync(backfill: true) }
+      if !more && !paused { waits.settle(scope, .history) }
       if !more { categorizeSoon() }
       if previous != nil && !windows.isEmpty { _ = await savedInbox() }
       return more
@@ -1342,7 +1341,7 @@ public actor MailboxWorker {
       if error is CancellationError || error as? MailboxFailure == .cancelled { throw error }
       // Keep Gmail's deadline even if protected storage locked during the request.
       if case .gmailLimit(let until) = error as? MailboxFailure {
-        limitedBackfill = true
+        waits.limited(scope, .history)
         pauseGmail(until: until)
       } else {
         backfillFailure = error as? MailboxFailure ?? .unavailable
@@ -1535,6 +1534,14 @@ actor ReadScheduler {
     try await slots.run(operation)
   }
 
+  // Says whether a person made or joined a read, also while the read waits for its turn.
+  final class Requests: Sendable {
+    let callers: Mutex<[@Sendable () -> Bool]>
+    init(_ caller: @escaping @Sendable () -> Bool) { callers = Mutex([caller]) }
+    func add(_ caller: @escaping @Sendable () -> Bool) { callers.withLock { $0.append(caller) } }
+    func manual() -> Bool { callers.withLock { $0.contains { $0() } } }
+  }
+  private(set) var requests: Requests?
   private var current: SharedWork<Void>?
   private var speculative: SharedWork<Bool>?
   private struct BodyLoad {
@@ -1579,12 +1586,19 @@ actor ReadScheduler {
   }
 
   /// Joins the refresh under way unless `joining` is false: then a new one runs after it, as a
-  /// finished refresh stays joinable until its first caller resumes.
-  func refresh(joining: Bool = true, _ operation: @escaping @Sendable () async throws -> Void)
-    async throws
-  {
+  /// finished refresh stays joinable until its first caller resumes. The operation can ask whether
+  /// any of its callers is `manual`.
+  func refresh(
+    joining: Bool = true, manual: @escaping @Sendable () -> Bool = { false },
+    _ operation: @escaping @Sendable (_ manual: @Sendable () -> Bool) async throws -> Void
+  ) async throws {
     try Task.checkCancellation()
-    if joining, let current, current.join() { return try await current.value() }
+    if joining, let current, current.join() {
+      requests?.add(manual)
+      return try await current.value()
+    }
+    let requests = Requests(manual)
+    self.requests = requests
     // Abandoned work can still be committing. Never run beside it.
     let abandoned = current?.task
     let active = speculative?.task
@@ -1593,10 +1607,16 @@ actor ReadScheduler {
         _ = await abandoned?.result
         _ = await active?.result
         try Task.checkCancellation()
-        try await operation()
+        try await operation { requests.manual() }
       })
     current = work
-    defer { if current === work { current = nil } }
+    defer {
+      if current === work {
+        current = nil
+        // Its callers can hold the runtime that owns this scheduler.
+        self.requests = nil
+      }
+    }
     try await work.value()
   }
 
@@ -1813,19 +1833,31 @@ extension MailboxWorker {
   }
 
   /// Saves an opened Gmail label's or Microsoft folder's view and reads it from the provider, as
-  /// the React Native client's `openView` does. Later synchronizations keep it current.
-  func openView(_ label: String, in inbox: Inbox) async throws {
+  /// the React Native client's `openView` does. Later synchronizations keep it current. An
+  /// `automatic` opening, which no person asked for, reads only a view that was not read
+  /// yet, and leaves a mailbox that failed or waits alone.
+  func openView(_ label: String, in inbox: Inbox, automatic: Bool = false) async throws {
     guard readsOpenedViews, imap == nil, label != "INBOX",
       try await selectView(label, in: inbox)
     else { return }
-    // One synchronization at a time. A refresh already under way may have passed its views.
-    for pass in 0...1 {
-      try await reads.refresh(joining: pass == 0) { try await self.synchronize() }
-      guard !failedFolders.contains(label),
-        let view = try await read(displayOnly: true).1.views?.first(where: { $0.label == label }),
-        view.listing != nil || (graph != nil && view.checkpoint == nil)
+    if automatic {
+      guard reportedFailure == nil, !paused, failedFolders.isEmpty,
+        try await needsReading(label)
       else { return }
     }
+    // One synchronization at a time. A refresh already under way may have passed its views.
+    for pass in 0...1 {
+      try await reads.refresh(joining: pass == 0, manual: { !automatic }) {
+        try await self.synchronize(manual: $0)
+      }
+      guard !failedFolders.contains(label), try await needsReading(label) else { return }
+    }
+  }
+
+  private func needsReading(_ label: String) async throws -> Bool {
+    let views = try await read(displayOnly: true).1.views
+    guard let view = views?.first(where: { $0.label == label }) else { return false }
+    return view.listing != nil || (graph != nil && view.checkpoint == nil)
   }
 
   public func search(_ query: String, in inbox: Inbox) async throws -> [Row] {
@@ -2116,27 +2148,28 @@ extension MailboxWorker {
 
   /// One active connection watch. Its owner cancels this call on background or removal.
   public func watchIMAP(onChange: (@Sendable () async throws -> Void)? = nil) async throws {
-    guard let imap, !watching else { throw MailboxFailure.invalidated }
-    watching = true
-    defer { watching = false }
-    var delay = 5
-    while true {
-      try Task.checkCancellation()
-      let (base, state) = try await read()
-      guard !base.cacheOnly, state.imap?.capabilities?.idle == true else { return }
-      do {
-        if try await imap.wait(seconds: 300) {
-          try Task.checkCancellation()
-          if let onChange {
-            try await onChange()
-          } else {
-            try await refresh(allowBackfill: { false })
+    guard let imap else { throw MailboxFailure.invalidated }
+    // A runtime that kept this worker can start before the last one's watch has ended.
+    try await watches.run {
+      var delay = 5
+      while true {
+        try Task.checkCancellation()
+        let (base, state) = try await read()
+        guard !base.cacheOnly, state.imap?.capabilities?.idle == true else { return }
+        do {
+          if try await imap.wait(seconds: 300) {
+            try Task.checkCancellation()
+            if let onChange {
+              try await onChange()
+            } else {
+              try await refresh(allowBackfill: { false })
+            }
           }
+          delay = 5
+        } catch MailboxFailure.unavailable {
+          try await Task.sleep(for: .seconds(delay))
+          delay = min(delay * 2, 300)
         }
-        delay = 5
-      } catch MailboxFailure.unavailable {
-        try await Task.sleep(for: .seconds(delay))
-        delay = min(delay * 2, 300)
       }
     }
   }

@@ -271,6 +271,8 @@ struct InboxFilter: Equatable {
   var draftList = false
   var readerWidth: CGFloat = 0
   let hasSettings: Bool
+  /// Asks the provider for access to one connection's mail again, then synchronizes it.
+  @ObservationIgnored public var authorize: ((MailboxScope.Connection.ID) -> Void)?
   public typealias SavePDF =
     @MainActor (Data, String, @MainActor (URL) async throws -> Bool) async throws -> Bool
   let savePDF: SavePDF?
@@ -279,6 +281,9 @@ struct InboxFilter: Equatable {
   var filter = InboxFilter()
   var filtering = false
   var editingFilters = false
+  /// Whether Sync Status shows its details. They stay open as a pause turns into a failure.
+  var syncDetails = false
+  var syncSummary: SyncSummary? { SyncSummary(inbox.syncStatus, catalog: catalog) }
   var sidebarWidth: CGFloat = 0
   var searchFocused = false {
     didSet { moveRequests += 1 }
@@ -460,7 +465,7 @@ struct InboxFilter: Equatable {
     defaultSenders: [String: Draft.Sender] = [:], catalog: InterfaceCatalog,
     preferences: PreferenceStore? = nil, writing: WritingSettings? = nil,
     pins: MobilePins = MobilePins(), settings: Bool = false, savePDF: SavePDF? = nil,
-    transfer: (@Sendable () -> any RemoteImages)? = nil
+    transfer: (@Sendable () -> any RemoteImages)? = nil, replacing previous: MobileScene? = nil
   ) {
     precondition(!connections.isEmpty && connections.allSatisfy { $0.workers.count == 1 })
     self.connections = connections
@@ -481,6 +486,11 @@ struct InboxFilter: Equatable {
       } ?? connections[0]
     selection = initial.worker.scope
     inbox = initial.model(peers: connections.map(\.worker))
+    // A refused action stays reported when a mailbox's attempt replaces the runtime.
+    previous?.inbox.keepFailures()
+    notices = previous?.notices ?? [:]
+    for notice in notices.values { notice.keep(connections) }
+    if let previous = notices[initial.profileBookmark] { inbox.notices = previous }
     notices[initial.profileBookmark] = inbox.notices
     inbox.transfer = transfer
     for item in connections {
@@ -522,12 +532,13 @@ struct InboxFilter: Equatable {
     Task { try? await composer.session.checkpoint() }
   }
 
-  public func retire() {
+  /// Returns an open composer's last text for the account's next runtime.
+  @discardableResult public func retire() -> UnsavedDraft? {
     retired = true
     cancelReveal()
-    composer?.tearDown()
     pending = nil
     inbox.select(nil)
+    return composer?.retire()
   }
 
   func restore(mailbox: String?, message: String?, unifiedProfile: String? = nil) {

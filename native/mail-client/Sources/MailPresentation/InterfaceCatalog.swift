@@ -106,7 +106,7 @@ public final class InterfaceCatalog {
       return nil
     }
     let template = lookup(language) ?? lookup("en") ?? key
-    return template.replacing(/\{\{([a-zA-Z0-9_]+)\}\}(\.(?=\s|$))?/) { match in
+    return template.replacing(/\{\{([a-zA-Z0-9_]+)(?:, number)?\}\}(\.(?=\s|$))?/) { match in
       let value = arguments[String(match.1)] ?? "{{\(match.1)}}"
       // Some regions end a short date with the period that also ends the sentence.
       return match.2 == nil || value.hasSuffix(".") ? value : value + "."

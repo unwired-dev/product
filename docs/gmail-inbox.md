@@ -690,7 +690,7 @@ window, keeping the title and the footer in view. Each shown connection has a ro
 checking its server, downloading history with its message count and a progress bar,
 up to date with its last update and a green checkmark, or its problem with a warning and its own
 **Try Again**, which synchronizes only that connection. Below the rows the popover
-gives the time the shown mailboxes were last all up to date and points to
+gives the time the shown mailboxes were last all up to date, once each has been, and points to
 **View › Refresh** (⌘R), which synchronizes the key window's shown mailboxes and
 their listed view. Clicking elsewhere or pressing Escape closes the popover, and it
 closes with the capsule.

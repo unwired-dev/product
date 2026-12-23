@@ -1,5 +1,6 @@
 import Foundation
 import MailDomain
+import Synchronization
 
 /// Retained by the account, never by a scene. A wake is permission to refresh
 /// metadata only. The Outbox owns the sole delivery timer and durable deadlines.
@@ -29,10 +30,16 @@ import MailDomain
   private var running = [MailboxScope.Connection.ID: Task<Result, Never>]()
   private enum Signal { case push(String), idle }
   private var pendingSignal = [MailboxScope.Connection.ID: Signal]()
+  // A person's attempts, which the pass reads when it asks whether Gmail's wait refuses it.
+  nonisolated private let requested = Mutex(Set<MailboxScope.Connection.ID>())
+  // The runtime that this one replaced, while its passes for kept workers may still run.
+  private var previous: RefreshCoordinator?
   private enum Observation: Hashable {
     case idle(MailboxScope.Connection.ID), backfill(MailboxScope.Connection.ID)
   }
   private var observers = [Observation: Task<Void, Never>]()
+  // Work that the next runtime continues. History that stopped at a failure waits for a person.
+  private var continuing = Set<Observation>()
   private var retired = false
   public private(set) var active = false
   private var held = false
@@ -47,8 +54,13 @@ import MailDomain
   private var dirty = false
   public private(set) var progress = [MailboxScope.Connection.ID: MailboxProjection.Coverage]()
 
+  /// The workers that the next runtime can keep, with their requests, failures and history.
+  public var reusable: [MailboxWorker] { outbox.vault.isCurrent ? workers : [] }
+
+  /// Retires the `previous` runtime, except for the workers that this one keeps.
   public init(
     outbox: OutboxProcessor, workers: [MailboxWorker],
+    replacing previous: RefreshCoordinator? = nil,
     hold: @escaping (@escaping @MainActor () -> Void) -> Bool,
     release: @escaping () -> Void, route: @escaping (String) -> MailboxScope.Connection.ID?,
     refreshReminderPreferences: @escaping () async -> Void = {},
@@ -67,6 +79,9 @@ import MailDomain
     self.reconcile = reconcile
     self.reminders = reminders
     self.notificationsAllowed = notificationsAllowed
+    previous?.retire(keeping: workers)
+    continuing = previous?.continuing ?? []
+    self.previous = previous?.passing()
     outbox.activeMailbox = { [workers = self.workers] scope in workers.first { $0.scope == scope } }
     outbox.repository.syncWarningsChanged = { [weak self] in self?.outgoingChanged?() }
     outbox.repository.committed = { [weak self] revision, document, draftsChanged in
@@ -76,12 +91,29 @@ import MailDomain
     }
   }
 
-  public func retire() {
+  public func retire() { retire(keeping: []) }
+
+  // The requests of kept workers finish.
+  private func retire(keeping kept: [MailboxWorker]) {
     retired = true
+    continuing.formUnion(observers.keys)
     suspend()
     expire()
-    for task in running.values { task.cancel() }
+    cancelPasses(keeping: kept)
     reconciling?.cancel()
+  }
+
+  /// This runtime without the replaced ones whose passes ended, or nil when none is left.
+  private func passing() -> RefreshCoordinator? {
+    previous = previous?.passing()
+    return running.isEmpty ? previous : self
+  }
+
+  private func cancelPasses(keeping kept: [MailboxWorker]) {
+    for worker in workers where !kept.contains(where: { $0 === worker }) {
+      running[worker.scope.connection.id]?.cancel()
+    }
+    previous?.cancelPasses(keeping: kept)
   }
 
   private func pending(_ number: Int, _ document: DraftDocument) {
@@ -178,6 +210,40 @@ import MailDomain
     return await finishWake(result)
   }
 
+  /// One attempt for a person's pull or Try Again, which also resumes a history pass that stopped.
+  /// An `automatic` one after a wait respects a newer wait.
+  public func retry(_ id: MailboxScope.Connection.ID, automatic: Bool = false) async {
+    guard !retired, let worker = workers.first(where: { $0.scope.connection.id == id }) else {
+      return
+    }
+    continuing.formUnion([.idle(id), .backfill(id)])
+    let result = await refresh(worker, manual: !automatic).value
+    if active, !retired {
+      continuing.subtract([.idle(id), .backfill(id)])
+      // The first step settles the status of a history pass that stopped.
+      let (stepped, step) = AsyncStream.makeStream(of: Void.self)
+      if observers[.backfill(id)] == nil {
+        observe(worker) { step.finish() }
+      } else {
+        step.finish()
+      }
+      for await _ in stepped {}
+    }
+    _ = await finishWake(result)
+  }
+
+  /// Continues the other mailboxes after one mailbox's attempt replaced the runtime. Kept workers
+  /// resume the work that was running. A new one has not asked its mailbox yet.
+  public func takeOver(except id: MailboxScope.Connection.ID) async {
+    for worker in workers where worker.scope.connection.id != id {
+      if await !worker.asked {
+        Task { await retry(worker.scope.connection.id, automatic: true) }
+      } else if active, !retired {
+        observe(worker, continuing)
+      }
+    }
+  }
+
   private func finishWake(_ result: Result) async -> Result {
     guard !retired, !Task.isCancelled else { return .failed }
     await refreshReminderPreferences()
@@ -186,29 +252,36 @@ import MailDomain
     return Task.isCancelled ? .failed : result
   }
 
-  private func refresh(_ worker: MailboxWorker, signal: Signal? = nil) -> Task<Result, Never> {
+  private func refresh(_ worker: MailboxWorker, signal: Signal? = nil, manual: Bool = false)
+    -> Task<Result, Never>
+  {
     let scope = worker.scope
     let id = scope.connection.id
-    // A provider signal can follow the last committed page. Polls just join the pass.
-    if let signal { pendingSignal[id] = signal }
-    if let task = running[id] { return task }
+    // An IDLE signal can arrive just after its observer was cancelled.
+    guard !retired else { return Task { .ignored } }
+    if let task = join(worker, signal: signal, manual: manual) { return task }
     let task = Task<Result, Never> {
       defer {
         running[id] = nil
         pendingSignal[id] = nil
+        _ = requested.withLock { $0.remove(id) }
         progress[id]?.refreshing = false
       }
       repeat {
-        guard !retired else { return .ignored }
-        if case .push(let hint) = pendingSignal.removeValue(forKey: id), route(hint) != id {
+        guard !Task.isCancelled else { return .ignored }
+        if case .push(let hint) = pendingSignal.removeValue(forKey: id), route(hint) != id,
+          !requested.withLock({ $0.contains(id) })
+        {
           return .ignored
         }
         var status = progress[id] ?? .init(scope: scope)
         status.refreshing = true
         status.syncFailure = nil
         progress[id] = status
+        // The pass answers everyone who joins it. A signal's later pass is automatic work again.
+        defer { _ = requested.withLock { $0.remove(id) } }
         do {
-          try await worker.scheduledRefresh()
+          try await worker.scheduledRefresh { self.requested.withLock { $0.contains(id) } }
         } catch {
           if pendingSignal[id] == nil {
             progress[id]?.syncFailure = error as? MailboxFailure ?? .unavailable
@@ -219,6 +292,19 @@ import MailDomain
       return .synchronized
     }
     running[id] = task
+    return join(worker, signal: signal, manual: manual) ?? task
+  }
+
+  /// Joins the worker's pass, also one that a replaced runtime started.
+  private func join(_ worker: MailboxWorker, signal: Signal?, manual: Bool) -> Task<Result, Never>?
+  {
+    let id = worker.scope.connection.id
+    guard let task = running[id], workers.contains(where: { $0 === worker }) else {
+      return previous?.join(worker, signal: signal, manual: manual)
+    }
+    // A provider signal can follow the last committed page. Polls just join the pass.
+    if let signal { pendingSignal[id] = signal }
+    if manual { _ = requested.withLock { $0.insert(id) } }
     return task
   }
 
@@ -227,6 +313,7 @@ import MailDomain
     _ key: Observation, priority: TaskPriority? = nil,
     _ work: @escaping @MainActor () async -> Void
   ) {
+    continuing.remove(key)
     guard observers[key] == nil else { return }
     observers[key] = Task(priority: priority) { [weak self] in
       await work()
@@ -247,24 +334,33 @@ import MailDomain
   /// Mac retains these through last-window close. Mobile drops them on suspension.
   public func observe() {
     guard !retired else { return }
-    for worker in workers {
-      let id = worker.scope.connection.id
-      if worker.imap != nil {
-        observe(.idle(id)) { [weak self] in
-          try? await worker.watchIMAP { [weak self] in
-            guard let self else { throw MailboxFailure.cancelled }
-            let result = await self.refresh(worker, signal: .idle).value
-            _ = await self.finishWake(result)
-          }
+    for worker in workers { observe(worker) }
+  }
+
+  private func observe(
+    _ worker: MailboxWorker, _ wanted: Set<Observation>? = nil, stepped: @escaping () -> Void = {}
+  ) {
+    let id = worker.scope.connection.id
+    if worker.imap != nil, wanted?.contains(.idle(id)) != false {
+      observe(.idle(id)) { [weak self] in
+        try? await worker.watchIMAP { [weak self] in
+          guard let self else { throw MailboxFailure.cancelled }
+          let result = await self.refresh(worker, signal: .idle).value
+          _ = await self.finishWake(result)
         }
       }
-      observe(.backfill(id), priority: .utility) { [weak self] in
-        while !Task.isCancelled {
-          guard (try? await worker.backfillStep()) == true else { break }
-          await Task.yield()
-        }
-        if !Task.isCancelled { await self?.updateNotifications() }
+    }
+    guard wanted?.contains(.backfill(id)) != false else { return }
+    observe(.backfill(id), priority: .utility) { [weak self] in
+      while !Task.isCancelled {
+        let more = try? await worker.backfillStep()
+        stepped()
+        guard more == true else { break }
+        await Task.yield()
       }
+      stepped()
+      // Not awaited: Try Again resumes only a pass that has ended.
+      if !Task.isCancelled { self?.notifications() }
     }
   }
 

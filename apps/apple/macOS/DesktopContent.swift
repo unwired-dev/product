@@ -64,6 +64,9 @@ struct DesktopContent: View {
           }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
+          if let inbox = host.inbox, host.composer == nil { inbox.syncStatus }
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
           if let inbox = host.inbox {
             // The bar's own 16pt padding leaves 12pt between the notice and Search.
             VStack(spacing: -4) {

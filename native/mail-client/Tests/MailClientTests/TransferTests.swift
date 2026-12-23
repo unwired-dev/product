@@ -68,6 +68,86 @@ private func firstRow(_ worker: MailboxWorker) async throws -> (
   #expect(pending?.map(\.message.uid) == [4] && pending?.first?.action.kind == .trash)
 }
 
+// A move waits with Gmail on either side, without asking Gmail or spending an attempt.
+@Test(arguments: [false, true]) func moveWaitsForGmailsTime(destination: Bool) async throws {
+  let limit = GmailReply(
+    status: 429, body: #"{"error":{"message":"Retry after 2100-01-01T00:00:00Z"}}"#)
+  let gmail: Gmail, source: MailboxWorker, target: MailboxWorker
+  if destination {
+    let account = UUID().uuidString
+    source = try await icloudSource(account: account).worker
+    (gmail, target) = try await gmailDestination(account: account)
+  } else {
+    (gmail, source, _, target) = try await connections()
+  }
+  let (inbox, row) = try await firstRow(source)
+  _ = try await source.transfer(
+    row, in: inbox, to: target, folder: destination ? "Label_1" : "Saved")
+  await gmail.failLabels(limit)
+  await #expect(throws: MailboxFailure.gmailLimit(until: 4_102_444_800_000)) {
+    try await (destination ? target : source).refresh()
+  }
+  let asked = await gmail.labelReads
+  try await source.reconnect()
+  #expect(await gmail.sourceReads == 0)
+  #expect(await gmail.labelReads == asked)
+  #expect(await gmail.imported.isEmpty)
+  #expect(try await source.read().1.transfers?.map(\.attempts) == [0])
+}
+
+// A limit that a move meets first at its destination holds back every later request there.
+@Test func moveRecordsGmailsTimeAtItsDestination() async throws {
+  let account = UUID().uuidString
+  let source = try await icloudSource(account: account).worker
+  let (gmail, target) = try await gmailDestination(account: account)
+  let (inbox, row) = try await firstRow(source)
+  _ = try await source.transfer(row, in: inbox, to: target, folder: "Label_1")
+  await gmail.failLabels(
+    .init(status: 429, body: #"{"error":{"message":"Retry after 2100-01-01T00:00:00Z"}}"#))
+  let before = await gmail.labelReads
+  for _ in 0..<2 { try? await source.reconnect() }
+  #expect(await gmail.labelReads == before + 1)
+  #expect(await gmail.imported.isEmpty)
+  await #expect(throws: MailboxFailure.gmailLimit(until: 4_102_444_800_000)) {
+    try await target.scheduledRefresh { true }
+  }
+}
+
+// Another request can meet the limit while a move prepares its copy.
+@Test func moveStopsWhenAWaitStartsWhileItPrepares() async throws {
+  let account = UUID().uuidString
+  let source = try await icloudSource(account: account).worker
+  let gmail = Gmail(count: 1, account: account)
+  let waits = GmailWaits()
+  let target = MailboxWorker(mailbox: gmail, profile: "personal", waits: waits)
+  try await target.refresh()
+  let (inbox, row) = try await firstRow(source)
+  _ = try await source.transfer(row, in: inbox, to: target, folder: "Label_1")
+  await gmail.beforeLabels { waits.pause(gmail.scope, until: 4_102_444_800_000, at: 0) }
+  let before = await gmail.profileReads
+  try? await source.reconnect()
+  #expect(waits.connections(in: gmail.scope.account) == [gmail.scope.connection.id])
+  #expect(await gmail.profileReads == before)
+  #expect(await gmail.imported.isEmpty)
+}
+
+// One read of several pages stops at a time that another request learned between them.
+@Test func laterPagesWaitForATimeGmailNamed() async throws {
+  let gmail = Gmail(count: 1)
+  let waits = GmailWaits()
+  let worker = MailboxWorker(mailbox: gmail, profile: "personal", waits: waits)
+  try await worker.refresh()
+  let history = try await worker.gmail.profile().historyId
+  await gmail.change(["2"], to: ["INBOX"], event: "messagesAdded")
+  await gmail.change(["3"], to: ["INBOX"], event: "messagesAdded")
+  let before = await gmail.histories
+  await gmail.beforeHistory { waits.pause(gmail.scope, until: 4_102_444_800_000, at: 0) }
+  await #expect(throws: MailboxFailure.gmailLimit(until: 4_102_444_800_000)) {
+    try await worker.findCopy("INBOX", messageID: "copy@example.com", mark: .init(history: history))
+  }
+  #expect(await gmail.histories == before + 1)
+}
+
 // The APPEND lands but its reply is lost, and the app restarts. The folder already held the same
 // message at UID 2. The restarted queue finds the copy at UID 4 instead of appending again.
 @Test func interruptedCopyResumesWithoutAnotherAppend() async throws {
@@ -821,7 +901,7 @@ private func gmailDestination(account: String) async throws -> (Gmail, MailboxWo
     try await waitUntil { other.actionFailed }
     #expect(other.blockedChanges.isEmpty)
     await gmail.lock(false)
-    await other.reconnect()
+    await other.synchronize([InboxConnection(address: "", worker: peer) {}])
     try await waitUntil { other.blockedChanges.count == 2 }
     #expect(!other.otherFailure)
     let archive = try #require(all.blockedChanges.first { $0.operation == .archive })
@@ -848,7 +928,7 @@ private func gmailDestination(account: String) async throws -> (Gmail, MailboxWo
     // Another refresh before unlock has no evidence that the failed change settled.
     #expect(await worker.savedInbox().coverage.failure == .locked)
     await gmail.lock(false)
-    await other.reconnect()
+    await other.synchronize([InboxConnection(address: "", worker: peer) {}])
     try await waitUntil { all.blockedChanges.count == 2 && other.blockedChanges.count == 2 }
     #expect(!other.otherFailure)
     #expect(all.blockedChanges.first?.failed == true)

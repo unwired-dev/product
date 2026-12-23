@@ -31,6 +31,7 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
   private var expired = 0
   private(set) var histories = 0
   private(set) var labelReads = 0
+  private(set) var profileReads = 0
   private(set) var pages = [Int]()
   private(set) var effects = 0
   private(set) var requests = 0
@@ -148,6 +149,10 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
   private var failedLabel: String?
   func failListing(_ label: String?) { failedLabel = label }
   private var pageFailure: (reply: GmailReply, lock: Bool)?
+  private var onPage: (@Sendable () async -> Void)?
+  func beforePage(_ action: @Sendable @escaping () async -> Void) { onPage = action }
+  private var onHistory: (@Sendable () async -> Void)?
+  func beforeHistory(_ action: @Sendable @escaping () async -> Void) { onHistory = action }
   func failPage(_ reply: GmailReply, lock: Bool = false) { pageFailure = (reply, lock) }
   private var writeFailure: GmailReply?
   func failWrite(_ reply: GmailReply) { writeFailure = reply }
@@ -329,7 +334,9 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
       return json([
         "id": message.id, "threadId": message.threadId?.rawValue ?? "", "payload": payload,
       ])
-    case .profile: return json(["historyId": String(head), "messagesTotal": labels.count])
+    case .profile:
+      profileReads += 1
+      return json(["historyId": String(head), "messagesTotal": labels.count])
     case .labels:
       labelReads += 1
       let action = onLabels
@@ -345,7 +352,12 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
     case .list(let label, let token):
       if let label, label == failedLabel { return GmailReply(status: 503, body: "") }
       let start = try number(token ?? "0")
-      if label == nil { pages.append(start) }
+      if label == nil {
+        pages.append(start)
+        let action = onPage
+        onPage = nil
+        await action?()
+      }
       if label == nil, let failure = pageFailure {
         pageFailure = nil
         locked = failure.lock
@@ -363,6 +375,9 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
       return json(result)
     case .history(let id):
       histories += 1
+      let action = onHistory
+      onHistory = nil
+      await action?()
       let start = try number(id)
       if start <= expired { return GmailReply(status: 404, body: "") }
       var result: [String: Any] = ["historyId": String(head)]

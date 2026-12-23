@@ -111,9 +111,10 @@
         standard: sender == defaultSender(in: identity.profile))
     }
 
-    /// Reads every mailbox's aliases again, each at its own pace.
-    public func refresh() async {
-      let reads = connections.compactMap { $0.id.flatMap(read) }
+    /// Reads the aliases of one mailbox again, or of every mailbox, each at its own pace.
+    public func refresh(_ scope: MailboxScope? = nil) async {
+      let reads = connections.compactMap(\.id).filter { scope == nil || scope == $0 }
+        .compactMap(read)
       for task in reads { await task.value }
     }
 

@@ -254,6 +254,8 @@
       return gmail ? scope : nil
     }
     private var pending: MacPlace.Selection?
+    // The place that a window opened with, until a person chooses another view.
+    private var reopened: Bool
     private(set) var model: InboxModel
     // A search replaces the list and its model, but the window already spoke these states.
     @ObservationIgnored var announcedRecoveries = [BlockedChange.ID: String]()
@@ -279,8 +281,11 @@
     public var showZoom: () -> Void = {}
 
     /// The last change with any Undo it has, which Edit ▸ Undo (⌘Z) also runs.
+    var showsToast: Bool {
+      (allows(.undo) || model.confirmsRestore) && outgoing?.folder == nil
+    }
     @ViewBuilder public func changeToast(colors: MailColors) -> some View {
-      if allows(.undo) || model.confirmsRestore, outgoing?.folder == nil {
+      if showsToast {
         HStack(spacing: 26) {
           ChangeLabel(change: model.lastChange, catalog: catalog)
             .labelReservedIconWidth(22).labelIconToTitleSpacing(10).font(.title3).lineLimit(1)
@@ -482,6 +487,7 @@
         }
       }
       destination = start
+      reopened = place != nil
       let opened = items.first { $0.id == start.scope } ?? items[0]
       model = InboxModel(
         workers: opened.workers, assistance: opened.assistance, readOnOpen: opened.readOnOpen,
@@ -578,7 +584,7 @@
       }
       await current.observe(
         profile: profile, view: view, pins: pins ?? [], query: text,
-        initialPages: pending?.pages ?? 0, observeRecovery: true
+        initialPages: pending?.pages ?? 0, observeRecovery: true, automatic: reopened
       ) { [weak self] value in
         // A replaced model's last projection belongs to the view it showed.
         guard let self, model === current else { return nil }
@@ -637,8 +643,16 @@
       }
     }
 
+    /// A refused action stays reported when a mailbox's attempt replaces the runtime.
+    public func keepNotices(of previous: MacInbox) {
+      previous.model.keepFailures()
+      model.notices = previous.model.notices
+      model.notices.keep(connections)
+    }
+
     private func reload(keepingPending: Bool = false) {
       if !keepingPending { pending = nil }
+      reopened = false
       // Leaving the view forgets its summary before the next render.
       model.dismissAssistance()
       // A delayed provider refusal belongs to this window even after a search edit.
@@ -710,10 +724,8 @@
 
     func refresh() async {
       guard allows(.refresh) else { return }
-      let current = model
-      let selected = destination.scope == nil ? Array(connections.dropFirst()) : [listed]
-      for connection in selected { await connection.reconnect() }
-      if model === current { await current.reconnect() }
+      // A saved search can show fewer connections than the window has.
+      await model.tryAgain(syncRows)
     }
 
     public func run(_ command: Command) {
@@ -813,6 +825,7 @@
 
     func sidebarActions(colors: MailColors) -> some View {
       VStack(alignment: .leading, spacing: 6) {
+        MacSyncWarning(inbox: self, colors: colors)
         colors.separator.frame(height: 1)
         outgoing?.sidebar(colors: colors)
         Button(action: settings) {

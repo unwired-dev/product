@@ -131,6 +131,7 @@ import SwiftUI
           address: await mailbox.address, worker: worker, readOnOpen: sampleReading.readOnOpen
         ) {
           await mailbox.reconnect()
+          try? await worker.reconnect()
         })
     }
     return result
@@ -152,14 +153,16 @@ import SwiftUI
       let icloud = DesignICloud(trace: trace)
       let destination = MailboxWorker(mailbox: icloud, profile: fixture.rawValue)
       try await destination.refresh()
+      let worker = MailboxWorker(
+        mailbox: DesignGmail(store, scope: provider.scope), profile: fixture.rawValue)
       return [
-        InboxConnection(
-          address: fixture.address,
-          worker: MailboxWorker(
-            mailbox: DesignGmail(store, scope: provider.scope), profile: fixture.rawValue)
-        ) { await store.reconnect() },
+        InboxConnection(address: fixture.address, worker: worker) {
+          await store.reconnect()
+          try? await worker.reconnect()
+        },
         InboxConnection(address: icloud.address, worker: destination) {
           try? await destination.refresh()
+          try? await destination.reconnect()
         },
       ]
     }
@@ -241,6 +244,8 @@ import SwiftUI
     let catalog = InterfaceCatalog()
     private(set) var adapter: AppleSession?
     private var coordinator: SessionCoordinator?
+    // Gmail's waits outlive the runtime that found them.
+    private let gmailWaits = GmailWaits()
     private static let logger = Logger(subsystem: "dev.unwired.mail", category: "startup")
     private var writing: (account: MailboxScope.Account, model: WritingSettings)?
 
@@ -289,7 +294,14 @@ import SwiftUI
         #if os(iOS)
           mobile.startupFailure = nil
         #endif
-        coordinator = SessionCoordinator(opened)
+        coordinator = SessionCoordinator(opened, waits: gmailWaits)
+        // An inactive app tries again at its next activation or push instead.
+        Task {
+          for await connection in gmailWaits.ended where active {
+            // Gmail may have refused the grant meanwhile, so it is verified again first.
+            Task { await retry(connection, automatic: true) }
+          }
+        }
       } catch {
         guard adapter == nil else { return }
         let failure = error as? AppleSession.StartupFailure ?? .unexpected
@@ -365,6 +377,7 @@ import SwiftUI
     var refreshChanged: (() -> Void)?
     private(set) var refresh: RefreshCoordinator? {
       didSet {
+        if refresh == nil { gmailWaits.close() }
         #if os(iOS)
           if refresh == nil { mobile.update(self) }
         #endif
@@ -382,6 +395,12 @@ import SwiftUI
 
     // A failed step stays due, so the next activation registers again.
     private func registerPush() async {
+      // Renewing watches asks Gmail, so all of them wait while Gmail pauses one mailbox.
+      if case .account(let session) = try? adapter?.state(),
+        gmailWaits.paused(in: session.account)
+      {
+        return
+      }
       do { try await adapter?.registerPush(token) } catch { reporting.record(error) }
     }
 
@@ -400,14 +419,14 @@ import SwiftUI
       }
     }
 
-    private func prepare(routed: MailboxScope.Connection.ID? = nil, restoring: Bool = false) async
-      -> RefreshCoordinator?
-    {
+    private func prepare(
+      routed: MailboxScope.Connection.ID? = nil, restoring: Bool = false, verifying: Bool = false
+    ) async -> RefreshCoordinator? {
       await openInstallation()
       guard let adapter, let coordinator, window == nil else { return nil }
       while let restoration { await restoration.value }
       guard !Task.isCancelled, window == nil else { return nil }
-      if !restoring, let refresh, case .account(let session) = try? adapter.state(),
+      if !restoring, !verifying, let refresh, case .account(let session) = try? adapter.state(),
         !session.pendingDevice,
         session.mailboxes.allSatisfy({
           (routed != nil && routed != $0.id) || $0.access == .verified
@@ -449,17 +468,19 @@ import SwiftUI
           ) { [catalog] in
             catalog.text($0, values: $1)
           }
+          let kept = refresh?.reusable ?? []
           let workers = stores.map { store in
-            MailboxWorker(
-              mailbox: store, profile: store.scope.profile ?? "default",
-              arrived: {
-                await policy.arrived($0, in: store.scope)
-              })
+            kept.first { $0.scope == store.scope }
+              ?? MailboxWorker(
+                mailbox: store, profile: store.scope.profile ?? "default",
+                arrived: {
+                  await policy.arrived($0, in: store.scope)
+                }, waits: gmailWaits)
           }
           let outbox = try drafts.outbox()
-          refresh?.retire()
+          gmailWaits.keep(stores.map(\.scope))
           refresh = RefreshCoordinator(
-            outbox: outbox, workers: workers, hold: adapter.holdDelivery,
+            outbox: outbox, workers: workers, replacing: refresh, hold: adapter.holdDelivery,
             release: adapter.releaseDelivery, route: adapter.pushRoute,
             refreshReminderPreferences: {
               await policy.refreshReminderPreferences { profile in
@@ -504,18 +525,22 @@ import SwiftUI
       if restoring { Task { try? await reporting.flush() } }
       activation = Task {
         defer { if !Task.isCancelled { activation = nil } }
-        let current = await prepare(restoring: restoring)
+        let prepared = await prepare(restoring: restoring)
         refreshAssistance()
         #if os(iOS)
           mobile.update(self)
         #endif
-        guard active, !Task.isCancelled, let current, current === refresh else { return }
-        if restoring || !current.active { await current.resumeDelivery(foreground: true) }
-        _ = await current.handleWake(.foreground)
-        guard active, !Task.isCancelled, current === refresh else { return }
-        current.observe()
-        // The vault renews only watches due for refresh, including on the warm poll path.
-        await registerPush()
+        guard prepared != nil else { return }
+        while active, !Task.isCancelled, let current = refresh {
+          if restoring || !current.active { await current.resumeDelivery(foreground: true) }
+          _ = await current.handleWake(.foreground)
+          guard active, !Task.isCancelled else { return }
+          // A mailbox's attempt can replace the runtime meanwhile. The next one starts here too.
+          guard current === refresh else { continue }
+          current.observe()
+          // The vault renews only watches due for refresh, including on the warm poll path.
+          return await registerPush()
+        }
       }
     }
 
@@ -535,6 +560,24 @@ import SwiftUI
       if route != nil && id == nil { return .ignored }
       guard let refresh = await prepare(routed: id) else { return .failed }
       return await refresh.handleWake(route.map(RefreshCoordinator.Wake.push) ?? .background)
+    }
+
+    /// A person's attempt for one connection, or the `automatic` one after its wait. Only its own
+    /// access is confirmed again, if automatic or if a start without a network left it unconfirmed.
+    func retry(_ id: MailboxScope.Connection.ID, automatic: Bool = false) async {
+      let current = await prepare(routed: id, verifying: automatic)
+      #if os(iOS)
+        mobile.update(self)
+      #endif
+      guard let current else { return }
+      // This attempt replaced the runtime, which has not taken over delivery and the others yet.
+      if active, !current.active {
+        await current.resumeDelivery(foreground: true)
+        await current.takeOver(except: id)
+        // Another mailbox's attempt can replace it again meanwhile.
+        if let refresh, refresh !== current { return await retry(id, automatic: automatic) }
+      }
+      await current.retry(id, automatic: automatic)
     }
 
     func deliver() async -> Bool {

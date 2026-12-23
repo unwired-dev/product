@@ -153,16 +153,17 @@ extension MailboxWorker {
       return .init(held: held)
     }
     guard let imap else {
-      let reader = try gmail
       // Gmail may merge an import with a message it already holds under the same Message-ID, and
       // a search must be able to name it, so either refuses the move before anything is copied.
-      let labels = folder == "INBOX" ? [] : try await reader.labels().map(\.id)
-      guard Self.gmailSearchable(messageID), folder == "INBOX" || labels.contains(folder) else {
-        throw TransferFailure.refused
+      return try await gmailRead { reader in
+        let labels = folder == "INBOX" ? [] : try await reader.labels().map(\.id)
+        guard Self.gmailSearchable(messageID), folder == "INBOX" || labels.contains(folder) else {
+          throw TransferFailure.refused
+        }
+        let history = try await reader.profile().historyId
+        guard try await !reader.holds(messageID) else { throw TransferFailure.refused }
+        return .init(history: history)
       }
-      let history = try await reader.profile().historyId
-      guard try await !reader.holds(messageID) else { throw TransferFailure.refused }
-      return .init(history: history)
     }
     let selection: IMAPReader.Selection = try await imap.session { session in
       // A folder the server no longer lists is a definite refusal, not a retry.
@@ -195,7 +196,9 @@ extension MailboxWorker {
     }
     guard let imap else {
       guard let history = mark.history,
-        let copies = try await gmail.added(after: history, messageID: messageID),
+        let copies = try await gmailRead({
+          try await $0.added(after: history, messageID: messageID)
+        }),
         copies.count <= 1
       else { throw TransferFailure.renumbered }
       return copies.first.map(Transfer.Copy.gmail)
@@ -228,16 +231,18 @@ extension MailboxWorker {
       return .graph(id)
     }
     guard let imap else {
-      var labels = [folder]
-      if message.unread { labels.append("UNREAD") }
-      if message.labels.contains("STARRED") { labels.append("STARRED") }
-      guard let copy = try await gmail.importCopy(bytes, labels: labels) else {
+      let labels =
+        [folder] + (message.unread ? ["UNREAD"] : [])
+        + (message.labels.contains("STARRED") ? ["STARRED"] : [])
+      guard let copy = try await gmailRead({ try await $0.importCopy(bytes, labels: labels) })
+      else {
         throw TransferFailure.refused
       }
       // Gmail may merge an import with a message it already held that its search missed, and
       // name that one, so the reply counts only as a message added after the mark.
       guard let history = mark.history,
-        try await gmail.added(after: history, messageID: messageID)?.contains(copy) == true
+        try await gmailRead({ try await $0.added(after: history, messageID: messageID) })?
+          .contains(copy) == true
       else { throw TransferFailure.renumbered }
       return .gmail(copy)
     }
@@ -300,7 +305,7 @@ extension MailboxWorker {
       if let row = cached(copy.id) {
         message = row
       } else {
-        message = try await gmail.message(copy.id)
+        message = try await gmailRead { try await $0.message(copy.id) }
       }
       guard message.map({ $0.thread == copy.thread }) != false else {
         throw MailboxFailure.invalidated
@@ -443,7 +448,7 @@ extension MailboxWorker {
     guard readsSource, let target = TransferPeers.shared.worker(item.destination) else {
       throw MailboxFailure.unavailable
     }
-    try await run(item, into: target)
+    try await run(item, into: target, manual: true)
     if try await read().1.transfers?.contains(where: { $0.id == item.id }) == true {
       throw MailboxFailure.unavailable
     }
@@ -469,7 +474,7 @@ extension MailboxWorker {
       } catch is CancellationError {
         throw CancellationError()
       } catch {
-        // The attempt is recorded. The next reconnect reconciles before any new copy.
+        // An attempt that began is recorded. The next reconnect reconciles before any new copy.
       }
     }
   }
@@ -496,8 +501,7 @@ extension MailboxWorker {
   /// again after the message leaves the list.
   public func source(of message: InboxMessage) async throws -> Data {
     try await BodyReads.shared.load(scope) {
-      guard self.imap == nil, self.graph == nil else { return try await self.sourceBytes(message) }
-      return try await self.gmailRead { _ in try await self.sourceBytes(message) }
+      try await self.sourceBytes(message)
     }
   }
 
@@ -510,7 +514,8 @@ extension MailboxWorker {
   private func sourceBytes(_ message: InboxMessage) async throws -> Data {
     guard imap != nil else {
       guard let source = mailbox as? any GmailSource else { throw MailboxFailure.invalidated }
-      return try await source.source(id: message.id)
+      guard graph == nil else { return try await source.source(id: message.id) }
+      return try await gmailRead { _ in try await source.source(id: message.id) }
     }
     guard let store = mailbox as? any IMAPBodyStore, let original = IMAPState.message(message)
     else { throw MailboxFailure.invalidated }
@@ -519,9 +524,14 @@ extension MailboxWorker {
     return try await store.source().read(id).bytes
   }
 
-  private func run(_ transfer: Transfer, into target: MailboxWorker) async throws {
+  private func run(_ transfer: Transfer, into target: MailboxWorker, manual: Bool = false)
+    async throws
+  {
     let destination = transfer.destination
     guard target.receives(destination) else { return try await refuse(transfer) }
+    // Neither side's wait after Gmail's usage limit costs the move an attempt.
+    try checkGmailLimit(automatic: !manual)
+    try await target.checkGmailLimit(automatic: !manual)
     var item = transfer
     item.attempts += 1
     try await replace(transfer, with: item)

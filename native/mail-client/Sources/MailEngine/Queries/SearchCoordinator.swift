@@ -282,7 +282,7 @@ public actor SearchCoordinator {
       } catch {
         try check(token)
         parts.append(
-          .init(failure: error as? MailboxFailure ?? .unavailable, scope: worker.scope))
+          .init(unreadable: await worker.unreadable(error)))
       }
     }
     try check(token)
@@ -677,7 +677,7 @@ extension SearchCoordinator {
 
   package func observe(
     _ view: MailboxSelection, pins: Set<MailboxProjection.PinID>, query: String = "",
-    initialPages: Int = 0, observeRecovery: Bool = false,
+    initialPages: Int = 0, observeRecovery: Bool = false, automatic: Bool = false,
     openResult: @MainActor @Sendable () -> MailboxProjection.ID?,
     show: @MainActor @Sendable (MailboxProjection, Bool) -> Void
   ) async throws {
@@ -704,8 +704,7 @@ extension SearchCoordinator {
       {
         throw await revoke()
       } catch {
-        parts[worker.scope] = .init(
-          failure: error as? MailboxFailure ?? .unavailable, scope: worker.scope)
+        parts[worker.scope] = .init(unreadable: await worker.unreadable(error))
       }
     }
     try check(token)
@@ -783,7 +782,9 @@ extension SearchCoordinator {
           // Saved rows show first. The provider read commits, and its snapshots list it here. A
           // failed read marks the folder in the coverage.
           if case .folder(_, let name) = view {
-            group.addTask { try? await source.worker.openView(name, in: inbox) }
+            group.addTask {
+              try? await source.worker.openView(name, in: inbox, automatic: automatic)
+            }
           }
           continue
         case .rescan(let scope):
@@ -825,7 +826,7 @@ extension SearchCoordinator {
           } catch MailboxFailure.deviceRevoked {
             throw await revoke()
           } catch {
-            parts[scope] = .init(failure: error as? MailboxFailure ?? .unavailable, scope: scope)
+            parts[scope] = .init(unreadable: await source.worker.unreadable(error))
           }
           try check(token)
         }
@@ -846,7 +847,8 @@ extension SearchCoordinator {
         if case .snapshot(let snapshot) = update, snapshot.rejected != nil,
           let source = sources[snapshot.revision.scope]
         {
-          current.refused = await source.worker.takeRefusal(in: source.inbox)
+          let refused = await source.worker.takeRefusal(in: source.inbox)
+          current.refused = refused ? source.worker.scope : nil
         }
         let ready = await canUndo()
         try check(token)
@@ -867,13 +869,18 @@ extension SearchCoordinator {
     }
   }
 
-  public func reconnect() async throws -> [MailboxScope: MailboxFailure] {
+  /// Sends queued changes, unless `sending` says an attempt just did, and opens mailboxes that
+  /// could not be read before.
+  public func reconnect(_ scopes: Set<MailboxScope>? = nil, sending: Bool = true) async throws
+    -> [MailboxScope: MailboxFailure]
+  {
     observer?.yield(.observePeers)
     var failures = [MailboxScope: MailboxFailure]()
-    for worker in workers where includes(worker, in: view) {
+    for worker in workers
+    where includes(worker, in: view) && scopes?.contains(worker.scope) != false {
       try check(request)
       do {
-        try await worker.reconnect()
+        if sending { try await worker.reconnect() }
         if let source = sources[worker.scope], await worker.takeRefusal(in: source.inbox) {
           failures[worker.scope] = .unavailable
         }

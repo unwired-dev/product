@@ -190,6 +190,8 @@
     @Environment(\.scenePhase) private var phase
     #if REGISTRATION
       @State private var unavailable = false
+      // Text from a composer that a replaced runtime closed. The next one offers it again.
+      @State private var unsaved = [UnsavedDraft]()
       private let session = ApplicationSession.shared
       private var catalog: InterfaceCatalog { session.catalog }
       private var installation: MobileInstallation { session.mobile }
@@ -234,14 +236,15 @@
           let mailbox = PilotMailbox(
             provider: provider, directory: directory, identifier: identifier, slot: index)
           try await mailbox.prepare(seed: seed.document, bodies: seed.bodies)
+          let worker = MailboxWorker(mailbox: mailbox, profile: "personal")
           result.append(
             InboxConnection(
-              address: fixture.address,
-              worker: MailboxWorker(mailbox: mailbox, profile: "personal"),
+              address: fixture.address, worker: worker,
               providerLabel: fixture == .gmail ? "Gmail" : "iCloud Mail",
               previousAliases: fixture == .gmail ? ["mara@novak.cz"] : []
             ) {
               await mailbox.reconnect()
+              try? await worker.reconnect()
             })
         }
         _ = try await drafts.create(store.leaseDraft(tablet: tablet), profile: "personal")
@@ -399,6 +402,21 @@
       private var recoveryKey: String? { installation.recoveryKey }
       private func window() -> UIWindow? { anchor.window }
 
+      // The activation that follows synchronizes the connection.
+      private func authorize(_ id: MailboxScope.Connection.ID) {
+        guard let window = anchor.window, case .account(let current) = installation.state,
+          let provider = current.mailboxes.first(where: { $0.id == id })?.consent
+        else { return }
+        Task {
+          do {
+            _ = try await session.perform(in: window) {
+              try await $0.authorize(provider, connection: id)
+            }
+          } catch SessionFailure.cancelled {} catch { session.reporting.record(error) }
+          session.mobile.update(session)
+        }
+      }
+
       private func confirm(_ command: SessionCoordinator.SyncCommand) async throws {
         guard let window = anchor.window, case .account(let current) = installation.state else {
           throw SessionFailure.unavailable
@@ -433,10 +451,19 @@
     private func load() {
       #if REGISTRATION
         if scene != nil { pending = nil }
-        scene?.retire()
+        let previous = scene
+        if let draft = scene?.retire() { unsaved.append(draft) }
         scene = nil
         unavailable = false
-        guard let runtime = installation.runtime else { return }
+        guard let runtime = installation.runtime else {
+          switch installation.state {
+          case .signedOut, .interrupted, .removing: unsaved = []
+          default: break
+          }
+          return
+        }
+        runtime.drafts.adopt(unsaved)
+        unsaved = []
         do {
           guard let adapter = session.adapter, case .account(let active) = installation.state,
             let reading = session.markReadSettings(for: active.account)
@@ -450,7 +477,7 @@
               previousAliases: identity.previousAliases,
               assistance: session.assistance,
               readOnOpen: reading.readOnOpen
-            ) {}
+            ) { await session.retry(worker.scope.connection.id) }
           }
           guard let first = runtime.workers.first else { return }
           let sending = try MobileInstallation.Sending(adapter, account: first.scope.account)
@@ -460,7 +487,8 @@
             preferences: PreferenceStore(adapter, account: first.scope.account),
             writing: session.writingSettings(for: active.account, adapter: adapter),
             pins: try installation.pins(for: first.scope.account, using: adapter),
-            savePDF: saveMessagePDF, transfer: { AppleRemoteImages() })
+            savePDF: saveMessagePDF, transfer: { AppleRemoteImages() }, replacing: previous)
+          scene?.authorize = authorize
           scene?.updateDefaults(
             sending.values, revisions: sending.revisions, aliasProfiles: sending.aliasProfiles)
         } catch {

@@ -230,8 +230,13 @@ import Observation
             canSend: try adapter.identity(in: worker.scope).canSend,
             assistance: session.assistance,
             readOnOpen: reading.readOnOpen
-          ) {
-            session.activate()
+          ) { [weak self] in
+            // Refresh also sends local edits that wait for a connection to the account.
+            Task { try? await refresh.drafts.synchronize() }
+            self?.mail?.synchronizeCollections()
+            await session.retry(worker.scope.connection.id)
+            // The retry can recover the access that the mailbox's aliases need.
+            Task { await self?.mail?.senders.refresh(worker.scope) }
           }
         }
         // Drafts from removed mailboxes still belong to the Default Profile.
@@ -500,6 +505,7 @@ import Observation
       connections.append(
         InboxConnection(address: fixture.address, worker: worker, assistance: assistance) {
           await store.reconnect()
+          try? await worker.reconnect()
         })
       // The frames' Personal Profile also has an iCloud mailbox that takes moved messages.
       if movable {
@@ -518,6 +524,7 @@ import Observation
         connections.append(
           InboxConnection(address: icloud.address, worker: worker, assistance: assistance) {
             try? await worker.refresh()
+            try? await worker.reconnect()
           })
       }
     }

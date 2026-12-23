@@ -613,8 +613,7 @@ struct MailWindow<Document: View, Settings: View>: View {
         return
       }
     #endif
-    await current.reconnect()
-    await model.reconnect()
+    await model.synchronize([current])
   }
 
   #if os(iOS)
@@ -812,10 +811,12 @@ struct MailWindow<Document: View, Settings: View>: View {
             : snapshot.coverage.reduce(0) {
               $0 + $1.changes.count
             })
-        let showFailure = notices.isEmpty ? model.actionFailed : model.otherFailure
+        let showFailure =
+          model.otherFailure
+          || (notices.isEmpty && snapshot.coverage.contains(where: \.blocked))
       #else
         let pending = snapshot.pending
-        let showFailure = model.actionFailed
+        let showFailure = model.otherFailure || snapshot.coverage.contains(where: \.blocked)
       #endif
       VStack(alignment: .leading, spacing: 0) {
         VStack(alignment: compact ? .center : .leading, spacing: 1) {

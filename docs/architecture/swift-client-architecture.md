@@ -670,15 +670,46 @@ each consecutive limit up to 30 minutes. A limit during backfill keeps that
 sequence until the pass finishes. A limit on queued changes keeps it until
 the queue drains. A manual Inbox refresh can retry earlier without resetting
 either sequence. A refused grant ends the pause and needs attention.
+The account runtime keeps each connection's wait, so a worker that replaces another
+keeps Gmail's time. Until then, registration verification skips that connection,
+push watch renewal waits, and a queued move from or to it spends no attempt.
+Removing the connection, or a grant it needs again, ends its wait.
 The local delay stays out of the displayed status. A superseded storage read retries once
 and leaves newer rows visible if commits continue to overtake it.
 
-The maintained mobile summary can hide a storage failure beside a Gmail
-pause. The Swift hosts follow the documented rule above. The iPhone toolbar,
-iPad sheet or popover and Mac sidebar placement remain host concerns for
-[#4290](https://github.com/unwired-dev/product/issues/4290) and
-[#4291](https://github.com/unwired-dev/product/issues/4291). The pilot
-lists retain their existing presentation. [Window and scheduler traces](../../native/mail-client/Tests/MailClientTests/QueryTests.swift)
+The Swift Mac, iPhone and iPad hosts show that summary in the capsule and its
+details ([#845](https://github.com/unwired-dev/product/issues/845)), with these
+differences from the maintained clients:
+
+- The maintained mobile summary can hide a storage failure beside a Gmail
+  pause. The Swift hosts follow the documented rule above.
+- The details are plain rows. They become an inset group with bold titles and
+  green checkmarks while Gmail pauses a shown connection, as the frames draw them.
+- On Mac the details open in the system popover, which has an arrow.
+- At the accessibility text sizes **Try Again** moves below its text, and iPhone's
+  paused capsule sits above the search bar instead of in Filter's place.
+- A refused grant on Mac offers **Try Again**. On iPhone and iPad **Allow Gmail
+  Access**, named for its provider, closes the details and asks the provider for
+  access again. **Enter the Password…** opens Email Accounts in Settings.
+
+A pull, **Refresh** (⌘R) and **Try Again** call `InboxModel.synchronize`. It asks
+the chosen connections at once, skips those waiting for a time that Gmail named,
+and counts the rest as updating until their attempt ends. Other connections in the
+window keep their queue, history and notices. Each connection's host closure calls
+`ApplicationSession.retry`, which confirms only that connection's access if a start
+without a network left it unconfirmed. `RefreshCoordinator.retry` then runs one manual
+pass, and restarts a history pass that stopped while the app is active. A person who
+joins a pass already asking the provider shares its result, and one still waiting for its
+turn becomes manual. A provider signal during the manual pass is automatic work, so it
+keeps Gmail's wait. When one connection's attempt replaces the runtime, unchanged
+mailboxes keep their workers, so their requests finish and their failures stay reported.
+The next runtime joins those passes and can cancel them. It resumes only the
+history that was running, and the window keeps its notices. An activation that was
+under way starts again with that runtime. An open composer's last text is journaled for
+recovery, and a Mac window that reopens a label or folder reads it only if it was never
+read and its mailbox has no failure or wait. Workers made because the account changed ask
+their mailboxes automatically.
+[Window and scheduler traces](../../native/mail-client/Tests/MailClientTests/QueryTests.swift)
 exercise the shared adapter, including repeated message IDs, Profile changes,
 storage recovery and one Archive effect across two windows.
 
@@ -1648,8 +1679,8 @@ check for the same account and mailbox incarnation.
 On the Mac, the account's windows share one
 [MacSenders](../../native/mail-client/Sources/MailPresentation/MacSenders.swift). It
 reads each mailbox's aliases when the mail runtime starts and at each activation or
-reconnect, and applies the same rules to New Message, From, replies, forwards and the
-Draft warnings. A failed read keeps the last list. Until a read succeeds, From lists
+reconnect. Refresh and Try Again read them again only for the mailboxes they ask. The
+same rules apply to New Message, From, replies, forwards and the Draft warnings. A failed read keeps the last list. Until a read succeeds, From lists
 the aliases this Mac remembers. A reply waits only for the first read to end. From has no
 **Manage Sending Identities…** until Mac Settings lists them
 ([#4430](https://github.com/unwired-dev/product/issues/4430)).

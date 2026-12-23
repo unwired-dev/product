@@ -16,6 +16,90 @@
       return inbox
     }
 
+    @Test func refreshAsksOnlyTheConnectionsASavedSearchShows() async throws {
+      let workers = [await Gmail(count: 1).worker(), await Gmail(count: 1).worker()]
+      for worker in workers { try await worker.refresh(allowBackfill: { false }) }
+      var asked = [MailboxScope]()
+      let connections = workers.map { worker in
+        InboxConnection(address: "a", worker: worker) { asked.append(worker.scope) }
+      }
+      let inbox = try #require(MacInbox(profile: "personal", connections: connections))
+      let shown = workers[0].scope
+      let view = MailboxSelection.folder(connection: shown.connection.id, name: "INBOX")
+      inbox.go(
+        .search(
+          SavedSearch(
+            account: shown.account, id: "s", profile: "personal", name: "Travel", query: "",
+            view: view, pending: false, conflict: false)))
+      let watch = Task { await inbox.observe() }
+      defer { watch.cancel() }
+      try await waitUntil { inbox.model.snapshot != nil }
+      await inbox.refresh()
+      #expect(asked == [shown])
+
+      inbox.go(.allInboxes)
+      let reopened = Task { await inbox.observe() }
+      defer { reopened.cancel() }
+      try await waitUntil { inbox.model.snapshot?.coverage.count == 2 }
+      asked = []
+      await inbox.refresh()
+      #expect(Set(asked) == Set(workers.map(\.scope)))
+    }
+
+    // Another mailbox's Try Again can replace the runtime, and each window then opens its view again.
+    enum Problem: CaseIterable { case limit, inbox, label, history, page }
+
+    @Test(arguments: Problem.allCases) func reopenedLabelLeavesAFailedMailboxAlone(
+      _ problem: Problem
+    ) async throws {
+      let store = Gmail(count: 150)
+      let worker = MailboxWorker(mailbox: store, profile: "personal", now: { 0 })
+      try await worker.refresh(allowBackfill: { false })
+      let id = worker.scope.connection.id
+      switch problem {
+      case .limit, .inbox:
+        await store.failLabels(.init(status: problem == .limit ? 429 : 503, body: ""))
+        await #expect(throws: MailboxFailure.self) { try await worker.refresh() }
+        await store.failLabels(nil)
+      case .label:
+        await store.failListing("Label_2")
+        let window = try window(worker, folder: "Label_2")
+        let watch = Task { await window.observe() }
+        defer { watch.cancel() }
+        try await waitUntil { window.failedFolders[id] == ["Label_2"] }
+        watch.cancel()
+        await watch.value
+        await store.failListing(nil)
+      case .history:
+        await store.failPage(.init(status: 503, body: ""))
+        await #expect(throws: MailboxFailure.unavailable) { try await worker.backfillStep() }
+      case .page:
+        // An expired page pauses history without a failure.
+        #expect(try await worker.backfillStep())
+        await store.failPage(.init(status: 400, body: ""))
+        #expect(try await !worker.backfillStep())
+      }
+      let reads = await store.labelReads
+      let inbox = try #require(
+        MacInbox(
+          profile: "personal", connections: [InboxConnection(address: "a", worker: worker) {}],
+          restoring: MacPlace(
+            profile: "personal", view: .init(mailbox: id, folder: "Label_2"), selected: nil)))
+      let watch = Task { await inbox.observe() }
+      defer { watch.cancel() }
+      try await waitUntil { try await worker.read().1.views?.first?.label == "Label_2" }
+      try await Task.sleep(for: .milliseconds(200))
+      #expect(await store.labelReads == reads)
+
+      // A person who opens it asks Gmail at once.
+      watch.cancel()
+      inbox.go(.allInboxes)
+      inbox.go(.mailbox(worker.scope, folder: "Label_2"))
+      let opened = Task { await inbox.observe() }
+      defer { opened.cancel() }
+      try await waitUntil { await store.labelReads > reads }
+    }
+
     @Test func gmailLabelSavesItsViewAndCountsIt() async throws {
       let store = Gmail(count: 2)
       // Outside the Inbox and before the first listing, so only the label's own listing finds it.
