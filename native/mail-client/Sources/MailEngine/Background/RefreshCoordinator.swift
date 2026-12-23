@@ -34,7 +34,6 @@ import Synchronization
   nonisolated private let requested = Mutex(Set<MailboxScope.Connection.ID>())
   // The runtime that this one replaced, while its passes for kept workers may still run.
   private var previous: RefreshCoordinator?
-  private var busy: Bool { !running.isEmpty || previous?.busy == true }
   private enum Observation: Hashable {
     case idle(MailboxScope.Connection.ID), backfill(MailboxScope.Connection.ID)
   }
@@ -82,7 +81,7 @@ import Synchronization
     self.notificationsAllowed = notificationsAllowed
     previous?.retire(keeping: workers)
     continuing = previous?.continuing ?? []
-    if let previous, previous.busy { self.previous = previous }
+    self.previous = previous?.passing()
     outbox.activeMailbox = { [workers = self.workers] scope in workers.first { $0.scope == scope } }
     outbox.repository.syncWarningsChanged = { [weak self] in self?.outgoingChanged?() }
     outbox.repository.committed = { [weak self] revision, document, draftsChanged in
@@ -102,6 +101,12 @@ import Synchronization
     expire()
     cancelPasses(keeping: kept)
     reconciling?.cancel()
+  }
+
+  /// This runtime without the replaced ones whose passes ended, or nil when none is left.
+  private func passing() -> RefreshCoordinator? {
+    previous = previous?.passing()
+    return running.isEmpty ? previous : self
   }
 
   private func cancelPasses(keeping kept: [MailboxWorker]) {
@@ -253,6 +258,8 @@ import Synchronization
     let scope = worker.scope
     let id = scope.connection.id
     if let task = join(worker, signal: signal, manual: manual) { return task }
+    // An IDLE signal can arrive just after its observer was cancelled.
+    guard !retired else { return Task { .ignored } }
     let task = Task<Result, Never> {
       defer {
         running[id] = nil

@@ -1188,16 +1188,20 @@ public actor MailboxWorker {
     }
   }
 
+  // Whether a person asked for the scheduled pass, which can still be waiting for its turn.
+  private var requested: @Sendable () -> Bool = { false }
+
   // The account scheduler owns the pass. Publish its state to all subscribed windows.
-  // A person's attempt can come before a wait that Gmail did not name, also when the person joins
-  // a pass that still waits for its turn.
+  // A person's attempt can come before a wait that Gmail did not name.
   func scheduledRefresh(manual: @escaping @Sendable () -> Bool = { false }) async throws {
     asked = true
-    try checkGmailLimit(automatic: !manual())
+    requested = manual
+    defer { requested = { false } }
+    try checkGmailLimit(automatic: !requested())
     refreshing = true
     if !windows.isEmpty { _ = await savedInbox() }
     do {
-      try await reads.refresh { try await self.synchronize(manual: manual) }
+      try await reads.refresh { try await self.synchronize(automatic: true) }
       try Task.checkCancellation()
       try await reconnect()
       syncFailure = nil
@@ -1226,11 +1230,10 @@ public actor MailboxWorker {
     await categorizationEnds()
   }
 
-  private func synchronize(manual: @Sendable () -> Bool = { true }) async throws {
+  private func synchronize(automatic: Bool = false) async throws {
     // Read before the check, so this pass never ends a wait that starts after it.
     let previous = gmailPause?.id
-    let automatic = !manual()
-    try checkGmailLimit(automatic: automatic)
+    try checkGmailLimit(automatic: automatic && !requested())
     await loadCategories(beginning: timestamp())
     do { try await synchronizeMailbox() } catch MailboxFailure.gmailLimit(let until) {
       pauseGmail(until: until)
@@ -1824,12 +1827,15 @@ extension MailboxWorker {
     }
     // One synchronization at a time. A refresh already under way may have passed its views.
     for pass in 0...1 {
-      try await reads.refresh(joining: pass == 0) {
-        try await self.checkGmailLimit(automatic: automatic)
-        try await self.synchronize()
-      }
+      try await reads.refresh(joining: pass == 0) { try await self.readViews(automatic: automatic) }
       guard !failedFolders.contains(label), try await needsReading(label) else { return }
     }
+  }
+
+  // A person's attempt can have joined an automatic opening that waited for its turn.
+  private func readViews(automatic: Bool) async throws {
+    try checkGmailLimit(automatic: automatic && !requested())
+    try await synchronize()
   }
 
   private func needsReading(_ label: String) async throws -> Bool {

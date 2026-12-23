@@ -486,8 +486,10 @@ func tryAgainThatJoinsAPassBeforeItStartsIsNotRefused(expiredPush: Bool) async t
   #expect(await store.labelReads == reads + 1)
 }
 
-@Test(.timeLimit(.minutes(1)), arguments: [false, true]) @MainActor
-func tryAgainThatJoinsAWaitingPassIsNotRefused(replaced: Bool) async throws {
+enum Waiting: CaseIterable { case pass, replaced, folder }
+
+@Test(.timeLimit(.minutes(1)), arguments: Waiting.allCases) @MainActor
+func tryAgainThatJoinsWaitingWorkIsNotRefused(_ waiting: Waiting) async throws {
   let store = Gmail(count: 150)
   let waits = GmailWaits()
   let worker = MailboxWorker(mailbox: store, profile: "personal", now: { 0 }, waits: waits)
@@ -511,23 +513,36 @@ func tryAgainThatJoinsAWaitingPassIsNotRefused(replaced: Bool) async throws {
   let history = Task { try await worker.backfillStep() }
   for await _ in entered {}
   let reads = await store.labelReads
-  let wake = Task { await first.handleWake(.foreground) }
-  try await waitUntil { await worker.savedInbox().coverage.refreshing }
-  // Another request meets a limit without a time while the pass waits for the history page.
+  let inbox = try await worker.open(profile: "personal")
+  let work = Task {
+    if waiting == .folder {
+      try? await worker.openView("Label_2", in: inbox, automatic: true)
+    } else {
+      _ = await first.handleWake(.foreground)
+    }
+  }
+  if waiting == .folder {
+    try await waitUntil { try await worker.read().1.views?.first?.label == "Label_2" }
+    try await Task.sleep(for: .milliseconds(200))
+  } else {
+    try await waitUntil { await worker.savedInbox().coverage.refreshing }
+  }
+  // Another request meets a limit without a time while the work waits for the history page.
   waits.pause(store.scope, until: nil, at: 0)
-  let runtime = replaced ? runtime(replacing: first) : first
+  let runtime = waiting == .replaced ? runtime(replacing: first) : first
   defer { runtime.retire() }
   let tap = Task.immediate { await runtime.retry(id) }
+  try await waitUntil { await worker.savedInbox().coverage.refreshing }
   release.finish()
-  _ = await wake.value
+  await work.value
   await tap.value
   _ = try? await history.value
   #expect(await store.labelReads == reads + 1)
 }
 
-@Test(.timeLimit(.minutes(1))) @MainActor func retiringEndsAPassThatAReplacedRuntimeStarted()
-  async throws
-{
+// A push during the pass still gets its own pass, unless the last runtime retires.
+@Test(.timeLimit(.minutes(1)), arguments: [false, true]) @MainActor
+func theNextRuntimeOwnsAPassThatAReplacedOneStarted(retired: Bool) async throws {
   let store = Gmail(count: 1)
   let worker = await store.worker()
   let vault = DeliveryFixture()
@@ -547,15 +562,16 @@ func tryAgainThatJoinsAWaitingPassIsNotRefused(replaced: Bool) async throws {
   }
   let wake = Task { await first.handleWake(.foreground) }
   for await _ in entered {}
-  let push = Task.immediate { await first.handleWake(.push("hint")) }
   // The middle runtime started nothing, but it still leads to the first one's pass.
   let middle = runtime(replacing: first)
   let last = runtime(replacing: middle)
-  last.retire()
+  defer { last.retire() }
+  let push = Task.immediate { await last.handleWake(.push("hint")) }
+  if retired { last.retire() }
   release.finish()
   _ = await wake.value
   _ = await push.value
-  #expect(await store.labelReads <= 1)
+  #expect(await store.labelReads == (retired ? 1 : 2))
 }
 
 @Test(.timeLimit(.minutes(1)), arguments: [false, true]) @MainActor
