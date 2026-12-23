@@ -322,3 +322,32 @@ import Testing
   await policy.reconcile(unread: [])
   #expect(sink.schedules.last?.isEmpty == true)
 }
+
+@Test @MainActor func reminderAlertsFollowTheDraftsCurrentProfile() async throws {
+  let sink = NotificationFixture()
+  let drafts = DraftFixture()
+  let policy = sink.policy(drafts)
+  // The Draft's connection moved from Work to Personal, and this device owns both reminders.
+  drafts.document = """
+    {"version":1,"drafts":[{"id":"d","connection":"one","from":"a@example.org","subject":"private",
+    "to":[],"cc":[],"bcc":[],"updatedAt":1,"body":[{"kind":"paragraph","spans":[]}]}]}
+    """
+  sink.document = #"""
+    {"reminders":[{"profile":"work","draft":"d","dueAt":2222222222000,"timeZone":"UTC"},
+      {"profile":"personal","draft":"d","dueAt":3333333333000,"timeZone":"UTC"}],
+      "notifies":["[\"work\",\"d\"]","[\"personal\",\"d\"]"]}
+    """#
+  sink.settings.previews = true
+  sink.preferences =
+    #"{"profiles":[{"profile":"personal","fields":{"quietUntil":{"value":null,"at":1}}}]}"#
+  await policy.reconcile(unread: [])
+  // An empty schedule also withdraws the alerts that are already pending.
+  #expect(sink.schedules.map(\.count) == [0])
+  sink.preferences = nil
+  await policy.reconcile(unread: [])
+  #expect(sink.schedules.last?.map(\.profile) == ["personal"])
+  drafts.profileFailure = .unavailable
+  await policy.reconcile(unread: [])
+  #expect(sink.schedules.count == 2)
+  #expect(sink.failures.count == 1)
+}

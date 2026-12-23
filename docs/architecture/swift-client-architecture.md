@@ -860,9 +860,11 @@ Mail refresh and badge counts continue. Show Sender and
 Subject follows [ADR 0077](../adr/0077-remove-friction-that-privacy-does-not-require.md).
 Archive and Mark as Read resolve the listed message in the current connection
 incarnation and use the worker's durable queue. Only locally owned reminders
-for listed Drafts enter the system schedule, at their saved instants. Locked
-stores leave the schedule and incomplete badge count alone. One refused
-request doesn't stop the others in its batch. Refusals go to
+for listed Drafts enter the system schedule, at their saved instants, and only
+while the reminder's Profile still owns the Draft's connection. Locked stores
+leave the schedule and incomplete badge count alone. An owner that cannot be
+read leaves the schedule alone too. One refused request doesn't stop the others
+in its batch. Refusals go to
 [error reporting](telemetry.md#swift-client).
 
 The Mac application owns execution through last-window close. Its poll
