@@ -805,9 +805,6 @@ struct MailWindow<Document: View, Settings: View>: View {
               #endif
               #if os(iOS)
                 if searching, !rows.isEmpty, let mobile {
-                  let scope =
-                    mobile.combined
-                    ? mobile.catalog.text("search.allMailboxes") : mobile.connection.address
                   Text(mobile.catalog.text("search.topResults"))
                     .font(.footnote.weight(.semibold)).foregroundStyle(colors.secondary)
                     .frame(maxWidth: .infinity, minHeight: compact ? 21 : 24, alignment: .leading)
@@ -816,7 +813,8 @@ struct MailWindow<Document: View, Settings: View>: View {
                     .accessibilityAddTraits(.isHeader)
                     .accessibilityLabel(
                       mobile.catalog.text(
-                        "search.topResultsLabel", count: rows.count, values: ["scope": scope]))
+                        "search.topResultsLabel", count: rows.count,
+                        values: ["scope": mobile.searchScope]))
                 } else if rows.isEmpty, let mobile, mobile.showsCurrentResults {
                   if !searching && !snapshot.rows.isEmpty {
                     Text(mobile.catalog.text("filters.emptyDetail")).foregroundStyle(

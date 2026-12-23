@@ -339,6 +339,12 @@ struct InboxFilter: Equatable {
     if allInboxes { return catalog.text("inbox.allInboxes") }
     return destination.scope == nil ? catalog.text("mailboxes.allMailboxes") : connection.address
   }
+  /// What a search covers: every Inbox, the open view or one mailbox's Inbox.
+  var searchScope: String {
+    if searchAll || allInboxes { return catalog.text("search.allMailboxes") }
+    if case .mailbox(_, nil) = destination { return connection.address }
+    return title
+  }
   var filterMailboxes: [InboxConnection] {
     guard destination.scope == nil, let snapshot = inbox.snapshot else { return [] }
     let visible = Set(snapshot.coverage.map(\.scope))
@@ -388,7 +394,8 @@ struct InboxFilter: Equatable {
   var newMessageSender: Draft.Sender? {
     if compact, let readerMailbox {
       if readerMailbox.canSend { return readerMailbox.sender }
-    } else if destination.scope != nil {
+    } else if destination.scope != nil, !(compact && showsMailboxes) {
+      // iPhone's Mailboxes page shows no mailbox of its own.
       return connection.canSend ? connection.sender : nil
     }
     return profileSender
@@ -738,7 +745,8 @@ struct InboxFilter: Equatable {
     }
   }
 
-  /// The restored message, once its mailbox lists it. One that could not be read may still bring it back.
+  /// The restored message, once its mailbox lists it. That mailbox may still bring it back if it
+  /// could not be read.
   private func reopen(in value: MailboxProjection) -> MailboxProjection.ID? {
     guard let saved = restored, query.isEmpty else { return nil }
     let owners = profileMailboxes
@@ -751,7 +759,7 @@ struct InboxFilter: Equatable {
         }
       }
     if row != nil || inbox.selection != nil
-      || !value.coverage.contains(where: \.unreadable)
+      || !value.coverage.contains(where: { $0.scope == connection.worker.scope && $0.unreadable })
     {
       restored = nil
       restoredPages = 0
@@ -852,6 +860,8 @@ struct InboxFilter: Equatable {
 
   func navigate(_ route: Route) {
     guard !retired, !opening else { return }
+    // Choosing the current Profile again changes nothing, so an open composer stays.
+    if case .profile(activeProfile) = route { return }
     palette = false
     editingFilters = false
     guard let composer else { show(route); return }
@@ -881,7 +891,7 @@ struct InboxFilter: Equatable {
     draftList = false
     switch route {
     case .profile(let id):
-      guard id != activeProfile, let owner = connections(in: id).first else { return }
+      guard let owner = connections(in: id).first else { return }
       let shown = showsMailboxes
       inbox.select(nil)
       switchTo(.allInboxes, in: owner.worker.scope)

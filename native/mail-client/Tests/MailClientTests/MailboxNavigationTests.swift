@@ -161,6 +161,62 @@
       try await waitUntil { mobile.inbox.selection?.message == "2" }
     }
 
+    @Test func anotherMailboxsFailureDoesNotKeepTheRestoredMessage() async throws {
+      let stores = [Gmail(count: 1), Gmail(count: 2)]
+      let workers = [await stores[0].worker(), await stores[1].worker()]
+      for worker in workers { try await worker.refresh(allowBackfill: { false }) }
+      let mobile = scene(workers)
+      let owner = mobile.connections[1]
+      mobile.restore(
+        .init(
+          mailbox: owner.bookmark(), unifiedProfile: owner.profileBookmark,
+          reader: owner.bookmark("gone")))
+      await stores[0].lock(true)
+      let watch = Task { await mobile.observe() }
+      defer { watch.cancel() }
+      try await waitUntil { mobile.inbox.snapshot?.rows.count == 2 }
+      #expect(mobile.inbox.snapshot?.coverage.contains { $0.failure == .locked } == true)
+      #expect(mobile.place?.reader == nil)
+    }
+
+    @Test func theMailboxesPageHasNoMailboxOfItsOwn() async throws {
+      let workers = [await Gmail(count: 1).worker(), await Gmail(count: 1).worker()]
+      let mobile = MobileScene(
+        connections: zip(workers, [false, true]).map { worker, sends in
+          InboxConnection(address: "a@example.org", worker: worker, canSend: sends) {}
+        },
+        drafts: DraftRepository(DraftFixture()), outbox: nil, catalog: InterfaceCatalog())
+      mobile.compact = true
+      mobile.navigate(.list(.mailbox(workers[0].scope, folder: nil)))
+      #expect(mobile.newMessageSender == nil)
+      mobile.showsMailboxes = true
+      let sender = mobile.connections[1].sender
+      #expect(mobile.newMessageSender == sender)
+      // Choosing the current Profile again keeps an open composer.
+      mobile.open()
+      try await waitUntil { mobile.composer != nil && !mobile.opening }
+      mobile.navigate(.profile(mobile.activeProfile))
+      try await Task.sleep(for: .milliseconds(100))
+      #expect(mobile.composer?.closed == false)
+      mobile.retire()
+    }
+
+    @Test func aSearchNamesTheMailItCovers() async throws {
+      let worker = await Gmail(count: 1).worker()
+      let mobile = scene([worker])
+      let every = mobile.catalog.text("search.allMailboxes")
+      mobile.navigate(.allInboxes)
+      #expect(mobile.searchScope == every)
+      mobile.navigate(.list(.pins))
+      #expect(mobile.searchScope == mobile.catalog.text("mailboxes.pins"))
+      mobile.navigate(.list(.mailbox(worker.scope, folder: "Label_2")))
+      #expect(mobile.searchScope == mobile.title && mobile.searchScope != every)
+      mobile.searchAll = true
+      #expect(mobile.searchScope == every)
+      mobile.navigate(.list(.mailbox(worker.scope, folder: nil)))
+      #expect(mobile.searchScope == "a@example.org")
+    }
+
     @Test func allInboxesCountsTheMailboxesItLists() async throws {
       let stores = [Gmail(count: 1), Gmail(count: 2)]
       var workers = [MailboxWorker]()

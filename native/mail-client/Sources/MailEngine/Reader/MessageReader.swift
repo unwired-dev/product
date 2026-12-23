@@ -389,12 +389,12 @@ public actor MessageReader {
       refused.insert(key)
       return nil
     }
-    guard nearby.contains(index) else { return nil }
+    guard nearby.contains(index), budget.reserve(image) else { return nil }
     // A commit during the transfer refuses this request. The next one finds the image here.
     loaded[key] = image
-    try await requireCurrent()
-    guard authorized, nearby.contains(index), budget.reserve(image) else { return nil }
     displayed.insert(index)
+    try await requireCurrent()
+    guard authorized, nearby.contains(index) else { return nil }
     return image
   }
 }
