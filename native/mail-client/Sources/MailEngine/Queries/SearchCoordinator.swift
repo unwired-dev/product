@@ -317,7 +317,8 @@ public actor SearchCoordinator {
     if let previous {
       func refresh() async throws -> MessageReader {
         try await read(id) { _, row, inbox in
-          try await previous.refreshed(for: row, in: inbox)
+          try await previous.follow(row, in: inbox)
+          return previous
         }
       }
       // Recheck the latest row once without downloading the message again.

@@ -1,6 +1,7 @@
 import Foundation
 import MailContent
 import MailDomain
+import Synchronization
 
 /// A single open message. Only immutable presentation values go to the host.
 public actor MessageReader {
@@ -18,8 +19,20 @@ public actor MessageReader {
     let inbox: MailboxWorker.Inbox
     let profile: String
     var scope: MailboxScope { worker.scope }
+    func at(_ row: MailboxWorker.Row, in inbox: MailboxWorker.Inbox) -> Self {
+      .init(worker: worker, row: row, inbox: inbox, profile: profile)
+    }
   }
-  nonisolated let context: Context?
+  // A commit can list the open message again at a later revision. The reader follows it there, so
+  // that work under way, consent and image limits belong to one opening.
+  private struct Binding: Sendable {
+    let context: Context?
+    let downloads: Downloads?
+    let validate: @Sendable () async throws -> Void
+  }
+  private nonisolated let binding: Mutex<Binding>
+  nonisolated var context: Context? { binding.withLock(\.context) }
+  private var downloads: Downloads? { binding.withLock(\.downloads) }
   package nonisolated let correspondence: [String: String]?
   package nonisolated let attachmentInventoryComplete: Bool
   nonisolated let messageID: String?
@@ -29,12 +42,10 @@ public actor MessageReader {
   public nonisolated let unreadableInvitation: Bool
   public nonisolated let unsubscribe: UnsubscribeOffer?
   private var presenting = false
-  private let validate: @Sendable () async throws -> Void
   struct Downloads: Sendable {
     let store: any AttachmentStore
     let fetch: @Sendable (ReceivedAttachment) async throws -> Data
   }
-  private let downloads: Downloads?
   private let sender: String?
   private var closed = false
   private var downloading: [String: Task<Data, any Error>] = [:]
@@ -59,7 +70,7 @@ public actor MessageReader {
     transfer: @escaping @Sendable () -> any RemoteImages,
     validate: @escaping @Sendable () async throws -> Void
   ) {
-    self.context = context
+    binding = Mutex(Binding(context: context, downloads: downloads, validate: validate))
     messageID = headers?.messageId.flatMap { isMessageID($0) ? $0 : nil }
     let invitation = try? calendar.map(Invitation.init)
     self.invitation = invitation
@@ -73,71 +84,42 @@ public actor MessageReader {
     self.attachments = attachments ?? []
     attachmentInventoryComplete = attachments != nil && attachmentFailure == nil
     self.attachmentFailure = attachmentFailure
-    self.downloads = downloads
     self.makeTransfer = transfer
-    self.validate = validate
     budget = ImageBudget(inline: body.rich?.inlineImages ?? [:])
   }
 
-  // Keep the parsed message, but bind every action to the newly validated result. A previous
-  // reader (including a file already handed to a Draft) retains its original revision checks.
-  private init(
-    refreshing previous: isolated MessageReader, context: Context, downloads: Downloads?,
-    validate: @escaping @Sendable () async throws -> Void
-  ) {
-    self.context = context
-    self.downloads = downloads
-    self.validate = validate
-    body = previous.body
-    sender = previous.sender
-    attachments = previous.attachments
-    attachmentFailure = previous.attachmentFailure
-    attachmentInventoryComplete = previous.attachmentInventoryComplete
-    messageID = previous.messageID
-    correspondence = previous.correspondence
-    invitation = previous.invitation
-    unreadableInvitation = previous.unreadableInvitation
-    unsubscribe = previous.unsubscribe
-    makeTransfer = previous.makeTransfer
-    // The document stays on screen. Keep its limits and visible link warnings across revisions.
-    transfer = previous.transfer
-    budget = previous.budget
-    displayed = previous.displayed
-    attempts = previous.attempts
-    refused = previous.refused
-    loaded = previous.loaded
-  }
-
-  func refreshed(for row: MailboxWorker.Row, in inbox: MailboxWorker.Inbox) async throws
-    -> MessageReader
-  {
+  /// Follows the open message to its row in a later revision of the list, once that row is valid.
+  func follow(_ row: MailboxWorker.Row, in inbox: MailboxWorker.Inbox) async throws {
     try check()
-    guard let context, context.inbox.id == inbox.id, context.row.message.identifies(row.message)
+    let current = binding.withLock(\.self)
+    guard let context = current.context, context.inbox.id == inbox.id,
+      context.row.message.identifies(row.message)
     else { throw MailboxFailure.invalidated }
     let worker = context.worker
-    let next = Context(worker: worker, row: row, inbox: inbox, profile: context.profile)
-    let result: MessageReader
+    let next: Binding
     if let original = context.row.imap {
       let id = try await worker.imapID(row, in: inbox)
       guard id.folder.utf8.elementsEqual(original.folder.utf8), id.uid == original.uid,
-        id.uidValidity == original.uidValidity, let source = downloads?.store as? any MessageSource,
-        source.scope == id.scope
+        id.uidValidity == original.uidValidity,
+        let source = current.downloads?.store as? any MessageSource, source.scope == id.scope
       else { throw MailboxFailure.invalidated }
-      result = MessageReader(refreshing: self, context: next, downloads: downloads) {
-        guard try await !worker.bodyAccess(row, in: inbox).cacheOnly else {
-          throw MailboxFailure.invalidated
-        }
-        try await source.validate()
-      }
+      next = Binding(
+        context: context.at(row, in: inbox), downloads: current.downloads,
+        validate: {
+          guard try await !worker.bodyAccess(row, in: inbox).cacheOnly else {
+            throw MailboxFailure.invalidated
+          }
+          try await source.validate()
+        })
     } else {
-      let files = await worker.downloads(for: row, in: inbox)
-      result = MessageReader(refreshing: self, context: next, downloads: files) {
-        _ = try await worker.bodyAccess(row, in: inbox)
-      }
+      next = Binding(
+        context: context.at(row, in: inbox), downloads: await worker.downloads(for: row, in: inbox),
+        validate: { _ = try await worker.bodyAccess(row, in: inbox) })
     }
-    try await result.requireCurrent()
+    try await next.validate()
     try check()
-    return result
+    binding.withLock { $0 = next }
+    responseRevision = nil
   }
 
   public static func open(
@@ -201,7 +183,10 @@ public actor MessageReader {
     let write = try await context.worker.mailbox.saveResponse(
       next, replacing: previous, revision: revision,
       expected: next == revision && next?.kind == "unknown" ? expected : nil)
-    if expected == write.base { responseRevision = write.saved }
+    // The list may already have followed this write, or a later one.
+    if expected == write.base, let listed = self.context?.row.searchRevision, listed < write.saved {
+      responseRevision = write.saved
+    }
   }
 
   package func requireCurrent() async throws {
@@ -210,7 +195,7 @@ public actor MessageReader {
       _ = try await context.worker.bodyAccess(
         context.row, in: context.inbox, acknowledged: responseRevision)
     } else {
-      try await validate()
+      try await binding.withLock(\.validate)()
     }
     try check()
   }
@@ -290,12 +275,14 @@ public actor MessageReader {
   package nonisolated func forwardedFile(_ descriptor: ReceivedAttachment)
     -> @Sendable () async throws -> Data
   {
-    { [downloads, validate] in
-      guard let downloads, descriptor.downloadable else { throw MailboxFailure.unavailable }
+    { [binding = binding.withLock(\.self)] in
+      guard let downloads = binding.downloads, descriptor.downloadable else {
+        throw MailboxFailure.unavailable
+      }
       try Task.checkCancellation()
-      try await validate()
+      try await binding.validate()
       let bytes = try await downloads.fetch(descriptor)
-      try await validate()
+      try await binding.validate()
       try Task.checkCancellation()
       return bytes
     }
@@ -394,7 +381,6 @@ public actor MessageReader {
     } onCancel: {
       task.cancel()
     }
-    try await requireCurrent()
     // Visibility cancels the transfer only when no occurrence of this URL is wanted.
     // A refusal applies to every occurrence even if the initiating one scrolled away.
     guard !task.isCancelled, authorized else { return nil }
@@ -403,9 +389,12 @@ public actor MessageReader {
       refused.insert(key)
       return nil
     }
-    guard nearby.contains(index), budget.reserve(image) else { return nil }
-    displayed.insert(index)
+    guard nearby.contains(index) else { return nil }
+    // A commit during the transfer refuses this request. The next one finds the image here.
     loaded[key] = image
+    try await requireCurrent()
+    guard authorized, nearby.contains(index), budget.reserve(image) else { return nil }
+    displayed.insert(index)
     return image
   }
 }

@@ -273,7 +273,10 @@
         .contentShape(Rectangle())
       }
       .buttonStyle(.plain)
-      .task(id: scene.mailboxes) { await scene.readOtherProfiles() }
+      .task(id: scene.mailboxes) { await scene.readSavedMailboxes() }
+      .task(id: scene.inbox.unavailable) {
+        if scene.inbox.unavailable { await scene.readSavedMailboxes() }
+      }
       .accessibilityLabel(scene.catalog.text("profiles.mailProfile"))
       .accessibilityValue(
         scene.catalog.profileValue(profile.name, icon: profile.icon, color: profile.color))

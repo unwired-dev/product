@@ -615,6 +615,21 @@
       try await waitUntil { mobile.inbox.snapshot?.coverage.first?.folders == ["TRASH"] }
     }
 
+    @Test func anUnreadableMailboxKeepsTheOthersFolders() async throws {
+      let locked = Gmail(count: 1), other = Gmail(count: 1)
+      let workers = [await locked.worker(), await other.worker()]
+      for worker in workers { try await worker.refresh(allowBackfill: { false }) }
+      let mobile = scene(workers)
+      mobile.navigate(.list(.mailbox(locked.scope, folder: nil)))
+      await locked.lock(true)
+      await mobile.observe()
+      try #require(mobile.inbox.unavailable)
+      await mobile.readSavedMailboxes()
+      let id = other.scope.connection.id
+      #expect(mobile.mailboxes.unread[id]?["INBOX"] == 1)
+      #expect(mobile.mailboxes.folders[id]?.contains { $0.id == "Label_2" } == true)
+    }
+
     @Test func choosingAProfileListsItsMailboxesFromTheSamePage() async throws {
       let workers = [
         await Gmail(count: 1).worker(),
@@ -624,7 +639,7 @@
       mobile.showsMailboxes = true
       // The Profile menu counts the mail of the Profiles that the window does not list.
       try await workers[1].refresh(allowBackfill: { false })
-      await mobile.readOtherProfiles()
+      await mobile.readSavedMailboxes()
       #expect(mobile.mailboxes.inboxUnread(mobile.connections(in: "work")) == 1)
       mobile.navigate(.profile("work"))
       #expect(mobile.showsMailboxes && mobile.allInboxes && mobile.activeProfile == "work")

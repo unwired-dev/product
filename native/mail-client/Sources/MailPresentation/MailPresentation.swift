@@ -22,6 +22,8 @@ import Observation
   let remoteContent: RemoteContentSettings
   // Permission belongs to this opening of the message and ends when the device chooses Never.
   private var imageConsent: Int?
+  /// Counts reads of the open message, so its views retry what an outdated reader refused.
+  private(set) var readings = 0
   private(set) var presentation: MessageReader?
   private(set) var body: ReaderBody?
   private(set) var unavailable = false
@@ -178,7 +180,7 @@ import Observation
     let withdrawals = remoteContent.withdrawals
     return RemoteImageAccess(
       reader: presentation, policy: policy, consent: imageConsent == withdrawals,
-      withdrawals: withdrawals
+      withdrawals: withdrawals, readings: readings
     ) { [remoteContent] in
       remoteContent.policy(for: connection) == policy && remoteContent.withdrawals == withdrawals
     }
@@ -376,11 +378,14 @@ import Observation
       do {
         if let transfer = self?.transfer {
           let result = try await window.presentation(id, refreshing: previous, transfer: transfer)
-          guard !Task.isCancelled else { await result.close(); return }
+          guard !Task.isCancelled else {
+            if result !== previous { await result.close() }
+            return
+          }
           self?.presentation = result
           self?.body = result.body
+          self?.readings += 1
           self?.readOpened()
-          await previous?.close()
         } else {
           let result = try await window.reader(id)
           if !Task.isCancelled {

@@ -7,7 +7,7 @@ import Testing
 private let scope = MailboxScope(
   account: "account", connection: "one", epoch: "epoch", generation: "current", profile: "default")
 private let id = IMAPMessageID(scope: scope, folder: "INBOX", uidValidity: 7, uid: 11)
-private let png =
+let png =
   "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGP4z8AARAwQCgAf7gP9i18U1AAAAABJRU5ErkJggg=="
 
 private func mime(_ text: String) throws -> MIMEMessage {

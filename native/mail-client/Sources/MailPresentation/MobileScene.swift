@@ -743,9 +743,11 @@ struct InboxFilter: Equatable {
     return row?.id
   }
 
-  /// Learns the saved mail of the other Profiles, which the window does not follow, for their menu.
-  func readOtherProfiles() async {
-    for connection in connections where connection.profile != activeProfile {
+  /// Learns the saved mail that the window does not follow: the other Profiles', for their menu,
+  /// and this one's while its list cannot be read.
+  func readSavedMailboxes() async {
+    for connection in connections
+    where inbox.unavailable || connection.profile != activeProfile {
       let status = await connection.worker.savedCoverage()
       guard !Task.isCancelled else { return }
       var learned = mailboxes

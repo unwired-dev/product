@@ -438,7 +438,10 @@ extension InvitationChoice {
         .font(compact ? .subheadline : .footnote)
         .lineHeight(.multiple(factor: compact ? 20 / 15 : 16 / 13))
         .padding(14).background(colors.commandField, in: .rect(cornerRadius: compact ? 16 : 10))
-        .task { await response.update(reader: reader, in: scene) }
+        .task(id: scene.inbox.readings) {
+          // A response keeps its own outcome.
+          if response.choice == nil { await response.update(reader: reader, in: scene) }
+        }
         .task(id: response.underWay) { await response.follow(reader: reader, in: scene) }
       }
     }
