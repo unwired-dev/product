@@ -734,6 +734,10 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   first.inbox.notices.rejected = [other.scope]
   let second = scene(connections, replacing: first)
   #expect(second.inbox.otherFailure)
+  // A failure that its own view reported stays too.
+  let third = scene(connections, replacing: nil)
+  third.inbox.actionRefused()
+  #expect(scene(connections, replacing: third).inbox.otherFailure)
   #expect(!scene([connections[0]], replacing: second).inbox.otherFailure)
   await list.synchronize([connections[1]])
   #expect(!list.otherFailure)

@@ -702,8 +702,9 @@ pass, and restarts a history pass that stopped while the app is active. A provid
 signal during the manual pass is automatic work, so it keeps Gmail's wait. When one
 connection's attempt replaces the runtime, unchanged mailboxes keep their workers, so
 their requests finish and their failures stay reported. The next runtime resumes only the
-history that was running, and the window keeps its notices. Workers made because the
-account changed ask their mailboxes automatically.
+history that was running, and the window keeps its notices. An activation that was
+under way starts again with that runtime. Workers made because the account changed ask
+their mailboxes automatically.
 [Window and scheduler traces](../../native/mail-client/Tests/MailClientTests/QueryTests.swift)
 exercise the shared adapter, including repeated message IDs, Profile changes,
 storage recovery and one Archive effect across two windows.

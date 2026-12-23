@@ -642,6 +642,7 @@
 
     /// A refused action stays reported when a mailbox's attempt replaces the runtime.
     public func keepNotices(of previous: MacInbox) {
+      previous.model.keepFailures()
       model.notices = previous.model.notices
       model.notices.keep(connections)
     }

@@ -34,10 +34,12 @@ import Observation
     /// Forgets the mailboxes that a replaced runtime no longer has.
     func keep(_ connections: [InboxConnection]) {
       let scopes = connections.flatMap(\.workers).map(\.scope)
-      rejected = rejected.filter { $0.map(scopes.contains) == true }
+      rejected = rejected.filter { $0.map(scopes.contains) != false }
     }
   }
   var notices = Notices()
+  /// Lets the notices outlive this model with the failures it reports.
+  func keepFailures() { notices.rejected.formUnion(failures) }
   private var failed: Bool { !failures.isEmpty || !notices.rejected.isEmpty }
   var actionFailed: Bool { failed || snapshot?.needsAttention == true }
   /// A failure that neither Sync Status nor a blocked change's own notice shows.

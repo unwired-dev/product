@@ -487,6 +487,7 @@ struct InboxFilter: Equatable {
     selection = initial.worker.scope
     inbox = initial.model(peers: connections.map(\.worker))
     // A refused action stays reported when a mailbox's attempt replaces the runtime.
+    previous?.inbox.keepFailures()
     notices = previous?.notices ?? [:]
     for notice in notices.values { notice.keep(connections) }
     if let previous = notices[initial.profileBookmark] { inbox.notices = previous }

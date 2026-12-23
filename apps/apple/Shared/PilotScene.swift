@@ -525,18 +525,22 @@ import SwiftUI
       if restoring { Task { try? await reporting.flush() } }
       activation = Task {
         defer { if !Task.isCancelled { activation = nil } }
-        let current = await prepare(restoring: restoring)
+        let prepared = await prepare(restoring: restoring)
         refreshAssistance()
         #if os(iOS)
           mobile.update(self)
         #endif
-        guard active, !Task.isCancelled, let current, current === refresh else { return }
-        if restoring || !current.active { await current.resumeDelivery(foreground: true) }
-        _ = await current.handleWake(.foreground)
-        guard active, !Task.isCancelled, current === refresh else { return }
-        current.observe()
-        // The vault renews only watches due for refresh, including on the warm poll path.
-        await registerPush()
+        guard prepared != nil else { return }
+        while active, !Task.isCancelled, let current = refresh {
+          if restoring || !current.active { await current.resumeDelivery(foreground: true) }
+          _ = await current.handleWake(.foreground)
+          guard active, !Task.isCancelled else { return }
+          // A mailbox's attempt can replace the runtime meanwhile. The next one starts here too.
+          guard current === refresh else { continue }
+          current.observe()
+          // The vault renews only watches due for refresh, including on the warm poll path.
+          return await registerPush()
+        }
       }
     }
 
