@@ -232,9 +232,11 @@ import Testing
     try await delivery.verify(mailbox)
   }
   // Release the registration only once the check waits for it, or gave up.
-  while vault.gate.waiting.isEmpty && !finished { await Task.yield() }
-  #expect(!finished)
-  adapter.endCommand()
+  do {
+    defer { adapter.endCommand() }
+    try await waitUntil { !vault.gate.waiting.isEmpty || finished }
+    #expect(!finished)
+  }
   await #expect(throws: SessionFailure.revoked) { try await check.value }
   #expect(try store.load() == nil)
 }
@@ -265,8 +267,8 @@ func encryptedOutboxFencesExpiryAndRevocationDuringRenewal(cacheOnly: Bool) asyn
   let connection = try #require(adapter.localMailboxes().connections.first).id
   let device = try #require(try store.saved().product?.trustedDeviceId)
   let access = try adapter.drafts(account: account)
-  // `checkGate` below fails if an automatic sync's own Draft read holds the gate.
-  let repository = DraftRepository(access, automaticSync: cacheOnly)
+  // An automatic sync could change the document or hold the gate while this test uses them.
+  let repository = DraftRepository(access, automaticSync: false)
   let outbox = try repository.outbox()
   var draft = Draft(connection: connection, from: google.address, updatedAt: 1)
   draft.to = try JSONDecoder().decode(
@@ -293,7 +295,7 @@ func encryptedOutboxFencesExpiryAndRevocationDuringRenewal(cacheOnly: Bool) asyn
   store.deliveryAllowed = { true }
   google.gmailRequests = []
   let reopened = try DraftRepository(
-    adapter.drafts(account: account), automaticSync: cacheOnly
+    adapter.drafts(account: account), automaticSync: false
   ).outbox()
   if cacheOnly {
     try store.markMailbox(connection.rawValue, access: "cached")
