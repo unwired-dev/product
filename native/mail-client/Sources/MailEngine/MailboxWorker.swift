@@ -108,7 +108,7 @@ public actor MailboxWorker {
   // The IMAP head whose provider change is being sent. Its saved attempt is not a stopped change.
   private var sending: String?
   private var movedInto = Set<String>()
-  private var watching = false
+  private let watches = WaitLine()
   public private(set) var searchLimited = false
   var roles: GraphReader.Roles = [:]
   private var failedFolders = Set<String>()
@@ -266,6 +266,8 @@ public actor MailboxWorker {
     didSet { if !paused { backfillFailure = nil } }
   }
   private var refreshing = false
+  /// Whether a runtime has asked this mailbox for changes.
+  private(set) var asked = false
   private var syncFailure: MailboxFailure?
   private var backfillFailure: MailboxFailure?
   private let arrived: @Sendable ([InboxMessage]) async -> Void
@@ -1189,6 +1191,7 @@ public actor MailboxWorker {
   // The account scheduler owns the pass. Publish its state to all subscribed windows.
   // A person's attempt can come before a wait that Gmail did not name.
   func scheduledRefresh(manual: Bool = false) async throws {
+    asked = true
     try checkGmailLimit(automatic: !manual)
     refreshing = true
     if !windows.isEmpty { _ = await savedInbox() }
@@ -2107,27 +2110,28 @@ extension MailboxWorker {
 
   /// One active connection watch. Its owner cancels this call on background or removal.
   public func watchIMAP(onChange: (@Sendable () async throws -> Void)? = nil) async throws {
-    guard let imap, !watching else { throw MailboxFailure.invalidated }
-    watching = true
-    defer { watching = false }
-    var delay = 5
-    while true {
-      try Task.checkCancellation()
-      let (base, state) = try await read()
-      guard !base.cacheOnly, state.imap?.capabilities?.idle == true else { return }
-      do {
-        if try await imap.wait(seconds: 300) {
-          try Task.checkCancellation()
-          if let onChange {
-            try await onChange()
-          } else {
-            try await refresh(allowBackfill: { false })
+    guard let imap else { throw MailboxFailure.invalidated }
+    // A runtime that kept this worker can start before the last one's watch has ended.
+    try await watches.run {
+      var delay = 5
+      while true {
+        try Task.checkCancellation()
+        let (base, state) = try await read()
+        guard !base.cacheOnly, state.imap?.capabilities?.idle == true else { return }
+        do {
+          if try await imap.wait(seconds: 300) {
+            try Task.checkCancellation()
+            if let onChange {
+              try await onChange()
+            } else {
+              try await refresh(allowBackfill: { false })
+            }
           }
+          delay = 5
+        } catch MailboxFailure.unavailable {
+          try await Task.sleep(for: .seconds(delay))
+          delay = min(delay * 2, 300)
         }
-        delay = 5
-      } catch MailboxFailure.unavailable {
-        try await Task.sleep(for: .seconds(delay))
-        delay = min(delay * 2, 300)
       }
     }
   }

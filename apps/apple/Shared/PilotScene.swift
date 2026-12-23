@@ -468,16 +468,19 @@ import SwiftUI
           ) { [catalog] in
             catalog.text($0, values: $1)
           }
+          // An unchanged mailbox keeps its worker, with its requests, failure and history.
+          let kept = refresh?.outbox.vault.isCurrent == true ? refresh?.workers ?? [] : []
           let workers = stores.map { store in
-            MailboxWorker(
-              mailbox: store, profile: store.scope.profile ?? "default",
-              arrived: {
-                await policy.arrived($0, in: store.scope)
-              }, waits: gmailWaits)
+            kept.first { $0.scope == store.scope }
+              ?? MailboxWorker(
+                mailbox: store, profile: store.scope.profile ?? "default",
+                arrived: {
+                  await policy.arrived($0, in: store.scope)
+                }, waits: gmailWaits)
           }
           let outbox = try drafts.outbox()
           gmailWaits.keep(stores.map(\.scope))
-          refresh?.retire()
+          refresh?.retire(keeping: workers.filter { worker in kept.contains { $0 === worker } })
           refresh = RefreshCoordinator(
             outbox: outbox, workers: workers, hold: adapter.holdDelivery,
             release: adapter.releaseDelivery, route: adapter.pushRoute,
@@ -565,13 +568,14 @@ import SwiftUI
         mobile.update(self)
       #endif
       guard let current else { return }
-      // A replaced runtime has not taken over delivery and the other mailboxes' history yet.
-      let replaced = active && !current.active
-      if replaced { await current.resumeDelivery(foreground: true) }
-      let finished = await current.retry(id, automatic: automatic)
-      if replaced, active, current === refresh { current.observe(except: id) }
-      // Another mailbox's attempt replaced the runtime, so this one starts again on the new one.
-      if !finished, refresh != nil, !Task.isCancelled { await retry(id, automatic: automatic) }
+      // This attempt replaced the runtime, which has not taken over delivery and the others yet.
+      if active, !current.active {
+        await current.resumeDelivery(foreground: true)
+        // Another mailbox's attempt can replace it again meanwhile.
+        if let refresh, refresh !== current { return await retry(id, automatic: automatic) }
+        await current.takeOver(except: id)
+      }
+      await current.retry(id, automatic: automatic)
     }
 
     func deliver() async -> Bool {

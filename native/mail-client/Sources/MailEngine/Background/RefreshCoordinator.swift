@@ -76,11 +76,13 @@ import MailDomain
     }
   }
 
-  public func retire() {
+  /// The next runtime can keep workers, whose requests then finish.
+  public func retire(keeping kept: [MailboxWorker] = []) {
     retired = true
     suspend()
     expire()
-    for task in running.values { task.cancel() }
+    let ids = Set(kept.map(\.scope.connection.id))
+    for (id, task) in running where !ids.contains(id) { task.cancel() }
     reconciling?.cancel()
   }
 
@@ -179,11 +181,10 @@ import MailDomain
   }
 
   /// One attempt for a person's pull or Try Again, which also resumes a history pass that stopped.
-  /// An `automatic` one after a wait respects a newer wait. False when retirement cut it short.
-  @discardableResult
-  public func retry(_ id: MailboxScope.Connection.ID, automatic: Bool = false) async -> Bool {
+  /// An `automatic` one after a wait respects a newer wait.
+  public func retry(_ id: MailboxScope.Connection.ID, automatic: Bool = false) async {
     guard !retired, let worker = workers.first(where: { $0.scope.connection.id == id }) else {
-      return !retired
+      return
     }
     let result = await refresh(worker, manual: !automatic).value
     if active, !retired {
@@ -197,7 +198,18 @@ import MailDomain
       for await _ in stepped {}
     }
     _ = await finishWake(result)
-    return !retired
+  }
+
+  /// Continues the other mailboxes after one mailbox's attempt replaced the runtime. Kept workers
+  /// resume their history. A new one has not asked its mailbox yet.
+  public func takeOver(except id: MailboxScope.Connection.ID) async {
+    for worker in workers where worker.scope.connection.id != id {
+      if await !worker.asked {
+        Task { await retry(worker.scope.connection.id, automatic: true) }
+      } else if active, !retired {
+        observe(worker)
+      }
+    }
   }
 
   private func finishWake(_ result: Result) async -> Result {
@@ -224,7 +236,7 @@ import MailDomain
         progress[id]?.refreshing = false
       }
       repeat {
-        guard !retired else { return .ignored }
+        guard !Task.isCancelled else { return .ignored }
         if case .push(let hint) = pendingSignal.removeValue(forKey: id), route(hint) != id {
           return .ignored
         }
@@ -272,9 +284,9 @@ import MailDomain
   }
 
   /// Mac retains these through last-window close. Mobile drops them on suspension.
-  public func observe(except id: MailboxScope.Connection.ID? = nil) {
+  public func observe() {
     guard !retired else { return }
-    for worker in workers where worker.scope.connection.id != id { observe(worker) }
+    for worker in workers { observe(worker) }
   }
 
   private func observe(_ worker: MailboxWorker, stepped: @escaping () -> Void = {}) {

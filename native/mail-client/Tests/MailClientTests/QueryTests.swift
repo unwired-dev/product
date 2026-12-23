@@ -528,7 +528,7 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   let push = Task.immediate { await runtime.handleWake(.push("hint")) }
   release.finish()
   #expect(await push.value == .failed)
-  _ = await attempt.value
+  await attempt.value
   #expect(await store.labelReads == 1)
 }
 
@@ -561,7 +561,7 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   for await _ in started {}
   runtime.suspend()
   release.finish()
-  _ = await attempt.value
+  await attempt.value
   for _ in 0..<3 { try await worker.refresh(allowBackfill: { false }) }
   #expect(await store.pages == [0])
   await runtime.resumeDelivery(foreground: true)
@@ -596,45 +596,51 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   let attempt = Task { await runtime.retry(id) }
   try await waitUntil { await store.pages == [0, 0, 100] }
   release.finish()
-  _ = await attempt.value
+  await attempt.value
 }
 
 // Another mailbox's attempt can find its grant refused, which replaces the runtime.
-@Test(.timeLimit(.minutes(1))) @MainActor func aReplacedRuntimeAsksForTheAttemptAgain()
+@Test(.timeLimit(.minutes(1))) @MainActor func aReplacedRuntimeKeepsUnchangedMailboxes()
   async throws
 {
-  let store = Gmail(count: 150), other = Gmail(count: 150)
-  let workers = [await store.worker(), await other.worker()]
-  for worker in workers { try await worker.refresh(allowBackfill: { false }) }
-  let id = store.scope.connection.id
+  let store = Gmail(count: 150), failing = Gmail(count: 1), changed = Gmail(count: 1)
+  let vault = DeliveryFixture()
   func runtime(_ workers: [MailboxWorker]) -> RefreshCoordinator {
     RefreshCoordinator(
-      outbox: DeliveryFixture().reopen(), workers: workers,
+      outbox: vault.reopen(), workers: workers,
       hold: { _ in false }, release: {}, route: { _ in nil }, reconcile: { _ in })
   }
-  let old = runtime(workers)
+  let kept = [await store.worker(), await failing.worker()]
+  try await kept[0].refresh(allowBackfill: { false })
+  let old = runtime(kept)
+  await failing.failLabels(.init(status: 503, body: ""))
+  await old.retry(failing.scope.connection.id)
   let (started, start) = AsyncStream.makeStream(of: Void.self)
   let (gate, release) = AsyncStream.makeStream(of: Void.self)
   await store.beforeLabels {
     start.finish()
     for await _ in gate {}
   }
-  let attempt = Task { await old.retry(id) }
+  let reads = await store.labelReads, failures = await failing.labelReads
+  let updated = try #require(await kept[0].savedInbox().coverage.synchronizedAt)
+  let attempt = Task { await old.retry(store.scope.connection.id) }
   for await _ in started {}
-  old.retire()
-  release.finish()
-  #expect(await attempt.value == false)
+  old.retire(keeping: kept)
 
-  // The new one resumes the others' history, but does not ask twice for a page that failed.
-  let new = runtime(workers)
+  let new = runtime(kept + [await changed.worker()])
   defer { new.retire() }
   await new.resumeDelivery(foreground: true)
-  await store.failPage(.init(status: 503, body: ""))
-  #expect(await new.retry(id))
-  let pages = await store.pages
-  new.observe(except: id)
-  try await waitUntil { await other.pages.last == 100 }
-  #expect(await store.pages == pages)
+  await new.takeOver(except: "refused")
+  release.finish()
+  await attempt.value
+  // The attempt finishes once and its history resumes. A new worker asks for its mailbox.
+  #expect(await store.labelReads == reads + 1)
+  #expect(try #require(await kept[0].savedInbox().coverage.synchronizedAt) > updated)
+  try await waitUntil { await store.pages.last == 100 }
+  try await waitUntil { await changed.labelReads == 1 }
+  // The other failure stays reported without another request.
+  #expect(await kept[1].savedInbox().coverage.syncFailure == .unavailable)
+  #expect(await failing.labelReads == failures)
 }
 
 @Test(.timeLimit(.minutes(1))) func aWaitThatPassesAsksForAnotherAttempt() async throws {
