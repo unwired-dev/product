@@ -713,7 +713,7 @@ struct InboxFilter: Equatable {
     defer { following.cancel() }
     await current.observe(
       profile: profile, view: searchAll ? .inboxes : destination.selection,
-      pins: { pins.pinned(in: profile) ?? [] },
+      pins: { readsPins ? pins.pinned(in: profile) ?? [] : [] },
       query: query, initialPages: restoredPages, observeOthers: true, automatic: reopened
     ) { [weak self] value in
       guard let self, current === inbox else { return nil }
