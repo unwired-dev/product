@@ -1084,8 +1084,8 @@ decides for what cannot be customized in a provided control:
   badge, because the Swift clients do not yet count the Drafts that need attention. The system's
   navigation bar places iPhone's Settings button 4pt and its Large Title 17pt higher than the frames
   and draws the gear at its own size. At the largest text sizes the iPad panel's text stops at the
-  system's third accessibility step, 36pt where the frames draw 35pt, and its counts at the second,
-  30pt for the frames' 27pt.
+  system's third accessibility step, 36pt in 51pt rows where the frames draw 35pt in 50pt rows, and
+  its counts at the second, 30pt for the frames' 27pt.
 - **iPhone Settings Row symbols:** the frames resize each row's symbol instance
   into the same 22.5 × 16.3pt box, stretching it wider and shorter than its
   artwork (`at` 19 × 19.5pt, `bell` 18 × 19pt). The app keeps the symbols'

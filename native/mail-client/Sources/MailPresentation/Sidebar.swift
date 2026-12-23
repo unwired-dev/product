@@ -240,7 +240,7 @@ struct SidebarList<Profile: View, Outbox: View>: View {
           }
         }
         ForEach(mailboxes.sections(connections, catalog: catalog)) { mailbox in
-          section(mailbox.id, mailbox.title) {
+          section(mailbox.id, mailbox.title, largest: .accessibility1) {
             ForEach(mailbox.rows) { row($0) }
           }
         }
@@ -260,7 +260,8 @@ struct SidebarList<Profile: View, Outbox: View>: View {
   }
 
   @ViewBuilder private func section<Rows: View>(
-    _ key: String, _ title: String, @ViewBuilder rows: () -> Rows
+    _ key: String, _ title: String, largest: DynamicTypeSize = .accessibility3,
+    @ViewBuilder rows: () -> Rows
   ) -> some View {
     let hidden = collapsed.contains(key)
     Button {
@@ -285,6 +286,7 @@ struct SidebarList<Profile: View, Outbox: View>: View {
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
+    .dynamicTypeSize(...largest)
     // A button, so VoiceOver lists the disclosure with the controls.
     .accessibilityLabel(title)
     .accessibilityValue(hidden ? catalog.text("mailboxes.collapsed") : "")
