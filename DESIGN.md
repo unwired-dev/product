@@ -45,7 +45,7 @@ moments such as Welcome and the Recovery Key.
 The palette is called "Graphite & Cinnabar". Graphite keeps selection, buttons
 and links close to Apple's own Graphite accent, so the interface recedes behind
 the mail. Cinnabar is the seal: it marks summaries, incoming translations and
-unaccepted Mail Assistance previews and suggestions as made on this device,
+unaccepted on-device Mail Assistance previews and suggestions as made on this device,
 and the one brand action on Welcome. Accepted assistance becomes ordinary Draft
 content without the marker.
 
@@ -71,7 +71,7 @@ Graphite neutrals with a single warm seal.
 | Subtle selection       | `accent/selection-subtle`       | Selected sidebar item, pressed controls                                         |
 | Focus ring             | `accent/focus-ring`             | iPad Command Palette outline around the focused query                           |
 | On device ink          | `on-device/ink`                 | The cinnabar seal: On device marker text and icon                               |
-| On device surface      | `on-device/surface`             | Summary card and Mail Assistance surfaces                                       |
+| On device surface      | `on-device/surface`             | Summary card and on-device Mail Assistance surfaces                             |
 | Brand deep             | `brand/deep`                    | Welcome, Recovery Key                                                           |
 | On brand deep          | `brand/on-deep`                 | Text and icons on brand deep; the Recovery Key steps' action                    |
 | Brand seal             | `brand/seal`                    | Welcome "Continue" only                                                         |
@@ -550,7 +550,7 @@ form accessories, keyboards, status bar).
   Add New, per the
   [Category control requirements](docs/product/organization.md#category-controls).
 - **On Device Marker / Summary Card:** the cinnabar `cpu` symbol with "On device" marks
-  Mail Assistance output while it is a summary, an incoming translation, or a
+  on-device Mail Assistance output while it is a summary, an incoming translation, or a
   preview or suggestion awaiting acceptance. On a result it heads the card as
   "<Kind> · On device" (Summary · On device, Rewrite · Shorter · On device), never a
   sentence; Shorten Text, Expand Text, Make More Friendly and Make More Neutral
@@ -586,11 +586,12 @@ form accessories, keyboards, status bar).
   [iPad](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3728-8256),
   [Mac](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3727-7515)):
   a reply prepared with Private Cloud follows the newest message, like the next
-  message in the Thread, marked Not sent. Its outlined field is edited in place, and
+  message in the Thread, marked Not sent. It uses no cinnabar surface or On device
+  marker. Its outlined field is edited in place, and
   the first change saves it as a Draft and marks it Draft. The field holds "Prepared
   with Private Cloud" with the `cloud` symbol, Expand, which opens the full composer
   with the same text, and Send. A missing fact is a bracketed blank that a tap or click
-  selects; Send stays disabled until every blank is filled. When the reply starts below
+  selects. Send is available only once the whole reply shows and every blank is filled. When the reply starts below
   the edge, a Reply ready bar shows its first words and goes to it. The bar has no Send.
   On iPhone it takes the place of Reply and New Message.
   The bar turns into the reply as the Thread scrolls
@@ -652,8 +653,8 @@ form accessories, keyboards, status bar).
   refusal state follows the [Outbox delivery rules](docs/outbox.md#delivery-rules).
 - **Search Bar:** search and New Message share one floating glass bar at the
   bottom of the window, as the [organization requirements](docs/product/organization.md)
-  specify. The search field is 400pt wide on Mac and 460pt on iPad, centered, with
-  New Message pinned to the trailing edge. On iPad with the sidebar shown, a filtered Inbox's "Filtered
+  specify. The search field is 400pt wide on Mac and 460pt on iPad, centered. New
+  Message sits at the trailing edge, and Close replaces it while search is open. On iPad with the sidebar shown, a filtered Inbox's "Filtered
   by" control, an 8pt gap and the field center together, the control starting no
   further left than the list's content, and the Filters popover opens with its
   leading edge on the control's. On compact layouts it spans the screen width and
@@ -665,10 +666,9 @@ form accessories, keyboards, status bar).
   12pt gaps. The Quick Look, Select Messages and Ask About Calendar bars sit on the
   same line. Whether it shows while composing
   follows [Drafts](docs/drafts.md#composing).
-  On iPad in portrait, search
+  In regular-width iPad portrait windows, search
   [rests as a glass circle](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3684-28574)
-  the size of New Message, 8pt before it. Tapping it opens the centered field, with
-  Close in place of New Message, and closes Mailboxes if it is open; closing an empty
+  the size of New Message, 8pt before it. Tapping it opens the centered field and closes Mailboxes if it is open; closing an empty
   or cleared search returns to the icon. Filtered by starts at the list's leading edge.
   A focused empty search field shows Recent Searches in the list, or Search Mail when
   there are none to show, on
@@ -958,7 +958,7 @@ form accessories, keyboards, status bar).
   action and the app icon's seal. **Don't** use it on routine or destructive
   actions; it sits too close to system red.
 - **Do** mark summaries, incoming translations and unaccepted assistance
-  previews and suggestions with the On device marker. **Don't** keep the marker
+  previews and suggestions made on this device with the On device marker. **Don't** keep the marker
   on accepted Draft content.
 - **Do** pair every Category icon and color with its text label. **Don't**
   communicate meaning by color alone.
