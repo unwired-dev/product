@@ -626,6 +626,11 @@ history, folded its saved changes, or changed before its first page of history d
 search reads as Searching until that server answers. An IMAP match that another client removes
 leaves once the folder's cached window shows it gone, or with the next search. Pins never ask a
 server.
+
+The server's answer decides which online matches are listed. For a Gmail search that requires
+`is:unread`, a match read since then leaves the list, except while it is open. The coordinator
+lists the saved copy of that one message until the selection changes. IMAP and Microsoft receive
+`is:unread` as search text, so their read matches stay. This was not checked against a live server.
 Gmail sends the original query as the existing messages.list
 [`q` parameter](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages/list)
 and marks a continuation after the first 50 results as limited. Opening an

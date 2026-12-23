@@ -12,8 +12,6 @@ extension MailboxWorker {
       // What this device had saved of the message when the labels above were read.
       var saved: GmailHistory.Change?
       var gone = false
-      // Listed while it is open, though the server no longer finds it.
-      var kept = false
     }
     private var matches = [Match]()
     // What this device had saved of an IMAP match counts only once it changes, as above.
@@ -43,20 +41,15 @@ extension MailboxWorker {
     }
 
     /// A match that both answers name stays bound to the place where the search first found it.
-    /// The `open` match, which has been read, stays although the server finds only unread mail.
-    mutating func follow(_ earlier: Found, open: String?) {
+    mutating func keepPlaces(of earlier: Found) {
       let places = Dictionary(
         earlier.matches.map { ($0.message.id, $0.place) }, uniquingKeysWith: { $1 })
       for index in matches.indices {
         if let place = places[matches[index].message.id] { matches[index].place = place }
       }
-      if let open, !matches.contains(where: { $0.message.id == open }),
-        var match = earlier.matches.first(where: { $0.message.id == open })
-      {
-        match.kept = true
-        matches.append(match)
-      }
     }
+
+    func names(_ id: String) -> Bool { matches.contains { $0.message.id == id } }
 
     /// The matches with this device's own changes. Without `moved`, a match that has left the
     /// place where the search found it is not shown until it returns.
@@ -84,9 +77,7 @@ extension MailboxWorker {
           if let message = change.message { matches[index].message = message }
         }
         let match = matches[index]
-        guard !match.gone, !match.kept || saved[match.message.id] != nil,
-          !state.moving(match.message.id)
-        else { continue }
+        guard !match.gone, !state.moving(match.message.id) else { continue }
         let message = state.project(match.message)
         if moved || state.place(of: message) == match.place { shown.append((message, nil)) }
       }
@@ -136,6 +127,10 @@ extension InboxState {
   }
 
   fileprivate func place(of message: InboxMessage) -> String? {
-    isGraph ? message.labels.first : ["INBOX", "SPAM", "TRASH"].first(where: message.inView)
+    isGraph ? message.labels.first : message.gmailPlace
   }
+}
+
+extension InboxMessage {
+  var gmailPlace: String? { ["INBOX", "SPAM", "TRASH"].first(where: inView) }
 }

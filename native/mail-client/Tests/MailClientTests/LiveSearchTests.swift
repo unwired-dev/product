@@ -451,14 +451,51 @@ import Testing
     #expect(model.snapshot?.online.isEmpty == true)
   }
 
-  // IMAP looks for the text of a group. Only Gmail reads what it asks for.
-  @Test func aGroupLeavesReadMatchesOfOtherServers() async throws {
+  // It left Gmail's answer while it was open, so it does not return after the reader closes.
+  @Test func theOpenMatchDoesNotReturnOnceTheReaderCloses() async throws {
+    let gmail = Gmail(count: 2)
+    await gmail.change(["1"], to: ["INBOX", "UNREAD", "STARRED"], event: "labelsAdded")
+    await gmail.find(["2", "1"])
+    let worker = await gmail.worker()
+    try await worker.refresh(allowBackfill: { false })
+    let model = InboxModel(workers: [worker])
+    let observing = Task {
+      await model.observe(profile: "personal", query: "is:unread is:starred")
+    }
+    defer { observing.cancel() }
+    func online() -> [String] { model.snapshot?.online.map(\.id.message) ?? [] }
+    try await waitUntil { online() == ["2", "1"] }
+    model.select(try #require(model.snapshot?.online.last).id)
+    try await waitUntil { model.body != nil && model.snapshot?.held.isEmpty == false }
+    await gmail.find(["2"])
+    await gmail.change(["1"], to: ["INBOX"], event: "labelsRemoved")
+    try await worker.refresh(allowBackfill: { false })
+    try await waitUntil { await gmail.searches.count == 2 }
+    try await waitUntil { model.snapshot?.coverage.first?.server == .complete }
+    #expect(online() == ["2", "1"])
+
+    model.select(nil)
+    try await waitUntil { online() == ["2"] }
+    try await worker.refresh()
+    try await waitUntil { model.snapshot?.coverage.first?.server == .complete }
+    let asked = await gmail.searches.count
+    await gmail.change(["1"], to: ["INBOX", "UNREAD"], event: "labelsAdded")
+    try await worker.refresh()
+    let revision = try await gmail.read().revision.number
+    try await waitUntil { model.snapshot?.coverage.first?.revision == revision }
+    #expect(online() == ["2"])
+    #expect(await gmail.searches.count == asked)
+  }
+
+  // IMAP looks for the text itself. Only Gmail reads what it asks for.
+  @Test(arguments: ["is:unread status", "(is:unread status)"])
+  func readMatchesOfOtherServersStay(query: String) async throws {
     let store = IMAPFixture()
     await store.setFlags(["\\Seen"])
     let worker = MailboxWorker(mailbox: store, profile: "personal")
     try await worker.refresh()
     let model = InboxModel(workers: [worker])
-    let observing = Task { await model.observe(profile: "personal", query: "(is:unread status)") }
+    let observing = Task { await model.observe(profile: "personal", query: query) }
     defer { observing.cancel() }
     try await waitUntil { model.snapshot?.coverage.first?.server == .complete }
     #expect(model.snapshot?.online.isEmpty == false)

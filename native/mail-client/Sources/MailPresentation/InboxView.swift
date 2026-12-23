@@ -702,6 +702,14 @@ struct MailWindow<Document: View, Settings: View>: View {
     }
   }
 
+  #if os(macOS)
+    private var listTitle: String {
+      if case .search = desktop?.destination { return desktop?.title ?? "" }
+      if model.isSearch { return catalog.text("search.title") }
+      return desktop?.title ?? catalog.text("inbox.title")
+    }
+  #endif
+
   private var subtitle: String {
     let unread = catalog.text("inbox.unread", count: model.unread)
     #if os(macOS)
@@ -712,9 +720,13 @@ struct MailWindow<Document: View, Settings: View>: View {
         if search.searching {
           return catalog.text("search.searchingScope", values: ["scope": search.scope])
         }
-        if search.noResults && !model.actionFailed {
+        let count = model.snapshot.map { $0.rows.count + $0.online.count } ?? 0
+        if count > 0 || (search.noResults && !model.actionFailed) {
+          if case .search = desktop?.destination {
+            return catalog.text("savedSearches.subtitle", count: count)
+          }
           return catalog.text(
-            "search.subtitleRegular", count: 0, values: ["scope": search.scope])
+            "search.subtitleRegular", count: count, values: ["scope": search.scope])
         }
       }
       if let desktop, desktop.outgoing != nil {
@@ -1028,7 +1040,7 @@ struct MailWindow<Document: View, Settings: View>: View {
       .toolbar {
         #if os(macOS)
           ToolbarItem(placement: .navigation) {
-            Text(desktop?.title ?? catalog.text("inbox.title"))
+            Text(listTitle)
               .font(text.title3Emphasized).lineLimit(1)
               .padding(.leading, 9).padding(.top, 10)
           }
