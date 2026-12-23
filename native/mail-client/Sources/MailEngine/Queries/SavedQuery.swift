@@ -59,9 +59,12 @@ struct SavedQuery: Sendable {
   }
 
   func selects(_ row: MailboxProjection.Row) -> Bool {
-    // Reading the open result relaxes only is:unread, and only for that exact result.
-    (!unreadOnly || row.message.unread || row.id == openResult)
-      && fields.allSatisfy { $0(row.message) }
+    !excludesRead(row) && fields.allSatisfy { $0(row.message) }
+  }
+
+  /// Reading the open result relaxes only is:unread, and only for that exact result.
+  func excludesRead(_ row: MailboxProjection.Row) -> Bool {
+    unreadOnly && !row.message.unread && row.id != openResult
   }
 
   func matches(_ message: InboxMessage, body: String?) -> Bool {

@@ -111,6 +111,9 @@ public actor MailboxWorker {
   private var movedInto = Set<String>()
   private let watches = WaitLine()
   public private(set) var searchLimited = false
+  // A search that last looked before this revision can have missed a change: saved mail was listed
+  // afresh because its history had expired, or its changes were folded into history.
+  private var followable = 0
   var roles: GraphReader.Roles = [:]
   private var failedFolders = Set<String>()
   // A pilot's scripted provider answers no listing or history, so its seeded views stand in.
@@ -1304,6 +1307,7 @@ public actor MailboxWorker {
           if step.done { state.synchronizedAt = max(started, state.synchronizedAt ?? "") }
           trimViews(&state)
           try await commit(state, over: base)
+          if step.restart { followable = latest.revision }
           await report(step.arrivals)
           if step.done { return }
           break
@@ -1359,6 +1363,7 @@ public actor MailboxWorker {
       do {
         var (base, state) = try await read()
         guard !base.cacheOnly else { throw MailboxFailure.unavailable }
+        let changed = state.changed
         func finished() -> Bool {
           if paused {
             paused = false
@@ -1398,6 +1403,9 @@ public actor MailboxWorker {
           try Task.checkCancellation()
           paused = false
           try await commit(state, over: base, files: files)
+          if run.restarted != historyRun.restarted || !changed.isSubset(of: state.changed) {
+            followable = latest.revision
+          }
           historyRun = run
           return true
         }
@@ -1423,6 +1431,7 @@ public actor MailboxWorker {
         paused = false
         state.history = history
         try await commit(state, over: base, files: files)
+        if !changed.isSubset(of: state.changed) { followable = latest.revision }
         return history.foldDue || history.current.complete != true
       } catch MailboxFailure.conflict where attempt < 2 { continue }
     }
@@ -1689,14 +1698,14 @@ extension MailboxWorker {
           if views.isEmpty { return }
           continue
         }
-        let step: (done: Bool, arrivals: [InboxMessage])
+        let step: (done: Bool, expired: Bool, arrivals: [InboxMessage])
         do {
           step = try await graph.advance(
             &state, view: view, roles: roles, initial: base.document == nil)
         } catch GraphReader.Missing.folder {
           guard view != "INBOX" else { throw MailboxFailure.unavailable }
           state.views?.removeAll { $0.label == view }
-          step = (true, [])
+          step = (true, false, [])
         } catch MailboxFailure.unavailable where view != "INBOX" {
           // A single unavailable folder leaves its saved rows readable.
           failedFolders.insert(view)
@@ -1712,6 +1721,7 @@ extension MailboxWorker {
         failedFolders.remove(view)
         trimViews(&state)
         try await commit(state, over: base)
+        if step.expired { followable = latest.revision }
         discover = false
         await report(step.arrivals)
         pages += 1
@@ -1903,9 +1913,10 @@ extension MailboxWorker {
       result.rows, saved: state, limited: result.limited, revision: base.revision)
   }
 
-  /// The found mail that is still in the place where the search found it, at one revision.
+  /// The found mail that is still in the place where the search found it, at one revision, and
+  /// whether the last look was too long ago to follow every change since.
   func list(_ found: Found, in inbox: Inbox) async throws -> (
-    found: Found, rows: [Row], revision: Int
+    found: Found, rows: [Row], revision: Int, missed: Bool
   ) {
     var found = found
     let (base, state) = try await read(displayOnly: true)
@@ -1913,7 +1924,9 @@ extension MailboxWorker {
     guard !base.cacheOnly else { throw MailboxFailure.unavailable }
     let revision = base.revision.number
     let rows = found.rows(in: state, moved: false)
-    return (found, rows.map { row(for: $0, in: inbox, revision: revision) }, revision)
+    let missed = found.revision.number < followable
+    found.revision = base.revision
+    return (found, rows.map { row(for: $0, in: inbox, revision: revision) }, revision, missed)
   }
 
   private func row(for match: Found.Shown, in inbox: Inbox, revision: Int) -> Row {

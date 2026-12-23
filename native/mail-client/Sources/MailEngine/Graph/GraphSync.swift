@@ -16,7 +16,7 @@ extension GraphReader {
   // A page is published only together with its next cursor. On a conflict
   // the worker discards the entire response and reads the winner's cursor.
   func advance(_ state: inout InboxState, view: String, roles: Roles, initial: Bool)
-    async throws -> (done: Bool, arrivals: [InboxMessage])
+    async throws -> (done: Bool, expired: Bool, arrivals: [InboxMessage])
   {
     let index = state.views?.firstIndex { $0.label == view }
     let previous = index.flatMap { state.views?[$0] }
@@ -77,6 +77,6 @@ extension GraphReader {
       guard let index else { throw MailboxFailure.invalidated }
       state.views?[index] = .init(label: view, messages: rows, checkpoint: next)
     }
-    return (done, arrivals)
+    return (done, page == nil && checkpoint?.kind == "graph-current", arrivals)
   }
 }

@@ -311,9 +311,10 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
       return json(["id": id, "threadId": id, "labelIds": added])
     case .search(let text):
       searches.append(text)
-      guard ["invoice", "is:unread"].contains(text.trimmingCharacters(in: .whitespaces)) else {
-        throw .invalidated
-      }
+      guard
+        matches != nil
+          || ["invoice", "is:unread"].contains(text.trimmingCharacters(in: .whitespaces))
+      else { throw .invalidated }
       // Failing, or finding other mail, is decided when the request arrives.
       let failure = searchFailure, matches = matches
       await onSearch?()
