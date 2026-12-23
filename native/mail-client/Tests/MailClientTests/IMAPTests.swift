@@ -234,7 +234,7 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
         "messages": [row], "below": 1, "present": [],
       ])
     case .search(let folder, let text, let fields):
-      // Live searches ask the server too. Any but these searches only its saved history.
+      // A window's own search asks the server too. Without fields, only these two get an answer.
       if !["is:unread status", "(is:unread status)"].contains(text) {
         if text == "invoice" || fields.isEmpty { throw MailboxFailure.unavailable }
         #expect(text == "status before:2026-02-30")

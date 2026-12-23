@@ -377,7 +377,11 @@ Servers** and **Try Again** are system buttons
   folder's for Microsoft and IMAP mail. Opening a result follows the Mail Profile's **Mark as Read**
   setting, as opening listed mail does. In the Swift client, an `is:unread` result stays open
   and listed after an automatic read or **Mark as Read** in the reader. Its row shows it as
-  read until you leave the message or change the search. A change shows at once and is saved
+  read until you leave the message or change the search. If Gmail must be searched again
+  while the message is open, mainly just after you add a mailbox or after its history has
+  expired, the row can leave the list sooner. The message stays open in the reader, unless you opened it from the saved results
+  and its downloaded body has since been removed to save space: then the reader closes
+  ([#4504](https://github.com/unwired-dev/product/issues/4504)). A change shows at once and is saved
   and sent like any organizing change. The row then shows what the mail server confirmed,
   and a result the change takes out of the
   place it was found in, such as one deleted or reported as spam, leaves the open search

@@ -53,8 +53,6 @@ extension MailboxWorker {
       }
     }
 
-    func names(_ id: String) -> Bool { matches.contains { $0.message.id == id } }
-
     /// The matches with this device's own changes. Without `moved`, a match that has left the
     /// place where the search found it is not shown until it returns.
     mutating func rows(in state: InboxState, moved: Bool = true) -> [Shown] {
@@ -131,10 +129,6 @@ extension InboxState {
   }
 
   fileprivate func place(of message: InboxMessage) -> String? {
-    isGraph ? message.labels.first : message.gmailPlace
+    isGraph ? message.labels.first : ["INBOX", "SPAM", "TRASH"].first(where: message.inView)
   }
-}
-
-extension InboxMessage {
-  var gmailPlace: String? { ["INBOX", "SPAM", "TRASH"].first(where: inView) }
 }

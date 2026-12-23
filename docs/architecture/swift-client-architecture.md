@@ -628,12 +628,15 @@ leaves once the folder's cached window shows it gone, or with the next search. P
 server.
 
 The server's answer decides which online matches are listed. For a Gmail search that requires
-`is:unread`, a match read since then leaves the list, except while it is open. The coordinator then
-lists the saved copy of that one message until the selection changes or the message leaves its
-place, also when Gmail omits it, fails or is asked again. Gmail does not say why it omits a match,
-so an open match that was read and also stopped matching another term stays until then. One that
-Gmail omits while it is unread leaves. A match keeps the place where the search first found it, so
-one archived since does not return when Gmail finds it again. IMAP and Microsoft receive
+`is:unread`, a match read since then leaves the list, except while it is open. If Gmail has to be
+searched again meanwhile, mainly just after a mailbox is added or after its history has expired,
+its new answer no longer names the read message, or the search fails, and the open match leaves the
+list too. The message stays open in the reader. The exception is one opened from the saved results: if its cached body is evicted
+after that, no list holds it and the reader closes. The owner accepted this limit on 23 December
+2026 ([#4504](https://github.com/unwired-dev/product/issues/4504), amending
+[#3683](https://github.com/unwired-dev/product/issues/3683)). A match keeps the place where the
+search first found it, so one archived since does not return when Gmail finds it again. A mailbox
+that locks withdraws its saved, online and open mail in the same update. IMAP and Microsoft receive
 `is:unread` as search text, so their read matches stay. This was not checked against a live server.
 Gmail sends the original query as the existing messages.list
 [`q` parameter](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages/list)
@@ -1284,8 +1287,8 @@ Pins, a folder or a paged list, the reader validates its actions against the
 new row while reusing the parsed message. In an `is:unread` search, an automatic read or
 **Mark as Read** in the reader leaves the open result in place with its current
 read state. It still has to match the view and, as a saved result, all other
-search terms. The live search above describes the exception for a match that
-only Gmail lists. Closing
+search terms. The live search above describes when a match that only Gmail
+lists leaves earlier. Closing
 the reader, opening another message or changing the search ends that exception.
 Each window follows the result's revision independently. If the read overtakes
 the initial body request, the window restarts it from the current row.
