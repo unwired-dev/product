@@ -25,6 +25,7 @@ final class PilotReadingTests: XCTestCase {
       XCTAssertEqual(personal.value as? String, choice)
       back.tap()
       back.tap()
+      app.buttons["All Inboxes"].tap()
     }
 
     XCTAssertTrue(message.waitForExistence(timeout: 20))

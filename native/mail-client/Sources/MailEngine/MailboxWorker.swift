@@ -403,6 +403,9 @@ public actor MailboxWorker {
   /// Unread mail in the saved Inbox, or nil when it cannot be read.
   public func unreadInbox() async -> Int? { await savedInbox().unread }
 
+  /// What a sidebar shows for the mailbox, from saved mail.
+  package func savedCoverage() async -> MailboxProjection.Coverage { await savedInbox().coverage }
+
   func savedInbox() async -> (coverage: MailboxProjection.Coverage, unread: Int?) {
     do {
       let (base, state): (MailboxDocument, InboxState)
@@ -1668,6 +1671,18 @@ extension MailboxWorker {
           let discovered = try await graph.discover()
           let catalog = try await graph.catalog(discovered)
           roles = discovered
+          // A Unified Mailbox opened before its folder was known is read once discovery succeeds.
+          // The history pass reads All Mail.
+          if readsOpenedViews {
+            for case .unified(let role) in shownViews.values where role != .all {
+              let folders = state.route(.unified(role), roles: Set(discovered.values), choices: [:])
+              if folders.count == 1,
+                state.views?.contains(where: { $0.label == folders[0] }) != true
+              {
+                try promote(folders[0], in: &state)
+              }
+            }
+          }
           views = requested.map { [$0] } ?? (["INBOX"] + (state.views ?? []).map(\.label))
           if let requested { try promote(requested, in: &state) }
           state.labels = catalog.labels
@@ -1744,9 +1759,10 @@ extension MailboxWorker {
       return imapRows(cache.messages, state: current, inbox: inbox)
     }
     if graph == nil {
-      if try await selectView(label, in: inbox) { try await synchronize() }
-      let (_, state, route) = try await savedState(
-        .folder(connection: scope.connection.id, name: label), in: inbox)
+      guard label != "INBOX" else { throw MailboxFailure.invalidated }
+      let view = MailboxSelection.folder(connection: scope.connection.id, name: label)
+      if try await selectView(view, in: inbox) != nil { try await synchronize() }
+      let (_, state, route) = try await savedState(view, in: inbox)
       guard !route.dropped, let view = state.views?.first(where: { $0.label == label })
       else { throw MailboxFailure.unavailable }
       return view.messages.map(state.project).filter { $0.inView(label) && !state.moving($0.id) }
@@ -1811,14 +1827,16 @@ extension MailboxWorker {
 
   // Protect the selection before suspending. Order only the local saves, leaving the provider
   // reads free to join a refresh already under way.
-  private func selectView(_ label: String, in inbox: Inbox) async throws -> Bool {
-    guard windows[inbox.id] != nil, label != "INBOX" else { throw MailboxFailure.invalidated }
-    let view = MailboxSelection.folder(connection: scope.connection.id, name: label)
+  private func selectView(_ view: MailboxSelection, in inbox: Inbox) async throws -> String? {
+    guard windows[inbox.id] != nil else { throw MailboxFailure.invalidated }
     shownViews[inbox.id] = view
     return try await viewOpenings.run {
       let (base, saved, coverage) = try await savedState(view, in: inbox)
       guard !coverage.dropped else { throw MailboxFailure.invalidated }
-      guard !base.cacheOnly else { return false }
+      // Microsoft's All Mail spans every folder, which the history pass reads.
+      guard !base.cacheOnly, coverage.folders.count == 1, let label = coverage.folders.first,
+        label != "INBOX"
+      else { return nil }
       if saved.views?.first?.label != label {
         try await update { state in
           guard shownViews[inbox.id] == view,
@@ -1828,18 +1846,30 @@ extension MailboxWorker {
           trimViews(&state)
         }
       }
-      return true
+      return label
     }
   }
 
-  /// Saves an opened Gmail label's or Microsoft folder's view and reads it from the provider, as
-  /// the React Native client's `openView` does. Later synchronizations keep it current. An
-  /// `automatic` opening, which no person asked for, reads only a view that was not read
-  /// yet, and leaves a mailbox that failed or waits alone.
-  func openView(_ label: String, in inbox: Inbox, automatic: Bool = false) async throws {
-    guard readsOpenedViews, imap == nil, label != "INBOX",
-      try await selectView(label, in: inbox)
-    else { return }
+  /// Saves the view that a Gmail label, a Microsoft folder or a Unified Mailbox lists here and
+  /// reads it from the provider, as the React Native client's `openView` does. Later
+  /// synchronizations keep it current. An `automatic` opening, which no person asked for, reads
+  /// only a view that was not read yet, and leaves a mailbox that failed or waits alone.
+  func openView(_ view: MailboxSelection, in inbox: Inbox, automatic: Bool = false) async throws {
+    guard readsOpenedViews, imap == nil else { return }
+    var discovered = false
+    if graph != nil, case .unified(let role) = view, role != .all, roles.isEmpty,
+      try await !read(displayOnly: true).0.cacheOnly
+    {
+      guard !automatic || (reportedFailure == nil && !paused) else { return }
+      // A synchronization finds the role's folder, and reports a refusal as any other does.
+      try await reads.refresh(manual: { !automatic }) { try await self.synchronize(manual: $0) }
+      discovered = true
+    }
+    guard let label = try await selectView(view, in: inbox) else { return }
+    // That synchronization also reads the folder, unless it passed its views too early.
+    if discovered {
+      guard !failedFolders.contains(label), try await needsReading(label) else { return }
+    }
     if automatic {
       guard reportedFailure == nil, !paused, failedFolders.isEmpty,
         try await needsReading(label)

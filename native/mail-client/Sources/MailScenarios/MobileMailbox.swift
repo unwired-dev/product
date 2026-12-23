@@ -198,8 +198,32 @@ public enum MobileMailbox: String, Sendable {
         try add("party", .mum, 10, 9, 0, subject: "Birthday party", preview: "See you on Saturday.")
       }
     }
+    // The frames' folders. The transcript lists none, so their saved views stand in.
+    let labels =
+      self == .gmail
+      ? [["id": "Label_2", "name": "Receipts"], ["id": "Label_1", "name": "Travel"]]
+      : [["id": "Label_3", "name": "Family"]]
+    let inbox = rows.count
+    if self == .gmail {
+      try add(
+        "deleted", .booking, 12, 9, 0, read: true, subject: "Check in for your flight",
+        preview: "Online check-in is open.")
+    }
+    var views: [[String: Any]] = ["ARCHIVED", "SPAM", "TRASH"].map { label in
+      var deleted = Array(rows[inbox...])
+      for index in deleted.indices { deleted[index]["labels"] = [label] }
+      return ["label": label, "messages": label == "TRASH" ? deleted : []]
+    }
+    rows.removeSubrange(inbox...)
+    for index in rows.indices
+    where ["132", "keys"].contains(rows[index]["id"] as? String) {
+      rows[index]["labels"] = (rows[index]["labels"] as? [String] ?? []) + ["Label_1"]
+    }
+    let travel = rows.filter { ($0["labels"] as? [String])?.contains("Label_1") == true }
+    if !travel.isEmpty { views.append(["label": "Label_1", "messages": travel]) }
     let document = try json([
-      "version": 1, "messages": rows, "checkpoint": ["kind": "current", "historyId": "1"],
+      "version": 1, "messages": rows, "labels": labels, "views": views,
+      "checkpoint": ["kind": "current", "historyId": "1"],
     ])
     return (document, bodies, unread)
   }

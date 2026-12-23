@@ -43,8 +43,9 @@ public struct MailboxProjection: Sendable {
       .init(scope: id.thread.scope, profile: id.thread.profile, key: source.pinKey)
     }
     public let savedBody: Bool?
-    /// Held messages and is:unread results keep their reader current across mailbox commits.
-    package internal(set) var readerRevision: Int?
+    /// The mailbox revision this row was listed at, so that its open reader follows later commits.
+    /// The Inbox's first page lists rows that need none.
+    package var readerRevision: Int? { source.searchRevision }
     let source: MailboxWorker.Row
     public var categories: Set<SystemCategory> { source.categories }
     /// The folder or label this row was listed from, when its view names one.
@@ -83,6 +84,11 @@ public struct MailboxProjection: Sendable {
     public internal(set) var complete = false
     public internal(set) var failedFolders = Set<String>()
     public internal(set) var failure: MailboxFailure?
+    /// Whether the view's saved mail could not all be read, so that a missing message may return.
+    /// Gmail's history is one pass for every view.
+    package var unreadable: Bool {
+      failure != nil || !failedFolders.isDisjoint(with: folders + ["ALL_MAIL"])
+    }
     public internal(set) var savedBodies = 0
     public internal(set) var checkedBodies = 0
     public internal(set) var bodyFailure = false
@@ -127,8 +133,15 @@ public struct MailboxProjection: Sendable {
   /// A message opened outside the list, as from a notification, from any saved folder.
   package internal(set) var held = [Row]()
   public internal(set) var coverage = [Coverage]()
-  // The Mac keeps recovery available across the Profile without widening the list or sync counts.
+  // Sidebars count these mailboxes, and the Mac keeps their recovery available, without widening
+  // the list or sync counts.
   package internal(set) var otherConnections = [Coverage]()
+  /// The projection of a window that shows no recovery notices for the mailboxes it does not list.
+  package var listed: Self {
+    var copy = self
+    copy.otherConnections = []
+    return copy
+  }
   package var recoveryUnavailable: Bool { otherConnections.contains { $0.failure != nil } }
   package struct Page: Sendable, Equatable {
     let subscription: UUID

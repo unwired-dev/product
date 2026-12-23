@@ -36,39 +36,6 @@
     }
   }
 
-  public struct MacProfileAvatar: View {
-    // Same curated identifiers as mail-core's profile-windows.ts.
-    public static let symbols = [
-      "person": "person.fill", "people": "person.2", "laptop": "laptopcomputer",
-      "book": "text.book.closed", "airplane": "airplane", "cart": "cart",
-      "paintbrush": "paintbrush", "star": "star",
-    ]
-    @Environment(\.colorScheme) private var scheme
-    private let name: String
-    private let icon, color: String?
-    private let size: CGFloat
-
-    public init(name: String, icon: String?, color: String?, size: CGFloat) {
-      self.name = name
-      self.icon = icon
-      self.color = color
-      self.size = size
-    }
-
-    public var body: some View {
-      Group {
-        if let symbol = Self.symbols[icon ?? ""] {
-          Image(systemName: symbol).symbolRenderingMode(.monochrome).font(.system(size: 10))
-            .accessibilityHidden(true)
-        } else {
-          Text(String(name.prefix(1)).uppercased()).font(.system(size: 11, weight: .semibold))
-            .accessibilityHidden(true)
-        }
-      }.foregroundStyle(MailColors.brandOnDeep).frame(width: size, height: size)
-        .background(MailColors(scheme: scheme).profile(color ?? "graphite"), in: Circle())
-    }
-  }
-
   private struct MacProfileSwitcher: View {
     let inbox: MacInbox
     let colors: MailColors
@@ -86,7 +53,7 @@
         open = false
       } label: {
         HStack(spacing: MailSpacing.s) {
-          MacProfileAvatar(name: name, icon: details?.icon, color: details?.color, size: 22)
+          ProfileAvatar(name: name, icon: details?.icon, color: details?.color, size: 22)
           Text(name).fontWeight(.semibold).lineLimit(1)
           Spacer(minLength: 0)
           Image(systemName: "chevron.down").font(.system(size: 10))
@@ -102,13 +69,7 @@
       }
       .accessibilityLabel(catalog.text("profiles.mailProfile"))
       .accessibilityValue(
-        catalog.text(
-          "profiles.appearanceValue",
-          values: [
-            "name": name,
-            "icon": catalog.text("profiles.icons." + (details?.icon ?? "firstLetter")),
-            "color": catalog.text("profiles.colors." + (details?.color ?? "graphite")),
-          ])
+        catalog.profileValue(name, icon: details?.icon, color: details?.color)
       )
       .padding(.top, 6).padding(.bottom, 2)
     }
@@ -206,23 +167,7 @@
       case messageZoom, zoomIn, zoomOut, actualSize, showOriginal
     }
 
-    /// What the window's list shows.
-    enum Destination: Equatable {
-      case allInboxes, pins, unified(MailboxSelection.Role), mailbox(MailboxScope, folder: String?)
-      case search(SavedSearch)
-
-      /// Nil for the views that combine every mailbox.
-      var scope: MailboxScope? {
-        if case .mailbox(let mailbox, _) = self { return mailbox }
-        return nil
-      }
-      /// Nil for an Inbox.
-      var folder: String? {
-        if case .mailbox(_, let folder) = self { return folder }
-        return nil
-      }
-      var isInbox: Bool { self == .allInboxes || (scope != nil && folder == nil) }
-    }
+    typealias Destination = MailboxDestination
 
     public let profile: String
     let connections: [InboxConnection]
@@ -235,12 +180,10 @@
       connections.first { $0.id == destination.scope } ?? connections[0]
     }
     var showingArchive: Bool { destination.folder == "ARCHIVED" }
-    /// Learned from each list's coverage, so other views keep the last known counts and folders.
-    /// Unread mail by folder, with the Inbox as "INBOX".
-    private(set) var unread: [MailboxScope.Connection.ID: [String: Int]] = [:]
-    private(set) var folders: [MailboxScope.Connection.ID: [GmailLabel]] = [:]
-    /// The folders whose last read failed, which the sidebar marks in place of their counts.
-    private(set) var failedFolders: [MailboxScope.Connection.ID: Set<String>] = [:]
+    private(set) var mailboxes = SidebarMailboxes()
+    var unread: [MailboxScope.Connection.ID: [String: Int]] { mailboxes.unread }
+    var folders: [MailboxScope.Connection.ID: [GmailLabel]] { mailboxes.folders }
+    var failedFolders: [MailboxScope.Connection.ID: Set<String>] { mailboxes.failed }
     private(set) var searches: [SavedSearch] = []
     public internal(set) var sidebarShown = true
     /// Whether the window was last wide enough for the sidebar.
@@ -569,21 +512,11 @@
         }
       }
       var text = query
-      let view: MailboxSelection
-      switch destination {
-      case .allInboxes: view = .inboxes
-      case .pins: view = .pins
-      case .unified(let role): view = .unified(role)
-      case .mailbox(_, let folder):
-        view =
-          folder.flatMap { name in mailbox.map { .folder(connection: $0, name: name) } }
-          ?? .inboxes
-      case .search(let saved):
-        view = saved.view
+      if case .search(let saved) = destination {
         text = [saved.query, query].filter { !$0.isEmpty }.joined(separator: " ")
       }
       await current.observe(
-        profile: profile, view: view, pins: pins ?? [], query: text,
+        profile: profile, view: destination.selection, pins: { [pins] in pins ?? [] }, query: text,
         initialPages: pending?.pages ?? 0, observeRecovery: true, automatic: reopened
       ) { [weak self] value in
         // A replaced model's last projection belongs to the view it showed.
@@ -594,7 +527,9 @@
         {
           destination = .mailbox(mailbox, folder: nil)
         }
-        learn(value)
+        var learned = mailboxes
+        learned.learn(value.coverage + value.otherConnections)
+        if learned != mailboxes { mailboxes = learned }
         guard let restored = pending else { return nil }
         guard current.selection == nil else { pending = nil; return nil }
         let row = value.rows.first {
@@ -603,10 +538,10 @@
             && (restored.epoch == nil || restored.epoch == connection.epoch)
             && (restored.receivedAt == nil || restored.receivedAt == $0.id.receivedAt)
         }
-        // A mailbox that failed to open may still bring the message back.
+        // A mailbox that could not be read may still bring the message back.
         if row != nil
           || !value.coverage.contains(where: {
-            $0.scope.connection.id == restored.mailbox && $0.failure != nil
+            $0.scope.connection.id == restored.mailbox && $0.unreadable
           })
         {
           pending = nil
@@ -623,24 +558,10 @@
     public func search(_ text: String) {
       guard text != query else { return }
       query = text
+      // An edited query is not a new opening of its view.
+      let opened = model.opened
       reload()
-    }
-
-    /// Keeps each mailbox's folders, unread counts and failed folders for the sidebar.
-    private func learn(_ value: MailboxProjection) {
-      for status in value.coverage {
-        let id = status.scope.connection.id
-        guard status.failure == nil else {
-          unread[id] = nil
-          continue
-        }
-        let labels = status.sectionFolders
-        // Saved mail alone may not know an IMAP server's folders yet.
-        if folders[id] != labels, !labels.isEmpty || !status.cacheOnly { folders[id] = labels }
-        if unread[id] != status.unread { unread[id] = status.unread }
-        let failed = status.failedFolders.subtracting(["INBOX"])
-        if failedFolders[id, default: []] != failed { failedFolders[id] = failed }
-      }
+      model.opened = opened
     }
 
     /// A refused action stays reported when a mailbox's attempt replaces the runtime.

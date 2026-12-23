@@ -66,11 +66,11 @@ extension InboxConnection {
   var sender: Draft.Sender { .init(connection: worker.scope.connection.id, address: address) }
 
   // Scene restoration lives outside the vault. Never write an address, query or mail identifier there.
-  func bookmark(_ message: String? = nil) -> String {
+  func bookmark(_ message: String? = nil) -> String { digest(place + [message]) }
+  func bookmark(folder: String) -> String { digest(place + ["folder", folder]) }
+  private var place: [String?] {
     let scope = worker.scope
-    return digest([
-      scope.account.id, profile, scope.connection.id.rawValue, scope.connection.epoch, message,
-    ])
+    return [scope.account.id, profile, scope.connection.id.rawValue, scope.connection.epoch]
   }
 
   var profileBookmark: String { digest([worker.scope.account.id, profile]) }
@@ -125,11 +125,21 @@ struct InboxFilter: Equatable {
     return values[row.id.thread.profile]?.contains(row.pin) ?? (stores == nil ? false : nil)
   }
 
+  /// Nil until the Profile's Pins have been read.
+  func pinned(in profile: String) -> Set<MailboxProjection.PinID>? {
+    values[profile] ?? (stores == nil ? [] : nil)
+  }
+
+  func read(_ profile: String) async {
+    if values[profile] == nil, let store = stores?[profile] { await load(store, profile: profile) }
+  }
+
   private func load(_ store: MailCollections, profile: String) async {
     revisions[profile, default: 0] += 1
     let revision = revisions[profile]
-    let pins = try? await store.pinned()
-    if revisions[profile] == revision { values[profile] = pins }
+    // A failed read keeps the Pins already shown, so that their list and open message stay.
+    guard let pins = try? await store.pinned(), revisions[profile] == revision else { return }
+    values[profile] = pins
   }
 
   // Every account poll retries offline edits, even if no window shows their Profile.
@@ -166,12 +176,15 @@ struct InboxFilter: Equatable {
     if let stores {
       guard let store = stores[profile] else { throw MailboxFailure.invalidated }
       try await store.pin(row.pin, pinned: pinned)
-      await load(store, profile: profile)
-      Task { await reconnect() }
-    } else if pinned {
+    }
+    if pinned {
       values[profile, default: []].insert(row.pin)
     } else {
       values[profile]?.remove(row.pin)
+    }
+    if let store = stores?[profile] {
+      await load(store, profile: profile)
+      Task { await reconnect() }
     }
   }
 }
@@ -209,8 +222,16 @@ struct InboxFilter: Equatable {
   private var knownAliases: [MailboxScope: [Draft.Sender]] = [:]
   private var aliasRevision = 0
   let outbox: OutboxProcessor?
-  /// The mailbox on screen, by identity rather than position.
+  /// The mailbox on screen, by identity rather than position. The combined views keep the last one,
+  /// whose Profile they list.
   private(set) var selection: MailboxScope
+  private(set) var destination: MailboxDestination
+  private(set) var mailboxes = SidebarMailboxes()
+  private(set) var profiles = [ProfileDetails]()
+  var collapsed = Set<String>()
+  /// Mailboxes takes the list's place: iPhone's first page, and the sidebar of an iPad window that
+  /// is too narrow for three columns.
+  var showsMailboxes = false
   private(set) var inbox: InboxModel
   /// The selection always names one of `connections`, which a scene never changes.
   var connection: InboxConnection {
@@ -279,12 +300,17 @@ struct InboxFilter: Equatable {
   var hasAccount: Bool { outbox != nil }
   var query = ""
   var filter = InboxFilter()
-  var filtering = false
+  var filtering = false {
+    didSet { if filtering { showsMailboxes = false } }
+  }
   var editingFilters = false
   /// Whether Sync Status shows its details. They stay open as a pause turns into a failure.
   var syncDetails = false
   var syncSummary: SyncSummary? { SyncSummary(inbox.syncStatus, catalog: catalog) }
   var sidebarWidth: CGFloat = 0
+  /// The room iPhone's lists leave to end above the search bar and most of its fade. The bar's
+  /// inset does not reach into the navigation stack.
+  var listEnd: CGFloat = 0
   var searchFocused = false {
     didSet { moveRequests += 1 }
   }
@@ -292,21 +318,35 @@ struct InboxFilter: Equatable {
     didSet {
       if searching {
         cancelReveal()
+        showsMailboxes = false
       } else {
         query = ""
         searchAll = false
       }
     }
   }
-  var profileMailboxes: [InboxConnection] {
+  var profileMailboxes: [InboxConnection] { connections(in: activeProfile) }
+  func connections(in profile: String) -> [InboxConnection] {
     connections.filter {
-      $0.worker.scope.account == connection.worker.scope.account && $0.profile == connection.profile
+      $0.worker.scope.account == connection.worker.scope.account && $0.profile == profile
     }
   }
-  private(set) var allInboxes = false
-  var combined: Bool { allInboxes || searchAll }
+  var allInboxes: Bool { destination == .allInboxes }
+  var combined: Bool { destination.scope == nil || searchAll }
+  var title: String { mailboxes.title(destination, catalog: catalog) }
+  /// The mailbox, or the mailboxes together, that the list's subtitle names.
+  var scopeName: String {
+    if allInboxes { return catalog.text("inbox.allInboxes") }
+    return destination.scope == nil ? catalog.text("mailboxes.allMailboxes") : connection.address
+  }
+  /// What a search covers: every Inbox, the open view or one mailbox's Inbox.
+  var searchScope: String {
+    if searchAll || allInboxes { return catalog.text("search.allMailboxes") }
+    if case .mailbox(_, nil) = destination { return connection.address }
+    return title
+  }
   var filterMailboxes: [InboxConnection] {
-    guard allInboxes, let snapshot = inbox.snapshot else { return [] }
+    guard destination.scope == nil, let snapshot = inbox.snapshot else { return [] }
     let visible = Set(snapshot.coverage.map(\.scope))
     return profileMailboxes.filter { visible.contains($0.worker.scope) }
   }
@@ -318,8 +358,9 @@ struct InboxFilter: Equatable {
     inbox =
       combined
       ? InboxModel(
-        workers: profileMailboxes.map(\.worker), preferences: preferences,
-        // A mailbox hidden from All Inboxes still takes moved messages.
+        workers: profileMailboxes.map(\.worker),
+        // A mailbox hidden from All Inboxes still takes moved messages and has its own Sent mail.
+        preferences: allInboxes || searchAll ? preferences : nil,
         readOnOpen: connection.readOnOpen, peers: connections.map(\.worker))
       : connection.model(peers: connections.map(\.worker))
     if let previous = notices[connection.profileBookmark] {
@@ -332,7 +373,7 @@ struct InboxFilter: Equatable {
 
   var searchAll = false {
     didSet {
-      if oldValue != searchAll && !allInboxes { replaceInbox() }
+      if oldValue != searchAll && destination.scope != nil { replaceInbox() }
     }
   }
   var readerMailbox: InboxConnection? {
@@ -343,7 +384,7 @@ struct InboxFilter: Equatable {
   /// still show the message in the Inbox, and on iPhone it would cover the toast with Undo.
   func moveToInbox(_ id: MailboxProjection.ID, from role: MailboxSelection.Role) {
     // A refresh replaces the reader under an open menu, so only the message and the role count.
-    guard composer == nil, inbox.selection == id else { return }
+    guard composer == nil else { return }
     inbox.change(.restore, id, removed: role) { [weak self] in
       guard let self else { return }
       announceRestore(catalog)
@@ -353,7 +394,8 @@ struct InboxFilter: Equatable {
   var newMessageSender: Draft.Sender? {
     if compact, let readerMailbox {
       if readerMailbox.canSend { return readerMailbox.sender }
-    } else if !allInboxes {
+    } else if destination.scope != nil, !(compact && showsMailboxes) {
+      // iPhone's Mailboxes page shows no mailbox of its own.
       return connection.canSend ? connection.sender : nil
     }
     return profileSender
@@ -388,10 +430,27 @@ struct InboxFilter: Equatable {
   }
 
   var senderProfileName: String {
-    if let profile = try? preferences?.profiles().first(where: { $0.id == activeProfile }) {
-      return profile.name
-    }
-    return catalog.text(hasAccount ? "profiles.primary" : "profiles.sample")
+    profile(activeProfile).name
+  }
+
+  func profile(_ id: String) -> ProfileDetails {
+    profiles.first { $0.id == id }
+      ?? (
+        id, catalog.text(hasAccount ? "profiles.primary" : "profiles.sample"), nil, nil, false, nil
+      )
+  }
+
+  /// The Profiles with a mailbox to show, in the account's order.
+  var openProfiles: [String] {
+    let account = connection.worker.scope.account
+    let own = connections.filter { $0.worker.scope.account == account }.map(\.profile)
+    let known = profiles.map(\.id).filter(own.contains)
+    return own.reduce(into: known) { if !$0.contains($1) { $0.append($1) } }
+  }
+
+  /// Reads the names, colors and icons again. A failed read keeps the last ones.
+  private func readProfiles() {
+    if let list = try? preferences?.profiles() { profiles = list }
   }
 
   public func senderDescription(_ sender: Draft.Sender) -> String {
@@ -421,6 +480,7 @@ struct InboxFilter: Equatable {
   }
 
   public func refreshSenders() async {
+    readProfiles()
     guard let outbox else { return }
     let profile = connection.profileBookmark
     for mailbox in profileMailboxes where mailbox.canSend {
@@ -458,7 +518,11 @@ struct InboxFilter: Equatable {
   private var pending: Route?
   private var requested: (id: String, thread: Bool)?
   @ObservationIgnored private(set) var revealTask: Task<Void, Never>?
+  // The place that this window opened with, until a person chooses another view.
   private var restored: String?
+  private var restoredFolder: String?
+  private var restoredPages = 0
+  private var reopened = false
 
   public init(
     connections: [InboxConnection], drafts: DraftRepository, outbox: OutboxProcessor?,
@@ -485,6 +549,7 @@ struct InboxFilter: Equatable {
         $0.profile == Self.startupProfile(account: $0.worker.scope.account.id)
       } ?? connections[0]
     selection = initial.worker.scope
+    destination = .mailbox(initial.worker.scope, folder: nil)
     inbox = initial.model(peers: connections.map(\.worker))
     // A refused action stays reported when a mailbox's attempt replaces the runtime.
     previous?.inbox.keepFailures()
@@ -501,6 +566,7 @@ struct InboxFilter: Equatable {
       if outbox == nil { aliases[scope] = knownAliases[scope] }
     }
     updateDefaults(defaultSenders, revisions: [:])
+    readProfiles()
   }
 
   public func updateDefaults(
@@ -541,17 +607,176 @@ struct InboxFilter: Equatable {
     return composer?.retire()
   }
 
-  func restore(mailbox: String?, message: String?, unifiedProfile: String? = nil) {
+  /// What scene restoration keeps outside the vault: digests, a Unified Mailbox's role and a count.
+  struct Place: Equatable {
+    var mailbox, unifiedProfile, view, reader: String?
+    var pages = 0
+  }
+
+  /// Nil once the account's next runtime took over, whose window reads the saved place.
+  var place: Place? {
+    guard !retired else { return nil }
+    let owner = readerMailbox ?? connection
+    let open = inbox.selection
+    let view: String? =
+      switch destination {
+      case .allInboxes, .search: nil
+      case .pins: "PINS"
+      case .unified(let role): role.rawValue
+      // A result of a Search in every mailbox reopens in its mailbox's Inbox.
+      case .mailbox(_, let folder):
+        searchAll && open != nil ? nil : folder.map { owner.bookmark(folder: $0) }
+      }
+    return Place(
+      mailbox: owner.bookmark(),
+      unifiedProfile: destination.scope == nil ? connection.profileBookmark : nil,
+      view: view ?? restoredFolder, reader: open.map { owner.bookmark($0.message) } ?? restored,
+      pages: open == nil
+        ? restoredPages : inbox.snapshot?.coverage.map(\.revealed).max() ?? 0)
+  }
+
+  func restore(_ place: Place) {
     guard !routed, composer == nil, !opening else { return }
-    if let target = connections.first(where: {
-      $0.bookmark() == mailbox && (unifiedProfile == nil || $0.profileBookmark == unifiedProfile)
-    }) {
-      switchTo(target.worker.scope, unified: unifiedProfile != nil)
-      restored = message
-    } else if let unifiedProfile,
-      let target = connections.first(where: { $0.profileBookmark == unifiedProfile })
+    let named = connections.first { $0.bookmark() == place.mailbox }
+    if let profile = place.unifiedProfile {
+      // A mailbox that is gone keeps the view of its Profile's others, without the message.
+      let owner = named.flatMap { $0.profileBookmark == profile ? $0 : nil }
+      guard let target = owner ?? connections.first(where: { $0.profileBookmark == profile })
+      else { return }
+      let role = place.view.flatMap(MailboxSelection.Role.init(rawValue:))
+      switchTo(
+        place.view == "PINS" ? .pins : role.map { .unified($0) } ?? .allInboxes,
+        in: target.worker.scope)
+      if owner == nil { return }
+    } else if let named {
+      switchTo(.mailbox(named.worker.scope, folder: nil))
+      restoredFolder = place.view
+    } else {
+      return
+    }
+    restored = place.reader
+    restoredPages = place.reader == nil ? 0 : place.pages
+    reopened = true
+  }
+
+  /// What the list reads. A new value starts the read again.
+  struct Listing: Equatable {
+    let inbox: ObjectIdentifier
+    let query: String
+    /// Whether it reads Pins. Nil until they can be read.
+    let pins: Bool?
+  }
+  var listing: Listing {
+    Listing(
+      inbox: ObjectIdentifier(inbox), query: query,
+      pins: destination == .pins && !searchAll
+        ? pins.pinned(in: activeProfile).map { _ in true } : false)
+  }
+
+  func observe() async {
+    let current = inbox
+    if let saved = restoredFolder {
+      // Only the folder's digest is saved, so its mailbox's own folders name it before the first list.
+      let mailbox = connection
+      current.markUnavailable(false)
+      let saves = await mailbox.worker.savedCoverage()
+      guard current === inbox, !Task.isCancelled else { return }
+      // Saved mail that cannot be read now does not mean that the folder is gone.
+      guard saves.failure == nil else { current.markUnavailable(); return }
+      restoredFolder = nil
+      let offered =
+        saves.sectionFolders.map(\.id) + (mailbox.worker.hasGmailArchive ? ["ARCHIVED"] : [])
+      if let folder = offered.first(where: { mailbox.bookmark(folder: $0) == saved }) {
+        destination = .mailbox(selection, folder: folder)
+      } else {
+        restored = nil
+      }
+    }
+    if let preferences,
+      let visible = try? await preferences.visibleInboxes(
+        profileMailboxes.map(\.worker), profile: activeProfile)
     {
-      switchTo(target.worker.scope, unified: true)
+      guard current === inbox, !Task.isCancelled else { return }
+      mailboxes.hidden = Set(profileMailboxes.map(\.worker.scope.connection.id))
+        .subtracting(visible.map(\.scope.connection.id))
+    }
+    let query = query, pins = pins, profile = activeProfile
+    guard let readsPins = listing.pins else {
+      current.markUnavailable(false)
+      await pins.read(profile)
+      if !Task.isCancelled, pins.pinned(in: profile) == nil { current.markUnavailable() }
+      return
+    }
+    // A changed set of Pins lists again in the same read, which keeps the open message.
+    var listed = pins.pinned(in: profile)
+    let following = Task {
+      guard readsPins else { return }
+      // Another Profile's Pins change the same store.
+      for await latest in Observations({ pins.pinned(in: profile) }) where latest != listed {
+        listed = latest
+        await current.pinsChanged()
+      }
+    }
+    defer { following.cancel() }
+    await current.observe(
+      profile: profile, view: searchAll ? .inboxes : destination.selection,
+      pins: { readsPins ? pins.pinned(in: profile) ?? [] : [] },
+      query: query, initialPages: restoredPages, observeOthers: true, automatic: reopened
+    ) { [weak self] value in
+      guard let self, current === inbox else { return nil }
+      var learned = mailboxes
+      learned.learn(value.coverage + value.otherConnections)
+      if learned != mailboxes { mailboxes = learned }
+      // A folder the provider removed lists its mailbox's Inbox, so the window names the Inbox.
+      if case .mailbox(let mailbox, let folder?) = destination,
+        folder != "ARCHIVED" || !connection.worker.hasGmailArchive,
+        value.coverage.contains(where: \.dropped)
+      {
+        // The open message reopens if the Inbox lists it.
+        if let open = current.selection { restored = readerMailbox?.bookmark(open.message) }
+        let settled = current.settledReader
+        destination = .mailbox(mailbox, folder: nil)
+        // A new read, so the folder's return does not list its mail as the Inbox.
+        replaceInbox()
+        inbox.settled = settled
+        return nil
+      }
+      return reopen(in: value)
+    }
+  }
+
+  /// The restored message, once its mailbox lists it. That mailbox may still bring it back if it
+  /// could not be read.
+  private func reopen(in value: MailboxProjection) -> MailboxProjection.ID? {
+    guard let saved = restored, query.isEmpty else { return nil }
+    let owners = profileMailboxes
+    let row =
+      inbox.selection != nil
+      ? nil
+      : value.rows.first { row in
+        owners.contains {
+          $0.worker.scope == row.id.thread.scope && $0.bookmark(row.id.message) == saved
+        }
+      }
+    if row != nil || inbox.selection != nil
+      || !value.coverage.contains(where: { $0.scope == connection.worker.scope && $0.unreadable })
+    {
+      restored = nil
+      restoredPages = 0
+    }
+    return row?.id
+  }
+
+  /// Learns the saved mail that the window does not follow: the other Profiles', for their menu,
+  /// and this one's while its list cannot be read.
+  func readSavedMailboxes() async {
+    for connection in connections
+    where inbox.unavailable || connection.profile != activeProfile {
+      let status = await connection.worker.savedCoverage()
+      guard !Task.isCancelled else { return }
+      var learned = mailboxes
+      learned.learn([status])
+      if learned != mailboxes { mailboxes = learned }
     }
   }
 
@@ -576,13 +801,6 @@ struct InboxFilter: Equatable {
           failure = true
         }
       }
-    } else if let restored {
-      self.restored = nil
-      inbox.select(
-        snapshot.rows.first {
-          $0.id.thread.scope == connection.worker.scope
-            && connection.bookmark($0.id.message) == restored
-        }?.id)
     }
   }
 
@@ -614,31 +832,36 @@ struct InboxFilter: Equatable {
     }
   }
 
-  private func switchTo(_ target: MailboxScope, unified: Bool = false) {
-    guard let next = connections.first(where: { $0.worker.scope == target }) else { return }
+  private func switchTo(_ next: MailboxDestination, in mailbox: MailboxScope? = nil) {
+    let target = next.scope ?? mailbox ?? selection
+    guard let owner = connections.first(where: { $0.worker.scope == target }) else { return }
     applyFilter(InboxFilter(unread: false))
+    // Going to the Inbox of a mailbox whose saved folder is still being found ends that search.
+    let finding = restoredFolder != nil
     requested = nil
     restored = nil
+    restoredFolder = nil
+    restoredPages = 0
+    reopened = false
     searching = false
-    if target != selection || unified != allInboxes {
-      if next.profileBookmark != connection.profileBookmark { undo = nil }
+    showsMailboxes = false
+    if target != selection || next != destination || finding {
+      if owner.profileBookmark != connection.profileBookmark { undo = nil }
       selection = target
-      allInboxes = unified
+      destination = next
       replaceInbox()
     }
   }
 
   enum Route {
-    case mailbox(MailboxScope), incoming(MailDestination)
+    case list(MailboxDestination), profile(String), incoming(MailDestination)
     case inbox, allInboxes, search, drafts, account, sendingIdentities
-  }
-
-  func choose(_ target: MailboxScope) {
-    if allInboxes || selection != target { navigate(.mailbox(target)) }
   }
 
   func navigate(_ route: Route) {
     guard !retired, !opening else { return }
+    // Choosing the current Profile again changes nothing, so an open composer stays.
+    if case .profile(activeProfile) = route { return }
     palette = false
     editingFilters = false
     guard let composer else { show(route); return }
@@ -667,19 +890,19 @@ struct InboxFilter: Equatable {
     showSendingIdentities = false
     draftList = false
     switch route {
-    case .mailbox(let target): switchTo(target)
-    case .allInboxes:
+    case .profile(let id):
+      guard let owner = connections(in: id).first else { return }
+      let shown = showsMailboxes
       inbox.select(nil)
-      if !allInboxes { switchTo(selection, unified: true) } else { searching = false }
-    case .inbox, .search:
+      switchTo(.allInboxes, in: owner.worker.scope)
+      // Its mailboxes replace the last Profile's where the person chose it.
+      showsMailboxes = shown
+    case .allInboxes: list(.allInboxes)
+    case .inbox: list(.mailbox(selection, folder: nil))
+    case .list(let next): list(next)
+    case .search:
       inbox.select(nil)
-      if case .search = route {
-        searching = true
-      } else if allInboxes {
-        switchTo(selection)
-      } else {
-        searching = false
-      }
+      searching = true
     case .account: account = true
     case .sendingIdentities:
       showSendingIdentities = true
@@ -687,6 +910,12 @@ struct InboxFilter: Equatable {
     case .drafts: draftList = true
     case .incoming(let destination): handle(destination)
     }
+  }
+
+  private func list(_ next: MailboxDestination) {
+    inbox.select(nil)
+    if next != destination || restoredFolder != nil { switchTo(next) } else { searching = false }
+    showsMailboxes = false
   }
 
   private func handle(_ destination: MailDestination) {
@@ -718,7 +947,7 @@ struct InboxFilter: Equatable {
             ?? candidates.first
         else { throw DraftFailure.unavailable }
         let draft = try sender.message(link: url)
-        switchTo(target.worker.scope)
+        switchTo(.mailbox(target.worker.scope, folder: nil))
         open(new: draft)
       } catch { failure = true }
     }
@@ -730,7 +959,7 @@ struct InboxFilter: Equatable {
   }
 
   private func reveal(_ target: MailboxScope, _ id: String, thread: Bool = false) {
-    switchTo(target)
+    switchTo(.mailbox(target, folder: nil))
     requested = (id, thread)
     loaded()
   }
@@ -863,7 +1092,7 @@ struct InboxFilter: Equatable {
           for item in connections where visited.insert(item.profile).inserted {
             if try await drafts.list(profile: item.profile).contains(where: { $0.draft.id == id }) {
               guard !retired else { return }
-              switchTo(item.worker.scope)
+              switchTo(.mailbox(item.worker.scope, folder: nil))
               break
             }
           }

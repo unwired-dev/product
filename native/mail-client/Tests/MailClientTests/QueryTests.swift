@@ -197,7 +197,7 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   try await waitFor { list.snapshot != nil }
   #expect(list.snapshot?.rows.count == 201)
   let one = try #require(list.snapshot?.rows.first { $0.id.thread.scope == b.scope })
-  let pinned = Task { await pins.observe(profile: "personal", view: .pins, pins: [one.pin]) }
+  let pinned = Task { await pins.observe(profile: "personal", view: .pins, pins: { [one.pin] }) }
   defer { pinned.cancel() }
   try await waitFor { pins.snapshot != nil }
   pins.select(one.id)
@@ -530,9 +530,10 @@ func aPersonWhoJoinsWaitingWorkIsNotRefused(_ waiting: Waiting) async throws {
   for await _ in entered {}
   let reads = await store.labelReads
   let inbox = try await worker.open(profile: "personal")
+  let label = MailboxSelection.folder(connection: id, name: "Label_2")
   let work = Task {
     if waiting == .folder {
-      try? await worker.openView("Label_2", in: inbox, automatic: true)
+      try? await worker.openView(label, in: inbox, automatic: true)
     } else {
       _ = await first.handleWake(.foreground)
     }
@@ -544,7 +545,7 @@ func aPersonWhoJoinsWaitingWorkIsNotRefused(_ waiting: Waiting) async throws {
   defer { runtime.retire() }
   let tap = Task.immediate {
     if waiting == .opened {
-      try? await worker.openView("Label_2", in: inbox)
+      try? await worker.openView(label, in: inbox)
     } else {
       await runtime.retry(id)
     }
@@ -586,7 +587,9 @@ func aPersonWhoJoinsWaitingWorkIsNotRefused(_ waiting: Waiting) async throws {
   for await _ in entered {}
   let reads = await store.labelReads
   let inbox = try await worker.open(profile: "personal")
-  let opening = Task { try await worker.openView("Label_2", in: inbox, automatic: true) }
+  let label = MailboxSelection.folder(
+    connection: store.scope.connection.id, name: "Label_2")
+  let opening = Task { try await worker.openView(label, in: inbox, automatic: true) }
   try await waitUntil { await worker.reads.requests != nil }
   waits.pause(store.scope, until: nil, at: 0)
   let first = try #require(waits[store.scope].pause?.id)
@@ -2689,6 +2692,12 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
   await #expect(throws: MailboxFailure.invalidated) {
     try await reopened.set(one, pinned: false, in: [mailboxes[1]])
   }
+  // Pins that cannot be read again stay as they were, so an open Pins list does not close.
+  let saved = vault.files[.pins]
+  vault.files[.pins] = (saved?.0 ?? 0, "{")
+  await reopened.reconnect()
+  #expect(reopened.pinned(in: "personal") == [one.pin])
+  vault.files[.pins] = saved
   try await reopened.set(one, pinned: false, in: mailboxes)
   #expect(reopened.state(one) == false)
   await window.close()
@@ -3632,7 +3641,7 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
         connections: $0, drafts: DraftRepository(DraftFixture()), outbox: nil,
         catalog: InterfaceCatalog())
     }
-    for scene in scenes { scene.choose(try #require(other.id)) }
+    for scene in scenes { scene.navigate(.list(.mailbox(other.worker.scope, folder: nil))) }
     #expect(scenes.allSatisfy { $0.connection.worker === other.worker })
   }
 #endif

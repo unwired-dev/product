@@ -19,6 +19,11 @@ private struct SidebarPanel: ViewModifier {
       #if os(macOS)
         // The title bar's scroll edge effect would blur the panel's rim.
         .mask { Color.black.padding(.horizontal, MailSpacing.s).padding(.top, -MailSpacing.xs) }
+      #else
+        // Rows that scroll under the panel's own title bar stay inside its rim.
+        .mask {
+          shape.inset(by: 1).padding(MailSpacing.s).ignoresSafeArea(edges: [.horizontal, .bottom])
+        }
       #endif
       .background {
         #if os(macOS)
