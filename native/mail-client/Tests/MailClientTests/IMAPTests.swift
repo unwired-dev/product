@@ -128,7 +128,14 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
   private var extra: String?
   func listFolder(_ name: String?) { extra = name }
   private var archiveRemoved = false
-  func removeArchive() { archiveRemoved = true }
+  // Other writers can win this many commits right after a read finds the folder gone.
+  private var conflicts = 0, conflictsLeft = 0
+  func removeArchive(conflicts: Int = 0) {
+    archiveRemoved = true
+    self.conflicts = conflicts
+  }
+  private var inboxRefused = false
+  func refuseInbox() { inboxRefused = true }
   func expungeSource() { absent = true }
   func expunge(_ uid: UInt32, in folder: String) { expunged.insert("\(uid).\(folder)") }
   private var messageID = "<reply@example.org>"
@@ -155,6 +162,10 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
   func commit(document: String, expectedRevision: MailboxRevision) throws(MailboxFailure)
     -> MailboxRevision
   {
+    if conflictsLeft > 0 {
+      conflictsLeft -= 1
+      throw .conflict
+    }
     guard expectedRevision == read().revision else { throw .conflict }
     revision += 1
     self.document = document
@@ -220,6 +231,7 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
         return try json(["folders": folders, "skippable": ["s%v*D"]])
       }
       return try json(["folders": folders, "skippable": []])
+    case .examine("INBOX") where inboxRefused: throw IMAPFailure.missingFolder
     case .examine where failRefresh:
       failRefresh = false
       throw MailboxFailure.unavailable
@@ -239,7 +251,10 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
     case .envelopes(let uids):
       #expect(uids == [UInt32(uid)])
       return try json(["messages": [row]])
-    case .history("Saved", _, _, _) where archiveRemoved: throw IMAPFailure.missingFolder
+    case .history("Saved", _, _, _) where archiveRemoved:
+      (conflictsLeft, conflicts) = (conflicts, 0)
+      throw IMAPFailure.missingFolder
+    case .history("INBOX", _, _, _) where inboxRefused: throw IMAPFailure.missingFolder
     case .history(let folder, _, _, _):
       return try json([
         "uidValidity": folder == "Saved" ? archiveValidity : validity, "uidNext": 4, "total": 1,

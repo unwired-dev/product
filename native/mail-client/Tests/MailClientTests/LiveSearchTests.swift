@@ -609,7 +609,8 @@ private final class TypingPause: Sendable {
   }
 
   // The folder goes after it was listed, so the download of older mail is the first to miss it.
-  @Test func aMatchLeavesWithAFolderMissedByTheHistoryDownload() async throws {
+  @Test(arguments: [0, 3])
+  func aMatchLeavesWithAFolderMissedByTheHistoryDownload(conflicts: Int) async throws {
     let store = IMAPFixture()
     let worker = MailboxWorker(mailbox: store, profile: "personal")
     try await worker.refresh(allowBackfill: { false })
@@ -621,9 +622,19 @@ private final class TypingPause: Sendable {
       Set(model.snapshot?.online.map(\.message.imapFolder) ?? []) == folders
     }
     try await waitUntil { finds(["INBOX", "Filed", "Saved"]) }
-    await store.removeArchive()
+    await store.removeArchive(conflicts: conflicts)
     while try await worker.backfillStep() {}
     try await waitUntil { finds(["INBOX", "Filed"]) }
+  }
+
+  @Test func aRefusedInboxDoesNotStopTheOtherFoldersHistory() async throws {
+    let store = IMAPFixture()
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    await store.refuseInbox()
+    while try await worker.backfillStep() {}
+    let state = try IMAPState.decode(await store.read().document)
+    #expect(state.pass("INBOX") == nil && state.pass("Filed") != nil && state.pass("Saved") != nil)
   }
 
   @Test func aMatchWhoseSavedBodyIsEvictedStaysInTheSearch() async throws {

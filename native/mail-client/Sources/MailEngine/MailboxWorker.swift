@@ -1393,9 +1393,13 @@ public actor MailboxWorker {
           do {
             step = try await imap.backfill(&current, folder: folder.name, store: store)
           } catch IMAPFailure.missingFolder {
+            // Listing the folders again drops this one's mail, also from an open search. That reads
+            // the Inbox too, so it cannot help when the Inbox is what the server refuses.
+            if folder.name != "INBOX" {
+              try await synchronizeIMAP(imap, folder: "INBOX", started: timestamp())
+            }
+            // Only now, so that a conflict above does not skip the folder with its mail still listed.
             failedFolders.insert(folder.name)
-            // Listing the folders again drops this one's mail, also from an open search.
-            try await synchronizeIMAP(imap, folder: "INBOX", started: timestamp())
             return true
           }
           try Task.checkCancellation()
