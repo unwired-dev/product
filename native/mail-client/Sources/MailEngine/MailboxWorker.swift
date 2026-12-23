@@ -1394,6 +1394,8 @@ public actor MailboxWorker {
             step = try await imap.backfill(&current, folder: folder.name, store: store)
           } catch IMAPFailure.missingFolder {
             failedFolders.insert(folder.name)
+            // Listing the folders again drops this one's mail, also from an open search.
+            try await synchronizeIMAP(imap, folder: "INBOX", started: timestamp())
             return true
           }
           try Task.checkCancellation()

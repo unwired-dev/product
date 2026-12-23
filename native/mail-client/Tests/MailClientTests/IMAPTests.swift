@@ -239,6 +239,7 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
     case .envelopes(let uids):
       #expect(uids == [UInt32(uid)])
       return try json(["messages": [row]])
+    case .history("Saved", _, _, _) where archiveRemoved: throw IMAPFailure.missingFolder
     case .history(let folder, _, _, _):
       return try json([
         "uidValidity": folder == "Saved" ? archiveValidity : validity, "uidNext": 4, "total": 1,

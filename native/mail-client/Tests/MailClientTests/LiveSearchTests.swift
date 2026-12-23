@@ -608,6 +608,24 @@ private final class TypingPause: Sendable {
     try await waitUntil { finds([]) }
   }
 
+  // The folder goes after it was listed, so the download of older mail is the first to miss it.
+  @Test func aMatchLeavesWithAFolderMissedByTheHistoryDownload() async throws {
+    let store = IMAPFixture()
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let model = InboxModel(workers: [worker])
+    let query = "from:pat after:2026/01/01 status before:2026-02-30"
+    let observing = Task { await model.observe(profile: "personal", query: query) }
+    defer { observing.cancel() }
+    func finds(_ folders: Set<String>) -> Bool {
+      Set(model.snapshot?.online.map(\.message.imapFolder) ?? []) == folders
+    }
+    try await waitUntil { finds(["INBOX", "Filed", "Saved"]) }
+    await store.removeArchive()
+    while try await worker.backfillStep() {}
+    try await waitUntil { finds(["INBOX", "Filed"]) }
+  }
+
   @Test func aMatchWhoseSavedBodyIsEvictedStaysInTheSearch() async throws {
     let gmail = Gmail(count: 2)
     await gmail.find(["2", "1"])
