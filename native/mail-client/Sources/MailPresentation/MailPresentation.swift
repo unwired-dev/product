@@ -584,9 +584,11 @@ import Observation
     change(.archive, selection)
   }
 
+  /// `removed` and `unread` are the states the command was offered for, which can change under an
+  /// open menu.
   func change(
     _ action: SearchCoordinator.Action, _ id: MailboxProjection.ID,
-    removed offered: MailboxSelection.Role? = nil, then: (() -> Void)? = nil
+    removed offered: MailboxSelection.Role? = nil, unread: Bool? = nil, then: (() -> Void)? = nil
   ) {
     if canChange, let offered, let row = snapshot?.row(id), snapshot?.removed(row) != offered {
       return actionRefused()
@@ -600,15 +602,9 @@ import Observation
     }
     let removed = offered ?? snapshot?.removed(row)
     apply(action, in: id.thread.scope, then: then) { window in
-      try await window.apply(action, to: row, removed: removed, reportSpamFailure: report)
+      try await window.apply(
+        action, to: row, removed: removed, unread: unread, reportSpamFailure: report)
     }
-  }
-
-  /// `unread` is the state the command was offered for, which can change under an open menu. The
-  /// message is then already as the person asked.
-  func toggleRead(_ id: MailboxProjection.ID, unread: Bool) {
-    guard snapshot?.row(id)?.message.unread == unread else { return }
-    change(.toggleRead, id)
   }
 
   /// The selected message's own folders or labels that it can move to.
@@ -653,10 +649,11 @@ import Observation
   ) {
     guard let window else { return }
     saving = true
-    let reported = failures.union(notices.rejected)
+    let reported = (failures, notices.rejected)
     func acknowledge() {
       restoration = nil
-      acknowledgeFailure { !reported.contains($0) }
+      failures.subtract(reported.0)
+      notices.rejected.subtract(reported.1)
     }
     // A message can already be as the person asked once its automatic read has settled. The
     // command then changes nothing and leaves every notice.

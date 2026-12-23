@@ -264,7 +264,7 @@
       model.change(.restore, id, removed: role) { [catalog] in announceRestore(catalog) }
     }
     public func toggleRead(_ id: MailboxProjection.ID, unread: Bool) {
-      model.toggleRead(id, unread: unread)
+      model.change(.toggleRead, id, unread: unread)
     }
     public var pinned: Bool { model.selected.map(isPinned) ?? false }
     func isPinned(_ row: MailboxProjection.Row) -> Bool { pins?.contains(row.pin) == true }

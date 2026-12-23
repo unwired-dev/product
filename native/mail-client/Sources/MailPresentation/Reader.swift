@@ -178,7 +178,7 @@ struct Reader<Document: View>: View {
           }
           if model.canMarkRead(row) {
             Button(catalog.text(row.message.unread ? "message.markRead" : "message.markUnread")) {
-              model.toggleRead(row.id, unread: row.message.unread)
+              model.change(.toggleRead, row.id, unread: row.message.unread)
             }
             .keyboardShortcut("u", modifiers: [.command, .shift]).hiddenShortcut()
           }

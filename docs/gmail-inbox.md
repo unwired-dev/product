@@ -852,7 +852,7 @@ Microsoft's `isRead` and IMAP's `\Seen`. Neither the change nor
 a refusal of it is announced, and both leave the latest notice and its **Undo** in place.
 Each opening marks the message once, even when two windows show it, so **Mark as Unread**
 stands while it stays open. In the Swift client it also stands when the mailbox refuses the read
-meanwhile, even from a menu opened before the refusal
+meanwhile, and a menu that is open as the read state changes does what its label says
 ([#4491](https://github.com/unwired-dev/product/issues/4491)). A Thread reader marks only the
 message it opened. A read that rolls back because only the saved Inbox opens is asked again once Gmail access verifies.
 An online search result outside every cached view offers the actions of the place it is in, so
