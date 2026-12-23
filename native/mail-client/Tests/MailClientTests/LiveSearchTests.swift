@@ -966,9 +966,8 @@ import Testing
     try await waitUntil { try !status().searching }
   }
 
-  // One server answers while the window still reads the other mailbox for the first time.
-  @Test(arguments: 1...6)
-  func anEarlyAnswerKeepsThePlaceOfItsView(read: Int) async throws {
+  // The window is held in the second mailbox's first read until the first mailbox has answered.
+  @Test func anEarlyAnswerKeepsThePlaceOfItsView() async throws {
     let mailboxes = [Gmail(count: 1), Gmail(count: 1)]
     var workers = [MailboxWorker]()
     for gmail in mailboxes {
@@ -976,33 +975,53 @@ import Testing
       workers.append(await gmail.worker())
       try await workers.last?.refresh()
     }
-    let first = Mutex<Int?>(nil)
+    let model = InboxModel(workers: workers)
+    struct Order {
+      var reads = [0, 0]
+      var early: Int?
+      var handled = false
+    }
+    let order = Mutex(Order())
     for (index, gmail) in mailboxes.enumerated() {
-      let reads = Mutex(0)
       await gmail.beforeRead {
-        let count = reads.withLock {
-          $0 += 1
-          return $0
+        let (count, early, handled) = order.withLock {
+          $0.reads[index] += 1
+          return ($0.reads[index], $0.early, $0.handled)
         }
-        guard count == read else { return }
-        let leader = first.withLock {
-          $0 = $0 ?? index
-          return $0
+        let deadline = ContinuousClock.now.advanced(by: .seconds(10))
+        if early == index, !handled {
+          // Reading saved mail before the answer is handled would hold the window here.
+          while await model.window?.answers[gmail.scope]?.current != true {
+            guard .now < deadline else {
+              Issue.record("The window read its saved mail before the answer")
+              return
+            }
+            try? await Task.sleep(for: .milliseconds(10))
+          }
+          order.withLock { $0.handled = true }
+        } else if early == nil, count == 2, order.withLock({ $0.reads[1 - index] }) >= 2 {
+          while await mailboxes[1 - index].searches.isEmpty {
+            guard .now < deadline else {
+              Issue.record("The other server was not asked")
+              return
+            }
+            try? await Task.sleep(for: .milliseconds(10))
+          }
+          try? await Task.sleep(for: .milliseconds(500))
+          order.withLock {
+            // Opening, the view's coverage and the search itself. None lists saved mail.
+            #expect($0.reads[1 - index] == 3)
+            $0.early = 1 - index
+          }
         }
-        guard let leader, leader != index else { return }
-        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
-        while await mailboxes[leader].searches.isEmpty, .now < deadline {
-          try? await Task.sleep(for: .milliseconds(10))
-        }
-        try? await Task.sleep(for: .milliseconds(200))
       }
     }
-    let model = InboxModel(workers: workers)
     let observing = Task {
       await model.observe(profile: "personal", view: .unified(.all), query: "invoice")
     }
     defer { observing.cancel() }
     try await waitUntil { model.snapshot?.online.count == 2 }
+    try #require(order.withLock { $0.handled })
     for (gmail, worker) in zip(mailboxes, workers) {
       await gmail.change(["1"], to: ["UNREAD"], event: "labelsRemoved")
       try await worker.refresh()
@@ -1010,6 +1029,39 @@ import Testing
     try await waitUntil {
       model.snapshot?.online.map { $0.message.labels.contains("INBOX") } == [false, false]
     }
+  }
+
+  // A saved search can name a label that this device first hears of while the search starts.
+  @Test func aMatchKeepsThePlaceOfALabelFoundMeanwhile() async throws {
+    let gmail = Gmail(count: 60)
+    await gmail.find(["1"])
+    let earlier = await gmail.worker()
+    await gmail.failLabels(GmailReply(status: 200, body: #"{"labels":[]}"#))
+    try await earlier.refresh(allowBackfill: { false })
+    let unlabeled = try await gmail.read()
+    await gmail.failLabels(nil)
+    try await earlier.refresh(allowBackfill: { false })
+    let label = MailboxSelection.folder(connection: gmail.scope.connection.id, name: "Label_2")
+    try await earlier.openView(label, in: try await earlier.open(profile: "personal"))
+    let reads = Mutex(0)
+    await gmail.beforeRead {
+      let count = reads.withLock {
+        $0 += 1
+        return $0
+      }
+      // The first read opens the mailbox. The second is the view that the search is sent from.
+      if count <= 2 { await gmail.returnOnce(unlabeled) }
+    }
+    let worker = await gmail.worker()
+    let model = InboxModel(workers: [worker])
+    let observing = Task {
+      await model.observe(profile: "personal", view: label, query: "invoice", automatic: true)
+    }
+    defer { observing.cancel() }
+    try await waitUntil { model.snapshot?.online.map(\.message.id) == ["1"] }
+    await gmail.change(["1"], to: ["INBOX", "UNREAD"], event: "labelsRemoved")
+    try await worker.refresh(allowBackfill: { false })
+    try await waitUntil { model.snapshot?.online.isEmpty == true }
   }
 
   #if os(macOS)

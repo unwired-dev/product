@@ -37,7 +37,7 @@ public actor SearchCoordinator {
   }
 
   // One mail server's part of a live search. A reply that names another one is stale.
-  private struct Answer {
+  struct Answer {
     var id = UUID()
     var server = MailboxProjection.Server.searching
     var found: MailboxWorker.Found?
@@ -80,7 +80,7 @@ public actor SearchCoordinator {
   private var holding: Holding?
   private var held = [MailboxProjection.Row]()
   private var holds = 0
-  private var answers = [MailboxScope: Answer]()
+  private(set) var answers = [MailboxScope: Answer]()
   // Where this search first found each message, by its ID. An answer can be lost and asked again.
   private var places = [MailboxScope: [String: String?]]()
 
@@ -169,7 +169,7 @@ public actor SearchCoordinator {
   ) {
     let scope = status.scope
     guard let source = sources[scope], status.failure == nil, !status.cacheOnly,
-      !status.folders.isEmpty
+      !status.folders.isEmpty, !status.dropped
     else {
       answers[scope] = nil
       return
