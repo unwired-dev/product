@@ -486,6 +486,22 @@ func tryAgainThatJoinsAPassBeforeItStartsIsNotRefused(expiredPush: Bool) async t
   #expect(await store.labelReads == reads + 1)
 }
 
+@Test(.timeLimit(.minutes(1))) func aWaitingReadSeesAPersonWhoJoinsIt() async throws {
+  let reads = ReadScheduler()
+  let (entered, enter) = AsyncStream.makeStream(of: Void.self)
+  let automatic = Task {
+    try await reads.refresh { manual in
+      enter.finish()
+      try await waitUntil(.seconds(5)) { manual() }
+    }
+  }
+  for await _ in entered {}
+  try await reads.refresh(manual: { true }) { _ in Issue.record("The person joins the read.") }
+  // Only the read that the person joined is theirs.
+  try await reads.refresh(joining: false) { manual in #expect(!manual()) }
+  try await automatic.value
+}
+
 enum Waiting: CaseIterable { case pass, replaced, folder }
 
 @Test(.timeLimit(.minutes(1)), arguments: Waiting.allCases) @MainActor

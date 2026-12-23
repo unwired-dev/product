@@ -115,7 +115,7 @@ func cancelledSynchronizationEndsBeforeTheNextOneRuns(backfill: Bool) async thro
         try await work(); return true
       }
     } else {
-      try await reads.refresh(work)
+      try await reads.refresh { _ in try await work() }
     }
   }
   // Like a commit, this work finishes its step after it is cancelled.
@@ -161,15 +161,15 @@ func cancelledSynchronizationEndsBeforeTheNextOneRuns(backfill: Bool) async thro
   defer { gate.open() }
   let runs = Mutex(0)
   let first = Task(priority: .background) {
-    try await reads.refresh {
+    try await reads.refresh { _ in
       runs.withLock { $0 += 1 }
       try await gate.hold()
     }
   }
   await gate.entered()
   let opening = Task(priority: .high) {
-    try await reads.refresh { runs.withLock { $0 += 1 } }
-    try await reads.refresh(joining: false) { runs.withLock { $0 += 1 } }
+    try await reads.refresh { _ in runs.withLock { $0 += 1 } }
+    try await reads.refresh(joining: false) { _ in runs.withLock { $0 += 1 } }
   }
   try await queueUp()
   gate.open()

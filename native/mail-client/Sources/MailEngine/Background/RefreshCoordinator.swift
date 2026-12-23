@@ -257,9 +257,9 @@ import Synchronization
   {
     let scope = worker.scope
     let id = scope.connection.id
-    if let task = join(worker, signal: signal, manual: manual) { return task }
     // An IDLE signal can arrive just after its observer was cancelled.
     guard !retired else { return Task { .ignored } }
+    if let task = join(worker, signal: signal, manual: manual) { return task }
     let task = Task<Result, Never> {
       defer {
         running[id] = nil
