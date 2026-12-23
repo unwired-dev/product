@@ -457,6 +457,10 @@ content.
   generate initials. Catch Up bubbles and the Thread view show the contact photo
   or neutral initials.
 - iPhone Mailboxes uses `radius.mailboxGroup` groups of 52pt rows, as shown in the Mailboxes frames.
+- In [iPad Mailboxes](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3659-202202),
+  contiguous list rows have a minimum height of 44pt and share vertical edges. The 8pt dead zone applies
+  between independent controls within a row and between toolbar controls. Rows grow
+  with Dynamic Type. Use the iPad variant instead of scaling a 28pt Mac row.
 
 ## Components
 
@@ -577,6 +581,26 @@ form accessories, keyboards, status bar).
   assistance controls while device-local, default-off
   [Mail Assistance Enablement](docs/message-summaries.md#mail-assistance-enablement)
   is off.
+- **Prepared Reply** ([#1757](https://github.com/unwired-dev/product/issues/1757);
+  [iPhone](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3726-4079),
+  [iPad](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3728-8256),
+  [Mac](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3727-7515)):
+  a reply prepared with Private Cloud follows the newest message, like the next
+  message in the Thread, marked Not sent. Its outlined field is edited in place, and
+  the first change saves it as a Draft and marks it Draft. The field holds "Prepared
+  with Private Cloud" with the `cloud` symbol, Expand, which opens the full composer
+  with the same text, and Send. A missing fact is a bracketed blank that a tap or click
+  selects; Send stays disabled until every blank is filled. When the reply starts below
+  the edge, a Reply ready bar shows its first words and goes to it. The bar has no Send.
+  On iPhone it takes the place of Reply and New Message.
+  The bar turns into the reply as the Thread scrolls
+  ([iPhone](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3734-24274),
+  [iPad](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3735-15862),
+  [Mac](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3735-26745)):
+  only the scroll position drives the change, so it runs backward too. Activating the
+  bar scrolls with a spring (response 0.5 s, no bounce). A finger that lets go in
+  between goes on to the nearer end; on Mac the page stays where it stops. With Reduce
+  Motion, the bar and the reply cross-fade in 0.2 s.
 - **Banners:** Translation, Remote Content and Authorization Needed use the quiet
   fill and 10pt radius. Stack actions below the message. Wrap for localization
   and larger type rather than clipping, shrinking targets or hiding consent
@@ -628,8 +652,8 @@ form accessories, keyboards, status bar).
   refusal state follows the [Outbox delivery rules](docs/outbox.md#delivery-rules).
 - **Search Bar:** search and New Message share one floating glass bar at the
   bottom of the window, as the [organization requirements](docs/product/organization.md)
-  specify. The search field is 400pt wide and centered, with New Message pinned to
-  the trailing edge. On iPad with the sidebar shown, a filtered Inbox's "Filtered
+  specify. The search field is 400pt wide on Mac and 460pt on iPad, centered, with
+  New Message pinned to the trailing edge. On iPad with the sidebar shown, a filtered Inbox's "Filtered
   by" control, an 8pt gap and the field center together, the control starting no
   further left than the list's content, and the Filters popover opens with its
   leading edge on the control's. On compact layouts it spans the screen width and
@@ -641,6 +665,20 @@ form accessories, keyboards, status bar).
   12pt gaps. The Quick Look, Select Messages and Ask About Calendar bars sit on the
   same line. Whether it shows while composing
   follows [Drafts](docs/drafts.md#composing).
+  On iPad in portrait, search
+  [rests as a glass circle](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3684-28574)
+  the size of New Message, 8pt before it. Tapping it opens the centered field, with
+  Close in place of New Message, and closes Mailboxes if it is open; closing an empty
+  or cleared search returns to the icon. Filtered by starts at the list's leading edge.
+  A focused empty search field shows Recent Searches in the list, or Search Mail when
+  there are none to show, on
+  [iPhone](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3711-3933),
+  [iPad](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3693-30768) and
+  [Mac](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3711-12853).
+  Swiping a recent search or opening its context menu offers Remove, in the
+  destructive color and without confirmation; a full swipe removes it. On iPad and Mac
+  the reader is empty until a result is opened; closing search restores the mail
+  that was open.
 - **Command Palette:** on the Mac a glass command input (command symbol,
   "Commands", ⌘K key cap) sits in the window's toolbar row: 36pt at the leading
   end of the Inbox reader's row, beside its glass groups, and 32pt at the trailing
