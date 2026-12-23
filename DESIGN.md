@@ -45,8 +45,8 @@ moments such as Welcome and the Recovery Key.
 The palette is called "Graphite & Cinnabar". Graphite keeps selection, buttons
 and links close to Apple's own Graphite accent, so the interface recedes behind
 the mail. Cinnabar is the seal: it marks summaries, incoming translations and
-unaccepted on-device Mail Assistance previews and suggestions as made on this device,
-and the one brand action on Welcome. Accepted assistance becomes ordinary Draft
+unaccepted on-device Mail Assistance previews and suggestions as made on this
+device, and the one brand action on Welcome. Accepted assistance becomes ordinary Draft
 content without the marker.
 
 **Key characteristics:**
@@ -591,8 +591,8 @@ form accessories, keyboards, status bar).
   the first change saves it as a Draft and marks it Draft. The field holds "Prepared
   with Private Cloud" with the `cloud` symbol, Expand, which opens the full composer
   with the same text, and Send. A missing fact is a bracketed blank that a tap or click
-  selects. Send is available only once the whole reply shows and every blank is filled. When the reply starts below
-  the edge, a Reply ready bar shows its first words and goes to it. The bar has no Send.
+  selects. Send is available only once the whole reply shows and every blank is
+  filled. When the reply starts below the edge, a Reply ready bar shows its first words and goes to it. The bar has no Send.
   On iPhone it takes the place of Reply and New Message.
   The bar turns into the reply as the Thread scrolls
   ([iPhone](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3734-24274),
@@ -654,8 +654,8 @@ form accessories, keyboards, status bar).
 - **Search Bar:** search and New Message share one floating glass bar at the
   bottom of the window, as the [organization requirements](docs/product/organization.md)
   specify. The search field is 400pt wide on Mac and 460pt on iPad, centered. New
-  Message sits at the trailing edge, and Close replaces it while search is open. On iPad with the sidebar shown, a filtered Inbox's "Filtered
-  by" control, an 8pt gap and the field center together, the control starting no
+  Message sits at the trailing edge, and Close replaces it while search is open. On
+  iPad with the sidebar shown, a filtered Inbox's "Filtered by" control, an 8pt gap and the field center together, the control starting no
   further left than the list's content, and the Filters popover opens with its
   leading edge on the control's. On compact layouts it spans the screen width and
   sits 4pt above the bottom safe area, or 12pt above the software keyboard. Rows
@@ -668,8 +668,8 @@ form accessories, keyboards, status bar).
   follows [Drafts](docs/drafts.md#composing).
   In regular-width iPad portrait windows, search
   [rests as a glass circle](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3684-28574)
-  the size of New Message, 8pt before it. Tapping it opens the centered field and closes Mailboxes if it is open; closing an empty
-  or cleared search returns to the icon. Filtered by starts at the list's leading edge.
+  the size of New Message, 8pt before it. Tapping it opens the centered field
+  and closes Mailboxes if it is open; closing an empty or cleared search returns to the icon. Filtered by starts at the list's leading edge.
   A focused empty search field shows Recent Searches in the list, or Search Mail when
   there are none to show, on
   [iPhone](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3711-3933),
@@ -958,8 +958,8 @@ form accessories, keyboards, status bar).
   action and the app icon's seal. **Don't** use it on routine or destructive
   actions; it sits too close to system red.
 - **Do** mark summaries, incoming translations and unaccepted assistance
-  previews and suggestions made on this device with the On device marker. **Don't** keep the marker
-  on accepted Draft content.
+  previews and suggestions made on this device with the On device marker.
+  **Don't** keep the marker on accepted Draft content.
 - **Do** pair every Category icon and color with its text label. **Don't**
   communicate meaning by color alone.
 - **Do** design Light and Dark explicitly, and check AA contrast in both.
