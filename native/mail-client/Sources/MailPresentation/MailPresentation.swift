@@ -38,6 +38,13 @@ import Observation
   // A queued refusal belongs to this scene even after its query subscription closes.
   @Observable final class Notices {
     var rejected = Set<MailboxScope?>()
+    /// Tells a new refusal from the one its mailbox already reports.
+    private(set) var reports = 0
+
+    func reject(_ scope: MailboxScope?) {
+      rejected.insert(scope)
+      reports += 1
+    }
 
     /// Forgets the mailboxes that a replaced runtime no longer has.
     func keep(_ connections: [InboxConnection]) {
@@ -598,7 +605,7 @@ import Observation
       action != .restore || canRestore(row)
     else { return }
     let report: @Sendable () -> Void = { [weak notices] in
-      Task { @MainActor in notices?.rejected.insert(id.thread.scope) }
+      Task { @MainActor in notices?.reject(id.thread.scope) }
     }
     let removed = offered ?? snapshot?.removed(row)
     apply(action, in: id.thread.scope, then: then) { window in
@@ -649,11 +656,11 @@ import Observation
   ) {
     guard let window else { return }
     saving = true
-    let reported = (failures, notices.rejected)
+    let reported = (failures, notices.rejected, notices.reports)
     func acknowledge() {
       restoration = nil
       failures.subtract(reported.0)
-      notices.rejected.subtract(reported.1)
+      if notices.reports == reported.2 { notices.rejected.subtract(reported.1) }
     }
     // A message can already be as the person asked once its automatic read has settled. The
     // command then changes nothing and leaves every notice.
@@ -671,7 +678,7 @@ import Observation
         let outcome = try await change(window)
         guard self.window === window else { return }
         if action == .toggleRead {
-          if outcome.changed == 0 && outcome.failures.isEmpty { return }
+          if outcome.changed == 0 && outcome.failures.isEmpty { return await refresh(window) }
           acknowledge()
         }
         // Undo still belongs to the last change that went through.
