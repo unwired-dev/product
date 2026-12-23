@@ -633,8 +633,9 @@ The server's answer decides which online matches are listed. For a Gmail search 
 `is:unread`, a match read since then leaves the list, except while it is open. If Gmail has to be
 searched again meanwhile, mainly just after a mailbox is added or after its history has expired,
 its new answer no longer names the read message, or the search fails, and the open match leaves the
-list too. The message stays open in the reader. The exception is one opened from the saved results: if its cached body is evicted
-after that, no list holds it and the reader closes. The owner accepted this limit on 23 December
+list too. The message stays open in the reader while this window holds its saved copy. Without one
+the reader closes: for a server match that this device never saved, and for a match opened from the
+saved results whose cached body is evicted after that. The owner accepted both limits on 23 December
 2026 ([#4504](https://github.com/unwired-dev/product/issues/4504), amending
 [#3683](https://github.com/unwired-dev/product/issues/3683)). A match keeps the place where the
 search first found it, so one archived since does not return when Gmail finds it again. A mailbox

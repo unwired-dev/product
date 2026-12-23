@@ -379,8 +379,10 @@ Servers** and **Try Again** are system buttons
   and listed after an automatic read or **Mark as Read** in the reader. Its row shows it as
   read until you leave the message or change the search. If Gmail must be searched again
   while the message is open, mainly just after you add a mailbox or after its history has
-  expired, the row can leave the list sooner. The message stays open in the reader, unless you opened it from the saved results
-  and its downloaded body has since been removed to save space: then the reader closes
+  expired, the row can leave the list sooner. The message normally stays open in the reader. The
+  reader closes too when this device has not saved the message, as with archived mail that only
+  the mail server found, or when you opened it from the saved results and its downloaded body
+  has since been removed to save space
   ([#4504](https://github.com/unwired-dev/product/issues/4504)). A change shows at once and is saved
   and sent like any organizing change. The row then shows what the mail server confirmed,
   and a result the change takes out of the
