@@ -889,12 +889,13 @@ func tryAgainSharesTheResultOfAPassUnderWay(automatic: Bool) async throws {
   // A result or a longer wait replaces the first one.
   waits.pause(later.scope, until: 1, at: 0)
   waits.pause(later.scope, until: 4_102_444_800_000, at: 0)
+  // Earlier limits make the app's own wait longer than this test may take, so only Gmail's time
+  // can end it.
+  for _ in 0..<3 { waits.pause(store.scope, until: nil, at: 0) }
   let worker = MailboxWorker(mailbox: store, profile: "personal", now: { 0 }, waits: waits)
   await store.failLabels(
     .init(status: 429, body: #"{"error":{"message":"Retry after 1970-01-01T00:00:01Z"}}"#))
   await #expect(throws: MailboxFailure.gmailLimit(until: 1000)) { try await worker.refresh() }
-  // Gmail's time, not the one-minute wait the app chooses without one.
-  #expect(waits[store.scope].pause?.retryAt == 1000)
   var ended = waits.ended.makeAsyncIterator()
   #expect(await ended.next() == store.scope.connection.id)
 }
