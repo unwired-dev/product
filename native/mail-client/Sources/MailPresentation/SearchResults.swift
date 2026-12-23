@@ -118,7 +118,9 @@ struct ServerResults<Rows: View>: View {
             .accessibilityLabel(catalog.text("search.searching"))
         #else
           // Without a row above it, the window centers this itself.
-          if status.hasRows { SearchProgress(status: status, catalog: catalog, colors: colors) }
+          if status.hasRows {
+            SearchProgress(status: status, catalog: catalog, colors: colors, compact: compact)
+          }
         #endif
       } else if status.canRetry {
         Button(catalog.text("search.retry"), action: retry)
@@ -172,15 +174,14 @@ extension SearchStatus {
     let status: SearchStatus
     let catalog: InterfaceCatalog
     let colors: MailColors
-    @Environment(\.horizontalSizeClass) private var size
+    let compact: Bool
 
     var body: some View {
-      let compact = size == .compact
-      VStack(spacing: compact ? 22 : 16) {
-        ProgressView()
+      VStack(spacing: compact ? 22 : 10) {
+        ProgressView().tint(colors.secondary)
         Text(catalog.text("search.searchingScope", values: ["scope": status.scope]))
-          .font(.subheadline).multilineTextAlignment(.center)
-          .foregroundStyle(colors.secondary)
+          .font(.subheadline).lineHeight(.multiple(factor: compact ? 20 / 15 : 18 / 15))
+          .multilineTextAlignment(.center).foregroundStyle(colors.secondary)
       }
       .frame(maxWidth: compact ? 300 : .infinity).padding(MailSpacing.xl)
       .accessibilityElement(children: .combine)
@@ -222,7 +223,7 @@ struct NoResults: View {
     VStack(spacing: 0) {
       Image(systemName: "magnifyingglass").accessibilityHidden(true)
         #if os(macOS)
-          .font(.system(size: 26)).padding(.bottom, 18)
+          .font(.system(size: 30)).padding(.bottom, 18)
         #else
           .font(.system(size: compact ? 28 : 30))
           .frame(width: compact ? 68 : nil, height: compact ? 68 : nil)
@@ -242,6 +243,7 @@ struct NoResults: View {
           .font(.body)
         #else
           .font(compact ? .subheadline : MailType.ipadList.body)
+          .lineHeight(.multiple(factor: compact ? 20 / 15 : 18 / 15))
           .frame(maxWidth: compact ? 300 : nil)
         #endif
     }

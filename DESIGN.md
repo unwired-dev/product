@@ -1040,6 +1040,9 @@ decides for what cannot be customized in a provided control:
   Swift client uses the system's segmented control, which is 32pt high, in a
   44pt row. Its right edge follows the result rows at x386, where the frames
   draw it to x390.
+- **Swift search progress:** the iPhone frames (1587:580307 and 1587:580405) draw a 16pt
+  spinner with even spokes above **Searching All Inboxes…**. The app uses the system's
+  `ProgressView` tinted `text/secondary`, which is 20pt with fading spokes.
 - **System glass on iPhone and iPad:** toasts, toolbar buttons, the composer's Close,
   the list's Refresh, menus and popovers, such as Message Zoom, keep the system's own
   glass, which Dark draws lighter than the frames' `surface/panel`. Glass the app draws itself takes `material/glass-tint`.

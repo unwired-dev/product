@@ -1104,14 +1104,14 @@ struct MailWindow<Document: View, Settings: View>: View {
         catalog: catalog, colors: colors, compact: compact
       )
       #if os(iOS)
-        .padding(.top, compact ? 0 : 132)
+        .padding(.top, compact ? 0 : 136)
       #endif
       .allowsHitTesting(false)
     }
     #if os(iOS)
       if search.searching && !search.hasRows {
-        SearchProgress(status: search, catalog: catalog, colors: colors)
-          .padding(.top, compact ? 0 : 20).allowsHitTesting(false)
+        SearchProgress(status: search, catalog: catalog, colors: colors, compact: compact)
+          .padding(.top, compact ? 0 : 24).allowsHitTesting(false)
       }
     #endif
   }
