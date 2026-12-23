@@ -617,7 +617,7 @@ form accessories, keyboards, status bar).
   [Close question](docs/drafts.md#saving): Delete Draft or Save Draft on iPhone and
   iPad; Save, Don't Save or Cancel on Mac.
   The [motion specification](docs/product/interaction-motion.md#motion-specification)
-  covers dismissing, sending and editing.
+  covers how the bar appears, dismissing, sending and editing.
 - **Banners:** Translation, Remote Content and Authorization Needed use the quiet
   fill and 10pt radius. Stack actions below the message. Wrap for localization
   and larger type rather than clipping, shrinking targets or hiding consent
