@@ -2381,9 +2381,9 @@ mise exec -- ruby apps/apple/create-project.rb --testing
 mise exec -- zsh scripts/with-native-build-lock.zsh xcodebuild \
   -project apps/apple/PilotTesting.xcodeproj -scheme UnwiredMac \
   -configuration Release -destination platform=macOS \
-  -derivedDataPath "$PWD/apps/apple/DerivedData" -onlyUsePackageVersionsFromResolvedFile \
-  'SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) DEBUG' CODE_SIGNING_ALLOWED=NO build
-app="$PWD/apps/apple/DerivedData/Build/Products/Release/UnwiredMac.app"
+  -derivedDataPath "$PWD/apps/apple/DerivedData/timing" -onlyUsePackageVersionsFromResolvedFile \
+  'SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) DEBUG' CODE_SIGNING_ALLOWED=NO build || exit 1
+app="$PWD/apps/apple/DerivedData/timing/Build/Products/Release/UnwiredMac.app"
 codesign --force --sign "$UNWIRED_SIGNING_IDENTITY" "$app/Contents/Frameworks/Sentry.framework"
 plutil -replace UnwiredMockScenario -string registration-performance "$app/Contents/Info.plist"
 mise exec -- pnpm --dir apps/macos test:native "$app" testSwiftPilotPerformance
@@ -2402,8 +2402,9 @@ first successful accessibility query, or from the launch request for launches.
 `PERFORMANCE` reports the last app process's peak physical footprint in bytes.
 Compare the 100 ms stalls in `lifecycle.jsonl` with the preceding launch
 timestamp. Keep the samples and host load with the issue. The app uses the
-Release configuration; `DEBUG` only compiles the synthetic mailbox. It is not
-the shipping archive, which [excludes the fixture](../apps/apple/check-archives.rb),
+Release configuration. `DEBUG` adds the synthetic mailbox and the pilot's local
+Draft storage, and also applies to Swift package dependencies. It is not the
+shipping archive, which [excludes the fixture](../apps/apple/check-archives.rb),
 and does not substitute for physical devices.
 
 ### iPhone and iPad warm-cache comparison
@@ -2454,9 +2455,8 @@ Both fixtures have 126 and 128 Threads. The maintained Release app uses the regi
 and Gmail mailboxes with plain and rich bodies. The Swift pilot uses the
 [Mac fixture](#swift-mac-warm-cache-comparison), two synthetic Gmail stores
 and HTML throughout. Both apps use the Release configuration. The pilot also
-sets `DEBUG` to compile its synthetic mailbox, so it is not the shipping
-archive. The Mac-only
-spare WebKit view does not run on iOS.
+sets `DEBUG` for its synthetic mailbox, as on Mac, so it is not the shipping
+archive. The Mac-only spare WebKit view does not run on iOS.
 
 The app and runner share device uptime. Launch starts at the request. A
 selection starts at touch release, excluding the tap to reveal the sidebar or

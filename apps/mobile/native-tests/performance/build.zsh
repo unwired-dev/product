@@ -33,7 +33,7 @@ function build_device_target() {
     xcodebuild -destination generic/platform=iOS -allowProvisioningUpdates \
     DEVELOPMENT_TEAM="$UNWIRED_DEVELOPMENT_TEAM" CODE_SIGN_STYLE=Automatic "$@"
 }
-# DEBUG compiles the synthetic mailbox. Keep $(inherited): packages set conditions of their own.
+# The synthetic mailbox needs DEBUG. Keep $(inherited): packages set conditions of their own.
 build_device_target apps/apple/PilotTesting.xcodeproj \
   -project apps/apple/PilotTesting.xcodeproj -scheme UnwiredMobile -configuration Release \
   -derivedDataPath "$d/pilot" -onlyUsePackageVersionsFromResolvedFile \
