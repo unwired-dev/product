@@ -167,7 +167,7 @@ func quietChoicesRequireTheDisplayedEditsAndConfirmSeparately()
   let work = settings.row("work")
   await settings.refresh()
   #expect(primary.choice == .immediately && work.choice == .immediately)
-  #expect(try await phone.open(.reading, account: account.id).document == nil)
+  #expect(try phone.open(.reading, account: account.id).document == nil)
 
   phone.refuseSave = true
   work.choose(.manually)
@@ -792,7 +792,7 @@ private final class Receiver: URLProtocol, @unchecked Sendable {
     try await waitUntil {
       try await store.selection(.previewLines, profile: "default").choice == .previewLines(3)
     }
-    #expect(try await device.open(.reading, account: "account").document == nil)
+    #expect(try device.open(.reading, account: "account").document == nil)
   }
 #endif
 

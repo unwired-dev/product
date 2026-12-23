@@ -31,6 +31,7 @@ public actor SearchCoordinator {
     case observePeers
     case peer(MailboxProjection.Coverage, openFailed: Bool = false)
     case older(MailboxProjection.Page)
+    case pins
   }
 
   private var view: MailboxSelection = .inboxes
@@ -677,8 +678,12 @@ extension SearchCoordinator {
   /// list end cannot advance the window twice.
   package func showOlder(_ page: MailboxProjection.Page) { observer?.yield(.older(page)) }
 
+  /// Lists the current Pins without ending the subscription, so the open message stays open.
+  package func pinsChanged() { observer?.yield(.pins) }
+
   package func observe(
-    _ view: MailboxSelection, pins: Set<MailboxProjection.PinID>, query: String = "",
+    _ view: MailboxSelection, pins: @MainActor @Sendable () -> Set<MailboxProjection.PinID>,
+    query: String = "",
     initialPages: Int = 0, observeOthers: Bool = false, automatic: Bool = false,
     openResult: @MainActor @Sendable () -> MailboxProjection.ID?,
     show: @MainActor @Sendable (MailboxProjection, Bool) -> Void
@@ -815,12 +820,14 @@ extension SearchCoordinator {
           guard page == current.nextPage else { continue }
           pages = page.index
           reload = Array(sources.keys)
+        case .pins:
+          reload = Array(sources.keys)
         }
         for scope in reload {
           guard let source = sources[scope] else { continue }
           do {
             parts[scope] = try await localMail(
-              view, source: source, filter: filter, pins: pins, token: token,
+              view, source: source, filter: filter, pins: await pins(), token: token,
               pages: pages, previous: parts[scope], openResult: openResult)
           } catch MailboxFailure.conflict where parts[scope] != nil {
             // The read and its acknowledgement can overtake both scans. Keep the last

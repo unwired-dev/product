@@ -652,21 +652,18 @@ struct InboxFilter: Equatable {
   struct Listing: Equatable {
     let inbox: ObjectIdentifier
     let query: String
-    let pins: Set<MailboxProjection.PinID>?
+    /// Whether it reads Pins. Nil until they can be read.
+    let pins: Bool?
   }
   var listing: Listing {
     Listing(
       inbox: ObjectIdentifier(inbox), query: query,
-      pins: destination == .pins && !searchAll ? pins.pinned(in: activeProfile) : [])
+      pins: destination == .pins && !searchAll
+        ? pins.pinned(in: activeProfile).map { _ in true } : false)
   }
 
   func observe() async {
     let current = inbox
-    // A changed set of Pins lists again. The open message stays open while it is still pinned.
-    // The read that this one replaces clears the selection when it ends, so keep it before waiting.
-    if query.isEmpty, current.loadedQuery == "", let open = current.selection {
-      restored = readerMailbox?.bookmark(open.message)
-    }
     if let saved = restoredFolder {
       // Only the folder's digest is saved, so its mailbox's own folders name it before the first list.
       let mailbox = connection
@@ -692,15 +689,22 @@ struct InboxFilter: Equatable {
       mailboxes.hidden = Set(profileMailboxes.map(\.worker.scope.connection.id))
         .subtracting(visible.map(\.scope.connection.id))
     }
-    let listing = listing
-    guard let pinned = listing.pins else {
+    let query = query, pins = pins, profile = activeProfile
+    guard let readsPins = listing.pins else {
       current.markUnavailable(false)
-      await pins.read(activeProfile)
-      if !Task.isCancelled, pins.pinned(in: activeProfile) == nil { current.markUnavailable() }
+      await pins.read(profile)
+      if !Task.isCancelled, pins.pinned(in: profile) == nil { current.markUnavailable() }
       return
     }
+    // A changed set of Pins lists again in the same read, which keeps the open message.
+    let following = Task {
+      guard readsPins else { return }
+      for await _ in Observations({ pins.pinned(in: profile) }) { await current.pinsChanged() }
+    }
+    defer { following.cancel() }
     await current.observe(
-      profile: activeProfile, view: searchAll ? .inboxes : destination.selection, pins: pinned,
+      profile: profile, view: searchAll ? .inboxes : destination.selection,
+      pins: { pins.pinned(in: profile) ?? [] },
       query: query, initialPages: restoredPages, observeOthers: true, automatic: reopened
     ) { [weak self] value in
       guard let self, current === inbox else { return nil }

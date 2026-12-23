@@ -208,6 +208,7 @@ import Observation
   private var canChange: Bool { !saving && !readOnly }
 
   func showOlder(_ page: MailboxProjection.Page) async { await window?.showOlder(page) }
+  func pinsChanged() async { await window?.pinsChanged() }
 
   func canMarkRead(_ row: MailboxProjection.Row) -> Bool {
     canChange && row.message.draft != true
@@ -228,7 +229,8 @@ import Observation
   }
 
   func observe(
-    profile: String, view: MailboxSelection = .inboxes, pins: Set<MailboxProjection.PinID> = [],
+    profile: String, view: MailboxSelection = .inboxes,
+    pins: @escaping @MainActor @Sendable () -> Set<MailboxProjection.PinID> = { [] },
     query: String = "", initialPages: Int = 0, observeRecovery: Bool = false,
     observeOthers: Bool = false, automatic: Bool = false,
     restoring: @escaping @MainActor (MailboxProjection) -> MailboxProjection.ID? = { _ in nil }

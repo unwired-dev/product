@@ -516,7 +516,7 @@
         text = [saved.query, query].filter { !$0.isEmpty }.joined(separator: " ")
       }
       await current.observe(
-        profile: profile, view: destination.selection, pins: pins ?? [], query: text,
+        profile: profile, view: destination.selection, pins: { [pins] in pins ?? [] }, query: text,
         initialPages: pending?.pages ?? 0, observeRecovery: true, automatic: reopened
       ) { [weak self] value in
         // A replaced model's last projection belongs to the view it showed.

@@ -197,7 +197,7 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   try await waitFor { list.snapshot != nil }
   #expect(list.snapshot?.rows.count == 201)
   let one = try #require(list.snapshot?.rows.first { $0.id.thread.scope == b.scope })
-  let pinned = Task { await pins.observe(profile: "personal", view: .pins, pins: [one.pin]) }
+  let pinned = Task { await pins.observe(profile: "personal", view: .pins, pins: { [one.pin] }) }
   defer { pinned.cancel() }
   try await waitFor { pins.snapshot != nil }
   pins.select(one.id)

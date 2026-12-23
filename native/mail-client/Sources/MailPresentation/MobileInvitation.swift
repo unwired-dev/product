@@ -206,9 +206,9 @@ struct InvitationNotice: Equatable {
   /// Reads the status, and again after each commit that the reader follows. One read ends before
   /// the next begins.
   func refresh(reader: MessageReader, in scene: MobileScene) async {
-    for await _ in Observations({ scene.inbox.readings }) {
-      // A response keeps its own outcome.
-      if choice == nil { await update(reader: reader, in: scene) }
+    // A response keeps its own outcome.
+    for await _ in Observations({ scene.inbox.readings }) where choice == nil {
+      await update(reader: reader, in: scene)
     }
   }
 
