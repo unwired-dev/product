@@ -611,7 +611,9 @@ struct InboxFilter: Equatable {
       case .allInboxes, .search: nil
       case .pins: "PINS"
       case .unified(let role): role.rawValue
-      case .mailbox(_, let folder): folder.map { connection.bookmark(folder: $0) }
+      // A Search result from another mailbox reopens in that mailbox's Inbox.
+      case .mailbox(let mailbox, let folder):
+        owner.worker.scope == mailbox ? folder.map { owner.bookmark(folder: $0) } : nil
       }
     let open = inbox.selection
     return Place(
@@ -712,7 +714,7 @@ struct InboxFilter: Equatable {
     }
   }
 
-  /// The restored message, once its mailbox lists it. A mailbox that failed may still bring it back.
+  /// The restored message, once its mailbox lists it. One that could not be read may still bring it back.
   private func reopen(in value: MailboxProjection) -> MailboxProjection.ID? {
     guard let saved = restored, query.isEmpty else { return nil }
     let owners = profileMailboxes
@@ -725,7 +727,7 @@ struct InboxFilter: Equatable {
         }
       }
     if row != nil || inbox.selection != nil
-      || !value.coverage.contains(where: { $0.failure != nil })
+      || !value.coverage.contains(where: \.unreadable)
     {
       restored = nil
       restoredPages = 0

@@ -538,10 +538,10 @@
             && (restored.epoch == nil || restored.epoch == connection.epoch)
             && (restored.receivedAt == nil || restored.receivedAt == $0.id.receivedAt)
         }
-        // A mailbox that failed to open may still bring the message back.
+        // A mailbox that could not be read may still bring the message back.
         if row != nil
           || !value.coverage.contains(where: {
-            $0.scope.connection.id == restored.mailbox && $0.failure != nil
+            $0.scope.connection.id == restored.mailbox && $0.unreadable
           })
         {
           pending = nil

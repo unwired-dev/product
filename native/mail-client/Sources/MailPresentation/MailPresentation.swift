@@ -9,6 +9,8 @@ import Observation
   private let peers: [MailboxWorker]
   private let preferences: PreferenceStore?
   private(set) var window: SearchCoordinator?
+  /// The view last read from the provider when it was opened.
+  private var opened: MailboxSelection?
   private var reader: Task<Void, Never>?
   private(set) var loadedQuery: String?
   private(set) var snapshot: MailboxProjection?
@@ -250,6 +252,9 @@ import Observation
       return
     }
     window = coordinator
+    // Another query or set of Pins reads the view again only from saved mail.
+    let automatic = automatic || view == opened
+    opened = view
     do {
       try await coordinator.observe(
         view, pins: pins, query: query, initialPages: initialPages,

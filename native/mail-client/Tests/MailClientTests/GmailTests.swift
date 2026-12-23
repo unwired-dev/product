@@ -162,6 +162,8 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
   func advanceDuringPaging(_ count: Int) { advances = count }
   private var locked = false
   func lock(_ value: Bool) { locked = value }
+  private var filesLost = false
+  func loseFiles(_ value: Bool) { filesLost = value }
   private var superseded: MailboxDocument?
   func returnOnce(_ stale: MailboxDocument) { superseded = stale }
 
@@ -189,7 +191,7 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
       do { try await gate.hold() } catch { throw .cancelled }
     }
     if advances > 0 { revision += 1; advances -= 1 }
-    guard let file = files[name] else { throw .unavailable }
+    guard !filesLost, let file = files[name] else { throw .unavailable }
     return file
   }
 

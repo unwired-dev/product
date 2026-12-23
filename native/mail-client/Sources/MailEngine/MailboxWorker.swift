@@ -1671,6 +1671,17 @@ extension MailboxWorker {
           let discovered = try await graph.discover()
           let catalog = try await graph.catalog(discovered)
           roles = discovered
+          // A Unified Mailbox opened before its folder was known is read once discovery succeeds.
+          if readsOpenedViews {
+            for case .unified(let role) in shownViews.values {
+              let folders = state.route(.unified(role), roles: Set(discovered.values), choices: [:])
+              if folders.count == 1,
+                state.views?.contains(where: { $0.label == folders[0] }) != true
+              {
+                try promote(folders[0], in: &state)
+              }
+            }
+          }
           views = requested.map { [$0] } ?? (["INBOX"] + (state.views ?? []).map(\.label))
           if let requested { try promote(requested, in: &state) }
           state.labels = catalog.labels

@@ -186,6 +186,7 @@ public actor SearchCoordinator {
     let token = UUID()
     request = token
     try check(token)
+    self.view = view
     selection = []
     current = MailboxProjection()
     let filter =

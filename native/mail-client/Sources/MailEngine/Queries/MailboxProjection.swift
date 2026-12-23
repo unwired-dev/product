@@ -83,6 +83,11 @@ public struct MailboxProjection: Sendable {
     public internal(set) var complete = false
     public internal(set) var failedFolders = Set<String>()
     public internal(set) var failure: MailboxFailure?
+    /// Whether the view's saved mail could not all be read, so that a missing message may return.
+    /// Gmail's history is one pass for every view.
+    package var unreadable: Bool {
+      failure != nil || !failedFolders.isDisjoint(with: folders + ["ALL_MAIL"])
+    }
     public internal(set) var savedBodies = 0
     public internal(set) var checkedBodies = 0
     public internal(set) var bodyFailure = false

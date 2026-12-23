@@ -206,6 +206,71 @@
       #expect(await Set(store.state("1")) == ["INBOX", "UNREAD", "Label_1"])
     }
 
+    @Test func movingFromAProjectedLabelKeepsTheMessagesOtherLabels() async throws {
+      let store = Gmail(count: 1)
+      let worker = await store.worker()
+      try await worker.refresh(allowBackfill: { false })
+      let browsing = try await worker.open(profile: "personal")
+      _ = try await worker.folder("Label_2", in: browsing)
+      await worker.close(browsing)
+      let window = try SearchCoordinator(
+        account: store.scope.account, profile: "personal", workers: [worker])
+      let rows = try await window.project(
+        .folder(connection: store.scope.connection.id, name: "Label_2")
+      ).rows
+      try await window.select([#require(rows.first).id])
+      #expect(try await window.apply(.move("Label_1")).changed == 1)
+      try await worker.reconnect()
+      #expect(await Set(store.state("1")) == ["INBOX", "UNREAD", "Label_1"])
+      await window.close()
+    }
+
+    @Test func aResultFromAnotherMailboxReopensInItsInbox() async throws {
+      let stores = [Gmail(count: 1), Gmail(count: 2)]
+      var workers = [MailboxWorker]()
+      for store in stores {
+        workers.append(await store.worker())
+        try await workers.last?.refresh(allowBackfill: { false })
+      }
+      let first = scene(workers)
+      first.navigate(.list(.mailbox(stores[0].scope, folder: "Label_2")))
+      first.searching = true
+      first.searchAll = true
+      let watch = Task { await first.observe() }
+      try await waitUntil { first.inbox.snapshot?.rows.count == 3 }
+      first.inbox.select(first.inbox.snapshot?.rows.first { $0.message.id == "2" }?.id)
+      let place = try #require(first.place)
+      watch.cancel()
+      await watch.value
+
+      let second = scene(workers)
+      second.restore(place)
+      let reopened = Task { await second.observe() }
+      defer { reopened.cancel() }
+      try await waitUntil { second.inbox.selection?.message == "2" }
+      #expect(second.destination == .mailbox(stores[1].scope, folder: nil))
+    }
+
+    @Test func editingASearchDoesNotReadTheMailboxAgain() async throws {
+      let store = Gmail(count: 1)
+      let worker = await store.worker()
+      try await worker.refresh(allowBackfill: { false })
+      let mobile = scene([worker])
+      mobile.navigate(.list(.unified(.trash)))
+      let reads = await store.labelReads
+      for query in ["", "a", "ab", ""] {
+        mobile.query = query
+        let watch = Task { await mobile.observe() }
+        try await waitUntil { mobile.inbox.loadedQuery == query }
+        // Opening the view reads it once, and typing never does.
+        try await waitUntil { await store.labelReads > reads }
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(await store.labelReads == reads + 1)
+        watch.cancel()
+        await watch.value
+      }
+    }
+
     @Test func relaunchPagesBackToAnOlderMessage() async throws {
       let worker = await Gmail(count: 310).worker()
       try await worker.refresh()
@@ -232,6 +297,40 @@
       try await waitUntil { second.inbox.snapshot != nil }
       second.loaded()
       #expect(second.allInboxes && second.inbox.selection == older.id)
+    }
+
+    @Test func anUnreadableHistoryPageCanStillBringBackTheMessage() async throws {
+      let store = Gmail(count: 310)
+      let worker = await store.worker()
+      try await worker.refresh()
+      let first = scene([worker])
+      first.navigate(.allInboxes)
+      let watch = Task { await first.observe() }
+      try await waitUntil { first.inbox.snapshot != nil }
+      while let page = first.inbox.snapshot?.nextPage {
+        await first.inbox.showOlder(page)
+        try await waitUntil { first.inbox.snapshot?.nextPage != page }
+      }
+      first.inbox.select(first.inbox.snapshot?.rows.last?.id)
+      let place = try #require(first.place)
+      watch.cancel()
+      await watch.value
+
+      let second = scene([worker])
+      second.restore(place)
+      await store.loseFiles(true)
+      let failing = Task { await second.observe() }
+      try await waitUntil {
+        second.inbox.snapshot?.coverage.first?.failedFolders == ["ALL_MAIL"]
+      }
+      #expect(second.inbox.selection == nil && second.place == place)
+      failing.cancel()
+      await failing.value
+      await store.loseFiles(false)
+      let reopened = Task { await second.observe() }
+      defer { reopened.cancel() }
+      try await waitUntil { second.inbox.selection != nil }
+      #expect(second.place == place)
     }
 
     @Test(arguments: [
@@ -304,6 +403,12 @@
       try await waitUntil {
         mobile.inbox.snapshot?.coverage.first?.syncFailure == .unavailable
       }
+      // A later refresh finds the folder and reads it, without leaving Trash.
+      try await worker.refresh(allowBackfill: { false })
+      try await waitUntil {
+        await worker.published?.views?.first { $0.label == "TRASH" }?.checkpoint != nil
+      }
+      try await waitUntil { mobile.inbox.snapshot?.coverage.first?.folders == ["TRASH"] }
     }
 
     @Test func choosingAProfileListsItsMailboxesFromTheSamePage() async throws {
