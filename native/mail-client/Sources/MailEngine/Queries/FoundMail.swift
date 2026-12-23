@@ -43,7 +43,7 @@ extension MailboxWorker {
     }
 
     /// A match that both answers name stays bound to the place where the search first found it.
-    /// The `open` match stays although the server finds only unread mail and it has been read.
+    /// The `open` match, which has been read, stays although the server finds only unread mail.
     mutating func follow(_ earlier: Found, open: String?) {
       let places = Dictionary(
         earlier.matches.map { ($0.message.id, $0.place) }, uniquingKeysWith: { $1 })

@@ -803,6 +803,9 @@ extension SearchCoordinator {
     let filter =
       query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : SavedQuery(query)
     let searchesServers = filter != nil && view != .pins
+    func requiresUnread(_ scope: MailboxScope) -> Bool {
+      filter?.requiresUnread(groups: sources[scope]?.worker.provider == "gmail") == true
+    }
     // Each edit of the query observes again, so the servers are asked once typing pauses.
     let due = ContinuousClock.now.advanced(by: .milliseconds(500))
     answers = [:]
@@ -929,9 +932,12 @@ extension SearchCoordinator {
           switch result {
           case .success(var found):
             if let earlier = answers[scope]?.found {
-              let open = filter?.requiresUnread == true ? await openResult() : nil
+              let open = requiresUnread(scope) ? await openResult() : nil
               try check(token)
-              found.follow(earlier, open: open?.thread.scope == scope ? open?.message : nil)
+              let read = answers[scope]?.rows.first {
+                open?.thread.scope == scope && $0.message.id == open?.message && !$0.message.unread
+              }
+              found.follow(earlier, open: read?.message.id)
             }
             answers[scope]?.found = found
             answers[scope]?.current = true
@@ -983,7 +989,6 @@ extension SearchCoordinator {
           parts: shown.compactMap { parts[$0.scope] }, subscription: token, pages: pages)
         if searchesServers {
           current.searchesServers = true
-          let requiresUnread = filter?.requiresUnread == true
           let open = await openResult()
           let saved = Set(current.rows.map(\.id))
           for index in current.coverage.indices {
@@ -991,11 +996,12 @@ extension SearchCoordinator {
             guard let answer = answers[scope] else { continue }
             current.coverage[index].server = answer.server
             // A match that has since been read no longer matches is:unread.
+            let unreadOnly = requiresUnread(scope)
             current.online += answer.rows.map {
               .init($0, scope: scope, profile: profile, savedBody: false, found: true)
             }.filter {
               !saved.contains($0.id)
-                && (!requiresUnread || $0.message.unread || $0.id == open)
+                && (!unreadOnly || $0.message.unread || $0.id == open)
             }
           }
           current.online.sort(by: MailboxProjection.Row.newer)

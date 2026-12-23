@@ -7,9 +7,7 @@ struct SavedQuery: Sendable {
   private var fields = [@Sendable (InboxMessage) -> Bool]()
   private var words = [String]()
   private(set) var unreadOnly = false
-  /// Whether a mail server finds only unread mail. It also reads alternatives, groups and quotes,
-  /// which are plain words here.
-  let requiresUnread: Bool
+  private let text: String
   var openResult: MailboxProjection.ID?
 
   private static func fold(_ text: String) -> String {
@@ -20,7 +18,7 @@ struct SavedQuery: Sendable {
   }
 
   init(_ text: String, timeZone: TimeZone = .current) {
-    requiresUnread = Self.requiresUnread(text)
+    self.text = text
     for token in Self.fold(text).split(whereSeparator: \.isWhitespace) {
       let pair = token.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
       let value = String(pair.last ?? "")
@@ -52,13 +50,18 @@ struct SavedQuery: Sendable {
     }
   }
 
+  /// Whether a mail server's answer holds only unread mail. Servers also read alternatives and
+  /// quotes, which are plain words here. Only Gmail reads `groups`: others look for their text.
+  func requiresUnread(groups: Bool) -> Bool { Self.requiresUnread(text, groups: groups) }
+
   // Gmail's syntax: a term is required unless it is beside OR or in braces. Parentheses require
   // what stands in them.
-  private static func requiresUnread(_ text: String) -> Bool {
+  private static func requiresUnread(_ text: String, groups: Bool) -> Bool {
     var text = text.replacing(#/"[^"]*"/#, with: "x").replacing("|", with: " OR ")
     while let group = text.firstMatch(of: #/\([^(){}]*\)|\{[^(){}]*\}/#) {
       let required =
-        group.output.first == "(" && requiresUnread(String(group.output.dropFirst().dropLast()))
+        groups && group.output.first == "("
+        && requiresUnread(String(group.output.dropFirst().dropLast()), groups: true)
       text.replaceSubrange(group.range, with: required ? "is:unread" : "x")
     }
     let terms = text.split(whereSeparator: \.isWhitespace)

@@ -427,6 +427,44 @@ import Testing
     try await waitUntil { model.snapshot?.online.isEmpty == true }
   }
 
+  // Only reading keeps the open match. Here it stays unread and loses its star.
+  @Test func theOpenMatchLeavesOnceItsServerFindsItNoMore() async throws {
+    let gmail = Gmail(count: 1)
+    await gmail.change(["1"], to: ["INBOX", "UNREAD", "STARRED"], event: "labelsAdded")
+    await gmail.find(["1"])
+    let worker = await gmail.worker()
+    try await worker.refresh(allowBackfill: { false })
+    let model = InboxModel(workers: [worker])
+    let observing = Task {
+      await model.observe(profile: "personal", query: "is:unread is:starred")
+    }
+    defer { observing.cancel() }
+    try await waitUntil { model.snapshot?.online.count == 1 }
+    model.select(try #require(model.snapshot?.online.first).id)
+    try await waitUntil { model.body != nil }
+    #expect(model.snapshot?.online.first?.message.unread == true)
+    await gmail.find([])
+    await gmail.change(["1"], to: ["INBOX", "UNREAD"], event: "labelsRemoved")
+    try await worker.refresh(allowBackfill: { false })
+    try await waitUntil { await gmail.searches.count == 2 }
+    try await waitUntil { model.snapshot?.coverage.first?.server == .complete }
+    #expect(model.snapshot?.online.isEmpty == true)
+  }
+
+  // IMAP looks for the text of a group. Only Gmail reads what it asks for.
+  @Test func aGroupLeavesReadMatchesOfOtherServers() async throws {
+    let store = IMAPFixture()
+    await store.setFlags(["\\Seen"])
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    try await worker.refresh()
+    let model = InboxModel(workers: [worker])
+    let observing = Task { await model.observe(profile: "personal", query: "(is:unread status)") }
+    defer { observing.cancel() }
+    try await waitUntil { model.snapshot?.coverage.first?.server == .complete }
+    #expect(model.snapshot?.online.isEmpty == false)
+    #expect(model.snapshot?.online.allSatisfy { !$0.message.unread } == true)
+  }
+
   // A fold can follow a change before the search looks at the mailbox again.
   @Test func aChangeFoldedIntoHistoryReachesTheSearch() async throws {
     let gmail = Gmail(count: 201)
