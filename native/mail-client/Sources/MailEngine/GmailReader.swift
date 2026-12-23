@@ -364,6 +364,7 @@ extension GmailReader {
     var done = false
     var restart = false
     var arrivals = [InboxMessage]()
+    var changed = Set<String>()
     // A view Gmail could not list now. It keeps its saved messages until the next synchronization.
     var failed: String?
   }
@@ -454,7 +455,7 @@ extension GmailReader {
       || state.views?.contains { $0.listing != nil && !failed.contains($0.label) } == true
     return Step(
       done: !delta.more && !refill,
-      arrivals: delta.arrivals)
+      arrivals: delta.arrivals, changed: delta.ids)
   }
 }
 

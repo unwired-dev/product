@@ -8,6 +8,11 @@
   // Keep the maintained Graph fixture alive across worker restarts. Only
   // storage is substituted here. The hosted suite exercises the vault.
   actor Outlook: GraphTransport, GmailHistoryStore, WritableBodyStore, CategoryStore {
+    // Each request blocks until Node answers. It blocks this queue's thread, because Swift's shared
+    // threads are few on a CI runner and every other test needs them.
+    private let queue = DispatchSerialQueue(label: "Outlook")
+    nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
+
     private var categoryFile: (revision: Int, document: String?) = (0, nil)
     func categories() -> (revision: Int, document: String?) { categoryFile }
     func commitCategories(_ document: String, expectedRevision: Int) throws(MailboxFailure) -> Int {
@@ -29,6 +34,7 @@
     private var beforeRead: (@Sendable () async -> Void)?
     private(set) var fileReads = 0
     private(set) var urls = [String]()
+    var searches: Int { urls.count { $0.contains("$search") } }
     private(set) var bodyReads = 0
     private var cacheOnly = false
     private var bodies = [String: String]()
@@ -78,6 +84,7 @@
         let refuseFiles = false
         let replaceFile = false
         let deliverAfterDelta = false
+        let purged = false
         let draft = false
         for await (const line of createInterface({input:process.stdin})) {
           const {url,change,command,document,cache,imported} = JSON.parse(line)
@@ -124,6 +131,13 @@
               continue
             }
             if (command === 'move') graph.move(item,'archive')
+            // Its mail goes with it, and no other folder's delta names that mail.
+            if (command === 'purgeArchive') {graph.withoutFolder('archive'); purged = true}
+            if (command === 'purgeTravel') {graph.deleteFolder(travel); purged = true}
+            if (purged && url?.includes('$search')) {
+              console.log(JSON.stringify({status:200,body:JSON.stringify({value:[]})}))
+              continue
+            }
             if (command === 'draft') draft = true
             if (command === 'categorize') graph.categorize(item,['Work','Elsewhere'])
             if (command === 'lost') graph.failModify({lost:true})

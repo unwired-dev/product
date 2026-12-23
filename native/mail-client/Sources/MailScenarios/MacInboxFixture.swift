@@ -163,6 +163,7 @@ private actor DesignMailbox: GmailTransport {
   }
 
   func request(_ request: GmailRequest) async throws(MailboxFailure) -> GmailReply {
+    if let reply = await ServerMail.reply(to: request, scope: scope) { return reply }
     if case .modify(let message, _, let remove) = request, message.id == offline,
       remove.contains("INBOX")
     {

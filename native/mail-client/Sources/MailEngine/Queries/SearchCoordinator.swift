@@ -31,7 +31,31 @@ public actor SearchCoordinator {
     case observePeers
     case peer(MailboxProjection.Coverage, openFailed: Bool = false)
     case older(MailboxProjection.Page)
+    case answered(MailboxScope, UUID, Result<MailboxWorker.Found, MailboxFailure>)
+    case searchAgain
     case pins
+  }
+
+  // One mail server's part of a live search. A reply that names another one is stale.
+  struct Answer {
+    var id = UUID()
+    var server = MailboxProjection.Server.searching
+    var found: MailboxWorker.Found?
+    var rows = [MailboxWorker.Row]()
+    // Whether this device has each match's body, by message ID. A failed read has no entry.
+    var bodies = [String: Bool]()
+    var bodiesChanged = false
+    var revision = -1
+    var stale = false
+    // The view the search was sent from. Its answer can come before the saved mail is read.
+    var view: MailboxProjection.Coverage?
+    // Whether `found` answers the latest request, and not the one before it.
+    var current = false
+  }
+
+  // How a live search waits for typing to pause. Tests end the pause themselves.
+  @TaskLocal static var pause: @Sendable (ContinuousClock.Instant) async throws -> Void = {
+    try await Task.sleep(until: $0, clock: .continuous)
   }
 
   private var view: MailboxSelection = .inboxes
@@ -61,6 +85,11 @@ public actor SearchCoordinator {
   private var holding: Holding?
   private var held = [MailboxProjection.Row]()
   private var holds = 0
+  private(set) var answers = [MailboxScope: Answer]()
+  // How many replies have joined the window's updates, stale ones too. Tests wait for them.
+  private(set) var replies = [MailboxScope: Int]()
+  // Where this search first found each message, by its ID. An answer can be lost and asked again.
+  private var places = [MailboxScope: [String: String?]]()
 
   public init(
     account: MailboxScope.Account, profile: String, workers: [MailboxWorker],
@@ -90,6 +119,8 @@ public actor SearchCoordinator {
     moved = nil
     holding = nil
     held = []
+    answers = [:]
+    places = [:]
     let opened = sources.values
     sources = [:]
     await Windows.shared.remove(self)
@@ -136,6 +167,98 @@ public actor SearchCoordinator {
     return source
   }
 
+  /// Withdraws a server's answer with its mailbox, and asks the server once the mailbox is ready.
+  /// Asks again when the answer missed a change, as a deletion before history expired. The earlier
+  /// matches stay meanwhile.
+  private func ask(
+    _ query: String, in status: MailboxProjection.Coverage, due: ContinuousClock.Instant,
+    pausing group: inout ThrowingTaskGroup<Void, any Error>
+  ) {
+    let scope = status.scope
+    guard let source = sources[scope], status.failure == nil, !status.cacheOnly,
+      !status.folders.isEmpty, !status.dropped
+    else {
+      answers[scope] = nil
+      return
+    }
+    var answer = answers[scope] ?? Answer(stale: true)
+    guard answer.stale else { return }
+    let id = UUID()
+    answer.id = id
+    answer.stale = false
+    answer.current = false
+    answer.server = .searching
+    answer.view = status
+    answers[scope] = answer
+    group.addTask {
+      try await Self.pause(due)
+      await self.send(query, to: source, id: id)
+    }
+  }
+
+  /// A request already sent runs to completion. A closed search discards its answer.
+  private func send(_ query: String, to source: Source, id: UUID) {
+    let scope = source.worker.scope
+    guard answers[scope]?.id == id else { return }
+    Task {
+      let result: Result<MailboxWorker.Found, MailboxFailure>
+      do {
+        result = .success(try await source.worker.find(query, in: source.inbox))
+      } catch MailboxFailure.deviceRevoked {
+        // This also closes the account's other windows, even when this search has ended.
+        _ = await revoke()
+        return
+      } catch {
+        result = .failure(error as? MailboxFailure ?? .unavailable)
+      }
+      replies[scope, default: 0] += 1
+      observer?.yield(.answered(scope, id, result))
+    }
+  }
+
+  /// Try Again asks this server again.
+  private func fail(_ scope: MailboxScope, _ reason: MailboxFailure) {
+    answers[scope]?.found = nil
+    answers[scope]?.rows = []
+    answers[scope]?.server = .failed(reason)
+  }
+
+  /// Follows the mailbox's commits, so that a found message opens and shows its latest state.
+  /// Returns false when the mailbox could not be read.
+  private func refreshAnswer(_ scope: MailboxScope, revision: Int?, token: UUID) async throws
+    -> Bool
+  {
+    guard let answer = answers[scope], let found = answer.found, let source = sources[scope],
+      answer.revision < revision ?? 0 || answer.bodiesChanged
+    else { return true }
+    do {
+      let latest = try await source.worker.list(found, in: source.inbox)
+      try check(token)
+      answers[scope]?.found = latest.found
+      answers[scope]?.rows = latest.rows
+      answers[scope]?.bodies = latest.bodies
+      answers[scope]?.bodiesChanged = false
+      if answer.revision >= 0, latest.missed || !answer.current {
+        // Until the server answers again, a match that has left the list does not return to it.
+        let shown = Set(answer.rows.map(\.message.id))
+        answers[scope]?.rows.removeAll { !shown.contains($0.message.id) }
+      }
+      answers[scope]?.revision = latest.revision
+      if latest.missed { answers[scope]?.stale = true }
+      if answer.current { answers[scope]?.server = found.limited ? .limited : .complete }
+    } catch MailboxFailure.deviceRevoked {
+      throw await revoke()
+    } catch MailboxFailure.conflict {
+      // The commit that overtook this read publishes the snapshot that repeats it.
+      try check(token)
+    } catch {
+      try check(token)
+      fail(scope, error as? MailboxFailure ?? .unavailable)
+      return false
+    }
+    return true
+  }
+
   private func includes(_ worker: MailboxWorker, in view: MailboxSelection) -> Bool {
     if case .folder(let connection, _) = view { return worker.scope.connection.id == connection }
     return true
@@ -145,7 +268,7 @@ public actor SearchCoordinator {
     _ view: MailboxSelection, source: Source, filter: SavedQuery?,
     pins: Set<MailboxProjection.PinID>,
     token: UUID, pages: Int = 0, previous: MailboxProjection? = nil,
-    openResult: @MainActor @Sendable () -> MailboxProjection.ID? = { nil }
+    openResult: @MainActor @Sendable () async -> MailboxProjection.ID? = { nil }
   ) async throws -> MailboxProjection {
     let scope = source.worker.scope
     let threads = Set(pins.filter { $0.scope == scope && $0.profile == profile }.map(\.key))
@@ -341,7 +464,7 @@ public actor SearchCoordinator {
   ) async throws -> T {
     let token = request
     guard let source = sources[id.thread.scope],
-      let row = (current.rows + current.held + current.online).first(where: { $0.id == id })
+      let row = current.row(id)
     else { throw MailboxFailure.invalidated }
     do {
       let body = try await load(source.worker, row.source, source.inbox)
@@ -528,7 +651,7 @@ public actor SearchCoordinator {
   /// Marks a listed message the person opened as read, as Mark as Read does, without touching the
   /// selection or the latest Undo. A refusal settles quietly, as for any quiet change.
   package func readOpened(_ id: MailboxProjection.ID) async throws {
-    guard !closed, let row = current.row(id), row.message.unread,
+    guard !closed, let row = current.row(id), !row.found, row.message.unread,
       row.message.draft != true,
       let status = current.coverage.first(where: { $0.scope == id.thread.scope }),
       !status.cacheOnly, status.failure == nil, let source = sources[id.thread.scope]
@@ -649,30 +772,63 @@ extension SearchCoordinator {
     held = []
   }
 
-  private func locate(token: UUID) async throws {
-    guard let request = holding, let source = sources[request.scope] else { return }
+  /// Withdraws the held message as the list withdraws an unreadable mailbox's rows.
+  private func withdrawHeld(in scope: MailboxScope) {
+    guard holding?.scope == scope else { return }
+    holding = nil
+    held = []
+  }
+
+  /// Returns false when the mailbox turned out to be locked.
+  private func locate(token: UUID) async throws -> Bool {
+    guard let request = holding, let source = sources[request.scope] else { return true }
     for attempt in 0...1 {
       try check(token)
       do {
         let row = try await source.worker.located(
           request.id, thread: request.thread, in: source.inbox)
         try check(token)
-        guard holding == request else { return }
+        guard holding == request else { return true }
         held = row.map { [$0] } ?? []
         // Keep the message that opened, even when its Thread gains a newer one. A message
         // that is gone ends the hold.
         holding = row.map { Holding(scope: request.scope, id: $0.message.id, thread: false) }
-        return
+        return true
       } catch MailboxFailure.conflict where attempt == 0 {
         continue
       } catch MailboxFailure.deviceRevoked {
         throw await revoke()
+      } catch MailboxFailure.locked {
+        try check(token)
+        return false
       } catch {
         // Keep what is open. The next change of its connection looks again.
-        return
+        return true
       }
     }
+    return true
   }
+
+  /// The mailboxes of the latest action that turn out to be locked, once its Undo is not offered.
+  /// Whether Undo applies can be the first read to find the lock.
+  private func lockedActions(token: UUID) async throws -> [MailboxScope] {
+    var scopes = Set(receipts.keys)
+    if let moved { scopes.formUnion([moved.scope, moved.target.scope]) }
+    var locked = [MailboxScope]()
+    for scope in scopes {
+      guard let source = sources[scope] else { continue }
+      do { _ = try await source.worker.savedState(view, in: source.inbox) } catch MailboxFailure
+        .deviceRevoked
+      {
+        throw await revoke()
+      } catch MailboxFailure.locked { locked.append(scope) } catch {}
+    }
+    try check(token)
+    return locked
+  }
+
+  /// Asks the mail servers whose search failed. The other answers stay.
+  package func searchAgain() { observer?.yield(.searchAgain) }
 
   /// The page belongs to this subscription. Repeated callbacks from the same
   /// list end cannot advance the window twice.
@@ -685,7 +841,7 @@ extension SearchCoordinator {
     _ view: MailboxSelection, pins: @MainActor @Sendable () -> Set<MailboxProjection.PinID>,
     query: String = "",
     initialPages: Int = 0, observeOthers: Bool = false, automatic: Bool = false,
-    openResult: @MainActor @Sendable () -> MailboxProjection.ID?,
+    openResult: @MainActor @Sendable () async -> MailboxProjection.ID?,
     show: @MainActor @Sendable (MailboxProjection, Bool) -> Void
   ) async throws {
     guard observer == nil else { throw MailboxFailure.conflict }
@@ -697,12 +853,19 @@ extension SearchCoordinator {
     observer = sink
     defer {
       observer = nil
+      answers = [:]
+      places = [:]
       sink.finish()
       for continuation in refreshes.values { continuation.resume() }
       refreshes.removeAll()
     }
     let filter =
       query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : SavedQuery(query)
+    let searchesServers = filter != nil && view != .pins
+    // Each edit of the query observes again, so the servers are asked once typing pauses.
+    let due = ContinuousClock.now.advanced(by: .milliseconds(500))
+    answers = [:]
+    places = [:]
     let shown = workers.filter { includes($0, in: view) }
     var parts = [MailboxScope: MailboxProjection]()
     for worker in shown {
@@ -718,6 +881,18 @@ extension SearchCoordinator {
     guard !sources.isEmpty || shown.isEmpty else { throw MailboxFailure.unavailable }
     try await withThrowingTaskGroup(of: Void.self) { group in
       defer { group.cancelAll() }
+      if searchesServers {
+        // Reading the saved bodies can take longer than the pause.
+        for source in sources.values {
+          do {
+            let status = try await source.worker.savedState(view, in: source.inbox).2
+            try check(token)
+            ask(query, in: status, due: due, pausing: &group)
+          } catch MailboxFailure.deviceRevoked {
+            throw await revoke()
+          } catch { try check(token) }
+        }
+      }
       var others = [MailboxScope: MailboxProjection.Coverage]()
       // A window with a sidebar follows the mailboxes it does not list.
       let unlisted = observeOthers ? peers + workers.filter { !includes($0, in: view) } : []
@@ -728,7 +903,7 @@ extension SearchCoordinator {
       for await update in updates {
         try check(token)
         let usesSnapshot = filter == nil && view == .inboxes && pages == 0
-        let reload: [MailboxScope]
+        var reload: [MailboxScope]
         var changed: MailboxScope?
         switch update {
         case .observePeers:
@@ -797,16 +972,13 @@ extension SearchCoordinator {
           continue
         case .rescan(let scope):
           changed = scope
+          answers[scope]?.bodiesChanged = true
           guard !usesSnapshot || holding?.scope == scope else { continue }
           reload = usesSnapshot ? [] : [scope]
         case .snapshot(let snapshot):
           let scope = snapshot.revision.scope
-          if snapshot.coverage.failure != nil, holding?.scope == scope {
-            // Protected storage can become unreadable without a new revision. Withdraw the held
-            // message as the list withdraws its rows.
-            holding = nil
-            held = []
-          }
+          // Protected storage can become unreadable without a new revision.
+          if snapshot.coverage.failure != nil { withdrawHeld(in: scope) }
           // A held message read from this revision is still current.
           if held.first?.source.searchRevision != snapshot.revision.number { changed = scope }
           if snapshot.coverage.failure == .deviceRevoked { throw await revoke() }
@@ -816,6 +988,31 @@ extension SearchCoordinator {
           } else {
             reload = [scope]
           }
+        case .answered(let scope, let id, let result):
+          guard var answer = answers[scope], answer.id == id else { continue }
+          switch result {
+          case .success(var found):
+            reload = []
+            found.keepPlaces(&places[scope, default: [:]], in: answer.view)
+            answer.found = found
+            answer.current = true
+            answer.revision = -1
+            answers[scope] = answer
+          case .failure(let reason):
+            fail(scope, reason)
+            reload = [scope]
+          }
+        case .searchAgain:
+          for (scope, answer) in answers {
+            switch answer.server {
+            case .failed: break
+            case .limited
+            where !(current.rows + current.online).contains { $0.id.thread.scope == scope }: break
+            default: continue
+            }
+            answers[scope] = Answer(stale: true)
+          }
+          reload = []
         case .older(let page):
           guard page == current.nextPage else { continue }
           pages = page.index
@@ -823,39 +1020,95 @@ extension SearchCoordinator {
         case .pins:
           reload = Array(sources.keys)
         }
-        for scope in reload {
-          guard let source = sources[scope] else { continue }
-          do {
-            parts[scope] = try await localMail(
-              view, source: source, filter: filter, pins: await pins(), token: token,
-              pages: pages, previous: parts[scope], openResult: openResult)
-          } catch MailboxFailure.conflict where parts[scope] != nil {
-            // The read and its acknowledgement can overtake both scans. Keep the last
-            // projection until the newer snapshot arrives so the reader stays open.
-            continue
-          } catch MailboxFailure.deviceRevoked {
-            throw await revoke()
-          } catch {
-            parts[scope] = .init(unreadable: await source.worker.unreadable(error))
+        // An answer that fails can mean the mailbox has locked, so read it again before showing.
+        repeat {
+          for scope in reload {
+            guard let source = sources[scope] else { continue }
+            do {
+              parts[scope] = try await localMail(
+                view, source: source, filter: filter, pins: await pins(), token: token,
+                pages: pages, previous: parts[scope], openResult: openResult)
+              if searchesServers, let part = parts[scope], let status = part.coverage.first {
+                for row in part.rows where places[scope]?[row.message.id] == nil {
+                  places[scope, default: [:]].updateValue(
+                    row.source.place(in: status), forKey: row.message.id)
+                }
+              }
+            } catch MailboxFailure.conflict where parts[scope] != nil {
+              // The read and its acknowledgement can overtake both scans. Keep the last
+              // projection until the newer snapshot arrives so the reader stays open.
+              continue
+            } catch MailboxFailure.deviceRevoked {
+              throw await revoke()
+            } catch {
+              parts[scope] = .init(unreadable: await source.worker.unreadable(error))
+              withdrawHeld(in: scope)
+            }
+            try check(token)
           }
-          try check(token)
-        }
-        if let changed, holding?.scope == changed { try await locate(token: token) }
-        guard parts.count == shown.count else { continue }
-        current = MailboxProjection(
-          parts: shown.compactMap { parts[$0.scope] }, subscription: token, pages: pages)
-        current.otherConnections = unlisted.compactMap { others[$0.scope] }
-        // Paging can bring the open message into the list, which then publishes it.
-        current.held = held.filter { current.row($0.id) == nil }
-        if case .snapshot(let snapshot) = update, snapshot.rejected != nil,
-          let source = sources[snapshot.revision.scope]
-        {
-          let refused = await source.worker.takeRefusal(in: source.inbox)
-          current.refused = refused ? source.worker.scope : nil
+          reload = []
+          for status in parts.values.compactMap(\.coverage.first)
+          where try await !refreshAnswer(status.scope, revision: status.revision, token: token) {
+            reload.append(status.scope)
+          }
+        } while !reload.isEmpty
+        var locked = [MailboxScope]()
+        if let changed, holding?.scope == changed, try await !locate(token: token) {
+          locked.append(changed)
         }
         let ready = await canUndo()
+        if !ready { locked += try await lockedActions(token: token) }
+        for scope in locked {
+          guard let source = sources[scope] else { continue }
+          parts[scope] = .init(unreadable: await source.worker.unreadable(MailboxFailure.locked))
+          withdrawHeld(in: scope)
+        }
+        if searchesServers {
+          for status in parts.values.compactMap(\.coverage.first) {
+            ask(query, in: status, due: due, pausing: &group)
+          }
+        }
+        guard parts.count == shown.count else { continue }
+        let open = searchesServers ? await openResult() : nil
+        var refused: MailboxScope?
+        if case .snapshot(let snapshot) = update, snapshot.rejected != nil,
+          let source = sources[snapshot.revision.scope],
+          await source.worker.takeRefusal(in: source.inbox)
+        {
+          refused = source.worker.scope
+        }
         try check(token)
-        await show(current, ready)
+        // The reader and the actions read `current` meanwhile, so replace it only once complete.
+        var next = MailboxProjection(
+          parts: shown.compactMap { parts[$0.scope] }, subscription: token, pages: pages)
+        if searchesServers {
+          next.searchesServers = true
+          let saved = Set(next.rows.map(\.id))
+          for index in next.coverage.indices {
+            let scope = next.coverage[index].scope
+            let answer = answers[scope]
+            if let answer { next.coverage[index].server = answer.server }
+            let unreadOnly =
+              filter?.gmailRequiresUnread == true && sources[scope]?.worker.provider == "gmail"
+            let rows = (answer?.rows ?? []).map {
+              MailboxProjection.Row(
+                $0, scope: scope, profile: profile, savedBody: answer?.bodies[$0.message.id],
+                found: true)
+            }
+            // A match that has since been read no longer matches is:unread, but stays while open.
+            next.online += rows.filter {
+              !saved.contains($0.id) && (!unreadOnly || $0.message.unread || $0.id == open)
+            }
+          }
+          next.online.sort(by: MailboxProjection.Row.newer)
+        }
+        next.otherConnections = unlisted.compactMap { others[$0.scope] }
+        // Paging can bring the open message into the list, which then publishes it. A server's
+        // match offers the actions of the saved copy held here.
+        next.held = held.filter { message in !next.rows.contains { $0.id == message.id } }
+        next.refused = refused
+        current = next
+        await show(next, ready)
       }
     }
     try check(token)

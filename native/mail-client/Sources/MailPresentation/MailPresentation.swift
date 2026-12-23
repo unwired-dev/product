@@ -13,6 +13,10 @@ import Observation
   var opened: MailboxSelection?
   private var reader: Task<Void, Never>?
   private(set) var loadedQuery: String?
+  /// Stands in for the list from the first keystroke until the saved mail is read.
+  private var starting: MailboxProjection?
+  /// What the list draws.
+  var displayed: MailboxProjection? { snapshot ?? (unavailable ? nil : starting) }
   private(set) var snapshot: MailboxProjection?
   private(set) var selection: MailboxProjection.ID? {
     didSet { if selection != oldValue { messageZoom = nil } }
@@ -211,7 +215,7 @@ import Observation
   func pinsChanged() async { await window?.pinsChanged() }
 
   func canMarkRead(_ row: MailboxProjection.Row) -> Bool {
-    canChange && row.message.draft != true
+    canChange && !row.found && row.message.draft != true
       && snapshot?.coverage.contains {
         $0.scope == row.id.thread.scope && !$0.cacheOnly && $0.failure == nil
       } == true
@@ -239,6 +243,9 @@ import Observation
     let previous = window
     reset()
     unavailable = false
+    let searches =
+      view != .pins && !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    if searches { starting = MailboxProjection(searching: workers, in: view) }
     await previous?.close()
     let coordinator: SearchCoordinator
     do {
@@ -250,6 +257,7 @@ import Observation
         loadedQuery = query
         if !observeOthers && !observeRecovery { return }
       }
+      if searches { starting = MailboxProjection(searching: eligible, in: view) }
       coordinator = try SearchCoordinator(
         account: account, profile: profile, workers: eligible, peers: peers)
     } catch {
@@ -313,6 +321,7 @@ import Observation
     window = nil
     select(nil)
     snapshot = nil
+    starting = nil
     loadedQuery = nil
     saving = false
     archived = false
@@ -368,6 +377,32 @@ import Observation
     // Trying the reader again keeps its opening, which may have marked the message already.
     if opening?.id != id { open(id) }
     loadReader(id, in: window)
+    if selected?.found == true { hold(id, in: window) }
+  }
+
+  // A mail server's match can be saved outside this search, and then offers that copy's actions.
+  private func hold(_ id: MailboxProjection.ID, in window: SearchCoordinator) {
+    Task {
+      let held = await window.hold(id.message, thread: false, in: id.thread.scope)
+      if let held, self.window !== window || selection != held { await window.release(held) }
+    }
+  }
+
+  /// Whether the list shows the matches of a query.
+  var isSearch: Bool {
+    guard snapshot != nil else { return displayed != nil }
+    return loadedQuery?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+  }
+
+  /// Try Again under a search: asks the mail servers that failed, and reconnects the mailboxes
+  /// that could not ask theirs or have not listed their mail yet.
+  func searchAgain(_ connections: [InboxConnection]) async {
+    await window?.searchAgain()
+    let missing =
+      snapshot?.coverage.filter { $0.failure != nil || $0.cacheOnly || !$0.listed }.map(\.scope)
+      ?? []
+    let asked = connections.filter { $0.id.map(missing.contains) == true }
+    if !asked.isEmpty { await synchronize(asked) }
   }
 
   // A read can overtake the first body request. Restart it from the current row. When the
@@ -474,7 +509,7 @@ import Observation
       endOpening()
       return
     }
-    guard opening.due, !opening.marking, !saving, row.message.draft != true,
+    guard opening.due, !opening.marking, !saving, !row.found, row.message.draft != true,
       snapshot?.coverage.contains(where: {
         $0.scope == row.id.thread.scope && !$0.cacheOnly && $0.failure == nil
       }) == true
