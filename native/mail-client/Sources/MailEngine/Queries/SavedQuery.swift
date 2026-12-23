@@ -7,6 +7,9 @@ struct SavedQuery: Sendable {
   private var fields = [@Sendable (InboxMessage) -> Bool]()
   private var words = [String]()
   private(set) var unreadOnly = false
+  /// Whether a mail server finds only unread mail. It also reads alternatives, groups and quotes,
+  /// which are plain words here.
+  let requiresUnread: Bool
   var openResult: MailboxProjection.ID?
 
   private static func fold(_ text: String) -> String {
@@ -17,6 +20,11 @@ struct SavedQuery: Sendable {
   }
 
   init(_ text: String, timeZone: TimeZone = .current) {
+    let unquoted = text.replacing(#/"[^"]*"/#, with: " ")
+    let terms = unquoted.split(whereSeparator: \.isWhitespace)
+    requiresUnread =
+      terms.contains { Self.fold(String($0)) == "IS:UNREAD" }
+      && !terms.contains("OR") && !unquoted.contains { "\"(){}|".contains($0) }
     for token in Self.fold(text).split(whereSeparator: \.isWhitespace) {
       let pair = token.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
       let value = String(pair.last ?? "")

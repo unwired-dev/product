@@ -179,7 +179,7 @@ extension SearchStatus {
       VStack(spacing: compact ? 30 : 16) {
         ProgressView()
         Text(catalog.text("search.searchingScope", values: ["scope": status.scope]))
-          .font(compact ? .body : .subheadline).multilineTextAlignment(.center)
+          .font(.subheadline).multilineTextAlignment(.center)
           .foregroundStyle(colors.secondary)
       }
       .frame(maxWidth: compact ? 300 : .infinity).padding(MailSpacing.xl)

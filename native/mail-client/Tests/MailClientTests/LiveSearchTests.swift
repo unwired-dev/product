@@ -239,6 +239,84 @@ import Testing
     #expect(await gmail.searches == ["invoice", "invoice"])
   }
 
+  // No history keeps a change made elsewhere, or here, until the first page of it downloads.
+  @Test(arguments: [true, false])
+  func aMatchThatLeftBeforeHistoryDownloadsLeavesTheSearch(elsewhere: Bool) async throws {
+    let gmail = Gmail(count: 2)
+    await gmail.find(["1", "2"])
+    let worker = await gmail.worker()
+    try await worker.refresh(allowBackfill: { false })
+    let model = InboxModel(workers: [worker])
+    let observing = Task { await model.observe(profile: "personal", query: "invoice") }
+    defer { observing.cancel() }
+    try await waitUntil { model.snapshot?.online.count == 2 }
+    await gmail.find(["2"])
+    if elsewhere {
+      await gmail.change(["1"], to: nil, event: "messagesDeleted")
+      try await worker.refresh(allowBackfill: { false })
+    } else {
+      // Another window archives it from the Inbox.
+      let inbox = try await worker.open(profile: "personal")
+      var snapshots = inbox.snapshots.makeAsyncIterator()
+      let saved = await snapshots.next()
+      let row = try #require(saved?.rows.first { $0.message.id == "1" })
+      _ = try await worker.archive(row, in: inbox)
+      try await worker.reconnect()
+    }
+    try await waitUntil {
+      model.snapshot?.pending == 0 && model.snapshot?.online.map(\.id.message) == ["2"]
+    }
+  }
+
+  @Test func askingAgainIsNotNoResultsUntilTheServerAnswers() async throws {
+    let gmail = Gmail(count: 1)
+    await gmail.find([])
+    let worker = await gmail.worker()
+    try await worker.refresh()
+    let mailbox = [connection(worker, "a@example.org")]
+    let model = InboxModel(workers: [worker])
+    let observing = Task { await model.observe(profile: "personal", query: "invoice") }
+    defer { observing.cancel() }
+    func status() throws -> SearchStatus {
+      SearchStatus(try #require(model.snapshot), connections: mailbox, catalog: catalog)
+    }
+    try await waitUntil { try model.snapshot != nil && status().noResults }
+    let reply = Gate()
+    defer { reply.open() }
+    await gmail.beforeSearchReply { try? await reply.hold() }
+    await gmail.find(["1"])
+    await gmail.expire()
+    try await worker.refresh()
+    await reply.entered()
+    try await waitUntil { try status().searching }
+    // A later commit shows the earlier answer again, and still waits for this one.
+    await gmail.change(["1"], to: ["INBOX"], event: "labelsRemoved")
+    try await worker.refresh()
+    let revision = try await gmail.read().revision.number
+    try await waitUntil { model.snapshot?.coverage.first?.revision == revision }
+    #expect(try status().searching && !status().noResults)
+    reply.open()
+    try await waitUntil { model.snapshot?.online.count == 1 }
+  }
+
+  // Gmail reads these as finding read mail too.
+  @Test(arguments: [
+    "is:unread OR from:anna", "{from:anna is:unread }", "\"mark is:unread now\"",
+  ])
+  func readMatchesStayWhereUnreadIsNotRequired(query: String) async throws {
+    let gmail = Gmail(count: 1)
+    await gmail.find(["1"])
+    let worker = await gmail.worker()
+    try await worker.refresh()
+    await gmail.change(["1"], to: ["INBOX"], event: "labelsRemoved")
+    try await worker.refresh()
+    let model = InboxModel(workers: [worker])
+    let observing = Task { await model.observe(profile: "personal", query: query) }
+    defer { observing.cancel() }
+    try await waitUntil { model.snapshot?.coverage.first?.server == .complete }
+    #expect(model.snapshot?.online.map(\.message.unread) == [false])
+  }
+
   // A fold can follow a change before the search looks at the mailbox again.
   @Test func aChangeFoldedIntoHistoryReachesTheSearch() async throws {
     let gmail = Gmail(count: 201)

@@ -112,7 +112,8 @@ public actor MailboxWorker {
   private let watches = WaitLine()
   public private(set) var searchLimited = false
   // A search that last looked before this revision can have missed a change: saved mail was listed
-  // afresh because its history had expired, or its changes were folded into history.
+  // afresh because its history had expired, its changes were folded into history, or no history
+  // was there to keep them yet.
   private var followable = 0
   var roles: GraphReader.Roles = [:]
   private var failedFolders = Set<String>()
@@ -1143,6 +1144,7 @@ public actor MailboxWorker {
       let refusal =
         !discarding && head.refused == true
         && (head.quiet != true || recovering[head.id] != nil)
+      var followed = true
       let settled = try await update(rejection: refusal ? head.id : nil) { current in
         guard current.pending?.first == head else { throw MailboxFailure.invalidated }
         func target(in state: InboxState) -> GmailHistory.Change? {
@@ -1183,9 +1185,11 @@ public actor MailboxWorker {
           return row
         }
         current.apply([head.message.id], rows: row.map { [$0] } ?? [])
+        followed = current.changed.contains(head.message.id)
         return true
       }
       if !settled { continue }
+      if !followed { followable = latest.revision }
       if discarding { invalidateUndo(for: head.id) }
       if movedElsewhere { excludeFromUndo(head.id) }
       recovery = nil
@@ -1307,7 +1311,9 @@ public actor MailboxWorker {
           if step.done { state.synchronizedAt = max(started, state.synchronizedAt ?? "") }
           trimViews(&state)
           try await commit(state, over: base)
-          if step.restart { followable = latest.revision }
+          if step.restart || !step.changed.isSubset(of: state.changed) {
+            followable = latest.revision
+          }
           await report(step.arrivals)
           if step.done { return }
           break
@@ -1698,14 +1704,14 @@ extension MailboxWorker {
           if views.isEmpty { return }
           continue
         }
-        let step: (done: Bool, expired: Bool, arrivals: [InboxMessage])
+        let step: (done: Bool, expired: Bool, arrivals: [InboxMessage], changed: Set<String>)
         do {
           step = try await graph.advance(
             &state, view: view, roles: roles, initial: base.document == nil)
         } catch GraphReader.Missing.folder {
           guard view != "INBOX" else { throw MailboxFailure.unavailable }
           state.views?.removeAll { $0.label == view }
-          step = (true, false, [])
+          step = (true, false, [], [])
         } catch MailboxFailure.unavailable where view != "INBOX" {
           // A single unavailable folder leaves its saved rows readable.
           failedFolders.insert(view)
@@ -1721,7 +1727,9 @@ extension MailboxWorker {
         failedFolders.remove(view)
         trimViews(&state)
         try await commit(state, over: base)
-        if step.expired { followable = latest.revision }
+        if step.expired || !step.changed.isSubset(of: state.changed) {
+          followable = latest.revision
+        }
         discover = false
         await report(step.arrivals)
         pages += 1

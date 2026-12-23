@@ -43,6 +43,8 @@ public actor SearchCoordinator {
     var rows = [MailboxWorker.Row]()
     var revision = -1
     var stale = false
+    // Whether `found` answers the latest request, and not the one before it.
+    var current = false
   }
 
   private var view: MailboxSelection = .inboxes
@@ -150,7 +152,8 @@ public actor SearchCoordinator {
   }
 
   /// Withdraws a server's answer with its mailbox, and asks the server once the mailbox is ready.
-  /// Asks again when the answer missed a change, as a deletion before history expired.
+  /// Asks again when the answer missed a change, as a deletion before history expired. The earlier
+  /// matches stay meanwhile.
   private func ask(
     _ query: String, in status: MailboxProjection.Coverage, due: ContinuousClock.Instant
   ) {
@@ -166,6 +169,8 @@ public actor SearchCoordinator {
     let id = UUID()
     answer.id = id
     answer.stale = false
+    answer.current = false
+    answer.server = .searching
     answers[scope] = answer
     Task {
       try? await Task.sleep(until: due, clock: .continuous)
@@ -200,7 +205,7 @@ public actor SearchCoordinator {
       answers[scope]?.rows = latest.rows
       answers[scope]?.revision = latest.revision
       if latest.missed { answers[scope]?.stale = true }
-      answers[scope]?.server = found.limited ? .limited : .complete
+      if answer.current { answers[scope]?.server = found.limited ? .limited : .complete }
     } catch MailboxFailure.deviceRevoked {
       throw await revoke()
     } catch MailboxFailure.conflict {
@@ -911,6 +916,7 @@ extension SearchCoordinator {
           switch result {
           case .success(let found):
             answers[scope]?.found = found
+            answers[scope]?.current = true
             answers[scope]?.revision = -1
           case .failure(.deviceRevoked): throw await revoke()
           case .failure(let reason): fail(scope, reason)
@@ -969,7 +975,10 @@ extension SearchCoordinator {
             // A match that has since been read no longer matches is:unread.
             current.online += answer.rows.map {
               .init($0, scope: scope, profile: profile, savedBody: false, found: true)
-            }.filter { !saved.contains($0.id) && filter?.excludesRead($0) != true }
+            }.filter {
+              !saved.contains($0.id)
+                && (filter?.requiresUnread != true || filter?.excludesRead($0) != true)
+            }
           }
           current.online.sort(by: MailboxProjection.Row.newer)
         }

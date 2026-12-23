@@ -16,7 +16,7 @@ extension GraphReader {
   // A page is published only together with its next cursor. On a conflict
   // the worker discards the entire response and reads the winner's cursor.
   func advance(_ state: inout InboxState, view: String, roles: Roles, initial: Bool)
-    async throws -> (done: Bool, expired: Bool, arrivals: [InboxMessage])
+    async throws -> (done: Bool, expired: Bool, arrivals: [InboxMessage], changed: Set<String>)
   {
     let index = state.views?.firstIndex { $0.label == view }
     let previous = index.flatMap { state.views?[$0] }
@@ -28,16 +28,17 @@ extension GraphReader {
     var next = InboxState.Checkpoint(kind: "graph-listing")
     var rows = before, arrivals = [InboxMessage]()
     var listed = [InboxMessage]()
-    var done = false
+    var done = false, ids = Set<String>()
     if let page, checkpoint?.kind == "graph-current" {
       let changed = try await changed(page.ids, view: view, roles: roles)
-      let ids = Set(before.map(\.id))
+      ids = page.ids
+      let known = Set(before.map(\.id))
       let merged = before.filter { !page.ids.contains($0.id) } + changed
       rows = Array(merged.sorted(by: InboxMessage.newer).prefix(200))
       let edge = max(
         checkpoint?.refillUntil ?? "", before.count == 200 ? before.last?.receivedAt ?? "" : "")
       if view == "INBOX" {
-        arrivals = changed.filter { $0.unread && !ids.contains($0.id) && $0.receivedAt > edge }
+        arrivals = changed.filter { $0.unread && !known.contains($0.id) && $0.receivedAt > edge }
       }
       state.graphHistory?.record(view, ids: page.ids, rows: changed)
       if !edge.isEmpty && merged.filter({ $0.receivedAt >= edge }).count < 200 {
@@ -77,6 +78,6 @@ extension GraphReader {
       guard let index else { throw MailboxFailure.invalidated }
       state.views?[index] = .init(label: view, messages: rows, checkpoint: next)
     }
-    return (done, page == nil && checkpoint?.kind == "graph-current", arrivals)
+    return (done, page == nil && checkpoint?.kind == "graph-current", arrivals, ids)
   }
 }

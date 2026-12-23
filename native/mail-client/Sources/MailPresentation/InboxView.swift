@@ -978,10 +978,7 @@ struct MailWindow<Document: View, Settings: View>: View {
                 reduceMotion ? nil : .easeInOut(duration: 0.2), value: model.recoveryReturns)
             #endif
           }
-          .overlay(alignment: compact ? .center : searchAlignment) {
-            ZStack { if let search { searchState(search) } }
-              .animation(.easeOut(duration: 0.15), value: search?.searching)
-          }
+          .overlay(alignment: searchAlignment) { if !compact { searchState(search) } }
           #if os(macOS)
             .onChange(of: notices, initial: true) {
               if active == .key { desktop?.announceRecoveryChanges() }
@@ -1018,6 +1015,13 @@ struct MailWindow<Document: View, Settings: View>: View {
             }
           }
         #endif
+      }
+      .overlay {
+        // The iPhone frames center it on the screen, whatever stands above the list.
+        if compact {
+          searchState(search).frame(maxWidth: .infinity, maxHeight: .infinity)
+            .ignoresSafeArea(.container)
+        }
       }
       .foregroundStyle(colors.primary)
       .background(colors.content.ignoresSafeArea())
@@ -1067,7 +1071,12 @@ struct MailWindow<Document: View, Settings: View>: View {
   #endif
 
   /// What stands in for the list while nothing is in it.
-  @ViewBuilder private func searchState(_ search: SearchStatus) -> some View {
+  private func searchState(_ search: SearchStatus?) -> some View {
+    ZStack { if let search { emptyState(search) } }
+      .animation(.easeOut(duration: 0.15), value: search?.searching)
+  }
+
+  @ViewBuilder private func emptyState(_ search: SearchStatus) -> some View {
     if search.noResults && !model.actionFailed {
       #if os(macOS)
         // A folder's saved mail was searched, not its whole mailbox's.
