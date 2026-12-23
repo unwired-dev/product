@@ -1393,8 +1393,11 @@ public actor MailboxWorker {
           do {
             step = try await imap.backfill(&current, folder: folder.name, store: store)
           } catch IMAPFailure.missingFolder {
-            // Listing the folders again drops this one's mail, also from an open search.
-            try await synchronizeIMAP(imap, folder: nil, started: timestamp())
+            // Listing the folders again drops this one's mail, also from an open search. The limit
+            // ends the download even if every listing names a new folder that cannot be opened.
+            if failedFolders.count < 10 {
+              try await synchronizeIMAP(imap, folder: nil, started: timestamp())
+            }
             // Only now, so that a conflict above does not skip the folder with its mail still listed.
             failedFolders.insert(folder.name)
             return true

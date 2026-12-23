@@ -128,12 +128,16 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
   private var extra: String?
   func listFolder(_ name: String?) { extra = name }
   private var archiveRemoved = false
-  // Other writers can win this many commits right after a read finds the folder gone.
+  // Other writers can win this many commits right after the first read that finds a folder gone.
   private var conflicts = 0, conflictsLeft = 0
+  var conflictsPending: Int { conflicts + conflictsLeft }
   func removeArchive(conflicts: Int = 0) {
     archiveRemoved = true
     self.conflicts = conflicts
   }
+  // Each listing gives the archive another name, and no name can be opened.
+  private var archiveNames: Int?
+  func renameArchiveInEachListing() { archiveNames = 0 }
   private var inboxRefused = false
   func refuseInbox() { inboxRefused = true }
   func expungeSource() { absent = true }
@@ -225,6 +229,10 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
       if let extra { folders.append(["name": extra, "attributes": []]) }
       if combined { folders[2]["attributes"] = ["\\Sent", "\\All"] }
       if let filedAttribute { folders[2]["attributes"] = [filedAttribute] }
+      if let number = archiveNames {
+        archiveNames = number + 1
+        folders[1]["name"] = "Renamed \(number)"
+      }
       if archiveRemoved { folders.remove(at: 1) }
       if skipped {
         folders.remove(at: 1)
@@ -251,10 +259,11 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
     case .envelopes(let uids):
       #expect(uids == [UInt32(uid)])
       return try json(["messages": [row]])
-    case .history("Saved", _, _, _) where archiveRemoved:
+    case .history(let folder, _, _, _)
+    where folder == "Saved" && archiveRemoved || folder == "INBOX" && inboxRefused
+      || folder.hasPrefix("Renamed"):
       (conflictsLeft, conflicts) = (conflicts, 0)
       throw IMAPFailure.missingFolder
-    case .history("INBOX", _, _, _) where inboxRefused: throw IMAPFailure.missingFolder
     case .history(let folder, _, _, _):
       return try json([
         "uidValidity": folder == "Saved" ? archiveValidity : validity, "uidNext": 4, "total": 1,

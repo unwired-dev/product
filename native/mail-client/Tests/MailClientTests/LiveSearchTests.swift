@@ -629,6 +629,18 @@ private final class TypingPause: Sendable {
     while try await worker.backfillStep() {}
     try await waitUntil { finds(["INBOX", "Filed"]) }
     #expect(try IMAPState.decode(await store.read().document).pass("Filed") != nil)
+    #expect(await store.conflictsPending == 0)
+  }
+
+  @Test func aFolderRenamedInEachListingDoesNotStopTheOthersHistory() async throws {
+    let store = IMAPFixture()
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    await store.renameArchiveInEachListing()
+    try await worker.refresh(allowBackfill: { false })
+    var steps = 0
+    while steps < 50, try await worker.backfillStep() { steps += 1 }
+    #expect(steps < 50)
+    #expect(try IMAPState.decode(await store.read().document).pass("Filed") != nil)
   }
 
   @Test func aRefusedInboxDoesNotStopTheOtherFoldersHistory() async throws {

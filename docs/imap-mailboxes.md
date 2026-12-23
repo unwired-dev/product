@@ -435,6 +435,7 @@ failure pauses both kinds of work until the next Inbox synchronization.
   password again, as synchronization does. A folder that is gone or refuses its
   UIDVALIDITY is skipped until the next Inbox synchronization. The device first lists the
   folders again, without opening the Inbox, so a removed folder's mail leaves at once.
+  It does so for at most ten folders between two Inbox synchronizations.
 
 At the end of a cached IMAP folder, including Inbox, each page request reveals
 up to 50 more downloaded messages without contacting the server. On iPhone and
