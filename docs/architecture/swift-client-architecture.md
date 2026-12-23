@@ -620,7 +620,8 @@ mailbox commit and leave with a query change, a closed search or a mailbox that 
 earlier request is discarded. Such a match opens in the reader, but offers actions and automatic
 reading only through a saved copy. Show **No Results** only when `SearchStatus.noResults` is true:
 nothing saved matches and every server has answered that nothing does. `searchAgain` asks the
-servers that failed. Pins never ask a server.
+servers that failed. When a mailbox replaces its expired history, `observe` asks its server again,
+because a deletion before that leaves no change to follow. Pins never ask a server.
 Gmail sends the original query as the existing messages.list
 [`q` parameter](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages/list)
 and marks a continuation after the first 50 results as limited. Opening an
