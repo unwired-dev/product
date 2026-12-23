@@ -31,11 +31,12 @@ import Testing
       inbox.model.snapshot?.rows.map(\.message.id)
     }
 
-    /// Archives a message and waits until Gmail has it.
+    /// Archives a message and waits until Gmail has it. Opening it first would save its body at any
+    /// time, and the mailbox refuses the next command on a list from before that.
     private func archive(_ id: String, in inbox: MacInbox) async throws {
       try await waitUntil { inbox.model.snapshot != nil }
-      inbox.model.select(inbox.model.snapshot?.rows.first { $0.message.id == id }?.id)
-      inbox.run(.archive)
+      let row = try #require(inbox.model.snapshot?.rows.first { $0.message.id == id })
+      inbox.model.change(.archive, row.id)
       try await waitUntil { inbox.allows(.undo) }
       #expect(await !gmail.state(id).contains("INBOX"))
     }
@@ -198,7 +199,9 @@ import Testing
       try await watch.search("lena")
       write.open()
       try await waitUntil { await gmail.state("1").contains("INBOX") && !inbox.model.saving }
-      #expect(!inbox.model.actionFailed && !inbox.showsToast && ids(inbox) == ["2"])
+      #expect(!inbox.model.actionFailed)
+      #expect(!inbox.showsToast)
+      #expect(ids(inbox) == ["2"])
     }
 
     @Test func aSlowCheckOfTheFirstArchiveKeepsTheSecondsUndo() async throws {

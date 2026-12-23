@@ -303,7 +303,7 @@ import Observation
         view, pins: pins, query: query, initialPages: initialPages,
         observeOthers: observeOthers || observeRecovery, automatic: automatic,
         openResult: { [weak self] in self?.selection }
-      ) { [weak self] value, ready in
+      ) { [weak self] value, _ in
         guard let self, window === coordinator else { return }
         let previous = selected
         #if os(macOS)
@@ -328,11 +328,9 @@ import Observation
           if id == settled { endOpening() }
           settled = nil
         }
-        if !saving {
-          last.undoable = ready
-          // This list can have been read before a change from the last search was saved.
-          if !ready { Task { [last] in await last.check() } }
-        }
+        // Another window's move can end the Undo. What the list itself says can be older than a
+        // change from the last search.
+        if !saving { Task { [last] in await last.check() } }
         if previous?.message.subject != selected?.message.subject { assistance?.cancel() }
         if selection != nil && selected == nil { select(nil) }
         // A mailbox commit can advance the open row even when another message changed.
