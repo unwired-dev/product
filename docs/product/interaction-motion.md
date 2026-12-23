@@ -294,9 +294,53 @@ replacements under #1057/#1058 keep system feedback and motion.
 - Background synchronization and pull to refresh never animate rows. The
   topmost visible row and the selection stay in place.
 - Search, Filter, search scope and mailbox or Profile changes replace the list
-  without row motion.
+  without row motion. Opening and closing search cross-fades the lists, as
+  **Search** below says.
 - Pending feedback appears only while work is pending. There is no success
   animation; outcome notices keep their once-only announcements.
+
+**Prepared Reply** ([#1757](https://github.com/unwired-dev/product/issues/1757);
+approved on 23 December 2026 for [iPhone](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3766-4479),
+[iPad](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3770-8256) and
+[Mac](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3770-27239)); not built yet:
+
+- Dismissing, sending and their Undo take 200 ms, and interruption and Reduce
+  Motion follow **Removal and Undo**.
+- Dismiss: the reply fades and closes to its top edge while the older messages
+  move up with it, cut at its lower edge rather than squeezed. The toast rises 8pt
+  as it fades in. Undo runs this backward. A reply that becomes ready in view also
+  runs it backward, without the toast. When the reader is further down in the
+  Thread, nothing on screen moves.
+- Dismiss from the bar: on iPhone the bar fades while its leading edge makes way
+  for Reply, and New Message fades in. On iPad and Mac the toast takes the bar's
+  line, so the bar goes at once and only the toast fades in.
+- Send: the reply becomes a message where it stands. The close button and the
+  footer go at once, the outline fades and the words move to the edge of the Thread.
+  Undo restores the field with the same words. If Send is refused, the field stays
+  and says why.
+- Start editing: on iPhone and iPad the field rises with the software keyboard, on
+  the keyboard's own timing. With a hardware keyboard and on Mac nothing moves.
+- As the bar turns into the reply, its close button fades out before the one beside
+  Not sent fades in. Neither moves, and a press there does nothing while neither
+  shows.
+
+**Search** (approved on 23 December 2026 for
+[iPhone](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3776-22305),
+[iPad](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3773-17494) and
+[Mac](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3776-11499)); not built yet:
+
+- On iPhone the system runs the search field's motion with the keyboard. On iPad and
+  Mac opening takes 200 ms and closing 150 ms, and the field accepts typing from the
+  first moment.
+- The Inbox fades out as Recent Searches fade in, and Close takes the place of New
+  Message. On Mac and in iPad landscape the field does not move. In iPad portrait it
+  grows out of its icon, and Mailboxes, if open, leaves to the left; closing search
+  does not bring it back.
+- Typing, clearing the text and running a recent search change the list at once.
+- Removing a recent search fades and closes its row over 200 ms while the searches
+  below move up. Removing the last one fades in Search Mail.
+- Reduce Motion: the lists still cross-fade and nothing moves. A removed recent
+  search goes at once.
 
 The owner chose native-first motion for #1046 on 24 October 2026: #1046
 implements the approved Command Palette entry and exit; Back completion uses

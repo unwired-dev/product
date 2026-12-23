@@ -616,6 +616,8 @@ form accessories, keyboards, status bar).
   An edited reply is a Draft, so the button first asks the composer's
   [Close question](docs/drafts.md#saving): Delete Draft or Save Draft on iPhone and
   iPad; Save, Don't Save or Cancel on Mac.
+  The [motion specification](docs/product/interaction-motion.md#motion-specification)
+  covers dismissing, sending and editing.
 - **Banners:** Translation, Remote Content and Authorization Needed use the quiet
   fill and 10pt radius. Stack actions below the message. Wrap for localization
   and larger type rather than clipping, shrinking targets or hiding consent
@@ -697,7 +699,9 @@ form accessories, keyboards, status bar).
   Swiping a recent search or opening its context menu offers Remove, in the
   destructive color and without confirmation; a full swipe removes it. On iPad and Mac
   the reader is empty until a result is opened; closing search restores the mail
-  that was open.
+  that was open. The
+  [motion specification](docs/product/interaction-motion.md#motion-specification)
+  covers opening search and removing a recent search.
 - **Command Palette:** on the Mac a glass command input (command symbol,
   "Commands", ⌘K key cap) sits in the window's toolbar row: 36pt at the leading
   end of the Inbox reader's row, beside its glass groups, and 32pt at the trailing
