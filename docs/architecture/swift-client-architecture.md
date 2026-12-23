@@ -956,6 +956,8 @@ backfill step cancels its work, and the next one starts after that work ends.
 A caller cancelled while it waits in a queue leaves it at once. Identical body
 opens share the worker's load, with two body reads per connection and four per
 account.
+The hosted [history test](../../native/private-inbox/integration/HistoryTests.swift)
+interrupts and resumes Gmail, Microsoft and IMAP history over one encrypted store.
 
 The [queue](../../native/mail-client/Sources/MailEngine/ActionQueue.swift)
 saves each intent before publishing its projection. The account calls
