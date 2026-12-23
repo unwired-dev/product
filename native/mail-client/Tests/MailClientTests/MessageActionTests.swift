@@ -1280,12 +1280,12 @@ func aNotifiedMessageLeavesTrashAndSpam(
   // A menu opened before the message changed folders reports that its command no longer applies.
   scene.moveToInbox(row.id, from: role == .spam ? .trash : .spam)
   #expect(inbox.actionFailed && !inbox.saving)
-  // A refresh that replaces the reader does not drop the command of its open menu.
+  // A refresh that moves the reader on does not drop the command of its open menu.
   try await waitUntil { inbox.presentation != nil }
-  let reader = inbox.presentation
+  let readings = inbox.readings
   await store.change(["1"], to: [role.rawValue, "UNREAD"], event: "labelsAdded")
   try await worker.refresh()
-  try await waitUntil { inbox.presentation != nil && inbox.presentation !== reader }
+  try await waitUntil { inbox.presentation != nil && inbox.readings != readings }
   scene.moveToInbox(row.id, from: role)
   try await waitUntil { await store.state("1") == ["UNREAD", "INBOX"] }
   try await waitUntil { inbox.snapshot?.rows.contains { $0.message.id == "1" } == true }
@@ -1330,7 +1330,8 @@ func heldReaderFollowsMailboxCommits(pageIntoList: Bool) async throws {
     }
     try #require(inbox.snapshot?.rows.contains { $0.message.id == "1" } == true)
   }
-  let first = try #require(inbox.presentation)
+  let reader = try #require(inbox.presentation)
+  let readings = inbox.readings
 
   // An unrelated read on this connection advances the row behind the open reader.
   await store.change(["310"], to: ["INBOX"], event: "labelsRemoved")
@@ -1338,10 +1339,10 @@ func heldReaderFollowsMailboxCommits(pageIntoList: Bool) async throws {
   try await waitUntil { inbox.snapshot?.rows.first?.message.unread == false }
   try await waitUntil(.seconds(5)) {
     try #require(inbox.body?.plainText == "hi" && inbox.presentation != nil)
-    guard inbox.presentation !== first else { return false }
+    guard inbox.readings != readings else { return false }
     return (try? await inbox.presentation?.requireCurrent()) != nil
   }
-  let reader = try #require(inbox.presentation)
+  #expect(inbox.presentation === reader)
   #expect(await store.bodyRequests == 1)
   let output = MessageOutput()
   let pdf = MessageOutput.Destination.pdf(

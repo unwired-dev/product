@@ -236,7 +236,8 @@
           let mailbox = PilotMailbox(
             provider: provider, directory: directory, identifier: identifier, slot: index)
           try await mailbox.prepare(seed: seed.document, bodies: seed.bodies)
-          let worker = MailboxWorker(mailbox: mailbox, profile: "personal")
+          let worker = MailboxWorker(
+            mailbox: mailbox, profile: "personal", readsOpenedViews: false)
           result.append(
             InboxConnection(
               address: fixture.address, worker: worker,

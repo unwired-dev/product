@@ -542,19 +542,20 @@
       connections: [connections[2], connections[3], connections[0]],
       drafts: scene.drafts, outbox: nil, catalog: InterfaceCatalog())
     restored.restore(
-      mailbox: connections[1].bookmark(), message: connections[1].bookmark("132"),
-      unifiedProfile: savedProfile)
+      .init(
+        mailbox: connections[1].bookmark(), unifiedProfile: savedProfile,
+        reader: connections[1].bookmark("132")))
     #expect(
       restored.allInboxes && restored.selection == connections[0].worker.scope
         && restored.inbox.selection == nil)
     scene.restore(
-      mailbox: connections[1].bookmark(), message: connections[1].bookmark("132"),
-      unifiedProfile: savedProfile)
+      .init(
+        mailbox: connections[1].bookmark(), unifiedProfile: savedProfile,
+        reader: connections[1].bookmark("132")))
     let combined = scene.inbox
-    let observing = Task { await combined.observe(profile: "personal") }
+    let observing = Task { await scene.observe() }
     defer { observing.cancel() }
     try await waitUntil { combined.snapshot != nil }
-    scene.loaded()
     #expect(scene.readerMailbox?.address == "second@example.org")
     #expect(scene.newMessageSender == connections[0].sender)
     #expect(scene.filterMailboxes.map(\.address) == ["first@example.org", "second@example.org"])
@@ -580,10 +581,10 @@
       !scene.combined && !scene.filtering && scene.selection == connections[1].worker.scope
         && scene.inbox !== combined)
     scene.navigate(.allInboxes)
-    scene.choose(connections[1].worker.scope)
+    scene.navigate(.list(.mailbox(connections[1].worker.scope, folder: nil)))
     #expect(
       !scene.allInboxes && scene.selection == connections[1].worker.scope && scene.undo == entry)
-    scene.choose(connections[2].worker.scope)
+    scene.navigate(.list(.mailbox(connections[2].worker.scope, folder: nil)))
     #expect(scene.undo == nil)
   }
 
@@ -691,7 +692,8 @@
     let other = window()
     let payload = ["account": "account", "connection": "second", "epoch": "1", "message": "132"]
     scene.receive(try #require(MailDestination(notification: payload)))
-    scene.restore(mailbox: connections[0].bookmark(), message: connections[0].bookmark("m1"))
+    scene.restore(
+      .init(mailbox: connections[0].bookmark(), reader: connections[0].bookmark("m1")))
     #expect(
       scene.connection.worker === connections[1].worker
         && other.selection == connections[0].worker.scope)
@@ -701,7 +703,8 @@
     try await waitUntil { live.snapshot != nil }
     scene.loaded()
     #expect(live.selection?.message == "132" && other.inbox.selection == nil)
-    other.restore(mailbox: scene.connection.bookmark(), message: scene.connection.bookmark("132"))
+    other.restore(
+      .init(mailbox: scene.connection.bookmark(), reader: scene.connection.bookmark("132")))
     #expect(other.selection == connections[1].worker.scope && other.inbox !== live)
     scene.receive(.message(account: "account", connection: "first", epoch: "old", message: "132"))
     #expect(scene.failure && scene.inbox === live)
@@ -724,7 +727,7 @@
     #expect(editor.editor.finalText == nil)
     editor.editor.mount()
     editor.editor.view.string = "Last input after unlock"
-    scene.choose(connections[0].worker.scope)
+    scene.navigate(.list(.mailbox(connections[0].worker.scope, folder: nil)))
     try await waitUntil { editor.question }
     editor.keepEditing()
     #expect(editor.draft.body.text == "Last input after unlock" && scene.composer === editor)
@@ -1084,7 +1087,9 @@
       let owner = scope(.init(stringLiteral: name))
       let provider = ArchiveTranscript(scope: owner, target: "132", replies: [.ok])
       let mailbox = Mailbox(scope: owner, provider: provider, url: url)
-      let worker = MailboxWorker(mailbox: mailbox, profile: "personal")
+      // The scripted provider answers no listing, so the seeded views stand in, as in the pilot.
+      let worker = MailboxWorker(
+        mailbox: mailbox, profile: "personal", readsOpenedViews: false)
       if name == "two" {
         let subscription = try await worker.open(profile: "personal")
         let row = try #require(

@@ -123,6 +123,8 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
   func duplicateRole() { ambiguous = true }
   func combineSentAndAll(_ value: Bool) { combined = value }
   func skipShared(_ value: Bool = true) { skipped = value }
+  private var extra: String?
+  func listFolder(_ name: String?) { extra = name }
   func expungeSource() { absent = true }
   func expunge(_ uid: UInt32, in folder: String) { expunged.insert("\(uid).\(folder)") }
   private var messageID = "<reply@example.org>"
@@ -205,6 +207,7 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
         ["name": "Other", "attributes": ["\\Sent", "\\Noselect"]],
       ]
       if ambiguous { folders.append(["name": "Second", "attributes": ["\\Sent"]]) }
+      if let extra { folders.append(["name": extra, "attributes": []]) }
       if combined { folders[2]["attributes"] = ["\\Sent", "\\All"] }
       if let filedAttribute { folders[2]["attributes"] = [filedAttribute] }
       if skipped {

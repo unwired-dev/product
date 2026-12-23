@@ -33,6 +33,7 @@ public actor SearchCoordinator {
     case older(MailboxProjection.Page)
     case answered(MailboxScope, UUID, Result<MailboxWorker.Found, MailboxFailure>)
     case searchAgain
+    case pins
   }
 
   // One mail server's part of a live search. A reply that names another one is stale.
@@ -298,6 +299,7 @@ public actor SearchCoordinator {
     let token = UUID()
     request = token
     try check(token)
+    self.view = view
     selection = []
     current = MailboxProjection()
     let filter =
@@ -428,7 +430,8 @@ public actor SearchCoordinator {
     if let previous {
       func refresh() async throws -> MessageReader {
         try await read(id) { _, row, inbox in
-          try await previous.refreshed(for: row, in: inbox)
+          try await previous.follow(row, in: inbox)
+          return previous
         }
       }
       // Recheck the latest row once without downloading the message again.
@@ -496,7 +499,10 @@ public actor SearchCoordinator {
       guard selected.count == 1, let row = selected.first,
         current.destinations(for: row).contains(where: { $0.id == destination })
       else { return nil }
-      change = .move(to: destination, from: "INBOX")
+      // A label's list moves its message out of that label and keeps the others.
+      var source = "INBOX"
+      if case .folder(_, let label) = view, row.message.labels.contains(label) { source = label }
+      change = .move(to: destination, from: source)
     case .toggleRead:
       let markRead = selected.contains { $0.message.unread }
       if markRead { selected.removeAll { !$0.message.unread } }
@@ -632,10 +638,8 @@ public actor SearchCoordinator {
   }
 
   /// Marks a listed message the person opened as read, as Mark as Read does, without touching the
-  /// selection or the latest Undo. A refusal settles quietly, as for any quiet change. Returns
-  /// whether the row was pinned to a mailbox revision, which the read has now moved on, so a
-  /// reader opened from it must open again.
-  @discardableResult package func readOpened(_ id: MailboxProjection.ID) async throws -> Bool {
+  /// selection or the latest Undo. A refusal settles quietly, as for any quiet change.
+  package func readOpened(_ id: MailboxProjection.ID) async throws {
     guard !closed, let row = current.row(id), !row.found, row.message.unread,
       row.message.draft != true,
       let status = current.coverage.first(where: { $0.scope == id.thread.scope }),
@@ -650,7 +654,6 @@ public actor SearchCoordinator {
     } catch MailboxFailure.deviceRevoked {
       throw await revoke()
     }
-    return row.source.searchRevision != nil
   }
 
   /// Applies the Categories a person chose for a message as one User Override. It reaches no
@@ -820,9 +823,13 @@ extension SearchCoordinator {
   /// list end cannot advance the window twice.
   package func showOlder(_ page: MailboxProjection.Page) { observer?.yield(.older(page)) }
 
+  /// Lists the current Pins without ending the subscription, so the open message stays open.
+  package func pinsChanged() { observer?.yield(.pins) }
+
   package func observe(
-    _ view: MailboxSelection, pins: Set<MailboxProjection.PinID>, query: String = "",
-    initialPages: Int = 0, observeRecovery: Bool = false, automatic: Bool = false,
+    _ view: MailboxSelection, pins: @MainActor @Sendable () -> Set<MailboxProjection.PinID>,
+    query: String = "",
+    initialPages: Int = 0, observeOthers: Bool = false, automatic: Bool = false,
     openResult: @MainActor @Sendable () -> MailboxProjection.ID?,
     show: @MainActor @Sendable (MailboxProjection, Bool) -> Void
   ) async throws {
@@ -860,7 +867,7 @@ extension SearchCoordinator {
       }
     }
     try check(token)
-    guard !sources.isEmpty else { throw MailboxFailure.unavailable }
+    guard !sources.isEmpty || shown.isEmpty else { throw MailboxFailure.unavailable }
     try await withThrowingTaskGroup(of: Void.self) { group in
       defer { group.cancelAll() }
       if searchesServers {
@@ -876,9 +883,8 @@ extension SearchCoordinator {
         }
       }
       var others = [MailboxScope: MailboxProjection.Coverage]()
-      // Only a window with recovery notices opens unlisted mailboxes. Other scenes
-      // read those folders on demand when the person asks to move a message.
-      let unlisted = observeRecovery ? peers + workers.filter { !includes($0, in: view) } : []
+      // A window with a sidebar follows the mailboxes it does not list.
+      let unlisted = observeOthers ? peers + workers.filter { !includes($0, in: view) } : []
       var observing = Set<MailboxScope>()
       if !unlisted.isEmpty { sink.yield(.observePeers) }
       var subscribed = Set<UUID>()
@@ -945,9 +951,11 @@ extension SearchCoordinator {
           }
           // Saved rows show first. The provider read commits, and its snapshots list it here. A
           // failed read marks the folder in the coverage.
-          if case .folder(_, let name) = view {
+          switch view {
+          case .inboxes, .pins: break
+          case .folder, .unified:
             group.addTask {
-              try? await source.worker.openView(name, in: inbox, automatic: automatic)
+              try? await source.worker.openView(view, in: inbox, automatic: automatic)
             }
           }
           continue
@@ -998,6 +1006,8 @@ extension SearchCoordinator {
           guard page == current.nextPage else { continue }
           pages = page.index
           reload = Array(sources.keys)
+        case .pins:
+          reload = Array(sources.keys)
         }
         // An answer that fails can mean the mailbox has locked, so read it again before showing.
         repeat {
@@ -1005,7 +1015,7 @@ extension SearchCoordinator {
             guard let source = sources[scope] else { continue }
             do {
               parts[scope] = try await localMail(
-                view, source: source, filter: filter, pins: pins, token: token,
+                view, source: source, filter: filter, pins: await pins(), token: token,
                 pages: pages, previous: parts[scope], openResult: openResult)
               if searchesServers, let part = parts[scope] {
                 let graph = part.coverage.first?.graph == true
@@ -1083,15 +1093,9 @@ extension SearchCoordinator {
           next.online.sort(by: MailboxProjection.Row.newer)
         }
         next.otherConnections = unlisted.compactMap { others[$0.scope] }
-        // Paging can bring the open message into the list. Keep tracking the listed row's
-        // revision without also publishing it outside the list.
-        if let message = held.first,
-          let index = next.rows.firstIndex(where: { $0.id == message.id })
-        {
-          next.rows[index].readerRevision = next.rows[index].source.searchRevision
-        } else {
-          next.held = held
-        }
+        // Paging can bring the open message into the list, which then publishes it. A server's
+        // match offers the actions of the saved copy held here.
+        next.held = held.filter { message in !next.rows.contains { $0.id == message.id } }
         next.refused = refused
         current = next
         await show(next, ready)

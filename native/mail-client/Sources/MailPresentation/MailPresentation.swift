@@ -9,6 +9,8 @@ import Observation
   private let peers: [MailboxWorker]
   private let preferences: PreferenceStore?
   private(set) var window: SearchCoordinator?
+  /// The view last read from the provider when it was opened.
+  var opened: MailboxSelection?
   private var reader: Task<Void, Never>?
   private(set) var loadedQuery: String?
   /// Stands in for the list from the first keystroke until the saved mail is read.
@@ -24,6 +26,8 @@ import Observation
   let remoteContent: RemoteContentSettings
   // Permission belongs to this opening of the message and ends when the device chooses Never.
   private var imageConsent: Int?
+  /// Counts reads of the open message, so its views retry what an outdated reader refused.
+  private(set) var readings = 0
   private(set) var presentation: MessageReader?
   private(set) var body: ReaderBody?
   private(set) var unavailable = false
@@ -126,6 +130,7 @@ import Observation
   private let assistanceSettings: AssistanceSettings?
   // Opening an unread message reads it as its Mail Profile's Mark as Read choice says.
   private let readOnOpen: ReadOnOpen?
+  var settled: MailboxProjection.ID?
   private var opening: Opening? {
     willSet { if newValue?.id != opening?.id { opening?.task?.cancel() } }
   }
@@ -179,7 +184,7 @@ import Observation
     let withdrawals = remoteContent.withdrawals
     return RemoteImageAccess(
       reader: presentation, policy: policy, consent: imageConsent == withdrawals,
-      withdrawals: withdrawals
+      withdrawals: withdrawals, readings: readings
     ) { [remoteContent] in
       remoteContent.policy(for: connection) == policy && remoteContent.withdrawals == withdrawals
     }
@@ -207,6 +212,7 @@ import Observation
   private var canChange: Bool { !saving && !readOnly }
 
   func showOlder(_ page: MailboxProjection.Page) async { await window?.showOlder(page) }
+  func pinsChanged() async { await window?.pinsChanged() }
 
   func canMarkRead(_ row: MailboxProjection.Row) -> Bool {
     canChange && !row.found && row.message.draft != true
@@ -227,9 +233,10 @@ import Observation
   }
 
   func observe(
-    profile: String, view: MailboxSelection = .inboxes, pins: Set<MailboxProjection.PinID> = [],
+    profile: String, view: MailboxSelection = .inboxes,
+    pins: @escaping @MainActor @Sendable () -> Set<MailboxProjection.PinID> = { [] },
     query: String = "", initialPages: Int = 0, observeRecovery: Bool = false,
-    automatic: Bool = false,
+    observeOthers: Bool = false, automatic: Bool = false,
     restoring: @escaping @MainActor (MailboxProjection) -> MailboxProjection.ID? = { _ in nil }
   ) async {
     guard !Task.isCancelled else { return }
@@ -248,7 +255,7 @@ import Observation
       if eligible.isEmpty {
         snapshot = MailboxProjection()
         loadedQuery = query
-        return
+        if !observeOthers && !observeRecovery { return }
       }
       if searches { starting = MailboxProjection(searching: eligible, in: view) }
       coordinator = try SearchCoordinator(
@@ -258,10 +265,13 @@ import Observation
       return
     }
     window = coordinator
+    // Another query or set of Pins reads the view again only from saved mail.
+    let automatic = automatic || view == opened
+    opened = view
     do {
       try await coordinator.observe(
         view, pins: pins, query: query, initialPages: initialPages,
-        observeRecovery: observeRecovery, automatic: automatic,
+        observeOthers: observeOthers || observeRecovery, automatic: automatic,
         openResult: { [weak self] in self?.selection }
       ) { [weak self] value, ready in
         guard let self, window === coordinator else { return }
@@ -279,10 +289,15 @@ import Observation
             recoveryReturns += 1
           }
         #endif
-        snapshot = value
+        snapshot = observeRecovery ? value : value.listed
         if let refused = value.refused { failures.insert(refused) }
         loadedQuery = query
-        if let id = restoring(value) { select(id) }
+        if let id = restoring(value) {
+          select(id)
+          // The list was read again, not the message opened again.
+          if id == settled { endOpening() }
+          settled = nil
+        }
         if !saving { archived = ready }
         if previous?.message.subject != selected?.message.subject { assistance?.cancel() }
         if selection != nil && selected == nil { select(nil) }
@@ -302,6 +317,7 @@ import Observation
   }
 
   private func reset() {
+    settled = settledReader
     window = nil
     select(nil)
     snapshot = nil
@@ -399,11 +415,14 @@ import Observation
       do {
         if let transfer = self?.transfer {
           let result = try await window.presentation(id, refreshing: previous, transfer: transfer)
-          guard !Task.isCancelled else { await result.close(); return }
+          guard !Task.isCancelled else {
+            if result !== previous { await result.close() }
+            return
+          }
           self?.presentation = result
           self?.body = result.body
+          self?.readings += 1
           self?.readOpened()
-          await previous?.close()
         } else {
           let result = try await window.reader(id)
           if !Task.isCancelled {
@@ -426,6 +445,13 @@ import Observation
         await previous?.close()
       }
     }
+  }
+
+  /// The open message, once its opening marks nothing more. A list that replaces this one passes
+  /// it on through `settled`, so that Mark as Unread stands when the message comes back.
+  var settledReader: MailboxProjection.ID? {
+    guard let opening else { return settled }
+    return opening.ended ? opening.id : nil
   }
 
   // Until the stored choice is read, opening marks nothing. When it cannot be read, it marks
@@ -490,11 +516,10 @@ import Observation
     else { return }
     self.opening?.marking = true
     reading = Task {
-      let pinned = try? await window.readOpened(row.id)
+      let marked: Void? = try? await window.readOpened(row.id)
       if self.window === window { await window.settleActions(in: row.id.thread.scope) }
-      if pinned == true && selected?.readerRevision == nil { reopenReader(row.id) }
       guard self.opening?.id == row.id, self.opening?.ended == false else { return }
-      if pinned != nil { endOpening() } else { self.opening?.marking = false }
+      if marked != nil { endOpening() } else { self.opening?.marking = false }
     }
   }
 

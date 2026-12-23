@@ -178,7 +178,8 @@ import Testing
       }
     }
     let observing = Task {
-      try await window.observe(.inboxes, pins: [], query: "invoice", openResult: { nil }) { _, _ in
+      try await window.observe(.inboxes, pins: { [] }, query: "invoice", openResult: { nil }) {
+        _, _ in
       }
     }
     await second.entered()
@@ -615,7 +616,7 @@ import Testing
     var shown = [MailboxProjection](), open: MailboxProjection.ID?
     let observing = Task {
       try await window.observe(
-        .inboxes, pins: [], query: "is:unread {invoice payment}", openResult: { open },
+        .inboxes, pins: { [] }, query: "is:unread {invoice payment}", openResult: { open },
         show: { projection, _ in shown.append(projection) })
     }
     defer { observing.cancel() }
@@ -660,7 +661,7 @@ import Testing
     let reads = Mutex(0)
     let observing = Task {
       try await window.observe(
-        .inboxes, pins: [], query: "timetable", openResult: { nil },
+        .inboxes, pins: { [] }, query: "timetable", openResult: { nil },
         show: { projection, _ in
           shown.append(projection)
           if afterLock == nil, reads.withLock({ $0 >= read }) { afterLock = projection }
@@ -706,7 +707,7 @@ import Testing
     let opened = Mutex<Result<ReaderBody, any Error>?>(nil)
     let observing = Task {
       try await window.observe(
-        .inboxes, pins: [], query: "timetable",
+        .inboxes, pins: { [] }, query: "timetable",
         openResult: {
           guard let id = open else { return nil }
           open = nil

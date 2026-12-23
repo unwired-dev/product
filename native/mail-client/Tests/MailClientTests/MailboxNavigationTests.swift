@@ -1,0 +1,744 @@
+#if os(macOS)
+  import MailDomain
+  @testable import MailEngine
+  @testable import MailPresentation
+  import MailScenarios
+  import Testing
+
+  @Suite(.timeLimit(.minutes(1))) @MainActor struct MailboxNavigationTests {
+    // A refresh can join the one that opening the label began, which has already read the labels.
+    private func listed(_ label: String, by worker: MailboxWorker) async throws {
+      try await waitUntil {
+        await worker.published?.views?.contains { $0.label == label && $0.listing == nil } == true
+      }
+    }
+
+    private func scene(
+      _ workers: [MailboxWorker], preferences: PreferenceStore? = nil,
+      readOnOpen: ReadOnOpen? = nil
+    ) -> MobileScene {
+      MobileScene(
+        connections: workers.map {
+          InboxConnection(address: "a@example.org", worker: $0, readOnOpen: readOnOpen) {}
+        },
+        drafts: DraftRepository(DraftFixture()), outbox: nil, catalog: InterfaceCatalog(),
+        preferences: preferences)
+    }
+
+    @Test func sidebarFollowsMailboxesTheWindowDoesNotList() async throws {
+      let other = Gmail(count: 1)
+      let workers = [await Gmail(count: 1).worker(), await other.worker()]
+      for worker in workers { try await worker.refresh(allowBackfill: { false }) }
+      // The other mailbox's label has a saved view, which its section counts.
+      let browsing = try await workers[1].open(profile: "personal")
+      _ = try await workers[1].folder("Label_2", in: browsing)
+      await workers[1].close(browsing)
+      let shown = MailboxDestination.mailbox(workers[0].scope, folder: "Label_2")
+      let id = other.scope.connection.id
+      let window = try #require(
+        MacInbox(
+          profile: "personal",
+          connections: workers.map { InboxConnection(address: "a", worker: $0) {} }))
+      window.go(shown)
+      let mobile = scene(workers)
+      mobile.navigate(.list(shown))
+      let watches = [Task { await window.observe() }, Task { await mobile.observe() }]
+      defer { for watch in watches { watch.cancel() } }
+      func counts(_ inbox: Int, _ label: Int) -> Bool {
+        [window.mailboxes, mobile.mailboxes].allSatisfy {
+          $0.unread[id]?["INBOX"] == inbox && $0.unread[id]?["Label_2"] == label
+        }
+      }
+      try await waitUntil { counts(1, 1) }
+
+      await other.change(["2"], to: ["INBOX", "UNREAD", "Label_2"], event: "messagesAdded")
+      try await workers[1].refresh(allowBackfill: { false })
+      try await waitUntil { counts(2, 2) }
+      await other.failListing("Label_2")
+      await other.expire()
+      try await workers[1].refresh(allowBackfill: { false })
+      try await waitUntil {
+        [window.mailboxes, mobile.mailboxes].allSatisfy { $0.failed[id] == ["Label_2"] }
+      }
+      #expect(
+        window.destination == shown && window.model.snapshot?.coverage.count == 1
+          && mobile.destination == shown && mobile.inbox.snapshot?.coverage.count == 1)
+      // Only the Mac offers recovery for the mailboxes it does not list.
+      #expect(mobile.inbox.snapshot?.otherConnections.isEmpty == true)
+    }
+
+    @Test func relaunchReopensTheLabelAndItsMessage() async throws {
+      let store = Gmail(count: 2)
+      let workers = [await Gmail(count: 1).worker(), await store.worker()]
+      for worker in workers { try await worker.refresh(allowBackfill: { false }) }
+      let label = MailboxDestination.mailbox(store.scope, folder: "Label_2")
+      let first = scene(workers)
+      first.navigate(.list(label))
+      let watch = Task { await first.observe() }
+      try await waitUntil { first.inbox.snapshot?.rows.count == 2 }
+      first.inbox.select(first.inbox.snapshot?.rows.first { $0.message.id == "2" }?.id)
+      let place = try #require(first.place)
+      // Scene storage is outside the vault.
+      #expect(
+        ![place.mailbox, place.view, place.reader].contains { $0?.contains("Label") == true })
+      watch.cancel()
+      await watch.value
+
+      let second = scene(workers)
+      second.restore(place)
+      // The window keeps the place until the mailbox names its folder again.
+      #expect(second.place == place)
+      // Saved mail that cannot be read yet offers Try Again and keeps the place.
+      await store.lock(true)
+      await second.observe()
+      #expect(second.inbox.unavailable && second.place == place)
+      await store.lock(false)
+      let reopened = Task { await second.observe() }
+      try await waitUntil { second.inbox.snapshot != nil }
+      #expect(second.destination == label && second.inbox.selection?.message == "2")
+      #expect(second.place == place)
+
+      // A label that Gmail removed leaves the sidebar, and its window returns to the Inbox.
+      await store.failLabels(GmailReply(status: 200, body: #"{"labels":[]}"#))
+      try await workers[1].refresh(allowBackfill: { false })
+      try await waitUntil { second.destination == .mailbox(store.scope, folder: nil) }
+      #expect(second.mailboxes.folders[store.scope.connection.id]?.isEmpty == true)
+      reopened.cancel()
+      await reopened.value
+
+      let third = scene(workers)
+      third.restore(place)
+      let inbox = Task { await third.observe() }
+      defer { inbox.cancel() }
+      try await waitUntil { third.inbox.snapshot != nil }
+      third.loaded()
+      #expect(third.destination == .mailbox(store.scope, folder: nil))
+      #expect(third.inbox.selection == nil && third.place?.view == nil)
+    }
+
+    @Test func goingToTheInboxEndsTheSearchForASavedFolder() async throws {
+      let store = Gmail(count: 1)
+      let worker = await store.worker()
+      try await worker.refresh(allowBackfill: { false })
+      let first = scene([worker])
+      first.navigate(.list(.mailbox(store.scope, folder: "Label_2")))
+      let mobile = scene([worker])
+      mobile.restore(try #require(first.place))
+      let searched = mobile.inbox
+      // As a notification for the same mailbox does. A new list supersedes the search.
+      mobile.navigate(.list(.mailbox(store.scope, folder: nil)))
+      #expect(mobile.inbox !== searched && mobile.place?.view == nil)
+      let watch = Task { await mobile.observe() }
+      defer { watch.cancel() }
+      try await waitUntil { mobile.inbox.snapshot != nil }
+      #expect(mobile.destination == .mailbox(store.scope, folder: nil))
+    }
+
+    @Test func aFailedMailboxCanStillBringBackTheMessage() async throws {
+      let stores = [Gmail(count: 1), Gmail(count: 2)]
+      var workers = [MailboxWorker]()
+      for store in stores {
+        workers.append(await store.worker())
+        try await workers.last?.refresh(allowBackfill: { false })
+      }
+      let mobile = scene(workers)
+      let owner = mobile.connections[1]
+      let place = MobileScene.Place(
+        mailbox: owner.bookmark(), unifiedProfile: owner.profileBookmark,
+        reader: owner.bookmark("2"))
+      mobile.restore(place)
+      await stores[1].lock(true)
+      let failing = Task { await mobile.observe() }
+      try await waitUntil {
+        mobile.inbox.snapshot?.coverage.contains { $0.failure == .locked } == true
+      }
+      #expect(mobile.inbox.selection == nil && mobile.place?.reader == place.reader)
+      failing.cancel()
+      await failing.value
+      await stores[1].lock(false)
+      let watch = Task { await mobile.observe() }
+      defer { watch.cancel() }
+      try await waitUntil { mobile.inbox.selection?.message == "2" }
+    }
+
+    @Test func anotherMailboxsFailureDoesNotKeepTheRestoredMessage() async throws {
+      let stores = [Gmail(count: 1), Gmail(count: 2)]
+      let workers = [await stores[0].worker(), await stores[1].worker()]
+      for worker in workers { try await worker.refresh(allowBackfill: { false }) }
+      let mobile = scene(workers)
+      let owner = mobile.connections[1]
+      mobile.restore(
+        .init(
+          mailbox: owner.bookmark(), unifiedProfile: owner.profileBookmark,
+          reader: owner.bookmark("gone")))
+      await stores[0].lock(true)
+      let watch = Task { await mobile.observe() }
+      defer { watch.cancel() }
+      try await waitUntil { mobile.inbox.snapshot?.rows.count == 2 }
+      #expect(mobile.inbox.snapshot?.coverage.contains { $0.failure == .locked } == true)
+      #expect(mobile.place?.reader == nil)
+    }
+
+    @Test func theMailboxesPageHasNoMailboxOfItsOwn() async throws {
+      let workers = [await Gmail(count: 1).worker(), await Gmail(count: 1).worker()]
+      let mobile = MobileScene(
+        connections: zip(workers, [false, true]).map { worker, sends in
+          InboxConnection(address: "a@example.org", worker: worker, canSend: sends) {}
+        },
+        drafts: DraftRepository(DraftFixture()), outbox: nil, catalog: InterfaceCatalog())
+      mobile.compact = true
+      mobile.navigate(.list(.mailbox(workers[0].scope, folder: nil)))
+      #expect(mobile.newMessageSender == nil)
+      mobile.showsMailboxes = true
+      let sender = mobile.connections[1].sender
+      #expect(mobile.newMessageSender == sender)
+      // Choosing the current Profile again keeps an open composer.
+      mobile.open()
+      try await waitUntil { mobile.composer != nil && !mobile.opening }
+      mobile.navigate(.profile(mobile.activeProfile))
+      try await Task.sleep(for: .milliseconds(100))
+      // No editor is attached, so an attempt to close would report a problem.
+      let composer = try #require(mobile.composer)
+      #expect(!composer.closed && composer.problem == nil)
+      mobile.retire()
+    }
+
+    @Test func aSearchNamesTheMailItCovers() async throws {
+      let worker = await Gmail(count: 1).worker()
+      let mobile = scene([worker])
+      let every = mobile.catalog.text("search.allMailboxes")
+      mobile.navigate(.allInboxes)
+      #expect(mobile.searchScope == every)
+      mobile.navigate(.list(.pins))
+      #expect(mobile.searchScope == mobile.catalog.text("mailboxes.pins"))
+      mobile.navigate(.list(.mailbox(worker.scope, folder: "Label_2")))
+      #expect(mobile.searchScope == mobile.title && mobile.searchScope != every)
+      mobile.searchAll = true
+      #expect(mobile.searchScope == every)
+      mobile.navigate(.list(.mailbox(worker.scope, folder: nil)))
+      #expect(mobile.searchScope == "a@example.org")
+    }
+
+    @Test func allInboxesCountsTheMailboxesItLists() async throws {
+      let stores = [Gmail(count: 1), Gmail(count: 2)]
+      var workers = [MailboxWorker]()
+      for store in stores {
+        workers.append(await store.worker())
+        try await workers.last?.refresh(allowBackfill: { false })
+      }
+      let ids = stores.map(\.scope.connection.id)
+      // As the React Native client's Mailboxes hides a section.
+      for hidden in [[ids[1]], ids] {
+        let vault = ScenarioPreferences()
+        let fields = hidden.map { #""sectionShown:\#($0.rawValue)":{"value":false,"at":1}"# }
+        _ = try await vault.save(
+          .inbox, account: "account", revision: 0,
+          document:
+            #"{"profiles":[{"profile":"personal","fields":{\#(fields.joined(separator: ","))}}]}"#)
+        let mobile = scene(
+          workers, preferences: PreferenceStore(vault, account: stores[0].scope.account))
+        mobile.navigate(.allInboxes)
+        let watch = Task { await mobile.observe() }
+        defer { watch.cancel() }
+        // Their own sections still count.
+        try await waitUntil { ids.map { mobile.mailboxes.unread[$0]?["INBOX"] } == [1, 2] }
+        let row = mobile.mailboxes.favorites(mobile.profileMailboxes, catalog: mobile.catalog)[0]
+        #expect(row.count == (hidden.count == 2 ? 0 : 1))
+        #expect(mobile.inbox.snapshot?.rows.count == row.count)
+      }
+    }
+
+    @Test func movingFromALabelKeepsTheMessagesOtherLabels() async throws {
+      let store = Gmail(count: 1)
+      let worker = await store.worker()
+      try await worker.refresh(allowBackfill: { false })
+      // The label's view is saved, so no read moves the row's revision.
+      let browsing = try await worker.open(profile: "personal")
+      _ = try await worker.folder("Label_2", in: browsing)
+      await worker.close(browsing)
+      let label = MailboxSelection.folder(connection: store.scope.connection.id, name: "Label_2")
+      let window = try SearchCoordinator(
+        account: store.scope.account, profile: "personal", workers: [worker])
+      var rows = [MailboxProjection.Row]()
+      let watch = Task {
+        try await window.observe(label, pins: { [] }, automatic: true, openResult: { nil }) {
+          value, _ in
+          rows = value.rows
+        }
+      }
+      defer { watch.cancel() }
+      try await waitUntil { rows.count == 1 }
+      try await window.select([rows[0].id])
+      #expect(try await window.apply(.move("Label_1")).changed == 1)
+      try await worker.reconnect()
+      #expect(await Set(store.state("1")) == ["INBOX", "UNREAD", "Label_1"])
+    }
+
+    @Test func movingFromAProjectedLabelKeepsTheMessagesOtherLabels() async throws {
+      let store = Gmail(count: 1)
+      let worker = await store.worker()
+      try await worker.refresh(allowBackfill: { false })
+      let browsing = try await worker.open(profile: "personal")
+      _ = try await worker.folder("Label_2", in: browsing)
+      await worker.close(browsing)
+      let window = try SearchCoordinator(
+        account: store.scope.account, profile: "personal", workers: [worker])
+      let rows = try await window.project(
+        .folder(connection: store.scope.connection.id, name: "Label_2")
+      ).rows
+      try await window.select([#require(rows.first).id])
+      #expect(try await window.apply(.move("Label_1")).changed == 1)
+      try await worker.reconnect()
+      #expect(await Set(store.state("1")) == ["INBOX", "UNREAD", "Label_1"])
+      await window.close()
+    }
+
+    @Test func aResultFromAnotherMailboxReopensInItsInbox() async throws {
+      let stores = [Gmail(count: 1), Gmail(count: 2)]
+      var workers = [MailboxWorker]()
+      for store in stores {
+        workers.append(await store.worker())
+        try await workers.last?.refresh(allowBackfill: { false })
+      }
+      let first = scene(workers)
+      first.navigate(.list(.mailbox(stores[0].scope, folder: "Label_2")))
+      first.searching = true
+      first.searchAll = true
+      let watch = Task { await first.observe() }
+      try await waitUntil { first.inbox.snapshot?.rows.count == 3 }
+      first.inbox.select(first.inbox.snapshot?.rows.first { $0.message.id == "2" }?.id)
+      let place = try #require(first.place)
+      watch.cancel()
+      await watch.value
+
+      let second = scene(workers)
+      second.restore(place)
+      let reopened = Task { await second.observe() }
+      defer { reopened.cancel() }
+      try await waitUntil { second.inbox.selection?.message == "2" }
+      #expect(second.destination == .mailbox(stores[1].scope, folder: nil))
+    }
+
+    @Test func editingASearchDoesNotReadTheMailboxAgain() async throws {
+      let store = Gmail(count: 1)
+      let worker = await store.worker()
+      try await worker.refresh(allowBackfill: { false })
+      let mobile = scene([worker])
+      mobile.navigate(.list(.unified(.trash)))
+      let reads = await store.labelReads
+      for query in ["", "a", "ab", ""] {
+        mobile.query = query
+        let watch = Task { await mobile.observe() }
+        try await waitUntil { mobile.inbox.loadedQuery == query }
+        // Opening the view reads it once, and typing never does.
+        try await waitUntil { await store.labelReads > reads }
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(await store.labelReads == reads + 1)
+        watch.cancel()
+        await watch.value
+      }
+    }
+
+    @Test func editingAMacSearchDoesNotReadTheMailboxAgain() async throws {
+      let store = Gmail(count: 1)
+      let worker = await store.worker()
+      try await worker.refresh(allowBackfill: { false })
+      let window = try #require(
+        MacInbox(
+          profile: "personal", connections: [InboxConnection(address: "a", worker: worker) {}]))
+      window.go(.unified(.trash))
+      let reads = await store.labelReads
+      for query in ["", "a", "ab", ""] {
+        window.search(query)
+        let watch = Task { await window.observe() }
+        try await waitUntil { window.model.loadedQuery == query }
+        try await waitUntil { await store.labelReads > reads }
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(await store.labelReads == reads + 1)
+        watch.cancel()
+        await watch.value
+      }
+    }
+
+    @Test func anInboxResultFoundFromAFolderReopensInItsInbox() async throws {
+      let store = Gmail(count: 1)
+      let worker = await store.worker()
+      try await worker.refresh(allowBackfill: { false })
+      let first = scene([worker])
+      first.navigate(.list(.mailbox(store.scope, folder: "ARCHIVED")))
+      first.searching = true
+      first.searchAll = true
+      let watch = Task { await first.observe() }
+      try await waitUntil { first.inbox.snapshot?.rows.isEmpty == false }
+      let id = try #require(first.inbox.snapshot?.rows.first?.id)
+      first.inbox.select(id)
+      let place = try #require(first.place)
+      watch.cancel()
+      await watch.value
+
+      let second = scene([worker])
+      second.restore(place)
+      let reopened = Task { await second.observe() }
+      defer { reopened.cancel() }
+      try await waitUntil { second.inbox.selection == id }
+      #expect(second.destination == .mailbox(store.scope, folder: nil))
+    }
+
+    @Test func relaunchPagesBackToAnOlderMessage() async throws {
+      let worker = await Gmail(count: 310).worker()
+      try await worker.refresh()
+      let first = scene([worker])
+      first.navigate(.allInboxes)
+      let watch = Task { await first.observe() }
+      try await waitUntil { first.inbox.snapshot != nil }
+      let newest = Set(try #require(first.inbox.snapshot).rows.map(\.id))
+      while let page = first.inbox.snapshot?.nextPage {
+        await first.inbox.showOlder(page)
+        try await waitUntil { first.inbox.snapshot?.nextPage != page }
+      }
+      let older = try #require(first.inbox.snapshot?.rows.last { !newest.contains($0.id) })
+      first.inbox.select(older.id)
+      let place = try #require(first.place)
+      #expect(place.pages > 0)
+      watch.cancel()
+      await watch.value
+
+      let second = scene([worker])
+      second.restore(place)
+      let reopened = Task { await second.observe() }
+      defer { reopened.cancel() }
+      try await waitUntil { second.inbox.snapshot != nil }
+      second.loaded()
+      #expect(second.allInboxes && second.inbox.selection == older.id)
+    }
+
+    @Test func anUnreadableHistoryPageCanStillBringBackTheMessage() async throws {
+      let store = Gmail(count: 310)
+      let worker = await store.worker()
+      try await worker.refresh()
+      let first = scene([worker])
+      first.navigate(.allInboxes)
+      let watch = Task { await first.observe() }
+      try await waitUntil { first.inbox.snapshot != nil }
+      while let page = first.inbox.snapshot?.nextPage {
+        await first.inbox.showOlder(page)
+        try await waitUntil { first.inbox.snapshot?.nextPage != page }
+      }
+      first.inbox.select(first.inbox.snapshot?.rows.last?.id)
+      let place = try #require(first.place)
+      watch.cancel()
+      await watch.value
+
+      let second = scene([worker])
+      second.restore(place)
+      await store.loseFiles(true)
+      let failing = Task { await second.observe() }
+      try await waitUntil {
+        second.inbox.snapshot?.coverage.first?.failedFolders == ["ALL_MAIL"]
+      }
+      #expect(second.inbox.selection == nil && second.place == place)
+      failing.cancel()
+      await failing.value
+      await store.loseFiles(false)
+      let reopened = Task { await second.observe() }
+      defer { reopened.cancel() }
+      try await waitUntil { second.inbox.selection != nil }
+      #expect(second.place == place)
+    }
+
+    @Test(arguments: [
+      MailboxDestination.pins, .unified(.sent), .unified(.archive), .unified(.all),
+      .unified(.spam), .unified(.trash),
+    ])
+    func relaunchReopensTheCombinedView(_ view: MailboxDestination) async throws {
+      let workers = [await Gmail(count: 1).worker(), await Gmail(count: 1).worker()]
+      let first = scene(workers)
+      first.navigate(.list(view))
+      let place = try #require(first.place)
+      // Its other mailbox still shows the view when the one it was opened from is gone.
+      for remaining in [workers, [workers[1]]] {
+        let second = scene(remaining)
+        second.restore(place)
+        #expect(second.destination == view && second.place?.view == place.view)
+      }
+    }
+
+    @Test func combinedTrashListsEveryMailboxAndRestoresARow() async throws {
+      let stores = [Gmail(count: 1), Gmail(count: 1)]
+      var workers = [MailboxWorker]()
+      for store in stores {
+        workers.append(await store.worker())
+        try await workers.last?.refresh(allowBackfill: { false })
+        await store.change(["1"], to: ["TRASH"], event: "labelsAdded")
+        try await workers.last?.refresh(allowBackfill: { false })
+      }
+      let mobile = scene(workers)
+      mobile.navigate(.list(.unified(.trash)))
+      let watch = Task { await mobile.observe() }
+      defer { watch.cancel() }
+      try await waitUntil { mobile.inbox.snapshot?.rows.count == 2 }
+      let row = try #require(
+        mobile.inbox.snapshot?.rows.first { $0.id.thread.scope == stores[1].scope })
+      #expect(mobile.inbox.snapshot?.removed(row) == .trash && mobile.inbox.canRestore(row))
+      mobile.moveToInbox(row.id, from: .trash)
+      try await waitUntil { await stores[1].state("1").contains("INBOX") }
+      try await waitUntil { mobile.inbox.snapshot?.rows.count == 1 }
+      #expect(await stores[0].state("1") == ["TRASH"])
+    }
+
+    @Test func microsoftTrashIsReadInAWindowOpenedBeforeAnyRefresh() async throws {
+      let store = try Outlook()
+      defer { Task { await store.close() } }
+      try await MailboxWorker(mailbox: store, profile: "personal").refresh(
+        allowBackfill: { false })
+      // A relaunched worker has not discovered which folder is Trash.
+      let worker = MailboxWorker(mailbox: store, profile: "personal")
+      let mobile = scene([worker])
+      mobile.navigate(.list(.unified(.trash)))
+      let watch = Task { await mobile.observe() }
+      defer { watch.cancel() }
+      try await waitUntil { await worker.published?.views?.first?.label == "TRASH" }
+      try await waitUntil { await worker.published?.views?.first?.checkpoint != nil }
+      try await waitUntil { mobile.inbox.snapshot?.coverage.first?.folders == ["TRASH"] }
+    }
+
+    @Test func findingMicrosoftTrashReadsTheMailboxOnce() async throws {
+      let store = try Outlook()
+      defer { Task { await store.close() } }
+      try await MailboxWorker(mailbox: store, profile: "personal").refresh(
+        allowBackfill: { false })
+      let worker = MailboxWorker(mailbox: store, profile: "personal")
+      let inbox = try await worker.open(profile: "personal")
+      await worker.retainUnified(.trash, in: inbox)
+      let before = await store.urls.count
+      try await worker.openView(.unified(.trash), in: inbox)
+      let reads = await store.urls.dropFirst(before).filter {
+        $0.contains("('inbox')/messages/delta")
+      }
+      #expect(reads.count == 1)
+      #expect(await worker.published?.views?.first?.checkpoint != nil)
+    }
+
+    @Test func aRefusedFirstReadOfMicrosoftTrashIsNotRepeated() async throws {
+      let store = try Outlook()
+      defer { Task { await store.close() } }
+      try await MailboxWorker(mailbox: store, profile: "personal").refresh(
+        allowBackfill: { false })
+      let worker = MailboxWorker(mailbox: store, profile: "personal")
+      let inbox = try await worker.open(profile: "personal")
+      await worker.retainUnified(.trash, in: inbox)
+      let before = await store.urls.count
+      await store.raceRead("deleteditems/messages") { throw MailboxFailure.unavailable }
+      try await worker.openView(.unified(.trash), in: inbox)
+      let reads = await store.urls.dropFirst(before).filter {
+        $0.contains("('inbox')/messages/delta")
+      }
+      #expect(reads.count == 1)
+      #expect(await worker.published?.views?.first?.checkpoint == nil)
+    }
+
+    @Test func aRemovedLabelThatReturnsLeavesTheInboxListed() async throws {
+      let store = Gmail(count: 2)
+      await store.change(["1"], to: ["INBOX", "Label_1"], event: "labelsAdded")
+      let worker = await store.worker()
+      try await worker.refresh(allowBackfill: { false })
+      let mobile = scene([worker])
+      mobile.navigate(.list(.mailbox(store.scope, folder: "Label_1")))
+      let watch = Task { await mobile.observe() }
+      try await waitUntil { mobile.inbox.snapshot?.rows.count == 1 }
+      mobile.inbox.select(mobile.inbox.snapshot?.rows.first?.id)
+      let listing = mobile.listing
+      try await listed("Label_1", by: worker)
+      await store.recreate()
+      try await worker.refresh(allowBackfill: { false })
+      try await waitUntil { mobile.destination == .mailbox(store.scope, folder: nil) }
+      // The window reads again when what it lists changes.
+      #expect(mobile.listing != listing)
+      watch.cancel()
+      await watch.value
+      let inbox = Task { await mobile.observe() }
+      defer { inbox.cancel() }
+      try await waitUntil { mobile.inbox.selection?.message == "1" }
+      await store.recreate(as: "Label_1")
+      try await worker.refresh(allowBackfill: { false })
+      try await waitUntil {
+        await worker.published?.labels?.contains { $0.id == "Label_1" } == true
+      }
+      try await Task.sleep(for: .milliseconds(100))
+      #expect(mobile.inbox.snapshot?.rows.count == 2)
+    }
+
+    @Test func aMessageOpenInALabelFollowsLaterMail() async throws {
+      let store = Gmail(count: 2)
+      await store.change(["1"], to: ["INBOX", "Label_1"], event: "labelsAdded")
+      let worker = await store.worker()
+      try await worker.refresh(allowBackfill: { false })
+      let mobile = scene([worker])
+      mobile.navigate(.list(.mailbox(store.scope, folder: "Label_1")))
+      mobile.inbox.transfer = { ReadOnOpenTests.NoImages() }
+      let watch = Task { await mobile.observe() }
+      defer { watch.cancel() }
+      try await waitUntil { mobile.inbox.snapshot?.rows.count == 1 }
+      try await listed("Label_1", by: worker)
+      mobile.inbox.select(mobile.inbox.snapshot?.rows.first?.id)
+      try await waitUntil { (try? await mobile.inbox.presentation?.requireCurrent()) != nil }
+      let revision = mobile.inbox.snapshot?.coverage.first?.revision
+      await store.change(["2"], to: ["INBOX"], event: "labelsRemoved")
+      try await worker.refresh(allowBackfill: { false })
+      try await waitUntil { mobile.inbox.snapshot?.coverage.first?.revision != revision }
+      // The reader's actions check the message against the mailbox as it is now.
+      try await waitUntil { (try? await mobile.inbox.presentation?.requireCurrent()) != nil }
+      #expect(mobile.inbox.body != nil && !mobile.inbox.readerFailed)
+    }
+
+    @Test func aRemovedLabelLeavesTheOpenMessageUnread() async throws {
+      let store = Gmail(count: 1)
+      await store.change(["1"], to: ["INBOX", "UNREAD", "Label_1"], event: "labelsAdded")
+      let worker = await store.worker()
+      try await worker.refresh(allowBackfill: { false })
+      let mobile = scene([worker], readOnOpen: ReadOnOpen { _ in .immediately })
+      mobile.navigate(.list(.mailbox(store.scope, folder: "Label_1")))
+      let watch = Task { await mobile.observe() }
+      try await waitUntil { mobile.inbox.snapshot?.rows.count == 1 }
+      let row = try #require(mobile.inbox.snapshot?.rows.first).id
+      mobile.inbox.select(row)
+      try await waitUntil { mobile.inbox.selected?.message.unread == false && !mobile.inbox.saving }
+      mobile.inbox.change(.toggleRead, row)
+      try await waitUntil { await store.state("1").contains("UNREAD") }
+      try await waitUntil { !mobile.inbox.saving }
+      try await listed("Label_1", by: worker)
+      await store.recreate()
+      try await worker.refresh(allowBackfill: { false })
+      try await waitUntil { mobile.destination == .mailbox(store.scope, folder: nil) }
+      watch.cancel()
+      await watch.value
+      let inbox = Task { await mobile.observe() }
+      defer { inbox.cancel() }
+      try await waitUntil { mobile.inbox.selection?.message == "1" && mobile.inbox.body != nil }
+      try await Task.sleep(for: .milliseconds(300))
+      #expect(mobile.inbox.selected?.message.unread == true)
+      #expect(await store.state("1").contains("UNREAD"))
+    }
+
+    @Test func aServerFolderNamedLikeGmailsArchiveIsAFolder() async throws {
+      let store = IMAPFixture()
+      await store.listFolder("ARCHIVED")
+      let worker = MailboxWorker(mailbox: store, profile: "personal")
+      try await worker.refresh(allowBackfill: { false })
+      let mobile = scene([worker])
+      let folder = MailboxDestination.mailbox(store.scope, folder: "ARCHIVED")
+      mobile.navigate(.list(folder))
+      let watch = Task { await mobile.observe() }
+      defer { watch.cancel() }
+      try await waitUntil {
+        mobile.mailboxes.title(folder, catalog: mobile.catalog) == "ARCHIVED"
+      }
+      #expect(mobile.destination == folder)
+      await store.listFolder(nil)
+      try await worker.refresh(allowBackfill: { false })
+      try await waitUntil { mobile.destination == .mailbox(store.scope, folder: nil) }
+    }
+
+    @Test func openingMicrosoftAllMailReadsNothing() async throws {
+      let store = try Outlook()
+      defer { Task { await store.close() } }
+      try await MailboxWorker(mailbox: store, profile: "personal").refresh(
+        allowBackfill: { false })
+      let worker = MailboxWorker(mailbox: store, profile: "personal")
+      let inbox = try await worker.open(profile: "personal")
+      let before = await store.urls.count
+      try await worker.openView(.unified(.all), in: inbox)
+      #expect(await store.urls.count == before)
+    }
+
+    @Test func aRefusedSearchForMicrosoftTrashIsReported() async throws {
+      let store = try Outlook()
+      defer { Task { await store.close() } }
+      try await MailboxWorker(mailbox: store, profile: "personal").refresh(
+        allowBackfill: { false })
+      let worker = MailboxWorker(mailbox: store, profile: "personal")
+      await store.raceRead("mailFolders/") { throw MailboxFailure.unavailable }
+      let mobile = scene([worker])
+      mobile.navigate(.list(.unified(.trash)))
+      let watch = Task { await mobile.observe() }
+      defer { watch.cancel() }
+      try await waitUntil {
+        mobile.inbox.snapshot?.coverage.first?.syncFailure == .unavailable
+      }
+      // A later refresh finds the folder and reads it, without leaving Trash.
+      try await worker.refresh(allowBackfill: { false })
+      try await waitUntil {
+        await worker.published?.views?.first { $0.label == "TRASH" }?.checkpoint != nil
+      }
+      try await waitUntil { mobile.inbox.snapshot?.coverage.first?.folders == ["TRASH"] }
+    }
+
+    @Test(arguments: ["", "is:unread"])
+    func anotherPinKeepsTheOpenPinnedMessage(query: String) async throws {
+      let store = Gmail(count: 2)
+      let worker = await store.worker()
+      try await worker.refresh(allowBackfill: { false })
+      let mobile = scene([worker], readOnOpen: ReadOnOpen { _ in .immediately })
+      let watch = Task { await mobile.observe() }
+      try await waitUntil { mobile.inbox.snapshot?.rows.count == 2 }
+      let rows = try #require(mobile.inbox.snapshot).rows
+      try await mobile.pins.set(rows[0], pinned: true, in: mobile.connections)
+      watch.cancel()
+      await watch.value
+      mobile.navigate(.list(.pins))
+      mobile.query = query
+      let listing = mobile.listing
+      let pinned = Task { await mobile.observe() }
+      defer { pinned.cancel() }
+      try await waitUntil { mobile.inbox.snapshot?.rows.count == 1 }
+      mobile.inbox.select(rows[0].id)
+      // Opening the message reads it. The unread search keeps it listed while it is open.
+      try await waitUntil { mobile.inbox.selected?.message.unread == false }
+      // Another window changes the Pins.
+      try await mobile.pins.set(rows[1], pinned: true, in: mobile.connections)
+      try await waitUntil { mobile.inbox.snapshot?.rows.count == 2 }
+      #expect(mobile.inbox.selection == rows[0].id)
+      // The view starts no new read, which would close the message.
+      #expect(mobile.listing == listing)
+      try await mobile.pins.set(rows[0], pinned: false, in: mobile.connections)
+      try await waitUntil { mobile.inbox.selection == nil }
+      #expect(mobile.inbox.snapshot?.rows.map(\.id) == [rows[1].id])
+    }
+
+    @Test func anUnreadableMailboxKeepsTheOthersFolders() async throws {
+      let locked = Gmail(count: 1), other = Gmail(count: 1)
+      let workers = [await locked.worker(), await other.worker()]
+      for worker in workers { try await worker.refresh(allowBackfill: { false }) }
+      let mobile = scene(workers)
+      mobile.navigate(.list(.mailbox(locked.scope, folder: nil)))
+      await locked.lock(true)
+      await mobile.observe()
+      try #require(mobile.inbox.unavailable)
+      await mobile.readSavedMailboxes()
+      let id = other.scope.connection.id
+      #expect(mobile.mailboxes.unread[id]?["INBOX"] == 1)
+      #expect(mobile.mailboxes.folders[id]?.contains { $0.id == "Label_2" } == true)
+    }
+
+    @Test func choosingAProfileListsItsMailboxesFromTheSamePage() async throws {
+      let workers = [
+        await Gmail(count: 1).worker(),
+        MailboxWorker(mailbox: Gmail(count: 1, profile: "work"), profile: "work"),
+      ]
+      let mobile = scene(workers)
+      mobile.showsMailboxes = true
+      // The Profile menu counts the mail of the Profiles that the window does not list.
+      try await workers[1].refresh(allowBackfill: { false })
+      await mobile.readSavedMailboxes()
+      #expect(mobile.mailboxes.inboxUnread(mobile.connections(in: "work")) == 1)
+      mobile.navigate(.profile("work"))
+      #expect(mobile.showsMailboxes && mobile.allInboxes && mobile.activeProfile == "work")
+      #expect(mobile.profileMailboxes.map(\.worker.scope) == [workers[1].scope])
+      mobile.navigate(.list(.unified(.sent)))
+      #expect(!mobile.showsMailboxes && mobile.destination == .unified(.sent))
+      mobile.showsMailboxes = true
+      mobile.navigate(.search)
+      #expect(!mobile.showsMailboxes && mobile.searching)
+    }
+  }
+#endif

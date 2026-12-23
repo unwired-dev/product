@@ -14,7 +14,7 @@ struct SearchStatus {
   /// The mailboxes that were not searched, or not completely.
   private(set) var notes = [Note]()
   private(set) var canRetry = false
-  /// Names the mailboxes whose servers this search asks.
+  /// Names the view, or the mailboxes, that this search covers.
   let scope: String
   /// Whether saved mail matches.
   let matches: Bool
@@ -32,8 +32,8 @@ struct SearchStatus {
   var hasHeading: Bool { found || !notes.isEmpty }
 
   init(
-    _ snapshot: MailboxProjection, asking: Set<MailboxScope> = [], connections: [InboxConnection],
-    catalog: InterfaceCatalog
+    _ snapshot: MailboxProjection, asking: Set<MailboxScope> = [], in view: String? = nil,
+    connections: [InboxConnection], catalog: InterfaceCatalog
   ) {
     matches = !snapshot.rows.isEmpty
     found = !snapshot.online.isEmpty
@@ -46,7 +46,8 @@ struct SearchStatus {
     #else
       let all = "search.allMailboxes"
     #endif
-    scope = several ? catalog.text(all) : only?.address ?? catalog.text("inbox.allInboxes")
+    scope =
+      view ?? (several ? catalog.text(all) : only?.address ?? catalog.text("inbox.allInboxes"))
     guard asksServers else { return }
     let shown = Set((snapshot.rows + snapshot.online).map(\.id.thread.scope))
     for status in snapshot.coverage {

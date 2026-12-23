@@ -507,7 +507,7 @@ private struct DesktopSettings: View {
           chosenProfile = profile.id
         } label: {
           HStack(spacing: 10) {
-            MacProfileAvatar(name: name, icon: profile.icon, color: profile.color, size: 24)
+            ProfileAvatar(name: name, icon: profile.icon, color: profile.color, size: 24)
             VStack(alignment: .leading, spacing: 2) {
               Text(name)
               Text(profiles.connections(profile.id)).font(.subheadline)
@@ -590,7 +590,7 @@ private struct DesktopSettings: View {
           ForEach(MacProfiles.icons, id: \.self) { each in
             Label(
               catalog.text("profiles.icons." + each),
-              systemImage: MacProfileAvatar.symbols[each] ?? "character"
+              systemImage: ProfileAvatar.symbols[each] ?? "character"
             ).tag(each)
           }
         }.disabled(profiles.saving)

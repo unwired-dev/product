@@ -342,6 +342,10 @@ styles) so the file stays editable.
   The [iPad Signatures toolbar](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=101-56528)
   is an [owner-approved exception](https://github.com/unwired-dev/product/issues/4373#issuecomment-7911672102).
   Its 32.2pt-wide buttons have 4.6pt gaps and retain 44pt of vertical touch reach.
+  In iPad Mailboxes, contiguous list rows have a minimum height of 44pt and share vertical
+  edges. The 8pt dead zone applies between independent controls within a row and between
+  toolbar controls
+  ([iPad Mailboxes: 44pt rows](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3659-202202)).
 
 ## Elevation & Depth
 
@@ -524,6 +528,8 @@ form accessories, keyboards, status bar).
   ([macOS](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=2806-213514)).
   Section headers collapse with a trailing disclosure chevron whose pointer
   hover uses `hover/subtle`; the Settings sidebar turns that off.
+  On iPad, rows, headers and the Profile Switcher are at least 44pt tall and grow with
+  Dynamic Type. Use the iPad variant instead of scaling a 28pt Mac row.
 - **Profile Switcher / Profile Menu:** monogram, Mail Profile name and chevron.
   The menu lists Mail Profiles with their Mailbox Connections, unread counts and
   a checkmark, then New Profile… and Manage Profiles…, which opens
@@ -1067,6 +1073,26 @@ decides for what cannot be customized in a provided control:
     window's bottom.
   - The iPhone's inset sheet scales its content to 386/402 of its width, as in Swift Generate a
     Draft prompt below.
+- **Swift Mailboxes:** iPhone's page and iPad's sidebar
+  ([#845](https://github.com/unwired-dev/product/issues/845)) leave out what the Swift client
+  does not have yet: Snoozed ([#851](https://github.com/unwired-dev/product/issues/851)), Edit
+  ([#2106](https://github.com/unwired-dev/product/issues/2106)), Saved Searches
+  ([#847](https://github.com/unwired-dev/product/issues/847)), and the Profile menu's New Profile…
+  and Manage Profiles…, because Settings › Profiles only lists them. SwiftUI's `Menu` keeps the
+  system's anchor over the switcher, size, corner radius, text weight, leading checkmark and image,
+  and secondary color, also for Needs sign-in; the frames
+  ([iPhone](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=716-213696),
+  [iPad](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=716-93388)) hang it below the
+  switcher with the monogram trailing. A Unified Mailbox does not yet name the
+  connections it leaves out ([#4570](https://github.com/unwired-dev/product/issues/4570)). Drafts has no
+  badge, because the Swift clients do not yet count the Drafts that need attention. The system's
+  navigation bar places iPhone's Settings button 4pt and its Large Title 17pt higher than the frames
+  and draws the gear at its own size, and once the list scrolls its inline title 4pt higher. On
+  iPhone and in the iPad panel, the scrolled bar ends in the hairline of the system's scroll edge
+  effect, #DFDFDF in Light and about #282828 in Dark, where the frames draw a 4–5pt glass rim. The
+  soft effect has no hairline, but shows the rows through the bar. At the largest text sizes the
+  iPad panel's text stops at the system's third accessibility step, 36pt in 51pt rows where the
+  frames draw 35pt in 50pt rows, and its counts at the second, 30pt for the frames' 27pt.
 - **iPhone Settings Row symbols:** the frames resize each row's symbol instance
   into the same 22.5 × 16.3pt box, stretching it wider and shorter than its
   artwork (`at` 19 × 19.5pt, `bell` 18 × 19pt). The app keeps the symbols'
@@ -1074,7 +1100,9 @@ decides for what cannot be customized in a provided control:
   16pt height, and runs up to about 5pt narrower
   ([#2783](https://github.com/unwired-dev/product/issues/2783)). Mailboxes'
   rows are Settings Rows too, such as a Saved Search's `magnifyingglass`
-  ([#3907](https://github.com/unwired-dev/product/issues/3907)).
+  ([#3907](https://github.com/unwired-dev/product/issues/3907)). There the frames also draw
+  the `pin` about 3pt shorter than the app and the `archivebox` about 3pt taller
+  ([#845](https://github.com/unwired-dev/product/issues/845)).
 - **Mac quiet push buttons:** AppKit draws a quiet push button's bezel, such as
   Try Again and Close on a Writing tools card, with a slightly stronger tint than the frames'
   `fill/quiet` (#E8DCD8 for #EEE2DE on the Light on-device surface, #493430 for
@@ -1341,8 +1369,7 @@ app follows under the issue named:
 - **Recovery Key:** the Mac has Copy and Print… (#2807) and leaves out Save to
   Passwords…: macOS offers no public way to save a secret that is not a website
   login. iPhone and iPad have Copy and Save to Files (#2616).
-- **Copy:** one name per action, Spam and Thread wait for #2083. The iPhone
-  heading's "All read" waits for #2068.
+- **Copy:** one name per action, Spam and Thread wait for #2083.
 - **Reader loading:** the reader's states for a message that is loading, failed
   or unavailable wait for #2091.
 - **Blocked Send:** the reason beside Send, and the Attachment Chip's Importing

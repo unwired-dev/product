@@ -20,6 +20,9 @@ public nonisolated enum MailRadius {
   public static let card: CGFloat = 10
   public static let menu: CGFloat = 12
   public static let window: CGFloat = 16
+  /// iPhone's Mailboxes groups, and the Profile Switcher above them.
+  public static let mailboxGroup: CGFloat = 22
+  public static let profileSwitcher: CGFloat = 14
 }
 
 public nonisolated enum MailScale {

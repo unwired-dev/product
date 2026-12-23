@@ -464,7 +464,7 @@ private let receipt = (from: "Blue Fern <orders@bluefern.example>", subject: "Yo
       account: worker.scope.account, profile: "personal", workers: [worker])
     let (shown, sink) = AsyncStream.makeStream(of: MailboxProjection.self)
     let observing = Task {
-      try await window.observe(view, pins: [pin], openResult: { nil }) { projection, _ in
+      try await window.observe(view, pins: { [pin] }, openResult: { nil }) { projection, _ in
         sink.yield(projection)
       }
     }

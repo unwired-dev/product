@@ -100,6 +100,7 @@ func mailColorsMatchTheSharedTheme(scheme: ColorScheme) throws {
   let corners: KeyValuePairs = [
     "control": MailRadius.control, "row": MailRadius.row, "card": MailRadius.card,
     "menu": MailRadius.menu, "window": MailRadius.window,
+    "mailboxGroup": MailRadius.mailboxGroup, "profileSwitcher": MailRadius.profileSwitcher,
   ]
   for (name, value) in corners { #expect(radius[name] == value, "radius.\(name)") }
   let source = try String(contentsOf: theme, encoding: .utf8)
