@@ -31,6 +31,9 @@ package actor WindowUndo {
     for worker in workers.values { Task { [id] in await worker.forgetUndo(of: id) } }
   }
 
+  /// The worker drops this window's receipts with it, whichever of them Undo still offers.
+  func follow(_ worker: MailboxWorker) { workers[worker.scope] = worker }
+
   /// The mailboxes of the change that Undo reverses.
   var scopes: Set<MailboxScope> {
     var scopes = Set(receipts.keys)
@@ -47,7 +50,6 @@ package actor WindowUndo {
   }
 
   func finish(_ change: UUID, _ receipts: [MailboxScope: Receipt]) {
-    for receipt in receipts.values { workers[receipt.worker.scope] = receipt.worker }
     if self.change == change { self.receipts = receipts }
   }
 
@@ -57,11 +59,18 @@ package actor WindowUndo {
 
   /// Between two searches the window has no coordinator to report a removed device.
   package func offered() async -> Bool {
-    let account = scopes.first?.account
-    do { return try await permitted() } catch {
+    let account = scopes.first?.account, moved = moved
+    do {
+      if try await permitted() { return true }
+      // A move into another connection only says that it can't be undone, not why.
+      if let moved {
+        _ = try await moved.source.read()
+        _ = try await moved.target.read()
+      }
+    } catch MailboxFailure.deviceRevoked {
       if let account { await SearchCoordinator.revokeWindows(of: account) }
-      return false
-    }
+    } catch {}
+    return false
   }
 
   /// Throws only when this device was removed.
@@ -98,7 +107,8 @@ package actor WindowUndo {
     if let moved {
       try await moved.source.undoTransfer(moved.id)
       if self.moved?.id == moved.id { self.moved = nil }
-      try await send([moved.source, moved.target].filter { !refreshed.contains($0.scope) })
+      outcome.failures = try await Self.send(
+        [moved.source, moved.target].filter { !refreshed.contains($0.scope) })
       outcome.changed = 1
       return outcome
     }
@@ -113,17 +123,20 @@ package actor WindowUndo {
       } catch { outcome.failures[scope] = error as? MailboxFailure ?? .unavailable }
     }
     outcome.hasUndo = !receipts.isEmpty
-    try await send(undone.filter { !refreshed.contains($0.scope) })
+    let failures = try await Self.send(undone.filter { !refreshed.contains($0.scope) })
+    outcome.failures.merge(failures) { first, _ in first }
     return outcome
   }
 
-  /// Sends what Undo queued in mailboxes this window doesn't refresh. A failure waits in the
-  /// mailbox's queue for its next refresh.
-  private func send(_ workers: [MailboxWorker]) async throws {
+  /// Sends changes saved in mailboxes no list refreshes for them. One that fails waits in its
+  /// mailbox's queue for the next refresh.
+  static func send(_ workers: [MailboxWorker]) async throws -> [MailboxScope: MailboxFailure] {
+    var failures = [MailboxScope: MailboxFailure]()
     for worker in workers {
       do { try await worker.reconnect() } catch MailboxFailure.deviceRevoked {
         throw MailboxFailure.deviceRevoked
-      } catch {}
+      } catch { failures[worker.scope] = error as? MailboxFailure ?? .unavailable }
     }
+    return failures
   }
 }

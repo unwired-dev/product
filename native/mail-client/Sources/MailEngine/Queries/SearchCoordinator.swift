@@ -163,6 +163,7 @@ public actor SearchCoordinator {
       await Windows.shared.add(self)
       try check(token)
     }
+    await latest.follow(worker)
     let inbox = try await worker.open(profile: profile, undo: latest)
     do { try check(token) } catch { await worker.close(inbox); throw error }
     if let existing = sources[worker.scope] {
@@ -1096,6 +1097,12 @@ extension SearchCoordinator {
     } catch MailboxFailure.deviceRevoked {
       throw await revoke()
     }
+  }
+
+  /// Sends a change that was saved after a search had replaced this window's list. The mailbox
+  /// reports a refusal to the new list.
+  package func sendAfterClosing() async {
+    do { _ = try await WindowUndo.send(workers) } catch { _ = await revoke() }
   }
 
   /// Sends queued changes, unless `sending` says an attempt just did, and opens mailboxes that

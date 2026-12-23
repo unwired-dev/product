@@ -1,7 +1,6 @@
 import Foundation
 import MailDomain
 import SwiftUI
-import Synchronization
 import Testing
 
 @testable import MailEngine
@@ -90,8 +89,7 @@ import Testing
       let inbox = try open(try await mailbox())
       let watch = Watch(inbox)
       try await archive("2", in: inbox)
-      let content = NSHostingView(
-        rootView: inbox.changeToast(colors: MailColors(scheme: .light)).frame(width: 340))
+      let content = NSHostingView(rootView: Toast(inbox: inbox).frame(width: 340))
       let window = NSWindow(
         contentRect: NSRect(origin: .zero, size: content.fittingSize), styleMask: [.titled],
         backing: .buffered, defer: false)
@@ -99,7 +97,12 @@ import Testing
       defer { window.close() }
       window.contentView = content
       window.orderFront(nil)
-      content.layoutSubtreeIfNeeded()
+      func picture() throws -> Data? {
+        content.layoutSubtreeIfNeeded()
+        let image = try #require(content.bitmapImageRepForCachingDisplay(in: content.bounds))
+        content.cacheDisplay(in: content.bounds, to: image)
+        return image.tiffRepresentation
+      }
       // Only the button takes a click.
       func click(while offered: () -> Bool) throws {
         for x in stride(from: 4, to: content.bounds.width, by: 12) where offered() {
@@ -115,11 +118,14 @@ import Testing
         }
       }
       // The toast stays while the edited search opens, and Undo waits for it.
+      let offered = try picture()
       inbox.search("lena")
       #expect(inbox.showsToast && !inbox.allows(.undo))
+      try await waitUntil { try picture() != offered }
       try click { true }
       try await watch.search("lena ")
       #expect(inbox.allows(.undo))
+      try await waitUntil { try picture() == offered }
       #expect(await gmail.effects == 1)
       try click { inbox.allows(.undo) }
       try await waitUntil { await gmail.state("2").contains("INBOX") }
@@ -131,24 +137,76 @@ import Testing
       let inbox = try open(try await mailbox())
       let watch = Watch(inbox)
       try await waitUntil { inbox.model.snapshot != nil }
-      let (sending, sent) = AsyncStream.makeStream(of: Void.self)
-      let (gate, release) = AsyncStream.makeStream(of: Void.self)
-      defer { release.finish() }
-      await gmail.duringWrite {
-        sent.finish()
-        for await _ in gate {}
-      }
+      let write = Gate()
+      defer { write.open() }
+      await gmail.duringWrite { try? await write.hold() }
       inbox.model.select(inbox.model.snapshot?.rows.first?.id)
       inbox.model.change(.trash, try #require(inbox.selectedID))
-      for await _ in sending {}
+      await write.entered()
       #expect(!inbox.allows(.undo))
       try await watch.search("lena")
       #expect(inbox.allows(.undo) && inbox.model.lastChange == .trash)
-      release.finish()
+      write.open()
       try await waitUntil { await gmail.state("2").contains("TRASH") }
       inbox.run(.undo)
       try await waitUntil { await gmail.state("2").contains("INBOX") }
       #expect(await !gmail.state("2").contains("TRASH"))
+    }
+
+    // SwiftUI follows the inbox to a new search only from inside a view.
+    private struct Toast: View {
+      let inbox: MacInbox
+      var body: some View { inbox.changeToast(colors: MailColors(scheme: .light)) }
+    }
+
+    private func holdNextSave() async -> Gate {
+      let gate = Gate()
+      await gmail.duringCommit { try? await gate.hold() }
+      return gate
+    }
+
+    // The list that asked for the Undo is gone, and the new one only reads saved mail.
+    @Test func aSearchDuringTheUndoStillSendsIt() async throws {
+      let inbox = try open(try await mailbox())
+      let watch = Watch(inbox)
+      try await archive("2", in: inbox)
+      try await watch.search("lena")
+      let save = await holdNextSave()
+      defer { save.open() }
+      inbox.run(.undo)
+      await save.entered()
+      try await watch.search("")
+      save.open()
+      try await waitUntil { await gmail.state("2").contains("INBOX") }
+      try await waitUntil { ids(inbox) == ["2", "1"] && !inbox.showsToast }
+    }
+
+    @Test func aSlowCheckOfTheFirstArchiveKeepsTheSecondsUndo() async throws {
+      let home = try await mailbox().worker
+      let last = InboxModel.LastChange()
+      let window = try SearchCoordinator(
+        account: home.scope.account, profile: "personal", workers: [home], peers: [],
+        undo: last.undo)
+      func archive(_ id: String) async throws {
+        let rows = try await window.project(.inboxes).rows
+        try await window.select([try #require(rows.first { $0.message.id == id }).id])
+        #expect(try await window.apply(.archive).hasUndo)
+      }
+      try await archive("1")
+      let gate = Gate()
+      defer { gate.open() }
+      await gmail.beforeRead { [gmail] in
+        await gmail.beforeRead(nil)
+        try? await gate.hold()
+      }
+      let slow = Task { await last.check() }
+      await gate.entered()
+      try await archive("2")
+      await last.check()
+      #expect(last.undoable)
+      gate.open()
+      await slow.value
+      #expect(last.undoable)
     }
 
     // Saving the first change after a second one would leave Undo with neither.
@@ -157,20 +215,16 @@ import Testing
       let watch = Watch(inbox)
       try await waitUntil { inbox.model.snapshot != nil }
       let first = try #require(inbox.model.snapshot?.rows.first { $0.message.id == "1" })
-      let (saving, saves) = AsyncStream.makeStream(of: Void.self)
-      let (gate, release) = AsyncStream.makeStream(of: Void.self)
-      defer { release.finish() }
-      await gmail.duringCommit {
-        saves.finish()
-        for await _ in gate {}
-      }
+      let save = await holdNextSave()
+      defer { save.open() }
       inbox.model.change(.archive, first.id)
-      for await _ in saving {}
+      await save.entered()
       try await watch.search("lena")
       inbox.model.select(inbox.model.snapshot?.rows.first?.id)
       #expect(inbox.selectedMessage?.id == "2" && !inbox.allows(.archive) && !inbox.showsToast)
-      release.finish()
+      save.open()
       try await waitUntil { inbox.allows(.undo) && inbox.allows(.archive) }
+      try await waitUntil { await !gmail.state("1").contains("INBOX") }
       inbox.run(.archive)
       try await waitUntil { await !gmail.state("2").contains("INBOX") && inbox.allows(.undo) }
       inbox.run(.undo)
@@ -305,8 +359,13 @@ import Testing
       observing.cancel()
       observing = Task { await scene.observe() }
       try await waitUntil { scene.inbox.loadedQuery == "" && scene.inbox.canUndo }
+      // The list doesn't show that mailbox, so only the window can say the restore still waits.
+      await provider.failWrites(1)
       scene.inbox.restore()
-      try await waitUntil { await provider.state("3").contains("INBOX") }
+      try await waitUntil { scene.inbox.otherFailure }
+      #expect(await !provider.state("3").contains("INBOX"))
+      try await away.worker.reconnect()
+      #expect(await provider.state("3").contains("INBOX"))
     }
   }
 #endif

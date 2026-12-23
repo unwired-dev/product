@@ -225,6 +225,26 @@ private func firstRow(_ worker: MailboxWorker) async throws -> (
   #expect(await gmail.state("1").contains("INBOX"))
 }
 
+// Whether a move can be undone may be the first read to find that this device was removed.
+@Test func movesUndoFindsTheRemovedDevice() async throws {
+  let (gmail, source, _, target) = try await connections()
+  let undo = WindowUndo()
+  let window = try SearchCoordinator(
+    account: source.scope.account, profile: "personal", workers: [source], peers: [target],
+    undo: undo)
+  let other = try SearchCoordinator(
+    account: source.scope.account, profile: "personal", workers: [target])
+  _ = try await other.project(.inboxes)
+  try await window.select([try #require(try await window.project(.inboxes).rows.first).id])
+  let targets = await window.moveTargets()
+  _ = try await window.move(to: try #require(targets.first { $0.folder == "Saved" }))
+  await window.close()
+  #expect(await undo.offered())
+  await gmail.removeDevice()
+  #expect(await !undo.offered())
+  await #expect(throws: MailboxFailure.deviceRevoked) { try await other.project(.inboxes) }
+}
+
 // Undo in a window that does not list the destination still trashes the copy at once.
 @Test func mailboxWindowUndoTrashesThePeerCopy() async throws {
   let (gmail, source, icloud, target) = try await connections()

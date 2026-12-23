@@ -52,16 +52,21 @@ import Observation
   /// The last change and whether Undo reverses it. An edited search keeps them.
   @Observable final class LastChange {
     fileprivate(set) var action = SearchCoordinator.Action.archive
-    fileprivate var undoable = false
-    @ObservationIgnored fileprivate let undo = WindowUndo()
+    fileprivate(set) var undoable = false
+    @ObservationIgnored let undo = WindowUndo()
 
     // From the command until the mailbox has saved it. A search meanwhile must not make a second
     // change, which the first would then replace.
     fileprivate var changing = false
 
-    fileprivate func check() async {
+    @ObservationIgnored private var checks = 0
+
+    /// A check that a later one overtakes can have read the mailbox before the latest change.
+    func check() async {
+      checks += 1
+      let check = checks
       let ready = await undo.offered()
-      if !changing { undoable = ready }
+      if !changing && check == checks { undoable = ready }
     }
   }
   private var last = LastChange()
@@ -693,14 +698,19 @@ import Observation
         let applied = outcome.changed > 0 ? action : nil
         if let applied { last.action = applied }
         await last.check()
-        guard self.window === window else { return }
-        if let applied {
-          if applied == .restore { confirmRestore() }
-          then?()
+        if self.window === window {
+          if let applied {
+            if applied == .restore { confirmRestore() }
+            then?()
+          }
+          failures = Set(outcome.failures.keys)
+          await refresh(window)
         }
-        failures = Set(outcome.failures.keys)
-        await refresh(window)
-        if self.window === window { await window.settleActions(in: scope) }
+        if self.window === window {
+          await window.settleActions(in: scope)
+        } else {
+          await window.sendAfterClosing()
+        }
       } catch {
         last.changing = false
         await last.check()
