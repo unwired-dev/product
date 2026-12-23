@@ -83,7 +83,9 @@ public final class GmailWaits: Sendable {
 
   /// Ends the waits without a time that Gmail named, because the Inbox closed.
   public func close() {
-    waits.withLock { waits in waits = waits.filter { $0.value.pause?.until != nil } }
+    waits.withLock { waits in
+      waits = waits.mapValues { $0.pause?.until != nil ? $0 : Wait(limits: $0.limits) }
+    }
   }
 
   /// Ends the waits of connections that were removed or need authorization again.

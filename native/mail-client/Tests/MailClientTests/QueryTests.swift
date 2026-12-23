@@ -757,6 +757,8 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   closed.close()
   #expect(!closed.paused(in: scope.account))
   closed.pause(scope, until: start + 60_000, at: start)
+  // Closing keeps the count that the status names.
+  #expect(closed[scope].limits.count == 2)
   closed.close()
   #expect(closed.connections(in: scope.account) == [scope.connection.id])
   DispatchQueue.concurrentPerform(iterations: 10_000) { index in

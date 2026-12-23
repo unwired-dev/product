@@ -1815,7 +1815,9 @@ extension MailboxWorker {
       try await selectView(label, in: inbox)
     else { return }
     if automatic {
-      guard syncFailure == nil, try await needsReading(label) else { return }
+      guard reportedFailure == nil, !paused, failedFolders.isEmpty,
+        try await needsReading(label)
+      else { return }
     }
     // One synchronization at a time. A refresh already under way may have passed its views.
     for pass in 0...1 {

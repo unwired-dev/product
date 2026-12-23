@@ -47,17 +47,38 @@
     }
 
     // Another mailbox's Try Again can replace the runtime, and each window then opens its view again.
-    @Test(arguments: [429, 503]) func reopenedLabelLeavesAFailedMailboxAlone(status: Int)
-      async throws
-    {
-      let store = Gmail(count: 1)
+    enum Problem: CaseIterable { case limit, inbox, label, history, page }
+
+    @Test(arguments: Problem.allCases) func reopenedLabelLeavesAFailedMailboxAlone(
+      _ problem: Problem
+    ) async throws {
+      let store = Gmail(count: 150)
       let worker = MailboxWorker(mailbox: store, profile: "personal", now: { 0 })
       try await worker.refresh(allowBackfill: { false })
-      await store.failLabels(.init(status: status, body: ""))
-      await #expect(throws: MailboxFailure.self) { try await worker.refresh() }
-      await store.failLabels(nil)
-      let reads = await store.labelReads
       let id = worker.scope.connection.id
+      switch problem {
+      case .limit, .inbox:
+        await store.failLabels(.init(status: problem == .limit ? 429 : 503, body: ""))
+        await #expect(throws: MailboxFailure.self) { try await worker.refresh() }
+        await store.failLabels(nil)
+      case .label:
+        await store.failListing("Label_2")
+        let window = try window(worker, folder: "Label_2")
+        let watch = Task { await window.observe() }
+        try await waitUntil { window.failedFolders[id] == ["Label_2"] }
+        watch.cancel()
+        await watch.value
+        await store.failListing(nil)
+      case .history:
+        await store.failPage(.init(status: 503, body: ""))
+        await #expect(throws: MailboxFailure.unavailable) { try await worker.backfillStep() }
+      case .page:
+        // An expired page pauses history without a failure.
+        #expect(try await worker.backfillStep())
+        await store.failPage(.init(status: 400, body: ""))
+        #expect(try await !worker.backfillStep())
+      }
+      let reads = await store.labelReads
       let inbox = try #require(
         MacInbox(
           profile: "personal", connections: [InboxConnection(address: "a", worker: worker) {}],
