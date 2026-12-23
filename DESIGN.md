@@ -606,6 +606,16 @@ form accessories, keyboards, status bar).
   bar scrolls with a spring (response 0.5 s, no bounce). A finger that lets go in
   between goes on to the nearer end; on Mac the page stays where it stops. With Reduce
   Motion, the bar and the reply cross-fade in 0.2 s.
+  A close button named Dismiss Reply sits beside Not sent and in the bar
+  ([iPhone](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3760-163626),
+  [iPad](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3758-148154),
+  [Mac](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3758-146694)),
+  also where older frames do not draw it. In the iPhone bar it takes the place of the
+  arrow; the words still go to the reply. An untouched reply leaves at once, the Thread
+  closes up, a toast offers Undo, and the reply does not return for the same message.
+  An edited reply is a Draft, so the button first asks the composer's
+  [Close question](docs/drafts.md#saving): Delete Draft or Save Draft on iPhone and
+  iPad; Save, Don't Save or Cancel on Mac.
 - **Banners:** Translation, Remote Content and Authorization Needed use the quiet
   fill and 10pt radius. Stack actions below the message. Wrap for localization
   and larger type rather than clipping, shrinking targets or hiding consent
