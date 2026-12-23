@@ -591,16 +591,16 @@ form accessories, keyboards, status bar).
   the first change saves it as a Draft and marks it Draft. The field holds "Prepared
   with Private Cloud" with the `cloud` symbol, Expand, which opens the full composer
   with the same text, and Send. A missing fact is a bracketed blank that a tap or click
-  selects. Send is available only once the whole reply shows and every blank is
-  filled. A reply taller than the reader keeps Send unavailable and is
-  sent from the full composer, through Expand. When the reply starts below the edge, a Reply ready bar shows its first
-  words and goes to it. The bar has no Send. On iPhone it takes the place of Reply
-  and New Message.
+  selects, and Send waits until every blank is filled. A reply taller than the reader
+  scrolls with the Thread, with Send at its end. When the reply starts below the edge,
+  a Reply ready bar shows its first words and goes to it. The bar has no Send. On
+  iPhone it takes the place of Reply and New Message.
   The bar turns into the reply as the Thread scrolls
   ([iPhone](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3734-24274),
   [iPad](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3735-15862),
   [Mac](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3735-26745)):
-  only the scroll position drives the change, so it runs backward too. Activating the
+  only the scroll position drives the change, so it runs backward too. Send works from
+  the end of the change, when the bar has become the reply. Activating the
   bar scrolls with a spring (response 0.5 s, no bounce). A finger that lets go in
   between goes on to the nearer end; on Mac the page stays where it stops. With Reduce
   Motion, the bar and the reply cross-fade in 0.2 s.
