@@ -254,6 +254,8 @@
       return gmail ? scope : nil
     }
     private var pending: MacPlace.Selection?
+    // The place that a window opened with, until a person chooses another view.
+    private var reopened: Bool
     private(set) var model: InboxModel
     // A search replaces the list and its model, but the window already spoke these states.
     @ObservationIgnored var announcedRecoveries = [BlockedChange.ID: String]()
@@ -485,6 +487,7 @@
         }
       }
       destination = start
+      reopened = place != nil
       let opened = items.first { $0.id == start.scope } ?? items[0]
       model = InboxModel(
         workers: opened.workers, assistance: opened.assistance, readOnOpen: opened.readOnOpen,
@@ -581,7 +584,7 @@
       }
       await current.observe(
         profile: profile, view: view, pins: pins ?? [], query: text,
-        initialPages: pending?.pages ?? 0, observeRecovery: true
+        initialPages: pending?.pages ?? 0, observeRecovery: true, automatic: reopened
       ) { [weak self] value in
         // A replaced model's last projection belongs to the view it showed.
         guard let self, model === current else { return nil }
@@ -649,6 +652,7 @@
 
     private func reload(keepingPending: Bool = false) {
       if !keepingPending { pending = nil }
+      reopened = false
       // Leaving the view forgets its summary before the next render.
       model.dismissAssistance()
       // A delayed provider refusal belongs to this window even after a search edit.

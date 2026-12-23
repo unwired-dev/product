@@ -532,12 +532,13 @@ struct InboxFilter: Equatable {
     Task { try? await composer.session.checkpoint() }
   }
 
-  public func retire() {
+  /// Returns an open composer's last text for the account's next runtime.
+  @discardableResult public func retire() -> UnsavedDraft? {
     retired = true
     cancelReveal()
-    composer?.tearDown()
     pending = nil
     inbox.select(nil)
+    return composer?.retire()
   }
 
   func restore(mailbox: String?, message: String?, unifiedProfile: String? = nil) {

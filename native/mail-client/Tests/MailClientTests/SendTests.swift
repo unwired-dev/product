@@ -1394,6 +1394,26 @@ func graphEditDiscardsOnlyKnownUnsentPreparation(uncertain: Bool) async throws {
   #expect(vault.submissions == [entry.message] && releases == 2)
 }
 
+// Another mailbox's attempt can replace the runtime while a person writes.
+@Test @MainActor func aReplacedSceneKeepsTheComposersText() async throws {
+  let vault = DeliveryFixture()
+  let worker = MailboxWorker(mailbox: vault.server, profile: "personal")
+  let scene = MobileScene(
+    connections: [InboxConnection(address: "from@example.org", worker: worker) {}],
+    drafts: DraftRepository(vault), outbox: vault.reopen(), catalog: InterfaceCatalog())
+  scene.open()
+  try await waitUntil { scene.composer != nil }
+  let composer = try #require(scene.composer)
+  composer.edit { $0.subject = "Lunch" }
+  composer.editor.mount()
+  composer.editor.view.string = "Last input"
+  let unsaved = try #require(scene.retire())
+  let next = DraftRepository(vault)
+  next.adopt([unsaved])
+  let offered = try await next.recovered(profile: "personal")
+  #expect(offered.map(\.subject) == ["Lunch"] && offered.map(\.body.text) == ["Last input"])
+}
+
 @Test(.timeLimit(.minutes(1))) @MainActor
 func verifiedAliasReachesSendingIdentitiesAndFromAndOutlivesOtherReads() async throws {
   let vault = DeliveryFixture()

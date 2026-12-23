@@ -46,6 +46,37 @@
       #expect(Set(asked) == Set(workers.map(\.scope)))
     }
 
+    // Another mailbox's Try Again can replace the runtime, and each window then opens its view again.
+    @Test(arguments: [429, 503]) func reopenedLabelLeavesAFailedMailboxAlone(status: Int)
+      async throws
+    {
+      let store = Gmail(count: 1)
+      let worker = MailboxWorker(mailbox: store, profile: "personal", now: { 0 })
+      try await worker.refresh(allowBackfill: { false })
+      await store.failLabels(.init(status: status, body: ""))
+      await #expect(throws: MailboxFailure.self) { try await worker.refresh() }
+      await store.failLabels(nil)
+      let reads = await store.labelReads
+      let id = worker.scope.connection.id
+      let inbox = try #require(
+        MacInbox(
+          profile: "personal", connections: [InboxConnection(address: "a", worker: worker) {}],
+          restoring: MacPlace(
+            profile: "personal", view: .init(mailbox: id, folder: "Label_2"), selected: nil)))
+      let watch = Task { await inbox.observe() }
+      try await waitUntil { try await worker.read().1.views?.first?.label == "Label_2" }
+      try await Task.sleep(for: .milliseconds(200))
+      #expect(await store.labelReads == reads)
+
+      // A person who opens it asks Gmail at once.
+      watch.cancel()
+      inbox.go(.allInboxes)
+      inbox.go(.mailbox(worker.scope, folder: "Label_2"))
+      let opened = Task { await inbox.observe() }
+      defer { opened.cancel() }
+      try await waitUntil { await store.labelReads > reads }
+    }
+
     @Test func gmailLabelSavesItsViewAndCountsIt() async throws {
       let store = Gmail(count: 2)
       // Outside the Inbox and before the first listing, so only the label's own listing finds it.

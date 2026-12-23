@@ -677,7 +677,7 @@ extension SearchCoordinator {
 
   package func observe(
     _ view: MailboxSelection, pins: Set<MailboxProjection.PinID>, query: String = "",
-    initialPages: Int = 0, observeRecovery: Bool = false,
+    initialPages: Int = 0, observeRecovery: Bool = false, automatic: Bool = false,
     openResult: @MainActor @Sendable () -> MailboxProjection.ID?,
     show: @MainActor @Sendable (MailboxProjection, Bool) -> Void
   ) async throws {
@@ -782,7 +782,9 @@ extension SearchCoordinator {
           // Saved rows show first. The provider read commits, and its snapshots list it here. A
           // failed read marks the folder in the coverage.
           if case .folder(_, let name) = view {
-            group.addTask { try? await source.worker.openView(name, in: inbox) }
+            group.addTask {
+              try? await source.worker.openView(name, in: inbox, automatic: automatic)
+            }
           }
           continue
         case .rescan(let scope):

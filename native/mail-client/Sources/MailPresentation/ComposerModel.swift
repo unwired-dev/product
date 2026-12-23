@@ -444,19 +444,17 @@ import UniformTypeIdentifiers
     question = false
     onKeepEditing?()
   }
-  #if os(macOS)
-    /// Tear down while the editor is still mounted, and return its last native text.
-    public func retire() -> UnsavedDraft? {
-      guard !closed, !detached else { return nil }
-      var value = draft
-      if let text = editor.finalText, let body = try? value.body.editing(text), body != value.body {
-        value.body = body
-        value.updatedAt = Date.now.timeIntervalSince1970 * 1000
-      }
-      tearDown()
-      return session.retire(value)
+  /// Tear down while the editor is still mounted, and return its last native text.
+  public func retire() -> UnsavedDraft? {
+    guard !closed, !detached else { return nil }
+    var value = draft
+    if let text = editor.finalText, let body = try? value.body.editing(text), body != value.body {
+      value.body = body
+      value.updatedAt = Date.now.timeIntervalSince1970 * 1000
     }
-  #endif
+    tearDown()
+    return session.retire(value)
+  }
 
   public func tearDown() {
     retryHandoff = nil

@@ -1807,19 +1807,30 @@ extension MailboxWorker {
   }
 
   /// Saves an opened Gmail label's or Microsoft folder's view and reads it from the provider, as
-  /// the React Native client's `openView` does. Later synchronizations keep it current.
-  func openView(_ label: String, in inbox: Inbox) async throws {
+  /// the React Native client's `openView` does. Later synchronizations keep it current. An
+  /// `automatic` opening, which no person asked for, reads only a view that was not read
+  /// yet, and leaves a mailbox that failed or waits alone.
+  func openView(_ label: String, in inbox: Inbox, automatic: Bool = false) async throws {
     guard readsOpenedViews, imap == nil, label != "INBOX",
       try await selectView(label, in: inbox)
     else { return }
+    if automatic {
+      guard syncFailure == nil, try await needsReading(label) else { return }
+    }
     // One synchronization at a time. A refresh already under way may have passed its views.
     for pass in 0...1 {
-      try await reads.refresh(joining: pass == 0) { try await self.synchronize() }
-      guard !failedFolders.contains(label),
-        let view = try await read(displayOnly: true).1.views?.first(where: { $0.label == label }),
-        view.listing != nil || (graph != nil && view.checkpoint == nil)
-      else { return }
+      try await reads.refresh(joining: pass == 0) {
+        try await self.checkGmailLimit(automatic: automatic)
+        try await self.synchronize()
+      }
+      guard !failedFolders.contains(label), try await needsReading(label) else { return }
     }
+  }
+
+  private func needsReading(_ label: String) async throws -> Bool {
+    let views = try await read(displayOnly: true).1.views
+    guard let view = views?.first(where: { $0.label == label }) else { return false }
+    return view.listing != nil || (graph != nil && view.checkpoint == nil)
   }
 
   public func search(_ query: String, in inbox: Inbox) async throws -> [Row] {

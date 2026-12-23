@@ -190,6 +190,8 @@
     @Environment(\.scenePhase) private var phase
     #if REGISTRATION
       @State private var unavailable = false
+      // Text from a composer that a replaced runtime closed. The next one offers it again.
+      @State private var unsaved = [UnsavedDraft]()
       private let session = ApplicationSession.shared
       private var catalog: InterfaceCatalog { session.catalog }
       private var installation: MobileInstallation { session.mobile }
@@ -450,10 +452,18 @@
       #if REGISTRATION
         if scene != nil { pending = nil }
         let previous = scene
-        scene?.retire()
+        if let draft = scene?.retire() { unsaved.append(draft) }
         scene = nil
         unavailable = false
-        guard let runtime = installation.runtime else { return }
+        guard let runtime = installation.runtime else {
+          switch installation.state {
+          case .signedOut, .interrupted, .removing: unsaved = []
+          default: break
+          }
+          return
+        }
+        runtime.drafts.adopt(unsaved)
+        unsaved = []
         do {
           guard let adapter = session.adapter, case .account(let active) = installation.state,
             let reading = session.markReadSettings(for: active.account)
