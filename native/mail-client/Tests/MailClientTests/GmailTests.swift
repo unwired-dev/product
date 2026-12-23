@@ -163,6 +163,8 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
   func advanceDuringPaging(_ count: Int) { advances = count }
   private var locked = false
   func lock(_ value: Bool) { locked = value }
+  private var deviceRemoved = false
+  func removeDevice() { deviceRemoved = true }
   private var filesLost = false
   func loseFiles(_ value: Bool) { filesLost = value }
   private var superseded: MailboxDocument?
@@ -178,6 +180,7 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
   private func stored() throws(MailboxFailure) -> MailboxDocument {
     if Task.isCancelled { throw .cancelled }
     mailboxReads += 1
+    guard !deviceRemoved else { throw .deviceRevoked }
     guard !locked else { throw .locked }
     if let superseded { self.superseded = nil; return superseded }
     return MailboxDocument(

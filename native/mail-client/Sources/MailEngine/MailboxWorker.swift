@@ -312,7 +312,11 @@ public actor MailboxWorker {
     if takesCopies && transferPeer { TransferPeers.shared.add(self) }
   }
 
-  public func open(profile: String, undo: WindowUndo? = nil) async throws -> Inbox {
+  public func open(profile: String) async throws -> Inbox {
+    try await open(profile: profile, undo: nil)
+  }
+
+  func open(profile: String, undo: WindowUndo?) async throws -> Inbox {
     guard profile == owner.profile else { throw MailboxFailure.invalidated }
     await loadCategories()
     let (document, state) = try await read(displayOnly: true)

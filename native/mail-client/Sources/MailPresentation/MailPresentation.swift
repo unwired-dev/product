@@ -31,7 +31,9 @@ import Observation
   private(set) var presentation: MessageReader?
   private(set) var body: ReaderBody?
   private(set) var unavailable = false
-  private(set) var saving = false
+  private var applying = false
+  /// Whether a change is under way. One from the last search counts until its mailbox saved it.
+  var saving: Bool { applying || last.changing }
   private(set) var readerFailed = false
   // The mailboxes whose failure this window reports. Nil is a failure of no one mailbox.
   private var failures = Set<MailboxScope?>()
@@ -53,7 +55,14 @@ import Observation
     fileprivate var undoable = false
     @ObservationIgnored fileprivate let undo = WindowUndo()
 
-    fileprivate func check() async { undoable = (try? await undo.permitted()) == true }
+    // From the command until the mailbox has saved it. A search meanwhile must not make a second
+    // change, which the first would then replace.
+    fileprivate var changing = false
+
+    fileprivate func check() async {
+      let ready = await undo.offered()
+      if !changing { undoable = ready }
+    }
   }
   private var last = LastChange()
   var lastChange: SearchCoordinator.Action { last.action }
@@ -220,7 +229,7 @@ import Observation
   var unread: Int { snapshot?.unread ?? 0 }
   var canArchive: Bool { canChange && selected.map { snapshot?.canArchive($0) == true } == true }
   var canUndo: Bool { offersUndo && window != nil }
-  /// Stays while an edit of the search reads the list again, so that Undo does not blink.
+  /// Whether to show Undo. It stays, disabled, while an edited search opens, so it does not blink.
   var offersUndo: Bool {
     last.undoable && !saving && !comparison && !unavailable && snapshot?.cacheOnly != true
   }
@@ -314,7 +323,11 @@ import Observation
           if id == settled { endOpening() }
           settled = nil
         }
-        if !saving { last.undoable = ready }
+        if !saving {
+          last.undoable = ready
+          // This list can have been read before a change from the last search was saved.
+          if !ready { Task { [last] in await last.check() } }
+        }
         if previous?.message.subject != selected?.message.subject { assistance?.cancel() }
         if selection != nil && selected == nil { select(nil) }
         // A mailbox commit can advance the open row even when another message changed.
@@ -339,7 +352,7 @@ import Observation
     snapshot = nil
     starting = nil
     loadedQuery = nil
-    saving = false
+    applying = false
     restoration = nil
     failures = []
   }
@@ -658,8 +671,9 @@ import Observation
     then: (() -> Void)? = nil,
     change: @escaping (SearchCoordinator) async throws -> SearchCoordinator.Outcome
   ) {
-    guard let window else { return }
-    saving = true
+    guard let window, !last.changing else { return }
+    applying = true
+    last.changing = true
     last.undoable = false
     restoration = nil
     acknowledgeFailure()
@@ -667,13 +681,14 @@ import Observation
     Task {
       defer {
         if self.window === window {
-          saving = false
+          applying = false
           readOpened()
         }
       }
       await automatic?.value
       do {
         let outcome = try await change(window)
+        last.changing = false
         // Undo still belongs to the last change that went through.
         let applied = outcome.changed > 0 ? action : nil
         if let applied { last.action = applied }
@@ -687,6 +702,7 @@ import Observation
         await refresh(window)
         if self.window === window { await window.settleActions(in: scope) }
       } catch {
+        last.changing = false
         await last.check()
         guard self.window === window else { return }
         failures.insert(scope)

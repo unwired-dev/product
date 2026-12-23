@@ -92,7 +92,16 @@ public actor SearchCoordinator {
 
   public init(
     account: MailboxScope.Account, profile: String, workers: [MailboxWorker],
-    peers: [MailboxWorker] = [], undo: WindowUndo = WindowUndo()
+    peers: [MailboxWorker] = []
+  ) throws {
+    try self.init(
+      account: account, profile: profile, workers: workers, peers: peers, undo: WindowUndo())
+  }
+
+  /// Only searches of one mailbox in one window and Profile share `undo`.
+  package init(
+    account: MailboxScope.Account, profile: String, workers: [MailboxWorker],
+    peers: [MailboxWorker], undo: WindowUndo
   ) throws {
     self.account = account
     latest = undo
@@ -688,7 +697,8 @@ public actor SearchCoordinator {
     changing = true
     if observer == nil { request = UUID() }
     defer { changing = false }
-    do { return try await latest.undo() } catch MailboxFailure.deviceRevoked {
+    let refreshed = Set(workers.filter { includes($0, in: view) }.map(\.scope))
+    do { return try await latest.undo(refreshed: refreshed) } catch MailboxFailure.deviceRevoked {
       throw await revoke()
     }
   }

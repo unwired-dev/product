@@ -152,7 +152,7 @@ extension InterfaceCatalog {
           // The action is accent/ink in Light and text/primary in Dark (DESIGN.md › Toast).
           let blocked = mobile?.palette == true || mobile?.composer != nil
           Button(catalog.text("native.undo")) { model.restore() }.keyboardShortcut("z")
-            .disabled(blocked)
+            .disabled(blocked || !model.canUndo)
             .foregroundStyle(scheme == .light ? colors.ink : colors.primary)
             // The explicit colour would hide the system's disabled dimming.
             .opacity(blocked ? 0.4 : 1)

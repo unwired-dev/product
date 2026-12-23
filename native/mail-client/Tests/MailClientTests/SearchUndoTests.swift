@@ -90,7 +90,6 @@ import Testing
       let inbox = try open(try await mailbox())
       let watch = Watch(inbox)
       try await archive("2", in: inbox)
-      try await watch.search("lena")
       let content = NSHostingView(
         rootView: inbox.changeToast(colors: MailColors(scheme: .light)).frame(width: 340))
       let window = NSWindow(
@@ -102,16 +101,27 @@ import Testing
       window.orderFront(nil)
       content.layoutSubtreeIfNeeded()
       // Only the button takes a click.
-      for x in stride(from: 4, to: content.bounds.width, by: 12) where inbox.allows(.undo) {
-        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-          window.sendEvent(
-            try #require(
-              NSEvent.mouseEvent(
-                with: type, location: NSPoint(x: x, y: content.bounds.midY), modifierFlags: [],
-                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-                context: nil, eventNumber: 0, clickCount: 1, pressure: 1)))
+      func click(while offered: () -> Bool) throws {
+        for x in stride(from: 4, to: content.bounds.width, by: 12) where offered() {
+          for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            window.sendEvent(
+              try #require(
+                NSEvent.mouseEvent(
+                  with: type, location: NSPoint(x: x, y: content.bounds.midY), modifierFlags: [],
+                  timestamp: ProcessInfo.processInfo.systemUptime,
+                  windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
+                  pressure: 1)))
+          }
         }
       }
+      // The toast stays while the edited search opens, and Undo waits for it.
+      inbox.search("lena")
+      #expect(inbox.showsToast && !inbox.allows(.undo))
+      try click { true }
+      try await watch.search("lena ")
+      #expect(inbox.allows(.undo))
+      #expect(await gmail.effects == 1)
+      try click { inbox.allows(.undo) }
       try await waitUntil { await gmail.state("2").contains("INBOX") }
       try await waitUntil { ids(inbox) == ["2"] && !inbox.showsToast }
     }
@@ -139,6 +149,57 @@ import Testing
       inbox.run(.undo)
       try await waitUntil { await gmail.state("2").contains("INBOX") }
       #expect(await !gmail.state("2").contains("TRASH"))
+    }
+
+    // Saving the first change after a second one would leave Undo with neither.
+    @Test func aSearchWaitsForTheChangeBeforeIt() async throws {
+      let inbox = try open(try await mailbox())
+      let watch = Watch(inbox)
+      try await waitUntil { inbox.model.snapshot != nil }
+      let first = try #require(inbox.model.snapshot?.rows.first { $0.message.id == "1" })
+      let (saving, saves) = AsyncStream.makeStream(of: Void.self)
+      let (gate, release) = AsyncStream.makeStream(of: Void.self)
+      defer { release.finish() }
+      await gmail.duringCommit {
+        saves.finish()
+        for await _ in gate {}
+      }
+      inbox.model.change(.archive, first.id)
+      for await _ in saving {}
+      try await watch.search("lena")
+      inbox.model.select(inbox.model.snapshot?.rows.first?.id)
+      #expect(inbox.selectedMessage?.id == "2" && !inbox.allows(.archive) && !inbox.showsToast)
+      release.finish()
+      try await waitUntil { inbox.allows(.undo) && inbox.allows(.archive) }
+      inbox.run(.archive)
+      try await waitUntil { await !gmail.state("2").contains("INBOX") && inbox.allows(.undo) }
+      inbox.run(.undo)
+      try await waitUntil { await gmail.state("2").contains("INBOX") && !inbox.model.saving }
+      #expect(await !gmail.state("1").contains("INBOX"))
+    }
+
+    // Between two searches, only the Undo reads the mailbox.
+    @Test func undoFindsTheRemovedDeviceForEveryWindow() async throws {
+      // Removing the device closes every window of its account, so no other test may share it.
+      let account = UUID().uuidString
+      let provider = Gmail(count: 1, account: account)
+      let home = await provider.worker()
+      let away = await Gmail(count: 1, account: account).worker()
+      try await home.refresh()
+      try await away.refresh()
+      let undo = WindowUndo()
+      let window = try SearchCoordinator(
+        account: home.scope.account, profile: "personal", workers: [home], peers: [], undo: undo)
+      let other = try SearchCoordinator(
+        account: home.scope.account, profile: "personal", workers: [away])
+      _ = try await other.project(.inboxes)
+      try await window.select([try #require(try await window.project(.inboxes).rows.first).id])
+      #expect(try await window.apply(.archive).hasUndo)
+      await window.close()
+      #expect(await undo.offered())
+      await provider.removeDevice()
+      #expect(await !undo.offered())
+      await #expect(throws: MailboxFailure.deviceRevoked) { try await other.project(.inboxes) }
     }
 
     @Test func anotherWindowsMoveEndsTheUndoDuringASearch() async throws {
@@ -217,6 +278,35 @@ import Testing
       scene.navigate(.list(.mailbox(away.worker.scope, folder: nil)))
       try await watch()
       #expect(!scene.inbox.canUndo)
+    }
+
+    // The mailbox's own list doesn't send another mailbox's changes.
+    @Test func mobileUndoReachesAMailboxOnlyTheSearchListed() async throws {
+      let home = try await mailbox()
+      let provider = Gmail(count: 1)
+      let away = InboxConnection(address: "away@example.org", worker: await provider.worker()) {}
+      await provider.deliver("3", from: "Lena <lena@example.org>", subject: "Tickets")
+      await provider.find([])
+      try await away.worker.refresh()
+      let scene = MobileScene(
+        connections: [home, away], drafts: DraftRepository(DraftFixture()), outbox: nil,
+        catalog: InterfaceCatalog())
+      scene.navigate(.search)
+      scene.query = "lena"
+      scene.searchAll = true
+      var observing = Task { await scene.observe() }
+      defer { observing.cancel() }
+      try await waitUntil { scene.inbox.snapshot?.rows.count == 2 }
+      let row = try #require(scene.inbox.snapshot?.rows.first { $0.message.id == "3" })
+      scene.inbox.change(.archive, row.id)
+      try await waitUntil { await !provider.state("3").contains("INBOX") }
+      try await waitUntil { scene.inbox.canUndo }
+      scene.searching = false
+      observing.cancel()
+      observing = Task { await scene.observe() }
+      try await waitUntil { scene.inbox.loadedQuery == "" && scene.inbox.canUndo }
+      scene.inbox.restore()
+      try await waitUntil { await provider.state("3").contains("INBOX") }
     }
   }
 #endif

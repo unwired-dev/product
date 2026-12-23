@@ -234,7 +234,7 @@
             .labelReservedIconWidth(22).labelIconToTitleSpacing(10).font(.title3).lineLimit(1)
           if model.offersUndo {
             Button(catalog.text("native.undo")) { self.run(.undo) }
-              .buttonStyle(.plain).font(.title2).fixedSize()
+              .buttonStyle(.plain).font(.title2).fixedSize().disabled(!allows(.undo))
               .foregroundStyle(colors.scheme == .light ? colors.ink : colors.primary)
           }
         }

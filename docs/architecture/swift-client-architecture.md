@@ -673,8 +673,10 @@ Actions on unrelated messages in another window leave it available. Each edit of
 a search opens a new coordinator, so the window keeps its latest Undo in one
 [WindowUndo](../../native/mail-client/Sources/MailEngine/Queries/WindowUndo.swift)
 and passes it to each of them. Give another window, mailbox or Profile its own.
-Reconnect the affected workers to dispatch queued changes and report failures
-for each connection.
+A search cannot make a change until the one before it is saved, or the older one
+could replace the newer one's Undo. Reconnect the affected workers to dispatch
+queued changes and report failures for each connection. Undo reconnects those the
+current list leaves out, as after a search of every mailbox.
 
 #### Saved history and sync status
 
