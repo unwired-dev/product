@@ -11,10 +11,11 @@ import Testing
   import AppKit
 
   // Every edit of a search observes the mailbox again. The window's latest Undo outlasts it.
-  @MainActor @Suite(.timeLimit(.minutes(1))) struct SearchUndoTests {
+  @MainActor @Suite(.hangLimit) struct SearchUndoTests {
     private let gmail = Gmail(count: 1)
 
-    /// Message 2 matches "invoice" on this device and message 1 doesn't. Gmail finds nothing more.
+    /// Message 2 matches "lena" on this device and message 1 doesn't. Gmail finds nothing more.
+    /// Every body here says "Invoice", so that word would also match message 1 once it is read.
     private func mailbox() async throws -> InboxConnection {
       await gmail.deliver("2", from: "Lena <lena@example.org>", subject: "Your invoice")
       await gmail.find([])
@@ -65,7 +66,7 @@ import Testing
     }
 
     @Test(
-      arguments: [["invoice"], ["inv", "invoice"], ["invoice", ""]], ["1", "2"])
+      arguments: [["lena"], ["le", "lena"], ["lena", ""]], ["1", "2"])
     func undoRestoresTheMessageAfterASearch(edits: [String], id: String) async throws {
       let home = try await mailbox()
       let inbox = try open(home), other = try open(home)
@@ -89,7 +90,7 @@ import Testing
       let inbox = try open(try await mailbox())
       let watch = Watch(inbox)
       try await archive("2", in: inbox)
-      try await watch.search("invoice")
+      try await watch.search("lena")
       let content = NSHostingView(
         rootView: inbox.changeToast(colors: MailColors(scheme: .light)).frame(width: 340))
       let window = NSWindow(
@@ -131,7 +132,7 @@ import Testing
       inbox.model.change(.trash, try #require(inbox.selectedID))
       for await _ in sending {}
       #expect(!inbox.allows(.undo))
-      try await watch.search("invoice")
+      try await watch.search("lena")
       #expect(inbox.allows(.undo) && inbox.model.lastChange == .trash)
       release.finish()
       try await waitUntil { await gmail.state("2").contains("TRASH") }
@@ -145,10 +146,10 @@ import Testing
       let inbox = try open(home), other = try open(home)
       let watch = Watch(inbox), second = Watch(other)
       try await archive("2", in: inbox)
-      try await watch.search("invoice")
+      try await watch.search("lena")
       try await waitUntil { ids(other) == ["1"] }
       other.go(.mailbox(home.worker.scope, folder: "ARCHIVED"))
-      try await second.search("invoice")
+      try await second.search("lena")
       let row = try #require(other.model.snapshot?.rows.first { $0.message.id == "2" })
       other.model.change(.trash, row.id)
       try await waitUntil { !inbox.allows(.undo) && !other.model.saving }
@@ -163,13 +164,13 @@ import Testing
       let watch = Watch(inbox)
       try await archive("2", in: inbox)
       await gmail.lock(true)
-      try await watch.search("invoice")
+      try await watch.search("lena")
       #expect(inbox.model.unavailable && !inbox.allows(.undo) && !inbox.showsToast)
       await gmail.lock(false)
       try await watch.search("")
       #expect(inbox.allows(.undo))
       inbox.go(.mailbox(home.worker.scope, folder: nil))
-      try await watch.search("invoice")
+      try await watch.search("lena")
       #expect(!inbox.allows(.undo) && !inbox.showsToast)
     }
 
@@ -177,7 +178,8 @@ import Testing
     @Test(arguments: [false, true]) func mobileUndoOutlastsASearch(everywhere: Bool) async throws {
       let home = try await mailbox()
       let away = InboxConnection(
-        address: "away@example.org", worker: await Gmail(count: 1).worker()) {}
+        address: "away@example.org", worker: await Gmail(count: 1).worker()
+      ) {}
       try await away.worker.refresh()
       let scene = MobileScene(
         connections: [home, away], drafts: DraftRepository(DraftFixture()), outbox: nil,
@@ -194,7 +196,7 @@ import Testing
       scene.inbox.change(.archive, row.id)
       try await waitUntil { scene.inbox.canUndo }
       scene.navigate(.search)
-      scene.query = "invoice"
+      scene.query = "lena"
       try await watch()
       #expect(scene.inbox.canUndo)
       if everywhere {
