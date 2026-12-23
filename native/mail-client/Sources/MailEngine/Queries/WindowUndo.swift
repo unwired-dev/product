@@ -74,12 +74,10 @@ package actor WindowUndo {
 
   private func permits() async throws -> Bool {
     if let moved {
-      // The move itself doesn't tell that this device was removed.
-      for worker in [moved.source, moved.target] {
-        do { _ = try await worker.read() } catch MailboxFailure.deviceRevoked {
-          throw MailboxFailure.deviceRevoked
-        } catch {}
-      }
+      let source = try await writable(moved.source), target = try await writable(moved.target)
+      // Until the copy is sent, Undo only drops the move from the source.
+      let sent = await moved.source.moved[moved.id] != nil
+      guard source, target || !sent else { return false }
       return await moved.source.permitsTransferUndo(moved.id) && self.moved?.id == moved.id
     }
     let ids = receipts.mapValues(\.undo.id)
@@ -94,6 +92,12 @@ package actor WindowUndo {
       } catch { return false }
     }
     return ids == receipts.mapValues(\.undo.id)
+  }
+
+  private func writable(_ worker: MailboxWorker) async throws -> Bool {
+    do { return try await !worker.read().0.cacheOnly } catch MailboxFailure.deviceRevoked {
+      throw MailboxFailure.deviceRevoked
+    } catch { return false }
   }
 
   /// `refreshed` names the mailboxes the window sends queued changes for after this.

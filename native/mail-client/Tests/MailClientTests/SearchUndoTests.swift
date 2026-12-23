@@ -183,7 +183,8 @@ import Testing
     }
 
     // An automatic read holds the Undo back until the list that asked for it is gone.
-    @Test func aSearchWhileUndoWaitsStillUndoes() async throws {
+    @Test(arguments: [false, true])
+    func aSearchWhileUndoWaitsStillUndoes(failing: Bool) async throws {
       let worker = try await mailbox().worker
       let inbox = try open(
         InboxConnection(address: "home@example.org", worker: worker, readOnOpen: .immediately) {})
@@ -191,13 +192,22 @@ import Testing
       try await archive("1", in: inbox)
       let write = Gate()
       defer { write.open() }
-      await gmail.duringWrite { try? await write.hold() }
+      await gmail.duringWrite { [gmail] in
+        try? await write.hold()
+        if failing { await gmail.duringWrite { await gmail.failWrites(1) } }
+      }
       inbox.model.select(inbox.model.snapshot?.rows.first?.id)
       await write.entered()
       inbox.run(.undo)
       #expect(inbox.model.saving)
       try await watch.search("lena")
       write.open()
+      if failing {
+        // The notice is true: nothing has sent the restore again.
+        try await waitUntil { inbox.model.actionFailed }
+        #expect(await !gmail.state("1").contains("INBOX"))
+        return
+      }
       try await waitUntil { await gmail.state("1").contains("INBOX") && !inbox.model.saving }
       #expect(!inbox.model.actionFailed)
       #expect(!inbox.showsToast)
@@ -382,6 +392,8 @@ import Testing
       scene.inbox.change(.archive, row.id)
       try await waitUntil { await !provider.state("3").contains("INBOX") }
       try await waitUntil { scene.inbox.canUndo }
+      // Undo needs only the mailbox it changes, not the one on screen.
+      await gmail.useCache(true)
       scene.searching = false
       observing.cancel()
       observing = Task { await scene.observe() }

@@ -236,7 +236,7 @@ import Observation
   var canUndo: Bool { offersUndo && window != nil }
   /// Whether to show Undo. It stays, disabled, while an edited search opens, so it does not blink.
   var offersUndo: Bool {
-    last.undoable && !saving && !comparison && !unavailable && snapshot?.cacheOnly != true
+    last.undoable && !saving && !comparison && !unavailable
   }
   private var canChange: Bool { !saving && !readOnly }
 
@@ -711,7 +711,7 @@ import Observation
           await window.settleActions(in: scope)
         } else {
           // The list that asked is gone, so the scene reports what failed.
-          let unsent = await window.sendAfterClosing()
+          let unsent = await window.sendAfterClosing(except: Set(outcome.failures.keys))
           notices.rejected.formUnion(reached(unsent) + outcome.failures.keys.map(Optional.some))
         }
       } catch {

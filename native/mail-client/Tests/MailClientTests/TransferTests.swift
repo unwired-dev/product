@@ -246,6 +246,27 @@ private func firstRow(_ worker: MailboxWorker) async throws -> (
   await #expect(throws: MailboxFailure.deviceRevoked) { try await other.project(.inboxes) }
 }
 
+// Undo of a sent move also trashes the copy, so it needs both mailboxes. Before that it only drops
+// the move.
+@Test(arguments: [false, true]) func movesUndoNeedsTheMailboxesItChanges(sent: Bool) async throws {
+  let (gmail, source, icloud, target) = try await connections()
+  let undo = WindowUndo()
+  let window = try SearchCoordinator(
+    account: source.scope.account, profile: "personal", workers: [source], peers: [target],
+    undo: undo)
+  try await window.select([try #require(try await window.project(.inboxes).rows.first).id])
+  let targets = await window.moveTargets()
+  _ = try await window.move(to: try #require(targets.first { $0.folder == "Saved" }))
+  if sent { try await source.reconnect() }
+  await icloud.useCache(true)
+  #expect(await undo.offered() == !sent)
+  await icloud.useCache(false)
+  await gmail.useCache(true)
+  #expect(await !undo.offered())
+  await gmail.useCache(false)
+  #expect(await undo.offered())
+}
+
 // Undo in a window that does not list the destination still trashes the copy at once.
 @Test func mailboxWindowUndoTrashesThePeerCopy() async throws {
   let (gmail, source, icloud, target) = try await connections()

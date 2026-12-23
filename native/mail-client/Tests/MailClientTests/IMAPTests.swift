@@ -156,11 +156,13 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
   private var threadHeaders = true
   func omitThreadHeaders() { threadHeaders = false }
 
+  private var cacheOnly = false
+  func useCache(_ value: Bool) { cacheOnly = value }
   func read() -> MailboxDocument {
     defer { interruptRead = false }
     return MailboxDocument(
       revision: .init(scope: scope, number: revision), document: interruptRead ? nil : document,
-      cacheOnly: false)
+      cacheOnly: cacheOnly)
   }
 
   func commit(document: String, expectedRevision: MailboxRevision) throws(MailboxFailure)
