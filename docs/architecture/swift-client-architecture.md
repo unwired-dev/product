@@ -628,8 +628,12 @@ leaves once the folder's cached window shows it gone, or with the next search. P
 server.
 
 The server's answer decides which online matches are listed. For a Gmail search that requires
-`is:unread`, a match read since then leaves the list, except while it is open. The coordinator
-lists the saved copy of that one message until the selection changes. IMAP and Microsoft receive
+`is:unread`, a match read since then leaves the list, except while it is open. The coordinator then
+lists the saved copy of that one message until the selection changes or the message leaves its
+place, also when Gmail omits it, fails or is asked again. Gmail does not say why it omits a match,
+so an open match that was read and also stopped matching another term stays until then. One that
+Gmail omits while it is unread leaves. A match keeps the place where the search first found it, so
+one archived since does not return when Gmail finds it again. IMAP and Microsoft receive
 `is:unread` as search text, so their read matches stay. This was not checked against a live server.
 Gmail sends the original query as the existing messages.list
 [`q` parameter](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages/list)
@@ -1279,7 +1283,9 @@ the open row's worker. For a row pinned to a mailbox revision, as in search,
 Pins, a folder or a paged list, the reader validates its actions against the
 new row while reusing the parsed message. In an `is:unread` search, an automatic read or
 **Mark as Read** in the reader leaves the open result in place with its current
-read state. It still has to match the view and all other search terms. Closing
+read state. It still has to match the view and, as a saved result, all other
+search terms. The live search above describes the exception for a match that
+only Gmail lists. Closing
 the reader, opening another message or changing the search ends that exception.
 Each window follows the result's revision independently. If the read overtakes
 the initial body request, the window restarts it from the current row.

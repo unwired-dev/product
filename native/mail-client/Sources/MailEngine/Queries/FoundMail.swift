@@ -40,12 +40,16 @@ extension MailboxWorker {
       self.revision = revision
     }
 
-    /// A match that both answers name stays bound to the place where the search first found it.
-    mutating func keepPlaces(of earlier: Found) {
-      let places = Dictionary(
-        earlier.matches.map { ($0.message.id, $0.place) }, uniquingKeysWith: { $1 })
+    /// A match stays bound to the place where the search first found it, also when an answer in
+    /// between did not name it.
+    mutating func keepPlaces(_ places: inout [String: String?]) {
       for index in matches.indices {
-        if let place = places[matches[index].message.id] { matches[index].place = place }
+        let match = matches[index]
+        if let place = places[match.message.id] {
+          matches[index].place = place
+        } else {
+          places.updateValue(match.place, forKey: match.message.id)
+        }
       }
     }
 

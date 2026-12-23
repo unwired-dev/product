@@ -404,18 +404,7 @@ import Testing
     model.select(id)
     try await waitUntil { model.body != nil }
     await gmail.find([])
-    let reply = Gate()
-    defer { reply.open() }
-    await gmail.beforeSearchReply { try? await reply.hold() }
-    let inbox = try await worker.open(profile: "personal")
-    var snapshots = inbox.snapshots.makeAsyncIterator()
-    let row = try #require(await snapshots.next()?.rows.first)
-    _ = try await worker.organize(.read, row, in: inbox)
-    try await worker.reconnect()
-    await reply.entered()
-    try await waitUntil { model.snapshot?.coverage.first?.server == .searching }
-    reply.open()
-    try await waitUntil { model.snapshot?.coverage.first?.server == .complete }
+    try await answer(of: gmail, to: model) { try await read(worker) }
     #expect(model.snapshot?.online.map(\.message.unread) == [false])
     #expect(model.selection == id && model.selected != nil)
     if deleted {
@@ -424,6 +413,108 @@ import Testing
     } else {
       model.select(nil)
     }
+    try await waitUntil { model.snapshot?.online.isEmpty == true }
+  }
+
+  /// Runs `change` and returns once Gmail has answered the search it causes.
+  private func answer(
+    of gmail: Gmail, to model: InboxModel, after change: () async throws -> Void
+  ) async throws {
+    let reply = Gate()
+    defer { reply.open() }
+    await gmail.beforeSearchReply { try? await reply.hold() }
+    try await change()
+    await reply.entered()
+    try await waitUntil { model.snapshot?.coverage.first?.server == .searching }
+    await gmail.beforeSearchReply {}
+    reply.open()
+    try await waitUntil { model.snapshot?.coverage.first?.server != .searching }
+  }
+
+  private func read(_ worker: MailboxWorker) async throws {
+    let inbox = try await worker.open(profile: "personal")
+    var snapshots = inbox.snapshots.makeAsyncIterator()
+    let row = try #require(await snapshots.next()?.rows.last)
+    _ = try await worker.organize(.read, row, in: inbox)
+    try await worker.reconnect()
+  }
+
+  // Gmail omits it once it is read, then finds it again in All Mail.
+  @Test func anOmittedMatchKeepsThePlaceWhereItWasFound() async throws {
+    let gmail = Gmail(count: 1)
+    await gmail.find(["1"])
+    let worker = await gmail.worker()
+    try await worker.refresh(allowBackfill: { false })
+    let model = InboxModel(workers: [worker])
+    let query = "is:unread {invoice payment}"
+    let observing = Task { await model.observe(profile: "personal", query: query) }
+    defer { observing.cancel() }
+    try await waitUntil { model.snapshot?.online.count == 1 }
+    model.select(try #require(model.snapshot?.online.first).id)
+    try await waitUntil { model.body != nil }
+    await gmail.find([])
+    try await answer(of: gmail, to: model) { try await read(worker) }
+    #expect(model.snapshot?.online.map(\.message.unread) == [false])
+
+    await gmail.find(["1"])
+    await gmail.change(["1"], to: ["UNREAD"], event: "labelsRemoved")
+    try await answer(of: gmail, to: model) {
+      try await worker.refresh(allowBackfill: { false })
+    }
+    #expect(model.snapshot?.coverage.first?.server == .complete)
+    #expect(model.snapshot?.online.isEmpty == true)
+  }
+
+  @Test func theOpenMatchStaysOnceItsSavedBodyIsEvicted() async throws {
+    let gmail = Gmail(count: 2)
+    await gmail.find(["1"])
+    let worker = await gmail.worker()
+    try await worker.refresh(allowBackfill: { false })
+    let model = InboxModel(workers: [worker])
+    let observing = Task { await model.observe(profile: "personal", query: "is:unread invoice") }
+    defer { observing.cancel() }
+    try await waitUntil { model.snapshot?.online.map(\.id.message) == ["1"] }
+    let id = try #require(model.snapshot?.online.first?.id)
+    model.select(id)
+    try await waitUntil { model.snapshot?.rows.map(\.id) == [id] }
+    await gmail.find([])
+    try await answer(of: gmail, to: model) { try await read(worker) }
+    #expect(model.snapshot?.rows.map(\.message.unread) == [false])
+
+    await gmail.evictBody("1")
+    await gmail.change(["2"], to: ["INBOX"], event: "labelsRemoved")
+    try await worker.refresh(allowBackfill: { false })
+    try await waitUntil { model.snapshot?.rows.isEmpty == true }
+    #expect(model.snapshot?.online.map(\.id) == [id])
+    #expect(model.selection == id)
+  }
+
+  @Test func theOpenMatchStaysWhenItsServerFails() async throws {
+    let gmail = Gmail(count: 1)
+    await gmail.find(["1"])
+    let worker = await gmail.worker()
+    try await worker.refresh(allowBackfill: { false })
+    let model = InboxModel(workers: [worker])
+    let query = "is:unread {invoice payment}"
+    let observing = Task { await model.observe(profile: "personal", query: query) }
+    defer { observing.cancel() }
+    func server() -> MailboxProjection.Server? { model.snapshot?.coverage.first?.server }
+    try await waitUntil { model.snapshot?.online.count == 1 }
+    model.select(try #require(model.snapshot?.online.first).id)
+    try await waitUntil { model.body != nil }
+    await gmail.failSearch(.unavailable)
+    try await answer(of: gmail, to: model) { try await read(worker) }
+    #expect(server() == .failed(.unavailable))
+    #expect(model.snapshot?.online.map(\.message.unread) == [false])
+
+    await gmail.failSearch(nil)
+    await gmail.find([])
+    try await answer(of: gmail, to: model) {
+      await model.searchAgain([connection(worker, "a@example.org")])
+    }
+    #expect(server() == .complete)
+    #expect(model.snapshot?.online.map(\.message.unread) == [false])
+    model.select(nil)
     try await waitUntil { model.snapshot?.online.isEmpty == true }
   }
 
@@ -445,9 +536,9 @@ import Testing
     #expect(model.snapshot?.online.first?.message.unread == true)
     await gmail.find([])
     await gmail.change(["1"], to: ["INBOX", "UNREAD"], event: "labelsRemoved")
-    try await worker.refresh(allowBackfill: { false })
-    try await waitUntil { await gmail.searches.count == 2 }
-    try await waitUntil { model.snapshot?.coverage.first?.server == .complete }
+    try await answer(of: gmail, to: model) {
+      try await worker.refresh(allowBackfill: { false })
+    }
     #expect(model.snapshot?.online.isEmpty == true)
   }
 
@@ -469,9 +560,9 @@ import Testing
     try await waitUntil { model.body != nil && model.snapshot?.held.isEmpty == false }
     await gmail.find(["2"])
     await gmail.change(["1"], to: ["INBOX"], event: "labelsRemoved")
-    try await worker.refresh(allowBackfill: { false })
-    try await waitUntil { await gmail.searches.count == 2 }
-    try await waitUntil { model.snapshot?.coverage.first?.server == .complete }
+    try await answer(of: gmail, to: model) {
+      try await worker.refresh(allowBackfill: { false })
+    }
     #expect(online() == ["2", "1"])
 
     model.select(nil)

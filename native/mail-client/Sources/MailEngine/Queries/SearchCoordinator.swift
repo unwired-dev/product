@@ -40,6 +40,8 @@ public actor SearchCoordinator {
     var id = UUID()
     var server = MailboxProjection.Server.searching
     var found: MailboxWorker.Found?
+    // Where the search first found each message.
+    var places = [String: String?]()
     var rows = [MailboxWorker.Row]()
     var revision = -1
     var stale = false
@@ -803,8 +805,9 @@ extension SearchCoordinator {
     let filter =
       query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : SavedQuery(query)
     let searchesServers = filter != nil && view != .pins
-    // The listed server match that is open.
-    var openMatch: MailboxProjection.Row?
+    // The open match that Gmail found, and its place. It stays listed until the selection changes,
+    // unless an answer omits it while it is unread.
+    var openMatch: (id: MailboxProjection.ID, place: String?)?
     // Each edit of the query observes again, so the servers are asked once typing pauses.
     let due = ContinuousClock.now.advanced(by: .milliseconds(500))
     answers = [:]
@@ -926,24 +929,33 @@ extension SearchCoordinator {
             reload = [scope]
           }
         case .answered(let scope, let id, let result):
-          guard answers[scope]?.id == id else { continue }
+          guard var answer = answers[scope], answer.id == id else { continue }
           reload = []
           switch result {
           case .success(var found):
-            if let earlier = answers[scope]?.found { found.keepPlaces(of: earlier) }
-            answers[scope]?.found = found
-            answers[scope]?.current = true
-            answers[scope]?.revision = -1
+            found.keepPlaces(&answer.places)
+            answer.found = found
+            answer.current = true
+            answer.revision = -1
+            answers[scope] = answer
+            if let match = openMatch, match.id.thread.scope == scope,
+              !found.names(match.id.message),
+              held.first(where: { $0.id == match.id })?.message.unread != false
+            {
+              openMatch = nil
+            }
           case .failure(.deviceRevoked): throw await revoke()
           case .failure(let reason): fail(scope, reason)
           }
         case .searchAgain:
-          answers = answers.filter { scope, answer in
+          for (scope, answer) in answers {
             switch answer.server {
-            case .failed: false
-            case .limited: (current.rows + current.online).contains { $0.id.thread.scope == scope }
-            default: true
+            case .failed: break
+            case .limited
+            where !(current.rows + current.online).contains { $0.id.thread.scope == scope }: break
+            default: continue
             }
+            answers[scope] = Answer(places: answer.places, stale: true)
           }
           reload = []
         case .older(let page):
@@ -982,22 +994,26 @@ extension SearchCoordinator {
         if searchesServers {
           current.searchesServers = true
           let open = await openResult()
+          if openMatch?.id != open { openMatch = nil }
           let saved = Set(current.rows.map(\.id))
           for index in current.coverage.indices {
             let scope = current.coverage[index].scope
-            guard let answer = answers[scope] else { continue }
-            current.coverage[index].server = answer.server
+            let answer = answers[scope]
+            if let answer { current.coverage[index].server = answer.server }
             let unreadOnly =
               filter?.gmailRequiresUnread == true && sources[scope]?.worker.provider == "gmail"
-            var rows = answer.rows.map {
+            var rows = (answer?.rows ?? []).map {
               MailboxProjection.Row(
                 $0, scope: scope, profile: profile, savedBody: false, found: true)
             }
-            // Gmail finds the open match no more once it is read. Its saved copy stays listed.
-            if unreadOnly, let openMatch, openMatch.id == open, let copy = held.first,
-              copy.id == open, !copy.message.unread, answer.found?.names(copy.message.id) == false,
-              copy.message.gmailPlace == openMatch.message.gmailPlace
+            if unreadOnly, let row = rows.first(where: { $0.id == open }) {
+              openMatch = (row.id, row.message.gmailPlace)
+            } else if let openMatch, openMatch.id.thread.scope == scope,
+              answer?.found?.names(openMatch.id.message) != true,
+              let copy = held.first(where: { $0.id == openMatch.id }),
+              copy.message.gmailPlace == openMatch.place
             {
+              // Gmail finds the match no more once it is read. Its saved copy stays listed.
               rows.append(
                 .init(copy.source, scope: scope, profile: profile, savedBody: false, found: true))
             }
@@ -1008,7 +1024,6 @@ extension SearchCoordinator {
             }
           }
           current.online.sort(by: MailboxProjection.Row.newer)
-          openMatch = current.online.first { $0.id == open }
         }
         current.otherConnections = unlisted.compactMap { others[$0.scope] }
         // Paging can bring the open message into the list. Keep tracking the listed row's
