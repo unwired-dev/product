@@ -62,7 +62,7 @@ import Testing
   }
 }
 
-@Test(.timeLimit(.minutes(1))) @MainActor func assistanceConsentAndAvailability() async throws {
+@Test(.hangLimit) @MainActor func assistanceConsentAndAvailability() async throws {
   let fixture = AssistanceFixture()
   let settings = fixture.settings
   let scope = MailboxScope(
@@ -133,7 +133,7 @@ import Testing
   #expect(fresh.enabled(profile: "personal") && !reader.enabled)
 }
 
-@Test(.timeLimit(.minutes(1))) @MainActor func lockedStoreStopsAssistanceWithoutRetiringIt()
+@Test(.hangLimit) @MainActor func lockedStoreStopsAssistanceWithoutRetiringIt()
   async throws
 {
   let fixture = AssistanceFixture()
@@ -234,7 +234,7 @@ import Testing
 #if os(macOS)
   import AppKit
 
-  @Test(.timeLimit(.minutes(1))) @MainActor func composerKeepsTheCapturedRangeAcrossRetry()
+  @Test(.hangLimit) @MainActor func composerKeepsTheCapturedRangeAcrossRetry()
     async throws
   {
     _ = NSApplication.shared
@@ -330,7 +330,7 @@ import Testing
     #expect(session.task == nil && model.review == nil)
   }
 
-  @Test(.timeLimit(.minutes(1))) @MainActor func rewriteFollowsTheOpenEditor() async throws {
+  @Test(.hangLimit) @MainActor func rewriteFollowsTheOpenEditor() async throws {
     _ = NSApplication.shared
     let sender = Draft.Sender(connection: "home", address: "me@example.org")
     var draft = sender.message()
@@ -447,7 +447,7 @@ import Testing
     #expect(model.review == nil)
   }
 
-  @Test(.timeLimit(.minutes(1))) @MainActor func assistanceRejectsStaleDraftAndUndo() async throws {
+  @Test(.hangLimit) @MainActor func assistanceRejectsStaleDraftAndUndo() async throws {
     _ = NSApplication.shared
     let sender = Draft.Sender(connection: "home", address: "me@example.org")
     var draft = sender.message()
@@ -516,7 +516,7 @@ import Testing
 #endif
 
 // All Inboxes has no single mailbox. Its summary belongs to the selected message's own.
-@Test(.timeLimit(.minutes(1))) @MainActor func allInboxesSummaryBelongsToTheSelectedMessage()
+@Test(.hangLimit) @MainActor func allInboxesSummaryBelongsToTheSelectedMessage()
   async throws
 {
   let fixture = AssistanceFixture()

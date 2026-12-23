@@ -245,7 +245,7 @@ private let sender = Draft.Sender(
     return model
   }
 
-  @Test(.timeLimit(.minutes(1)), arguments: [false, true], [false, true]) @MainActor
+  @Test(.hangLimit, arguments: [false, true], [false, true]) @MainActor
   func mobileDefaultSignatureAcrossAuthorization(alias: Bool, refresh: Bool) async throws {
     _ = NSApplication.shared
     let vault = DeliveryFixture()

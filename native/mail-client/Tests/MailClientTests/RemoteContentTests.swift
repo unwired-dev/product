@@ -50,7 +50,7 @@ import WebKit
     }
   }
 
-  @Test(.timeLimit(.minutes(1))) @MainActor
+  @Test(.hangLimit) @MainActor
   func authorizedImagesLoadOnlyNearTheVisibleText() async throws {
     let stops = (1...200).map { "<p>Lisbon stop \($0)</p>" }.joined()
     // Newsletters often leave images without a description.

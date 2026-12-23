@@ -486,7 +486,7 @@ private actor Transfer: RemoteImages {
   }
 }
 
-@Test(.timeLimit(.minutes(1))) func explicitDownloadRechecksSourceAndNeverPublishesRawMIME()
+@Test(.hangLimit) func explicitDownloadRechecksSourceAndNeverPublishesRawMIME()
   async throws
 {
   let input = try MIMEInput(message: id, bytes: Data(sourceText.utf8))
@@ -541,7 +541,7 @@ private actor Transfer: RemoteImages {
   await #expect(throws: MailboxFailure.cancelled) { _ = try await stalled.value }
 }
 
-@Test(.timeLimit(.minutes(1))) func consentAndCancellationBelongToOneOpenMessage() async throws {
+@Test(.hangLimit) func consentAndCancellationBelongToOneOpenMessage() async throws {
   let source = Source(try MIMEInput(message: id, bytes: Data(sourceText.utf8)))
   let transport = Transfer()
   let reader = try await MessageReader.open(id, from: source, transfer: { transport })
@@ -581,7 +581,7 @@ private actor Transfer: RemoteImages {
   await #expect(throws: MailboxFailure.invalidated) { _ = try await reader.inspectLink(at: 0) }
 }
 
-@Test(.timeLimit(.minutes(1))) func anImageOverTheDisplayLimitIsNotKept() async throws {
+@Test(.hangLimit) func anImageOverTheDisplayLimitIsNotKept() async throws {
   // Two of these fill the limit of 32 million pixels.
   let context = try #require(
     CGContext(
@@ -630,7 +630,7 @@ private actor Transfer: RemoteImages {
   }
 }
 
-@Test(.timeLimit(.minutes(1))) func refusedSourcesCannotReturnAsImages() async throws {
+@Test(.hangLimit) func refusedSourcesCannotReturnAsImages() async throws {
   let image = "<img src='https://images.example/photo'>"
   let html = "Content-Type: text/html\n\n" + image + image
   let source = Source(try MIMEInput(message: id, bytes: Data(html.utf8)))

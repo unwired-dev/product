@@ -125,7 +125,7 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   throw CancellationError()
 }
 
-@Test(.timeLimit(.minutes(1))) @MainActor func historyContinuesPastMissingSegments() async throws {
+@Test(.hangLimit) @MainActor func historyContinuesPastMissingSegments() async throws {
   let list = InboxModel(workers: [Offline("gap").worker()])
   let browsing = Task { await list.observe(profile: "personal") }
   defer { browsing.cancel() }
@@ -138,7 +138,7 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   #expect(list.snapshot?.coverage.first?.failedFolders == ["ALL_MAIL"])
 }
 
-@Test(.timeLimit(.minutes(1))) @MainActor func pagedInboxAndLiveSearchAgreeAcrossMailboxHistory()
+@Test(.hangLimit) @MainActor func pagedInboxAndLiveSearchAgreeAcrossMailboxHistory()
   async throws
 {
   let workers = [Offline("z").worker(), Offline("a").worker()]
@@ -162,7 +162,7 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   #expect(list.snapshot?.syncStatus == results.syncStatus)
 }
 
-@Test(.timeLimit(.minutes(1))) @MainActor func pagedInboxSettlesActionsBeforeReenablingRows()
+@Test(.hangLimit) @MainActor func pagedInboxSettlesActionsBeforeReenablingRows()
   async throws
 {
   let store = Gmail(count: 240)
@@ -186,7 +186,7 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   }
 }
 
-@Test(.timeLimit(.minutes(1))) @MainActor func historyFollowsTheWindowAndProfile() async throws {
+@Test(.hangLimit) @MainActor func historyFollowsTheWindowAndProfile() async throws {
   let a = Gmail(count: 310), b = Gmail(count: 1)
   let personal = [await a.worker(), await b.worker()]
   for worker in personal { try await worker.refresh() }
@@ -234,7 +234,7 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   #expect(pins.selection == one.id && !pins.canArchive)
 }
 
-@Test(.timeLimit(.minutes(1))) @MainActor func cancelledBackfillKeepsTheOpenReader() async throws {
+@Test(.hangLimit) @MainActor func cancelledBackfillKeepsTheOpenReader() async throws {
   let store = Gmail(count: 1, account: "suspension")
   let worker = await store.worker()
   try await worker.refresh()
@@ -266,7 +266,7 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
 }
 
 @Test(
-  .timeLimit(.minutes(1)),
+  .hangLimit,
   arguments: [
     (429, #"{"error":{"message":"Retry after 1970-01-01T00:01:00Z"}}"#),
     (
@@ -297,14 +297,14 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   await worker.close(inbox)
 }
 
-@Test(.timeLimit(.minutes(1))) func aRemovalReachesASourceWindow() async throws {
+@Test(.hangLimit) func aRemovalReachesASourceWindow() async throws {
   let gmail = Gmail(count: 1)
   let removals = await gmail.worker().revocations()
   gmail.removal.continuation.yield()
   #expect(await removals.contains { true })
 }
 
-@Test(.timeLimit(.minutes(1))) @MainActor func backfillLimitSurvivesAStorageLock() async throws {
+@Test(.hangLimit) @MainActor func backfillLimitSurvivesAStorageLock() async throws {
   let store = Gmail(count: 1)
   let time = Mutex<Int64>(0)
   let worker = MailboxWorker(mailbox: store, profile: "personal", now: { time.withLock { $0 } })
@@ -405,7 +405,7 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   #expect(await runtime.handleWake(.foreground) == .synchronized)
 }
 
-@Test(.timeLimit(.minutes(1))) @MainActor func tryAgainWaitsOnlyForATimeGmailNamed() async throws {
+@Test(.hangLimit) @MainActor func tryAgainWaitsOnlyForATimeGmailNamed() async throws {
   let store = Gmail(count: 1)
   let worker = MailboxWorker(mailbox: store, profile: "personal", now: { 0 })
   try await worker.refresh()
@@ -461,7 +461,7 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
 }
 
 // A wait that Gmail did not name refuses an automatic pass, but not one that a person joins first.
-@Test(.timeLimit(.minutes(1)), arguments: [false, true]) @MainActor
+@Test(.hangLimit, arguments: [false, true]) @MainActor
 func tryAgainThatJoinsAPassBeforeItStartsIsNotRefused(expiredPush: Bool) async throws {
   let store = Gmail(count: 1)
   let worker = MailboxWorker(mailbox: store, profile: "personal", now: { 0 })
@@ -486,13 +486,13 @@ func tryAgainThatJoinsAPassBeforeItStartsIsNotRefused(expiredPush: Bool) async t
   #expect(await store.labelReads == reads + 1)
 }
 
-@Test(.timeLimit(.minutes(1))) func aWaitingReadSeesAPersonWhoJoinsIt() async throws {
+@Test(.hangLimit) func aWaitingReadSeesAPersonWhoJoinsIt() async throws {
   let reads = ReadScheduler()
   let (entered, enter) = AsyncStream.makeStream(of: Void.self)
   let automatic = Task {
     try await reads.refresh { manual in
       enter.finish()
-      try await waitUntil(.seconds(5)) { manual() }
+      try await waitUntil { manual() }
     }
   }
   for await _ in entered {}
@@ -504,7 +504,7 @@ func tryAgainThatJoinsAPassBeforeItStartsIsNotRefused(expiredPush: Bool) async t
 
 enum Waiting: CaseIterable { case pass, replaced, folder, opened }
 
-@Test(.timeLimit(.minutes(1)), arguments: Waiting.allCases) @MainActor
+@Test(.hangLimit, arguments: Waiting.allCases) @MainActor
 func aPersonWhoJoinsWaitingWorkIsNotRefused(_ waiting: Waiting) async throws {
   let store = Gmail(count: 150)
   let waits = GmailWaits()
@@ -560,7 +560,7 @@ func aPersonWhoJoinsWaitingWorkIsNotRefused(_ waiting: Waiting) async throws {
   #expect(await store.labelReads == reads + 1)
 }
 
-@Test(.timeLimit(.minutes(1))) func automaticFolderReadKeepsAWaitThatStartsWithIt() async throws {
+@Test(.hangLimit) func automaticFolderReadKeepsAWaitThatStartsWithIt() async throws {
   let store = Gmail(count: 150)
   let waits = GmailWaits()
   // The first wait passes, and another request meets a limit while the read checks it.
@@ -602,7 +602,7 @@ func aPersonWhoJoinsWaitingWorkIsNotRefused(_ waiting: Waiting) async throws {
   #expect(pause.id != first)
 }
 
-@Test(.timeLimit(.minutes(1))) @MainActor func aRetiredRuntimeIsReleased() async throws {
+@Test(.hangLimit) @MainActor func aRetiredRuntimeIsReleased() async throws {
   let store = Gmail(count: 1)
   let worker = await store.worker()
   weak var released: RefreshCoordinator?
@@ -614,11 +614,11 @@ func aPersonWhoJoinsWaitingWorkIsNotRefused(_ waiting: Waiting) async throws {
     await runtime.retry(store.scope.connection.id)
     runtime.retire()
   }
-  try await waitUntil(.seconds(5)) { released == nil }
+  try await waitUntil { released == nil }
 }
 
 // A push during the pass still gets its own pass, unless the last runtime retires.
-@Test(.timeLimit(.minutes(1)), arguments: [false, true]) @MainActor
+@Test(.hangLimit, arguments: [false, true]) @MainActor
 func theNextRuntimeOwnsAPassThatAReplacedOneStarted(retired: Bool) async throws {
   let store = Gmail(count: 1)
   let worker = await store.worker()
@@ -651,7 +651,7 @@ func theNextRuntimeOwnsAPassThatAReplacedOneStarted(retired: Bool) async throws 
   #expect(await store.labelReads == (retired ? 1 : 2))
 }
 
-@Test(.timeLimit(.minutes(1)), arguments: [false, true]) @MainActor
+@Test(.hangLimit, arguments: [false, true]) @MainActor
 func tryAgainSharesTheResultOfAPassUnderWay(automatic: Bool) async throws {
   let store = Gmail(count: 1)
   let runtime = RefreshCoordinator(
@@ -676,7 +676,7 @@ func tryAgainSharesTheResultOfAPassUnderWay(automatic: Bool) async throws {
   #expect(await store.labelReads == 1)
 }
 
-@Test(.timeLimit(.minutes(1))) @MainActor func tryAgainLeavesOtherConnectionsAlone() async throws {
+@Test(.hangLimit) @MainActor func tryAgainLeavesOtherConnectionsAlone() async throws {
   let store = Gmail(count: 1), other = Gmail(count: 150)
   let workers = [await store.worker(), await other.worker()]
   for worker in workers { try await worker.refresh(allowBackfill: { false }) }
@@ -723,7 +723,7 @@ func tryAgainSharesTheResultOfAPassUnderWay(automatic: Bool) async throws {
   #expect(await other.effects == 1)
 }
 
-@Test(.timeLimit(.minutes(1))) @MainActor func signalDuringTryAgainKeepsGmailsWait() async throws {
+@Test(.hangLimit) @MainActor func signalDuringTryAgainKeepsGmailsWait() async throws {
   let store = Gmail(count: 1)
   let worker = MailboxWorker(mailbox: store, profile: "personal", now: { 0 })
   let vault = DeliveryFixture()
@@ -750,7 +750,7 @@ func tryAgainSharesTheResultOfAPassUnderWay(automatic: Bool) async throws {
   #expect(await store.labelReads == 1)
 }
 
-@Test(.timeLimit(.minutes(1))) @MainActor func suspensionStopsHistoryThatTryAgainResumed()
+@Test(.hangLimit) @MainActor func suspensionStopsHistoryThatTryAgainResumed()
   async throws
 {
   let store = Gmail(count: 150)
@@ -787,7 +787,7 @@ func tryAgainSharesTheResultOfAPassUnderWay(automatic: Bool) async throws {
   try await waitUntil { await store.pages.last == 100 }
 }
 
-@Test(.timeLimit(.minutes(1))) @MainActor func tryAgainRestartsHistoryBeforeNotificationsSettle()
+@Test(.hangLimit) @MainActor func tryAgainRestartsHistoryBeforeNotificationsSettle()
   async throws
 {
   let store = Gmail(count: 150)
@@ -818,7 +818,7 @@ func tryAgainSharesTheResultOfAPassUnderWay(automatic: Bool) async throws {
 }
 
 // Another mailbox's attempt can find its grant refused, which replaces the runtime.
-@Test(.timeLimit(.minutes(1))) @MainActor func aReplacedRuntimeKeepsUnchangedMailboxes()
+@Test(.hangLimit) @MainActor func aReplacedRuntimeKeepsUnchangedMailboxes()
   async throws
 {
   let store = Gmail(count: 150), failing = Gmail(count: 1), changed = Gmail(count: 1)
@@ -845,7 +845,7 @@ func tryAgainSharesTheResultOfAPassUnderWay(automatic: Bool) async throws {
   let (paging, page) = AsyncStream.makeStream(of: Void.self)
   await running.beforePage {
     page.finish()
-    try? await Task.sleep(for: .seconds(60))
+    try? await Task.sleep(for: .seconds(600))
   }
   let history = Task { await old.retry(running.scope.connection.id) }
   for await _ in paging {}
@@ -883,12 +883,15 @@ func tryAgainSharesTheResultOfAPassUnderWay(automatic: Bool) async throws {
   #expect(await failing.labelReads == failures)
 }
 
-@Test(.timeLimit(.minutes(1))) func aWaitThatPassesAsksForAnotherAttempt() async throws {
+@Test(.hangLimit) func aWaitThatPassesAsksForAnotherAttempt() async throws {
   let store = Gmail(count: 1), later = Gmail(count: 1)
   let waits = GmailWaits()
   // A result or a longer wait replaces the first one.
   waits.pause(later.scope, until: 1, at: 0)
   waits.pause(later.scope, until: 4_102_444_800_000, at: 0)
+  // Earlier limits make the app's own wait longer than this test may take, so only Gmail's time
+  // can end it.
+  for _ in 0..<3 { waits.pause(store.scope, until: nil, at: 0) }
   let worker = MailboxWorker(mailbox: store, profile: "personal", now: { 0 }, waits: waits)
   await store.failLabels(
     .init(status: 429, body: #"{"error":{"message":"Retry after 1970-01-01T00:00:01Z"}}"#))
@@ -918,7 +921,7 @@ func tryAgainSharesTheResultOfAPassUnderWay(automatic: Bool) async throws {
   #expect(waits.connections(in: store.scope.account).isEmpty)
 }
 
-@Test(.timeLimit(.minutes(1))) @MainActor func tryAgainKeepsAnotherMailboxesRefusal() async throws {
+@Test(.hangLimit) @MainActor func tryAgainKeepsAnotherMailboxesRefusal() async throws {
   let store = Gmail(count: 1), other = Gmail(count: 1)
   let workers = [await store.worker(), await other.worker()]
   for worker in workers { try await worker.refresh() }
@@ -1075,7 +1078,7 @@ func backfillWaitSurvivesSuccessfulInboxRefresh(replaced: Bool) async throws {
   #expect(await store.pages == [0, 0, 0])
 }
 
-@Test(.timeLimit(.minutes(1)), arguments: [false, true])
+@Test(.hangLimit, arguments: [false, true])
 func queueWaitSurvivesPartialDrain(manualRefresh: Bool) async throws {
   let store = Gmail(count: 1)
   let clock = Mutex<Int64>(0)
@@ -1109,7 +1112,7 @@ func queueWaitSurvivesPartialDrain(manualRefresh: Bool) async throws {
   await worker.close(inbox)
 }
 
-@Test(.timeLimit(.minutes(1)), arguments: [false, true])
+@Test(.hangLimit, arguments: [false, true])
 func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
   let store = Gmail(count: 1)
   let clock = Mutex<Int64>(0)
@@ -1147,8 +1150,7 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
   await worker.close(inbox)
 }
 
-@Test(.timeLimit(.minutes(1))) func pauseDuringWritePreparationDoesNotSpendAnAttempt() async throws
-{
+@Test(.hangLimit) func pauseDuringWritePreparationDoesNotSpendAnAttempt() async throws {
   let store = Gmail(count: 1)
   let worker = await store.worker()
   try await worker.refresh(allowBackfill: { false })
@@ -1185,7 +1187,7 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
   await worker.close(inbox)
 }
 
-@Test(.timeLimit(.minutes(1))) @MainActor func refreshPublishesProgressAndClearsRecoveredBackfill()
+@Test(.hangLimit) @MainActor func refreshPublishesProgressAndClearsRecoveredBackfill()
   async throws
 {
   let store = Gmail(count: 1)
@@ -1212,7 +1214,7 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
   try await waitFor { list.snapshot?.syncStatus == .idle }
 }
 
-@Test(.timeLimit(.minutes(1)), arguments: [MailboxFailure.locked, .unavailable])
+@Test(.hangLimit, arguments: [MailboxFailure.locked, .unavailable])
 @MainActor func gmailPauseCannotHideStorageFailure(_ failure: MailboxFailure) async throws {
   let store = Gmail(count: 1)
   let gmail = MailboxWorker(mailbox: store, profile: "personal", now: { 0 })
@@ -1281,7 +1283,7 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
   await window.close()
 }
 
-@Test(.timeLimit(.minutes(1))) @MainActor func revocationInvalidatesEveryConnection() async throws {
+@Test(.hangLimit) @MainActor func revocationInvalidatesEveryConnection() async throws {
   let first = Offline("a", account: "revoked"),
     revoked = Offline("b", account: "revoked", failure: .deviceRevoked)
   let worker = first.worker()
@@ -1304,7 +1306,7 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
   await #expect(throws: MailboxFailure.deviceRevoked) { try await window.project(inbox) }
 }
 
-@Test(.timeLimit(.minutes(1))) @MainActor
+@Test(.hangLimit) @MainActor
 func closingDuringPeerOpenStillRevokesOtherWindows() async throws {
   let account = UUID().uuidString
   let worker = Offline("a", account: account).worker()
@@ -1323,7 +1325,7 @@ func closingDuringPeerOpenStillRevokesOtherWindows() async throws {
   await opening.window?.close()
   gate.open()
   await observation.value
-  try await waitUntil(.seconds(5)) { other.snapshot == nil }
+  try await waitUntil { other.snapshot == nil }
 }
 
 @Test(arguments: [true, false]) func groupedUndoStaysInItsWindow(failSecond: Bool) async throws {
@@ -1362,8 +1364,7 @@ func closingDuringPeerOpenStillRevokesOtherWindows() async throws {
   await other.close()
 }
 
-@Test(.timeLimit(.minutes(1))) func gmailOpensServerMatchesAndCachesOnlyListedBodies() async throws
-{
+@Test(.hangLimit) func gmailOpensServerMatchesAndCachesOnlyListedBodies() async throws {
   let store = Gmail(count: 1)
   let worker = MailboxWorker(mailbox: store, profile: "personal", now: { 1_797_242_410_000 })
   try await worker.refresh()
@@ -1413,7 +1414,7 @@ func closingDuringPeerOpenStillRevokesOtherWindows() async throws {
   await window.close()
 }
 
-@Test(.timeLimit(.minutes(1)), arguments: [false, true])
+@Test(.hangLimit, arguments: [false, true])
 @MainActor func liveSearchKeepsMatchesInNewestFirstOrder(acrossMailboxes: Bool) async throws {
   let first = Gmail(count: 6), second = Gmail(count: 2)
   for index in 1...6 { await first.received(String(index), at: (index % 2) * 86400 + index) }
@@ -1456,7 +1457,7 @@ func closingDuringPeerOpenStillRevokesOtherWindows() async throws {
   }
 }
 
-@Test(.timeLimit(.minutes(1))) @MainActor func widenedSearchChecksReadAccessPerMailbox()
+@Test(.hangLimit) @MainActor func widenedSearchChecksReadAccessPerMailbox()
   async throws
 {
   let live = Gmail(count: 1, account: "test")
@@ -1475,8 +1476,7 @@ func closingDuringPeerOpenStillRevokesOtherWindows() async throws {
   #expect(!model.saving)
 }
 
-@Test(.timeLimit(.minutes(1))) @MainActor func widenedRefreshRetainsTheReaderAndUndo() async throws
-{
+@Test(.hangLimit) @MainActor func widenedRefreshRetainsTheReaderAndUndo() async throws {
   let first = Gmail(count: 2), second = Gmail(count: 1)
   let workers = [await first.worker(), await second.worker()]
   for worker in workers { try await worker.refresh() }
@@ -1501,7 +1501,7 @@ func closingDuringPeerOpenStillRevokesOtherWindows() async throws {
   try await waitFor { !model.saving && model.snapshot?.rows.count == 3 }
 }
 
-@Test(.timeLimit(.minutes(1))) @MainActor func windowsCanUndoSeparateArchives() async throws {
+@Test(.hangLimit) @MainActor func windowsCanUndoSeparateArchives() async throws {
   let store = Gmail(count: 2)
   let worker = await store.worker()
   try await worker.refresh()
@@ -1541,7 +1541,7 @@ func closingDuringPeerOpenStillRevokesOtherWindows() async throws {
   #expect(second.canUndo)
 }
 
-@Test(.timeLimit(.minutes(1))) @MainActor func refreshJoinsRecoveredMailbox() async throws {
+@Test(.hangLimit) @MainActor func refreshJoinsRecoveredMailbox() async throws {
   let a = Gmail(count: 1), b = Gmail(count: 1)
   let workers = [await a.worker(), await b.worker()]
   for worker in workers { try await worker.refresh() }
@@ -1565,7 +1565,7 @@ func closingDuringPeerOpenStillRevokesOtherWindows() async throws {
   #expect(!model.unavailable && model.snapshot?.rows.count == 2)
 }
 
-@Test(.timeLimit(.minutes(1))) func actionSupersedesPendingProviderSearch() async throws {
+@Test(.hangLimit) func actionSupersedesPendingProviderSearch() async throws {
   let store = Gmail(count: 1)
   let worker = await store.worker()
   try await worker.refresh()
@@ -1636,7 +1636,7 @@ func closingDuringPeerOpenStillRevokesOtherWindows() async throws {
   await window.close()
 }
 
-@Test(.timeLimit(.minutes(1))) @MainActor func spamNoticeSurvivesClosingSearch() async throws {
+@Test(.hangLimit) @MainActor func spamNoticeSurvivesClosingSearch() async throws {
   let gmail = Gmail(count: 1)
   let worker = await gmail.worker()
   try await worker.refresh()
@@ -1943,7 +1943,7 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
   }
 }
 
-@Test(.timeLimit(.minutes(1))) func discardingARefusedNotSpamCancelsItsUndo() async throws {
+@Test(.hangLimit) func discardingARefusedNotSpamCancelsItsUndo() async throws {
   let gmail = Gmail(count: 1)
   let worker = await gmail.worker()
   try await worker.refresh()
@@ -2191,7 +2191,7 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
   await worker.close(inbox)
 }
 
-@Test(.timeLimit(.minutes(1))) func discardingAnUncertainNotSpamKeepsMailFiledSince()
+@Test(.hangLimit) func discardingAnUncertainNotSpamKeepsMailFiledSince()
   async throws
 {
   let gmail = Gmail(count: 1)
@@ -2385,7 +2385,7 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
 }
 
 #if os(macOS)
-  @Test(.timeLimit(.minutes(1))) @MainActor func liveSearchTracksBodyAdmissionInAnotherWindow()
+  @Test(.hangLimit) @MainActor func liveSearchTracksBodyAdmissionInAnotherWindow()
     async throws
   {
     let store = try Outlook()
@@ -2603,7 +2603,7 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
     await store.close()
   }
 
-  @Test(.timeLimit(.minutes(1))) func providerMatchesStaySeparateAndScoped() async throws {
+  @Test(.hangLimit) func providerMatchesStaySeparateAndScoped() async throws {
     let store = try Outlook()
     let graph = MailboxWorker(mailbox: store, profile: "personal")
     let gmail = Gmail(count: 1, account: "test")
@@ -2744,7 +2744,7 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
         """#))
 }
 
-@Test(.timeLimit(.minutes(1))) @MainActor func mobilePinsRetryOfflineProfilesAndEditsDuringPush()
+@Test(.hangLimit) @MainActor func mobilePinsRetryOfflineProfilesAndEditsDuringPush()
   async throws
 {
   let first = Offline("one"), second = Offline("two", profile: "work")
@@ -2839,7 +2839,7 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
 }
 
 #if os(macOS)
-  @Test(.timeLimit(.minutes(1))) @MainActor func macRestoresASelectionFromOlderLocalHistory()
+  @Test(.hangLimit) @MainActor func macRestoresASelectionFromOlderLocalHistory()
     async throws
   {
     let source = Gmail(count: 310)
@@ -2869,7 +2869,7 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
     #expect(restored.model.selection == older.id)
   }
 
-  @Test(.timeLimit(.minutes(1))) @MainActor func macSelectionReturnsWithItsRecoveredMailbox()
+  @Test(.hangLimit) @MainActor func macSelectionReturnsWithItsRecoveredMailbox()
     async throws
   {
     let a = Gmail(count: 1), b = Gmail(count: 1)
@@ -3019,7 +3019,7 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
     #expect(outgoing.draftBadge == 0)
   }
 
-  @Test(.timeLimit(.minutes(1))) @MainActor
+  @Test(.hangLimit) @MainActor
   func macDraftBadgeIncludesSaveDuringFailedPull() async throws {
     let vault = DeliveryFixture()
     let outbox = vault.reopen()
@@ -3134,8 +3134,7 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
     func image(_ url: URL) async throws(MailboxFailure) -> Data? { nil }
   }
 
-  @Test(.timeLimit(.minutes(1))) @MainActor func macRefusesIncompleteResponseMetadata() async throws
-  {
+  @Test(.hangLimit) @MainActor func macRefusesIncompleteResponseMetadata() async throws {
     for kind in [Draft.Response.Kind.reply, .forward] {
       var mailbox = Offline("home")
       mailbox.cachedResponse =
@@ -3157,7 +3156,7 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
     }
   }
 
-  @Test(.timeLimit(.minutes(1))) @MainActor
+  @Test(.hangLimit) @MainActor
   func macSelectionKeepsProfileSenderAndRefreshesAllMailboxes() async throws {
     var refreshed = [String]()
     let home = InboxConnection(address: "home@example.org", worker: Offline("home").worker()) {
@@ -3304,7 +3303,7 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
         == ["Gmail · default for new messages", "Verified alias · sent through Gmail"])
   }
 
-  @Test(.timeLimit(.minutes(1)), arguments: [Draft.Response.Kind.reply, .replyAll]) @MainActor
+  @Test(.hangLimit, arguments: [Draft.Response.Kind.reply, .replyAll]) @MainActor
   func macReplyUsesTheAliasTheMessageWasSentTo(kind: Draft.Response.Kind) async throws {
     let vault = DeliveryFixture()
     vault.verifiedAliases = ["alias@example.org"]
@@ -3364,7 +3363,7 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
     #expect(composer.draft.from == alias.address)
   }
 
-  @Test(.timeLimit(.minutes(1))) @MainActor
+  @Test(.hangLimit) @MainActor
   func macAliasDraftSendsUntilTheAliasIsWithdrawn() async throws {
     let vault = DeliveryFixture()
     vault.verifiedAliases = ["alias@example.org"]
@@ -3406,7 +3405,7 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
         == true)
   }
 
-  @Test(.timeLimit(.minutes(1))) @MainActor func macSpamMovesTheOpenMessageAndUndoReturnsIt()
+  @Test(.hangLimit) @MainActor func macSpamMovesTheOpenMessageAndUndoReturnsIt()
     async throws
   {
     let gmail = Gmail(count: 2)
@@ -3433,7 +3432,7 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
     #expect(await gmail.state(selected.message).contains("INBOX"))
   }
 
-  @Test(.timeLimit(.minutes(1)), arguments: [MailboxSelection.Role.spam, .trash]) @MainActor
+  @Test(.hangLimit, arguments: [MailboxSelection.Role.spam, .trash]) @MainActor
   func macRestoresTheOpenMessage(role: MailboxSelection.Role) async throws {
     let gmail = Gmail(count: 1)
     let worker = await gmail.worker()
@@ -3462,7 +3461,7 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
     try await waitFor { inbox.model.snapshot?.rows.count == 1 && !inbox.allows(.undo) }
   }
 
-  @Test(.timeLimit(.minutes(1))) @MainActor func macRefusedRestoreIsNotConfirmed() async throws {
+  @Test(.hangLimit) @MainActor func macRefusedRestoreIsNotConfirmed() async throws {
     let gmail = Gmail(count: 1)
     let worker = await gmail.worker()
     try await worker.refresh()
@@ -3499,7 +3498,7 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
     #expect(!inbox.model.actionFailed)
   }
 
-  @Test(.timeLimit(.minutes(1))) @MainActor func macShowsAndCopiesTheExactSource() async throws {
+  @Test(.hangLimit) @MainActor func macShowsAndCopiesTheExactSource() async throws {
     let gmail = Gmail(count: 2)
     let worker = await gmail.worker()
     try await worker.refresh()
@@ -3535,7 +3534,7 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
     #expect(await gmail.savedBodies[selected.message]?.contains("caf") != true)
   }
 
-  @Test(.timeLimit(.minutes(1))) @MainActor func macZoomStopsAtTheFirstAndLastLevel()
+  @Test(.hangLimit) @MainActor func macZoomStopsAtTheFirstAndLastLevel()
     async throws
   {
     let home = InboxConnection(address: "home@example.org", worker: Offline("home").worker()) {}
@@ -3562,7 +3561,7 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
     #expect(!inbox.allows(.zoomOut) && inbox.allows(.zoomIn))
   }
 
-  @Test(.timeLimit(.minutes(1))) @MainActor func macWindowsRestoreOnlyTheirOwnSelection()
+  @Test(.hangLimit) @MainActor func macWindowsRestoreOnlyTheirOwnSelection()
     async throws
   {
     let home = InboxConnection(address: "home@example.org", worker: Offline("home").worker()) {}
@@ -3620,7 +3619,7 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
   }
 
   // Rows and the selection name a mailbox, so they follow it when the list around it changes.
-  @Test(.timeLimit(.minutes(1))) @MainActor
+  @Test(.hangLimit) @MainActor
   func mailboxSelectionFollowsItsMailboxWhenTheListChanges() async throws {
     let home = InboxConnection(address: "home@example.org", worker: Offline("home").worker()) {}
     let work = InboxConnection(address: "work@example.org", worker: Offline("work").worker()) {}
