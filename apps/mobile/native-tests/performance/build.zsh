@@ -33,11 +33,11 @@ function build_device_target() {
     xcodebuild -destination generic/platform=iOS -allowProvisioningUpdates \
     DEVELOPMENT_TEAM="$UNWIRED_DEVELOPMENT_TEAM" CODE_SIGN_STYLE=Automatic "$@"
 }
+# DEBUG compiles the synthetic mailbox. Keep $(inherited): packages set conditions of their own.
 build_device_target apps/apple/PilotTesting.xcodeproj \
-  -project apps/apple/PilotTesting.xcodeproj -scheme UnwiredMobile -configuration Debug \
+  -project apps/apple/PilotTesting.xcodeproj -scheme UnwiredMobile -configuration Release \
   -derivedDataPath "$d/pilot" -onlyUsePackageVersionsFromResolvedFile \
-  SWIFT_OPTIMIZATION_LEVEL=-O SWIFT_COMPILATION_MODE=wholemodule \
-  GCC_OPTIMIZATION_LEVEL=s ENABLE_TESTABILITY=NO build
+  'SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) DEBUG' build
 # Outside the pnpm workspace Metro reports sources relative to the app.
 build_device_target "$mobile/ios/UnwiredMail.xcodeproj" \
   -workspace "$mobile/ios/UnwiredMail.xcworkspace" -scheme UnwiredMail \
