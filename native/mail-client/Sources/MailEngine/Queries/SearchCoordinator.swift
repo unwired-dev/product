@@ -155,7 +155,8 @@ public actor SearchCoordinator {
   /// Asks again when the answer missed a change, as a deletion before history expired. The earlier
   /// matches stay meanwhile.
   private func ask(
-    _ query: String, in status: MailboxProjection.Coverage, due: ContinuousClock.Instant
+    _ query: String, in status: MailboxProjection.Coverage, due: ContinuousClock.Instant,
+    pausing group: inout ThrowingTaskGroup<Void, any Error>
   ) {
     let scope = status.scope
     guard let source = sources[scope], status.failure == nil, !status.cacheOnly,
@@ -172,10 +173,17 @@ public actor SearchCoordinator {
     answer.current = false
     answer.server = .searching
     answers[scope] = answer
+    group.addTask {
+      try await Task.sleep(until: due, clock: .continuous)
+      await self.send(query, to: source, id: id)
+    }
+  }
+
+  /// A request already sent runs to completion. A closed search discards its answer.
+  private func send(_ query: String, to source: Source, id: UUID) {
+    let scope = source.worker.scope
+    guard answers[scope]?.id == id else { return }
     Task {
-      try? await Task.sleep(until: due, clock: .continuous)
-      guard answers[scope]?.id == id else { return }
-      // A request already sent runs to completion. A closed search discards its answer.
       let result: Result<MailboxWorker.Found, MailboxFailure>
       do { result = .success(try await source.worker.find(query, in: source.inbox)) } catch {
         result = .failure(error as? MailboxFailure ?? .unavailable)
@@ -811,17 +819,17 @@ extension SearchCoordinator {
     }
     try check(token)
     guard !sources.isEmpty else { throw MailboxFailure.unavailable }
-    if searchesServers {
-      // Reading the saved bodies can take longer than the pause.
-      for source in sources.values {
-        guard let status = try? await source.worker.savedState(view, in: source.inbox).2
-        else { continue }
-        try check(token)
-        ask(query, in: status, due: due)
-      }
-    }
     try await withThrowingTaskGroup(of: Void.self) { group in
       defer { group.cancelAll() }
+      if searchesServers {
+        // Reading the saved bodies can take longer than the pause.
+        for source in sources.values {
+          guard let status = try? await source.worker.savedState(view, in: source.inbox).2
+          else { continue }
+          try check(token)
+          ask(query, in: status, due: due, pausing: &group)
+        }
+      }
       var others = [MailboxScope: MailboxProjection.Coverage]()
       // Only a window with recovery notices opens unlisted mailboxes. Other scenes
       // read those folders on demand when the person asks to move a message.
@@ -920,7 +928,11 @@ extension SearchCoordinator {
           reload = []
           switch result {
           case .success(var found):
-            if let earlier = answers[scope]?.found { found.keepPlaces(of: earlier) }
+            if let earlier = answers[scope]?.found {
+              let open = filter?.requiresUnread == true ? await openResult() : nil
+              try check(token)
+              found.follow(earlier, open: open?.thread.scope == scope ? open?.message : nil)
+            }
             answers[scope]?.found = found
             answers[scope]?.current = true
             answers[scope]?.revision = -1
@@ -963,7 +975,7 @@ extension SearchCoordinator {
         if searchesServers {
           for status in parts.values.compactMap(\.coverage.first) {
             try await refreshAnswer(status.scope, revision: status.revision, token: token)
-            ask(query, in: status, due: due)
+            ask(query, in: status, due: due, pausing: &group)
           }
         }
         guard parts.count == shown.count else { continue }
@@ -971,8 +983,8 @@ extension SearchCoordinator {
           parts: shown.compactMap { parts[$0.scope] }, subscription: token, pages: pages)
         if searchesServers {
           current.searchesServers = true
-          var filter = filter
-          filter?.openResult = await openResult()
+          let requiresUnread = filter?.requiresUnread == true
+          let open = await openResult()
           let saved = Set(current.rows.map(\.id))
           for index in current.coverage.indices {
             let scope = current.coverage[index].scope
@@ -983,7 +995,7 @@ extension SearchCoordinator {
               .init($0, scope: scope, profile: profile, savedBody: false, found: true)
             }.filter {
               !saved.contains($0.id)
-                && (filter?.requiresUnread != true || filter?.excludesRead($0) != true)
+                && (!requiresUnread || $0.message.unread || $0.id == open)
             }
           }
           current.online.sort(by: MailboxProjection.Row.newer)

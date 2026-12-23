@@ -1,5 +1,6 @@
 import Foundation
 import MailDomain
+import Synchronization
 import Testing
 
 @testable import MailEngine
@@ -153,6 +154,40 @@ import Testing
     try await waitUntil { model.loadedQuery == "" }
     try await Task.sleep(for: .milliseconds(700))
     #expect(await gmail.searches == ["invoice "])
+  }
+
+  @Test func closingDuringThePauseAsksNothingWhileAMailboxIsStillRead() async throws {
+    let gmails = [Gmail(count: 1), Gmail(count: 1)]
+    let workers = [await gmails[0].worker(), await gmails[1].worker()]
+    for worker in workers { try await worker.refresh() }
+    let window = try SearchCoordinator(
+      account: workers[0].scope.account, profile: "personal", workers: workers)
+    _ = try await window.project(.inboxes)
+    // The first mailbox has started its pause once the second is read.
+    let second = Gate()
+    defer { second.open() }
+    let reads = Mutex(0)
+    for gmail in gmails {
+      await gmail.beforeRead {
+        guard
+          reads.withLock({
+            $0 += 1; return $0
+          }) == 2
+        else { return }
+        await Task { try? await second.hold() }.value
+      }
+    }
+    let observing = Task {
+      try await window.observe(.inboxes, pins: [], query: "invoice", openResult: { nil }) { _, _ in
+      }
+    }
+    await second.entered()
+    observing.cancel()
+    try await Task.sleep(for: .milliseconds(700))
+    for gmail in gmails { #expect(await gmail.searches.isEmpty) }
+    second.open()
+    _ = await observing.result
+    await window.close()
   }
 
   @Test(arguments: [nil, MailboxFailure.unavailable])
@@ -319,7 +354,7 @@ import Testing
   // Gmail reads these as finding read mail too.
   @Test(arguments: [
     "is:unread OR from:anna", "from:anna|is:unread", "{from:anna is:unread }",
-    "\"mark is:unread now\"",
+    "\"mark is:unread now\"", "(is:unread invoice) OR from:anna", "-(is:unread invoice)",
   ])
   func readMatchesStayWhereUnreadIsNotRequired(query: String) async throws {
     let gmail = Gmail(count: 1)
@@ -335,7 +370,9 @@ import Testing
     #expect(model.snapshot?.online.map(\.message.unread) == [false])
   }
 
-  @Test(arguments: ["is:unread {invoice payment}", "is:unread \"a bill\" from:a OR from:b"])
+  @Test(arguments: [
+    "is:unread {invoice payment}", "is:unread \"a bill\" from:a OR from:b", "(is:unread invoice)",
+  ])
   func readMatchesLeaveWhereUnreadIsRequired(query: String) async throws {
     let gmail = Gmail(count: 1)
     await gmail.find(["1"])
@@ -349,6 +386,45 @@ import Testing
     try await worker.refresh()
     try await waitUntil { model.snapshot?.online.isEmpty == true }
     #expect(await gmail.searches == [query])
+  }
+
+  // Reading it before history downloads asks Gmail again, and Gmail no longer finds it.
+  @Test(arguments: [false, true])
+  func theOpenMatchStaysOnceReadUntilTheReaderCloses(deleted: Bool) async throws {
+    let gmail = Gmail(count: 1)
+    await gmail.find(["1"])
+    let worker = await gmail.worker()
+    try await worker.refresh(allowBackfill: { false })
+    let model = InboxModel(workers: [worker])
+    let query = "is:unread {invoice payment}"
+    let observing = Task { await model.observe(profile: "personal", query: query) }
+    defer { observing.cancel() }
+    try await waitUntil { model.snapshot?.online.count == 1 }
+    let id = try #require(model.snapshot?.online.first?.id)
+    model.select(id)
+    try await waitUntil { model.body != nil }
+    await gmail.find([])
+    let reply = Gate()
+    defer { reply.open() }
+    await gmail.beforeSearchReply { try? await reply.hold() }
+    let inbox = try await worker.open(profile: "personal")
+    var snapshots = inbox.snapshots.makeAsyncIterator()
+    let row = try #require(await snapshots.next()?.rows.first)
+    _ = try await worker.organize(.read, row, in: inbox)
+    try await worker.reconnect()
+    await reply.entered()
+    try await waitUntil { model.snapshot?.coverage.first?.server == .searching }
+    reply.open()
+    try await waitUntil { model.snapshot?.coverage.first?.server == .complete }
+    #expect(model.snapshot?.online.map(\.message.unread) == [false])
+    #expect(model.selection == id && model.selected != nil)
+    if deleted {
+      await gmail.change(["1"], to: nil, event: "messagesDeleted")
+      try await worker.refresh(allowBackfill: { false })
+    } else {
+      model.select(nil)
+    }
+    try await waitUntil { model.snapshot?.online.isEmpty == true }
   }
 
   // A fold can follow a change before the search looks at the mailbox again.

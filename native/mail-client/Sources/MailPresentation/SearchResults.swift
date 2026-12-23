@@ -176,7 +176,7 @@ extension SearchStatus {
 
     var body: some View {
       let compact = size == .compact
-      VStack(spacing: compact ? 30 : 16) {
+      VStack(spacing: compact ? 22 : 16) {
         ProgressView()
         Text(catalog.text("search.searchingScope", values: ["scope": status.scope]))
           .font(.subheadline).multilineTextAlignment(.center)

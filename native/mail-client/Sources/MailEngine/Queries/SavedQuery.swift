@@ -52,11 +52,14 @@ struct SavedQuery: Sendable {
     }
   }
 
-  // Gmail's syntax: a term is required unless it is in a group or beside OR.
+  // Gmail's syntax: a term is required unless it is beside OR or in braces. Parentheses require
+  // what stands in them.
   private static func requiresUnread(_ text: String) -> Bool {
     var text = text.replacing(#/"[^"]*"/#, with: "x").replacing("|", with: " OR ")
     while let group = text.firstMatch(of: #/\([^(){}]*\)|\{[^(){}]*\}/#) {
-      text.replaceSubrange(group.range, with: "x")
+      let required =
+        group.output.first == "(" && requiresUnread(String(group.output.dropFirst().dropLast()))
+      text.replaceSubrange(group.range, with: required ? "is:unread" : "x")
     }
     let terms = text.split(whereSeparator: \.isWhitespace)
     return !text.contains { "\"(){}".contains($0) }
@@ -77,12 +80,9 @@ struct SavedQuery: Sendable {
   }
 
   func selects(_ row: MailboxProjection.Row) -> Bool {
-    !excludesRead(row) && fields.allSatisfy { $0(row.message) }
-  }
-
-  /// Reading the open result relaxes only is:unread, and only for that exact result.
-  func excludesRead(_ row: MailboxProjection.Row) -> Bool {
-    unreadOnly && !row.message.unread && row.id != openResult
+    // Reading the open result relaxes only is:unread, and only for that exact result.
+    (!unreadOnly || row.message.unread || row.id == openResult)
+      && fields.allSatisfy { $0(row.message) }
   }
 
   func matches(_ message: InboxMessage, body: String?) -> Bool {

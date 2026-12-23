@@ -12,6 +12,8 @@ extension MailboxWorker {
       // What this device had saved of the message when the labels above were read.
       var saved: GmailHistory.Change?
       var gone = false
+      // Listed while it is open, though the server no longer finds it.
+      var kept = false
     }
     private var matches = [Match]()
     // What this device had saved of an IMAP match counts only once it changes, as above.
@@ -41,11 +43,18 @@ extension MailboxWorker {
     }
 
     /// A match that both answers name stays bound to the place where the search first found it.
-    mutating func keepPlaces(of earlier: Found) {
+    /// The `open` match stays although the server finds only unread mail and it has been read.
+    mutating func follow(_ earlier: Found, open: String?) {
       let places = Dictionary(
         earlier.matches.map { ($0.message.id, $0.place) }, uniquingKeysWith: { $1 })
       for index in matches.indices {
         if let place = places[matches[index].message.id] { matches[index].place = place }
+      }
+      if let open, !matches.contains(where: { $0.message.id == open }),
+        var match = earlier.matches.first(where: { $0.message.id == open })
+      {
+        match.kept = true
+        matches.append(match)
       }
     }
 
@@ -75,7 +84,9 @@ extension MailboxWorker {
           if let message = change.message { matches[index].message = message }
         }
         let match = matches[index]
-        guard !match.gone, !state.moving(match.message.id) else { continue }
+        guard !match.gone, !match.kept || saved[match.message.id] != nil,
+          !state.moving(match.message.id)
+        else { continue }
         let message = state.project(match.message)
         if moved || state.place(of: message) == match.place { shown.append((message, nil)) }
       }
