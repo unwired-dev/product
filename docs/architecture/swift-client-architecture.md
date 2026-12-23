@@ -611,6 +611,16 @@ checks cached views, downloaded segments, the replacement pass and pending
 changes without fetching bodies or changing cache eviction order. It searches
 readable text from both alternatives in memory. Pass connectivity with the query.
 Online, the saved callback precedes the separate provider results. Another request supersedes the earlier one.
+A window's list observes its search instead, and `observe` asks each shown mailbox's server itself
+once half a second passes after the last edit
+([#4504](https://github.com/unwired-dev/product/issues/4504)). `MailboxProjection.online` holds the
+server's matches that saved mail does not list, and each connection's `server` coverage says whether
+its answer is still to come, complete, limited or failed. The answers stay in memory, follow each
+mailbox commit and leave with a query change, a closed search or a mailbox that locks. A reply to an
+earlier request is discarded. Such a match opens in the reader, but offers actions and automatic
+reading only through a saved copy. Show **No Results** only when `SearchStatus.noResults` is true:
+nothing saved matches and every server has answered that nothing does. `searchAgain` asks the
+servers that failed. Pins never ask a server.
 Gmail sends the original query as the existing messages.list
 [`q` parameter](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages/list)
 and marks a continuation after the first 50 results as limited. Opening an
@@ -1117,6 +1127,8 @@ series, one meeting in a series, and an update that names no one meeting.
 The Move variant gives Personal the Mac design's Gmail mailbox, with Receipts
 and Travel, and its in-memory iCloud mailbox. Open Ana’s Lisbon message and
 choose Move to… in Commands to see both mailboxes' folders.
+Every Gmail fixture, on Mac too, answers a server search after six seconds. Only `timetable` finds
+a message there, which no fixture saves, so other words without a saved match end in No Results.
 No variant supplies registration, provider
 delivery or access to personal files.
 

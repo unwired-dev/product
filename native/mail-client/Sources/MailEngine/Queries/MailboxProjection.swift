@@ -46,12 +46,19 @@ public struct MailboxProjection: Sendable {
     /// Held messages and is:unread results keep their reader current across mailbox commits.
     package internal(set) var readerRevision: Int?
     let source: MailboxWorker.Row
+    /// A mail server's match. Only the saved copy of a message can change.
+    package let found: Bool
     public var categories: Set<SystemCategory> { source.categories }
     /// The folder or label this row was listed from, when its view names one.
     package var folder: String? { source.folder ?? source.imap?.folder }
 
-    init(_ row: MailboxWorker.Row, scope: MailboxScope, profile: String, savedBody: Bool? = nil) {
+    init(
+      _ row: MailboxWorker.Row, scope: MailboxScope, profile: String, savedBody: Bool? = nil,
+      found: Bool = false
+    ) {
       source = row
+      self.found = found
+      readerRevision = found ? row.searchRevision : nil
       self.savedBody = savedBody
       let message = row.message
       id = ID(
@@ -124,6 +131,8 @@ public struct MailboxProjection: Sendable {
 
   public internal(set) var rows = [Row]()
   public internal(set) var online = [Row]()
+  /// Whether this is a search that also asks the mail servers. Pins search saved mail alone.
+  package internal(set) var searchesServers = false
   /// A message opened outside the list, as from a notification, from any saved folder.
   package internal(set) var held = [Row]()
   public internal(set) var coverage = [Coverage]()
@@ -139,7 +148,7 @@ public struct MailboxProjection: Sendable {
   package internal(set) var refused: MailboxScope?
   public var unread: Int { rows.count { $0.message.unread } }
   package func row(_ id: ID) -> Row? {
-    rows.first { $0.id == id } ?? held.first { $0.id == id }
+    (rows + held + online).first { $0.id == id }
   }
   public var threads: [ThreadID: [Row]] { Dictionary(grouping: rows + online, by: \.id.thread) }
 }
@@ -228,7 +237,7 @@ extension MailboxProjection {
   }
 
   package func canRestore(_ row: Row) -> Bool {
-    guard removed(row) != nil, !row.message.isDraft,
+    guard removed(row) != nil, !row.found, !row.message.isDraft,
       let status = coverage.first(where: { $0.scope == row.id.thread.scope })
     else { return false }
     return !status.cacheOnly && status.failure == nil && status.canRestore
@@ -236,7 +245,7 @@ extension MailboxProjection {
 
   private func removalSource(_ row: Row) -> Coverage? {
     guard let status = coverage.first(where: { $0.scope == row.id.thread.scope }),
-      !status.cacheOnly, status.failure == nil, !row.message.isDraft,
+      !status.cacheOnly, status.failure == nil, !row.found, !row.message.isDraft,
       !row.message.inView("TRASH"), !row.message.inView("SPAM")
     else { return nil }
     if let folder = row.source.imap?.folder, status.protectedFolders.contains(folder) { return nil }
@@ -310,12 +319,12 @@ extension MailboxProjection {
   }
 
   package func canArchive(_ row: Row) -> Bool {
-    row.message.draft != true && row.message.inView("INBOX")
+    !row.found && row.message.draft != true && row.message.inView("INBOX")
       && coverage.contains { $0.scope == row.id.thread.scope && !$0.cacheOnly && $0.canArchive }
   }
 
   package func destinations(for row: Row) -> [GmailLabel] {
-    guard row.message.draft != true, row.message.inView("INBOX"),
+    guard !row.found, row.message.draft != true, row.message.inView("INBOX"),
       let status = coverage.first(where: { $0.scope == row.id.thread.scope }),
       !status.cacheOnly, status.failure == nil
     else { return [] }

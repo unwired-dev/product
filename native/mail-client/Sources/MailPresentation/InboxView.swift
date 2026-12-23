@@ -55,6 +55,27 @@ extension InboxMessage {
   }
 }
 
+/// Names the rows below it, between two rules.
+struct ListDivider: View {
+  let title: String
+  let colors: MailColors
+  let compact: Bool
+  let scale: CGFloat
+
+  var body: some View {
+    let text = scale == 1 ? MailType.standard : .ipadList
+    HStack(spacing: 10) {
+      colors.rule.frame(height: 1)
+      Text(title).fixedSize().accessibilityAddTraits(.isHeader)
+      colors.rule.frame(height: 1)
+    }
+    .font(compact ? .footnote : text.subheadline)
+    .fontWeight(.semibold).foregroundStyle(colors.secondary)
+    .frame(minHeight: compact ? 38 : 32 * scale)
+    .padding(.horizontal, compact ? MailSpacing.xs : 10 * scale)
+  }
+}
+
 /// Whether an Inbox row starts a day and draws a separator, from its own and its neighbours' days.
 nonisolated struct InboxDayMarks {
   /// A header above the row.
@@ -687,6 +708,15 @@ struct MailWindow<Document: View, Settings: View>: View {
       if let desktop, !model.blockedChanges.isEmpty {
         return desktop.recoverySubtitle(unread: unread)
       }
+      if let search = searchStatus {
+        if search.searching {
+          return catalog.text("search.searchingScope", values: ["scope": search.scope])
+        }
+        if search.noResults && !model.actionFailed {
+          return catalog.text(
+            "search.subtitleRegular", count: 0, values: ["scope": search.scope])
+        }
+      }
       if let desktop, desktop.outgoing != nil {
         let unread = model.unread == 0 ? catalog.text("inbox.noUnread") : unread
         if let updated = desktop.updatedAt,
@@ -796,11 +826,13 @@ struct MailWindow<Document: View, Settings: View>: View {
           compact && !searching && mobile != nil && hint != "seen"
           && UIDevice.current.userInterfaceIdiom == .phone
         let showDays = !searching || UIDevice.current.userInterfaceIdiom == .pad
+        let search = searching && mobile?.showsCurrentResults == true ? searchStatus : nil
       #else
         let rows = snapshot.rows
         let searching = false
         let showHint = false
         let showDays = true
+        let search = searchStatus
       #endif
       #if os(macOS)
         let notices = desktop == nil ? [] : model.blockedChanges
@@ -890,15 +922,14 @@ struct MailWindow<Document: View, Settings: View>: View {
                     .accessibilityAddTraits(.isHeader)
                     .accessibilityLabel(
                       mobile.catalog.text(
-                        "search.topResultsLabel", count: rows.count, values: ["scope": scope]))
+                        "search.topResultsLabel", count: rows.count + snapshot.online.count,
+                        values: ["scope": scope]))
                 } else if rows.isEmpty, let mobile, mobile.showsCurrentResults {
                   if !searching && !snapshot.rows.isEmpty {
                     Text(mobile.catalog.text("filters.emptyDetail")).foregroundStyle(
                       colors.secondary
                     )
                     .padding()
-                  } else if !mobile.query.isEmpty && !model.actionFailed {
-                    ContentUnavailableView.search(text: mobile.query)
                   }
                 }
               #endif
@@ -919,21 +950,22 @@ struct MailWindow<Document: View, Settings: View>: View {
                     ? rows[index + 1].message.day(catalog) : nil,
                   showDays: showDays, searching: searching)
                 if marks.day {
-                  HStack(spacing: 10) {
-                    colors.rule.frame(height: 1)
-                    Text(day).fixedSize().accessibilityAddTraits(.isHeader)
-                    colors.rule.frame(height: 1)
-                  }
-                  .font(compact ? .footnote : text.subheadline)
-                  .fontWeight(.semibold).foregroundStyle(colors.secondary)
-                  .frame(minHeight: compact ? 38 : 32 * scale)
-                  .padding(.horizontal, compact ? MailSpacing.xs : 10 * scale)
-                  #if os(macOS)
-                    // The frames leave 4pt more above each later day than above the first.
-                    .padding(.top, index == 0 ? 0 : MailSpacing.xs)
-                  #endif
+                  ListDivider(title: day, colors: colors, compact: compact, scale: scale)
+                    #if os(macOS)
+                      // The frames leave 4pt more above each later day than above the first.
+                      .padding(.top, index == 0 ? 0 : MailSpacing.xs)
+                    #endif
                 }
                 messageRow(row, separator: marks.separator).id(row.id)
+              }
+              if let search {
+                ServerResults(
+                  status: search, query: shownQuery, catalog: catalog, colors: colors,
+                  compact: compact, scale: scale,
+                  retry: { Task { await model.searchAgain(connections) } }
+                ) {
+                  ForEach(snapshot.online) { messageRow($0, separator: true) }
+                }
               }
               if !searching, let page = snapshot.nextPage {
                 Color.clear.frame(height: 0).accessibilityHidden(true)
@@ -945,6 +977,10 @@ struct MailWindow<Document: View, Settings: View>: View {
               .animation(
                 reduceMotion ? nil : .easeInOut(duration: 0.2), value: model.recoveryReturns)
             #endif
+          }
+          .overlay(alignment: compact ? .center : searchAlignment) {
+            ZStack { if let search { searchState(search) } }
+              .animation(.easeOut(duration: 0.15), value: search?.searching)
           }
           #if os(macOS)
             .onChange(of: notices, initial: true) {
@@ -1011,6 +1047,52 @@ struct MailWindow<Document: View, Settings: View>: View {
     } else {
       ProgressView()
     }
+  }
+
+  /// Nil without a query.
+  private var searchStatus: SearchStatus? {
+    guard model.isSearch, let snapshot = model.snapshot else { return nil }
+    return SearchStatus(
+      snapshot, asking: model.asking, connections: connections, catalog: catalog)
+  }
+
+  private var shownQuery: String {
+    model.loadedQuery?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+  }
+
+  #if os(macOS)
+    private var searchAlignment: Alignment { .center }
+  #else
+    private var searchAlignment: Alignment { .top }
+  #endif
+
+  /// What stands in for the list while nothing is in it.
+  @ViewBuilder private func searchState(_ search: SearchStatus) -> some View {
+    if search.noResults && !model.actionFailed {
+      #if os(macOS)
+        // A folder's saved mail was searched, not its whole mailbox's.
+        let scope =
+          desktop.map { $0.destination.isInbox ? search.scope : $0.title } ?? search.scope
+      #else
+        let scope = search.scope
+      #endif
+      NoResults(
+        detail: compact
+          ? catalog.text("search.empty", values: ["query": shownQuery])
+          : catalog.text("search.noResultsDetail", values: ["scope": scope, "query": shownQuery]),
+        catalog: catalog, colors: colors, compact: compact
+      )
+      #if os(iOS)
+        .padding(.top, compact ? 0 : 132)
+      #endif
+      .allowsHitTesting(false)
+    }
+    #if os(iOS)
+      if search.searching && !search.hasRows {
+        SearchProgress(status: search, catalog: catalog, colors: colors)
+          .padding(.top, compact ? 0 : 20).allowsHitTesting(false)
+      }
+    #endif
   }
 
   private func resultText(_ text: String, match ink: Color? = nil) -> Text {

@@ -1,0 +1,242 @@
+import MailDomain
+import MailEngine
+import SwiftUI
+
+/// What a search says about the mail servers it asks, beside the matches themselves.
+struct SearchStatus {
+  struct Note: Identifiable {
+    let id: MailboxScope
+    let text: String
+  }
+
+  /// Whether a mail server has still to answer.
+  private(set) var searching = false
+  /// The mailboxes that were not searched, or not completely.
+  private(set) var notes = [Note]()
+  private(set) var canRetry = false
+  /// Names the mailboxes whose servers this search asks.
+  let scope: String
+  /// Whether saved mail matches.
+  let matches: Bool
+  private let found: Bool
+  private let asksServers: Bool
+
+  /// Nothing matches in saved mail, and every mail server says so too.
+  var noResults: Bool { !matches && !found && !searching && notes.isEmpty }
+  /// The servers add nothing to the saved matches.
+  var nothingFound: Bool { asksServers && matches && !found && !searching && notes.isEmpty }
+  var hasHeading: Bool { found || !notes.isEmpty }
+
+  init(
+    _ snapshot: MailboxProjection, asking: Set<MailboxScope> = [], connections: [InboxConnection],
+    catalog: InterfaceCatalog
+  ) {
+    matches = !snapshot.rows.isEmpty
+    found = !snapshot.online.isEmpty
+    asksServers = snapshot.searchesServers
+    let several = snapshot.coverage.count > 1
+    let only = connections.first { $0.id == snapshot.coverage.first?.scope }
+    #if os(iOS)
+      let all =
+        UIDevice.current.userInterfaceIdiom == .phone ? "inbox.allInboxes" : "search.allMailboxes"
+    #else
+      let all = "search.allMailboxes"
+    #endif
+    scope = several ? catalog.text(all) : only?.address ?? catalog.text("inbox.allInboxes")
+    guard asksServers else { return }
+    for status in snapshot.coverage {
+      let connection = connections.first { $0.id == status.scope }
+      let sync = status.sync(asking: asking)
+      let reason: String
+      switch (status.failure, status.server) {
+      case (.authorizationRequired?, _), (nil, .failed(.authorizationRequired)):
+        reason = "unavailable.authentication"
+      case (_?, _), (nil, .failed): reason = "unavailable.failed"
+      case (nil, .searching):
+        searching = true
+        continue
+      // The note describes IMAP's folders. Other servers list their newest matches first.
+      case (nil, .limited) where connection?.workers.first?.provider == "imap":
+        reason = "foldersLimited"
+      case (nil, .complete), (nil, .limited): continue
+      case (nil, .offline):
+        guard status.cacheOnly else { continue }
+        if sync == .checking {
+          searching = true
+          continue
+        }
+        reason = sync == .refused ? "unavailable.authentication" : "unavailable.offline"
+      }
+      if reason != "foldersLimited" { canRetry = true }
+      let text = catalog.text("search." + reason)
+      notes.append(
+        Note(
+          id: status.scope,
+          text: several && connection != nil
+            ? catalog.text(
+              "inbox.about", values: ["address": connection?.address ?? "", "text": text])
+            : text))
+    }
+  }
+}
+
+/// The mail servers' part of a search, below the saved matches.
+struct ServerResults<Rows: View>: View {
+  let status: SearchStatus
+  let query: String
+  let catalog: InterfaceCatalog
+  let colors: MailColors
+  let compact: Bool
+  let scale: CGFloat
+  let retry: () -> Void
+  @ViewBuilder let rows: Rows
+
+  var body: some View {
+    Group {
+      if status.hasHeading {
+        heading
+        ForEach(status.notes) { Text($0.text).modifier(footer) }
+      }
+      rows
+      if status.nothingFound {
+        Text(catalog.text("search.onlineEmpty", values: ["query": query])).font(.body)
+          .foregroundStyle(colors.secondary)
+          .frame(maxWidth: .infinity, alignment: .leading).padding(MailSpacing.xl)
+      }
+      if status.searching {
+        #if os(macOS)
+          SearchSkeleton(colors: colors).accessibilityElement()
+            .accessibilityLabel(catalog.text("search.searching"))
+        #else
+          // Without a row above it, the window centers this itself.
+          if status.hasRows { SearchProgress(status: status, catalog: catalog, colors: colors) }
+        #endif
+      } else if status.canRetry {
+        Button(catalog.text("search.retry"), action: retry)
+          #if os(iOS)
+            .frame(minHeight: 44).foregroundStyle(colors.ink)
+          #endif
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .padding(.horizontal, MailSpacing.xl)
+          .padding(.vertical, compact ? MailSpacing.s : MailSpacing.m)
+      }
+    }
+  }
+
+  // Styled as Top Results on iPhone, and as a day elsewhere.
+  @ViewBuilder private var heading: some View {
+    let title = catalog.text("search.onlineHeading")
+    if compact {
+      Text(title).font(.footnote.weight(.semibold)).foregroundStyle(colors.secondary)
+        .frame(maxWidth: .infinity, minHeight: 21, alignment: .leading).padding(.leading, 18)
+        .padding(.top, status.matches ? MailSpacing.s : 0).accessibilityAddTraits(.isHeader)
+    } else {
+      ListDivider(title: title, colors: colors, compact: false, scale: scale)
+        .padding(.top, status.matches ? MailSpacing.xs : 0)
+    }
+  }
+
+  private var footer: Footer { Footer(colors: colors) }
+
+  private struct Footer: ViewModifier {
+    let colors: MailColors
+    func body(content: Content) -> some View {
+      content
+        #if os(macOS)
+          .font(.subheadline)
+        #else
+          .font(.footnote)
+        #endif
+        .foregroundStyle(colors.secondary)
+        .frame(maxWidth: .infinity, alignment: .leading).padding(MailSpacing.xl)
+    }
+  }
+}
+
+extension SearchStatus {
+  /// Whether the list holds anything that Searching goes below.
+  var hasRows: Bool { matches || hasHeading }
+}
+
+#if os(iOS)
+  struct SearchProgress: View {
+    let status: SearchStatus
+    let catalog: InterfaceCatalog
+    let colors: MailColors
+    @Environment(\.horizontalSizeClass) private var size
+
+    var body: some View {
+      let compact = size == .compact
+      VStack(spacing: compact ? 30 : 16) {
+        ProgressView()
+        Text(catalog.text("search.searchingScope", values: ["scope": status.scope]))
+          .font(compact ? .body : .subheadline).multilineTextAlignment(.center)
+          .foregroundStyle(colors.secondary)
+      }
+      .frame(maxWidth: compact ? 300 : .infinity).padding(MailSpacing.xl)
+      .accessibilityElement(children: .combine)
+    }
+  }
+#else
+  /// Five rows hold the place of the servers' answer.
+  struct SearchSkeleton: View {
+    let colors: MailColors
+
+    var body: some View {
+      VStack(spacing: 0) {
+        ForEach(0..<5, id: \.self) { _ in
+          VStack(spacing: MailSpacing.s) {
+            ForEach([0.46, 0.77, 0.97], id: \.self) { width in
+              GeometryReader { bounds in
+                Capsule().fill(colors.quiet).frame(width: bounds.size.width * width)
+              }
+              .frame(height: 9)
+            }
+          }
+          .padding(EdgeInsets(top: MailSpacing.m, leading: 22, bottom: 14, trailing: MailSpacing.m))
+          colors.rule.frame(height: 1)
+        }
+      }
+    }
+  }
+#endif
+
+/// Neither saved mail nor a mail server's answer matches. VoiceOver hears it once as it appears.
+struct NoResults: View {
+  let detail: String
+  let catalog: InterfaceCatalog
+  let colors: MailColors
+  let compact: Bool
+
+  var body: some View {
+    let title = catalog.text("search.noResults")
+    VStack(spacing: 0) {
+      Image(systemName: "magnifyingglass").accessibilityHidden(true)
+        #if os(macOS)
+          .font(.system(size: 26)).padding(.bottom, 18)
+        #else
+          .font(.system(size: compact ? 28 : 30))
+          .frame(width: compact ? 68 : nil, height: compact ? 68 : nil)
+          .foregroundStyle(compact ? colors.primary : colors.secondary)
+          .background(compact ? colors.quiet : .clear, in: .rect(cornerRadius: 18))
+          .padding(.bottom, compact ? 26 : 20)
+        #endif
+      Text(title).accessibilityAddTraits(.isHeader)
+        #if os(macOS)
+          .font(MailType.standard.title3Emphasized).padding(.bottom, 6)
+        #else
+          .font(compact ? .title3.weight(.semibold) : MailType.ipadList.title3Emphasized)
+          .foregroundStyle(colors.primary).padding(.bottom, compact ? 10 : 4)
+        #endif
+      Text(detail).multilineTextAlignment(.center)
+        #if os(macOS)
+          .font(.body)
+        #else
+          .font(compact ? .subheadline : MailType.ipadList.body)
+          .frame(maxWidth: compact ? 300 : nil)
+        #endif
+    }
+    .foregroundStyle(colors.secondary).padding(.horizontal, compact ? MailSpacing.xl : 32)
+    .onAppear { AccessibilityNotification.Announcement(title).post() }
+  }
+}

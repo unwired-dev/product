@@ -205,7 +205,7 @@ import Observation
   func showOlder(_ page: MailboxProjection.Page) async { await window?.showOlder(page) }
 
   func canMarkRead(_ row: MailboxProjection.Row) -> Bool {
-    canChange && row.message.draft != true
+    canChange && !row.found && row.message.draft != true
       && snapshot?.coverage.contains {
         $0.scope == row.id.thread.scope && !$0.cacheOnly && $0.failure == nil
       } == true
@@ -352,6 +352,29 @@ import Observation
     // Trying the reader again keeps its opening, which may have marked the message already.
     if opening?.id != id { open(id) }
     loadReader(id, in: window)
+    if selected?.found == true { hold(id, in: window) }
+  }
+
+  // A mail server's match can be saved outside this search, and then offers that copy's actions.
+  private func hold(_ id: MailboxProjection.ID, in window: SearchCoordinator) {
+    Task {
+      let held = await window.hold(id.message, thread: false, in: id.thread.scope)
+      if let held, self.window !== window || selection != held { await window.release(held) }
+    }
+  }
+
+  /// Whether the list shows the matches of a query.
+  var isSearch: Bool {
+    loadedQuery?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+  }
+
+  /// Try Again under a search: asks the mail servers that failed, and reconnects the mailboxes
+  /// that could not ask theirs.
+  func searchAgain(_ connections: [InboxConnection]) async {
+    await window?.searchAgain()
+    let missing = snapshot?.coverage.filter { $0.failure != nil || $0.cacheOnly }.map(\.scope) ?? []
+    let asked = connections.filter { $0.id.map(missing.contains) == true }
+    if !asked.isEmpty { await synchronize(asked) }
   }
 
   // A read can overtake the first body request. Restart it from the current row. When the
@@ -448,7 +471,7 @@ import Observation
       endOpening()
       return
     }
-    guard opening.due, !opening.marking, !saving, row.message.draft != true,
+    guard opening.due, !opening.marking, !saving, !row.found, row.message.draft != true,
       snapshot?.coverage.contains(where: {
         $0.scope == row.id.thread.scope && !$0.cacheOnly && $0.failure == nil
       }) == true

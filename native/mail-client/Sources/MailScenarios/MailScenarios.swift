@@ -45,7 +45,8 @@ package actor ArchiveTranscript: GmailTransport {
 
   package func recreate() { thread = "replacement" }
 
-  package func request(_ request: GmailRequest) throws(MailboxFailure) -> GmailReply {
+  package func request(_ request: GmailRequest) async throws(MailboxFailure) -> GmailReply {
+    if file != nil, let reply = await ServerMail.reply(to: request, scope: scope) { return reply }
     let desired: Bool?
     let message: GmailMessageID
     switch request {

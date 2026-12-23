@@ -246,6 +246,13 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
 
   private var onSearch: (@Sendable () async -> Void)?
   func beforeSearchReply(_ action: @Sendable @escaping () async -> Void) { onSearch = action }
+  /// The searches sent here, as Gmail received them.
+  private(set) var searches = [String]()
+  private var searchFailure: MailboxFailure?
+  func failSearch(_ failure: MailboxFailure?) { searchFailure = failure }
+  // By default Gmail finds every message and offers another page.
+  private var matches: [String]?
+  func find(_ ids: [String]) { matches = ids }
 
   private var onReply: (@Sendable () async -> Void)?
   func beforeReply(_ action: @Sendable @escaping () async -> Void) { onReply = action }
@@ -302,8 +309,15 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
       }
       return json(["id": id, "threadId": id, "labelIds": added])
     case .search(let text):
-      guard text == "invoice" || text == "is:unread" else { throw .invalidated }
+      searches.append(text)
+      guard ["invoice", "is:unread"].contains(text.trimmingCharacters(in: .whitespaces)) else {
+        throw .invalidated
+      }
+      // Failing, or finding other mail, is decided when the request arrives.
+      let failure = searchFailure, matches = matches
       await onSearch?()
+      if let failure { throw failure }
+      if let matches { return json(["messages": matches.map { ["id": $0] }]) }
       return json(["messages": labels.keys.map { ["id": $0] }, "nextPageToken": "more"])
     case .body(let message, let part):
       guard message.scope == scope else { throw .invalidated }

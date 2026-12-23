@@ -234,7 +234,8 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
         "messages": [row], "below": 1, "present": [],
       ])
     case .search(let folder, let text, let fields):
-      if text == "invoice" { throw MailboxFailure.unavailable }
+      // Live searches ask the server too. This one searches only its saved history.
+      if text == "invoice" || fields.isEmpty { throw MailboxFailure.unavailable }
       #expect(text == "status before:2026-02-30")
       #expect(fields.map(\.key) == ["from", "since"])
       #expect(fields.map(\.value) == ["pat", "2026-01-01"])

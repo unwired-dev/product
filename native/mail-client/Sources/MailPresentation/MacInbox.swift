@@ -677,7 +677,7 @@
     }
 
     private func adjacent(_ offset: Int) -> MailboxProjection.ID? {
-      guard let rows = model.snapshot?.rows else { return nil }
+      guard let rows = model.snapshot.map({ $0.rows + $0.online }) else { return nil }
       guard let index = rows.firstIndex(where: { $0.id == model.selection }) else {
         return offset > 0 ? rows.first?.id : nil
       }

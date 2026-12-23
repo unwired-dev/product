@@ -1866,47 +1866,60 @@ extension MailboxWorker {
 
   func providerSearch(_ query: String, in inbox: Inbox) async throws -> (rows: [Row], limited: Bool)
   {
-    guard windows[inbox.id] != nil, !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    else { throw MailboxFailure.invalidated }
     let token = UUID()
     searches[inbox.id] = token
-    let (base, original) = try await read()
+    var found = try await find(query, in: inbox)
+    let (latest, state) = try await read()
+    guard searches[inbox.id] == token, latest.revision == found.revision, !latest.cacheOnly,
+      windows[inbox.id] != nil
+    else { throw MailboxFailure.conflict }
+    searchLimited = found.limited
+    return (
+      found.rows(in: state).map { row(for: $0, in: inbox, revision: latest.revision.number) },
+      found.limited
+    )
+  }
+
+  /// Asks the mail server. `list` shows the answer with what this device has changed since.
+  func find(_ query: String, in inbox: Inbox) async throws -> Found {
+    guard windows[inbox.id] != nil, !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    else { throw MailboxFailure.invalidated }
+    let (base, state) = try await read()
     guard !base.cacheOnly else { throw MailboxFailure.unavailable }
-    if let imap, var state = original.imap {
+    if let imap, let saved = state.imap {
       let result = try await imap.search(query)
-      let (latest, _) = try await read()
-      guard searches[inbox.id] == token, latest.revision == base.revision, !latest.cacheOnly,
-        windows[inbox.id] != nil
-      else { throw MailboxFailure.conflict }
-      // Project this search with its own LIST, retaining the saved queue and relocations.
-      state.folders = result.folders
-      searchLimited = result.limited
-      return (
-        imapRows(result.rows, state: state, inbox: inbox, revision: base.revision.number),
-        result.limited
-      )
+      return Found(
+        imap: result.rows, folders: result.folders, saved: saved, limited: result.limited,
+        revision: base.revision)
     }
-    let results: (rows: [InboxMessage], limited: Bool)
+    let result: (rows: [InboxMessage], limited: Bool)
     if let graph {
       if roles.isEmpty { roles = try await graph.discover() }
-      results = try await graph.search(query, roles: roles)
+      result = try await graph.search(query, roles: roles)
     } else {
-      results = try await gmail.search(query)
+      result = try await gmail.search(query)
     }
-    let (latest, state) = try await read()
-    guard searches[inbox.id] == token, latest.revision == base.revision, !latest.cacheOnly,
-      windows[inbox.id] != nil
-    else {
-      throw MailboxFailure.conflict
-    }
-    searchLimited = results.limited
-    return (
-      results.rows.filter { !state.moving($0.id) }.map {
-        categorized(
-          Row(window: inbox.id, message: state.project($0), searchRevision: base.revision.number))
-      },
-      results.limited
-    )
+    return Found(
+      result.rows, saved: state, limited: result.limited, revision: base.revision)
+  }
+
+  /// The found mail that is still in the place where the search found it, at one revision.
+  func list(_ found: Found, in inbox: Inbox) async throws -> (
+    found: Found, rows: [Row], revision: Int
+  ) {
+    var found = found
+    let (base, state) = try await read(displayOnly: true)
+    guard windows[inbox.id] != nil else { throw MailboxFailure.invalidated }
+    let revision = base.revision.number
+    let rows = found.rows(in: state, moved: false)
+    return (found, rows.map { row(for: $0, in: inbox, revision: revision) }, revision)
+  }
+
+  private func row(for match: Found.Shown, in inbox: Inbox, revision: Int) -> Row {
+    categorized(
+      Row(
+        window: inbox.id, message: match.message, imap: match.imap, folder: match.imap?.folder,
+        searchRevision: revision))
   }
 
   public enum CategoryEdit: Sendable {
