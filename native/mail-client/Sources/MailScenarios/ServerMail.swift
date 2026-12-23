@@ -10,9 +10,7 @@ enum ServerMail {
   static func reply(to request: GmailRequest, scope: MailboxScope) async -> GmailReply? {
     switch request {
     case .search(let query):
-      if ["icloud", "work"].contains(scope.connection.id),
-        query.localizedCaseInsensitiveContains("tram")
-      {
+      if scope.connection.id == "icloud", query.localizedCaseInsensitiveContains("tram") {
         return GmailReply(status: 500, body: "")
       }
       // Long enough to capture Searching before the answer.

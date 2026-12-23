@@ -650,6 +650,8 @@ struct MailWindow<Document: View, Settings: View>: View {
           return catalog.text(
             "search.subtitleRegular", count: count, values: ["scope": search.scope])
         }
+        // A mailbox that could not be searched may still have matches.
+        return search.scope
       }
       if let desktop, desktop.outgoing != nil {
         let unread = model.unread == 0 ? catalog.text("inbox.noUnread") : unread
@@ -1100,7 +1102,10 @@ struct MailWindow<Document: View, Settings: View>: View {
       }
     #else
       strongSender = message.unread
-      let time = message.listTime(catalog)
+      // Saved rows show the weekday below a heading with their date. A server's matches have none.
+      let stamp = row.found ? message.received.map { catalog.rowDate($0, now: .now) } : nil
+      let time = stamp?.visible ?? message.listTime(catalog)
+      if let stamp { label = catalog.rowLabel(label, adding: stamp.spoken) }
       let pinned = desktop?.isPinned(row) == true
       if message.attachment == true {
         label = catalog.rowLabel(label, adding: catalog.text("inbox.attachment"))
