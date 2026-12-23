@@ -502,10 +502,10 @@ func tryAgainThatJoinsAPassBeforeItStartsIsNotRefused(expiredPush: Bool) async t
   try await automatic.value
 }
 
-enum Waiting: CaseIterable { case pass, replaced, folder }
+enum Waiting: CaseIterable { case pass, replaced, folder, opened }
 
 @Test(.timeLimit(.minutes(1)), arguments: Waiting.allCases) @MainActor
-func tryAgainThatJoinsWaitingWorkIsNotRefused(_ waiting: Waiting) async throws {
+func aPersonWhoJoinsWaitingWorkIsNotRefused(_ waiting: Waiting) async throws {
   let store = Gmail(count: 150)
   let waits = GmailWaits()
   let worker = MailboxWorker(mailbox: store, profile: "personal", now: { 0 }, waits: waits)
@@ -537,17 +537,19 @@ func tryAgainThatJoinsWaitingWorkIsNotRefused(_ waiting: Waiting) async throws {
       _ = await first.handleWake(.foreground)
     }
   }
-  if waiting == .folder {
-    try await waitUntil { await worker.reads.requests?.callers.withLock(\.count) == 1 }
-  } else {
-    try await waitUntil { await worker.savedInbox().coverage.refreshing }
-  }
+  try await waitUntil { await worker.reads.requests?.callers.withLock(\.count) == 1 }
   // Another request meets a limit without a time while the work waits for the history page.
   waits.pause(store.scope, until: nil, at: 0)
   let runtime = waiting == .replaced ? runtime(replacing: first) : first
   defer { runtime.retire() }
-  let tap = Task.immediate { await runtime.retry(id) }
-  if waiting == .folder {
+  let tap = Task.immediate {
+    if waiting == .opened {
+      try? await worker.openView("Label_2", in: inbox)
+    } else {
+      await runtime.retry(id)
+    }
+  }
+  if waiting == .folder || waiting == .opened {
     try await waitUntil { await worker.reads.requests?.callers.withLock(\.count) == 2 }
   }
   release.finish()
@@ -1026,6 +1028,13 @@ func tryAgainSharesTheResultOfAPassUnderWay(automatic: Bool) async throws {
   let late = row { $0.synchronizedAt = until }
   #expect([late, early].updated == until.addingTimeInterval(-60))
   #expect([late, row { $0.syncFailure = .unavailable }].updated == nil)
+  // Try Again leaves out a mailbox that works and one that waits for a time that Gmail named.
+  let past = row { $0.syncFailure = .gmailLimit(until: 1000) }
+  let waits = row { $0.syncFailure = .gmailLimit(until: .max / 2) }
+  let delayed = row { $0.syncFailure = .gmailLimit(until: nil) }
+  #expect(
+    [late, waits, past, delayed].retryable.map(\.coverage.syncFailure)
+      == [.gmailLimit(until: 1000), .gmailLimit(until: nil)])
   // A refused grant offers authorization, also when a folder failed in the same pass.
   var refused = MailboxProjection.Coverage(scope: store.scope)
   refused.failedFolders = ["Label_1"]

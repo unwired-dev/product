@@ -133,6 +133,9 @@ extension [SyncRow] {
     let dates = compactMap(\.coverage.synchronizedAt)
     return dates.count == count ? dates.min() : nil
   }
+
+  /// Those that the capsule's Try Again asks: not one that waits for a time that Gmail named.
+  var retryable: [SyncRow] { filter { $0.coverage.failing && !$0.coverage.waitsForGmail } }
 }
 
 extension InboxModel {

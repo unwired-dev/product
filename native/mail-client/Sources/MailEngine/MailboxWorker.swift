@@ -1219,7 +1219,7 @@ public actor MailboxWorker {
   }
 
   public func refresh(allowBackfill: @Sendable () -> Bool = { true }) async throws {
-    try await reads.refresh { _ in try await self.synchronize() }
+    try await reads.refresh(manual: { true }) { try await self.synchronize(manual: $0) }
     while mailbox is any GmailHistoryStore, allowBackfill() {
       try Task.checkCancellation()
       guard try await backfillStep() else { break }
@@ -1847,8 +1847,8 @@ extension MailboxWorker {
     }
     // One synchronization at a time. A refresh already under way may have passed its views.
     for pass in 0...1 {
-      try await reads.refresh(joining: pass == 0) { manual in
-        try await self.synchronize(manual: { !automatic || manual() })
+      try await reads.refresh(joining: pass == 0, manual: { !automatic }) {
+        try await self.synchronize(manual: $0)
       }
       guard !failedFolders.contains(label), try await needsReading(label) else { return }
     }

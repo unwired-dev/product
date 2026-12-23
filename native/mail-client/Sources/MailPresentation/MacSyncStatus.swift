@@ -33,9 +33,7 @@
       }
       VStack(spacing: 0) {
         if let said {
-          let failing = inbox.syncRows.filter {
-            $0.coverage.failing && !$0.coverage.waitsForGmail
-          }
+          let failing = inbox.syncRows.retryable
           Group {
             if said.kind == .paused {
               MacPausedStatus(said: said, catalog: inbox.catalog, sidebar: false) { details = true }
