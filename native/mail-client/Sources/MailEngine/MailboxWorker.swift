@@ -137,6 +137,8 @@ public actor MailboxWorker {
   var compared = [String: Int]()
   var comparisons = 0
   private var historyRun = GraphReader.HistoryRun()
+  // A Microsoft folder is gone, but no commit has said so yet.
+  private var lostFolder = false
   let owner: MailboxOwner
   private let now: @Sendable () -> Int64
   private var windows: [UUID: AsyncStream<Snapshot>.Continuation] = [:]
@@ -1689,6 +1691,8 @@ extension MailboxWorker {
         if discover {
           let discovered = try await graph.discover()
           let catalog = try await graph.catalog(discovered)
+          let folders = Set((state.labels ?? []).map(\.id)).union(roles.keys)
+          if !folders.isSubset(of: catalog.labels.map(\.id) + discovered.keys) { lostFolder = true }
           roles = discovered
           // A Unified Mailbox opened before its folder was known is read once discovery succeeds.
           // The history pass reads All Mail.
@@ -1729,7 +1733,6 @@ extension MailboxWorker {
             &state, view: view, roles: roles, initial: base.document == nil)
         } catch GraphReader.Missing.folder {
           guard view != "INBOX" else { throw MailboxFailure.unavailable }
-          // Nothing names the mail that went with it.
           state.views?.removeAll { $0.label == view }
           step = (true, true, [], [])
         } catch MailboxFailure.unavailable where view != "INBOX" {
@@ -1747,8 +1750,10 @@ extension MailboxWorker {
         failedFolders.remove(view)
         trimViews(&state)
         try await commit(state, over: base)
-        if step.expired || !step.changed.isSubset(of: state.changed) {
+        // Nothing names the mail that went with a removed folder.
+        if lostFolder || step.expired || !step.changed.isSubset(of: state.changed) {
           followable = latest.revision
+          lostFolder = false
         }
         discover = false
         await report(step.arrivals)
@@ -2111,10 +2116,11 @@ extension MailboxWorker {
         }
         try Task.checkCancellation()
         try await commit(next.snapshot(), over: base, files: files)
-        // Nothing names the mail that went with a removed folder.
-        if !Set(current.folders.map(\.name)).isSubset(of: next.folders.map(\.name)) {
-          followable = latest.revision
+        // Nothing names the mail that went with a folder that is gone or can no longer be opened.
+        func readable(_ state: IMAPState) -> Set<Data> {
+          Set(state.folders.filter(\.selectable).map { Data($0.name.utf8) })
         }
+        if !readable(current).isSubset(of: readable(next)) { followable = latest.revision }
         await report(arrivals)
         return
       } catch MailboxFailure.conflict where attempt < 2 { continue }

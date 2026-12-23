@@ -213,7 +213,9 @@ extension GraphReader {
     } else if state.labelsLimited != true {
       saved.inventory = nil
     }
-    var wanted = ["INBOX", "SENT", "ARCHIVE"] + (state.labels ?? []).map(\.id)
+    // A mailbox can lack Archive.
+    var wanted = ["INBOX"] + ["SENT", "ARCHIVE"].filter(roles.values.contains)
+    wanted += (state.labels ?? []).map(\.id)
     wanted += (saved.inventory?.found ?? []) + (saved.inventory?.walk?.seen ?? [])
     var known = Set(saved.folders.map(\.folder))
     let added = wanted.filter { !run.done.contains($0) && known.insert($0).inserted }

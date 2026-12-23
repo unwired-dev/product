@@ -51,8 +51,6 @@ public actor SearchCoordinator {
     var view: MailboxProjection.Coverage?
     // Whether `found` answers the latest request, and not the one before it.
     var current = false
-    // Whether the latest request's reply has joined the window's updates. Tests wait for it.
-    var received = false
   }
 
   // How a live search waits for typing to pause. Tests end the pause themselves.
@@ -88,6 +86,8 @@ public actor SearchCoordinator {
   private var held = [MailboxProjection.Row]()
   private var holds = 0
   private(set) var answers = [MailboxScope: Answer]()
+  // How many replies have joined the window's updates, stale ones too. Tests wait for them.
+  private(set) var replies = [MailboxScope: Int]()
   // Where this search first found each message, by its ID. An answer can be lost and asked again.
   private var places = [MailboxScope: [String: String?]]()
 
@@ -187,7 +187,6 @@ public actor SearchCoordinator {
     answer.id = id
     answer.stale = false
     answer.current = false
-    answer.received = false
     answer.server = .searching
     answer.view = status
     answers[scope] = answer
@@ -212,7 +211,7 @@ public actor SearchCoordinator {
       } catch {
         result = .failure(error as? MailboxFailure ?? .unavailable)
       }
-      if answers[scope]?.id == id { answers[scope]?.received = true }
+      replies[scope, default: 0] += 1
       observer?.yield(.answered(scope, id, result))
     }
   }
@@ -269,7 +268,7 @@ public actor SearchCoordinator {
     _ view: MailboxSelection, source: Source, filter: SavedQuery?,
     pins: Set<MailboxProjection.PinID>,
     token: UUID, pages: Int = 0, previous: MailboxProjection? = nil,
-    openResult: @MainActor @Sendable () -> MailboxProjection.ID? = { nil }
+    openResult: @MainActor @Sendable () async -> MailboxProjection.ID? = { nil }
   ) async throws -> MailboxProjection {
     let scope = source.worker.scope
     let threads = Set(pins.filter { $0.scope == scope && $0.profile == profile }.map(\.key))
@@ -842,7 +841,7 @@ extension SearchCoordinator {
     _ view: MailboxSelection, pins: @MainActor @Sendable () -> Set<MailboxProjection.PinID>,
     query: String = "",
     initialPages: Int = 0, observeOthers: Bool = false, automatic: Bool = false,
-    openResult: @MainActor @Sendable () -> MailboxProjection.ID?,
+    openResult: @MainActor @Sendable () async -> MailboxProjection.ID?,
     show: @MainActor @Sendable (MailboxProjection, Bool) -> Void
   ) async throws {
     guard observer == nil else { throw MailboxFailure.conflict }

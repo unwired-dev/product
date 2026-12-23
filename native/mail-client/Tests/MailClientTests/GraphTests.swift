@@ -29,6 +29,7 @@
     private var beforeRead: (@Sendable () async -> Void)?
     private(set) var fileReads = 0
     private(set) var urls = [String]()
+    var searches: Int { urls.count { $0.contains("$search") } }
     private(set) var bodyReads = 0
     private var cacheOnly = false
     private var bodies = [String: String]()
@@ -127,6 +128,7 @@
             if (command === 'move') graph.move(item,'archive')
             // Its mail goes with it, and no other folder's delta names that mail.
             if (command === 'purgeArchive') {graph.withoutFolder('archive'); purged = true}
+            if (command === 'purgeTravel') {graph.deleteFolder(travel); purged = true}
             if (purged && url?.includes('$search')) {
               console.log(JSON.stringify({status:200,body:JSON.stringify({value:[]})}))
               continue

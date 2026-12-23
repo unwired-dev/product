@@ -269,6 +269,7 @@ private final class TypingPause: Sendable {
     try await waitUntil { pause.began == 1 }
     pause.end()
     await slow.entered()
+    let replaced = try #require(model.window)
     // The same query again, after another one that is not sent.
     first.cancel()
     let other = search("is:unread")
@@ -283,6 +284,7 @@ private final class TypingPause: Sendable {
     pause.end()
     try await waitUntil { model.snapshot?.online.map(\.id.message) == ["2"] }
     slow.open()
+    try await waitUntil { await replaced.replies[worker.scope] == 1 }
     // The window shows a change made after the slow reply.
     await gmail.change(["2"], to: ["INBOX"], event: "labelsRemoved")
     try await worker.refresh()
@@ -599,6 +601,10 @@ private final class TypingPause: Sendable {
     await store.removeArchive()
     try await worker.refresh()
     try await waitUntil { !folders().contains("Saved") }
+    // A deleted folder that has children stays in the list, but nothing can open it.
+    await store.markFiled(as: "\\Noselect")
+    try await worker.refresh()
+    try await waitUntil { !folders().contains("Filed") }
   }
 
   @Test func aMatchWhoseSavedBodyIsEvictedStaysInTheSearch() async throws {
@@ -779,7 +785,7 @@ private final class TypingPause: Sendable {
     let window = try SearchCoordinator(
       account: worker.scope.account, profile: "personal", workers: [worker])
     var shown = [MailboxProjection](), open: MailboxProjection.ID?
-    let opened = Mutex<Result<ReaderBody, any Error>?>(nil)
+    var opened: Result<ReaderBody, any Error>?
     let observing = Task {
       try await window.observe(
         .inboxes, pins: { [] }, query: "timetable",
@@ -787,14 +793,7 @@ private final class TypingPause: Sendable {
           guard let id = open else { return nil }
           open = nil
           // The window waits for this answer, so the reader's request comes first.
-          let done = DispatchSemaphore(value: 0)
-          Task.detached {
-            let result: Result<ReaderBody, any Error>
-            do { result = .success(try await window.reader(id)) } catch { result = .failure(error) }
-            opened.withLock { $0 = result }
-            done.signal()
-          }
-          #expect(done.wait(timeout: .now() + 30) == .success)
+          opened = await Task { try await window.reader(id) }.result
           return id
         },
         show: { projection, _ in shown.append(projection) })
@@ -803,9 +802,8 @@ private final class TypingPause: Sendable {
     try await waitUntil { shown.last?.online.count == 1 }
     open = try #require(shown.last?.online.first?.id)
     await window.recheckBodies(in: worker.scope)
-    try await waitUntil { opened.withLock { $0 != nil } }
-    let result = try #require(opened.withLock { $0 })
-    #expect(try result.get().plainText == "Invoice 1")
+    try await waitUntil { opened != nil }
+    #expect(try opened?.get().plainText == "Invoice 1")
     observing.cancel()
     await window.close()
   }
@@ -1063,7 +1061,7 @@ private final class TypingPause: Sendable {
           order.withLock { $0.handled = true }
         } else if early == nil, count == 2, order.withLock({ $0.reads[1 - index] }) >= 2 {
           guard let other else { return }
-          try? await waitUntil { await model?.window?.answers[other.scope]?.received == true }
+          try? await waitUntil { await model?.window?.replies[other.scope] == 1 }
           order.withLock {
             // Opening, the view's coverage and the search itself. None lists saved mail.
             #expect($0.reads[1 - index] == 3)
@@ -1179,6 +1177,39 @@ private final class TypingPause: Sendable {
       try await store.command("purgeArchive")
       try await worker.refresh(allowBackfill: { false })
       if !opened { while try await worker.backfillStep() {} }
+      try await waitUntil { model.snapshot?.online.isEmpty == true }
+      // The mailbox stays without the folder, which is no reason to ask again.
+      while try await worker.backfillStep() {}
+      try await waitUntil { model.snapshot?.coverage.first?.server == .complete }
+      let asked = await store.searches
+      for _ in 0..<2 {
+        let revision = await store.read().revision.number
+        try await worker.refresh(allowBackfill: { false })
+        while try await worker.backfillStep() {}
+        let latest = await store.read().revision.number
+        try #require(latest > revision)
+        try await waitUntil {
+          await model.window?.answers[store.scope].map {
+            $0.revision >= latest && $0.current && !$0.stale
+          } == true
+        }
+      }
+      #expect(await store.searches == asked)
+    }
+
+    // The folder goes before its history was ever read, so only the folder list tells.
+    @Test func aMatchLeavesWithAFolderThatWasNeverRead() async throws {
+      let store = try Outlook()
+      defer { Task { await store.close() } }
+      try await store.command("trip")
+      let worker = MailboxWorker(mailbox: store, profile: "personal")
+      try await worker.refresh(allowBackfill: { false })
+      let model = InboxModel(workers: [worker])
+      let observing = Task { await model.observe(profile: "personal", query: "Trip") }
+      defer { observing.cancel() }
+      try await waitUntil { model.snapshot?.online.count == 1 }
+      try await store.command("purgeTravel")
+      try await worker.refresh(allowBackfill: { false })
       try await waitUntil { model.snapshot?.online.isEmpty == true }
     }
   #endif
