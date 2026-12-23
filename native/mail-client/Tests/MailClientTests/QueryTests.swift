@@ -2692,6 +2692,12 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
   await #expect(throws: MailboxFailure.invalidated) {
     try await reopened.set(one, pinned: false, in: [mailboxes[1]])
   }
+  // Pins that cannot be read again stay as they were, so an open Pins list does not close.
+  let saved = vault.files[.pins]
+  vault.files[.pins] = (saved?.0 ?? 0, "{")
+  await reopened.reconnect()
+  #expect(reopened.pinned(in: "personal") == [one.pin])
+  vault.files[.pins] = saved
   try await reopened.set(one, pinned: false, in: mailboxes)
   #expect(reopened.state(one) == false)
   await window.close()

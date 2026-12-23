@@ -137,8 +137,9 @@ struct InboxFilter: Equatable {
   private func load(_ store: MailCollections, profile: String) async {
     revisions[profile, default: 0] += 1
     let revision = revisions[profile]
-    let pins = try? await store.pinned()
-    if revisions[profile] == revision { values[profile] = pins }
+    // A failed read keeps the Pins already shown, so that their list and open message stay.
+    guard let pins = try? await store.pinned(), revisions[profile] == revision else { return }
+    values[profile] = pins
   }
 
   // Every account poll retries offline edits, even if no window shows their Profile.
@@ -175,12 +176,15 @@ struct InboxFilter: Equatable {
     if let stores {
       guard let store = stores[profile] else { throw MailboxFailure.invalidated }
       try await store.pin(row.pin, pinned: pinned)
-      await load(store, profile: profile)
-      Task { await reconnect() }
-    } else if pinned {
+    }
+    if pinned {
       values[profile, default: []].insert(row.pin)
     } else {
       values[profile]?.remove(row.pin)
+    }
+    if let store = stores?[profile] {
+      await load(store, profile: profile)
+      Task { await reconnect() }
     }
   }
 }
@@ -697,9 +701,14 @@ struct InboxFilter: Equatable {
       return
     }
     // A changed set of Pins lists again in the same read, which keeps the open message.
+    var listed = pins.pinned(in: profile)
     let following = Task {
       guard readsPins else { return }
-      for await _ in Observations({ pins.pinned(in: profile) }) { await current.pinsChanged() }
+      // Another Profile's Pins change the same store.
+      for await latest in Observations({ pins.pinned(in: profile) }) where latest != listed {
+        listed = latest
+        await current.pinsChanged()
+      }
     }
     defer { following.cancel() }
     await current.observe(
