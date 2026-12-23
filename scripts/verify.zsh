@@ -57,6 +57,7 @@ if [[ $selection != *'skip-client=true'* ]]; then
   run_check ruby apps/apple/create-project.rb
   run_check ruby apps/apple/check-graph.rb
   run_check swift test --package-path native/mail-client --force-resolved-versions
+  run_check zsh scripts/build-ios-package-tests.zsh
   run_check ruby apps/apple/check-archives.rb
   run_check zsh scripts/test-reporting.zsh
 else
