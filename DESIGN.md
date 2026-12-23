@@ -461,10 +461,6 @@ content.
   generate initials. Catch Up bubbles and the Thread view show the contact photo
   or neutral initials.
 - iPhone Mailboxes uses `radius.mailboxGroup` groups of 52pt rows, as shown in the Mailboxes frames.
-- In [iPad Mailboxes](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3659-202202),
-  contiguous list rows have a minimum height of 44pt and share vertical edges. The 8pt dead zone applies
-  between independent controls within a row and between toolbar controls. Rows grow
-  with Dynamic Type. Use the iPad variant instead of scaling a 28pt Mac row.
 
 ## Components
 
