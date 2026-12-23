@@ -271,6 +271,8 @@ struct InboxFilter: Equatable {
   var draftList = false
   var readerWidth: CGFloat = 0
   let hasSettings: Bool
+  /// Asks the provider for access to one connection's mail again, then synchronizes it.
+  @ObservationIgnored public var authorize: ((MailboxScope.Connection.ID) -> Void)?
   public typealias SavePDF =
     @MainActor (Data, String, @MainActor (URL) async throws -> Bool) async throws -> Bool
   let savePDF: SavePDF?

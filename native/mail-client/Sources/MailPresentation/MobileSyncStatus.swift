@@ -1,4 +1,5 @@
 #if os(iOS)
+  import MailDomain
   import MailEngine
   import SwiftUI
 
@@ -8,6 +9,7 @@
     @Bindable var scene: MobileScene
     let compact: Bool
     @State private var waited = false
+    @State private var authorizing: MailboxScope.Connection.ID?
     @State private var height: CGFloat = 0
     @State private var bottom: CGFloat = 0
     @Environment(\.dynamicTypeSize) private var type
@@ -71,11 +73,22 @@
         rows: rows, catalog: scene.catalog,
         tryAgain: { row in Task { await scene.inbox.tryAgain([row]) } },
         allowAccess: scene.hasSettings
-          ? {
+          ? { row in
             scene.syncDetails = false
-            scene.navigate(.sendingIdentities)
+            if scene.authorize == nil || row.connection.worker.provider == "imap" {
+              scene.navigate(.sendingIdentities)
+            } else {
+              authorizing = row.connection.worker.scope.connection.id
+            }
           } : nil,
-        done: done)
+        done: done
+      )
+      // The provider's own sheet cannot open over details that are still closing.
+      .onDisappear {
+        guard let id = authorizing else { return }
+        authorizing = nil
+        scene.authorize?(id)
+      }
     }
 
     private func capsule(_ said: SyncSummary) -> some View {

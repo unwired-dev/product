@@ -400,6 +400,21 @@
       private var recoveryKey: String? { installation.recoveryKey }
       private func window() -> UIWindow? { anchor.window }
 
+      // The activation that follows synchronizes the connection.
+      private func authorize(_ id: MailboxScope.Connection.ID) {
+        guard let window = anchor.window, case .account(let current) = installation.state,
+          let provider = current.mailboxes.first(where: { $0.id == id })?.consent
+        else { return }
+        Task {
+          do {
+            _ = try await session.perform(in: window) {
+              try await $0.authorize(provider, connection: id)
+            }
+          } catch SessionFailure.cancelled {} catch { session.reporting.record(error) }
+          session.mobile.update(session)
+        }
+      }
+
       private func confirm(_ command: SessionCoordinator.SyncCommand) async throws {
         guard let window = anchor.window, case .account(let current) = installation.state else {
           throw SessionFailure.unavailable
@@ -462,6 +477,7 @@
             writing: session.writingSettings(for: active.account, adapter: adapter),
             pins: try installation.pins(for: first.scope.account, using: adapter),
             savePDF: saveMessagePDF, transfer: { AppleRemoteImages() })
+          scene?.authorize = authorize
           scene?.updateDefaults(
             sending.values, revisions: sending.revisions, aliasProfiles: sending.aliasProfiles)
         } catch {

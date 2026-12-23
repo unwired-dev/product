@@ -298,7 +298,8 @@ import SwiftUI
         // An inactive app tries again at its next activation or push instead.
         Task {
           for await connection in gmailWaits.ended where active {
-            Task { await retry(connection) }
+            // Gmail may have refused the grant meanwhile, so it is verified again first.
+            Task { await retry(connection, verifying: true) }
           }
         }
       } catch {
@@ -376,6 +377,7 @@ import SwiftUI
     var refreshChanged: (() -> Void)?
     private(set) var refresh: RefreshCoordinator? {
       didSet {
+        if refresh == nil { gmailWaits.close() }
         #if os(iOS)
           if refresh == nil { mobile.update(self) }
         #endif
@@ -417,14 +419,14 @@ import SwiftUI
       }
     }
 
-    private func prepare(routed: MailboxScope.Connection.ID? = nil, restoring: Bool = false) async
-      -> RefreshCoordinator?
-    {
+    private func prepare(
+      routed: MailboxScope.Connection.ID? = nil, restoring: Bool = false, verifying: Bool = false
+    ) async -> RefreshCoordinator? {
       await openInstallation()
       guard let adapter, let coordinator, window == nil else { return nil }
       while let restoration { await restoration.value }
       guard !Task.isCancelled, window == nil else { return nil }
-      if !restoring, let refresh, case .account(let session) = try? adapter.state(),
+      if !restoring, !verifying, let refresh, case .account(let session) = try? adapter.state(),
         !session.pendingDevice,
         session.mailboxes.allSatisfy({
           (routed != nil && routed != $0.id) || $0.access == .verified
@@ -555,10 +557,10 @@ import SwiftUI
       return await refresh.handleWake(route.map(RefreshCoordinator.Wake.push) ?? .background)
     }
 
-    /// A person's attempt for one connection. Only its own access is confirmed again, if a start
-    /// without a network left it unconfirmed.
-    func retry(_ id: MailboxScope.Connection.ID) async {
-      let current = await prepare(routed: id)
+    /// A person's attempt for one connection, or the automatic one after its wait. Only its own
+    /// access is confirmed again, if `verifying` or if a start without a network left it unconfirmed.
+    func retry(_ id: MailboxScope.Connection.ID, verifying: Bool = false) async {
+      let current = await prepare(routed: id, verifying: verifying)
       #if os(iOS)
         mobile.update(self)
       #endif

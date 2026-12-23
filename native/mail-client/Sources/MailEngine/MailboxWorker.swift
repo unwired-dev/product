@@ -152,7 +152,8 @@ public actor MailboxWorker {
         throw MailboxFailure.invalidated
       }
       try checkGmailLimit()
-      return GmailReader(transport: transport, reads: reads)
+      let admitted = AdmittedGmail(base: transport, waits: waits, now: now)
+      return GmailReader(transport: admitted, reads: reads)
     }
   }
   private let waits: GmailWaits

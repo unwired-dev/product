@@ -256,7 +256,7 @@ struct SyncDetails: View {
   let catalog: InterfaceCatalog
   let tryAgain: (SyncRow) -> Void
   /// Opens where a refused mailbox gets its permission again.
-  var allowAccess: (() -> Void)?
+  var allowAccess: ((SyncRow) -> Void)?
   /// The iPhone sheet's Done.
   var done: (() -> Void)?
   @Environment(\.colorScheme) private var scheme
@@ -404,7 +404,7 @@ struct SyncDetails: View {
         spoken: catalog.text(
           imap ? "mailboxes.enterPassword" : "mailboxes.allow",
           values: ["provider": provider, "address": row.connection.address])
-      ) { allowAccess?() }
+      ) { allowAccess?(row) }
     case .unreadable, .refused, .failed:
       rowButton(
         catalog.text("syncStatus.tryAgain"),

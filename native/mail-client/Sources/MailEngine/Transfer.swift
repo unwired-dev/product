@@ -155,16 +155,15 @@ extension MailboxWorker {
     guard let imap else {
       // Gmail may merge an import with a message it already holds under the same Message-ID, and
       // a search must be able to name it, so either refuses the move before anything is copied.
-      // Another request can start a wait between these, so each is admitted on its own.
-      let labels = folder == "INBOX" ? [] : try await gmailRead { try await $0.labels().map(\.id) }
-      guard Self.gmailSearchable(messageID), folder == "INBOX" || labels.contains(folder) else {
-        throw TransferFailure.refused
+      return try await gmailRead { reader in
+        let labels = folder == "INBOX" ? [] : try await reader.labels().map(\.id)
+        guard Self.gmailSearchable(messageID), folder == "INBOX" || labels.contains(folder) else {
+          throw TransferFailure.refused
+        }
+        let history = try await reader.profile().historyId
+        guard try await !reader.holds(messageID) else { throw TransferFailure.refused }
+        return .init(history: history)
       }
-      let history = try await gmailRead { try await $0.profile().historyId }
-      guard try await !gmailRead({ try await $0.holds(messageID) }) else {
-        throw TransferFailure.refused
-      }
-      return .init(history: history)
     }
     let selection: IMAPReader.Selection = try await imap.session { session in
       // A folder the server no longer lists is a definite refusal, not a retry.

@@ -666,6 +666,14 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   waits.pause(scope, until: nil, at: start)
   let earlier = waits[scope].pause?.id
   #expect(waits.connections(in: scope.account).isEmpty && waits.paused(in: scope.account))
+  // Closing the Inbox ends that wait, and never one that Gmail named.
+  let closed = GmailWaits()
+  closed.pause(scope, until: nil, at: start)
+  closed.close()
+  #expect(!closed.paused(in: scope.account))
+  closed.pause(scope, until: start + 60_000, at: start)
+  closed.close()
+  #expect(closed.connections(in: scope.account) == [scope.connection.id])
   DispatchQueue.concurrentPerform(iterations: 10_000) { index in
     waits.pause(scope, until: start + 60_000 + Int64(index), at: start)
     waits.end(scope, earlier)

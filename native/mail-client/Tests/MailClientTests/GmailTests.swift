@@ -151,6 +151,8 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
   private var pageFailure: (reply: GmailReply, lock: Bool)?
   private var onPage: (@Sendable () async -> Void)?
   func beforePage(_ action: @Sendable @escaping () async -> Void) { onPage = action }
+  private var onHistory: (@Sendable () async -> Void)?
+  func beforeHistory(_ action: @Sendable @escaping () async -> Void) { onHistory = action }
   func failPage(_ reply: GmailReply, lock: Bool = false) { pageFailure = (reply, lock) }
   private var writeFailure: GmailReply?
   func failWrite(_ reply: GmailReply) { writeFailure = reply }
@@ -373,6 +375,9 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
       return json(result)
     case .history(let id):
       histories += 1
+      let action = onHistory
+      onHistory = nil
+      await action?()
       let start = try number(id)
       if start <= expired { return GmailReply(status: 404, body: "") }
       var result: [String: Any] = ["historyId": String(head)]

@@ -131,6 +131,23 @@ private func firstRow(_ worker: MailboxWorker) async throws -> (
   #expect(await gmail.imported.isEmpty)
 }
 
+// One read of several pages stops at a time that another request learned between them.
+@Test func laterPagesWaitForATimeGmailNamed() async throws {
+  let gmail = Gmail(count: 1)
+  let waits = GmailWaits()
+  let worker = MailboxWorker(mailbox: gmail, profile: "personal", waits: waits)
+  try await worker.refresh()
+  let history = try await worker.gmail.profile().historyId
+  await gmail.change(["2"], to: ["INBOX"], event: "messagesAdded")
+  await gmail.change(["3"], to: ["INBOX"], event: "messagesAdded")
+  let before = await gmail.histories
+  await gmail.beforeHistory { waits.pause(gmail.scope, until: 4_102_444_800_000, at: 0) }
+  await #expect(throws: MailboxFailure.gmailLimit(until: 4_102_444_800_000)) {
+    try await worker.findCopy("INBOX", messageID: "copy@example.com", mark: .init(history: history))
+  }
+  #expect(await gmail.histories == before + 1)
+}
+
 // The APPEND lands but its reply is lost, and the app restarts. The folder already held the same
 // message at UID 2. The restarted queue finds the copy at UID 4 instead of appending again.
 @Test func interruptedCopyResumesWithoutAnotherAppend() async throws {

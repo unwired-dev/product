@@ -81,6 +81,11 @@ public final class GmailWaits: Sendable {
     }
   }
 
+  /// Ends the waits without a time that Gmail named, because the Inbox closed.
+  public func close() {
+    waits.withLock { waits in waits = waits.filter { $0.value.pause?.until != nil } }
+  }
+
   /// Ends the waits of connections that were removed or need authorization again.
   public func keep(_ scopes: [MailboxScope]) {
     let kept = Set(scopes.map { Key(account: $0.account, connection: $0.connection) })
@@ -103,5 +108,19 @@ public final class GmailWaits: Sendable {
         waits.filter { $0.key.account == account && ($0.value.pause?.until ?? 0) > now }
           .map(\.key.connection.id))
     }
+  }
+}
+
+/// Stops an operation of several requests once Gmail names a time, even when another request
+/// learned it. It answers as Gmail would.
+struct AdmittedGmail: GmailTransport {
+  let base: any GmailTransport
+  let waits: GmailWaits
+  let now: @Sendable () -> Int64
+  var scope: MailboxScope { base.scope }
+
+  func request(_ request: GmailRequest) async throws(MailboxFailure) -> GmailReply {
+    if let until = waits[scope].pause?.until, now() < until { throw .gmailLimit(until: until) }
+    return try await base.request(request)
   }
 }
