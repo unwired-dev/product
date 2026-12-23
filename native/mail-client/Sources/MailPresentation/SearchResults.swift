@@ -60,11 +60,6 @@ struct SearchStatus {
       case (nil, .searching):
         searching = true
         continue
-      // The note describes IMAP's folders. Other servers list their newest matches first.
-      case (nil, .limited) where connection?.workers.first?.provider == "imap":
-        reason = "foldersLimited"
-      // Its newest matches have all gone, so older ones are still to be asked for.
-      case (nil, .limited) where !shown.contains(status.scope): reason = "unavailable.failed"
       // Saved mail is still to be listed for the first time. Until then a Unified Mailbox can
       // also have no folder to search.
       case (nil, _) where !status.cacheOnly && !status.listed:
@@ -75,6 +70,11 @@ struct SearchStatus {
           searching = true
           continue
         }
+      // The note describes IMAP's folders. Other servers list their newest matches first.
+      case (nil, .limited) where connection?.workers.first?.provider == "imap":
+        reason = "foldersLimited"
+      // Its newest matches have all gone, so older ones are still to be asked for.
+      case (nil, .limited) where !shown.contains(status.scope): reason = "unavailable.failed"
       case (nil, .limited):
         partial = true
         continue

@@ -830,7 +830,7 @@ struct MailWindow<Document: View, Settings: View>: View {
   #endif
 
   @ViewBuilder private func listContents(narrow: Bool) -> some View {
-    if let snapshot = model.snapshot {
+    if let snapshot = model.displayed {
       #if os(iOS)
         let rows = mobile?.visibleRows(snapshot.rows, now: today) ?? snapshot.rows
         let searching = mobile?.searching == true
@@ -838,7 +838,9 @@ struct MailWindow<Document: View, Settings: View>: View {
           compact && !searching && mobile != nil && hint != "seen"
           && UIDevice.current.userInterfaceIdiom == .phone
         let showDays = !searching || UIDevice.current.userInterfaceIdiom == .pad
-        let search = searching && mobile?.showsCurrentResults == true ? searchStatus : nil
+        let search =
+          searching && (model.snapshot == nil || mobile?.showsCurrentResults == true)
+          ? searchStatus : nil
       #else
         let rows = snapshot.rows
         let searching = false
@@ -877,7 +879,7 @@ struct MailWindow<Document: View, Settings: View>: View {
               Text(subtitle).font(text.subheadline).foregroundStyle(colors.secondary)
             #endif
           }
-          if model.readOnly && !snapshot.coverage.isEmpty {
+          if model.readOnly && model.snapshot?.coverage.isEmpty == false {
             Text(catalog.text("inbox.readOnly")).font(.caption)
           }
           if showFailure {
@@ -1067,7 +1069,7 @@ struct MailWindow<Document: View, Settings: View>: View {
 
   /// Nil without a query.
   private var searchStatus: SearchStatus? {
-    guard model.isSearch, let snapshot = model.snapshot else { return nil }
+    guard model.isSearch, let snapshot = model.displayed else { return nil }
     return SearchStatus(
       snapshot, asking: model.asking, connections: connections, catalog: catalog)
   }

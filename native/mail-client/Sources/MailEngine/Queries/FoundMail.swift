@@ -17,6 +17,7 @@ extension MailboxWorker {
     // What this device had saved of an IMAP match counts only once it changes, as above.
     private var imap = [(match: IMAPState.Message, saved: IMAPState.Message?)]()
     private var folders = [IMAPState.Folder]()
+    private var places = [String: String?]()
     let limited: Bool
     /// The last commit this answer follows.
     var revision: MailboxRevision
@@ -40,9 +41,13 @@ extension MailboxWorker {
       self.revision = revision
     }
 
-    /// A match stays bound to the place where the search first found it, also when an answer in
-    /// between did not name it.
+    /// A match stays bound to the place where the search first found it, in saved mail or in an
+    /// earlier answer, also when an answer in between did not name it.
     mutating func keepPlaces(_ places: inout [String: String?]) {
+      for (match, _) in imap where places[match.id] == nil {
+        places.updateValue(match.folder, forKey: match.id)
+      }
+      self.places = places
       for index in matches.indices {
         let match = matches[index]
         if let place = places[match.message.id] {
@@ -64,8 +69,14 @@ extension MailboxWorker {
             imap[index] = (saved, saved)
           }
         }
+        // A move gives a message another ID.
+        var places = places
+        for move in current.relocations ?? [] {
+          if let target = move.to, let place = places[move.from] { places[target] = place }
+        }
         return imap.compactMap { entry in
           guard !current.lost(entry.match, known: entry.saved != nil) else { return nil }
+          if !moved, let place = places[entry.match.id], place != entry.match.folder { return nil }
           return current.visible([entry.match]).first.map { ($0, entry.match) }
         }
       }
@@ -128,7 +139,15 @@ extension InboxState {
     return found
   }
 
-  fileprivate func place(of message: InboxMessage) -> String? {
-    isGraph ? message.labels.first : ["INBOX", "SPAM", "TRASH"].first(where: message.inView)
+  fileprivate func place(of message: InboxMessage) -> String? { message.place(graph: isGraph) }
+}
+
+extension InboxMessage {
+  fileprivate func place(graph: Bool) -> String? {
+    graph ? labels.first : ["INBOX", "SPAM", "TRASH"].first(where: inView)
   }
+}
+
+extension MailboxWorker.Row {
+  func place(graph: Bool) -> String? { imap?.folder ?? message.place(graph: graph) }
 }

@@ -40,8 +40,6 @@ public actor SearchCoordinator {
     var id = UUID()
     var server = MailboxProjection.Server.searching
     var found: MailboxWorker.Found?
-    // Where the search first found each message.
-    var places = [String: String?]()
     var rows = [MailboxWorker.Row]()
     // Whether this device has each match's body, by message ID. A failed read has no entry.
     var bodies = [String: Bool]()
@@ -80,6 +78,8 @@ public actor SearchCoordinator {
   private var held = [MailboxProjection.Row]()
   private var holds = 0
   private var answers = [MailboxScope: Answer]()
+  // Where this search first found each message, by its ID. An answer can be lost and asked again.
+  private var places = [MailboxScope: [String: String?]]()
 
   public init(
     account: MailboxScope.Account, profile: String, workers: [MailboxWorker],
@@ -110,6 +110,7 @@ public actor SearchCoordinator {
     holding = nil
     held = []
     answers = [:]
+    places = [:]
     let opened = sources.values
     sources = [:]
     await Windows.shared.remove(self)
@@ -835,6 +836,7 @@ extension SearchCoordinator {
     defer {
       observer = nil
       answers = [:]
+      places = [:]
       sink.finish()
       for continuation in refreshes.values { continuation.resume() }
       refreshes.removeAll()
@@ -845,6 +847,7 @@ extension SearchCoordinator {
     // Each edit of the query observes again, so the servers are asked once typing pauses.
     let due = ContinuousClock.now.advanced(by: .milliseconds(500))
     answers = [:]
+    places = [:]
     let shown = workers.filter { includes($0, in: view) }
     var parts = [MailboxScope: MailboxProjection]()
     for worker in shown {
@@ -971,7 +974,7 @@ extension SearchCoordinator {
           switch result {
           case .success(var found):
             reload = []
-            found.keepPlaces(&answer.places)
+            found.keepPlaces(&places[scope, default: [:]])
             answer.found = found
             answer.current = true
             answer.revision = -1
@@ -988,7 +991,7 @@ extension SearchCoordinator {
             where !(current.rows + current.online).contains { $0.id.thread.scope == scope }: break
             default: continue
             }
-            answers[scope] = Answer(places: answer.places, stale: true)
+            answers[scope] = Answer(stale: true)
           }
           reload = []
         case .older(let page):
@@ -1004,6 +1007,13 @@ extension SearchCoordinator {
               parts[scope] = try await localMail(
                 view, source: source, filter: filter, pins: pins, token: token,
                 pages: pages, previous: parts[scope], openResult: openResult)
+              if searchesServers, let part = parts[scope] {
+                let graph = part.coverage.first?.graph == true
+                for row in part.rows where places[scope]?[row.message.id] == nil {
+                  places[scope, default: [:]].updateValue(
+                    row.source.place(graph: graph), forKey: row.message.id)
+                }
+              }
             } catch MailboxFailure.conflict where parts[scope] != nil {
               // The read and its acknowledgement can overtake both scans. Keep the last
               // projection until the newer snapshot arrives so the reader stays open.

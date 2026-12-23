@@ -89,6 +89,9 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
   func loseAppend() { loseAppendReply = true }
   private var refuseSearch = false
   func refuseNextSearch() { refuseSearch = true }
+  private var searchFails = false, lostFolder: String?
+  func failSearch(_ value: Bool) { searchFails = value }
+  func loseFolder(_ name: String) { lostFolder = name }
 
   func cancelOnReply() { cancelReply = true }
   func setFlags(_ values: [String]) { flags = values }
@@ -226,13 +229,15 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
       #expect(count == 200)
       return try json(["messages": absent ? [] : [row]])
     case .envelopes(let uids):
-      #expect(uids == [3])
+      #expect(uids == [UInt32(uid)])
       return try json(["messages": [row]])
     case .history(let folder, _, _, _):
       return try json([
         "uidValidity": folder == "Saved" ? archiveValidity : validity, "uidNext": 4, "total": 1,
         "messages": [row], "below": 1, "present": [],
       ])
+    case .search where searchFails: throw MailboxFailure.unavailable
+    case .search(let folder, _, _) where folder == lostFolder: throw IMAPFailure.missingFolder
     case .search(let folder, let text, let fields):
       // A window's own search asks the server too. Without fields, only these two get an answer.
       if !["is:unread status", "(is:unread status)"].contains(text) {
@@ -242,8 +247,10 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
         #expect(fields.map(\.value) == ["pat", "2026-01-01"])
       }
       #expect(["INBOX", "Filed", "Saved"].contains(folder))
+      let left = folder == "INBOX" && !moved.isEmpty
       return try json([
-        "uidValidity": folder == "Saved" ? archiveValidity : validity, "uids": [3], "total": 1,
+        "uidValidity": folder == "Saved" ? archiveValidity : validity, "uids": left ? [] : [uid],
+        "total": left ? 0 : 1,
       ])
     case .sent(let folder, _) where folder != "Filed" && refuseSearch:
       refuseSearch = false

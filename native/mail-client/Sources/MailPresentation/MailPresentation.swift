@@ -11,6 +11,10 @@ import Observation
   private(set) var window: SearchCoordinator?
   private var reader: Task<Void, Never>?
   private(set) var loadedQuery: String?
+  /// Stands in for the list from the first keystroke until the saved mail is read.
+  private var starting: MailboxProjection?
+  /// What the list draws.
+  var displayed: MailboxProjection? { snapshot ?? (unavailable ? nil : starting) }
   private(set) var snapshot: MailboxProjection?
   private(set) var selection: MailboxProjection.ID? {
     didSet { if selection != oldValue { messageZoom = nil } }
@@ -232,6 +236,9 @@ import Observation
     let previous = window
     reset()
     unavailable = false
+    let searches =
+      view != .pins && !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    if searches { starting = MailboxProjection(searching: workers, in: view) }
     await previous?.close()
     let coordinator: SearchCoordinator
     do {
@@ -243,6 +250,7 @@ import Observation
         loadedQuery = query
         return
       }
+      if searches { starting = MailboxProjection(searching: eligible, in: view) }
       coordinator = try SearchCoordinator(
         account: account, profile: profile, workers: eligible, peers: peers)
     } catch {
@@ -297,6 +305,7 @@ import Observation
     window = nil
     select(nil)
     snapshot = nil
+    starting = nil
     loadedQuery = nil
     saving = false
     archived = false
@@ -365,7 +374,8 @@ import Observation
 
   /// Whether the list shows the matches of a query.
   var isSearch: Bool {
-    loadedQuery?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+    guard snapshot != nil else { return displayed != nil }
+    return loadedQuery?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
   }
 
   /// Try Again under a search: asks the mail servers that failed, and reconnects the mailboxes

@@ -262,6 +262,19 @@ extension MailboxProjection {
 
   init(unreadable: Coverage) { coverage = [unreadable] }
 
+  /// A search of these mailboxes whose saved mail is still to be read.
+  package init(searching workers: [MailboxWorker], in view: MailboxSelection) {
+    searchesServers = true
+    coverage = workers.map(\.scope).filter { scope in
+      if case .folder(let connection, _) = view { return scope.connection.id == connection }
+      return true
+    }.map { scope in
+      var status = Coverage(scope: scope)
+      status.server = .searching
+      return status
+    }
+  }
+
   init(parts: [MailboxProjection], subscription: UUID, pages: Int) {
     coverage = parts.flatMap(\.coverage)
     let rank = Dictionary(

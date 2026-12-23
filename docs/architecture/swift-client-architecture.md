@@ -613,7 +613,8 @@ readable text from both alternatives in memory. Pass connectivity with the query
 Online, the saved callback precedes the separate provider results. Another request supersedes the earlier one.
 A window's list observes its search instead, and `observe` asks each shown mailbox's server itself
 once half a second passes after the last edit
-([#4504](https://github.com/unwired-dev/product/issues/4504)). `MailboxProjection.online` holds the
+([#4504](https://github.com/unwired-dev/product/issues/4504)). Until the saved mail is read,
+`InboxModel.displayed` stands in for the list, which then already reads as Searching. `MailboxProjection.online` holds the
 server's matches that saved mail does not list, and each connection's `server` coverage says whether
 its answer is still to come, complete, limited or failed. The answers stay in memory, follow each
 mailbox commit and leave with a query change, a closed search or a mailbox that locks. A reply to an
@@ -638,7 +639,9 @@ the reader closes: for a server match that this device never saved, and for a ma
 saved results whose cached body is evicted after that. The owner accepted both limits on 23 December
 2026 ([#4504](https://github.com/unwired-dev/product/issues/4504), amending
 [#3683](https://github.com/unwired-dev/product/issues/3683)). A match keeps the place where the
-search first found it, so one archived since does not return when Gmail finds it again. A mailbox
+search first found it, in saved mail or in an answer, so one archived since does not return when
+the server finds it again. An IMAP move is followed only when the server names the message's new
+UID; without one, a later answer can list the message in its new folder. A mailbox
 that locks withdraws its saved, online and open mail in the same update. IMAP and Microsoft receive
 `is:unread` as search text, so their read matches stay. This was not checked against a live server.
 Gmail sends the original query as the existing messages.list
