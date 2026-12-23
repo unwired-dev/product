@@ -345,9 +345,17 @@ import Testing
   #expect(sink.schedules.map(\.count) == [0])
   sink.preferences = nil
   await policy.reconcile(unread: [])
-  #expect(sink.schedules.last?.map(\.profile) == ["personal"])
+  #expect(
+    sink.schedules.last?.map(\.id)
+      == [#"send-reminder.preview.3333333333000.["personal","d"]"#])
   drafts.profileFailure = .unavailable
   await policy.reconcile(unread: [])
   #expect(sink.schedules.count == 2)
   #expect(sink.failures.count == 1)
+  // Owning the stale reminder never claims the matching one that another device set.
+  drafts.profileFailure = nil
+  sink.document = sink.document?.replacing(#","[\"personal\",\"d\"]""#, with: "")
+  await policy.reconcile(unread: [])
+  #expect(sink.schedules.count == 3)
+  #expect(sink.schedules.last?.isEmpty == true)
 }
