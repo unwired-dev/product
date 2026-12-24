@@ -17,6 +17,10 @@
     private func label(_ name: String) -> String { catalog.text("drafts." + name) }
     private func perform(_ action: ComposerModel.Action) { Task { await model.perform(action) } }
 
+    private func escape() {
+      if !model.cancelWriting(), placement == .dock { perform(.close) }
+    }
+
     var body: some View {
       VStack(spacing: 0) {
         if placement == .window {
@@ -25,7 +29,7 @@
         } else {
           header
         }
-        MacFormatBar(model: model, catalog: catalog, linking: $linking)
+        MacFormatBar(model: model, catalog: catalog, linking: $linking) { focus(model.editor.view) }
           .padding(.leading, placement == .window ? 17 : MailSpacing.xxl)
         if placement == .window { rule }
         MacComposerBody(
@@ -47,8 +51,8 @@
       .font(.body).foregroundStyle(colors.primary)
       .disabled(model.busy)
       .background(colors.content)
-      .onExitCommand { if placement == .dock { perform(.close) } }
-      .accessibilityAction(.escape) { if placement == .dock { perform(.close) } }
+      .onExitCommand(perform: escape)
+      .accessibilityAction(.escape, escape)
       .onAppear { if model.needsRecipient { field = .to } else { focus(model.editor.view) } }
       .onChange(of: field) { previous, _ in
         if let previous { model.enter(model.draft[entry: previous], in: previous, finish: true) }
@@ -137,20 +141,24 @@
     }
   }
 
-  private struct MacBarStyle: ButtonStyle {
+  struct MacBarStyle: ButtonStyle {
     let on: Bool
     let size: CGFloat
+    /// While its menu or popover is open. The frames then draw no fill, and graphite ink in Light.
+    var presenting = false
     @Environment(\.colorScheme) private var scheme
     @Environment(\.isEnabled) private var enabled
     @State private var hovered = false
 
     func makeBody(configuration: Configuration) -> some View {
       let colors = MailColors(scheme: scheme)
-      configuration.label.font(.system(size: size)).foregroundStyle(colors.primary)
+      let fill =
+        on || configuration.isPressed ? colors.selection : hovered ? colors.quiet : .clear
+      configuration.label.font(.system(size: size))
+        .foregroundStyle(presenting && scheme == .light ? colors.ink : colors.primary)
         .frame(width: 32, height: 28)
         .background(
-          on || configuration.isPressed ? colors.selection : hovered ? colors.quiet : .clear,
-          in: .rect(cornerRadius: MailRadius.control)
+          presenting ? .clear : fill, in: .rect(cornerRadius: MailRadius.control)
         )
         // Not by fill alone, so that a control that is on also shows without color.
         .overlay {
@@ -180,6 +188,7 @@
     let model: ComposerModel
     let catalog: InterfaceCatalog
     @Binding var linking: LinkTarget?
+    let focusBody: () -> Void
     @Environment(\.colorScheme) private var scheme
     private var editor: BodyEditor { model.editor }
     private func label(_ name: String) -> String { catalog.text("drafts." + name) }
@@ -193,8 +202,10 @@
     ]
 
     var body: some View {
-      HStack(spacing: MailSpacing.xs) {
-        Group {
+      let editable = model.draft.body.supportsNativeEditing
+      // A docked composer can be 360pt wide, which takes two lines.
+      MacFlow(spacing: MailSpacing.xs, lineSpacing: MailSpacing.xs, lastWidth: 0) {
+        HStack(spacing: MailSpacing.xs) {
           MacTextStyleMenu(model: model, catalog: catalog)
           separator
           ForEach(Self.marks, id: \.0) { mark, symbol in
@@ -203,6 +214,9 @@
             }
           }
           separator
+        }
+        .disabled(!editable)
+        HStack(spacing: MailSpacing.xs) {
           ForEach(Self.lists, id: \.0) { kind, symbol in
             toggle(label("blocks." + kind.rawValue), symbol, on: model.format.kind == kind) {
               editor.toggle(kind)
@@ -217,11 +231,17 @@
           }
           .disabled(model.format.link == nil)
         }
-        .disabled(!model.draft.body.supportsNativeEditing)
-        Spacer(minLength: 0)
-        MacBarButton(label("assets.attachFile"), symbol: "paperclip") { model.picking = true }
-          .keyboardShortcut("a", modifiers: [.command, .shift])
-        if !model.templates.isEmpty || model.shelf?.unavailable == true { templates }
+        .disabled(!editable)
+        HStack(spacing: MailSpacing.xs) {
+          if model.offersWriting {
+            MacWritingTools(model: model, catalog: catalog, focusBody: focusBody)
+            separator
+          }
+          MacBarButton(label("assets.attachFile"), symbol: "paperclip") { model.picking = true }
+            .keyboardShortcut("a", modifiers: [.command, .shift])
+          if !model.templates.isEmpty || model.shelf?.unavailable == true { templates }
+        }
+        .frame(maxWidth: .infinity, alignment: .trailing)
       }
       .padding(.trailing, MailSpacing.l).padding(.vertical, MailSpacing.xs)
       .accessibilityElement(children: .contain).accessibilityLabel(label("formatting"))
@@ -402,10 +422,18 @@
     @Binding var linking: LinkTarget?
     let focusBody: () -> Void
     @State private var height: CGFloat = 0
+    @State private var scroll = ScrollPosition(edge: .top)
+    private var review: AssistanceSession.Review? {
+      model.review.flatMap { $0.phase == .prompt ? nil : $0 }
+    }
 
     var body: some View {
       ScrollView {
         VStack(alignment: .leading, spacing: 10) {
+          if let review {
+            MacDraftReview(model: model, review: review, catalog: catalog)
+              .padding(.bottom, MailSpacing.xs)
+          }
           if !model.draft.body.supportsNativeEditing {
             Text(catalog.text("drafts.unsupportedBody"))
           }
@@ -433,6 +461,13 @@
         .textFieldStyle(.plain)
         .padding(.horizontal, 32).padding(.top, inset).padding(.bottom, MailSpacing.m)
       }
+      .scrollPosition($scroll)
+      .onChange(of: review?.id) {
+        guard let review else { return }
+        review.announce(catalog)
+        // A dropped result follows typing, which must stay in view.
+        if review.phase != .dropped { scroll.scrollTo(edge: .top) }
+      }
       .onGeometryChange(for: CGFloat.self) {
         $0.size.height
       } action: {
@@ -444,7 +479,8 @@
     /// Whether anything follows the body in its page.
     private var extras: Bool {
       let draft = model.draft
-      return model.signatureUnavailable || draft.signature != nil || draft.quoted != nil
+      return review != nil || model.signatureUnavailable || draft.signature != nil
+        || draft.quoted != nil
         || model.offered != nil
         || model.notice != nil || !draft.body.supportsNativeEditing
     }
@@ -557,7 +593,7 @@
       MacFieldRow(title: name, catalog: catalog) {
         VStack(alignment: .leading, spacing: 0) {
           HStack(spacing: MailSpacing.s) {
-            MacFlow(spacing: MailSpacing.s, lineSpacing: MailSpacing.s, fillsLast: true) {
+            MacFlow(spacing: MailSpacing.s, lineSpacing: MailSpacing.s, lastWidth: 120) {
               ForEach(people, id: \.address) { token($0, field: name) }
               entry(name)
             }
@@ -857,23 +893,24 @@
     }
   }
 
-  /// Wraps its views to new lines. `fillsLast` gives the last one the rest of its line.
-  private struct MacFlow: Layout {
+  /// Wraps its views to new lines. With `lastWidth`, the last one fills the rest of its line and
+  /// wraps when less than that is left.
+  struct MacFlow: Layout {
     let spacing, lineSpacing: CGFloat
-    var fillsLast = false
+    var lastWidth: CGFloat?
 
     private func frames(_ width: CGFloat, _ subviews: Subviews) -> [CGRect] {
       var frames = [CGRect]()
       var origin = CGPoint.zero
       var line: CGFloat = 0
       for (index, view) in subviews.enumerated() {
-        let fills = fillsLast && index == subviews.count - 1
-        var size = view.sizeThatFits(.init(width: fills ? 120 : width, height: nil))
+        let last = index == subviews.count - 1 ? lastWidth : nil
+        var size = view.sizeThatFits(.init(width: last ?? width, height: nil))
         if origin.x > 0, origin.x + min(size.width, width) > width {
           origin = CGPoint(x: 0, y: origin.y + line + lineSpacing)
           line = 0
         }
-        if fills { size.width = width - origin.x }
+        if last != nil { size.width = width - origin.x }
         frames.append(CGRect(origin: origin, size: size))
         origin.x += size.width + spacing
         line = max(line, size.height)

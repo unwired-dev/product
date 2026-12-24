@@ -122,9 +122,8 @@ import Observation
 
     package var canRetry: Bool {
       switch phase {
-      case .failed(.clarification), .failed(.ineligible), .failed(.refused), .failed(.language),
-        .failed(.unsupportedPair), .failed(.sameLanguage), .failed(.tooLong), .failed(.image),
-        .failed(.empty):
+      case .failed(.ineligible), .failed(.refused), .failed(.language), .failed(.unsupportedPair),
+        .failed(.sameLanguage), .failed(.tooLong), .failed(.image), .failed(.empty):
         false
       case .failed, .dropped: true
       case .preview: target == nil
@@ -226,12 +225,23 @@ import Observation
 
   public func languages() {
     start { [translation = settings.translation] in
-      let list = await translation.languages()
-      guard list.count <= 500,
-        list.allSatisfy({ Self.language($0.code) && (1...100).contains($0.name.utf16.count) })
-      else { throw AssistanceFailure.unavailable }
-      return .languages(list)
+      .languages(try await Self.languages(translation))
     }
+  }
+
+  /// The languages for a menu, without starting a request or ending the current one.
+  package func availableLanguages() async throws -> [TranslationLanguage] {
+    try await Self.languages(settings.translation)
+  }
+
+  private static func languages(_ translation: any MailTranslation) async throws
+    -> [TranslationLanguage]
+  {
+    let list = await translation.languages()
+    guard list.count <= 500,
+      list.allSatisfy({ language($0.code) && (1...100).contains($0.name.utf16.count) })
+    else { throw AssistanceFailure.unavailable }
+    return list
   }
 
   private static func language(_ code: String) -> Bool {
@@ -276,6 +286,14 @@ import Observation
     guard result == .working else { return }
     capture = (selection, nil)
     reviewResult(.translation(body: body))
+  }
+
+  /// The Mac's menu names the language in the request, so no chooser comes first.
+  package func translate(_ draft: Draft, selection: Range<Int>, to language: TranslationLanguage) {
+    self.draft(
+      draft, selection: selection, action: .translate(to: language.code),
+      translation: Review(
+        kind: .translation(body: false), phase: .choosing, languages: [language], target: language))
   }
 
   package func continueDraft(
