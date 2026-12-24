@@ -695,9 +695,11 @@ A change has two waits, and only the first holds back the next command:
 2. **Sending it.** Once the window shows the saved list, Undo and the other
    commands return. `SearchCoordinator.send` then reconnects the mailboxes
    that saved the change, and reports their failures. A later change or Undo queues
-   behind it. The reply can replace the list a command was given on: the mailbox
-   refuses that command as `invalidated`, and the coordinator runs it again on the
-   new list if the message still offers it. A refusal returns only its own message.
+   behind it. Undo of a move that was never attempted takes it out of the queue, and the
+   rest is still sent. The reply can replace the list a command was given on: the mailbox
+   refuses that command as `invalidated` or `conflict`, and the coordinator runs it again
+   on the new list if the message still offers it, also when that list no longer shows the
+   message. A refusal returns only its own message.
    A move to another connection is the exception: it cannot queue behind the message's
    own unsent change, so its first wait also covers sending that change.
 
@@ -1344,8 +1346,9 @@ of the stale body and actions.
 The automatic read carries the shared document's `quiet` flag, so a refusal is not
 announced and the window keeps its latest Undo. A change the person makes while
 the read is saved waits for it, but not for the provider's reply. If the provider
-then refuses the read, a Mark as Read chosen meanwhile asks for it again, without
-replacing the Undo of a later change.
+then refuses the read, a Mark as Read chosen meanwhile has the mailbox send it once more,
+unless a later change already sets the read state. That keeps the Undo of a later
+change, and a second refusal is reported.
 After 2 seconds counts only time with the app active, and returning starts it again.
 An opening ends once it marks or sees the message read, in any
 window. Selecting the open message again keeps it, so Mark as Unread stands.

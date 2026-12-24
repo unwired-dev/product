@@ -197,10 +197,6 @@ import Observation
   }
   // A person's change waits for the automatic read, whose commits would otherwise make it stale.
   private var reading: Task<Void, Never>?
-  // The provider can still refuse that read, which would also undo a Mark as Read the person chose
-  // meanwhile. `wanted` then asks for it again.
-  private var sendingRead: (id: MailboxProjection.ID, task: Task<Void, Never>)?
-  private var wanted: UUID?
   // Scoped to the selected message's own mailbox, so All Inboxes uses that mailbox's Profile.
   private(set) var assistance: AssistanceSession?
   private var assistanceScope: MailboxScope?
@@ -601,34 +597,10 @@ import Observation
     reading = Task {
       let marked = try? await window.readOpened(row.id)
       // Sending the read now only spares it the wait for the next refresh.
-      if let marked {
-        sendingRead = (row.id, Task { _ = await window.send(marked) })
-      }
+      if let marked { Task { _ = await window.send(marked) } }
       if self.window === window { await window.settleActions(in: row.id.thread.scope) }
       guard self.opening?.id == row.id, self.opening?.ended == false else { return }
       if marked != nil { endOpening() } else { self.opening?.marking = false }
-    }
-  }
-
-  /// Asks for the read again quietly: the notices and Undo can belong to a newer command.
-  private func markReadIfRefused(_ id: MailboxProjection.ID, in window: SearchCoordinator) {
-    guard let sending = sendingRead?.task else { return }
-    let request = UUID()
-    wanted = request
-    var refused: Bool {
-      self.window === window && wanted == request && snapshot?.row(id)?.message.unread == true
-    }
-    Task {
-      await sending.value
-      await window.settleActions(in: id.thread.scope)
-      for await saving in Observations({ self.saving }) where !saving { break }
-      guard refused else { return }
-      if let marked = try? await window.readOpened(id) {
-        report(reached(await window.send(marked)), from: window)
-      }
-      await window.settleActions(in: id.thread.scope)
-      // The person asked for this one, so a second refusal is not silent.
-      if refused { report([id.thread.scope], from: window) }
     }
   }
 
@@ -714,9 +686,8 @@ import Observation
     let removed = offered ?? snapshot?.removed(row)
     let view = opened ?? .inboxes
     let shown = row.message.unread
-    if action == .toggleRead { wanted = nil }
     apply(
-      action, to: id, marksRead: action == .toggleRead && unread ?? shown,
+      action, to: id,
       preview: {
         // The list can already show the read state asked for.
         action == .toggleRead && ($0.row(id)?.message.unread != shown || unread ?? shown != shown)
@@ -764,7 +735,6 @@ import Observation
 
   private func apply(
     _ action: SearchCoordinator.Action? = nil, to id: MailboxProjection.ID? = nil,
-    marksRead: Bool = false,
     preview: ((MailboxProjection) -> MailboxProjection)? = nil, then: (() -> Void)? = nil,
     change: @escaping (SearchCoordinator) async throws -> SearchCoordinator.Outcome
   ) {
@@ -804,7 +774,6 @@ import Observation
       if action == .toggleRead {
         if outcome.changed == 0 && outcome.failures.isEmpty {
           last.changing = false
-          if marksRead, let id, id == sendingRead?.id { markReadIfRefused(id, in: window) }
           // The read also sent what waited before it, so an earlier change can have lost its Undo.
           return await last.check()
         }

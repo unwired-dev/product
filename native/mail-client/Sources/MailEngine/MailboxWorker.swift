@@ -153,6 +153,8 @@ public actor MailboxWorker {
   // Cross-provider moves this process completed, until their Undo is used or replaced.
   var moved = [UUID: Transfer.Moved]()
   private var undoInFlight = Set<UUID>()
+  // By the ID of the automatic read.
+  private var claimedReads = [String: SpamOrigin]()
   private(set) var published: InboxState?
   private var latest = (revision: -1, cacheOnly: false, publication: 0)
   /// The last revision this worker published to its windows.
@@ -896,6 +898,20 @@ public actor MailboxWorker {
     return receipt
   }
 
+  /// The person chose Mark as Read while the message's automatic read is still being sent. If the
+  /// provider refuses that read, it is sent once more as the person's own, unless a later change
+  /// already sets the read state. `report` hears of a second refusal. Returns false when no
+  /// automatic read is waiting.
+  func claimRead(_ message: String, in inbox: Inbox, report: (@Sendable () -> Void)? = nil) -> Bool
+  {
+    let pending = published?.pending ?? [], imap = published?.imap?.pending ?? []
+    let reads =
+      pending.filter { $0.quiet == true && $0.message.id == message }.map(\.id.uuidString)
+      + imap.filter { $0.quiet == true && $0.message.id == message }.map(\.id)
+    for id in reads { claimedReads[id] = .init(subscription: inbox.id, report: report) }
+    return !reads.isEmpty
+  }
+
   func permits(_ undo: Undo, in inbox: Inbox) async throws -> Bool {
     let (base, state) = try await read()
     guard !base.cacheOnly, let current = undoable[inbox.undo], current.id == undo.id,
@@ -1026,6 +1042,25 @@ public actor MailboxWorker {
     try await ActionQueue.shared.drain(self)
   }
 
+  /// Undo took a change out of the queue before its first attempt.
+  struct Withdrawn: Error {}
+
+  private nonisolated func requireHead(_ head: Pending, _ state: InboxState) throws {
+    guard state.pending?.first != head else { return }
+    if head.attempts.isEmpty, state.pending?.contains(where: { $0.id == head.id }) != true {
+      throw Withdrawn()
+    }
+    throw MailboxFailure.invalidated
+  }
+
+  private nonisolated func requireHead(_ head: IMAPState.Intent, _ state: IMAPState) throws {
+    guard state.pending?.first != head else { return }
+    if head.attempts == 0, state.pending?.contains(where: { $0.id == head.id }) != true {
+      throw Withdrawn()
+    }
+    throw MailboxFailure.conflict
+  }
+
   func dispatch(_ recovery: (UUID, Recovery)?) async throws {
     var recovery = recovery
     if let (id, action) = recovery {
@@ -1093,7 +1128,7 @@ public actor MailboxWorker {
           // Offline, remove only this overlay. Keep the saved provider state and
           // replay later edits over it. The next sync picks up a lost reply.
           try await update { state in
-            guard state.pending?.first == head else { throw MailboxFailure.invalidated }
+            try requireHead(head, state)
             state.pending?.removeFirst()
             // After a refusal there is nothing to reverse. An uncertain write keeps its Undo.
             if head.refused == true { state.pending?.removeAll { $0.undoes == head.id } }
@@ -1136,7 +1171,7 @@ public actor MailboxWorker {
           recovery = nil
           let attempt = Pending.Attempt(id: UUID(), at: now())
           try await update { current in
-            guard current.pending?.first == head else { throw MailboxFailure.invalidated }
+            try requireHead(head, current)
             try checkGmailLimit(automatic: true)
             current.pending?[0].attempts.append(attempt)
           }
@@ -1157,7 +1192,7 @@ public actor MailboxWorker {
       }
       if !discarding && labels == nil && head.refused != true {
         try await update { current in
-          guard current.pending?.first == head else { throw MailboxFailure.invalidated }
+          try requireHead(head, current)
           current.pending?[0].refused = true
         }
         head.refused = true
@@ -1170,7 +1205,7 @@ public actor MailboxWorker {
         && (head.quiet != true || recovering[head.id] != nil)
       var followed = true
       let settled = try await update(rejection: refusal ? head.id : nil) { current in
-        guard current.pending?.first == head else { throw MailboxFailure.invalidated }
+        try requireHead(head, current)
         func target(in state: InboxState) -> GmailHistory.Change? {
           let id = head.message.id
           if let row = state.messages.first(where: { $0.id == id }) {
@@ -1217,6 +1252,23 @@ public actor MailboxWorker {
       if discarding { invalidateUndo(for: head.id) }
       if movedElsewhere { excludeFromUndo(head.id) }
       recovery = nil
+      guard let origin = claimedReads.removeValue(forKey: head.id.uuidString),
+        head.refused == true, labels != nil
+      else { continue }
+      let id = UUID()
+      spamOrigins[id] = origin
+      // The refusal is saved, so nothing else would send the read again.
+      try await withTaskCancellationShield {
+        try await update { current in
+          guard
+            current.pending?.contains(where: {
+              $0.message.id == head.message.id && [.read, .unread].contains($0.action.kind)
+            }) != true
+          else { return }
+          let again = Pending(id: id, owner: owner, message: head.message, action: head.action)
+          current.pending = [again] + (current.pending ?? [])
+        }
+      }
     }
   }
 
@@ -2198,7 +2250,7 @@ extension MailboxWorker {
         do {
           outcome = try await imap.apply(head) {
             try await self.changeIMAP { current in
-              guard current.pending?.first == head else { throw MailboxFailure.conflict }
+              try requireHead(head, current)
               current.pending?[0].attempts = 1
             }
           }
@@ -2238,7 +2290,7 @@ extension MailboxWorker {
       if head.action.destination != nil && current.pending?.first?.attempts == 1 {
         expected.attempts = 1
       }
-      guard current.pending?.first == expected else { throw MailboxFailure.conflict }
+      try requireHead(expected, current)
       if case .copied(let copy) = outcome {
         current.pending?[0].copied = copy
         return
@@ -2264,6 +2316,17 @@ extension MailboxWorker {
     if let settling, settling.departed, !settling.absent, let destination = head.action.destination
     {
       movedInto.insert(destination)
+    }
+    guard let origin = claimedReads.removeValue(forKey: head.id), case .refused = outcome
+    else { return }
+    let id = UUID()
+    spamOrigins[id] = origin
+    try await changeIMAP { current in
+      guard current.pending?.contains(where: { $0.repeats(head) }) != true else { return }
+      let again = IMAPState.Intent(
+        id: id.uuidString, action: head.action, message: head.message, attempts: 0,
+        owner: owner)
+      current.pending = [again] + (current.pending ?? [])
     }
   }
 

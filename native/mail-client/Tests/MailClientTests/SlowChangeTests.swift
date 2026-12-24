@@ -217,6 +217,59 @@ import Testing
     #expect(await gmail.requests == 2)
   }
 
+  // Archive closes the reader, which held a message that the list does not show. The first reply
+  // then replaces the list while the Archive is being saved.
+  @Test func aReplyDuringTheSaveKeepsTheArchiveOfAMessageOutsideTheList() async throws {
+    await gmail.find([])
+    await gmail.change(["1"], to: ["INBOX"], event: "labelsRemoved")
+    let worker = await gmail.worker()
+    try await worker.refresh()
+    let model = InboxModel(workers: [worker])
+    let observing = Task { await model.observe(profile: "personal", query: "is:unread") }
+    defer { observing.cancel() }
+    try await waitUntil { ids(model) == ["3", "2"] }
+    let write = await holdWrite()
+    defer { write.open() }
+    model.change(.archive, try row("2", in: model).id)
+    await write.entered()
+    try await waitUntil { model.canUndo }
+    #expect(await model.reveal("1", thread: false, in: worker.scope, since: model.selections))
+    #expect(model.canArchive && ids(model) == ["3"])
+    let save = await holdSave()
+    defer { save.open() }
+    model.archive()
+    #expect(model.selection == nil)
+    await save.entered()
+    write.open()
+    try await waitUntil { await gmail.effects == 1 && model.snapshot?.pending == 0 }
+    save.open()
+    try await waitUntil { await !gmail.state("1").contains("INBOX") && !model.saving }
+    #expect(!model.actionFailed && model.canUndo && ids(model) == ["3"])
+  }
+
+  // Undo takes the change out of the queue before its first attempt. What waits behind it goes.
+  @Test func undoWhileTheChangeIsPreparedIsNoFailure() async throws {
+    let (model, observing) = try await open()
+    defer { observing.cancel() }
+    let check = Gate()
+    defer { check.open() }
+    await gmail.duringMetadata { try? await check.hold() }
+    model.change(.spam, try row("1", in: model).id)
+    await check.entered()
+    try await waitUntil { model.canUndo }
+    model.restore()
+    try await waitUntil { ids(model) == ["3", "2", "1"] && !model.saving }
+    model.change(.archive, try row("2", in: model).id)
+    try await waitUntil { model.canUndo }
+    check.open()
+    try await waitUntil { await gmail.effects == 1 && model.snapshot?.pending == 0 }
+    #expect(await gmail.requests == 1)
+    #expect(await gmail.state("1").contains("INBOX"))
+    // The fixed sleep only shows that no failure follows.
+    try await Task.sleep(for: .milliseconds(100))
+    #expect(ids(model) == ["3", "1"] && !model.actionFailed)
+  }
+
   @Test func aRefusalReturnsOnlyItsOwnMessage() async throws {
     let (model, observing) = try await open()
     defer { observing.cancel() }

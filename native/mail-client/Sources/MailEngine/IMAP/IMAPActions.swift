@@ -62,6 +62,10 @@ extension IMAPState {
     var owner: MailboxOwner?
 
     var blocked: Bool { action.destination != nil && attempts > 0 && copied == nil }
+    /// Whether both set the same flag of the same message.
+    func repeats(_ item: Self) -> Bool {
+      message.id == item.message.id && action.flag != nil && action.flag == item.action.flag
+    }
     var valid: Bool {
       guard message.valid, !id.isEmpty, attempts >= 0 else { return false }
       if action.flag != nil { return action.destination == nil && copied == nil }

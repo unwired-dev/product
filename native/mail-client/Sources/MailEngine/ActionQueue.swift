@@ -314,6 +314,14 @@ actor ActionQueue {
     let key = [worker.scope.account.id, worker.scope.connection.id.rawValue]
     let line = lines[key] ?? WaitLine()
     lines[key] = line
-    try await line.run { try await worker.dispatch(recovery) }
+    try await line.run {
+      var recovery = recovery
+      while true {
+        // The rest of the queue is still to send.
+        do { return try await worker.dispatch(recovery) } catch is MailboxWorker.Withdrawn {
+          recovery = nil
+        }
+      }
+    }
   }
 }

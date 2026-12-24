@@ -1,6 +1,7 @@
 import Foundation
 import MailDomain
 @testable import MailEngine
+import Synchronization
 import Testing
 
 // The provider accepts duplicate COPY and APPEND. Only the worker and Outbox
@@ -204,7 +205,13 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
     closed += 1
   }
 
+  private var onRequest: (@Sendable (IMAPRequest) async throws -> Void)?
+  func beforeRequest(_ action: @Sendable @escaping (IMAPRequest) async throws -> Void) {
+    onRequest = action
+  }
+
   func imap(_ request: IMAPRequest, session: IMAPSession.ID?) async throws -> Data {
+    try await onRequest?(request)
     func json(_ value: [String: Any]) throws -> Data {
       try JSONSerialization.data(withJSONObject: value)
     }
@@ -639,6 +646,57 @@ private func imapLinkSurvivesPruningOlderInboxDepartures(source: DepartureSource
   try await worker.reconnect()
   #expect(await updates.next()?.rows.first?.message.id == "7.5.INBOX")
   #expect(await store.changes == ["move", "move"])
+}
+
+// Undo takes the move out of the queue before its first attempt, which is no failure.
+@Test func imapUndoWhileTheMoveIsPreparedSendsNothing() async throws {
+  let store = IMAPFixture()
+  let worker = MailboxWorker(mailbox: store, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  var updates = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await updates.next()?.rows.first)
+  let undo = try await worker.archive(row, in: inbox)
+  let undone = Mutex(false)
+  await store.beforeRequest { request in
+    guard case .list = request, !undone.withLock({ $0 }) else { return }
+    undone.withLock { $0 = true }
+    try await worker.undo(undo, in: inbox)
+  }
+  try await worker.reconnect()
+  #expect(undone.withLock { $0 })
+  #expect(await store.changes.isEmpty)
+  #expect(try IMAPState.decode(await store.read().document).pending?.isEmpty == true)
+  await worker.close(inbox)
+}
+
+// The person chose Mark as Read while the automatic read was being sent.
+@Test(arguments: [false, true]) func imapRepeatsARefusedReadThePersonAskedFor(unreadSince: Bool)
+  async throws
+{
+  let store = IMAPFixture()
+  let worker = MailboxWorker(mailbox: store, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  var updates = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await updates.next()?.rows.first)
+  _ = try await worker.organize(.read, rows: [row], in: inbox, quiet: true)
+  let marks = Mutex([Bool]())
+  await store.beforeRequest { request in
+    guard case .mark(_, _, let set) = request else { return }
+    let first = marks.withLock { marks in
+      marks.append(set)
+      return marks.count == 1
+    }
+    guard first else { return }
+    #expect(await worker.claimRead(row.message.id, in: inbox))
+    if unreadSince { try await worker.organize(.unread, row, in: inbox) }
+    throw IMAPFailure.rejected
+  }
+  try await worker.reconnect()
+  #expect(marks.withLock { $0 } == [true, !unreadSince])
+  #expect(try IMAPState.decode(await store.read().document).pending?.isEmpty == true)
+  await worker.close(inbox)
 }
 
 @Test(arguments: [true, false]) func imapSpamRefusesNewDraftOnReplay(copy: Bool) async throws {

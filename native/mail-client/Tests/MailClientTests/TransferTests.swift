@@ -908,6 +908,23 @@ private func gmailDestination(account: String) async throws -> (Gmail, MailboxWo
   #expect(await icloud.appended.count == 1 && copy.flags == [.seen])
 }
 
+// Another commit can overtake the read that looks for the message's own change.
+@Test(.hangLimit) @MainActor func moveSurvivesACommitWhileItReadsTheQueue() async throws {
+  let (gmail, source, icloud, target) = try await connections()
+  let (inbox, row) = try await firstRow(source)
+  let model = InboxModel(workers: [source], peers: [source, target])
+  let observing = Task { await model.observe(profile: "personal") }
+  defer { observing.cancel() }
+  try await waitUntil { model.snapshot?.rows.count == 1 }
+  let id = try #require(model.snapshot?.rows.first).id
+  let saved = try #require(await model.moveTargets(for: id).first { $0.folder == "Saved" })
+  await gmail.duringRead { _ = try? await source.organize(.star, row, in: inbox) }
+  model.move(id, to: saved)
+  try await waitUntil { await gmail.state("1").contains("TRASH") && !model.saving }
+  #expect(!model.actionFailed && model.canUndo && model.snapshot?.rows.isEmpty == true)
+  #expect(await icloud.appended.count == 1)
+}
+
 #if os(macOS)
   @Test(.hangLimit, arguments: [true, false]) @MainActor
   func recoveryFromAnotherMailboxHandlesRefusalAndRevocation(revoked: Bool) async throws {

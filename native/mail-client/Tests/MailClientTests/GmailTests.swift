@@ -174,8 +174,15 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
   func beforeRead(_ action: (@Sendable () async -> Void)?) { onRead = action }
   func read() async throws(MailboxFailure) -> MailboxDocument {
     await onRead?()
-    return try stored()
+    let document = try stored()
+    let action = onceRead
+    onceRead = nil
+    await action?()
+    return document
   }
+  // Runs once, when a read already holds its document.
+  private var onceRead: (@Sendable () async -> Void)?
+  func duringRead(_ action: @Sendable @escaping () async -> Void) { onceRead = action }
 
   private func stored() throws(MailboxFailure) -> MailboxDocument {
     if Task.isCancelled { throw .cancelled }
@@ -269,6 +276,9 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
 
   private var onReply: (@Sendable () async -> Void)?
   func beforeReply(_ action: @Sendable @escaping () async -> Void) { onReply = action }
+
+  private var onMetadata: (@Sendable () async -> Void)?
+  func duringMetadata(_ action: @Sendable @escaping () async -> Void) { onMetadata = action }
 
   private var onWrite: (@Sendable () async -> Void)?
   func duringWrite(_ action: @Sendable @escaping () async -> Void) { onWrite = action }
@@ -418,7 +428,11 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
         if start + 1 < head { result["nextPageToken"] = "more" }
       }
       return json(result)
-    case .metadata(let target): return try metadata(target.id)
+    case .metadata(let target):
+      let action = onMetadata
+      onMetadata = nil
+      await action?()
+      return try metadata(target.id)
     case .modify(let target, let add, let remove):
       let action = onWrite
       onWrite = nil

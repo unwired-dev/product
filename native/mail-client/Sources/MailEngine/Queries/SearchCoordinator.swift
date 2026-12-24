@@ -549,20 +549,32 @@ public actor SearchCoordinator {
     let scope = id.thread.scope
     var attempts = 0
     while true {
+      // The list can lose the message meanwhile, as when its reader closes. The command follows it.
+      if current.row(id) == nil, let source = sources[scope],
+        let row = try? await source.worker.located(id.message, thread: false, in: source.inbox),
+        current.row(id) == nil
+      {
+        current.held.append(row)
+      }
       var revision = await sources[scope]?.worker.savedRevision ?? 0
       if let listed = current.row(id)?.readerRevision { revision = min(revision, listed) }
       let refused: Outcome?
+      var failure = MailboxFailure.invalidated
       do {
         let outcome = try await command()
         // Spam reads the whole Thread first, and a commit during that read is a conflict.
-        guard let failure = outcome.failures[scope], [.invalidated, .conflict].contains(failure)
+        guard let failed = outcome.failures[scope], [.invalidated, .conflict].contains(failed)
         else { return outcome }
         refused = outcome
-      } catch MailboxFailure.invalidated { refused = nil }
+      } catch MailboxFailure.invalidated { refused = nil } catch MailboxFailure.conflict {
+        // So is one while a Move reads the queue.
+        refused = nil
+        failure = .conflict
+      }
       attempts += 1
       guard attempts < 4, observer != nil, await superseded(scope, since: revision)
       else {
-        guard let refused else { throw MailboxFailure.invalidated }
+        guard let refused else { throw failure }
         return refused
       }
       await settleActions(in: scope)
@@ -639,10 +651,15 @@ public actor SearchCoordinator {
     unread: Bool? = nil, reportSpamFailure: @Sendable @escaping () -> Void
   ) async throws -> Outcome {
     try await onCurrentList(row.id) {
-      if action == .toggleRead, let latest = current.row(row.id),
-        latest.message.unread != unread ?? row.message.unread
-      {
-        return Outcome()
+      let offered = unread ?? row.message.unread
+      if action == .toggleRead, let latest = current.row(row.id), latest.message.unread != offered {
+        guard offered, let source = sources[row.id.thread.scope],
+          await !source.worker.claimRead(
+            row.id.message, in: source.inbox, report: reportSpamFailure)
+        else { return Outcome() }
+        // The automatic read has settled, and this list can be older than its refusal.
+        await settleActions(in: row.id.thread.scope)
+        guard current.row(row.id)?.message.unread == offered else { return Outcome() }
       }
       // Not Spam moves the whole Thread and Move to Inbox one message, so neither becomes the
       // other. `removed` is the role offered: an IMAP folder can change roles while this waits.
