@@ -41,6 +41,10 @@ struct LocalMailModelsTests {
   func writtenLineBreakEscapeStays(result: String) throws {
     #expect(
       try decoded(result, authored: #"Type "\n" here."#) == "Type \"\\n\" here.\n\nMara")
+    // Proofread can correct the word on one side.
+    #expect(
+      try decoded(#"Hello\nWorld.\n\nMara"#, authored: #"Hello\nWrold."#)
+        == "Hello\\nWorld.\n\nMara")
   }
 
   @Test(arguments: ["\n", "\r\n", "\r"])

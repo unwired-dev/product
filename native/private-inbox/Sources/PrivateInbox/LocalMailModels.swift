@@ -212,19 +212,30 @@ public enum LocalMailModels {
   }
 
   // The model sees line breaks, quotes and backslashes as JSON escapes and sometimes copies them.
-  // Escapes the request's text holds with the same word after them, such as C:\new, stay.
+  // Escapes the request's text holds beside the same word, such as C:\new, stay.
   static func decodingCopiedEscapes(in text: String, from input: String) -> String {
     // A JSON object, bare or fenced, stays as it is, so the caller still recognizes and rejects it.
     let object = #/\s*(?:(?:```|~~~)\V*\R)?\s*(\{.*\})[\s`~]*/#.dotMatchesNewlines()
     if let object = text.wholeMatch(of: object), fields(String(object.1)) != nil { return text }
     // A quote stands alone: the model can copy its escape beside a decoded, written \n.
-    let escapes = #/\\"|(?:\\[\\nrt])+\w*/#
-    let written = Set(
-      (fields(input) ?? [:]).values.compactMap { $0 as? String }
-        .flatMap { $0.matches(of: escapes).map { String($0.output) } })
+    let escapes = #/\\"|(?:\\[\\nrt])+/#
+    // An edit can change one neighbor, so each escape is known by the word on either side.
+    func uses(of range: Range<String.Index>, in text: String) -> [String] {
+      func isWord(_ character: Character) -> Bool { character.isLetter || character.isNumber }
+      let escape = String(text[range])
+      let before = text[..<range.lowerBound].reversed().prefix(while: isWord).reversed()
+      let after = escape + String(text[range.upperBound...].prefix(while: isWord))
+      return before.isEmpty ? [after] : [after, String(before) + escape]
+    }
+    var written: Set<String> = []
+    for case let source as String in (fields(input) ?? [:]).values {
+      for match in source.matches(of: escapes) {
+        written.formUnion(uses(of: match.range, in: source))
+      }
+    }
     return text.replacing(escapes) { match in
       let escape = String(match.output)
-      guard !written.contains(escape) else { return escape }
+      guard written.isDisjoint(with: uses(of: match.range, in: text)) else { return escape }
       return (try? JSONDecoder().decode(String.self, from: Data("\"\(escape)\"".utf8))) ?? escape
     }
   }

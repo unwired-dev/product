@@ -320,7 +320,7 @@ applying text the editor would drop. The model sees line breaks, tabs, quotes an
 backslashes as JSON escapes and sometimes copies them into its text. The binding decodes
 a copied `\n`, `\r`, `\t`, `\"` or `\\` in every result except a JSON object
 ([#4650](https://github.com/unwired-dev/product/issues/4650)). It keeps an escape
-that the request's own text contains with the same word after it, so a path such as
+that the request's own text contains with the same word before or after it, so a path such as
 `C:\new` stays as written. The model itself can still drop such text from an edit.
 A result that is a JSON object, bare or in a Markdown code fence, such as the
 model's answer wrapped in a field, is rejected the same way, as a summary is. A text tool that may ask for clarification
