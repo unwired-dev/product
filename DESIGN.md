@@ -1207,9 +1207,8 @@ decides for what cannot be customized in a provided control:
   color from what is behind it, as in the From menu above. AppKit also insets the separators
   4pt more on each side and the highlighted row 5pt, with its arrow 10pt further from the
   menu's edge. The submenu opens to the right
-  when the screen has room, where the frames open it to the left. While the menu is open, the
-  button keeps the pointer's hover fill, which the frames do not draw. **Translate To** is dimmed
-  while no text is selected. The rows, width and place below the button follow the frames. The
+  when the screen has room, where the frames open it to the left. **Translate To** is dimmed while no
+  text is selected. The rows, width and place below the button follow the frames. The
   Generate a Draft popover (297:46968, 297:47139) has the system's edge and shadow, shows
   **Generate** dimmed until the prompt has text and offers no prompt history
   ([#4439](https://github.com/unwired-dev/product/issues/4439)).

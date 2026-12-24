@@ -144,16 +144,21 @@
   struct MacBarStyle: ButtonStyle {
     let on: Bool
     let size: CGFloat
+    /// While its menu or popover is open. The frames then draw no fill, and graphite ink in Light.
+    var presenting = false
     @Environment(\.colorScheme) private var scheme
     @Environment(\.isEnabled) private var enabled
     @State private var hovered = false
 
     func makeBody(configuration: Configuration) -> some View {
       let colors = MailColors(scheme: scheme)
-      configuration.label.font(.system(size: size)).foregroundStyle(colors.primary)
+      configuration.label.font(.system(size: size))
+        .foregroundStyle(presenting && scheme == .light ? colors.ink : colors.primary)
         .frame(width: 32, height: 28)
         .background(
-          on || configuration.isPressed ? colors.selection : hovered ? colors.quiet : .clear,
+          presenting
+            ? .clear
+            : on || configuration.isPressed ? colors.selection : hovered ? colors.quiet : .clear,
           in: .rect(cornerRadius: MailRadius.control)
         )
         // Not by fill alone, so that a control that is on also shows without color.

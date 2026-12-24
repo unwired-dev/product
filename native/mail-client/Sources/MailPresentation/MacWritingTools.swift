@@ -10,10 +10,13 @@
     let focusBody: () -> Void
     @State private var anchor = NSView()
     @State private var menu: MacWritingMenu?
+    @State private var choosing = false
     @Environment(\.colorScheme) private var scheme
 
     private func open() {
       guard let root = menu?.build(catalog: catalog, scheme: scheme) else { return }
+      choosing = true
+      defer { choosing = false }
       // The frame ends the menu 4pt after the button and 4pt below it. AppKit draws it 5pt above
       // this point.
       root.popUp(
@@ -23,13 +26,14 @@
 
     var body: some View {
       let title = catalog.text("drafts.writingTools")
+      let prompt = model.review.flatMap { $0.phase == .prompt ? $0 : nil }
       Button(action: open) { Image(systemName: "sparkles").accessibilityHidden(true) }
-        .buttonStyle(MacBarStyle(on: false, size: 14)).help(title)
+        .buttonStyle(MacBarStyle(on: false, size: 14, presenting: choosing || prompt != nil))
+        .help(title)
         .background { MenuAnchor(view: anchor) }
         .background {
           MacPromptPopover(
-            model: model, catalog: catalog,
-            review: model.review.flatMap { $0.phase == .prompt ? $0 : nil }, focusBody: focusBody)
+            model: model, catalog: catalog, review: prompt, focusBody: focusBody)
         }
         // VoiceOver announces a control that opens a menu, not a plain button.
         .accessibilityRepresentation {
@@ -229,8 +233,8 @@
       let colors = MailColors(scheme: scheme)
       VStack(alignment: .leading, spacing: 9) {
         HStack(spacing: MailSpacing.s) {
-          Image(systemName: "sparkles").font(.system(size: 11)).foregroundStyle(colors.ink)
-            .accessibilityHidden(true)
+          Image(systemName: "sparkles").font(.system(size: 11)).accessibilityHidden(true)
+            .foregroundStyle(scheme == .light ? colors.ink : colors.primary)
           Text(catalog.text("assistance.generatePromptTitle")).fontWeight(.semibold)
             .frame(maxWidth: .infinity, alignment: .leading).accessibilityAddTraits(.isHeader)
           Button(action: close) {
