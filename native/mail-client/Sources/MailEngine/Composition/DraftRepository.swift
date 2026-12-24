@@ -160,29 +160,33 @@ struct Recovery: Codable {
         else { continue }
         edits.append((edit, base))
       }
-      // A Draft has one recovery record. Journal the newest of two windows' edits first, and an
-      // older one only while no newer one is stored, so it never replaces newer text.
-      edits.sort { $0.edit.updatedAt < $1.edit.updatedAt }
-      refused = []
-      var stored = Set<Draft.ID>()
-      for (edit, base) in edits.reversed() where !stored.contains(edit.id) {
-        do {
-          try await readRecovery()
-          let token = try await record(edit, base: base)
-          previous?[edit.id] = Recovery(version: edit, base: base, token: token)
-          stored.insert(edit.id)
-        } catch {
-          // The device can unlock before a write that failed while it was locked returns.
-          if error as? SessionFailure == .locked
-            || (vault as? any DeliveryOperations)?.isCurrent == false
-          {
-            refused.append((edit, base))
-          } else {
-            await offerCheckpoint(of: base.id)
-          }
-        }
-      }
+      // A Draft has one recovery record, so journal only the newest of its edits. An older one
+      // could replace newer text, now or in a retry.
+      let newest = Dictionary(edits.map { ($0.edit.id, $0) }) {
+        $1.edit.updatedAt < $0.edit.updatedAt ? $0 : $1
+      }.values
+      var ids = Set<Draft.ID>()
+      for (edit, base) in newest where await !adopt(edit, base: base) { ids.insert(edit.id) }
+      refused = newest.filter { ids.contains($0.edit.id) }
     }
+  }
+
+  // False when the registration refused the edit.
+  private func adopt(_ edit: Draft, base: Draft) async -> Bool {
+    do {
+      try await readRecovery()
+      let token = try await record(edit, base: base)
+      previous?[edit.id] = Recovery(version: edit, base: base, token: token)
+    } catch {
+      // The device can unlock before a write that failed while it was locked returns.
+      if error as? SessionFailure == .locked
+        || (vault as? any DeliveryOperations)?.isCurrent == false
+      {
+        return false
+      }
+      await offerCheckpoint(of: base.id)
+    }
+    return true
   }
 
   // A failed journal or Discard leaves the editor's last checkpoint on disk. Offer that.

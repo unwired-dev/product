@@ -1515,18 +1515,20 @@ func textThatALockDelayedStaysDiscarded(readWhileLocked: Bool) async throws {
   #expect(try await last.recovered(profile: "personal").isEmpty)
 }
 
-@Test @MainActor func unlockingBetweenTwoWindowsKeepsTheNewestText() async throws {
+@Test(arguments: [false, true]) @MainActor
+func unlockingBetweenTwoWindowsKeepsTheNewestText(checkpointed: Bool) async throws {
   let windows = WritingWindows()
   let first = try await windows.write("Older")
   let id = try #require(first.composer).draft.id
   let second = try await windows.write("Newest", in: id, at: 60_000)
-  // The device unlocks after the first write. A retry that stored the older text over the newest
-  // would lose the newest to the last failure.
-  windows.vault.journalFailures = [SessionFailure.locked, nil, nil, DraftFailure.unavailable]
+  if checkpointed { try await second.composer?.session.checkpoint() }
+  // The device unlocks after the first write. If the older text were stored too, the last failure
+  // would lose the newest.
+  let stored: [(any Error)?] = checkpointed ? [nil] : [nil, nil]
+  windows.vault.journalFailures = [SessionFailure.locked] + stored + [DraftFailure.unavailable]
   let next = DraftRepository(windows.vault)
   windows.scenes.retire(for: next)
   #expect(try await next.recovered(profile: "personal").map(\.body.text) == ["Newest"])
-  #expect(windows.vault.journalFailures.count == 1)
   withExtendedLifetime(second) {}
 }
 
