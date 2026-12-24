@@ -1105,6 +1105,10 @@ decides for what cannot be customized in a provided control:
 - **Swift Mac list divider:** the split view draws the line between the list and the
   reader. In Dark it is `#3D3D3D`, where the frames show `#353535`
   ([#4411](https://github.com/unwired-dev/product/issues/4411)).
+- **Swift iPad list divider:** the split view draws this line too, 1pt wide at x678.5, where the
+  frames (70:10332, 70:10711) draw it at x678. It is `#E7E7E8` in Light and `#2A2A2C` in Dark, where
+  the frames show `#E5E5E5` and `#353535`. SwiftUI offers no color for it
+  ([#4657](https://github.com/unwired-dev/product/issues/4657)).
 - **Search scope control:** the iPhone search frames draw it 36pt high. The
   Swift client uses the system's segmented control, which is 32pt high, in a
   44pt row. Its right edge follows the result rows at x386, where the frames
@@ -1173,7 +1177,8 @@ decides for what cannot be customized in a provided control:
   frames draw 35pt in 50pt rows, and its counts at the second, 30pt for the frames' 27pt.
 - **iPhone Settings Row symbols:** the frames resize each row's symbol instance
   into the same 22.5 × 16.3pt box, stretching it wider and shorter than its
-  artwork (`at` 19 × 19.5pt, `bell` 18 × 19pt). The app keeps the symbols'
+  artwork (`at` 19 × 19.5pt, `bell` 18 × 19pt), so Reading's `text.book.closed`
+  looks like an open book. The app keeps the symbols'
   natural proportions, as #2088 requires: at 15pt their ink matches the frames'
   16pt height, and runs up to about 5pt narrower
   ([#2783](https://github.com/unwired-dev/product/issues/2783)). Mailboxes'

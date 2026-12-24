@@ -718,7 +718,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
         rows.append(
           Command(
             group: group, title: scene.catalog.text("commands.move"), symbol: "folder",
-            shortcut: nil,
+            shortcut: "V",
             action: movable
               ? {
                 moving = true; query = ""; navigating = false; chosen = nil
@@ -1024,7 +1024,13 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
                     Text(shortcut).foregroundStyle(
                       selected ? colors.accentOnFill : colors.secondary
                     ).padding(
-                      .trailing, MailSpacing.xs)
+                      .trailing, row.opensPicker ? 0 : MailSpacing.xs)
+                  }
+                  if row.opensPicker, row.action != nil {
+                    Image(systemName: "chevron.right").font(compact ? .subheadline : .footnote)
+                      .foregroundStyle(selected ? colors.accentOnFill : colors.secondary)
+                      .frame(width: compact ? 26 : 22).padding(.trailing, MailSpacing.xs)
+                      .accessibilityHidden(true)
                   }
                 }
                 .font(compact ? .body : .subheadline)

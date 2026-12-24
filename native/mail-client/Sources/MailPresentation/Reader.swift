@@ -23,7 +23,7 @@ struct Reader<Document: View>: View {
     private var inset: CGFloat { compact ? 24 : narrow ? 23 : 46 }
     @ScaledMetric private var subjectSize: CGFloat = 23
     private var metadataSpacing: CGFloat { compact ? 2 : 4 }
-    private let bodyInset: CGFloat = 19
+    private let bodyInset: CGFloat = 18
     private var caption: Font { .footnote }
     private var sender: Font { compact ? .body : .subheadline }
   #else
@@ -115,7 +115,7 @@ struct Reader<Document: View>: View {
       .font(sender)
       #if os(iOS)
         .padding(.top, compact ? (hasInvitation && !pinsImagePrompt ? 26 : 0) : 20)
-        .padding(.bottom, compact ? 10 : 16)
+        .padding(.bottom, compact ? 10 : 15)
       #else
         .padding(.top, 16).padding(.bottom, 13)
       #endif
@@ -342,11 +342,29 @@ struct Reader<Document: View>: View {
   #endif
 
   private func plain(_ body: ReaderBody) -> some View {
-    Text(body.plainText)
+    Text(plainText(body))
       #if os(iOS)
         .lineHeight(.multiple(factor: compact ? 22 / 17 : 25 / 17))
       #endif
       .frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
+  }
+
+  private func plainText(_ body: ReaderBody) -> AttributedString {
+    #if os(iOS)
+      if !compact {
+        // A blank line takes the 16pt that the frames, and rich messages, leave between paragraphs.
+        var gap = AttributedString("\n")
+        gap.lineHeight = .multiple(factor: 16 / 17)
+        var text = AttributedString()
+        let paragraphs = body.plainText.split(separator: "\n\n", omittingEmptySubsequences: false)
+        for (index, paragraph) in paragraphs.enumerated() {
+          if index > 0 { text += AttributedString("\n") + gap }
+          text += AttributedString(paragraph)
+        }
+        return text
+      }
+    #endif
+    return AttributedString(body.plainText)
   }
 
   private var addressLine: String? {
