@@ -289,9 +289,7 @@ import Testing
       let search = Task { try await watch.search("le") }
       defer { search.cancel() }
       await read.entered()
-      let stop = Task { await watch.stop() }
-      read.open()
-      await stop.value
+      await watch.stop()
       #expect(inbox.showsToast)
       await gmail.beforeRead(nil)
       try await watch.search("lena")
