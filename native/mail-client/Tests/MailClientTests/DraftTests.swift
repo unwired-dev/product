@@ -28,10 +28,11 @@ import Testing
 
   var invalidated = false
   var profileFailure: SessionFailure?
+  var quarantined = Set<MailboxScope.Connection.ID>()
 
   func profile(_ connection: MailboxScope.Connection.ID) throws -> String {
     if let profileFailure { throw profileFailure }
-    if invalidated { throw DraftFailure.stale }
+    if invalidated || quarantined.contains(connection) { throw DraftFailure.stale }
     return "personal"
   }
   func read() async throws -> (revision: Int, document: String?) {

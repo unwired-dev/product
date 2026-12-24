@@ -66,8 +66,10 @@ import MailDomain
   }
 
   public func list(profile: String) async throws -> [OutboxEntry] {
-    try await repository.read().document.entries.filter {
-      try vault.profile($0.draft.connection) == profile
+    let entries = try await repository.read().document.entries
+    let owned = try repository.connections(of: entries.map(\.draft), ownedBy: profile)
+    return entries.filter {
+      owned.contains($0.draft.connection)
         && ($0.unsubscribe == nil
           || ($0.unsubscribe?.profile == profile && $0.unsubscribe?.account == vault.accountID))
     }

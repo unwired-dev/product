@@ -342,3 +342,63 @@ func encryptedOutboxFencesExpiryAndRevocationDuringRenewal(cacheOnly: Bool) asyn
   #expect(google.gmailRequests.isEmpty)
   #expect(try store.load() == nil)
 }
+
+@Test @MainActor func quarantinedMailboxKeepsItsMessagesOutOfEveryProfile() async throws {
+  let fixture = SyncFixture()
+  let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  let service = "dev.unwired.drafts.tests.\(UUID().uuidString)"
+  defer {
+    fixture.cleanup()
+    try? DeviceKeychain(service: service + ".database").remove("encryption-key")
+    try? FileManager.default.removeItem(at: folder)
+  }
+  let (store, adapter, session) = fixture.device(
+    cache: PrivateInboxStore(directory: folder, service: service, protectedDataAvailable: { true }))
+  guard case .account(let signedIn) = try await session.signIn(.google) else {
+    Issue.record("Missing account")
+    return
+  }
+  let account = signedIn.account
+  _ = try await session.authorize(.gmail)
+  let connection = try #require(adapter.localMailboxes().connections.first).id
+  let address = try #require(store.provider as? SyntheticGoogleRegistrationProvider).address
+  func open() throws -> DraftRepository {
+    DraftRepository(try adapter.drafts(account: account), automaticSync: false)
+  }
+  let original = try open()
+  var draft = Draft(connection: connection, from: address, updatedAt: 1)
+  draft.to = try JSONDecoder().decode(
+    [Draft.Recipient].self, from: Data(#"[{"address":"to@example.invalid"}]"#.utf8))
+  let entry = try await original.outbox().admit(
+    original.create(draft, profile: "default"), profile: "default")
+  // A removed mailbox's Draft stays in the Default Profile.
+  let removed = try #require(MailboxScope.Connection.ID(rawValue: "removed"))
+  let kept = Draft(connection: removed, from: address, updatedAt: 1)
+  _ = try await original.create(kept, profile: "default")
+
+  // The mailbox moved to a Profile that this device cannot read yet.
+  var saved = try store.saved()
+  let mailbox = try #require(saved.connection(connection.rawValue))
+  let owner: [String: Any] = [
+    "profile": "work", "epoch": try #require(mailbox.epoch), "version": 1, "updatedAt": 1,
+    "record": try store.publishedVault().ring.identifier("mailbox", mailbox.receipt.account),
+  ]
+  saved.profiles = try JSONSerialization.data(
+    withJSONObject: ["profiles": [], "owners": [owner]])
+  try store.save(saved)
+  await #expect(throws: (any Error).self) { try await original.list(profile: "default") }
+  let quarantined = try open()
+  let outbox = try quarantined.outbox()
+  for profile in ["default", "work"] {
+    #expect(try await outbox.list(profile: profile).isEmpty)
+  }
+  #expect(try await quarantined.list(profile: "default").map(\.draft) == [kept])
+
+  saved.profiles = try JSONSerialization.data(withJSONObject: [
+    "profiles": [["id": "work", "name": "Work", "version": 1, "updatedAt": 1]], "owners": [owner],
+  ])
+  try store.save(saved)
+  let readable = try open()
+  #expect(try await readable.outbox().list(profile: "work") == [entry])
+  #expect(try await readable.list(profile: "default").map(\.draft) == [kept])
+}
