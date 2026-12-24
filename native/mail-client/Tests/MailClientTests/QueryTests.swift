@@ -1523,6 +1523,8 @@ func closingDuringPeerOpenStillRevokesOtherWindows() async throws {
   }
   #expect(second.snapshot?.rows.first?.message.id == "2")
   #expect(!first.canUndo && second.canUndo)
+  // The next write to fail must be the archive's, not one still being sent.
+  try await waitFor { first.snapshot?.pending == 0 && second.snapshot?.pending == 0 }
 
   // A rejection reported by the other window's Refresh only withdraws the affected receipt.
   await store.failWrites(1)

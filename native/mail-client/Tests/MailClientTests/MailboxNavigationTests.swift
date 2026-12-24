@@ -693,8 +693,8 @@
       mobile.inbox.select(row)
       try await waitUntil { mobile.inbox.selected?.message.unread == false && !mobile.inbox.saving }
       mobile.inbox.change(.toggleRead, row)
-      try await waitUntil { await store.state("1").contains("UNREAD") }
-      try await waitUntil { !mobile.inbox.saving }
+      try await waitUntil { !mobile.inbox.saving && mobile.inbox.snapshot?.pending == 0 }
+      #expect(await store.state("1").contains("UNREAD"))
       try await listed("Label_1", by: worker)
       await store.recreate()
       try await worker.refresh(allowBackfill: { false })

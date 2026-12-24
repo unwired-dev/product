@@ -448,6 +448,9 @@ base-ID rebase. Rejection feedback checks the initiating ownership epoch after
 the label read and precedes settlement commitment, so an interrupted durable reply
 does not lose the outcome. `forget` clears it during a pending commit; no late
 completion restores the former owner's message in a notice.
+In the Swift client, a refused automatic read is dispatched once more when the person
+chose Mark as Read meanwhile; see the
+[Swift client architecture](swift-client-architecture.md).
 Permanent refusal refreshes provider-derived metadata before later
 optimistic actions are projected. Automatic activations
 respect a five-attempt budget and jittered exponential delay; a blocked head

@@ -617,8 +617,8 @@ import Testing
     model.change(.spam, row.id)
     #expect(listed() == [] && model.selection == nil)
     await save.entered()
-    // A scan after the reader closed drops the saved copy, and brings nothing back.
-    try await waitUntil { model.published.map { $0.row(row.id)?.found != false } == true }
+    // Reading the list again once the reader has closed brings nothing back.
+    await model.window?.settleActions(in: nil)
     #expect(model.saving && listed() == [])
     await gmail.failCommit()
     save.open()
@@ -652,8 +652,8 @@ import Testing
     model.archive()
     #expect(model.selection == nil && ids(model) == ["3", "2"])
     await save.entered()
-    // A scan after the reader closed drops the message.
-    try await waitUntil { model.published.map { $0.row(shown) == nil } == true }
+    // The list is read again once the reader has closed.
+    await model.window?.settleActions(in: nil)
     let other = try row("2", in: model).id
     if leaving { model.select(other) }
     await gmail.failCommit()

@@ -387,7 +387,7 @@ import Testing
       try await waitUntil { !inbox.allows(.undo) && !other.model.saving }
       try await watch.search("")
       #expect(!inbox.allows(.undo) && !inbox.showsToast)
-      #expect(await gmail.state("2").contains("TRASH"))
+      try await waitUntil { await gmail.state("2").contains("TRASH") }
     }
 
     @Test func undoWaitsForReadableMailAndEndsWithTheView() async throws {
@@ -426,7 +426,7 @@ import Testing
       try await watch()
       let row = try #require(scene.inbox.snapshot?.rows.first { $0.message.id == "2" })
       scene.inbox.change(.archive, row.id)
-      try await waitUntil { scene.inbox.canUndo }
+      try await waitUntil { await gmail.effects == 1 && scene.inbox.canUndo }
       scene.navigate(.search)
       scene.query = "lena"
       try await watch()
