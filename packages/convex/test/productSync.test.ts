@@ -1335,7 +1335,7 @@ describe('productSync initialization', () => {
     });
   });
 
-  it('reports a replaced Recovery Key by its verifier, not by a damaged envelope', async () => {
+  it('compares a Recovery Key with the current verifier, whatever the envelope holds', async () => {
     expect.assertions(4);
 
     const t = convexTest(schema, modules);
@@ -1399,6 +1399,54 @@ describe('productSync initialization', () => {
         recoveryVerifier: 'not a verifier',
       }),
     ).rejects.toThrow('Recovery Key verifier is invalid');
+  });
+
+  it('answers for a Recovery Key neither to a removed device nor to one without a credential', async () => {
+    expect.assertions(2);
+
+    const t = convexTest(schema, modules);
+    const asUser = t.withIdentity(googleIdentity);
+    const { connection, proof } = await connectDevice(
+      t,
+      asUser,
+      'installation-001',
+    );
+    const { productAccountId } = connection;
+    const { trustedDeviceId } = proof;
+    // The shared device check still accepts the ID alone on an account from before credentials.
+    await t.run(async (ctx) => {
+      await ctx.db.patch('trustedDevices', trustedDeviceId, {
+        credentialDigest: undefined,
+      });
+      await ctx.db.patch('productAccounts', productAccountId, {
+        deviceCredentialEnforcementActivatedAt: undefined,
+      });
+    });
+    await expect(
+      asUser.query(api.productSync.isRecoveryKeyReplaced, {
+        recoveryVerifier,
+        trustedDeviceId,
+      }),
+    ).rejects.toMatchObject({
+      data: { code: 'TRUSTED_DEVICE_RECONNECT_REQUIRED' },
+    });
+
+    await t.run(async (ctx) => {
+      await ctx.db.insert('revokedTrustedDevices', {
+        deviceIdentifier: 'installation-001',
+        productAccountId,
+        productSyncKeyEpoch: 1,
+        revokedAt: Date.now(),
+        trustedDeviceId,
+      });
+      await ctx.db.delete('trustedDevices', trustedDeviceId);
+    });
+    await expect(
+      asUser.query(api.productSync.isRecoveryKeyReplaced, {
+        ...proof,
+        recoveryVerifier,
+      }),
+    ).rejects.toMatchObject({ data: { code: 'TRUSTED_DEVICE_REVOKED' } });
   });
 
   it('binds a missing device key only with the current Recovery Key and never replaces one', async () => {

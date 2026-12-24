@@ -53,6 +53,14 @@ import Testing
     }
   }
 
+  // As another device's replacement does, publishes a new envelope with its verifier.
+  func replaceRecoveryKey(_ account: String, ring: ProductSyncKeyRing) throws {
+    let key = RecoveryKey.generate()
+    backend.recovery[account] = try KeyRingEnvelope.recovery(ring, key: key, account: account)
+    backend.verifiers[account] = KeyRingEnvelope.recoveryVerifier(key, account: account)
+    recoveryRevision += 1
+  }
+
   func device(
     reopening previous: RegistrationStore? = nil, cache: PrivateInboxStore? = nil,
     microsoft: SyntheticMicrosoftMailProvider? = nil, imap: any ImapProvider = SwiftMailImap(),
@@ -583,7 +591,7 @@ extension PrivateInboxTests {
         published, key: RecoveryKey(parsing: old), account: account.id)
     }
 
-    // Adopting the removal's ring already ends the key. Otherwise only the published wrapper does.
+    // Adopting the removal's ring already ends the key. Otherwise only the published material can tell.
     fixture.recoveryUnavailable = true
     if !byRemoval {
       _ = try await first.synchronize(for: account)
@@ -674,8 +682,7 @@ extension PrivateInboxTests {
       try await session.synchronize(for: account)
     }
     #expect(try adapter.firstRecoveryKey(account: account) == old)
-    fixture.backend.verifiers[account.id] = KeyRingEnvelope.recoveryVerifier(
-      .generate(), account: account.id)
+    try fixture.replaceRecoveryKey(account.id, ring: store.publishedVault().ring)
     _ = try await session.synchronize(for: account)
     #expect(try store.saved().product?.pending == true)
     #expect(try adapter.backupPrompt(account: account).recovery == nil)
@@ -691,8 +698,7 @@ extension PrivateInboxTests {
       return
     }
     let account = active.account
-    fixture.backend.verifiers[account.id] = KeyRingEnvelope.recoveryVerifier(
-      .generate(), account: account.id)
+    try fixture.replaceRecoveryKey(account.id, ring: store.publishedVault().ring)
     fixture.onRequest = {
       if $0 == "productSync:isRecoveryKeyReplaced" { keychain.failNextUpdate() }
     }
@@ -702,9 +708,9 @@ extension PrivateInboxTests {
     #expect(store.replacedRecoveryKey == nil)
   }
 
-  // One changed byte keeps the envelope from opening but does not prove a replacement.
-  @Test(arguments: ["ciphertext", "nonce", "tag"]) @MainActor
-  func aDamagedRecoveryEnvelopeKeepsTheFirstKey(_ damaged: String) async throws {
+  // A replacement changes the envelope and its verifier together, so damage to one proves nothing.
+  @Test(arguments: ["ciphertext", "nonce", "tag", "verifier", "tag without a verifier"]) @MainActor
+  func damagedRecoveryMaterialKeepsTheFirstKey(_ damage: String) async throws {
     let fixture = SyncFixture()
     defer { fixture.cleanup() }
     let (store, adapter, session) = fixture.device()
@@ -717,13 +723,18 @@ extension PrivateInboxTests {
     let sealed = try #require(fixture.backend.recovery[account.id])
     func bytes(_ field: String, _ base64: String) throws -> String {
       var data = try #require(Data(base64Encoded: base64))
-      if field == damaged { data[0] ^= 1 }
+      if damage.hasPrefix(field) { data[0] ^= 1 }
       return data.base64EncodedString()
     }
     fixture.backend.recovery[account.id] = EncryptedPayload(
       ciphertextBase64: try bytes("ciphertext", sealed.ciphertextBase64),
       keyVersion: sealed.keyVersion, nonceBase64: try bytes("nonce", sealed.nonceBase64),
       schemaVersion: sealed.schemaVersion, tagBase64: try bytes("tag", sealed.tagBase64))
+    if damage == "verifier" {
+      fixture.backend.verifiers[account.id] = String(repeating: "0", count: 64)
+    } else if damage == "tag without a verifier" {
+      fixture.backend.verifiers[account.id] = nil
+    }
     _ = try await session.synchronize(for: account)
     #expect(try adapter.firstRecoveryKey(account: account) == old)
 

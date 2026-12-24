@@ -254,17 +254,22 @@ extension SessionVault {
     return record
   }
 
-  // Another device can replace the account's key before this one confirms it. The verifier Convex
-  // admits devices by proves that; an envelope that does not open may only be damaged.
+  // Another device can replace the account's key before this one confirms it. That changes the
+  // published envelope and its verifier together; a change to only one of them may be damage.
   func findReplacedKey() async throws {
     let vault = try store.publishedVault()
     guard !vault.recoveryKeyConfirmed, let key = vault.recoveryKey else { return }
-    let verifier = try KeyRingEnvelope.recoveryVerifier(
-      RecoveryKey(bytes: key), account: vault.productAccountId)
-    let replaced: Bool
+    let account = vault.productAccountId
+    let first = try RecoveryKey(bytes: key)
     do {
-      replaced = try await result(
-        .query, "productSync:isRecoveryKeyReplaced", ["recoveryVerifier": verifier])
+      let replaced: Bool = try await result(
+        .query, "productSync:isRecoveryKeyReplaced",
+        ["recoveryVerifier": KeyRingEnvelope.recoveryVerifier(first, account: account)])
+      guard replaced else { return }
+      let envelope = try await recovery().encryptedPayload
+      if (try? KeyRingEnvelope.openRecovery(envelope, key: first, account: account)) != nil {
+        return
+      }
     } catch let error as RegistrationError where error.endsAccess {
       throw error
     } catch {
@@ -272,7 +277,7 @@ extension SessionVault {
       try Task.checkCancellation()
       return
     }
-    if replaced { store.replacedRecoveryKey = SHA256.hash(data: key) }
+    store.replacedRecoveryKey = SHA256.hash(data: key)
   }
 
   private func replacementVault(_ proposal: RecoveryReplacement, account: String) throws

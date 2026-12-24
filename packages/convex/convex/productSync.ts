@@ -24,7 +24,10 @@ import {
   requireCurrentProductSyncKeyEpoch,
   requireAuthenticatedTrustedDevice,
   requireDeviceEncryptionPublicKey,
+  requireProductAccount,
   requireRecoveryVerifier,
+  requireTrustedDeviceProof,
+  throwTrustedDeviceReconnectRequired,
   trustedDeviceCredentialArgs,
 } from './productAccountAuth.js';
 import {
@@ -381,8 +384,8 @@ export const bindDeviceEncryptionKey = mutation({
   returns: v.object({ bound: v.boolean() }),
 });
 
-// Whether the account no longer accepts the caller's Recovery Key because another one replaced it.
-// The verifier commits with each recovery envelope, so it also answers when that envelope is damaged.
+// Whether the account's verifier belongs to another Recovery Key than the caller's. It commits with
+// each recovery envelope, which the device also checks before it gives up its key.
 export const isRecoveryKeyReplaced = query({
   args: {
     ...trustedDeviceCredentialArgs,
@@ -391,12 +394,15 @@ export const isRecoveryKeyReplaced = query({
   },
   handler: async (ctx, args) => {
     requireRecoveryVerifier(args.recoveryVerifier);
-    const { productAccountId } = await requireAuthenticatedTrustedDevice(
-      ctx,
-      args.trustedDeviceId,
-      args.trustedDeviceCredential,
+    const caller = await requireProductAccount(ctx);
+    // A legacy device ID alone cannot ask about the Recovery Key.
+    if ((await requireTrustedDeviceProof(ctx, caller, args)) !== 'credential') {
+      throwTrustedDeviceReconnectRequired();
+    }
+    const account = await ctx.db.get(
+      'productAccounts',
+      caller.productAccountId,
     );
-    const account = await ctx.db.get('productAccounts', productAccountId);
     const current = account?.productSyncRecoveryVerifier;
     return current !== undefined && current !== args.recoveryVerifier;
   },

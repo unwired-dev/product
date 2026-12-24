@@ -198,7 +198,9 @@ Both Swift targets use the same session command gate for sign-in, synchronizatio
 and removal. Sign-in, restore and mailbox consent attempt a refresh. Explicit
 commands name the Product Account. [AppleSession](../../native/mail-client/Sources/AppleAdapters/AppleSync.swift)
 supplies the vault operations and the transient Enrollment Code or Recovery Key
-prompt. The [existing protocol](private-product-sync.md) and Convex routes are unchanged.
+prompt. The [existing protocol](private-product-sync.md) is unchanged. The one added Convex
+query, `productSync:isRecoveryKeyReplaced`, tells a device whether its first Recovery Key
+still matches the account's verifier.
 
 - [TrustCoordinator](../../native/mail-client/Sources/MailEngine/PrivateSync/TrustCoordinator.swift)
   replaces the enrollment, recovery and revocation flow in
@@ -218,7 +220,8 @@ prompt. The [existing protocol](private-product-sync.md) and Convex routes are u
   write. An older proposal without a revision can resume against its
   original confirmed wrapper only. An unconfirmed first key ends when another
   device replaces it. Catching up deletes the key in the Keychain write that
-  adopts a removal's ring, or when Convex says the key no longer matches the account's verifier.
+  adopts a removal's ring, or once the published wrapper and its verifier both belong to
+  another key.
   A device missing its encryption key
   can recover an exact winner after fresh sign-in and device proof, but
   cannot publish a replacement. Until the request is settled, the same saved

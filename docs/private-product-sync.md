@@ -58,15 +58,17 @@ removing one all need this confirmation first.
 If another device replaced the Recovery Key before this one confirmed its first key,
 for example after that key unlocked the other device, the first key can no longer
 recover the account. In the Swift client on iPhone, iPad and Mac, a sync finds this out
-from a newer key ring, because a removal replaces the Recovery Key too, or by asking
-Convex whether the first key still matches the account's [Recovery Key
-verifier](#keys-and-envelopes). The device then deletes its copy of the first key, stops
-offering it and no longer accepts its confirmation. Only a Trusted Device of the account
-can ask. It sends the verifier that Convex received when the key was published, and
-learns only whether another key replaced it. This trusts Convex's answer, which the
-device cannot check without the newer key. A failed request proves nothing, and neither
-does a recovery envelope that does not open, because it may only be damaged: the key
-stays and a later sync checks again. If the Keychain refuses the deletion, that
+from a newer key ring, because a removal replaces the Recovery Key too, or when both
+halves of the published recovery material belong to another key: Convex says that the
+account's [Recovery Key verifier](#keys-and-envelopes) differs, and the published
+envelope does not open with the first key. The device then deletes its copy of the first
+key, stops offering it and no longer accepts its confirmation. A replacement publishes
+both halves together, so if only one differs it may be damaged. In that case, or after a
+failed request, the key stays and a later sync checks again. Only a Trusted Device of the
+account that presents its credential can ask about the verifier. It sends the verifier
+that Convex received when the key was published, and learns only whether the current one
+differs. This trusts Convex to return the account's current material, which the device
+cannot check without the newer key. If the Keychain refuses the deletion, that
 sync fails, the key stays hidden while the app runs and the next sync deletes it. An app
 that quits before that shows the key again until it syncs.
 

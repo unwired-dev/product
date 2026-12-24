@@ -204,7 +204,8 @@ import Foundation
     case "productSync:bindDeviceEncryptionKey": value = try bind(product, request.args)
     case "productSync:isRecoveryKeyReplaced":
       try trusted(product)
-      value = verifiers[product.productAccountId] != request.args["recoveryVerifier"] as? String
+      let presented = request.args["recoveryVerifier"] as? String
+      value = verifiers[product.productAccountId].map { $0 != presented } ?? false
     default: throw RegistrationError.unavailable
     }
     return (
