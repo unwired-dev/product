@@ -1864,9 +1864,12 @@ mail in its visible connections. Results name their mailbox, appear newest
 first and bypass the filter. Replies use the mailbox that owns the result.
 Refreshing the same visible mailboxes preserves selection and Undo. Close
 Search restores the original mailbox and filter. The unread count covers
-the entire mailbox. Mobile rows use the device’s local calendar to show
-the time today, Yesterday, the weekday or a short date. VoiceOver gets
-the full date and time, including in Search without day dividers.
+the entire mailbox. On iPad, an Inbox heading adds how long ago its mailboxes
+were last brought up to date, taking the oldest of them, and leaves the time
+out until each has synchronized once. Mobile rows use the device’s local
+calendar to show the time today, Yesterday, the weekday or a short date.
+VoiceOver gets the full date and time, including in Search without day
+dividers.
 
 The reader’s More menu and row accessibility actions offer Move to Spam
 only for writable messages outside Spam and Trash. The action includes

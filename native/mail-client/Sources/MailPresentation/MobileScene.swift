@@ -831,6 +831,12 @@ struct InboxFilter: Equatable {
     }
   }
 
+  /// When the Inbox that iPad's heading names was last up to date: its oldest shown mailbox. Only
+  /// the Inbox saves that time.
+  var updatedAt: Date? {
+    destination.isInbox ? inbox.syncRows(connections).updated : nil
+  }
+
   var showsCurrentResults: Bool {
     inbox.loadedQuery == query
       && (!searching || !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)

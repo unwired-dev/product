@@ -804,7 +804,19 @@ struct MailWindow<Document: View, Settings: View>: View {
                 .font(!notices.isEmpty && type > .large ? .body : text.subheadline)
                 .foregroundStyle(colors.secondary)
             #else
-              Text(subtitle).font(text.subheadline).foregroundStyle(colors.secondary)
+              // The time counts up without a new snapshot.
+              TimelineView(.everyMinute) { timeline in
+                Text(
+                  mobile?.updatedAt.map {
+                    catalog.text(
+                      "inbox.statusUpdated",
+                      values: [
+                        "status": subtitle, "updated": catalog.updated($0, now: timeline.date),
+                      ])
+                  } ?? subtitle
+                )
+                .font(text.subheadline).foregroundStyle(colors.secondary)
+              }
             #endif
           }
           if model.readOnly && model.snapshot?.coverage.isEmpty == false {
