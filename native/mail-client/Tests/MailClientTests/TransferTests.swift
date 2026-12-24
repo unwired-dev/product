@@ -898,7 +898,9 @@ private func gmailDestination(account: String) async throws -> (Gmail, MailboxWo
   try await waitUntil { !model.saving && model.snapshot?.pending == 1 }
   let saved = try #require(await model.moveTargets(for: id).first { $0.folder == "Saved" })
   model.move(id, to: saved)
-  #expect(model.snapshot?.rows.isEmpty == true)
+  // The fixed sleep only shows that the move keeps waiting.
+  try await Task.sleep(for: .milliseconds(200))
+  #expect(model.snapshot?.rows.isEmpty == true && model.saving && !model.actionFailed)
   write.open()
   try await waitUntil { await gmail.state("1").contains("TRASH") && !model.saving }
   #expect(!model.actionFailed && model.canUndo && model.snapshot?.rows.isEmpty == true)

@@ -200,9 +200,7 @@ import Observation
   // The provider can still refuse that read, which would also undo a Mark as Read the person chose
   // meanwhile. `wanted` then asks for it again.
   private var sendingRead: (id: MailboxProjection.ID, task: Task<Void, Never>)?
-  private var wanted: MailboxProjection.ID?
-  // The person's commands, to tell whether another came after that Mark as Read.
-  private var commands = 0
+  private var wanted: UUID?
   // Scoped to the selected message's own mailbox, so All Inboxes uses that mailbox's Profile.
   private(set) var assistance: AssistanceSession?
   private var assistanceScope: MailboxScope?
@@ -612,20 +610,25 @@ import Observation
     }
   }
 
+  /// Asks for the read again quietly: the notices and Undo can belong to a newer command.
   private func markReadIfRefused(_ id: MailboxProjection.ID, in window: SearchCoordinator) {
     guard let sending = sendingRead?.task else { return }
-    wanted = id
-    let command = commands
+    let request = UUID()
+    wanted = request
+    var refused: Bool {
+      self.window === window && wanted == request && snapshot?.row(id)?.message.unread == true
+    }
     Task {
       await sending.value
       await window.settleActions(in: id.thread.scope)
       for await saving in Observations({ self.saving }) where !saving { break }
-      guard self.window === window, wanted == id else { return }
-      wanted = nil
-      guard snapshot?.row(id)?.message.unread == true else { return }
-      if commands == command { return change(.toggleRead, id, unread: true) }
-      // The notice and Undo now belong to a newer command.
-      if let marked = try? await window.readOpened(id) { _ = await window.send(marked) }
+      guard refused else { return }
+      if let marked = try? await window.readOpened(id) {
+        report(reached(await window.send(marked)), from: window)
+      }
+      await window.settleActions(in: id.thread.scope)
+      // The person asked for this one, so a second refusal is not silent.
+      if refused { report([id.thread.scope], from: window) }
     }
   }
 
@@ -767,7 +770,6 @@ import Observation
   ) {
     guard let window, !last.changing else { return }
     let scope = id?.thread.scope
-    commands += 1
     last.changing = true
     last.undoable = false
     // A search meanwhile moves this list's failures to the scene's notices.
