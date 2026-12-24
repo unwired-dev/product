@@ -129,6 +129,15 @@ struct ProductSyncVault: Codable {
     (replacement != nil && replacement != .superseded)
       || (recoveryKey != nil && !recoveryKeyConfirmed) || revocation?.submitted == true
   }
+
+  // Another device replaced this one's unconfirmed key, which then recovers nothing. This leaves
+  // the device like one that was admitted with the newer key.
+  mutating func dropReplacedKey() {
+    guard !recoveryKeyConfirmed else { return }
+    recoveryKey = nil
+    recoveryEnvelope = nil
+    recoveryKeyConfirmed = true
+  }
 }
 
 enum RecoveryReplacement: Codable, Equatable {

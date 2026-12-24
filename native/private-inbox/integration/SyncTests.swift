@@ -575,7 +575,7 @@ extension PrivateInboxTests {
         published, key: RecoveryKey(parsing: old), account: account.id)
     }
 
-    // A rotated ring already proves the replacement. Otherwise only the published wrapper does.
+    // Adopting the removal's ring already ends the key. Otherwise only the published wrapper does.
     fixture.recoveryUnavailable = true
     if !byRemoval {
       await #expect(throws: SessionFailure.offline) { try await first.synchronize(for: account) }
@@ -604,6 +604,31 @@ extension PrivateInboxTests {
       try KeyRingEnvelope.openRecovery(
         #require(fixture.backend.recovery[account.id]), key: RecoveryKey(parsing: next.key),
         account: account.id) == store.publishedVault().ring)
+  }
+
+  // Earlier versions saved a removal's key as unconfirmed beside the account's first wrapper.
+  @Test @MainActor func anUnconfirmedKeyStaysWhileItOpensThePublishedWrapper() async throws {
+    let fixture = SyncFixture()
+    defer { fixture.cleanup() }
+    let (store, adapter, session) = fixture.device()
+    guard case .account(let active) = try await session.signIn(.google) else {
+      Issue.record("Missing account")
+      return
+    }
+    let account = active.account
+    var vault = try store.publishedVault()
+    let key = RecoveryKey.generate()
+    vault.ring = ProductSyncKeyRing(
+      current: 2, keys: vault.ring.keys + [.init(version: 2, key: ProductSyncSeal.randomKey())])
+    vault.recoveryKey = key.bytes
+    try store.saveVault(vault)
+    fixture.backend.committed[account.id] = 2
+    fixture.backend.recovery[account.id] = try KeyRingEnvelope.recovery(
+      vault.ring, key: key, account: account.id)
+    _ = try await session.synchronize(for: account)
+    #expect(try adapter.firstRecoveryKey(account: account) == key.display)
+    _ = try await session.synchronize(.confirmBackup(String(key.display.suffix(4))), for: account)
+    #expect(try store.publishedVault().recoveryKey == key.bytes)
   }
 
   // The first key guards re-enrollment only while it can still recover the account.

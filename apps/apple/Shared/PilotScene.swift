@@ -423,10 +423,16 @@ import SwiftUI
 
     /// A sync can drop the unconfirmed first Recovery Key and leave every worker as it was.
     private func refreshRecoveryKey() {
-      let offers =
-        if let adapter, case .account(let session) = try? adapter.state() {
-          (try? adapter.firstRecoveryKey(account: session.account)) != nil
-        } else { false }
+      #if os(iOS)
+        // Locking empties the Keychain cache. The activation after unlocking checks again.
+        guard UIApplication.shared.isProtectedDataAvailable else { return }
+      #endif
+      var offers = false
+      do {
+        if case .account(let session) = try adapter?.state() {
+          offers = try adapter?.firstRecoveryKey(account: session.account) != nil
+        }
+      } catch { return }  // A failed read does not prove that the key is gone.
       guard offers != offersRecoveryKey else { return }
       offersRecoveryKey = offers
       #if os(iOS)
@@ -513,7 +519,6 @@ import SwiftUI
         }
       }
       await restoration?.value
-      // Restoration has loaded the Keychain cache, so this read does not block.
       refreshRecoveryKey()
       return refresh
     }

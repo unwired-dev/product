@@ -253,20 +253,17 @@ extension SessionVault {
     return record
   }
 
-  // Another device can replace the account's first key before this one confirms it. That key then
-  // recovers nothing, so this device is left like one that was admitted with the newer key.
-  func dropReplacedFirstKey() async throws {
+  // Another device can replace the account's key before this one confirms it. Only a key that no
+  // longer opens the published envelope is dropped.
+  func dropReplacedKey() async throws {
+    let current = try await recovery()
     var vault = try store.publishedVault()
-    guard !vault.recoveryKeyConfirmed, let own = vault.recoveryEnvelope else { return }
-    // A removal replaces the ring and the key together, so a newer ring needs no further proof.
-    if vault.ring.current == own.keyVersion {
-      guard try await recovery().encryptedPayload != own else { return }
-      vault = try store.publishedVault()
-      guard !vault.recoveryKeyConfirmed else { return }
-    }
-    vault.recoveryKey = nil
-    vault.recoveryEnvelope = nil
-    vault.recoveryKeyConfirmed = true
+    guard !vault.recoveryKeyConfirmed,
+      let key = try vault.recoveryKey.map(RecoveryKey.init(bytes:)),
+      (try? KeyRingEnvelope.openRecovery(
+        current.encryptedPayload, key: key, account: vault.productAccountId)) == nil
+    else { return }
+    vault.dropReplacedKey()
     try store.saveVault(vault)
   }
 

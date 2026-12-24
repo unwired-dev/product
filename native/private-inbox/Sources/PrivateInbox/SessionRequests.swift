@@ -134,14 +134,15 @@ extension SessionVault {
         let (status, data) = try await request(.query, path)
         rotation = try RegistrationBackend.decode(status: status, data: data, path: path)
         if let rotation {
-          try store.adoptRotation([
-            "keyEpoch": rotation.keyEpoch, "ciphertextBase64": rotation.ciphertextBase64,
-            "encapsulatedKeyBase64": rotation.encapsulatedKeyBase64,
-          ])
+          try store.adoptRotation(
+            [
+              "keyEpoch": rotation.keyEpoch, "ciphertextBase64": rotation.ciphertextBase64,
+              "encapsulatedKeyBase64": rotation.encapsulatedKeyBase64,
+            ], droppingReplacedKey: true)
         }
       }
       if try store.loadVault(account)?.recoveryKeyConfirmed == false {
-        try await dropReplacedFirstKey()
+        try await dropReplacedKey()
       }
       var receipt: (proposal: String, current: Bool)?
       if let proposal, let pending = vault.revocation {

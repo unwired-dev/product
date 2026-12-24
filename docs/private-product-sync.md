@@ -59,8 +59,8 @@ If another device replaced the Recovery Key before this one confirmed its first 
 for example after that key unlocked the other device, the first key can no longer
 recover the account. In the Swift client on iPhone, iPad and Mac, the next sync that
 reaches Convex finds this out: from a newer key ring, because a removal replaces the
-Recovery Key too, or from a published recovery envelope that differs from the one this
-device made. The device then deletes its copy of the first key, stops offering it and
+Recovery Key too, or from a published recovery envelope that its key no longer opens.
+The device then deletes its copy of the first key, stops offering it and
 no longer accepts its confirmation. This trusts Convex to return the account's current
 envelope, which the device cannot check without the newer key.
 On iPhone and iPad the Inbox opens. On the Mac the key button and an open backup sheet

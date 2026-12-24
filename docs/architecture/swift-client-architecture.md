@@ -217,8 +217,8 @@ prompt. The [existing protocol](private-product-sync.md) and Convex routes are u
   An authenticated retry reads the winner or repeats the same conditional
   write. An older proposal without a revision can resume against its
   original confirmed wrapper only. An unconfirmed first key ends when another
-  device replaces it. Catching up deletes the key and its wrapper when the ring
-  is newer than the wrapper, or else when the published wrapper differs from it.
+  device replaces it. Catching up deletes the key in the Keychain write that
+  adopts a removal's ring, or when the key no longer opens the published wrapper.
   A device missing its encryption key
   can recover an exact winner after fresh sign-in and device proof, but
   cannot publish a replacement. Until the request is settled, the same saved
