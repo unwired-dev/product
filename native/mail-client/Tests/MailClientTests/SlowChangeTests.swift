@@ -554,8 +554,8 @@ import Testing
     write.open()
     try await waitUntil { await gmail.effects == 1 && model.snapshot?.pending == 0 }
     save.open()
-    try await waitUntil { await !gmail.state("1").contains("INBOX") && !model.saving }
-    #expect(!model.actionFailed && model.canUndo && ids(model) == ["3"])
+    try await waitUntil { await !gmail.state("1").contains("INBOX") && model.canUndo }
+    #expect(!model.actionFailed && ids(model) == ["3"])
   }
 
   // The same for a mail server's match, which stays listed when the reader lets go of its saved copy.

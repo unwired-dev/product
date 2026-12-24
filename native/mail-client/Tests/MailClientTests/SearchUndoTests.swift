@@ -37,7 +37,10 @@ import Testing
       try await waitUntil { inbox.model.snapshot != nil }
       let row = try #require(inbox.model.snapshot?.rows.first { $0.message.id == id })
       inbox.model.change(.archive, row.id)
-      try await waitUntil { await !gmail.state(id).contains("INBOX") && inbox.allows(.undo) }
+      try await waitUntil {
+        await !gmail.state(id).contains("INBOX") && inbox.allows(.undo)
+          && inbox.model.snapshot?.pending == 0
+      }
     }
 
     /// Observes as the window does, which restarts whenever the search replaces the list.

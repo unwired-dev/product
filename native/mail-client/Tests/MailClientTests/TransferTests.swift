@@ -902,8 +902,11 @@ private func gmailDestination(account: String) async throws -> (Gmail, MailboxWo
   try await Task.sleep(for: .milliseconds(200))
   #expect(model.snapshot?.rows.isEmpty == true && model.saving && !model.actionFailed)
   write.open()
-  try await waitUntil { await gmail.state("1").contains("TRASH") && !model.saving }
-  #expect(!model.actionFailed && model.canUndo && model.snapshot?.rows.isEmpty == true)
+  try await waitUntil {
+    await gmail.state("1").contains("TRASH") && !model.saving && model.snapshot?.pending == 0
+      && model.canUndo
+  }
+  #expect(!model.actionFailed && model.snapshot?.rows.isEmpty == true)
   let copy = try #require(await icloud.appended.first)
   #expect(await icloud.appended.count == 1 && copy.flags == [.seen])
 }
@@ -922,8 +925,11 @@ private func gmailDestination(account: String) async throws -> (Gmail, MailboxWo
     do { try await source.organize(.star, row, in: inbox) } catch { Issue.record(error) }
   }
   model.move(id, to: saved)
-  try await waitUntil { await gmail.state("1").contains("TRASH") && !model.saving }
-  #expect(!model.actionFailed && model.canUndo && model.snapshot?.rows.isEmpty == true)
+  try await waitUntil {
+    await gmail.state("1").contains("TRASH") && !model.saving && model.snapshot?.pending == 0
+      && model.canUndo
+  }
+  #expect(!model.actionFailed && model.snapshot?.rows.isEmpty == true)
   #expect(await gmail.state("1").contains("STARRED"))
   #expect(await icloud.appended.count == 1)
 }

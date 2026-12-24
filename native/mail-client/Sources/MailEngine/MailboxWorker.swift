@@ -1268,7 +1268,7 @@ public actor MailboxWorker {
             current.pending?.removeAll { $0.undoes == head.id }
           }
           // In the same commit, so no list shows the message unread meanwhile.
-          if claimed, head.refused == true, labels != nil,
+          if claimed, !discarding, head.refused == true, labels != nil,
             current.pending?.contains(where: {
               $0.message.id == head.message.id && [.read, .unread].contains($0.action.kind)
             }) != true

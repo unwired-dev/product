@@ -3452,9 +3452,11 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
     #expect(!inbox.allows(.archive) && !inbox.allows(.delete) && !inbox.allows(.spam))
     inbox.run(.restore)
     try await waitUntil { await gmail.state("1") == ["INBOX"] }
-    try await waitFor { !inbox.model.saving && inbox.model.snapshot?.rows.isEmpty == true }
-    #expect(inbox.model.lastChange == .restore && inbox.allows(.undo) == (role == .spam))
-    #expect(inbox.model.confirmsRestore)
+    try await waitFor {
+      !inbox.model.saving && inbox.model.snapshot?.rows.isEmpty == true
+        && inbox.model.confirmsRestore && inbox.allows(.undo) == (role == .spam)
+    }
+    #expect(inbox.model.lastChange == .restore)
     guard role == .spam else { return }
     inbox.run(.undo)
     try await waitUntil { await gmail.state("1") == ["SPAM"] }
