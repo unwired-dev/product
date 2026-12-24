@@ -22,6 +22,7 @@ import {
   recoveryProof,
   recoveryVerifier,
   replacementRecoveryProof,
+  replacementRecoveryVerifier,
 } from './devices.js';
 
 const modules = import.meta.glob('../convex/**/*.ts');
@@ -1332,6 +1333,120 @@ describe('productSync initialization', () => {
       [first.proof.trustedDeviceId]: firstKey,
       [second.proof.trustedDeviceId]: secondKey,
     });
+  });
+
+  it('compares a Recovery Key with the current verifier, whatever the envelope holds', async () => {
+    expect.assertions(4);
+
+    const t = convexTest(schema, modules);
+    const asUser = t.withIdentity(googleIdentity);
+    const { proof } = await connectDevice(t, asUser, 'installation-001');
+    const replaced = (verifier: string) =>
+      asUser.query(api.productSync.isRecoveryKeyReplaced, {
+        ...proof,
+        recoveryVerifier: verifier,
+      });
+
+    // An account without a verifier cannot vouch for a replacement.
+    await expect(replaced(recoveryVerifier)).resolves.toBe(false);
+    await asUser.mutation(api.productSync.initialize, {
+      deviceEncryptionPublicKey: deviceEncryptionPublicKey('installation-001'),
+      recoveryVerifier,
+      ...proof,
+      encryptedPayload: recoveryEnvelope,
+    });
+    await expect(replaced(recoveryVerifier)).resolves.toBe(false);
+    await expect(replaced(replacementRecoveryVerifier)).resolves.toBe(true);
+    await t.run(async (ctx) => {
+      for await (const { _id } of ctx.db.query(
+        'encryptedProductSyncPayloads',
+      )) {
+        await ctx.db.patch('encryptedProductSyncPayloads', _id, {
+          encryptedPayload: { ...recoveryEnvelope, tagBase64: 'ZGFtYWdlZA==' },
+        });
+      }
+    });
+    await expect(replaced(recoveryVerifier)).resolves.toBe(false);
+  });
+
+  it('answers for a Recovery Key only to a Trusted Device of its account', async () => {
+    expect.assertions(4);
+
+    const t = convexTest(schema, modules);
+    const asUser = t.withIdentity(googleIdentity);
+    const { proof } = await connectDevice(t, asUser, 'installation-001');
+    const asOther = t.withIdentity(appleIdentity);
+    await connectDevice(t, asOther, 'installation-002');
+    const args = { ...proof, recoveryVerifier };
+
+    await expect(
+      t.query(api.productSync.isRecoveryKeyReplaced, args),
+    ).rejects.toThrow('Authentication required');
+    await expect(
+      asOther.query(api.productSync.isRecoveryKeyReplaced, args),
+    ).rejects.toThrow('Trusted device required');
+    await expect(
+      asUser.query(api.productSync.isRecoveryKeyReplaced, {
+        ...args,
+        trustedDeviceCredential: 'f'.repeat(64),
+      }),
+    ).rejects.toMatchObject({
+      data: { code: 'TRUSTED_DEVICE_RECONNECT_REQUIRED' },
+    });
+    await expect(
+      asUser.query(api.productSync.isRecoveryKeyReplaced, {
+        ...args,
+        recoveryVerifier: 'not a verifier',
+      }),
+    ).rejects.toThrow('Recovery Key verifier is invalid');
+  });
+
+  it('answers for a Recovery Key neither to a removed device nor to one without a credential', async () => {
+    expect.assertions(2);
+
+    const t = convexTest(schema, modules);
+    const asUser = t.withIdentity(googleIdentity);
+    const { connection, proof } = await connectDevice(
+      t,
+      asUser,
+      'installation-001',
+    );
+    const { productAccountId } = connection;
+    const { trustedDeviceId } = proof;
+    // The shared device check still accepts the ID alone on an account from before credentials.
+    await t.run(async (ctx) => {
+      await ctx.db.patch('trustedDevices', trustedDeviceId, {
+        credentialDigest: undefined,
+      });
+      await ctx.db.patch('productAccounts', productAccountId, {
+        deviceCredentialEnforcementActivatedAt: undefined,
+      });
+    });
+    await expect(
+      asUser.query(api.productSync.isRecoveryKeyReplaced, {
+        recoveryVerifier,
+        trustedDeviceId,
+      }),
+    ).rejects.toMatchObject({
+      data: { code: 'TRUSTED_DEVICE_RECONNECT_REQUIRED' },
+    });
+
+    await t.run(async (ctx) => {
+      await ctx.db.insert('revokedTrustedDevices', {
+        deviceIdentifier: 'installation-001',
+        productAccountId,
+        productSyncKeyEpoch: 1,
+        revokedAt: Date.now(),
+        trustedDeviceId,
+      });
+      await ctx.db.delete('trustedDevices', trustedDeviceId);
+    });
+    await expect(
+      asUser.query(api.productSync.isRecoveryKeyReplaced, {
+        ...proof,
+        recoveryVerifier,
+      }),
+    ).rejects.toMatchObject({ data: { code: 'TRUSTED_DEVICE_REVOKED' } });
   });
 
   it('binds a missing device key only with the current Recovery Key and never replaces one', async () => {

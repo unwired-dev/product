@@ -202,6 +202,10 @@ import Foundation
     case "productSyncEnrollment:complete": value = try complete(product, request.args)
     case "productSyncEnrollment:recover": value = try recover(product, request.args)
     case "productSync:bindDeviceEncryptionKey": value = try bind(product, request.args)
+    case "productSync:isRecoveryKeyReplaced":
+      try trusted(product)
+      let presented = request.args["recoveryVerifier"] as? String
+      value = verifiers[product.productAccountId].map { $0 != presented } ?? false
     default: throw RegistrationError.unavailable
     }
     return (

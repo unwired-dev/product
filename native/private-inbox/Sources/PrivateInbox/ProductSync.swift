@@ -129,6 +129,15 @@ struct ProductSyncVault: Codable {
     (replacement != nil && replacement != .superseded)
       || (recoveryKey != nil && !recoveryKeyConfirmed) || revocation?.submitted == true
   }
+
+  // Another device replaced this one's unconfirmed key, which then recovers nothing. This leaves
+  // the device like one that was admitted with the newer key.
+  mutating func dropReplacedKey() {
+    guard !recoveryKeyConfirmed else { return }
+    recoveryKey = nil
+    recoveryEnvelope = nil
+    recoveryKeyConfirmed = true
+  }
 }
 
 enum RecoveryReplacement: Codable, Equatable {
@@ -172,9 +181,14 @@ extension RegistrationStore {
 
   func loadVault(_ productAccountId: String) throws -> ProductSyncVault? {
     guard let data = try keys.read(vaultAccount(productAccountId)) else { return nil }
-    let vault = try JSONDecoder().decode(ProductSyncVault.self, from: data)
+    var vault = try JSONDecoder().decode(ProductSyncVault.self, from: data)
     guard vault.version == 1, vault.productAccountId == productAccountId else {
       throw RegistrationError.unavailable
+    }
+    if let replacedRecoveryKey, let key = vault.recoveryKey,
+      SHA256.hash(data: key) == replacedRecoveryKey
+    {
+      vault.dropReplacedKey()
     }
     return vault
   }
@@ -573,12 +587,10 @@ extension RegistrationStore {
     guard let saved = try load(), let product = saved.product,
       var vault = try loadVault(product.productAccountId), vault.published
     else { throw RegistrationError.unavailable }
+    // A sync may have dropped a replaced key while this confirmation waited for it.
+    guard let recoveryKey = vault.recoveryKey, try RecoveryKey(bytes: recoveryKey).confirms(entry)
+    else { throw RegistrationError.recoveryKeyMismatch }
     if !vault.recoveryKeyConfirmed {
-      guard let recoveryKey = vault.recoveryKey,
-        try RecoveryKey(bytes: recoveryKey).confirms(entry)
-      else {
-        throw RegistrationError.recoveryKeyMismatch
-      }
       vault.recoveryKeyConfirmed = true
       try saveVault(vault)
     }

@@ -55,6 +55,31 @@ sign-in, because the key and its check stay on the device. The key is hidden, an
 started entry cleared, while the app is inactive. **Replace…**, approving a device and
 removing one all need this confirmation first.
 
+If another device replaced the Recovery Key before this one confirmed its first key,
+for example after that key unlocked the other device, the first key can no longer
+recover the account. In the Swift client on iPhone, iPad and Mac, a sync finds this out
+from a newer key ring, because a removal replaces the Recovery Key too, or when both
+halves of the published recovery material belong to another key: Convex says that the
+account's [Recovery Key verifier](#keys-and-envelopes) differs, and the published
+envelope does not open with the first key. The device then deletes its copy of the first
+key, stops offering it and no longer accepts its confirmation. A replacement publishes
+both halves together, so if only one differs it may be damaged. In that case, or after a
+failed request, the key stays and a later sync checks again. Only a Trusted Device of the
+account that presents its credential can ask about the verifier. It sends the verifier
+that Convex received when the key was published, and learns only whether the current one
+differs. This trusts Convex to return the account's current material, which the device
+cannot check without the newer key. If the Keychain refuses the deletion, that
+sync fails, the key stays hidden while the app runs and the next sync deletes it. An app
+that quits before that shows the key again until it syncs.
+
+On iPhone and iPad the Inbox then opens. On the Mac the key button and an open backup sheet
+close. The device counts as backed up, so **Replace…**, device approval and removal
+work, and it never receives the newer key. A device that also lost its encryption key
+enrolls again instead. Until a sync finds the replacement, for example offline or
+with an expired sign-in, the key can still be confirmed. The Expo and React Native macOS
+clients do not check this yet
+([#4596](https://github.com/unwired-dev/product/issues/4596)).
+
 In the Swift client on iPhone and iPad, **Replace…** under **Account & Devices**
 replaces a confirmed Recovery Key. It asks for a fresh Product Sign-In, then shows a
 new key. A newly generated key is neither saved nor sent: the previous key works until
@@ -126,7 +151,7 @@ saved to private sync opens the account page first.
 
 If the device loses its encryption key before the initial Recovery Key was
 confirmed, that Recovery Key stays visible and must be confirmed before fresh
-enrollment. Retaining that backup does not permit Private Sync writes or decisions
+enrollment, unless the Swift client finds that another device replaced it. Retaining that backup does not permit Private Sync writes or decisions
 about another device's enrollment. An unanswered removal also keeps its proposal
 and Recovery Key. Checking again or cancelling reconciles a committed removal;
 confirming again retries only the same previously submitted proposal. Once settled,

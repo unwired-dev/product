@@ -400,6 +400,7 @@
         account.pendingDevice ? try? adapter.backupPrompt(account: account.account).enrollment : nil
       recoveryKey =
         account.pendingDevice ? nil : try? adapter.firstRecoveryKey(account: account.account)
+      if recoveryKey == nil { showingBackup = false }
     }
 
     private func title(_ key: String) -> some View {

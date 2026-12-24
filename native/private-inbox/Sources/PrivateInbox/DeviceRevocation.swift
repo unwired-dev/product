@@ -7,7 +7,9 @@ extension RegistrationStore {
   // Adopts this device's latest complete key ring, sealed to its encryption key by the newest
   // removal, however many it missed. The new ring must keep every key this device holds, and it is
   // saved before returning; a ring this device already holds changes nothing.
-  func adoptRotation(_ envelope: [String: Any]) throws {
+  // The removal also replaced the Recovery Key, so an unconfirmed older one can go in the same write.
+  // The TypeScript clients can still show that key, so they leave it (#4596).
+  func adoptRotation(_ envelope: [String: Any], droppingReplacedKey: Bool = false) throws {
     guard let product = try saved().product, product.pending != true,
       var vault = try loadVault(product.productAccountId),
       let keyEpoch = envelope["keyEpoch"] as? Int,
@@ -27,7 +29,12 @@ extension RegistrationStore {
         account: product.productAccountId, device: product.trustedDeviceId,
         publicKey: key.publicKey),
       current: vault.ring)
+    if droppingReplacedKey, !vault.recoveryKeyConfirmed {
+      replacedRecoveryKey = vault.recoveryKey.map { SHA256.hash(data: $0) }
+      vault.dropReplacedKey()
+    }
     try saveVault(vault)
+    replacedRecoveryKey = nil
   }
 
   // Settles this device's submitted removal, which the account committed at `keyEpoch`. Without its
