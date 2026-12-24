@@ -820,7 +820,8 @@ struct MailWindow<Document: View, Settings: View>: View {
             #endif
           }
           if model.showsSaving {
-            Text(catalog.text("gmailActions.saving")).font(.caption)
+            Text(catalog.text("gmailActions.saving"))
+              .font(compact ? .caption : text.subheadline).foregroundStyle(colors.secondary)
           }
           if pending > 0 {
             Text(catalog.text("inbox.pending", count: pending)).font(.caption)
