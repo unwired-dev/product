@@ -1121,7 +1121,7 @@ decides for what cannot be customized in a provided control:
   from x28 for 188 × 52pt from x16, so Move to… is centred at x113 for x110. The folder symbol is
   24 × 20pt on both, for 19 × 15pt on iPad and 20 × 16pt on iPhone. The glass draws the
   `text/primary` tint as about #323232 in Light and #E4E4E4 in Dark. A color set on the symbol
-  itself is exact, but then the system no longer dims a disabled button. The owner's decision is
+  itself comes closer (#252525, #E2E2E2), but then the system no longer dims a disabled button. The owner's decision is
   open in [#4655](https://github.com/unwired-dev/product/issues/4655).
 - **Swift iPad More menu:** it opens over More with the system's width and row height, where the
   frames (2551:25951, 2551:26721) hang it below
