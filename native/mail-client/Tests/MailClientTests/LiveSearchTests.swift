@@ -1501,6 +1501,65 @@ private final class TypingPause: Sendable {
     #expect(model.snapshot?.coverage.first?.hasNextMatches == false)
   }
 
+  // The mailbox can be read again before the reply that found it locked arrives.
+  @Test(arguments: [false, true])
+  func aPageThatFindsTheMailboxLockedDiscardsTheOthers(askedAgain: Bool) async throws {
+    let gmail = Gmail(count: 2)
+    await gmail.find(["2"], more: true)
+    await gmail.findNext(["1"])
+    let worker = await gmail.worker()
+    try await worker.refresh()
+    let model = InboxModel(workers: [worker])
+    let observing = Task { await model.observe(profile: "personal", query: "timetable") }
+    defer { observing.cancel() }
+    try await waitUntil { model.snapshot?.coverage.first?.server == .limited }
+    if askedAgain {
+      await model.searchMore()
+      try await waitUntil { model.snapshot?.online.count == 2 }
+    }
+    await gmail.failSearch(.locked, firstPage: false)
+    if askedAgain {
+      await gmail.expire()
+      try await worker.refresh()
+    } else {
+      await model.searchMore()
+    }
+    try await waitUntil { model.snapshot?.coverage.first?.server == .failed(.locked) }
+    #expect(model.snapshot?.online.isEmpty == true)
+    #expect(model.snapshot?.coverage.first?.hasNextMatches == false)
+  }
+
+  // Disconnecting discards both pages while they are asked for again, so only the first is asked for
+  // after reconnecting.
+  @Test func aReplacedSearchAsksForNoMorePages() async throws {
+    let gmail = Gmail(count: 2)
+    await gmail.find(["2"], more: true)
+    await gmail.findNext(["1"])
+    let worker = await gmail.worker()
+    try await worker.refresh()
+    let model = InboxModel(workers: [worker])
+    let observing = Task { await model.observe(profile: "personal", query: "timetable") }
+    defer { observing.cancel() }
+    try await waitUntil { model.snapshot?.coverage.first?.server == .limited }
+    await model.searchMore()
+    try await waitUntil { model.snapshot?.online.count == 2 }
+    let reply = Gate()
+    defer { reply.open() }
+    await gmail.beforeSearchReply { try? await reply.hold() }
+    await gmail.expire()
+    try await worker.refresh()
+    await reply.entered()
+    await gmail.useCache(true)
+    try? await worker.refresh()
+    try await waitUntil { model.snapshot?.coverage.first?.cacheOnly == true }
+    await gmail.useCache(false)
+    try await worker.refresh()
+    try await waitUntil { await gmail.searchTokens.count == 4 }
+    reply.open()
+    try await waitUntil { await model.window?.replies[worker.scope] == 4 }
+    #expect(await gmail.searchTokens == [nil, "more", nil, nil])
+  }
+
   // An IMAP server pages through each folder's matches, and through the folders.
   @Test func theNextPageOfAnIMAPMailboxIsOlderMailAndMoreFolders() async throws {
     let store = IMAPFixture()
@@ -1546,12 +1605,33 @@ private final class TypingPause: Sendable {
     let skipped = [catalog.text("search.foldersSkipped")]
     #expect(try status().hasMore && status().notes.map(\.text) == skipped)
     #expect(await !store.searched.contains { $0.folder == "Extra 50" })
-    await store.trash("Extra 50")
+    await store.mark("Extra 50", as: "\\Trash")
     await model.searchMore()
     try await waitUntil { model.snapshot?.online.count == 60 }
     let folders = await store.searched.map(\.folder)
     #expect(folders.contains("Extra 49") && !folders.contains("Extra 50"))
     #expect(try !status().hasMore && status().notes.map(\.text) == skipped)
+  }
+
+  @Test func theNextPageNamesAFolderThatCanNoLongerBeSelected() async throws {
+    let store = IMAPFixture()
+    await store.find(60)
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let mailbox = [connection(worker, "a@example.org")]
+    let model = InboxModel(workers: [worker])
+    let observing = Task { await model.observe(profile: "personal", query: "timetable") }
+    defer { observing.cancel() }
+    func status() throws -> SearchStatus {
+      SearchStatus(try #require(model.snapshot), connections: mailbox, catalog: catalog)
+    }
+    try await waitUntil { model.snapshot?.coverage.first?.server == .limited }
+    #expect(try status().hasMore && status().notes.isEmpty)
+    await store.mark("Extra 50", as: "\\Noselect")
+    await model.searchMore()
+    try await waitUntil { model.snapshot?.online.count == 60 }
+    #expect(await !store.searched.contains { $0.folder == "Extra 50" })
+    #expect(try status().notes.map(\.text) == [catalog.text("search.foldersSkipped")])
   }
 
   @Test func reconnectingDuringThePauseAsksOnce() async throws {

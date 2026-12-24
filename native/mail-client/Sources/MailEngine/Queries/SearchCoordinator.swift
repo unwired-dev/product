@@ -222,11 +222,12 @@ public actor SearchCoordinator {
       do {
         var found = try await source.worker.find(query, after: earlier, in: source.inbox)
         var failure: MailboxFailure?
-        while failure == nil, found.pages < pages, found.next != nil {
+        // A newer search for this mailbox reads its own pages.
+        while failure == nil, found.pages < pages, found.next != nil, answers[scope]?.id == id {
           do {
             found.append(try await source.worker.find(query, after: found, in: source.inbox))
-          } catch MailboxFailure.deviceRevoked {
-            throw MailboxFailure.deviceRevoked
+          } catch let error as MailboxFailure where [.deviceRevoked, .locked].contains(error) {
+            throw error
           } catch {
             failure = error as? MailboxFailure ?? .unavailable
           }
@@ -1007,7 +1008,8 @@ extension SearchCoordinator {
             answer.found = found
             answers[scope] = answer
           case .failure(let reason):
-            if answer.page != nil {
+            // A locked mailbox keeps nothing, even when it can be read again by now.
+            if answer.page != nil, reason != .locked {
               answers[scope]?.page = .failed(reason)
             } else {
               fail(scope, reason)
