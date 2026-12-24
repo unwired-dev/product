@@ -131,6 +131,9 @@
       // The frame's rows are 28pt, AppKit's 24pt.
       let line = NSMutableParagraphStyle()
       line.minimumLineHeight = 22
+      // The frame starts a language where its check column would end. A menu of only plain rows
+      // has none.
+      if menu === submenu { line.firstLineHeadIndent = 12 }
       item.attributedTitle = NSAttributedString(
         string: title,
         attributes: [
@@ -226,12 +229,14 @@
       let colors = MailColors(scheme: scheme)
       VStack(alignment: .leading, spacing: 9) {
         HStack(spacing: MailSpacing.s) {
-          Image(systemName: "sparkles").font(.system(size: 11)).accessibilityHidden(true)
+          Image(systemName: "sparkles").font(.system(size: 11)).foregroundStyle(colors.ink)
+            .accessibilityHidden(true)
           Text(catalog.text("assistance.generatePromptTitle")).fontWeight(.semibold)
             .frame(maxWidth: .infinity, alignment: .leading).accessibilityAddTraits(.isHeader)
           Button(action: close) {
             Image(systemName: "xmark").font(.system(size: 9)).frame(width: 22, height: 22)
-              .background(colors.quiet, in: .circle)
+              .background(
+                scheme == .light ? .black.opacity(0.06) : .white.opacity(0.1), in: .circle)
           }
           .buttonStyle(.plain).accessibilityLabel(catalog.text("assistance.closeGenerate"))
           .help(catalog.text("assistance.closeGenerate"))
@@ -249,7 +254,7 @@
       }
       .font(.body).foregroundStyle(colors.primary)
       .padding(.horizontal, MailSpacing.l).padding(.top, 14).padding(.bottom, 10).frame(width: 360)
-      .background(colors.panel.opacity(0.92))
+      .background(colors.panel)
       .onExitCommand(perform: close)
       .onAppear { focused = true }
     }

@@ -179,8 +179,18 @@ struct RewriteDetails: View {
       Text(verbatim: result).frame(width: 182 * ReviewScale.factor, alignment: .leading)
         .font(status == nil ? ReviewScale.note.weight(.semibold) : ReviewScale.value)
         .foregroundStyle(status == nil ? colors.secondary : colors.primary)
-      Text(verbatim: status ?? "").foregroundStyle(colors.warning)
-        .frame(maxWidth: .infinity, alignment: .leading)
+      Group {
+        #if os(macOS)
+          let size = NSFont.preferredFont(forTextStyle: .subheadline).pointSize
+          FilledText(
+            text: status ?? "", color: colors.warning,
+            font: .systemFont(ofSize: size, weight: .semibold), spacing: 0,
+            lineHeight: size * ReviewScale.row)
+        #else
+          Text(verbatim: status ?? "").foregroundStyle(colors.warning)
+        #endif
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
     }
     .font(ReviewScale.note.weight(.semibold))
     .lineHeight(.multiple(factor: ReviewScale.row))
