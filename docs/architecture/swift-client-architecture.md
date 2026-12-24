@@ -1614,7 +1614,8 @@ change still on its way returns as a conflicting copy, as after an empty Close
 the Mac runtime and closes every open composer. Their last text stays in memory
 until a runtime of the same account journals it, even if the device locks or further
 changes replace that runtime first, and the key Inbox offers it in the
-same way. Signing out drops it, and a Draft being discarded is not offered again.
+same way. If storing it fails for another reason, the last checkpoint on the device is
+offered instead. Signing out drops it, and a Draft being discarded is not offered again.
 Other windows observe the same committed
 changes without starting another delivery processor. Removing the Profile’s
 last mailbox leaves local Drafts and recovery available. The editor keeps
@@ -1672,7 +1673,8 @@ composer. [MobileScenes](../../native/mail-client/Sources/MailPresentation/Mobil
 retires all windows together and keeps their last text in memory until a runtime of the
 same account journals it, even if the device locks or further changes replace that
 runtime first. Each window then offers the unsaved Drafts of
-its Profile. Of two windows on one Draft, the newest text is offered. Signing out
+its Profile. Of two windows on one Draft, the newest text is offered. If storing it fails
+for another reason, the last checkpoint on the device is offered instead. Signing out
 drops the text.
 
 | Expo responsibility                                                                                                                                                  | Swift owner                                                                                                                                                                                                                                                                                                                                                                                                 |

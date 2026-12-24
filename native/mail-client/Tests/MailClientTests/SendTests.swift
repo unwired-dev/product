@@ -1421,7 +1421,7 @@ func graphEditDiscardsOnlyKnownUnsentPreparation(uncertain: Bool) async throws {
   }
 }
 
-@Test @MainActor func aReplacedSceneKeepsTheComposersLastInput() async throws {
+@Test(.hangLimit) @MainActor func aReplacedSceneKeepsTheComposersLastInput() async throws {
   let windows = WritingWindows()
   let scene = try await windows.write("Typed")
   let composer = try #require(scene.composer)
@@ -1438,7 +1438,7 @@ func graphEditDiscardsOnlyKnownUnsentPreparation(uncertain: Bool) async throws {
   #expect(try await next.recovered(profile: "personal").map(\.body.text) == ["Last input"])
 }
 
-@Test @MainActor func everyWindowsTextWaitsForTheNextRuntime() async throws {
+@Test(.hangLimit) @MainActor func everyWindowsTextWaitsForTheNextRuntime() async throws {
   let windows = WritingWindows()
   let first = try await windows.write("First")
   var second: MobileScene? = try await windows.write("Second")
@@ -1453,7 +1453,7 @@ func graphEditDiscardsOnlyKnownUnsentPreparation(uncertain: Bool) async throws {
   withExtendedLifetime(first) {}
 }
 
-@Test(arguments: [-1.0, 1]) @MainActor
+@Test(.hangLimit, arguments: [-1.0, 1]) @MainActor
 func twoWindowsOnOneDraftOfferItsNewestText(secondIsLaterBy time: Double) async throws {
   let windows = WritingWindows()
   let first = try await windows.write("First")
@@ -1468,7 +1468,7 @@ func twoWindowsOnOneDraftOfferItsNewestText(secondIsLaterBy time: Double) async 
 }
 
 // Another mailbox change can replace the next runtime before or while it journals the text.
-@Test(arguments: [false, true]) @MainActor
+@Test(.hangLimit, arguments: [false, true]) @MainActor
 func unsavedTextOutlivesAReplacementThatIsReplaced(refused: Bool) async throws {
   let windows = WritingWindows()
   let scene = try await windows.write("Typed")
@@ -1486,7 +1486,7 @@ func unsavedTextOutlivesAReplacementThatIsReplaced(refused: Bool) async throws {
 }
 
 // A locked device refuses the text like a replaced registration, but keeps the repository.
-@Test(arguments: [false, true]) @MainActor
+@Test(.hangLimit, arguments: [false, true]) @MainActor
 func textThatALockDelayedStaysDiscarded(readWhileLocked: Bool) async throws {
   let windows = WritingWindows()
   let vault = windows.vault
@@ -1515,7 +1515,7 @@ func textThatALockDelayedStaysDiscarded(readWhileLocked: Bool) async throws {
   #expect(try await last.recovered(profile: "personal").isEmpty)
 }
 
-@Test(arguments: [false, true]) @MainActor
+@Test(.hangLimit, arguments: [false, true]) @MainActor
 func unlockingBetweenTwoWindowsKeepsTheNewestText(checkpointed: Bool) async throws {
   let windows = WritingWindows()
   let first = try await windows.write("Older")
@@ -1533,7 +1533,7 @@ func unlockingBetweenTwoWindowsKeepsTheNewestText(checkpointed: Bool) async thro
 }
 
 // A window can still wait for the replaced repository, which may keep a readable registration.
-@Test @MainActor func aReplacedRepositoryLeavesRefusedTextToTheNext() async throws {
+@Test(.hangLimit) @MainActor func aReplacedRepositoryLeavesRefusedTextToTheNext() async throws {
   let windows = WritingWindows()
   let scene = try await windows.write("Typed")
   let id = try #require(scene.composer).draft.id
@@ -1551,7 +1551,7 @@ func unlockingBetweenTwoWindowsKeepsTheNewestText(checkpointed: Bool) async thro
   #expect(try await last.recovered(profile: "personal").isEmpty)
 }
 
-@Test(arguments: [false, true]) @MainActor
+@Test(.hangLimit, arguments: [false, true]) @MainActor
 func unsavedTextStaysWithItsAccount(signedOut: Bool) async throws {
   let windows = WritingWindows()
   let scene = try await windows.write("Private")
