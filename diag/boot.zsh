@@ -1,8 +1,8 @@
 set -x
 out=${0:A:h}/out; mkdir -p $out
 { sysctl hw machdep.cpu.brand_string vm.swapusage; df -h; mdutil -as; system_profiler SPHardwareDataType; xcrun simctl list devices; } > $out/host.log 2>&1 || true
-zsh ${0:A:h}/sample.zsh & sampler=$!
-trap 'kill $sampler' EXIT
+
+
 cycle() {
   local name=$1 t=$SECONDS
   id=$(xcrun simctl create "Diag $name" com.apple.CoreSimulator.SimDeviceType.iPhone-18-Pro com.apple.CoreSimulator.SimRuntime.iOS-27-0)

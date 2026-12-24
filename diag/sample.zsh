@@ -7,6 +7,7 @@ while true; do
     vm_stat | grep -E 'free|active|wired|compressor|Pageouts|Swapouts|Swapins|Pageins'
     df -k / | tail -1
     iostat -d -c 2 -w 2 | tail -1
+    ps -Ao rss=,comm= | sort -rn | head -12
     top -l 2 -s 2 -n 22 -o cpu -stats pid,command,cpu,mem,state | tail -23
   } >> $out/samples.log 2>&1
   sleep 10

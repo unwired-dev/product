@@ -9,12 +9,13 @@ concurrency:
   cancel-in-progress: true
 jobs:
   probe:
+    name: probe (${{ matrix.variant }})
     runs-on: xcode-27
-    timeout-minutes: 45
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
-        variant: [boot, suite]
+        variant: [boot]
     defaults:
       run:
         shell: zsh -e -o pipefail {0}
@@ -25,18 +26,170 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
-        with:
-          node-version: 24
-      - name: Probe
-        timeout-minutes: 38
-        run: zsh diag/${{ matrix.variant }}.zsh
+      - name: Start
+        run: |
+          mkdir -p diag/out
+          nohup zsh diag/sample.zsh > /dev/null 2>&1 &
+          nohup zsh diag/${{ matrix.variant }}.zsh > diag/out/run.log 2>&1 &
+      - run: sleep 60; tail -3 diag/out/cycles.log || true
+        continue-on-error: true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        timeout-minutes: 5
+        continue-on-error: true
+        timeout-minutes: 4
         with:
-          name: diag-${{ matrix.variant }}-${{ github.run_id }}-${{ github.run_attempt }}
-          path: |
-            diag/out/**
-            artifacts/private-inbox/*/*.log
+          name: diag-${{ matrix.variant }}-${{ github.run_attempt }}-01
+          path: diag/out/**
+          retention-days: 3
+      - run: sleep 60; tail -3 diag/out/cycles.log || true
+        continue-on-error: true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        continue-on-error: true
+        timeout-minutes: 4
+        with:
+          name: diag-${{ matrix.variant }}-${{ github.run_attempt }}-02
+          path: diag/out/**
+          retention-days: 3
+      - run: sleep 60; tail -3 diag/out/cycles.log || true
+        continue-on-error: true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        continue-on-error: true
+        timeout-minutes: 4
+        with:
+          name: diag-${{ matrix.variant }}-${{ github.run_attempt }}-03
+          path: diag/out/**
+          retention-days: 3
+      - run: sleep 60; tail -3 diag/out/cycles.log || true
+        continue-on-error: true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        continue-on-error: true
+        timeout-minutes: 4
+        with:
+          name: diag-${{ matrix.variant }}-${{ github.run_attempt }}-04
+          path: diag/out/**
+          retention-days: 3
+      - run: sleep 60; tail -3 diag/out/cycles.log || true
+        continue-on-error: true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        continue-on-error: true
+        timeout-minutes: 4
+        with:
+          name: diag-${{ matrix.variant }}-${{ github.run_attempt }}-05
+          path: diag/out/**
+          retention-days: 3
+      - run: sleep 60; tail -3 diag/out/cycles.log || true
+        continue-on-error: true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        continue-on-error: true
+        timeout-minutes: 4
+        with:
+          name: diag-${{ matrix.variant }}-${{ github.run_attempt }}-06
+          path: diag/out/**
+          retention-days: 3
+      - run: sleep 60; tail -3 diag/out/cycles.log || true
+        continue-on-error: true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        continue-on-error: true
+        timeout-minutes: 4
+        with:
+          name: diag-${{ matrix.variant }}-${{ github.run_attempt }}-07
+          path: diag/out/**
+          retention-days: 3
+      - run: sleep 60; tail -3 diag/out/cycles.log || true
+        continue-on-error: true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        continue-on-error: true
+        timeout-minutes: 4
+        with:
+          name: diag-${{ matrix.variant }}-${{ github.run_attempt }}-08
+          path: diag/out/**
+          retention-days: 3
+      - run: sleep 60; tail -3 diag/out/cycles.log || true
+        continue-on-error: true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        continue-on-error: true
+        timeout-minutes: 4
+        with:
+          name: diag-${{ matrix.variant }}-${{ github.run_attempt }}-09
+          path: diag/out/**
+          retention-days: 3
+      - run: sleep 60; tail -3 diag/out/cycles.log || true
+        continue-on-error: true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        continue-on-error: true
+        timeout-minutes: 4
+        with:
+          name: diag-${{ matrix.variant }}-${{ github.run_attempt }}-10
+          path: diag/out/**
+          retention-days: 3
+      - run: sleep 60; tail -3 diag/out/cycles.log || true
+        continue-on-error: true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        continue-on-error: true
+        timeout-minutes: 4
+        with:
+          name: diag-${{ matrix.variant }}-${{ github.run_attempt }}-11
+          path: diag/out/**
+          retention-days: 3
+      - run: sleep 60; tail -3 diag/out/cycles.log || true
+        continue-on-error: true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        continue-on-error: true
+        timeout-minutes: 4
+        with:
+          name: diag-${{ matrix.variant }}-${{ github.run_attempt }}-12
+          path: diag/out/**
+          retention-days: 3
+      - run: sleep 60; tail -3 diag/out/cycles.log || true
+        continue-on-error: true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        continue-on-error: true
+        timeout-minutes: 4
+        with:
+          name: diag-${{ matrix.variant }}-${{ github.run_attempt }}-13
+          path: diag/out/**
+          retention-days: 3
+      - run: sleep 60; tail -3 diag/out/cycles.log || true
+        continue-on-error: true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        continue-on-error: true
+        timeout-minutes: 4
+        with:
+          name: diag-${{ matrix.variant }}-${{ github.run_attempt }}-14
+          path: diag/out/**
+          retention-days: 3
+      - run: sleep 60; tail -3 diag/out/cycles.log || true
+        continue-on-error: true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        continue-on-error: true
+        timeout-minutes: 4
+        with:
+          name: diag-${{ matrix.variant }}-${{ github.run_attempt }}-15
+          path: diag/out/**
+          retention-days: 3
+      - run: sleep 60; tail -3 diag/out/cycles.log || true
+        continue-on-error: true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        continue-on-error: true
+        timeout-minutes: 4
+        with:
+          name: diag-${{ matrix.variant }}-${{ github.run_attempt }}-16
+          path: diag/out/**
+          retention-days: 3
+      - run: sleep 60; tail -3 diag/out/cycles.log || true
+        continue-on-error: true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        continue-on-error: true
+        timeout-minutes: 4
+        with:
+          name: diag-${{ matrix.variant }}-${{ github.run_attempt }}-17
+          path: diag/out/**
+          retention-days: 3
+      - run: sleep 60; tail -3 diag/out/cycles.log || true
+        continue-on-error: true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        continue-on-error: true
+        timeout-minutes: 4
+        with:
+          name: diag-${{ matrix.variant }}-${{ github.run_attempt }}-18
+          path: diag/out/**
           retention-days: 3
