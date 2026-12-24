@@ -181,10 +181,11 @@ extension RegistrationStore {
 
   func loadVault(_ productAccountId: String) throws -> ProductSyncVault? {
     guard let data = try keys.read(vaultAccount(productAccountId)) else { return nil }
-    let vault = try JSONDecoder().decode(ProductSyncVault.self, from: data)
+    var vault = try JSONDecoder().decode(ProductSyncVault.self, from: data)
     guard vault.version == 1, vault.productAccountId == productAccountId else {
       throw RegistrationError.unavailable
     }
+    if let replacedRecoveryKey, vault.recoveryKey == replacedRecoveryKey { vault.dropReplacedKey() }
     return vault
   }
 

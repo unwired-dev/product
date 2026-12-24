@@ -255,7 +255,7 @@ extension SessionVault {
 
   // Another device can replace the account's key before this one confirms it. Only a published
   // envelope sealed with another key proves that.
-  func dropReplacedKey() async throws {
+  func findReplacedKey() async throws {
     let current: StoredPayload
     do { current = try await recovery() } catch let error as RegistrationError
       where error.endsAccess
@@ -266,14 +266,13 @@ extension SessionVault {
       try Task.checkCancellation()
       return
     }
-    var vault = try store.publishedVault()
-    guard !vault.recoveryKeyConfirmed,
-      let key = try vault.recoveryKey.map(RecoveryKey.init(bytes:)),
-      KeyRingEnvelope.isSealedWithAnotherKey(
-        current.encryptedPayload, than: key, holding: vault.ring, account: vault.productAccountId)
+    let vault = try store.publishedVault()
+    guard !vault.recoveryKeyConfirmed, let key = vault.recoveryKey,
+      try KeyRingEnvelope.isSealedWithAnotherKey(
+        current.encryptedPayload, than: RecoveryKey(bytes: key), holding: vault.ring,
+        account: vault.productAccountId)
     else { return }
-    vault.dropReplacedKey()
-    try store.saveVault(vault)
+    store.replacedRecoveryKey = key
   }
 
   private func replacementVault(_ proposal: RecoveryReplacement, account: String) throws

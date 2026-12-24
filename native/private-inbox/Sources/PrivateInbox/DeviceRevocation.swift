@@ -29,7 +29,10 @@ extension RegistrationStore {
         account: product.productAccountId, device: product.trustedDeviceId,
         publicKey: key.publicKey),
       current: vault.ring)
-    if droppingReplacedKey { vault.dropReplacedKey() }
+    if droppingReplacedKey, !vault.recoveryKeyConfirmed {
+      replacedRecoveryKey = vault.recoveryKey
+      vault.dropReplacedKey()
+    }
     try saveVault(vault)
   }
 

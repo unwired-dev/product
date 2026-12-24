@@ -34,7 +34,7 @@ import Testing
   var fractionalSchemas = Set<String>()
   var loseReplacementReply = false
   var recoveryUnavailable = false
-  var onRecoveryRead: (() -> Void)?
+  var onRequest: ((String) -> Void)?
   var items = DeviceKeychain.Items.system
   var onRevocationCheck: (() -> Void)?
   var replacements = 0
@@ -101,6 +101,7 @@ import Testing
     let wire = try JSONSerialization.data(withJSONObject: args)
     #expect(!String(decoding: wire, as: UTF8.self).contains("same@example.invalid"))
     if product.pending != true { try backend.trusted(product) }
+    onRequest?(request.path)
     switch request.path {
     case "productSyncEnrollment:request":
       _ = try backend.pendingDevice(product)
@@ -160,7 +161,6 @@ import Testing
       }
     case "productSync:getEncryptedPayloadForTrustedDevice":
       if recoveryUnavailable { throw URLError(.notConnectedToInternet) }
-      onRecoveryRead?()
       value = try object(
         StoredPayload(
           payloadIdentifier: "product-account-recovery-v1",
@@ -540,7 +540,8 @@ extension PrivateInboxTests {
   @Test(arguments: [false, true]) @MainActor
   func firstRecoveryKeyEndsOnceAnotherDeviceReplacesIt(byRemoval: Bool) async throws {
     let fixture = SyncFixture()
-    defer { fixture.cleanup() }
+    let keychain = RecordingKeychain()
+    fixture.items = .init(keychain)
     let (creator, created, first) = fixture.device()
     guard case .account(let active) = try await first.signIn(.google) else {
       Issue.record("Missing account")
@@ -586,6 +587,18 @@ extension PrivateInboxTests {
       #expect(try created.firstRecoveryKey(account: account) == old)
       fixture.recoveryUnavailable = false
     }
+    // The replacement is known although the Keychain refuses the deletion, so the key ends now.
+    let proof =
+      byRemoval
+      ? "productAccount:getProductSyncKeyRotation"
+      : "productSync:getEncryptedPayloadForTrustedDevice"
+    fixture.onRequest = { if $0 == proof { keychain.failNextUpdate() } }
+    await #expect(throws: (any Error).self) { try await first.synchronize(for: account) }
+    fixture.onRequest = nil
+    #expect(try created.firstRecoveryKey(account: account) == nil)
+    #expect(throws: RegistrationError.recoveryKeyMismatch) {
+      try creator.confirmRecoveryKey(String(old.suffix(4)))
+    }
     _ = try await first.synchronize(for: account)
     fixture.recoveryUnavailable = false
     // A confirmation that waited for that sync must not vouch for the dropped key.
@@ -604,8 +617,10 @@ extension PrivateInboxTests {
     #expect(try reopened.firstRecoveryKey(account: account) == nil)
     let next = try await prepare(restarted, account)
     _ = try await restarted.synchronize(confirm(next.key, at: next.revision), for: account)
+    // A confirmed key still refuses another key's ending.
     await #expect(throws: SyncFailure.rejected) {
-      try await restarted.synchronize(.confirmBackup(String(old.suffix(4))), for: account)
+      try await restarted.synchronize(
+        .confirmBackup(next.key.hasSuffix("0000") ? "1111" : "0000"), for: account)
     }
     #expect(
       try KeyRingEnvelope.openRecovery(
@@ -679,9 +694,10 @@ extension PrivateInboxTests {
     let old = try #require(try adapter.firstRecoveryKey(account: account))
     let key = try KeyRingEnvelope.recoveryKey(RecoveryKey(parsing: old), account: account.id)
     let schema = KeyRingEnvelope.recoverySchemaVersion
+    let ring = try JSONEncoder().encode(store.publishedVault().ring)
     let sealed = try ProductSyncSeal.seal(
-      Data("{}".utf8), using: key, purpose: "recovery", context: [account.id], keyVersion: 1,
-      schemaVersion: schema)
+      damage == "ring" ? Data(repeating: 32, count: ring.count) : ring, using: key,
+      purpose: "recovery", context: [account.id], keyVersion: 1, schemaVersion: schema)
     fixture.backend.recovery[account.id] = EncryptedPayload(
       algorithm: damage == "algorithm" ? "unknown" : sealed.algorithm,
       ciphertextBase64: damage == "encoding"
@@ -698,29 +714,6 @@ extension PrivateInboxTests {
       try await session.synchronize(for: account)
     }
     #expect(try adapter.firstRecoveryKey(account: account) == old)
-  }
-
-  // A sync that found the replacement must not report success while the old key is still saved.
-  @Test @MainActor func aReplacedFirstKeyThatCannotBeDeletedFailsTheSync() async throws {
-    let fixture = SyncFixture()
-    let keychain = RecordingKeychain()
-    fixture.items = .init(keychain)
-    let (store, adapter, session) = fixture.device()
-    guard case .account(let active) = try await session.signIn(.google) else {
-      Issue.record("Missing account")
-      return
-    }
-    let account = active.account
-    let old = try #require(try adapter.firstRecoveryKey(account: account))
-    fixture.backend.recovery[account.id] = try KeyRingEnvelope.recovery(
-      store.publishedVault().ring, key: .generate(), account: account.id)
-    fixture.onRecoveryRead = { keychain.failNextUpdate() }
-    await #expect(throws: (any Error).self) { try await session.synchronize(for: account) }
-    #expect(try adapter.firstRecoveryKey(account: account) == old)
-
-    fixture.onRecoveryRead = nil
-    _ = try await session.synchronize(for: account)
-    #expect(try adapter.firstRecoveryKey(account: account) == nil)
   }
 
   @Test @MainActor func replacementChangesNothingUntilItsLastFourCharactersMatch() async throws {
