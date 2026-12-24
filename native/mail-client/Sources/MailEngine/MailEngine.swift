@@ -39,7 +39,7 @@ struct CachedBody: Codable {
       body.version == 2, body.id == id, body.excluded != true
     else { return nil }
     if let files = body.attachments {
-      guard files.count <= 500,
+      guard files.count <= 500, Set(files.map(\.locator)).count == files.count,
         files.allSatisfy({
           $0.size >= 0 && $0.name == safeFilename($0.name)
             && $0.locator.wholeMatch(of: #/[0-9]+(\.[0-9]+)*/#) != nil

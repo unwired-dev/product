@@ -180,12 +180,12 @@ import Observation
       if reader.unsubscribe != nil {
         Button(scene.catalog.text("unsubscribe.action")) { confirm = true }
       }
-      ForEach(reader.attachments.indices, id: \.self) { i in
-        Button(reader.attachments[i].name, systemImage: "square.and.arrow.up") {
+      ForEach(reader.attachments.enumerated(), id: \.element.locator) { i, attachment in
+        Button(attachment.name, systemImage: "square.and.arrow.up") {
           perform {
             _ = try await reader.exportAttachment(at: i) { url, _ in try await share(url) }
           }
-        }.disabled(!reader.attachments[i].downloadable)
+        }.disabled(!attachment.downloadable)
       }
     }
 

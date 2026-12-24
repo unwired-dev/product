@@ -2,7 +2,7 @@ import Foundation
 import ImageIO
 import MailContent
 import MailDomain
-import MailEngine
+@testable import MailEngine
 import Testing
 import UniformTypeIdentifiers
 
@@ -484,6 +484,21 @@ private actor Transfer: RemoteImages {
     reply?.resume(returning: bytes)
     reply = nil
   }
+}
+
+@Test func savedBodyRefusesTwoAttachmentsAtOneLocator() throws {
+  func saved(_ locators: String...) throws -> CachedBody? {
+    let body = CachedBody(
+      version: 2, id: "1", text: "hi", html: nil, excluded: nil, images: nil,
+      attachments: locators.map {
+        ReceivedAttachment(
+          locator: $0, name: "plan.pdf", mimeType: "application/pdf", size: 3)
+      })
+    return CachedBody.decode(
+      String(decoding: try JSONEncoder().encode(body), as: UTF8.self), id: "1")
+  }
+  #expect(try saved("0.1", "0.2")?.attachments?.count == 2)
+  #expect(try saved("0.1", "0.1") == nil)
 }
 
 @Test(.hangLimit) func explicitDownloadRechecksSourceAndNeverPublishesRawMIME()
