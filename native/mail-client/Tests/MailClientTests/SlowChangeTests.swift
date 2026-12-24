@@ -823,12 +823,16 @@ import Testing
   }
 
   // Undo takes the change out of the queue before its first attempt. What waits behind it goes.
-  @Test func undoWhileTheChangeIsPreparedIsNoFailure() async throws {
+  @Test(arguments: [false, true])
+  func undoWhileTheChangeIsPreparedIsNoFailure(failing: Bool) async throws {
     let (model, observing) = try await open()
     defer { observing.cancel() }
     let check = Gate()
     defer { check.open() }
-    await gmail.duringMetadata { try? await check.hold() }
+    await gmail.duringMetadata { () async throws(MailboxFailure) in
+      try? await check.hold()
+      if failing { throw .unavailable }
+    }
     model.change(.spam, try row("1", in: model).id)
     await check.entered()
     try await waitUntil { model.canUndo }

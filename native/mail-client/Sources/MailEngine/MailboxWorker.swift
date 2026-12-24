@@ -1100,6 +1100,24 @@ public actor MailboxWorker {
     throw MailboxFailure.conflict
   }
 
+  /// Cancellation and a removed device end the work, whatever else went wrong.
+  static func ends(_ error: any Error) -> Bool {
+    error is CancellationError
+      || (error as? MailboxFailure).map([.deviceRevoked, .cancelled].contains) == true
+  }
+
+  /// Undo can take a change out of the queue while its preparation fails, which is no failure.
+  private func checkWithdrawn(
+    after error: any Error, _ check: (InboxState) throws -> Void
+  ) async throws {
+    guard !Self.ends(error) else { return }
+    do { try check(try await read().1) } catch let later
+      where later is Withdrawn || Self.ends(later)
+    {
+      throw later
+    } catch {}
+  }
+
   func dispatch(_ recovery: (UUID, Recovery)?, transfers: Bool = true) async throws {
     var recovery = recovery
     if let (id, action) = recovery {
@@ -1161,6 +1179,7 @@ public actor MailboxWorker {
         labels = found?.labels
         draft = found?.draft == true
       } catch let failure as MailboxFailure {
+        try await checkWithdrawn(after: failure) { try requireHead(head, $0) }
         switch failure {
         case .unavailable, .gmailLimit, .authorizationRequired:
           guard discarding else { throw failure }
@@ -2284,6 +2303,7 @@ extension MailboxWorker {
       }
       // Only a fresh send saves its attempt first. A head already stopped is only reconciled.
       sending = head.blocked ? nil : head.id
+      var answered = false
       do {
         let outcome: IMAPReader.Outcome
         do {
@@ -2296,6 +2316,7 @@ extension MailboxWorker {
         } catch is IMAPFailure {
           outcome = try await imap.refusal(head)
         }
+        answered = true
         // A definitive provider answer must reach the owner-checked commit
         // even if the caller cancelled while waiting for it.
         try await Task { try await self.settleIMAP(head, outcome) }.value
@@ -2305,6 +2326,11 @@ extension MailboxWorker {
         // An interrupted change shows as stopped now, not at the next refresh, even when the
         // caller was cancelled.
         if !windows.isEmpty { _ = await Task { await self.savedInbox() }.value }
+        if !answered {
+          try await checkWithdrawn(after: error) { state in
+            if let imap = state.imap { try requireHead(head, imap) }
+          }
+        }
         throw error
       }
     }

@@ -383,6 +383,10 @@ import Observation
           }
         #endif
         published = observeRecovery ? value : value.listed
+        // Another window can read the message that is leaving, and then mark it unread again.
+        if let id = leaving?.id, published?.row(id)?.message.unread == false {
+          leaving?.settled = true
+        }
         showPublished()
         if let refused = value.refused { failures.insert(refused) }
         loadedQuery = query

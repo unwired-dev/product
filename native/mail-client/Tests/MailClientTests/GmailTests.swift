@@ -290,8 +290,10 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
   private var onReply: (@Sendable () async -> Void)?
   func beforeReply(_ action: @Sendable @escaping () async -> Void) { onReply = action }
 
-  private var onMetadata: (@Sendable () async -> Void)?
-  func duringMetadata(_ action: @Sendable @escaping () async -> Void) { onMetadata = action }
+  private var onMetadata: (@Sendable () async throws(MailboxFailure) -> Void)?
+  func duringMetadata(_ action: @Sendable @escaping () async throws(MailboxFailure) -> Void) {
+    onMetadata = action
+  }
 
   private var onWrite: (@Sendable () async -> Void)?
   func duringWrite(_ action: @Sendable @escaping () async -> Void) { onWrite = action }
@@ -444,7 +446,7 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
     case .metadata(let target):
       let action = onMetadata
       onMetadata = nil
-      await action?()
+      try await action?()
       return try metadata(target.id)
     case .modify(let target, let add, let remove):
       let action = onWrite

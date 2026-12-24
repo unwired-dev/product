@@ -649,7 +649,8 @@ private func imapLinkSurvivesPruningOlderInboxDepartures(source: DepartureSource
 }
 
 // Undo takes the move out of the queue before its first attempt, which is no failure.
-@Test func imapUndoWhileTheMoveIsPreparedSendsNothing() async throws {
+@Test(arguments: [false, true])
+func imapUndoWhileTheMoveIsPreparedSendsNothing(failing: Bool) async throws {
   let store = IMAPFixture()
   let worker = MailboxWorker(mailbox: store, profile: "personal")
   try await worker.refresh(allowBackfill: { false })
@@ -662,6 +663,7 @@ private func imapLinkSurvivesPruningOlderInboxDepartures(source: DepartureSource
     guard case .list = request, !undone.withLock({ $0 }) else { return }
     undone.withLock { $0 = true }
     try await worker.undo(undo, in: inbox)
+    if failing { throw MailboxFailure.unavailable }
   }
   try await worker.reconnect()
   #expect(undone.withLock { $0 })
