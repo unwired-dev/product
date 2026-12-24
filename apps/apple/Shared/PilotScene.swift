@@ -436,7 +436,7 @@ import SwiftUI
       guard offers != offersRecoveryKey else { return }
       offersRecoveryKey = offers
       #if os(iOS)
-        mobile.update(self)
+        publish()
       #endif
       refreshChanged?()
     }
