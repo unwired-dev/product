@@ -47,6 +47,8 @@ struct Recovery: Codable {
   private var adopting: Task<Void, Never>?
   // Edits that a changed or locked registration kept out of the journal.
   private var refused = [(edit: Draft, base: Draft)]()
+  // The replacement journals `refused` instead. Two writers would replace each other's tokens.
+  private var isReplaced = false
   private var editors = [WeakEditor]()
   private var readers = [Draft.ID: PendingReads]()
   var scheduled: Task<Void, Never>?
@@ -142,14 +144,20 @@ struct Recovery: Codable {
   // edits here, before any window lists recoveries, so the same question offers them back.
   // `replaced` may be replaced before it journals its own edits, so take over those as well.
   public func adopt(_ unsaved: [UnsavedDraft], replacing replaced: DraftRepository? = nil) {
+    let replaced = replaced.flatMap {
+      $0 !== self && $0.vault.accountID == vault.accountID ? $0 : nil
+    }
+    isReplaced = false
+    replaced?.isReplaced = true
     let prior = adopting
     let earlier = replaced?.adopting
     adopting = Task {
       await prior?.value
       await earlier?.value
       var edits = refused
-      if let replaced, replaced !== self, replaced.vault.accountID == vault.accountID {
+      if let replaced {
         edits += replaced.refused
+        replaced.refused = []
       }
       for draft in unsaved where draft.session.repository.vault.accountID == vault.accountID {
         await draft.session.settle()
@@ -210,7 +218,7 @@ struct Recovery: Codable {
       // Unlocking the device keeps this repository. Journal the edits before anyone answers for
       // their older checkpoints.
       if !refused.isEmpty {
-        guard !retried else { throw DraftFailure.stale }
+        guard !retried, !isReplaced else { throw DraftFailure.stale }
         retried = true
         adopt([])
         continue

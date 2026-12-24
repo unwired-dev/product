@@ -1532,6 +1532,25 @@ func unlockingBetweenTwoWindowsKeepsTheNewestText(checkpointed: Bool) async thro
   withExtendedLifetime(second) {}
 }
 
+// A window can still wait for the replaced repository, which may keep a readable registration.
+@Test @MainActor func aReplacedRepositoryLeavesRefusedTextToTheNext() async throws {
+  let windows = WritingWindows()
+  let scene = try await windows.write("Typed")
+  let id = try #require(scene.composer).draft.id
+  windows.vault.journalFailures = [SessionFailure.locked]
+  let replaced = DraftRepository(windows.vault)
+  windows.scenes.retire(for: replaced)
+  let reader = Task { try await replaced.recovered(profile: "personal") }
+  let next = DraftRepository(windows.vault)
+  windows.scenes.retire(for: next)
+  _ = await reader.result
+  #expect(try await next.recovered(profile: "personal").map(\.body.text) == ["Typed"])
+  try await next.discardRecovery(id: id, profile: "personal")
+  let last = DraftRepository(windows.vault)
+  windows.scenes.retire(for: last)
+  #expect(try await last.recovered(profile: "personal").isEmpty)
+}
+
 @Test(arguments: [false, true]) @MainActor
 func unsavedTextStaysWithItsAccount(signedOut: Bool) async throws {
   let windows = WritingWindows()
