@@ -198,7 +198,6 @@ struct Reader<Document: View>: View {
         }
       }
       .background { if compact { ReaderBack(label: backLabel, count: unreadCount) } }
-      .task(id: mobile?.peerMoveCandidate) { await mobile?.loadPeerMove() }
       .toolbar {
         ToolbarItem(placement: compact ? .bottomBar : narrow ? .topBarLeading : .topBarTrailing) {
           archive

@@ -67,10 +67,7 @@ import Observation
 
     var body: some View {
       Button(scene.catalog.text("commands.move"), systemImage: "folder") {
-        // Unlike V, a tap means the message even while Search has the keyboard.
-        scene.searchFocused = false
-        guard let target = scene.moveShortcutTarget else { return }
-        Task { await scene.openMovePicker(for: target) }
+        scene.openMovePicker()
       }
       .disabled(!scene.offersMove)
     }

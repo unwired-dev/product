@@ -1926,7 +1926,8 @@ pass, and foreground polling retries offline edits across all Profiles.
 The synthetic pilot keeps
 Pins in memory. On iPhone and iPad the reader's toolbar and Commands open the same
 Move picker, as iPad's More menu and V do. The buttons are disabled while a Draft is
-open or no folder, Archive or other connection can take the message. Snooze remains unavailable.
+open, or when the message has no folder or Archive and its mailbox cannot give it to
+another connection. Snooze remains unavailable.
 The pilot has no delivery service or access to personal files.
 
 Scene storage holds digests for the mailbox, its folder and the selected message. All

@@ -268,30 +268,24 @@ struct InboxFilter: Equatable {
   }
 
   private var movesLocally: Bool { inbox.canArchive || !inbox.destinations.isEmpty }
-  /// The open message that another connection takes, once that connection's folders have loaded.
-  private var peerMove: MailboxProjection.ID?
 
-  /// Whether the open message has a destination: a folder, Archive or another connection.
+  /// Whether the open message can go to a folder, Archive or another connection.
   var offersMove: Bool {
-    composer == nil && !inbox.saving && !inbox.readOnly && readerMailbox != nil
-      && (movesLocally || inbox.selected.map { $0.id == peerMove } == true)
+    guard composer == nil, !inbox.saving, !inbox.readOnly, readerMailbox != nil,
+      let row = inbox.selected
+    else { return false }
+    return movesLocally
+      || (profileMailboxes.count > 1 && inbox.snapshot?.canTransfer(row) == true)
   }
 
-  /// The open message whose only possible destinations are in other connections.
-  var peerMoveCandidate: MailboxProjection.ID? {
-    guard !inbox.saving, !inbox.readOnly, !movesLocally, profileMailboxes.count > 1 else {
-      return nil
-    }
-    return inbox.selected?.id
+  /// Opens the picker at once for a tap. Other connections' folders load inside it.
+  func openMovePicker() {
+    guard offersMove, let target = inbox.selected?.id else { return }
+    requestedMove = (target, [])
+    palette = true
   }
 
-  func loadPeerMove() async {
-    peerMove = nil
-    guard let id = peerMoveCandidate else { return }
-    let targets = await inbox.moveTargets(for: id)
-    if !Task.isCancelled, peerMoveCandidate == id, !targets.isEmpty { peerMove = id }
-  }
-
+  /// Opens the picker for V, once the message is known to have a destination.
   func openMovePicker(for target: MailboxProjection.ID) async {
     guard moveShortcutTarget == target else { return }
     var peers = [SearchCoordinator.MoveTarget]()

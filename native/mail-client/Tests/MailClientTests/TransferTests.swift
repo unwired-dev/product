@@ -395,6 +395,10 @@ func mobileMoveShortcutRespectsAvailabilityAndFocus(offersMove: Bool) async thro
   scene.searchFocused = true
   await scene.openMovePicker(for: id)
   #expect(!scene.palette)
+  // Unlike V, a tap means the message even while Search has the keyboard.
+  scene.openMovePicker()
+  #expect(scene.requestedMove?.target == id)
+  scene.palette = false
   scene.searchFocused = false
   scene.palette = true
   await scene.openMovePicker(for: id)
@@ -436,9 +440,10 @@ func anotherConnectionAloneDoesNotOfferMove() async throws {
   try await waitUntil { inbox.snapshot?.rows.isEmpty == false }
   let id = try #require(inbox.snapshot?.rows.first?.id)
   inbox.select(id)
-  #expect(scene.peerMoveCandidate == id)
-  await scene.loadPeerMove()
+  #expect(scene.profileMailboxes.count == 2)
   #expect(!scene.offersMove)
+  scene.openMovePicker()
+  #expect(!scene.palette)
 }
 
 // The APPEND landed but its reply was lost, then the server refused the reconciling SEARCH. That
@@ -735,10 +740,11 @@ private func gmailDestination(account: String) async throws -> (Gmail, MailboxWo
     #expect(!scene.palette)
     await scene.openMovePicker(for: id)
     #expect(scene.requestedMove?.peers.first?.scope == peer.scope)
-    // The reader's button waits for the same folders.
-    #expect(!scene.offersMove)
-    await scene.loadPeerMove()
+    // The reader's button opens the picker at once, and the folders load inside it.
+    scene.palette = false
     #expect(scene.offersMove)
+    scene.openMovePicker()
+    #expect(scene.palette && scene.requestedMove?.target == id)
   }
 
   // A Microsoft message moves into an iCloud folder byte for byte, read from Graph's MIME, and the
