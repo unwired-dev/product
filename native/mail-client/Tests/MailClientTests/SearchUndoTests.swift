@@ -57,6 +57,11 @@ import Testing
         try await waitUntil { self.inbox.model.loadedQuery == text || self.inbox.model.unavailable }
       }
 
+      func stop() async {
+        task?.cancel()
+        await task?.value
+      }
+
       private func restart() {
         task?.cancel()
         task = Task { [inbox] in await inbox.observe() }
@@ -271,6 +276,26 @@ import Testing
       read.open()
       try await search.value
       #expect(!inbox.showsToast && !inbox.allows(.undo))
+    }
+
+    // The next letter ends the search that is still opening.
+    @Test func theToastStaysWhileTypingEndsASearch() async throws {
+      let inbox = try open(try await mailbox())
+      let watch = Watch(inbox)
+      try await archive("2", in: inbox)
+      let read = Gate()
+      defer { read.open() }
+      await gmail.beforeRead { try? await read.hold() }
+      let search = Task { try await watch.search("le") }
+      defer { search.cancel() }
+      await read.entered()
+      let stop = Task { await watch.stop() }
+      read.open()
+      await stop.value
+      #expect(inbox.showsToast)
+      await gmail.beforeRead(nil)
+      try await watch.search("lena")
+      try await waitUntil { inbox.allows(.undo) }
     }
 
     @Test func aSlowCheckOfTheFirstArchiveKeepsTheSecondsUndo() async throws {

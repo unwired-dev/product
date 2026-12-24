@@ -70,12 +70,13 @@ import Observation
 
     @ObservationIgnored private var checks = 0
 
-    /// A check that a later one overtakes can have read the mailbox before the latest change.
+    /// A check that a later one overtakes can have read the mailbox before the latest change. One
+    /// that the next letter of a search cancels says nothing about Undo.
     func check() async {
       checks += 1
       let check = checks
       let ready = await undo.offered()
-      if !changing && check == checks { undoable = ready }
+      if !changing && check == checks && !Task.isCancelled { undoable = ready }
     }
   }
   private var last = LastChange()
