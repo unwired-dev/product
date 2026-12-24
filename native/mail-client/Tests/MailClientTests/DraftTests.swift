@@ -21,6 +21,7 @@ import Testing
   var picked: Data?
   var beforePull: (() async throws -> Void)?
   var beforeCommit: (() async throws -> Void)?
+  var beforeForget: (() async throws -> Void)?
   var unreadable: [Draft.ID] = []
   var stored = [String: Data]()
   var failAfterImport = false
@@ -79,6 +80,9 @@ import Testing
     return token
   }
   func forget(id: Draft.ID, token: String) async throws {
+    let hook = beforeForget
+    beforeForget = nil
+    try await hook?()
     if refuseForget { throw DraftFailure.unavailable }
     if recovery[id]?.token == token { recovery[id] = nil }
   }
@@ -607,6 +611,42 @@ func discardedRecoveryKeepsAnEmptyDraftOpenInAnotherWindow(otherProcess: Bool) a
   try await repository.discardRecovery(id: blank.id, profile: "personal")
   #expect(try await repository.list(profile: "personal").map(\.draft) == [blank])
   #expect(window?.closed == false)
+}
+
+// A mailbox change can replace the repository while its recovery is being discarded, after the
+// next one has read the same checkpoint.
+@Test(arguments: [false, true]) @MainActor
+func discardedRecoveryIsNotOfferedByTheNextRepository(failing: Bool) async throws {
+  let vault = DraftFixture()
+  let author = DraftRepository(vault, automaticSync: false)
+  var saved = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
+  saved.subject = "Saved"
+  _ = try await author.create(saved, profile: "personal")
+  let editor = try await author.open(id: saved.id, profile: "personal")
+  var edit = saved
+  edit.subject = "Unsaved"
+  try editor.edit(edit)
+  try await editor.checkpoint()
+  let retired = DraftRepository(vault, automaticSync: false)
+  let next = DraftRepository(vault, automaticSync: false)
+  vault.beforeForget = {
+    #expect(try await next.recovered(profile: "personal").isEmpty)
+    if failing { throw DraftFailure.unavailable }
+  }
+  do {
+    try await retired.discardRecovery(id: saved.id, profile: "personal")
+    #expect(!failing)
+  } catch { #expect(failing) }
+  for repository in [retired, next] {
+    #expect(
+      try await repository.recovered(profile: "personal").map(\.subject)
+        == (failing ? ["Unsaved"] : []))
+  }
+  guard !failing else { return }
+  // The discarded checkpoint does not block new edits either.
+  let window = try await next.open(id: saved.id, profile: "personal")
+  try window.edit(edit)
+  try await window.checkpoint()
 }
 
 @Test @MainActor func discardedRecoveryKeepsAnotherDevicesVersion() async throws {

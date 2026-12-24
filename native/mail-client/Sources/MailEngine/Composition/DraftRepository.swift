@@ -41,6 +41,9 @@ struct Recovery: Codable {
   }
 
   private var previous: [Draft.ID: Recovery]?
+  // Checkpoints that were discarded or are being discarded. Shared, because the repository that
+  // replaces this one can still read or hold them. Each checkpoint has its own token.
+  private static var discarded = Set<String>()
   private var adopting: Task<Void, Never>?
   private var editors = [WeakEditor]()
   private var readers = [Draft.ID: PendingReads]()
@@ -144,28 +147,33 @@ struct Recovery: Codable {
     adopting = Task {
       await prior?.value
       // A Draft has one recovery record, so the newest of two windows' edits goes last.
-      for draft in unsaved.sorted(by: { $0.edit.updatedAt < $1.edit.updatedAt }) {
+      for draft in unsaved.sorted(by: {
+        ($0.edit?.updatedAt ?? 0) < ($1.edit?.updatedAt ?? 0)
+      }) {
         await adopt(draft)
       }
     }
   }
 
   private func adopt(_ unsaved: UnsavedDraft) async {
-    let edit = unsaved.edit
     await unsaved.session.settle()
     let base = unsaved.session.base
-    guard unsaved.session.repository.vault.accountID == vault.accountID,
+    guard unsaved.session.repository.vault.accountID == vault.accountID else { return }
+    if let edit = unsaved.edit {
       // A completed Save moved the base to this edit or to its conflict copy.
-      base.id == edit.id, !base.sameContent(as: edit), (try? edit.validate()) != nil
-    else { return }
-    do {
-      try await readRecovery()
-      let token = try await record(edit, base: base)
-      previous?[edit.id] = Recovery(version: edit, base: base, token: token)
-    } catch {
-      // The editor's last checkpoint is still on disk. Offer that.
-      if let record = try? await records()[edit.id] { previous?[edit.id] = record }
+      guard base.id == edit.id, !base.sameContent(as: edit), (try? edit.validate()) != nil
+      else { return }
+      do {
+        try await readRecovery()
+        let token = try await record(edit, base: base)
+        previous?[edit.id] = Recovery(version: edit, base: base, token: token)
+        return
+      } catch {
+        // Fall back to the last checkpoint.
+      }
     }
+    // A failed journal or Discard leaves the editor's last checkpoint on disk. Offer that.
+    if let records = try? await records() { previous?[base.id] = records[base.id] }
   }
 
   private func record(_ edit: Draft, base: Draft) async throws -> String {
@@ -240,9 +248,18 @@ struct Recovery: Codable {
   public func recovered(profile: String) async throws -> [Draft] {
     try await loadRecovery()
     let document = try await read().document
-    return previous?.values.compactMap { record in
-      recoveryBase(record, in: document, profile: profile) == nil ? nil : record.version
+    return previous?.keys.compactMap { id in
+      guard let record = recovery(of: id),
+        recoveryBase(record, in: document, profile: profile) != nil
+      else { return nil }
+      return record.version
     } ?? []
+  }
+
+  private func recovery(of id: Draft.ID) -> Recovery? {
+    guard let record = previous?[id] else { return nil }
+    if let token = record.token, Self.discarded.contains(token) { return nil }
+    return record
   }
 
   public func open(id: Draft.ID, profile: String, restoring: Bool = false) async throws
@@ -256,7 +273,7 @@ struct Recovery: Codable {
     let value: Draft
     var token: String?
     if restoring {
-      guard let recovery = previous?[id],
+      guard let recovery = recovery(of: id),
         let original = recoveryBase(recovery, in: document, profile: profile)
       else { throw DraftFailure.stale }
       base = original
@@ -268,7 +285,7 @@ struct Recovery: Codable {
         try vault.profile(stored.connection) == profile
       else { throw DraftFailure.stale }
       // A crash between saving and removing a checkpoint may leave a redundant record.
-      if let record = previous?[id] {
+      if let record = recovery(of: id) {
         guard record.version.sameContent(as: stored) else { throw DraftFailure.busy }
         token = record.token
         previous?[id] = nil
@@ -347,7 +364,7 @@ struct Recovery: Codable {
   func journal(_ edit: Draft, base: Draft, profile: String) async throws -> String {
     guard try vault.profile(edit.connection) == profile,
       try vault.profile(base.connection) == profile,
-      previous?[edit.id] == nil
+      recovery(of: edit.id) == nil
     else { throw DraftFailure.stale }
     return try await record(edit, base: base)
   }
@@ -362,13 +379,13 @@ struct Recovery: Codable {
   }
 
   public func discardRecovery(id: Draft.ID, profile: String) async throws {
-    guard try await recovered(profile: profile).contains(where: { $0.id == id }) else {
-      throw DraftFailure.stale
-    }
-    guard let record = previous?.removeValue(forKey: id), let token = record.token else {
-      throw DraftFailure.stale
-    }
+    try await loadRecovery()
+    guard let record = recovery(of: id), let token = record.token else { throw DraftFailure.stale }
+    Self.discarded.insert(token)
     do {
+      guard recoveryBase(record, in: try await read().document, profile: profile) != nil else {
+        throw DraftFailure.stale
+      }
       // New Message stores an empty Draft before its first edit, so the recovery held
       // everything. Remove that Draft with the record unless another window still has it.
       if let base = record.base, base.isBlank {
@@ -382,7 +399,7 @@ struct Recovery: Codable {
       }
       try await vault.forget(id: id, token: token)
     } catch {
-      previous?[id] = record
+      Self.discarded.remove(token)
       throw error
     }
   }

@@ -276,6 +276,7 @@ struct CommandPanel: View {
     let rows = entries
     let groups = rows.indices.filter { $0 == 0 || rows[$0].section != rows[$0 - 1].section }
     let moving = host.moveSelection != nil
+    let gone = stale || moving && host.moveSelection != host.inbox?.selectedID
     let standalone = host.kind == .composer
     let app = catalog.text("commands.app")
     let placeholder = catalog.text(moving ? "commands.chooseFolder" : "commands.placeholder")
@@ -345,7 +346,7 @@ struct CommandPanel: View {
           separator
         }
         if rows.isEmpty {
-          Text(catalog.text(stale ? "commands.gone" : "commands.empty")).foregroundStyle(.secondary)
+          Text(catalog.text(gone ? "commands.gone" : "commands.empty")).foregroundStyle(.secondary)
             .padding(8)
         } else {
           ScrollViewReader { proxy in
