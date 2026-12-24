@@ -284,11 +284,15 @@ enum KeyRingEnvelope {
   }
 
   // Whether the envelope is sealed with a different Recovery Key. One that this version cannot
-  // read, or that opens to an invalid ring, proves nothing about the key.
+  // read, that opens to an invalid ring, or that cannot carry this device's ring proves nothing.
   static func isSealedWithAnotherKey(
-    _ payload: EncryptedPayload, than key: RecoveryKey, account: String
+    _ payload: EncryptedPayload, than key: RecoveryKey, holding ring: ProductSyncKeyRing,
+    account: String
   ) -> Bool {
-    guard payload.schemaVersion == recoverySchemaVersion else { return false }
+    guard payload.schemaVersion == recoverySchemaVersion, payload.keyVersion >= ring.current,
+      let ciphertext = Data(base64Encoded: payload.ciphertextBase64),
+      ciphertext.count > ring.keys.count * 32
+    else { return false }
     do {
       _ = try ProductSyncSeal.decrypt(
         payload, using: recoveryKey(key, account: account), purpose: "recovery", context: [account])

@@ -583,11 +583,9 @@ extension RegistrationStore {
       var vault = try loadVault(product.productAccountId), vault.published
     else { throw RegistrationError.unavailable }
     // A sync may have dropped a replaced key while this confirmation waited for it.
-    guard let recoveryKey = vault.recoveryKey else { throw RegistrationError.recoveryKeyMismatch }
+    guard let recoveryKey = vault.recoveryKey, try RecoveryKey(bytes: recoveryKey).confirms(entry)
+    else { throw RegistrationError.recoveryKeyMismatch }
     if !vault.recoveryKeyConfirmed {
-      guard try RecoveryKey(bytes: recoveryKey).confirms(entry) else {
-        throw RegistrationError.recoveryKeyMismatch
-      }
       vault.recoveryKeyConfirmed = true
       try saveVault(vault)
     }

@@ -256,12 +256,21 @@ extension SessionVault {
   // Another device can replace the account's key before this one confirms it. Only a published
   // envelope sealed with another key proves that.
   func dropReplacedKey() async throws {
-    let current = try await recovery()
+    let current: StoredPayload
+    do { current = try await recovery() } catch let error as RegistrationError
+      where error.endsAccess
+    {
+      throw error
+    } catch {
+      // A failed read proves nothing. The key stays, mail still syncs and a later sync checks again.
+      try Task.checkCancellation()
+      return
+    }
     var vault = try store.publishedVault()
     guard !vault.recoveryKeyConfirmed,
       let key = try vault.recoveryKey.map(RecoveryKey.init(bytes:)),
       KeyRingEnvelope.isSealedWithAnotherKey(
-        current.encryptedPayload, than: key, account: vault.productAccountId)
+        current.encryptedPayload, than: key, holding: vault.ring, account: vault.productAccountId)
     else { return }
     vault.dropReplacedKey()
     try store.saveVault(vault)
