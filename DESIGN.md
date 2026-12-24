@@ -1113,6 +1113,17 @@ decides for what cannot be customized in a provided control:
 - **System glass on iPhone and iPad:** toasts, toolbar buttons, the composer's Close,
   the list's Refresh, menus and popovers, such as Message Zoom, keep the system's own
   glass, which Dark draws lighter than the frames' `surface/panel`. Glass the app draws itself takes `material/glass-tint`.
+- **Swift reader toolbar on iPhone and iPad:** the system sets its place and the size of its
+  buttons and symbols; `font`, `imageScale` and extra safe area change neither. On iPad
+  (70:10332, 70:10711) its centre is at y54, where the frames draw it at y68, and its first group is
+  163 × 44pt for 125 × 42pt. On iPhone (2758:445, 2758:513) its centre is at y822 for y812. The
+  folder symbol is 24 × 20pt on both, for 19 × 15pt on iPad and 20 × 16pt on iPhone. The owner's
+  decision is open in [#4655](https://github.com/unwired-dev/product/issues/4655).
+- **Swift iPad More menu:** it opens over More with the system's width and row height, where the
+  frames (2551:25951, 2551:26721) hang it below
+  ([#4655](https://github.com/unwired-dev/product/issues/4655)). It leaves out Move to…, which the
+  toolbar has, as [#2867](https://github.com/unwired-dev/product/issues/2867) decides, and its
+  shortcut letter.
 - **Swift account pages:** on iPad, Add a Mailbox fills the window, where the frames draw
   a sheet over the Inbox. The IMAP form adds an incoming Username row, and its iPad
   fields are 36pt high in 44pt rows, so that each is a 44pt target. The footers of the

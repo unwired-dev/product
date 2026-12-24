@@ -123,6 +123,7 @@ import Observation
     @Binding var fallback: Bool
     let showsDelete: Bool
     let anchor: UIView
+    @Environment(\.colorScheme) private var scheme
     @State private var busy = false
     @State private var notice: String?
     @State private var confirm = false
@@ -158,9 +159,6 @@ import Observation
               scene.inbox.change(.spam, row.id)
             }.disabled(scene.composer != nil)
           }
-          if UIDevice.current.userInterfaceIdiom == .pad {
-            ReaderMove(scene: scene)
-          }
           if scene.inbox.canRestore(row) {
             let spam = scene.inbox.snapshot?.removed(row) == .spam
             Button(
@@ -176,6 +174,7 @@ import Observation
             ) {
               scene.inbox.change(.trash, row.id)
             }
+            .tint(MailColors(scheme: scheme).destructive)
           }
         }
       }

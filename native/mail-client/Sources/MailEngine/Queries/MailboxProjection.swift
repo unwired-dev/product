@@ -361,7 +361,7 @@ extension MailboxProjection {
   /// Whether the message's own mailbox lets it go to another connection: once copied, it must be
   /// able to go to Trash.
   package func canTransfer(_ row: Row) -> Bool {
-    row.message.draft != true && row.message.inView("INBOX")
+    !row.found && row.message.draft != true && row.message.inView("INBOX")
       && coverage.contains {
         $0.scope == row.id.thread.scope && !$0.cacheOnly && $0.failure == nil && $0.canTrash
       }
