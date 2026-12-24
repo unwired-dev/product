@@ -1489,26 +1489,28 @@ func unsavedTextOutlivesAReplacementThatIsReplaced(refused: Bool) async throws {
 @Test(arguments: [false, true]) @MainActor
 func textThatALockDelayedStaysDiscarded(readWhileLocked: Bool) async throws {
   let windows = WritingWindows()
+  let vault = windows.vault
   let scene = try await windows.write("Checkpointed")
   let composer = try #require(scene.composer)
   try await composer.session.checkpoint()
   composer.edit { $0.body = Draft.paragraphs("Typed") }
-  windows.vault.invalidated = true
-  windows.vault.isCurrent = false
-  let next = DraftRepository(windows.vault)
-  windows.scenes.retire(for: next)
+  let next = DraftRepository(vault)
   if readWhileLocked {
+    vault.invalidated = true
+    vault.isCurrent = false
+    windows.scenes.retire(for: next)
     await #expect(throws: DraftFailure.stale) { try await next.recovered(profile: "personal") }
+    vault.invalidated = false
+    vault.isCurrent = true
   } else {
-    // Let the adoption end while the device is locked.
-    for _ in 0..<100 { await Task.yield() }
+    // The registration is readable again when the refused write returns.
+    vault.journalFailures = [SessionFailure.locked]
+    windows.scenes.retire(for: next)
+    try await waitUntil { vault.journalFailures.isEmpty }
   }
-  windows.vault.invalidated = false
-  windows.vault.isCurrent = true
-  let offered = try await next.recovered(profile: "personal")
-  #expect(offered.map(\.body.text) == ["Typed"])
+  #expect(try await next.recovered(profile: "personal").map(\.body.text) == ["Typed"])
   try await next.discardRecovery(id: composer.draft.id, profile: "personal")
-  let last = DraftRepository(windows.vault)
+  let last = DraftRepository(vault)
   windows.scenes.retire(for: last)
   #expect(try await last.recovered(profile: "personal").isEmpty)
 }
@@ -1519,12 +1521,11 @@ func textThatALockDelayedStaysDiscarded(readWhileLocked: Bool) async throws {
   let id = try #require(first.composer).draft.id
   let second = try await windows.write("Newest", in: id, at: 60_000)
   // Only the older text is refused, before the device unlocks.
-  windows.vault.isCurrent = false
-  windows.vault.refuseNextJournal = true
+  windows.vault.journalFailures = [SessionFailure.locked]
   let next = DraftRepository(windows.vault)
   windows.scenes.retire(for: next)
   #expect(try await next.recovered(profile: "personal").map(\.body.text) == ["Newest"])
-  #expect(!windows.vault.refuseNextJournal)
+  #expect(windows.vault.journalFailures.isEmpty)
   withExtendedLifetime(second) {}
 }
 

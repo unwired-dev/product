@@ -176,7 +176,12 @@ struct Recovery: Codable {
       let token = try await record(edit, base: base)
       previous?[edit.id] = Recovery(version: edit, base: base, token: token)
     } catch {
-      if (vault as? any DeliveryOperations)?.isCurrent == false { return false }
+      // The device can unlock before a write that failed while it was locked returns.
+      if error as? SessionFailure == .locked
+        || (vault as? any DeliveryOperations)?.isCurrent == false
+      {
+        return false
+      }
       await offerCheckpoint(of: base.id)
     }
     return true
