@@ -138,6 +138,109 @@
           "inbox.recovery.announcement", values: ["title": text.title, "detail": text.detail]))
   }
 
+  // #4492: Drafts and the Outbox stand in for the reader, so its message waits unread.
+  @Test(.hangLimit, arguments: [nil, MacOutgoing.Folder.drafts, .outbox])
+  @MainActor func coveredReaderRestartsItsWait(_ folder: MacOutgoing.Folder?) async throws {
+    let window = Window()
+    defer { window.close() }
+    let gmail = Gmail(count: 2)
+    let worker = await gmail.worker()
+    try await worker.refresh()
+    let delay = Duration.seconds(1)
+    let mailbox = InboxConnection(
+      address: "pat@example.org", worker: worker,
+      readOnOpen: ReadOnOpen(presence: AppPresence(active: true), delay: delay) { _ in
+        .afterTwoSeconds
+      }
+    ) {}
+    let outgoing = try window.outgoing()
+    let inbox = try #require(
+      MacInbox(profile: "personal", connections: [mailbox], outgoing: outgoing))
+    let observing = Task { await inbox.observe() }
+    defer { observing.cancel() }
+    try await waitUntil { inbox.model.snapshot != nil }
+    let model = inbox.model
+    let id = try #require(model.snapshot?.rows.first { $0.message.id == "2" }).id
+    func unread(_ message: String) -> Bool? {
+      model.snapshot?.rows.first { $0.message.id == message }?.message.unread
+    }
+    func cover() {
+      if folder == .drafts { inbox.run(.drafts) } else { outgoing.folder = folder }
+    }
+    var shown = ContinuousClock.now
+    model.select(id)
+    try await waitUntil { model.body != nil }
+    if folder != nil {
+      cover()
+      // The fixed sleep only shows that nothing changes.
+      try await Task.sleep(for: delay * 1.5)
+      #expect(unread("2") == true && model.snapshot?.pending == 0)
+      #expect(await gmail.requests == 0)
+      // The list behind the folder still follows its mailbox.
+      model.change(.toggleRead, try #require(model.snapshot?.rows.first { $0.id != id }).id)
+      try await waitUntil { !model.saving && unread("1") == false }
+      #expect(unread("2") == true)
+      #expect(await gmail.requests == 1)
+      shown = .now
+      inbox.run(.allInboxes)
+      #expect(inbox.model === model && model.selection == id)
+    }
+    try await waitUntil { unread("2") == false && model.snapshot?.pending == 0 }
+    #expect(ContinuousClock.now - shown >= delay)
+    try await waitUntil { await !gmail.state("2").contains("UNREAD") }
+    let requests = await gmail.requests
+    #expect(requests == (folder == nil ? 1 : 2))
+    // The same opening marks once, so Mark as Unread stands after another visit.
+    model.change(.toggleRead, id)
+    try await waitUntil { !model.saving && unread("2") == true }
+    cover()
+    inbox.run(.allInboxes)
+    try await Task.sleep(for: delay * 1.5)
+    #expect(unread("2") == true)
+    #expect(await gmail.state("2").contains("UNREAD"))
+    #expect(await gmail.requests == requests + 1)
+  }
+
+  // A message still loading when the folder covers it stays unread, also when the window then goes
+  // to another view instead of returning to it.
+  @Test(.hangLimit, arguments: [true, false])
+  @MainActor func readerLoadedUnderAFolderMarksOnlyOnReturn(returns: Bool) async throws {
+    let window = Window()
+    defer { window.close() }
+    let gmail = Gmail(count: 1)
+    let worker = await gmail.worker()
+    try await worker.refresh()
+    let mailbox = InboxConnection(
+      address: "pat@example.org", worker: worker, readOnOpen: .immediately
+    ) {}
+    let inbox = try #require(
+      MacInbox(profile: "personal", connections: [mailbox], outgoing: try window.outgoing()))
+    let observing = Task { await inbox.observe() }
+    defer { observing.cancel() }
+    try await waitUntil { inbox.model.snapshot != nil }
+    let model = inbox.model
+    let (gate, release) = AsyncStream.makeStream(of: Void.self)
+    defer { release.finish() }
+    await gmail.beforeReply { for await _ in gate { break } }
+    model.select(try #require(model.snapshot?.rows.first).id)
+    try await waitUntil { await gmail.bodyRequests > 0 }
+    inbox.run(.drafts)
+    release.finish()
+    try await waitUntil { model.body != nil }
+    // The fixed sleeps only show that nothing changes.
+    try await Task.sleep(for: .milliseconds(300))
+    #expect(await gmail.requests == 0)
+    if returns {
+      inbox.run(.allInboxes)
+      try await waitUntil { await !gmail.state("1").contains("UNREAD") }
+    } else {
+      inbox.choose(mailbox.id)
+      #expect(inbox.model !== model && !inbox.model.readerCovered)
+      try await Task.sleep(for: .milliseconds(300))
+      #expect(await gmail.requests == 0)
+    }
+  }
+
   @Test @MainActor func macDraftsShowOverdueRemindersBeforeUpcomingOnes() async throws {
     let window = Window()
     defer { window.close() }

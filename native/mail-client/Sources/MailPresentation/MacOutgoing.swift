@@ -30,7 +30,15 @@
     var draftBadge: Int { warnings.count }
     private(set) var entries = [OutboxEntry]()
     var outboxEmptied: (() -> Void)?
-    var folder: Folder? { didSet { if folder != oldValue { selection = nil } } }
+    /// Told whether a folder now stands in for the reader.
+    var coversReader: ((Bool) -> Void)?
+    var folder: Folder? {
+      didSet {
+        guard folder != oldValue else { return }
+        selection = nil
+        coversReader?(folder != nil)
+      }
+    }
     var selection: Draft.ID?
     private(set) var refused: (entry: OutboxEntry, action: Action)?
     private(set) var working = Set<Draft.ID>()
@@ -80,8 +88,9 @@
         entries = pending
         if let refused, !pending.contains(refused.entry) { self.refused = nil }
         if pending.isEmpty && folder == .outbox && !runtime.outbox.retrying {
-          folder = nil
+          // The window leaves its view first, so the reader it had does not come back meanwhile.
           outboxEmptied?()
+          folder = nil
         }
         failed = false
       } catch {
