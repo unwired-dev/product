@@ -1059,16 +1059,17 @@ decides for what cannot be customized in a provided control:
 - **Alert cards:** the system's two-button alert has leading text and Cancel beside
   the action, on a card about 260pt wide on the Mac and 320pt on iPhone and iPad.
   The frames, such as Remove Profile (467:56241, 469:23549), center the text and
-  stack the buttons. No API changes the card. On iPhone and iPad the system centers
-  the alert in the safe area and the frames in the whole screen, so the app's sits
-  14pt lower on a 402×874 iPhone and 6pt lower on a 1210×834 iPad, as against
-  Unavailable link, generic (1230:4, 1230:200;
-  [#4396](https://github.com/unwired-dev/product/issues/4396)). The owner approved the system's
+  stack the buttons. No API changes the card. The owner approved the system's
   card and the iPhone and iPad From menu's system greys below on 2026-12-20. Their frames are on the
   Review pages for
   [macOS](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3448-740),
   [iPadOS](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3452-152135) and
   [iOS](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3452-144628).
+- **iPhone and iPad alert placement:** the system centers an alert in the safe area; the
+  frames center it on the whole screen. Against Unavailable link, generic (1230:4,
+  1230:200), the app's alert sits 14pt lower on a 402×874 iPhone and 6pt lower on a
+  1210×834 iPad. No API moves it
+  ([#4396](https://github.com/unwired-dev/product/issues/4396)).
 - **Swift Mark as Read menus:** the owner [approved the native presentation](https://github.com/unwired-dev/product/issues/4443#issuecomment-7891470990)
   in Light and Dark on 2026-12-20. The choice order, wording, descriptions and
   selected check follow the frames on all three platforms.
