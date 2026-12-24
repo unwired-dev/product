@@ -243,9 +243,16 @@ struct Recovery: Codable {
   }
 
   public func recovered(profile: String) async throws -> [Draft] {
-    // A Discard that waits for another one still has its record here.
-    _ = await Self.discarding[vault.accountID]?.result
-    return try await offers(profile: profile)
+    // A Discard keeps its record here until its turn, so read again after each one that started.
+    var waited: Task<Void, any Error>?
+    while true {
+      let drafts = try await offers(profile: profile)
+      guard let pending = Self.discarding[vault.accountID], pending != waited else {
+        return drafts
+      }
+      _ = await pending.result
+      waited = pending
+    }
   }
 
   private func offers(profile: String) async throws -> [Draft] {

@@ -656,16 +656,22 @@ func discardedRecoveryKeepsAnEmptyDraftOpenInAnotherWindow(otherProcess: Bool) a
   let repository = DraftRepository(vault, automaticSync: false)
   #expect(try await repository.recovered(profile: "personal").count == 2)
   var queued: Task<Void, any Error>?
-  var offered: Task<[Draft], any Error>?
+  var offered = [Task<[Draft], any Error>]()
   vault.beforeForget = {
+    // Ask before and after the second Discard starts to wait for this one.
+    offered.append(Task { try await repository.recovered(profile: "personal") })
+    for _ in 0..<100 { await Task.yield() }
     queued = Task { try await repository.discardRecovery(id: drafts[1].id, profile: "personal") }
     await Task.yield()
-    offered = Task { try await repository.recovered(profile: "personal") }
+    offered.append(Task { try await repository.recovered(profile: "personal") })
     for _ in 0..<100 { await Task.yield() }
+    // Hold the second Discard before it takes its record.
+    vault.beforeRead = { for _ in 0..<100 { await Task.yield() } }
   }
   try await repository.discardRecovery(id: drafts[0].id, profile: "personal")
   try await #require(queued).value
-  #expect(try await #require(offered).value.isEmpty)
+  #expect(offered.count == 2)
+  for answer in offered { #expect(try await answer.value.isEmpty) }
 }
 
 @Test @MainActor func discardedRecoveryKeepsAnotherDevicesVersion() async throws {
