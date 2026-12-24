@@ -104,11 +104,16 @@ struct Pending: Codable, Equatable, Sendable {
   var retryFrom: Int?
   var refused: Bool?
   var quiet: Bool?
+  // The person has asked for this quiet read too, so a refusal does not end it. It is then no
+  // longer `quiet`, because the TypeScript client drops this field and announces a refusal.
+  var claimed: Bool?
   // The queued change this one reverses. It leaves the queue with a change that never happened.
   var undoes: UUID?
   // Move to Inbox from Trash, which unlike an Undo leaves mail that has since left Trash.
   var direct: Bool?
   var count: Int { attempts.count - (retryFrom ?? 0) }
+  /// The person's own repeat follows a claimed read and reports its refusal.
+  var silent: Bool { quiet == true || claimed == true }
 }
 
 struct InboxState: Codable, Sendable {
@@ -314,6 +319,14 @@ actor ActionQueue {
     let key = [worker.scope.account.id, worker.scope.connection.id.rawValue]
     let line = lines[key] ?? WaitLine()
     lines[key] = line
-    try await line.run { try await worker.dispatch(recovery) }
+    try await line.run {
+      do { return try await worker.dispatch(recovery) } catch is MailboxWorker.Withdrawn {}
+      // The rest of the queue is still to send. The moves to other connections had their attempt.
+      while true {
+        do { return try await worker.dispatch(nil, transfers: false) } catch is MailboxWorker
+          .Withdrawn
+        {}
+      }
+    }
   }
 }

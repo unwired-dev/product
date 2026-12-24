@@ -242,10 +242,13 @@ extension RegistrationStore {
   }
 
   // A message's label change. This file writes the body, so only label identifiers cross from
-  // TypeScript.
+  // TypeScript. Given the operation gate it holds, the change releases it like a read, so the next
+  // change is saved while Gmail answers. `permitted` then says whether its owner still has the
+  // mailbox once the token has renewed.
   func gmailModify(
     message: String, add: [String], remove: [String], connection: String, address: String,
-    generation: String
+    generation: String, permitted: @escaping @MainActor () -> Bool = { true },
+    gate: RegistrationOperationGate? = nil
   ) async throws -> [String: Any] {
     func valid(_ value: String, _ pattern: String) -> Bool {
       value.range(of: pattern, options: .regularExpression) != nil
@@ -259,14 +262,16 @@ extension RegistrationStore {
       "addLabelIds": add, "removeLabelIds": remove,
     ])
     return try await gmail(
-      url: url, body: body, connection: connection, address: address, generation: generation)
+      url: url, body: body, connection: connection, address: address, generation: generation,
+      permitted: permitted, gate: gate)
   }
 
   // A message another connection moved here, imported byte for byte into the labels it arrives
   // under: its folder, and UNREAD or STARRED. Gmail's date comes from the Date header, its spam
   // classifier and Calendar never see it, and nothing is sent.
   func gmailImport(
-    message: Data, labels: [String], connection: String, address: String, generation: String
+    message: Data, labels: [String], connection: String, address: String, generation: String,
+    permitted: @escaping @MainActor () -> Bool = { true }, gate: RegistrationOperationGate? = nil
   ) async throws -> [String: Any] {
     guard !message.isEmpty, message.count <= 40 * 1024 * 1024, (1...3).contains(labels.count),
       labels.allSatisfy({
@@ -286,7 +291,8 @@ extension RegistrationStore {
     body.append(Data("\r\n--\(boundary)--\r\n".utf8))
     return try await gmail(
       url: url, body: body, contentType: "multipart/related; boundary=" + boundary,
-      connection: connection, address: address, generation: generation)
+      connection: connection, address: address, generation: generation, permitted: permitted,
+      gate: gate)
   }
 
   // A new user label that Gmail lists and shows on messages. This file writes the body, so only
@@ -446,7 +452,7 @@ extension RegistrationStore {
     }
     try Task.checkCancellation()
     guard identity.subject == mailbox.subject else { throw RegistrationError.gmailUnavailable }
-    guard current() else { throw PrivateInboxError.mailboxInvalidated }
+    guard current(), sending || permitted() else { throw PrivateInboxError.mailboxInvalidated }
     // Keep a renewed access token unless the connection changed while it was renewed.
     if identity.credential != credential, var latest = try load(),
       latest.connection(id)?.credential == credential
@@ -463,6 +469,10 @@ extension RegistrationStore {
       guard current() else { throw PrivateInboxError.mailboxInvalidated }
       guard permitted(), deliveryAllowed() else { throw RegistrationError.unavailable }
     }
+    // A provider write releases the gate, so its owner can lose the mailbox until the request starts.
+    let allowed: @MainActor @Sendable () -> Bool = { [self] in
+      current() && permitted() && (!sending || deliveryAllowed())
+    }
     do {
       let request = {
         try await GmailTransport.$progress.withValue(progress) {
@@ -470,10 +480,7 @@ extension RegistrationStore {
             identity, url: url, body: body, contentType: contentType, method: method)
         }
       }
-      if sending {
-        let allowed: @MainActor @Sendable () -> Bool = { [self] in
-          current() && permitted() && deliveryAllowed()
-        }
+      if body != nil {
         (status, data) = try await GmailTransport.$submissionAllowed.withValue(allowed) {
           try await outside(gate, request)
         }
@@ -485,6 +492,8 @@ extension RegistrationStore {
       throw RegistrationError.unavailable
     } catch  where sending {
       throw PrivateInboxError.deliveryUnknown
+    } catch RegistrationError.unavailable where body != nil && !allowed() {
+      throw PrivateInboxError.mailboxInvalidated
     } catch is GmailRequestInterrupted {
       throw RegistrationError.unavailable
     }

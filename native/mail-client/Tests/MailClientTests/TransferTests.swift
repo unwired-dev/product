@@ -300,7 +300,9 @@ func movesUndoFindsTheRemovedDevice(sent: Bool, betweenReads: Bool) async throws
   _ = try await window.move(to: try #require(targets.first { $0.folder == "Saved" }))
   _ = try await window.reconnect()
   #expect(await gmail.state("1").contains("TRASH"))
-  #expect(try await window.undo().changed == 1)
+  let undone = try await window.undo()
+  #expect(undone.changed == 1)
+  #expect(await window.send(undone).isEmpty)
   #expect(await icloud.moved == ["4 Saved -> Bin"])
 }
 
@@ -510,6 +512,53 @@ func anotherConnectionAloneDoesNotOfferMove() async throws {
   #expect(await source.savedInbox().coverage.blocked)
   try await source.recover(id, .discard)
   #expect(try await source.read().1.projected.contains { $0.id == "1" })
+}
+
+// Undo can take another change out of the queue while it is prepared. The move had its attempt.
+@Test(.hangLimit) func anUndoneChangeCostsAWaitingMoveOneAttempt() async throws {
+  let account = UUID().uuidString
+  let gmail = Gmail(count: 2, account: account)
+  await gmail.supplyRaw("1", original)
+  let source = await gmail.worker()
+  try await source.refresh()
+  let inbox = try await source.open(profile: "personal")
+  var updates = inbox.snapshots.makeAsyncIterator()
+  let rows = try #require(await updates.next()?.rows)
+  let first = try #require(rows.first { $0.message.id == "1" })
+  let second = try #require(rows.first { $0.message.id == "2" })
+  // No queue can find this destination.
+  let target = MailboxWorker(
+    mailbox: IMAPFixture(account: account), profile: "personal", transferPeer: false)
+  try await target.refresh()
+  _ = try await source.transfer(first, in: inbox, to: target, folder: "Saved")
+  let undo = try #require(try await source.organize(.spam, second, in: inbox))
+  let check = Gate()
+  defer { check.open() }
+  await gmail.duringMetadata { try? await check.hold() }
+  let sending = Task { try await source.reconnect() }
+  await check.entered()
+  try await source.undo(undo, in: inbox)
+  check.open()
+  try await sending.value
+  #expect(try await source.read().1.transfers?.map(\.attempts) == [1])
+  #expect(await gmail.requests == 0)
+}
+
+// A cancelled drain ends the move, also once it has sent the message's own change.
+@Test func aCancelledDrainEndsTheMove() async throws {
+  let gmail = Gmail(count: 2)
+  let source = await gmail.worker()
+  try await source.refresh()
+  let inbox = try await source.open(profile: "personal")
+  var updates = inbox.snapshots.makeAsyncIterator()
+  let rows = try #require(await updates.next()?.rows)
+  let first = try #require(rows.first { $0.message.id == "1" })
+  let second = try #require(rows.first { $0.message.id == "2" })
+  try await source.organize(.star, first, in: inbox)
+  try await source.organize(.star, second, in: inbox)
+  await gmail.beforeReply { [gmail] in await gmail.failRequests(.cancelled) }
+  await #expect(throws: MailboxFailure.cancelled) { try await source.sendChange(to: first) }
+  #expect(await gmail.effects == 1)
 }
 
 // A search row of a message in the Inbox that the cached Inbox does not list yet can move.
@@ -945,6 +994,177 @@ private func gmailDestination(account: String) async throws -> (Gmail, MailboxWo
     #expect(try await !source.read().1.projected.contains { $0.id == row.message.id })
   }
 #endif
+
+// Another window reads the message and marks it unread while its move waits. The move then fails,
+// and the message that returns is not read again.
+@Test(.hangLimit) @MainActor func aFailedMoveKeepsAnotherWindowsMarkAsUnread() async throws {
+  let (gmail, source, _, target) = try await connections()
+  let (inbox, row) = try await firstRow(source)
+  let presence = AppPresence(active: false)
+  let model = InboxModel(
+    workers: [source],
+    readOnOpen: ReadOnOpen(presence: presence, delay: .milliseconds(1)) { _ in .afterTwoSeconds },
+    peers: [source, target])
+  let observing = Task { await model.observe(profile: "personal") }
+  defer { observing.cancel() }
+  try await waitUntil { model.snapshot?.rows.count == 1 }
+  let id = try #require(model.snapshot?.rows.first).id
+  model.select(id)
+  let write = Gate()
+  defer { write.open() }
+  await gmail.duringWrite { try? await write.hold() }
+  await gmail.failWrites(5)
+  try await source.organize(.star, row, in: inbox)
+  let sending = Task { try await source.reconnect() }
+  await write.entered()
+  try await waitUntil { model.body != nil && model.snapshot?.pending == 1 }
+  let saved = try #require(await model.moveTargets(for: id).first { $0.folder == "Saved" })
+  model.move(id, to: saved)
+  #expect(model.selection == nil)
+  // This window need not see the message read in between.
+  try await source.organize(.read, row, in: inbox)
+  try await source.organize(.unread, row, in: inbox)
+  try await waitUntil { model.snapshot?.pending == 3 }
+  write.open()
+  await #expect(throws: MailboxFailure.unavailable) { try await sending.value }
+  try await waitUntil { !model.saving && model.selection == id && model.body != nil }
+  #expect(model.actionFailed)
+  presence.update(true)
+  // The fixed sleep only shows that no read follows.
+  try await Task.sleep(for: .milliseconds(200))
+  #expect(model.selected?.message.unread == true)
+  await source.close(inbox)
+}
+
+#if os(macOS)
+  // The picker's folders are withdrawn with the row's other commands, and return with them.
+  @Test(.hangLimit) @MainActor func aWithdrawnRowOffersNoOtherConnection() async throws {
+    let account = UUID().uuidString
+    let gmail = Gmail(count: 2, account: account)
+    await gmail.find([])
+    await gmail.change(["1"], to: ["INBOX"], event: "labelsRemoved")
+    let source = await gmail.worker()
+    try await source.refresh()
+    let target = MailboxWorker(mailbox: IMAPFixture(account: account), profile: "personal")
+    try await target.refresh()
+    let mac = try #require(
+      MacInbox(
+        profile: "personal",
+        connections: [
+          InboxConnection(address: "pat@gmail.com", worker: source) {},
+          InboxConnection(address: "pat@icloud.com", worker: target) {},
+        ]))
+    mac.search("is:unread")
+    let observing = Task { await mac.observe() }
+    defer { observing.cancel() }
+    let model = mac.model
+    try await waitUntil { model.snapshot?.rows.isEmpty == false }
+    #expect(await model.reveal("1", thread: false, in: source.scope, since: model.selections))
+    let id = try #require(mac.selectedID)
+    #expect(model.snapshot?.rows.contains { $0.id == id } == false)
+    await mac.loadMoveTargets(for: id)
+    #expect(!mac.moveTargets(for: id).isEmpty)
+    let inbox = try await source.open(profile: "personal")
+    var updates = inbox.snapshots.makeAsyncIterator()
+    let other = try #require(await updates.next()?.rows.first { $0.message.id == "2" })
+    await gmail.duringCommit { [gmail] in await gmail.failReads(true) }
+    try await source.organize(.star, other, in: inbox)
+    try await waitUntil { model.selected?.found == true }
+    #expect(mac.moveTargets(for: id).isEmpty)
+    await gmail.failReads(false)
+    await model.window?.settleActions(in: source.scope)
+    try await waitUntil { model.selected?.found == false }
+    #expect(!mac.moveTargets(for: id).isEmpty)
+    await source.close(inbox)
+  }
+#endif
+
+// The move copies the message only once its own change is sent.
+@Test(.hangLimit) @MainActor func moveWaitsForTheMessagesOwnChange() async throws {
+  let (gmail, source, icloud, target) = try await connections()
+  let model = InboxModel(workers: [source], peers: [source, target])
+  let observing = Task { await model.observe(profile: "personal") }
+  defer { observing.cancel() }
+  try await waitUntil { model.snapshot?.rows.count == 1 }
+  let id = try #require(model.snapshot?.rows.first).id
+  let write = Gate()
+  defer { write.open() }
+  await gmail.duringWrite { try? await write.hold() }
+  model.change(.toggleRead, id)
+  await write.entered()
+  try await waitUntil { !model.saving && model.snapshot?.pending == 1 }
+  let saved = try #require(await model.moveTargets(for: id).first { $0.folder == "Saved" })
+  model.move(id, to: saved)
+  // The fixed sleep only shows that the move keeps waiting.
+  try await Task.sleep(for: .milliseconds(200))
+  #expect(model.snapshot?.rows.isEmpty == true && model.saving && !model.actionFailed)
+  write.open()
+  try await waitUntil {
+    await gmail.state("1").contains("TRASH") && !model.saving && model.snapshot?.pending == 0
+      && model.canUndo
+  }
+  #expect(!model.actionFailed && model.snapshot?.rows.isEmpty == true)
+  let copy = try #require(await icloud.appended.first)
+  #expect(await icloud.appended.count == 1 && copy.flags == [.seen])
+}
+
+enum Unsent: CaseIterable { case unavailable, otherMessage, overtaken }
+
+// Each attempt counts towards the change's limit, so a move that cannot send it tries only once,
+// also when Gmail answers for another message or a commit overtakes the read of what is unsent.
+@Test(.hangLimit, arguments: Unsent.allCases) @MainActor
+func moveTriesTheMessagesOwnChangeOnce(failure: Unsent) async throws {
+  let (gmail, source, icloud, target) = try await connections()
+  let model = InboxModel(workers: [source], peers: [source, target])
+  let observing = Task { await model.observe(profile: "personal") }
+  defer { observing.cancel() }
+  try await waitUntil { model.snapshot?.rows.count == 1 }
+  let id = try #require(model.snapshot?.rows.first).id
+  await gmail.failWrites(failure == .otherMessage ? 1 : 5)
+  model.change(.toggleRead, id)
+  try await waitUntil { await gmail.requests == 1 && !model.saving }
+  if failure == .otherMessage {
+    let body = #"{"id":"1","threadId":"other","labelIds":[]}"#
+    await gmail.failWrite(GmailReply(status: 200, body: body))
+  } else if failure == .overtaken {
+    let (inbox, row) = try await firstRow(source)
+    await gmail.duringWrite { [gmail] in
+      await gmail.duringRead {
+        do { try await source.organize(.star, row, in: inbox) } catch { Issue.record(error) }
+      }
+    }
+  }
+  let saved = try #require(await model.moveTargets(for: id).first { $0.folder == "Saved" })
+  model.move(id, to: saved)
+  #expect(model.saving)
+  try await waitUntil { !model.saving }
+  #expect(model.actionFailed && model.snapshot?.rows.count == 1)
+  #expect(await gmail.requests == 2)
+  #expect(await icloud.appended.isEmpty)
+}
+
+// Another commit can overtake the read that looks for the message's own change.
+@Test(.hangLimit) @MainActor func moveSurvivesACommitWhileItReadsTheQueue() async throws {
+  let (gmail, source, icloud, target) = try await connections()
+  let (inbox, row) = try await firstRow(source)
+  let model = InboxModel(workers: [source], peers: [source, target])
+  let observing = Task { await model.observe(profile: "personal") }
+  defer { observing.cancel() }
+  try await waitUntil { model.snapshot?.rows.count == 1 }
+  let id = try #require(model.snapshot?.rows.first).id
+  let saved = try #require(await model.moveTargets(for: id).first { $0.folder == "Saved" })
+  await gmail.duringRead {
+    do { try await source.organize(.star, row, in: inbox) } catch { Issue.record(error) }
+  }
+  model.move(id, to: saved)
+  try await waitUntil {
+    await gmail.state("1").contains("TRASH") && !model.saving && model.snapshot?.pending == 0
+      && model.canUndo
+  }
+  #expect(!model.actionFailed && model.snapshot?.rows.isEmpty == true)
+  #expect(await gmail.state("1").contains("STARRED"))
+  #expect(await icloud.appended.count == 1)
+}
 
 #if os(macOS)
   @Test(.hangLimit, arguments: [true, false]) @MainActor

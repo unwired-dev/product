@@ -182,8 +182,8 @@
       // The list behind the folder still follows its mailbox.
       model.change(.toggleRead, try #require(model.snapshot?.rows.first { $0.id != id }).id)
       try await waitUntil { !model.saving && unread("1") == false }
+      try await waitUntil { await gmail.requests == 1 }
       #expect(unread("2") == true)
-      #expect(await gmail.requests == 1)
       shown = .now
       inbox.run(.allInboxes)
       #expect(inbox.model === model && model.selection == id)

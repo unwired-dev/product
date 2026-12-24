@@ -135,8 +135,7 @@ import Observation
     }
 
     private var canDelete: Bool {
-      guard showsDelete, !scene.inbox.readOnly, let row = scene.inbox.selected else { return false }
-      return scene.inbox.snapshot?.canTrash(row) == true
+      showsDelete && scene.inbox.selected.map(scene.inbox.canTrash) == true
     }
 
     @ViewBuilder private var actions: some View {

@@ -694,10 +694,27 @@ a search opens a new coordinator, so the window keeps its latest Undo in one
 [WindowUndo](../../native/mail-client/Sources/MailEngine/Queries/WindowUndo.swift)
 and passes it to each of them. Give another window, mailbox or Profile its own.
 A search cannot make a change until the one before it is saved, or the older one
-could replace the newer one's Undo. Reconnect the affected workers to dispatch
-queued changes and report failures for each connection. Undo reconnects those the
-current list leaves out, as after a search of every mailbox. An Undo given before
-a search replaced the list still runs, and the scene's notices report its failure.
+could replace the newer one's Undo. An Undo given before a search replaced the list
+still runs, and the scene's notices report its failure.
+
+A change has two waits, and only the first holds back the next command:
+
+1. **Saving on this device.** The list shows the change at once through
+   `MailboxProjection.previewing`, over whatever the mailbox publishes meanwhile.
+   Every entry point withdraws its commands. After 300 ms the list says
+   **Saving the change on this device…**. A failed save returns the message, reopens the
+   reader that closed with it unless the person opened another message, and reports the
+   failure. Nothing has reached the provider.
+2. **Sending it.** Once the window shows the saved list, Undo and the other
+   commands return. `SearchCoordinator.send` then reconnects the mailboxes
+   that saved the change, and reports their failures. A later change or Undo queues
+   behind it. Undo takes an IMAP move, or a Gmail or Microsoft Spam or Move to Inbox, that
+   was never attempted out of the queue, and the rest is still sent. The reply can replace the list a command was given on: the mailbox
+   refuses that command as `invalidated` or `conflict`, and the coordinator runs it again
+   on the new list if the message still offers it, also when that list no longer shows the
+   message or a search has closed the list. A refusal returns only its own message.
+   A move to another connection is the exception: it cannot queue behind the message's
+   own unsent change, so its first wait also covers sending that change.
 
 #### Saved history and sync status
 
@@ -1351,12 +1368,21 @@ validate the message, it keeps the selection and offers **Try Again** in place
 of the stale body and actions.
 The automatic read carries the shared document's `quiet` flag, so a refusal is not
 announced and the window keeps its latest Undo. A change the person makes while
-the read is saved and sent waits for it, so the read's commits cannot make that
-change stale. After 2 seconds counts only time with the app active, and returning
-starts it again. While Drafts or the Outbox cover the Mac reader, `MacInbox` sets the model's
+the read is saved waits for it, but not for the provider's reply. If the provider
+then refuses the read, a Mark as Read chosen meanwhile has the mailbox send it once more,
+unless a later change already sets the read state. The queued read saves that choice as
+`claimed` in place of `quiet`, so it also survives a restart. That keeps the Undo of a
+later change, and a second refusal is reported unless the app restarted meanwhile. Both
+count towards the read's five attempts. A read
+refused on its fifth attempt is reported at once and not sent again. The
+TypeScript client drops `claimed`, so there the read is an ordinary Mark as Read, whose
+first refusal is announced.
+After 2 seconds counts only time with the app active, and returning starts it again.
+While Drafts or the Outbox cover the Mac reader, `MacInbox` sets the model's
 `readerCovered`: the list stays observed, but the opening waits and starts over, its delay included,
 when the reader is back. An opening ends once it marks or sees the message read, in any
-window. Selecting the open message again keeps it, so Mark as Unread stands.
+window. Selecting the open message again keeps it, so Mark as Unread stands. A message
+that returns because its change could not be saved is not opened again, so it stays as it is.
 The interactive synthetic pilot follows the choice in Reading for the rest
 of the session. On iPhone and iPad, open Settings from Mailboxes or
 command palette. Design, fixture and performance mailboxes keep their seeded

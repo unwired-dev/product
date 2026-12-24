@@ -85,6 +85,8 @@ import Testing
     let pause = beforeGmail
     beforeGmail = nil
     await pause?()
+    // The real transport checks this as it starts the request.
+    if GmailTransport.submissionAllowed?() == false { throw RegistrationError.unavailable }
     if let gmailFailure { throw gmailFailure }
     return try gmailReply?(url, body) ?? gmailResponse
   }

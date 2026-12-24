@@ -409,6 +409,8 @@
     await #expect(throws: MailboxFailure.invalidated) {
       try await worker.reader(remaining, in: observing)
     }
+    // The window's own attempt is the one that finds the mailbox offline.
+    try await waitUntil { await provider.requests == 1 }
     try await worker.reconnect()
     #expect(await provider.effects == 1)
   }
@@ -805,7 +807,7 @@
     try await waitUntil { inbox.body != nil }
     inbox.archive()
     try await waitUntil { inbox.selection == nil && !inbox.saving }
-    #expect(await !store.state("1").contains("INBOX"))
+    try await waitUntil { await !store.state("1").contains("INBOX") }
 
     let link = "unwired-mail://thread/300?mailbox=\(connection.rawValue)&folder=Archive"
     try await receive(.link(try #require(URL(string: link))), "300")
@@ -815,7 +817,7 @@
     #expect(inbox.snapshot?.canTrash(archived) == true)
     inbox.change(.toggleRead, archived.id)
     try await waitUntil { !inbox.saving && inbox.selected?.message.unread == false }
-    #expect(await !store.state("300").contains("UNREAD"))
+    try await waitUntil { await !store.state("300").contains("UNREAD") }
 
     // Protected storage that becomes unreadable withdraws the open message with the list.
     await store.lock(true)

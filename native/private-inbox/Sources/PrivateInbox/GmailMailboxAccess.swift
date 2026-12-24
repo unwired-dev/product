@@ -110,6 +110,9 @@ public struct MailboxSnapshot: Sendable {
       provider: provider, matching: owner)
   }
 
+  /// Private Sync can give the connection to another Profile while a change has released the gate.
+  private func owned() -> Bool { (try? validate()) != nil }
+
   private func perform<Value>(
     preflight: Bool, _ work: () async throws -> Value
   ) async throws -> Value {
@@ -347,11 +350,12 @@ public struct MailboxSnapshot: Sendable {
       case .modify(let message, let add, let remove):
         result = try await store.gmailModify(
           message: message, add: add, remove: remove,
-          connection: connection, address: owner.address, generation: generation)
+          connection: connection, address: owner.address, generation: generation,
+          permitted: owned, gate: gate)
       case .importMessage(let bytes, let labels):
         result = try await store.gmailImport(
           message: bytes, labels: labels, connection: connection, address: owner.address,
-          generation: generation)
+          generation: generation, permitted: owned, gate: gate)
       }
       guard let status = result["status"] as? Int, let body = result["body"] as? String else {
         throw PrivateInboxError.unavailable
@@ -402,7 +406,8 @@ extension GmailMailboxAccess {
       case .modify(let id, let read, let folder, let categories):
         result = try await store.graphModify(
           message: id, read: read, folder: folder, categories: categories,
-          connection: connection, address: owner.address, generation: generation)
+          connection: connection, address: owner.address, generation: generation,
+          permitted: owned, gate: gate)
       case .category(let change):
         result = try await store.graphChangeCategory(
           change: change, connection: connection,
@@ -410,7 +415,7 @@ extension GmailMailboxAccess {
       case .importMIME(let folder, let message):
         result = try await store.graphImport(
           folder: folder, message: message, connection: connection, address: owner.address,
-          generation: generation)
+          generation: generation, permitted: owned, gate: gate)
       }
       guard let status = result["status"] as? Int, let body = result["body"] as? String else {
         throw PrivateInboxError.unavailable
