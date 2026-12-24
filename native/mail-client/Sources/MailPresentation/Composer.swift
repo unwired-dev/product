@@ -149,6 +149,50 @@ extension String {
   var breakable: String { map(String.init).joined(separator: "\u{200B}") }
 }
 
+/// The text after a field's recipients. `TextField` keeps showing what was typed when the value
+/// changes inside its setter, so it edits a copy, which takes the model's text an update later.
+struct RecipientEntry: View {
+  let name: String
+  let role: Draft.Field
+  let model: ComposerModel
+  let prompt: Text
+  @FocusState.Binding var field: Draft.Field?
+  @State private var text = ""
+  @State private var taken = ""
+  private var entry: String { model.draft[entry: role] }
+
+  var body: some View {
+    TextField(
+      name,
+      text: Binding(
+        get: { text },
+        set: {
+          // The end of editing writes the shown text back, which may be older than the Draft's.
+          guard $0 != text else { return }
+          // Until the view updates, the shown text still starts with what became recipients.
+          let new = $0.hasPrefix(taken) ? String($0.dropFirst(taken.count)) : $0
+          text = $0
+          if model.enter(new, in: role), new.hasSuffix(entry) {
+            taken = String($0.dropLast(entry.count))
+          }
+        }),
+      prompt: prompt
+    )
+    .focused($field, equals: role)
+    .onChange(of: [text, entry], initial: true) {
+      text = entry
+      taken = ""
+    }
+    .onSubmit {
+      // Return ends editing on iPhone and iPad. After an address, the next one may follow.
+      if !entry.isEmpty { field = role }
+      model.enter(entry, in: role, finish: true)
+      // The next key replaces the text on Mac, and waits for the focus on iPhone and iPad.
+      taken = ""
+    }
+  }
+}
+
 /// What the body leads into: the signature, the offer to replace it, and the quoted message.
 struct ComposerSignature: View {
   let model: ComposerModel
@@ -578,14 +622,11 @@ extension ComposerModel.Problem {
         }
         HStack {
           Text(name).foregroundStyle(.secondary)
-          TextField(
-            name, text: Binding(get: { draft[entry: role] }, set: { model.enter($0, in: role) }),
-            prompt: Text("")
+          RecipientEntry(
+            name: name, role: role, model: model, prompt: Text(""), field: $field
           )
-          .focused($field, equals: role)
           .autocorrectionDisabled()
           .textInputAutocapitalization(.never).keyboardType(.emailAddress)
-          .onSubmit { model.enter(draft[entry: role], in: role, finish: true) }
           if role == .to && !model.copies {
             Button(label("ccBcc")) { model.showCopies() }.accessibilityLabel(label("showCcBcc"))
           }

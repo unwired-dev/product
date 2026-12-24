@@ -278,14 +278,19 @@ import UniformTypeIdentifiers
     return compact || expanded ? .full : opening
   }
 
-  func edit(_ change: (inout Draft) throws -> Void) {
-    guard !closed, !busy, !detached, !question else { return }
+  /// Whether the Draft accepted the change.
+  @discardableResult func edit(_ change: (inout Draft) throws -> Void) -> Bool {
+    guard !closed, !busy, !detached, !question else { return false }
     do {
       var next = draft
       try change(&next)
       try apply(next)
       problem = retryHandoff == nil ? nil : .save(.save)
-    } catch { problem = .editor }
+      return true
+    } catch {
+      problem = .editor
+      return false
+    }
   }
 
   private func apply(_ value: Draft) throws {
@@ -295,7 +300,8 @@ import UniformTypeIdentifiers
     try session.edit(next)
   }
 
-  func enter(_ text: String, in field: Draft.Field, finish: Bool = false) {
+  @discardableResult
+  func enter(_ text: String, in field: Draft.Field, finish: Bool = false) -> Bool {
     edit { notices[field] = $0.enter(text, in: field, finish: finish) }
   }
 
