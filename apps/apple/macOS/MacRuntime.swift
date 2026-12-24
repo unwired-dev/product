@@ -88,7 +88,7 @@ import Observation
                 }),
             startupProfile: "personal", places: storage.places, reading: sampleReading,
             writing: sampleWriting,
-            collections: storage)
+            collections: storage, assistance: sampleAssistance)
           // The populated frames show two Saved Searches in Personal.
           if MacInboxFixture.seedsDrafts(for: scopes), let saved = created.collections["personal"],
             (try? await saved.searches())?.isEmpty == true
@@ -475,6 +475,12 @@ import Observation
 #if PILOT_TESTING
   import MailScenarios
 
+  /// One synthetic account shares its Mail Assistance settings, as a signed-in one does.
+  private let sampleAssistance: AssistanceSettings = {
+    let models = DesignAssistance(accountID: MacInboxFixture.personal.scope.account.id)
+    return AssistanceSettings(models, model: models, translation: models)
+  }()
+
   func designConnections(trace: PilotTrace, identifier: String, design: String) async throws
     -> [InboxConnection]
   {
@@ -486,9 +492,6 @@ import Observation
     let directory = URL.applicationSupportDirectory.appending(path: name)
     try await createDirectory(directory)
     var connections = [InboxConnection]()
-    // One synthetic account shares its Mail Assistance settings, as a signed-in one does.
-    let models = DesignAssistance(accountID: MacInboxFixture.personal.scope.account.id)
-    let assistance = AssistanceSettings(models, model: models, translation: models)
     for (index, fixture) in MacInboxFixture.allCases.enumerated() {
       if fixture == .work && design == "empty" { continue }
       let provider = try fixture.provider(
@@ -509,7 +512,7 @@ import Observation
           profile: fixture.rawValue, readsOpenedViews: false)
         : MailboxWorker(mailbox: store, profile: fixture.rawValue, readsOpenedViews: false)
       connections.append(
-        InboxConnection(address: fixture.address, worker: worker, assistance: assistance) {
+        InboxConnection(address: fixture.address, worker: worker, assistance: sampleAssistance) {
           await store.reconnect()
           try? await worker.reconnect()
         })
@@ -528,7 +531,7 @@ import Observation
         let worker = MailboxWorker(mailbox: mailbox, profile: fixture.rawValue)
         try await worker.refresh()
         connections.append(
-          InboxConnection(address: icloud.address, worker: worker, assistance: assistance) {
+          InboxConnection(address: icloud.address, worker: worker, assistance: sampleAssistance) {
             try? await worker.refresh()
             try? await worker.reconnect()
           })

@@ -417,9 +417,15 @@ and [hosted Keychain check](../../native/private-inbox/integration/SyncTests.swi
 are separate from [physical qualification](../assistance-qualification.md).
 On iPhone and iPad the [Writing tools menu](../../native/mail-client/Sources/MailPresentation/WritingTools.swift)
 and [slash menu](../../native/mail-client/Sources/MailPresentation/SlashMenu.swift)
-use the same commands. The session keeps the original range and retry input
-until the request ends. The [card](../../native/mail-client/Sources/MailPresentation/DraftReview.swift)
-shares the Draft's scroll view. Changing languages keeps the range, and each
+use the same commands. On the Mac the format bar's
+[menu](../../native/mail-client/Sources/MailPresentation/MacWritingTools.swift) is an
+`NSMenu` of those commands with a **Translate To** submenu, and Generate a Draft
+opens an `NSPopover` below the button. The session keeps the original range and retry input
+until the request ends. The [iPhone and iPad card](../../native/mail-client/Sources/MailPresentation/DraftReview.swift)
+and the [Mac card](../../native/mail-client/Sources/MailPresentation/MacDraftReview.swift)
+share the Draft's scroll view, text and actions. Changing languages on iPhone and iPad keeps
+the range. On the Mac, each choice in **Translate To** captures the current selection, and Try
+Again reuses the range of the request that failed. Each
 phase gets a new identity so an earlier button cannot accept a later result.
 Keep both maintained hosts, their TypeScript assistance and translation stores,
 Draft detail checks, bridge, corpus and tests for comparison and rollback through
@@ -1549,7 +1555,6 @@ Command Palette or ⌘F closes the Draft first, with the same question as a mail
 The menus, Command Palette, More menu and Keyboard Shortcuts sheet list only
 supported commands. [#4369](https://github.com/unwired-dev/product/issues/4369),
 [#4370](https://github.com/unwired-dev/product/issues/4370),
-[#4439](https://github.com/unwired-dev/product/issues/4439),
 [#4380](https://github.com/unwired-dev/product/issues/4380) and
 [#4436](https://github.com/unwired-dev/product/issues/4436) track what the approved
 frames show beyond them in the composer, Settings, message commands and Drafts.
