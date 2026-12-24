@@ -40,6 +40,7 @@ final class PilotSlashMenuTests: XCTestCase {
     }
 
     func rotate(_ orientation: UIDeviceOrientation) {
+      let height = menu.frame.height
       XCUIDevice.shared.orientation = orientation
       // The keyboard follows the rotation and resizes the menu again.
       var frame = CGRect.null
@@ -47,6 +48,7 @@ final class PilotSlashMenuTests: XCTestCase {
         frame = menu.frame
         Thread.sleep(forTimeInterval: 1)
       }
+      XCTAssertNotEqual(menu.frame.height, height, "The rotation did not resize the menu")
     }
 
     let labels = [
