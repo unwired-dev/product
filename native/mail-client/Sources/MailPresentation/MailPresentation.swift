@@ -64,7 +64,9 @@ import Observation
 
     // From the command until the mailbox has saved it. A search meanwhile must not make a second
     // change, which the first would then replace.
-    fileprivate var changing = false
+    fileprivate var changing = false { didSet { if !changing { finished?() } } }
+    // Set by the list on screen, which may not be the one that made the change.
+    @ObservationIgnored fileprivate var finished: (() -> Void)?
 
     @ObservationIgnored private var checks = 0
 
@@ -287,6 +289,8 @@ import Observation
     do {
       guard let account = workers.first?.scope.account else { throw MailboxFailure.unavailable }
       let eligible = try await preferences?.visibleInboxes(workers, profile: profile) ?? workers
+      // The mailbox can have locked or lost its access since the last list showed.
+      if !saving { await last.check() }
       try Task.checkCancellation()
       if eligible.isEmpty {
         snapshot = MailboxProjection()
@@ -302,6 +306,7 @@ import Observation
       return
     }
     window = coordinator
+    last.finished = { [weak self] in self?.readOpened() }
     // Another query or set of Pins reads the view again only from saved mail.
     let automatic = automatic || view == opened
     opened = view

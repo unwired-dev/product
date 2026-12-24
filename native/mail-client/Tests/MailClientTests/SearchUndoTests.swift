@@ -231,6 +231,48 @@ import Testing
       #expect(ids(inbox) == ["2"])
     }
 
+    // The save fails, so nothing updates the new list to start the read.
+    @Test func aFailedUndoLetsTheNewListMarkItsMessageRead() async throws {
+      let worker = try await mailbox().worker
+      let inbox = try open(
+        InboxConnection(address: "home@example.org", worker: worker, readOnOpen: .immediately) {})
+      let watch = Watch(inbox)
+      try await archive("1", in: inbox)
+      try await watch.search("lena")
+      let save = await holdNextSave()
+      defer { save.open() }
+      inbox.run(.undo)
+      await save.entered()
+      try await watch.search("")
+      inbox.model.select(inbox.model.snapshot?.rows.first?.id)
+      try await waitUntil { inbox.model.body != nil }
+      // Lets the read become due, so that it waits for the Undo.
+      try await Task.sleep(for: .milliseconds(100))
+      #expect(await gmail.state("2").contains("UNREAD"))
+      await gmail.failCommit()
+      save.open()
+      try await waitUntil { await !gmail.state("2").contains("UNREAD") }
+      #expect(inbox.model.actionFailed)
+    }
+
+    @Test func undoWaitsForItsCheckWhenASearchOpens() async throws {
+      let inbox = try open(try await mailbox())
+      let watch = Watch(inbox)
+      try await archive("2", in: inbox)
+      let read = Gate()
+      defer { read.open() }
+      await gmail.beforeRead { try? await read.hold() }
+      await gmail.useCache(true)
+      let search = Task { try await watch.search("lena") }
+      await read.entered()
+      #expect(inbox.showsToast && !inbox.allows(.undo))
+      try await Task.sleep(for: .milliseconds(100))
+      #expect(!inbox.allows(.undo))
+      read.open()
+      try await search.value
+      #expect(!inbox.showsToast && !inbox.allows(.undo))
+    }
+
     @Test func aSlowCheckOfTheFirstArchiveKeepsTheSecondsUndo() async throws {
       let home = try await mailbox().worker
       let last = InboxModel.LastChange()
