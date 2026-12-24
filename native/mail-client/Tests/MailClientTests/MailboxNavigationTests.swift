@@ -34,7 +34,8 @@
     }
 
     @Test func inboxHeadingNamesItsOldestUpdate() async throws {
-      let workers = [await Gmail(count: 1).worker(), await Gmail(count: 1).worker()]
+      let store = Gmail(count: 1)
+      let workers = [await store.worker(), await Gmail(count: 1).worker()]
       let mobile = scene(workers)
       mobile.navigate(.list(.allInboxes))
       let watch = Task { await mobile.observe() }
@@ -48,6 +49,14 @@
       try await waitUntil { mobile.updatedAt != nil }
       let first = try #require(await workers[0].savedInbox().coverage.synchronizedAt)
       #expect(mobile.updatedAt == first)
+      // A failed refresh keeps the saved time but not the claim of being up to date.
+      await store.failRequests(.unavailable)
+      try? await workers[0].refresh(allowBackfill: { false })
+      try await waitUntil { mobile.updatedAt == nil }
+      #expect(mobile.inbox.snapshot?.coverage.allSatisfy { $0.synchronizedAt != nil } == true)
+      await store.failRequests(nil)
+      try await workers[0].refresh(allowBackfill: { false })
+      try await waitUntil { mobile.updatedAt != nil }
       mobile.navigate(.list(.mailbox(workers[0].scope, folder: "Label_2")))
       #expect(mobile.updatedAt == nil)
     }
