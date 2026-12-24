@@ -337,6 +337,11 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
         .alert(scene.catalog.text("message.openFailed"), isPresented: $scene.failure) {
           Button(scene.catalog.text("common.ok")) {}
         }
+        .alert(scene.catalog.text("message.forwardFailed"), isPresented: $scene.forwardRefused) {
+          Button(scene.catalog.text("common.ok")) {}
+        } message: {
+          Text(scene.catalog.text("message.forwardFailedDetail"))
+        }
         .writingFailure(scene, cover: false)
         .commandsOverlay(scene, sheet: false)
         .environment(scene)
