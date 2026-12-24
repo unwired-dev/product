@@ -345,6 +345,19 @@ extension MailboxWorker {
   // Reads its messages' bytes and, once a copy is made, can move the source to its own Trash.
   func sendsCopies() -> Bool { readsSource && moves(published?.imap).trash }
 
+  /// A move to another connection cannot queue behind the message's own change, so that is sent
+  /// first. If it stays unsent, `transfer` refuses the move.
+  func sendChange(to row: Row) async throws {
+    let state = try await read().1
+    guard
+      state.pending?.contains(where: { $0.message.id == row.message.id }) == true
+        || state.imap?.pending?.contains(where: { $0.message.id == row.message.id }) == true
+    else { return }
+    do { try await reconnect() } catch MailboxFailure.deviceRevoked {
+      throw MailboxFailure.deviceRevoked
+    } catch {}
+  }
+
   public func transfer(
     _ row: Row, in inbox: Inbox, to target: MailboxWorker, folder: String
   ) async throws -> UUID {

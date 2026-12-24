@@ -1,5 +1,6 @@
 import Foundation
 import MailDomain
+import Synchronization
 import Testing
 
 @testable import MailEngine
@@ -79,6 +80,37 @@ import Testing
     #expect(try !row("1", in: model).message.unread && model.unread == 2)
   }
 
+  // Spam and Not Spam change the whole Thread, so none of it stays behind until the save.
+  @Test func savingShowsSpamForTheWholeThread() async throws {
+    await gmail.groupThreads()
+    let (model, observing) = try await open()
+    defer { observing.cancel() }
+    let save = await holdSave()
+    defer { save.open() }
+    model.change(.spam, try row("2", in: model).id)
+    #expect(ids(model) == [])
+    await save.entered()
+    await gmail.failCommit()
+    save.open()
+    try await waitUntil { ids(model) == ["3", "2", "1"] && !model.saving && model.actionFailed }
+  }
+
+  // The new list reads saved mail only, so nothing else sends the change.
+  @Test func aSearchDuringTheSaveStillSendsTheChange() async throws {
+    let (model, observing) = try await open()
+    let save = await holdSave()
+    defer { save.open() }
+    model.change(.archive, try row("1", in: model).id)
+    await save.entered()
+    observing.cancel()
+    let searching = Task { await model.observe(profile: "personal", query: "is:unread") }
+    defer { searching.cancel() }
+    try await waitUntil { model.loadedQuery == "is:unread" }
+    save.open()
+    try await waitUntil { await !gmail.state("1").contains("INBOX") && model.canUndo }
+    #expect(await gmail.requests == 1)
+  }
+
   @Test func undoDoesNotWaitForTheReply() async throws {
     let (model, observing) = try await open()
     defer { observing.cancel() }
@@ -97,7 +129,8 @@ import Testing
     #expect(ids(model) == ["3", "2", "1"] && !model.actionFailed && !model.canUndo)
   }
 
-  // A search lists rows at one saved revision, which the first reply replaces.
+  // A search lists rows at one saved revision, which the first reply replaces. `replying` lets
+  // that reply arrive while the second change is being saved.
   @Test(arguments: ["", "is:unread"], [false, true])
   func aSecondArchiveDuringTheReplyRunsOnce(query: String, replying: Bool) async throws {
     let (model, observing) = try await open(query: query)
@@ -108,10 +141,18 @@ import Testing
     model.change(.archive, try row("1", in: model).id)
     await write.entered()
     try await waitUntil { model.canArchive(second) }
-    if replying { write.open() }
+    let save = Gate()
+    defer { save.open() }
+    if replying { await gmail.duringCommit { try? await save.hold() } }
     model.change(.archive, second.id)
     #expect(ids(model) == ["3"])
-    if !replying {
+    if replying {
+      await save.entered()
+      write.open()
+      try await waitUntil { await gmail.effects == 1 && model.snapshot?.pending == 0 }
+      #expect(model.saving)
+      save.open()
+    } else {
       try await waitUntil { model.canUndo && model.snapshot?.pending == 2 }
       #expect(await gmail.effects == 0)
       write.open()
@@ -121,10 +162,59 @@ import Testing
     #expect(await !gmail.state("1").contains("INBOX"))
     #expect(await !gmail.state("2").contains("INBOX"))
     #expect(ids(model) == ["3"] && !model.actionFailed)
+    #expect(await gmail.requests == 2)
     // Undo belongs to the second.
     model.restore()
     try await waitUntil { await gmail.state("2").contains("INBOX") && ids(model) == ["3", "2"] }
     #expect(await !gmail.state("1").contains("INBOX"))
+  }
+
+  // Spam reads the whole Thread before it saves. The first reply can arrive during that read.
+  // Without a model, nothing but the command reads the mailbox meanwhile.
+  @Test func aReplyDuringTheThreadReadKeepsTheSpam() async throws {
+    let worker = await gmail.worker()
+    try await worker.refresh()
+    let window = try SearchCoordinator(
+      account: gmail.scope.account, profile: "personal", workers: [worker])
+    var shown: MailboxProjection?
+    let observing = Task {
+      try await window.observe(.inboxes, pins: { [] }, openResult: { nil }) { list, _ in
+        shown = list
+      }
+    }
+    defer { observing.cancel() }
+    func row(_ id: String) throws -> MailboxProjection.Row {
+      try #require(shown?.rows.first { $0.message.id == id })
+    }
+    try await waitUntil { shown?.rows.count == 3 }
+    let write = await holdWrite()
+    defer { write.open() }
+    let first = try await window.apply(.archive, to: row("1"), removed: nil) {}
+    let sending = Task { await window.send(first) }
+    await write.entered()
+    await window.settleActions(in: nil)
+    let recheck = Gate(), reads = Mutex(0)
+    defer { recheck.open() }
+    // The first read starts the scan and the second one checks that it is still current.
+    await gmail.beforeRead {
+      let read = reads.withLock { count in
+        count += 1
+        return count
+      }
+      if read == 2 { try? await recheck.hold() }
+    }
+    let second = try row("2")
+    async let spam = window.apply(.spam, to: second, removed: nil) {}
+    await recheck.entered()
+    write.open()
+    #expect(await sending.value.isEmpty)
+    #expect(await gmail.effects == 1)
+    recheck.open()
+    let outcome = try await spam
+    #expect(outcome.changed == 1 && outcome.failures.isEmpty)
+    #expect(await window.send(outcome).isEmpty)
+    #expect(await gmail.state("2").contains("SPAM"))
+    #expect(await gmail.requests == 2)
   }
 
   @Test func aRefusalReturnsOnlyItsOwnMessage() async throws {

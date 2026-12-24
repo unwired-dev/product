@@ -201,6 +201,8 @@ import Observation
   // meanwhile. `wanted` then asks for it again.
   private var sendingRead: (id: MailboxProjection.ID, task: Task<Void, Never>)?
   private var wanted: MailboxProjection.ID?
+  // The person's commands, to tell whether another came after that Mark as Read.
+  private var commands = 0
   // Scoped to the selected message's own mailbox, so All Inboxes uses that mailbox's Profile.
   private(set) var assistance: AssistanceSession?
   private var assistanceScope: MailboxScope?
@@ -613,13 +615,17 @@ import Observation
   private func markReadIfRefused(_ id: MailboxProjection.ID, in window: SearchCoordinator) {
     guard let sending = sendingRead?.task else { return }
     wanted = id
+    let command = commands
     Task {
       await sending.value
       await window.settleActions(in: id.thread.scope)
       for await saving in Observations({ self.saving }) where !saving { break }
       guard self.window === window, wanted == id else { return }
       wanted = nil
-      if snapshot?.row(id)?.message.unread == true { change(.toggleRead, id, unread: true) }
+      guard snapshot?.row(id)?.message.unread == true else { return }
+      if commands == command { return change(.toggleRead, id, unread: true) }
+      // The notice and Undo now belong to a newer command.
+      if let marked = try? await window.readOpened(id) { _ = await window.send(marked) }
     }
   }
 
@@ -707,7 +713,7 @@ import Observation
     let shown = row.message.unread
     if action == .toggleRead { wanted = nil }
     apply(
-      action, to: id,
+      action, to: id, marksRead: action == .toggleRead && unread ?? shown,
       preview: {
         // The list can already show the read state asked for.
         action == .toggleRead && ($0.row(id)?.message.unread != shown || unread ?? shown != shown)
@@ -755,11 +761,13 @@ import Observation
 
   private func apply(
     _ action: SearchCoordinator.Action? = nil, to id: MailboxProjection.ID? = nil,
+    marksRead: Bool = false,
     preview: ((MailboxProjection) -> MailboxProjection)? = nil, then: (() -> Void)? = nil,
     change: @escaping (SearchCoordinator) async throws -> SearchCoordinator.Outcome
   ) {
     guard let window, !last.changing else { return }
     let scope = id?.thread.scope
+    commands += 1
     last.changing = true
     last.undoable = false
     // A search meanwhile moves this list's failures to the scene's notices.
@@ -794,7 +802,7 @@ import Observation
       if action == .toggleRead {
         if outcome.changed == 0 && outcome.failures.isEmpty {
           last.changing = false
-          if let id, id == sendingRead?.id { markReadIfRefused(id, in: window) }
+          if marksRead, let id, id == sendingRead?.id { markReadIfRefused(id, in: window) }
           // The read also sent what waited before it, so an earlier change can have lost its Undo.
           return await last.check()
         }

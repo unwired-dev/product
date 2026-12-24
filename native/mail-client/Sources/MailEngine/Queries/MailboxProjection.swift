@@ -363,12 +363,26 @@ extension MailboxProjection {
   }
 
   /// This list as a change to one message will leave it, while the device still saves that change.
+  /// Spam and Not Spam also change the rest of its Thread, as `spamTargets` does.
   package func previewing(
     _ action: SearchCoordinator.Action, of id: ID, in view: MailboxSelection
   ) -> Self {
-    guard let row = row(id), let change = change(action, row, in: view).map(Pending.Change.init),
-      let status = coverage.first(where: { $0.scope == id.thread.scope })
+    guard let row = row(id), let change = change(action, row, in: view).map(Pending.Change.init)
     else { return self }
+    let notSpam = action == .restore && removed(row) == .spam
+    guard action == .spam || notSpam else { return previewing(action, change, of: row, in: view) }
+    return (rows + online + held).filter {
+      $0.id.thread == id.thread
+        && (notSpam ? removed($0) == .spam && canRestore($0) : canSpam($0))
+    }.reduce(self) { $0.previewing(action, change, of: $1, in: view) }
+  }
+
+  private func previewing(
+    _ action: SearchCoordinator.Action, _ change: Pending.Change, of row: Row,
+    in view: MailboxSelection
+  ) -> Self {
+    let id = row.id
+    guard let status = coverage.first(where: { $0.scope == id.thread.scope }) else { return self }
     var changed = row.message
     changed.labels =
       status.graph ? change.graphApplied(to: changed.labels) : change.applied(to: changed.labels)

@@ -882,6 +882,30 @@ private func gmailDestination(account: String) async throws -> (Gmail, MailboxWo
   }
 #endif
 
+// The move copies the message only once its own change is sent.
+@Test(.hangLimit) @MainActor func moveWaitsForTheMessagesOwnChange() async throws {
+  let (gmail, source, icloud, target) = try await connections()
+  let model = InboxModel(workers: [source], peers: [source, target])
+  let observing = Task { await model.observe(profile: "personal") }
+  defer { observing.cancel() }
+  try await waitUntil { model.snapshot?.rows.count == 1 }
+  let id = try #require(model.snapshot?.rows.first).id
+  let write = Gate()
+  defer { write.open() }
+  await gmail.duringWrite { try? await write.hold() }
+  model.change(.toggleRead, id)
+  await write.entered()
+  try await waitUntil { !model.saving && model.snapshot?.pending == 1 }
+  let saved = try #require(await model.moveTargets(for: id).first { $0.folder == "Saved" })
+  model.move(id, to: saved)
+  #expect(model.snapshot?.rows.isEmpty == true)
+  write.open()
+  try await waitUntil { await gmail.state("1").contains("TRASH") && !model.saving }
+  #expect(!model.actionFailed && model.canUndo && model.snapshot?.rows.isEmpty == true)
+  let copy = try #require(await icloud.appended.first)
+  #expect(await icloud.appended.count == 1 && copy.flags == [.seen])
+}
+
 #if os(macOS)
   @Test(.hangLimit, arguments: [true, false]) @MainActor
   func recoveryFromAnotherMailboxHandlesRefusalAndRevocation(revoked: Bool) async throws {

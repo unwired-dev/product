@@ -554,7 +554,9 @@ public actor SearchCoordinator {
       let refused: Outcome?
       do {
         let outcome = try await command()
-        guard outcome.failures[scope] == .invalidated else { return outcome }
+        // Spam reads the whole Thread first, and a commit during that read is a conflict.
+        guard let failure = outcome.failures[scope], [.invalidated, .conflict].contains(failure)
+        else { return outcome }
         refused = outcome
       } catch MailboxFailure.invalidated { refused = nil }
       attempts += 1
@@ -603,6 +605,7 @@ public actor SearchCoordinator {
     selection = []
     let change = await latest.begin()
     do {
+      try await source.worker.sendChange(to: row.source)
       let id = try await source.worker.transfer(
         row.source, in: source.inbox, to: worker, folder: target.folder)
       await latest.finish(change, .init(id: id, source: source.worker, target: worker))
@@ -665,7 +668,7 @@ public actor SearchCoordinator {
     let latestChange = await latest.begin()
     var receipts = [MailboxScope: WindowUndo.Receipt]()
     var outcome = Outcome()
-    typealias Part = (MailboxScope, Int, WindowUndo.Receipt?, MailboxFailure?)
+    typealias Part = (MailboxWorker, Int, WindowUndo.Receipt?, MailboxFailure?)
     try await withThrowingTaskGroup(of: Part.self) { group in
       for (scope, rows) in Dictionary(grouping: selected, by: \.id.thread.scope) {
         guard let source = sources[scope] else { outcome.failures[scope] = .invalidated; continue }
@@ -681,16 +684,17 @@ public actor SearchCoordinator {
             let receipt = undo.map {
               WindowUndo.Receipt(worker: source.worker, inbox: source.inbox, undo: $0)
             }
-            return (scope, targets.count, receipt, nil)
-          } catch { return (scope, 0, nil, error as? MailboxFailure ?? .unavailable) }
+            return (source.worker, targets.count, receipt, nil)
+          } catch { return (source.worker, 0, nil, error as? MailboxFailure ?? .unavailable) }
         }
       }
-      for try await (scope, count, receipt, error) in group {
+      for try await (worker, count, receipt, error) in group {
         if error == .deviceRevoked { throw await revoke() }
         outcome.changed += count
-        outcome.failures[scope] = error
-        receipts[scope] = receipt
-        if error == nil, let source = sources[scope] { outcome.saved.append(source.worker) }
+        outcome.failures[worker.scope] = error
+        receipts[worker.scope] = receipt
+        // A search can have closed this list meanwhile.
+        if error == nil { outcome.saved.append(worker) }
       }
     }
     if action != .toggleRead && outcome.changed > 0 { selected.map(\.id).forEach(release) }

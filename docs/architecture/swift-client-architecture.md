@@ -698,6 +698,8 @@ A change has two waits, and only the first holds back the next command:
    behind it. The reply can replace the list a command was given on: the mailbox
    refuses that command as `invalidated`, and the coordinator runs it again on the
    new list if the message still offers it. A refusal returns only its own message.
+   A move to another connection is the exception: it cannot queue behind the message's
+   own unsent change, so its first wait also covers sending that change.
 
 #### Saved history and sync status
 
@@ -1342,8 +1344,10 @@ of the stale body and actions.
 The automatic read carries the shared document's `quiet` flag, so a refusal is not
 announced and the window keeps its latest Undo. A change the person makes while
 the read is saved waits for it, but not for the provider's reply. If the provider
-then refuses the read, a Mark as Read chosen meanwhile asks for it again.
-After 2 seconds counts only time with the app active, and returning starts it again. An opening ends once it marks or sees the message read, in any
+then refuses the read, a Mark as Read chosen meanwhile asks for it again, without
+replacing the Undo of a later change.
+After 2 seconds counts only time with the app active, and returning starts it again.
+An opening ends once it marks or sees the message read, in any
 window. Selecting the open message again keeps it, so Mark as Unread stands.
 The interactive synthetic pilot follows the choice in Reading for the rest
 of the session. On iPhone and iPad, open Settings from Mailboxes or
