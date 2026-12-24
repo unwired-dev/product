@@ -454,6 +454,8 @@ import SwiftUI
           (routed != nil && routed != $0.id) || $0.access == .verified
             || $0.access == .authorizationRequired
         }), let stores = try? stores(session, adapter),
+        // Only a restoration reads the Profile that a quarantined mailbox waits for.
+        stores.allSatisfy({ $0.scope.profile != nil }),
         refresh.matches(account: session.account, scopes: stores.map(\.scope))
       {
         return refresh
@@ -494,7 +496,8 @@ import SwiftUI
           let workers = stores.map { store in
             kept.first { $0.scope == store.scope }
               ?? MailboxWorker(
-                mailbox: store, profile: store.scope.profile ?? "default",
+                mailbox: store, profile: store.assignment,
+                quarantined: store.scope.profile == nil,
                 arrived: {
                   await policy.arrived($0, in: store.scope)
                 }, waits: gmailWaits)

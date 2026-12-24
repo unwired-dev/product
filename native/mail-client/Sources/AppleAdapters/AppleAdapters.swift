@@ -17,7 +17,9 @@ import PrivateInbox
 
 public struct AppleMailbox: GmailHistoryStore, GmailTransport, GraphTransport {
   private let access: GmailMailboxAccess
+  /// Without a Profile while the connection is quarantined.
   public let scope: MailboxScope
+  public let assignment: String
   public let isMicrosoft: Bool
   public let isIMAP: Bool
   public let imapChoices: [String: String]
@@ -27,6 +29,7 @@ public struct AppleMailbox: GmailHistoryStore, GmailTransport, GraphTransport {
       throw .unavailable
     }
     self.access = access
+    assignment = access.assignment
     isMicrosoft = access.isMicrosoft
     isIMAP = access.isIMAP
     imapChoices = access.imapChoices

@@ -13,6 +13,7 @@ import Testing
 // every engine object. The provider accepts duplicates so the trace exposes them.
 @MainActor final class DeliveryFixture: DraftFixture, SMTPDelivery, UnsubscribeOperations {
   var isCurrent = true
+  func assignment(_ connection: MailboxScope.Connection.ID) -> String { "personal" }
   var generation = "session"
   var requestsDocument: String?
   var requestsRevision = 0

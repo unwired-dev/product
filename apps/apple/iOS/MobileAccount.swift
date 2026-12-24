@@ -2148,9 +2148,9 @@
               case .account(let after) = result, after.account == before.account,
               after.mailboxes.count == 1, let mailbox = after.mailboxes.first,
               mailbox.access != .authorizationRequired, let adapter = session.adapter,
+              let profile = try? adapter.assignedProfile(mailbox.id),
               let store = try? adapter.mailbox(
-                account: after.account, connection: mailbox.id,
-                profile: adapter.assignedProfile(mailbox.id))
+                account: after.account, connection: mailbox.id, profile: profile)
             {
               firstMailbox(store.scope)
             }

@@ -48,6 +48,14 @@ import Foundation
     return try store.profile(of: mailbox, saved: saved)
   }
 
+  /// The Mail Profile a connection is assigned to, also while it is quarantined.
+  public func assignment(_ connection: String) throws -> String {
+    try validate()
+    let saved = try store.saved()
+    guard let mailbox = saved.connection(connection) else { return "default" }
+    return try store.ownership(of: mailbox, saved: saved).assignment
+  }
+
   private func local<T: Sendable>(
     _ work: @escaping @Sendable (PrivateInboxStore, String) throws -> T
   ) async throws -> T {
@@ -70,8 +78,10 @@ import Foundation
     )] {
       let defaults = try defaultSenders()
       let saved = try store.saved()
-      return try saved.connections.map { mailbox in
-        let profile = try store.profile(of: mailbox, saved: saved)
+      return try saved.connections.compactMap { mailbox in
+        guard let profile = try store.ownership(of: mailbox, saved: saved).profile else {
+          return nil
+        }
         let available =
           mailbox.authorizationNeeded != true
           && (mailbox.receipt.mailProvider != .imap || mailbox.smtp != nil)
@@ -612,8 +622,8 @@ extension DraftAccess {
     else { return [:] }
     var defaults = [String: (connection: String, address: String, isAlias: Bool)]()
     for mailbox in saved.connections {
-      let profile = try store.profile(of: mailbox, saved: saved)
-      guard let identity = sending.first(where: { $0.profile == profile })?.identity,
+      guard let profile = try store.ownership(of: mailbox, saved: saved).profile,
+        let identity = sending.first(where: { $0.profile == profile })?.identity,
         identity.epoch == mailbox.epoch,
         identity.address == mailbox.receipt.address
           || RegistrationStore.envelopeAddress(identity.address),

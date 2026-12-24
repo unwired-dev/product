@@ -833,6 +833,10 @@ func sessionConfirmationWithoutListIDStaysWithTheMessage(header: String) async t
   _ = try await outbox.unsubscribe(reader) { _, _ in true }
   vault.time += 10_000
   vault.refuseReceipt = true
+  // No Profile lists the request while its mailbox is quarantined, but it is still sent.
+  vault.quarantined = [entry.draft.connection]
+  #expect(try await vault.run() == nil && vault.submissions.count == 1)
+  vault.quarantined = []
   #expect(try await vault.run()?.unsubscribe?.sentAt == vault.time)
   let later = Letters(header: mailto)
   await later.newerMessage()

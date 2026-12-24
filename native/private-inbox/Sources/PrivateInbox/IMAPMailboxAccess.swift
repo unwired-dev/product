@@ -6,7 +6,7 @@ import Foundation
   private let gate: RegistrationOperationGate
   private let owner: GmailMailboxAccess.Owner
   public let connection: String
-  public var profile: String { owner.profile }
+  public var profile: String? { owner.profile }
   public var account: String { owner.account }
   public var epoch: String? { owner.epoch }
   public var generation: String { owner.generation }

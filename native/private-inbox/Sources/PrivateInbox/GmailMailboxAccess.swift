@@ -34,7 +34,9 @@ public struct MailboxSnapshot: Sendable {
   private let store: RegistrationStore
   private let gate: RegistrationOperationGate
   public let connection: String
-  public var profile: String { owner.profile }
+  /// Nil while the connection is quarantined. It then keeps its `assignment`.
+  public var profile: String? { owner.profile }
+  public var assignment: String { owner.assignment }
   public var imapChoices: [String: String] { owner.choices }
   public var account: String { owner.account }
   public var epoch: String? { owner.epoch }
@@ -52,7 +54,8 @@ public struct MailboxSnapshot: Sendable {
     let address: String
     let epoch: String?
     let generation: String
-    let profile: String
+    let assignment: String
+    let profile: String?
     let profiles: Data?
     let choices: [String: String]
 
@@ -77,7 +80,7 @@ public struct MailboxSnapshot: Sendable {
       address = mailbox.receipt.address
       epoch = mailbox.epoch
       generation = store.mailboxGeneration(connection).uuidString
-      profile = try store.profile(of: mailbox, saved: saved)
+      (assignment, profile) = try store.ownership(of: mailbox, saved: saved)
       profiles = try saved.accessProfiles()
       choices = provider == .imap ? try store.imapChoices(for: mailbox, saved: saved) : [:]
       // Stale work must not start authorization recovery for a replacement connection.
@@ -542,7 +545,7 @@ extension GmailMailboxAccess {
   // Only one queue head can be in flight per connection. Hold its answer before
   // handle revalidation, without granting a stale worker access to the mailbox.
   struct MoveReply {
-    let generation, profile, intent: String
+    let generation, assignment, intent: String
     let copied: Bool
     let mapping: ImapCopy?
   }
@@ -551,7 +554,7 @@ extension GmailMailboxAccess {
     { [self] mapping in
       guard store.mailboxGenerations[connection]?.uuidString == generation else { return }
       store.imapReplies[connection] = MoveReply(
-        generation: generation, profile: profile,
+        generation: generation, assignment: assignment,
         intent: intent, copied: copied, mapping: mapping)
     }
   }
@@ -661,7 +664,7 @@ extension GmailMailboxAccess {
         session: session, uid: uid, flag: flag, set: set)
     case .receipt(let id):
       guard let reply = store.imapReplies[connection], reply.generation == generation,
-        reply.profile == profile, reply.intent == id
+        reply.assignment == assignment, reply.intent == id
       else { return [:] }
       var result = RegistrationStore.receiptReply(reply.mapping)
       result["copied"] = reply.copied

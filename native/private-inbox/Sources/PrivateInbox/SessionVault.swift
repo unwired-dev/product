@@ -99,7 +99,7 @@ import Foundation
     }
   }
 
-  public func mailbox(account: String, connection: String, profile: String) throws
+  public func mailbox(account: String, connection: String, profile: String?) throws
     -> GmailMailboxAccess
   {
     guard let provider = try store.load()?.connection(connection)?.receipt.mailProvider else {

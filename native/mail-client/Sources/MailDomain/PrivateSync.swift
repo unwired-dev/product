@@ -92,7 +92,8 @@ public typealias SyncedDescriptor = (
 
   func refreshProfiles() async throws
   func reportActivity() async throws
-  func assignedProfile(_ connection: MailboxScope.Connection.ID) throws -> String
+  /// Nil while the connection is quarantined.
+  func assignedProfile(_ connection: MailboxScope.Connection.ID) throws -> String?
   func assign(_ connection: MailboxScope.Connection.ID, to profile: String) async throws -> Bool
   func chooseSignature(
     _ scope: MailboxScope, address: String, text: String?, replacing: Double?,

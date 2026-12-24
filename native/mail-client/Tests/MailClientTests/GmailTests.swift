@@ -864,3 +864,42 @@ func deletedDuringWriteStaysDeleted(afterMutation: Bool) async throws {
   await runtime.resumeDelivery(foreground: true)
   #expect(vault.submissions.count == 1)
 }
+
+@Test(.hangLimit) @MainActor func quarantinedMailboxSyncsForNoProfile() async throws {
+  let hidden = Gmail(count: 2), shown = Gmail(count: 1, profile: "personal")
+  let vault = DeliveryFixture()
+  vault.quarantined = [hidden.scope.connection.id]
+  var counted = [MailboxScope]()
+  func runtime(
+    _ workers: [MailboxWorker], replacing previous: RefreshCoordinator? = nil
+  ) -> RefreshCoordinator {
+    RefreshCoordinator(
+      outbox: vault.reopen(), workers: workers, replacing: previous,
+      hold: { _ in false }, release: {}, route: { _ in hidden.scope.connection.id },
+      reconcile: { counted = $0.map(\.0) })
+  }
+  let worker = MailboxWorker(mailbox: hidden, profile: "work", quarantined: true)
+  let first = runtime([worker, await shown.worker()])
+  let account = shown.scope.account, scopes = [hidden.scope, shown.scope]
+  #expect(first.workers.map(\.scope) == [shown.scope])
+  #expect(first.matches(account: account, scopes: scopes))
+  #expect(!first.matches(account: account, scopes: [shown.scope]))
+
+  #expect(await first.handleWake(.foreground) == .synchronized)
+  #expect(await worker.unreadInbox() == 2)
+  #expect(await shown.labelReads == 1)
+  // Its unread messages stay out of the badge.
+  #expect(counted == [shown.scope])
+  await hidden.change(["3"], to: ["INBOX", "UNREAD"], event: "messagesAdded")
+  #expect(await first.handleWake(.push("hint")) == .synchronized)
+  #expect(await worker.unreadInbox() == 3)
+  #expect(counted == [shown.scope])
+
+  // The next runtime keeps it, and an account can have no other mailbox.
+  let last = runtime([worker], replacing: first)
+  defer { last.retire() }
+  #expect(last.workers.isEmpty && last.reusable.first === worker)
+  #expect(last.matches(account: account, scopes: [hidden.scope]))
+  vault.isCurrent = false
+  #expect(!last.matches(account: account, scopes: [hidden.scope]))
+}

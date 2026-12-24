@@ -101,6 +101,10 @@ private struct AppleDrafts: DeliveryOperations {
     } catch { throw AppleSession.sessionFailure(error) }
   }
 
+  func assignment(_ connection: MailboxScope.Connection.ID) throws -> String {
+    try session.read { try access.assignment(connection.rawValue) }
+  }
+
   func read() async throws -> (revision: Int, document: String?) { try await run(access.read) }
   func commit(
     _ document: String, expected: Int, keep: [String], consuming: String?,
@@ -199,7 +203,7 @@ extension AppleDrafts: UnsubscribeOperations {
     }
     let aliases: [String]
     if mailbox.provider == .gmail {
-      let profile = try access.profile(mailbox.connection.rawValue)
+      let profile = try session.assignedProfile(mailbox.connection)
       let source = try session.vault.mailbox(
         account: accountID, connection: mailbox.connection.rawValue, profile: profile)
       aliases = try await AppleMailbox(source).acceptedGmailAliases()
