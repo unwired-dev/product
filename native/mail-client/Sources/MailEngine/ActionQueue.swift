@@ -104,6 +104,8 @@ struct Pending: Codable, Equatable, Sendable {
   var retryFrom: Int?
   var refused: Bool?
   var quiet: Bool?
+  // The person has asked for this quiet read too, so a refusal does not end it.
+  var claimed: Bool?
   // The queued change this one reverses. It leaves the queue with a change that never happened.
   var undoes: UUID?
   // Move to Inbox from Trash, which unlike an Undo leaves mail that has since left Trash.

@@ -11,9 +11,11 @@ import Testing
 @MainActor @Suite(.hangLimit) struct SlowChangeTests {
   private let gmail = Gmail(count: 3)
 
-  private func open(query: String = "") async throws -> (InboxModel, Task<Void, Never>) {
+  private func open(query: String = "", _ worker: MailboxWorker? = nil) async throws -> (
+    InboxModel, Task<Void, Never>
+  ) {
     await gmail.find([])
-    let worker = await gmail.worker()
+    let worker = if let worker { worker } else { await gmail.worker() }
     try await worker.refresh()
     let model = InboxModel(workers: [worker])
     let observing = Task { await model.observe(profile: "personal", query: query) }
@@ -46,6 +48,7 @@ import Testing
     defer { save.open() }
     let next = try row("2", in: model)
     model.select(try row("1", in: model).id)
+    let asked = ContinuousClock.now
     model.archive()
     #expect(ids(model) == ["3", "2"] && model.selection == nil)
     await save.entered()
@@ -53,6 +56,7 @@ import Testing
     #expect(!model.canArchive(next) && !model.canTrash(next) && !model.canMarkRead(next))
     #expect(!model.canUndo && model.snapshot?.pending == 0)
     try await waitUntil { model.showsSaving }
+    #expect(ContinuousClock.now - asked >= .milliseconds(300))
     #expect(await gmail.effects == 0)
     if failing { await gmail.failCommit() }
     save.open()
@@ -96,9 +100,11 @@ import Testing
   }
 
   // The new list reads saved mail only, so nothing else sends the change. It offers no command
-  // until it shows the saved change.
-  @Test func aSearchDuringTheSaveStillSendsTheChange() async throws {
-    let (model, observing) = try await open()
+  // until it shows the saved change. An edited search also replaces the model.
+  @Test(arguments: [false, true])
+  func aSearchDuringTheSaveStillSendsTheChange(replacing: Bool) async throws {
+    let worker = await gmail.worker()
+    var (model, observing) = try await open(worker)
     let save = Gate(), reading = Gate()
     defer { save.open(); reading.open() }
     await gmail.duringCommit { [gmail] in
@@ -108,9 +114,15 @@ import Testing
     model.change(.archive, try row("1", in: model).id)
     await save.entered()
     observing.cancel()
-    let searching = Task { await model.observe(profile: "personal", query: "is:unread") }
-    defer { searching.cancel() }
-    try await waitUntil { model.loadedQuery == "is:unread" }
+    if replacing {
+      let previous = model
+      model = InboxModel(workers: [worker])
+      model.keepUndo(of: previous)
+    }
+    let shown = model
+    observing = Task { await shown.observe(profile: "personal", query: "is:unread") }
+    defer { observing.cancel() }
+    try await waitUntil { shown.loadedQuery == "is:unread" }
     save.open()
     await reading.entered()
     // The fixed sleep only shows that the command keeps waiting for the list.
@@ -291,6 +303,44 @@ import Testing
     save.open()
     try await waitUntil { await !gmail.state("1").contains("INBOX") && !model.saving }
     #expect(!model.actionFailed && model.canUndo)
+  }
+
+  // A commit can also overtake the search for the saved copy itself.
+  @Test func aCommitWhileTheSavedCopyIsFoundKeepsTheArchive() async throws {
+    let worker = await gmail.worker()
+    try await worker.refresh()
+    let inbox = try await worker.open(profile: "personal")
+    var updates = inbox.snapshots.makeAsyncIterator()
+    let other = try #require(await updates.next()?.rows.first { $0.message.id == "2" })
+    let row = try #require(try await worker.located("1", thread: false, in: inbox))
+    let window = try SearchCoordinator(
+      account: gmail.scope.account, profile: "personal", workers: [worker])
+    var shown: MailboxProjection?
+    let observing = Task {
+      try await window.observe(.pins, pins: { [] }, openResult: { nil }) { list, _ in
+        shown = list
+      }
+    }
+    defer { observing.cancel() }
+    try await waitUntil { shown != nil }
+    await window.settleActions(in: nil)
+    let reads = Mutex(0)
+    // The first read starts the scan and the second one checks that it is still current.
+    await gmail.beforeRead { [gmail] in
+      let read = reads.withLock { count in
+        count += 1
+        return count
+      }
+      guard read == 2 else { return }
+      await gmail.beforeRead(nil)
+      do { try await worker.organize(.star, other, in: inbox) } catch { Issue.record(error) }
+    }
+    let outcome = try await window.apply(.archive, to: row, removed: nil) {}
+    #expect(reads.withLock { $0 } == 2)
+    #expect(outcome.changed == 1 && outcome.failures.isEmpty)
+    #expect(await window.send(outcome).isEmpty)
+    #expect(await !gmail.state("1").contains("INBOX"))
+    await worker.close(inbox)
   }
 
   // Undo takes the change out of the queue before its first attempt. What waits behind it goes.

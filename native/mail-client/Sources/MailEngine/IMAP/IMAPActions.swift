@@ -53,6 +53,8 @@ extension IMAPState {
     let message: Message
     var attempts: Int
     var quiet, undoing: Bool?
+    // As for Gmail's queued changes.
+    var claimed: Bool?
     // Refuses the move if the message has become a Draft. Saved under its first use's name.
     var spamUndo: Bool?
     // The role, junk or trash, that a restore's source must still have, or the

@@ -552,13 +552,14 @@ public actor SearchCoordinator {
       // The list can lose the message meanwhile, as when its reader closes, or show only the mail
       // server's match. The command follows the saved copy.
       func saved() -> Bool { (current.rows + current.held).contains { $0.id == id } }
+      // Read first, so that a commit which overtakes that search is not missed.
+      var revision = await sources[scope]?.worker.savedRevision ?? 0
       if !saved(), let source = sources[scope],
         let row = try? await source.worker.located(id.message, thread: false, in: source.inbox),
         !saved()
       {
         current.held.append(row)
       }
-      var revision = await sources[scope]?.worker.savedRevision ?? 0
       if let listed = current.row(id)?.readerRevision { revision = min(revision, listed) }
       let refused: Outcome?
       var failure = MailboxFailure.invalidated

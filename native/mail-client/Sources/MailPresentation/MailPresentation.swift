@@ -66,6 +66,8 @@ import Observation
     fileprivate(set) var action = SearchCoordinator.Action.archive
     fileprivate(set) var undoable = false
     @ObservationIgnored let undo = WindowUndo()
+    // The list on screen, also when an edited search replaced the model that made the change.
+    @ObservationIgnored fileprivate weak var window: SearchCoordinator?
 
     // From the command until the mailbox has saved it. A search meanwhile must not make a second
     // change, which the first would then replace.
@@ -333,6 +335,7 @@ import Observation
       return
     }
     window = coordinator
+    last.window = coordinator
     last.finished = { [weak self] in self?.readOpened() }
     // Another query or set of Pins reads the view again only from saved mail.
     let automatic = automatic || view == opened
@@ -765,9 +768,9 @@ import Observation
         // A search meanwhile offers its commands on the saved list too.
         var shown: SearchCoordinator?
         repeat {
-          shown = self.window
+          shown = last.window
           await shown?.settleActions(in: scope)
-        } while self.window !== shown
+        } while last.window !== shown
       } catch {
         if action == .toggleRead { acknowledge() }
         if self.window === window { endPreview() }

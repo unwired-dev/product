@@ -153,7 +153,7 @@ public actor MailboxWorker {
   // Cross-provider moves this process completed, until their Undo is used or replaced.
   var moved = [UUID: Transfer.Moved]()
   private var undoInFlight = Set<UUID>()
-  // By the ID of the automatic read.
+  // Who hears of a second refusal, by the ID of the automatic read.
   private var claimedReads = [String: SpamOrigin]()
   private(set) var published: InboxState?
   private var latest = (revision: -1, cacheOnly: false, publication: 0)
@@ -196,7 +196,7 @@ public actor MailboxWorker {
       // undo that exact attempt before submission, never an uncertain write.
       if let prepared {
         try await update { state in
-          guard state.pending?.first == prepared else { throw MailboxFailure.invalidated }
+          try requireHead(prepared, state)
           state.pending?[0].attempts.removeLast()
         }
       }
@@ -905,20 +905,27 @@ public actor MailboxWorker {
   func claimRead(_ message: String, in inbox: Inbox, report: (@Sendable () -> Void)? = nil)
     async throws -> Bool
   {
-    func reads(_ state: InboxState) -> [String] {
-      (state.pending ?? []).filter { $0.quiet == true && $0.message.id == message }
-        .map(\.id.uuidString)
-        + (state.imap?.pending ?? []).filter { $0.quiet == true && $0.message.id == message }
-        .map(\.id)
+    func claim(_ state: inout InboxState) -> [String] {
+      var ids = [String]()
+      for i in (state.pending ?? []).indices {
+        guard let read = state.pending?[i], read.quiet == true, read.message.id == message
+        else { continue }
+        state.pending?[i].claimed = true
+        ids.append(read.id.uuidString)
+      }
+      for i in (state.imap?.pending ?? []).indices {
+        guard let read = state.imap?.pending?[i], read.quiet == true, read.message.id == message
+        else { continue }
+        state.imap?.pending?[i].claimed = true
+        ids.append(read.id)
+      }
+      return ids
     }
-    guard let published, !reads(published).isEmpty else { return false }
-    // This saves nothing new, but its commit orders the claim against the commit that settles the
-    // read: that one sees the claim, or this one finds the read gone.
-    return try await update { state in
-      let reads = reads(state)
-      for id in reads { claimedReads[id] = .init(subscription: inbox.id, report: report) }
-      return !reads.isEmpty
-    }
+    guard var published, !claim(&published).isEmpty else { return false }
+    // The commit that settles the read sees the claim, or this one finds the read gone.
+    let reads = try await update(claim)
+    for id in reads { claimedReads[id] = .init(subscription: inbox.id, report: report) }
+    return !reads.isEmpty
   }
 
   func permits(_ undo: Undo, in inbox: Inbox) async throws -> Bool {
@@ -1054,8 +1061,11 @@ public actor MailboxWorker {
   /// Undo took a change out of the queue before its first attempt.
   struct Withdrawn: Error {}
 
+  // A claim can be saved while its read is being sent.
   private nonisolated func requireHead(_ head: Pending, _ state: InboxState) throws {
-    guard state.pending?.first != head else { return }
+    var first = state.pending?.first
+    first?.claimed = head.claimed
+    guard first != head else { return }
     if head.attempts.isEmpty, state.pending?.contains(where: { $0.id == head.id }) != true {
       throw Withdrawn()
     }
@@ -1063,7 +1073,9 @@ public actor MailboxWorker {
   }
 
   private nonisolated func requireHead(_ head: IMAPState.Intent, _ state: IMAPState) throws {
-    guard state.pending?.first != head else { return }
+    var first = state.pending?.first
+    first?.claimed = head.claimed
+    guard first != head else { return }
     if head.attempts == 0, state.pending?.contains(where: { $0.id == head.id }) != true {
       throw Withdrawn()
     }
@@ -1186,9 +1198,8 @@ public actor MailboxWorker {
           }
           head.attempts.append(attempt)
           let (saved, prepared) = try await read()
-          guard !saved.cacheOnly, prepared.pending?.first == head else {
-            throw MailboxFailure.invalidated
-          }
+          guard !saved.cacheOnly else { throw MailboxFailure.invalidated }
+          try requireHead(head, prepared)
           observed = prepared
           labels = try await membership(head, write: true)?.labels
           if let labels, applied(head.action, to: labels) != labels {
@@ -1235,12 +1246,12 @@ public actor MailboxWorker {
         if latest == nil && (changed || current.checkpoint != observed.checkpoint) { return false }
         let cached = latest?.message
         defer {
-          current.pending?.removeFirst()
+          let claimed = current.pending?.removeFirst().claimed == true
           if movedElsewhere || head.refused == true {
             current.pending?.removeAll { $0.undoes == head.id }
           }
           // In the same commit, so no list shows the message unread meanwhile.
-          if claimedReads[head.id.uuidString] != nil, head.refused == true, labels != nil,
+          if claimed, head.refused == true, labels != nil,
             current.pending?.contains(where: {
               $0.message.id == head.message.id && [.read, .unread].contains($0.action.kind)
             }) != true
@@ -2316,8 +2327,9 @@ extension MailboxWorker {
             ]
         }
       }
+      let claimed = current.pending?.first?.claimed == true
       if let settling { current.finish(settling) } else { current.pending?.removeFirst() }
-      if claimedReads[head.id] != nil, case .refused = outcome,
+      if claimed, case .refused = outcome,
         current.pending?.contains(where: { $0.repeats(head) }) != true
       {
         current.pending?.insert(
