@@ -19,7 +19,7 @@ import Observation
   var displayed: MailboxProjection? { snapshot ?? (unavailable ? nil : starting) }
   /// The mailbox's list, with the change this device is still saving already applied.
   private(set) var snapshot: MailboxProjection?
-  @ObservationIgnored private var published: MailboxProjection?
+  @ObservationIgnored private(set) var published: MailboxProjection?
   @ObservationIgnored private var preview: ((MailboxProjection) -> MailboxProjection)?
   private(set) var selection: MailboxProjection.ID? {
     didSet { if selection != oldValue { messageZoom = nil } }

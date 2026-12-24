@@ -469,6 +469,10 @@ extension RegistrationStore {
       guard current() else { throw PrivateInboxError.mailboxInvalidated }
       guard permitted(), deliveryAllowed() else { throw RegistrationError.unavailable }
     }
+    // A provider write releases the gate, so its owner can lose the mailbox until the request starts.
+    let allowed: @MainActor @Sendable () -> Bool = { [self] in
+      current() && permitted() && (!sending || deliveryAllowed())
+    }
     do {
       let request = {
         try await GmailTransport.$progress.withValue(progress) {
@@ -476,10 +480,7 @@ extension RegistrationStore {
             identity, url: url, body: body, contentType: contentType, method: method)
         }
       }
-      if sending {
-        let allowed: @MainActor @Sendable () -> Bool = { [self] in
-          current() && permitted() && deliveryAllowed()
-        }
+      if body != nil {
         (status, data) = try await GmailTransport.$submissionAllowed.withValue(allowed) {
           try await outside(gate, request)
         }
@@ -491,6 +492,8 @@ extension RegistrationStore {
       throw RegistrationError.unavailable
     } catch  where sending {
       throw PrivateInboxError.deliveryUnknown
+    } catch RegistrationError.unavailable where body != nil && !allowed() {
+      throw PrivateInboxError.mailboxInvalidated
     } catch is GmailRequestInterrupted {
       throw RegistrationError.unavailable
     }

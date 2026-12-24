@@ -918,10 +918,13 @@ private func gmailDestination(account: String) async throws -> (Gmail, MailboxWo
   try await waitUntil { model.snapshot?.rows.count == 1 }
   let id = try #require(model.snapshot?.rows.first).id
   let saved = try #require(await model.moveTargets(for: id).first { $0.folder == "Saved" })
-  await gmail.duringRead { _ = try? await source.organize(.star, row, in: inbox) }
+  await gmail.duringRead {
+    do { try await source.organize(.star, row, in: inbox) } catch { Issue.record(error) }
+  }
   model.move(id, to: saved)
   try await waitUntil { await gmail.state("1").contains("TRASH") && !model.saving }
   #expect(!model.actionFailed && model.canUndo && model.snapshot?.rows.isEmpty == true)
+  #expect(await gmail.state("1").contains("STARRED"))
   #expect(await icloud.appended.count == 1)
 }
 

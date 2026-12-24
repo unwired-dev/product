@@ -617,8 +617,8 @@ import Testing
     model.change(.spam, row.id)
     #expect(listed() == [] && model.selection == nil)
     await save.entered()
-    // The fixed sleep only shows that the scan after the reader closed brings nothing back.
-    try await Task.sleep(for: .milliseconds(200))
+    // A scan after the reader closed drops the saved copy, and brings nothing back.
+    try await waitUntil { model.published.map { $0.row(row.id)?.found != false } == true }
     #expect(model.saving && listed() == [])
     await gmail.failCommit()
     save.open()
@@ -652,8 +652,8 @@ import Testing
     model.archive()
     #expect(model.selection == nil && ids(model) == ["3", "2"])
     await save.entered()
-    // The fixed sleep gives a scan after the reader closed the time to drop the message.
-    try await Task.sleep(for: .milliseconds(200))
+    // A scan after the reader closed drops the message.
+    try await waitUntil { model.published.map { $0.row(shown) == nil } == true }
     let other = try row("2", in: model).id
     if leaving { model.select(other) }
     await gmail.failCommit()

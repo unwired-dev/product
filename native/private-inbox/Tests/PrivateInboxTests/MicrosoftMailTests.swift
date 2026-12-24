@@ -115,6 +115,8 @@ private final class ControlledMicrosoftHTTP: URLProtocol, @unchecked Sendable {
     let pause = beforeGraph
     beforeGraph = nil
     await pause?()
+    // The real transport checks this as it starts the request.
+    if GmailTransport.submissionAllowed?() == false { throw RegistrationError.unavailable }
     if let graphReply { return try graphReply(method, url, body) }
     guard let body else {
       graphRequests.append(url)
@@ -1182,16 +1184,27 @@ extension PrivateInboxTests {
       google.beforeGmail = nil
       microsoft.beforeGraph = nil
     }
-    // Private Sync can meanwhile change who owns the connection. The change then stays here.
-    for (index, write) in writes.enumerated() {
-      let renewing = MailboxPause()
-      var sent = false
-      google.beforeRefresh = { await renewing.wait() }
-      microsoft.beforeRefresh = { await renewing.wait() }
-      google.beforeGmail = { sent = true }
-      microsoft.beforeGraph = { sent = true }
+    // Private Sync can meanwhile change who owns the connection, while the token renews or just
+    // before the request starts. The change then stays here.
+    google.gmailReply = { _, _ in
+      Issue.record("The write reached Gmail")
+      return (200, Data("{}".utf8))
+    }
+    microsoft.graphReply = { _, _, _ in
+      Issue.record("The write reached Microsoft")
+      return (200, Data("{}".utf8))
+    }
+    for (index, write) in (writes + writes).enumerated() {
+      let waiting = MailboxPause()
+      if index < writes.count {
+        google.beforeRefresh = { await waiting.wait() }
+        microsoft.beforeRefresh = { await waiting.wait() }
+      } else {
+        google.beforeGmail = { await waiting.wait() }
+        microsoft.beforeGraph = { await waiting.wait() }
+      }
       let writing = Task { try await write() }
-      await renewing.reached()
+      await waiting.reached()
       var saved = try #require(try store.load())
       saved.profiles = try JSONSerialization.data(withJSONObject: [
         "profiles": [],
@@ -1203,11 +1216,14 @@ extension PrivateInboxTests {
         ],
       ])
       try store.save(saved)
-      renewing.resume()
-      await #expect(throws: PrivateInboxError.mailboxInvalidated) { try await writing.value }
-      #expect(!sent, "Write \(index) reached the provider")
+      waiting.resume()
+      await #expect(throws: PrivateInboxError.mailboxInvalidated, "Write \(index)") {
+        try await writing.value
+      }
       google.beforeRefresh = nil
       microsoft.beforeRefresh = nil
+      google.beforeGmail = nil
+      microsoft.beforeGraph = nil
     }
   }
 
