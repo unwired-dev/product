@@ -7,6 +7,12 @@
   import SwiftUI
   import Testing
 
+  /// Reads the inbox again on each change, as the app's window does.
+  private struct InboxWindow: View {
+    let inbox: MacInbox
+    var body: some View { inbox.view { _, _ in EmptyView() } }
+  }
+
   @Suite(.hangLimit) @MainActor struct MailboxNavigationTests {
     // A refresh can join the one that opening the label began, which has already read the labels.
     private func listed(_ label: String, by worker: MailboxWorker) async throws {
@@ -71,16 +77,24 @@
 
     @Test func shortSidebarScrollsAboveItsFooterAndKeepsItsPlace() async throws {
       let workers = await [Gmail(count: 1).worker(), Gmail(count: 1).worker()]
+      let runtime = RefreshCoordinator(
+        outbox: DeliveryFixture().reopen(), workers: [], hold: { _ in false },
+        release: {}, route: { _ in nil }, reconcile: { _ in })
+      defer { runtime.retire() }
+      let outgoing = MacOutgoing(
+        profile: "personal", runtime: runtime, catalog: InterfaceCatalog()
+      ) { _ in }
       let inbox = try #require(
         MacInbox(
           profile: "personal",
-          connections: workers.map { InboxConnection(address: "a", worker: $0) {} }))
+          connections: workers.map { InboxConnection(address: "a", worker: $0) {} },
+          outgoing: outgoing))
       let window = NSWindow(
         contentRect: NSRect(x: 0, y: 0, width: 1280, height: 300), styleMask: [.titled],
         backing: .buffered, defer: false)
       window.isReleasedWhenClosed = false
       defer { window.close() }
-      let content = NSHostingView(rootView: inbox.view { _, _ in EmptyView() })
+      let content = NSHostingView(rootView: InboxWindow(inbox: inbox))
       content.sizingOptions = []
       window.contentView = content
       window.orderFront(nil)
@@ -96,10 +110,17 @@
       }
       let list = try #require(found)
       // Drafts and Settings stay below the rows, so none can show through them.
-      #expect(list.convert(list.bounds, to: nil).minY >= 2 * 28)
+      let footer = NSHostingView(
+        rootView: inbox.sidebarActions(colors: MailColors(scheme: .light))
+          .frame(width: list.frame.width))
+      #expect(list.convert(list.bounds, to: nil).minY >= footer.fittingSize.height)
       let top = list.contentView.bounds.minY
+      let model = inbox.model
       inbox.go(.mailbox(workers[1].scope, folder: nil))
-      try await waitUntil { list.contentView.bounds.minY > top }
+      try await waitUntil { inbox.model !== model && inbox.model.snapshot != nil }
+      try await waitUntil {
+        sidebar(in: content) !== list || list.contentView.bounds.minY > top
+      }
       #expect(sidebar(in: content) === list)
     }
 
