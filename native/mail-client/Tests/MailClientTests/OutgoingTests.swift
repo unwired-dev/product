@@ -147,9 +147,11 @@
     let worker = await gmail.worker()
     try await worker.refresh()
     let delay = Duration.seconds(1)
+    // The app comes to the front as the folder opens, so a slow body cannot outlast the delay.
+    let presence = AppPresence(active: folder == nil)
     let mailbox = InboxConnection(
       address: "pat@example.org", worker: worker,
-      readOnOpen: ReadOnOpen(presence: AppPresence(active: true), delay: delay) { _ in
+      readOnOpen: ReadOnOpen(presence: presence, delay: delay) { _ in
         .afterTwoSeconds
       }
     ) {}
@@ -171,6 +173,7 @@
     model.select(id)
     try await waitUntil { model.body != nil }
     if folder != nil {
+      presence.update(true)
       cover()
       // The fixed sleep only shows that nothing changes.
       try await Task.sleep(for: delay * 1.5)
