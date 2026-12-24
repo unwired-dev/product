@@ -44,9 +44,9 @@ struct Recovery: Codable {
   // Checkpoints that were discarded or are being discarded. Shared, because the repository that
   // replaces this one can still read or hold them. Each checkpoint has its own token.
   private static var discarded = Set<String>()
-  /// Ends with the edits that another registration change kept out of the journal.
-  public typealias Adoption = Task<[UnsavedDraft], Never>
-  private var adopting: Adoption?
+  private var adopting: Task<Void, Never>?
+  // Edits that a changed or locked registration kept out of the journal.
+  private var refused = [UnsavedDraft]()
   private var editors = [WeakEditor]()
   private var readers = [Draft.ID: PendingReads]()
   var scheduled: Task<Void, Never>?
@@ -140,27 +140,26 @@ struct Recovery: Codable {
 
   // A registration change retires the repository that opened an editor. Journal the unsaved
   // edits here, before any window lists recoveries, so the same question offers them back.
-  // `replaced` is the adoption of a repository that this one may have replaced too early.
-  @discardableResult
-  public func adopt(_ unsaved: [UnsavedDraft], after replaced: Adoption? = nil) -> Adoption {
+  // `replaced` may be replaced before it journals its own edits, so take over those as well.
+  public func adopt(_ unsaved: [UnsavedDraft], replacing replaced: DraftRepository? = nil) {
     let prior = adopting
-    let adoption = Adoption {
-      _ = await prior?.value
-      let refused = await replaced?.value ?? []
-      var left = [UnsavedDraft]()
+    let earlier = replaced?.adopting
+    adopting = Task {
+      await prior?.value
+      await earlier?.value
+      let left = refused + (replaced === self ? [] : replaced?.refused ?? []) + unsaved
+      var kept = [UnsavedDraft]()
       // A Draft has one recovery record, so the newest of two windows' edits goes last.
-      for draft in (refused + unsaved).sorted(by: {
+      for draft in left.sorted(by: {
         ($0.edit?.updatedAt ?? 0) < ($1.edit?.updatedAt ?? 0)
       }) where await !adopt(draft) {
-        left.append(draft)
+        kept.append(draft)
       }
-      return left
+      refused = kept
     }
-    adopting = adoption
-    return adoption
   }
 
-  // False when a replaced registration refused the edit, so the next repository must take it.
+  // False when the registration refused the edit.
   private func adopt(_ unsaved: UnsavedDraft) async -> Bool {
     await unsaved.session.settle()
     let base = unsaved.session.base
@@ -192,10 +191,14 @@ struct Recovery: Codable {
 
   private func loadRecovery() async throws {
     repeat {
+      // Unlocking the device keeps this repository. Journal the edits before anyone answers for
+      // their older checkpoints.
+      if adopting == nil, !refused.isEmpty { adopt([]) }
       while let task = adopting {
-        _ = await task.value
+        await task.value
         if adopting == task { adopting = nil }
       }
+      guard refused.isEmpty else { throw DraftFailure.stale }
       try await readRecovery()
     } while adopting != nil
   }

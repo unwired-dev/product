@@ -7,7 +7,7 @@ public final class MobileScenes {
   // Removing a mailbox can leave no runtime for a while, so the text waits here for the
   // account's next repository, even if its window closes.
   private var unsaved = [UnsavedDraft]()
-  private var adoption: DraftRepository.Adoption?
+  private var drafts: DraftRepository?
 
   public init() {}
 
@@ -19,12 +19,13 @@ public final class MobileScenes {
     unsaved += scenes.allObjects.compactMap { $0.retire() }
     scenes.removeAllObjects()
     guard let next else { return }
-    adoption = next.adopt(unsaved, after: adoption)
+    next.adopt(unsaved, replacing: drafts)
     unsaved = []
+    drafts = next
   }
 
   public func signOut() {
     unsaved = []
-    adoption = nil
+    drafts = nil
   }
 }

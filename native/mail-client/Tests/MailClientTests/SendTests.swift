@@ -1485,6 +1485,28 @@ func unsavedTextOutlivesAReplacementThatIsReplaced(refused: Bool) async throws {
   withExtendedLifetime(scene) {}
 }
 
+// A locked device refuses the text like a replaced registration, but keeps the repository.
+@Test @MainActor func textThatALockDelayedStaysDiscarded() async throws {
+  let windows = WritingWindows()
+  let scene = try await windows.write("Checkpointed")
+  let composer = try #require(scene.composer)
+  try await composer.session.checkpoint()
+  composer.edit { $0.body = Draft.paragraphs("Typed") }
+  windows.vault.invalidated = true
+  windows.vault.isCurrent = false
+  let next = DraftRepository(windows.vault)
+  windows.scenes.retire(for: next)
+  await #expect(throws: DraftFailure.stale) { try await next.recovered(profile: "personal") }
+  windows.vault.invalidated = false
+  windows.vault.isCurrent = true
+  let offered = try await next.recovered(profile: "personal")
+  #expect(offered.map(\.body.text) == ["Typed"])
+  try await next.discardRecovery(id: composer.draft.id, profile: "personal")
+  let last = DraftRepository(windows.vault)
+  windows.scenes.retire(for: last)
+  #expect(try await last.recovered(profile: "personal").isEmpty)
+}
+
 @Test(arguments: [false, true]) @MainActor
 func unsavedTextStaysWithItsAccount(signedOut: Bool) async throws {
   let windows = WritingWindows()
