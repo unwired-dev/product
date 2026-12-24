@@ -62,8 +62,9 @@ from a newer key ring, because a removal replaces the Recovery Key too, or from 
 published recovery envelope sealed with another key. The device then deletes its copy of
 the first key, stops offering it and no longer accepts its confirmation. This trusts
 Convex to return the account's current envelope, which the device cannot check without the
-newer key. A failed request, or an envelope that this version cannot read, proves nothing:
-the key stays and a later sync checks again. If the Keychain refuses the deletion, that
+newer key. A failed request, or an envelope that this version cannot read or that is too
+short to hold this device's keys, proves nothing: the key stays and a later sync checks
+again. If the Keychain refuses the deletion, that
 sync fails, the key stays hidden while the app runs and the next sync deletes it. An app
 that quits before that shows the key again until it syncs.
 

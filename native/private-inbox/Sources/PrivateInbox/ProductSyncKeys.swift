@@ -289,9 +289,13 @@ enum KeyRingEnvelope {
     _ payload: EncryptedPayload, than key: RecoveryKey, holding ring: ProductSyncKeyRing,
     account: String
   ) -> Bool {
+    // The shortest encoding of this device's ring; a replacement's ring holds at least its keys.
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = .withoutEscapingSlashes
     guard payload.schemaVersion == recoverySchemaVersion, payload.keyVersion >= ring.current,
+      let shortest = try? encoder.encode(ring),
       let ciphertext = Data(base64Encoded: payload.ciphertextBase64),
-      ciphertext.count > ring.keys.count * 32
+      ciphertext.count >= shortest.count
     else { return false }
     do {
       _ = try ProductSyncSeal.decrypt(

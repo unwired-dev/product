@@ -702,7 +702,7 @@ extension PrivateInboxTests {
 
   // An envelope this version cannot read does not prove that another device replaced the key.
   @Test(arguments: [
-    "schema", "algorithm", "encoding", "empty", "nonce", "tag", "epoch", "ring",
+    "schema", "algorithm", "encoding", "empty", "truncated", "nonce", "tag", "epoch", "ring",
   ]) @MainActor
   func anUnreadableRecoveryEnvelopeKeepsTheFirstKey(_ damage: String) async throws {
     let fixture = SyncFixture()
@@ -720,10 +720,11 @@ extension PrivateInboxTests {
     let sealed = try ProductSyncSeal.seal(
       damage == "ring" ? Data(repeating: 32, count: ring.count) : ring, using: key,
       purpose: "recovery", context: [account.id], keyVersion: 1, schemaVersion: schema)
+    let half = try #require(Data(base64Encoded: sealed.ciphertextBase64)).prefix(ring.count / 2)
+    let ciphertexts = ["encoding": "!", "empty": "", "truncated": half.base64EncodedString()]
     fixture.backend.recovery[account.id] = EncryptedPayload(
       algorithm: damage == "algorithm" ? "unknown" : sealed.algorithm,
-      ciphertextBase64: damage == "encoding"
-        ? "!" : damage == "empty" ? "" : sealed.ciphertextBase64,
+      ciphertextBase64: ciphertexts[damage] ?? sealed.ciphertextBase64,
       keyVersion: damage == "epoch" ? 0 : sealed.keyVersion,
       nonceBase64: damage == "nonce" ? "AA==" : sealed.nonceBase64,
       schemaVersion: damage == "schema" ? schema + 1 : schema,
