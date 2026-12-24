@@ -486,6 +486,10 @@ unsupported styling it can recover plain text without loading resources.
 Complete encrypted bodies reopen locally with admitted inline images and file
 descriptors. An incomplete read retries on the next online open. A search
 result outside the saved views cannot authorize a body write.
+An offline copy without an attachment list, or with one saved before Graph
+attachment IDs, does not say which files the message has. Its text stays
+readable, but Forward refuses it and says that the attachments could not be
+checked. A known list, even an empty one, still forwards offline.
 
 The [Outbox](#gmail-outbox) also owns Microsoft delivery. It freezes a Message-ID
 and follows the [two request paths](microsoft-mail.md#sending-and-uncertain-outcomes).
