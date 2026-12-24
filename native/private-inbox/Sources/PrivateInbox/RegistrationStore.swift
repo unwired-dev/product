@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 #if os(iOS)
@@ -423,9 +424,9 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
   var imapSweep: Task<Void, Never>?
   // Token callbacks must not restart watches between the shared flow's removal steps.
   var pushRoutingPaused = false
-  // An unconfirmed Recovery Key that another device is known to have replaced, until its deletion
-  // is saved. `loadVault` leaves it out, so a failed deletion cannot offer it again.
-  var replacedRecoveryKey: Data?
+  // The digest of an unconfirmed Recovery Key that another device is known to have replaced, until
+  // its deletion is saved. `loadVault` leaves that key out, so a failed deletion cannot offer it again.
+  var replacedRecoveryKey: SHA256Digest?
   // A native callback purged custody; the shared flow still needs to present its removal notice.
   var pushRegistrationFailure: RegistrationError?
   // The device this process last learned was removed, or whose account was deleted, until another

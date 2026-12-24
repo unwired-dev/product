@@ -185,7 +185,11 @@ extension RegistrationStore {
     guard vault.version == 1, vault.productAccountId == productAccountId else {
       throw RegistrationError.unavailable
     }
-    if let replacedRecoveryKey, vault.recoveryKey == replacedRecoveryKey { vault.dropReplacedKey() }
+    if let replacedRecoveryKey, let key = vault.recoveryKey,
+      SHA256.hash(data: key) == replacedRecoveryKey
+    {
+      vault.dropReplacedKey()
+    }
     return vault
   }
 

@@ -30,7 +30,7 @@ extension RegistrationStore {
         publicKey: key.publicKey),
       current: vault.ring)
     if droppingReplacedKey, !vault.recoveryKeyConfirmed {
-      replacedRecoveryKey = vault.recoveryKey
+      replacedRecoveryKey = vault.recoveryKey.map { SHA256.hash(data: $0) }
       vault.dropReplacedKey()
     }
     try saveVault(vault)

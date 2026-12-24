@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 extension SessionVault {
@@ -272,7 +273,7 @@ extension SessionVault {
         current.encryptedPayload, than: RecoveryKey(bytes: key), holding: vault.ring,
         account: vault.productAccountId)
     else { return }
-    store.replacedRecoveryKey = key
+    store.replacedRecoveryKey = SHA256.hash(data: key)
   }
 
   private func replacementVault(_ proposal: RecoveryReplacement, account: String) throws
