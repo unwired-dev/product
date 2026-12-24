@@ -804,10 +804,13 @@ struct MailWindow<Document: View, Settings: View>: View {
                 .font(!notices.isEmpty && type > .large ? .body : text.subheadline)
                 .foregroundStyle(colors.secondary)
             #else
+              // A wide iPhone has this heading too, and its frames give no time.
+              let updated =
+                UIDevice.current.userInterfaceIdiom == .pad ? mobile?.updatedAt : nil
               // The time counts up without a new snapshot.
               TimelineView(.everyMinute) { timeline in
                 Text(
-                  mobile?.updatedAt.map {
+                  updated.map {
                     catalog.text(
                       "inbox.statusUpdated",
                       values: [
