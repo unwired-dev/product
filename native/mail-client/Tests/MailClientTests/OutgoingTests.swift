@@ -100,8 +100,9 @@
 
     // An unreadable owner or a replaced registration could hide any Profile's messages.
     vault.profileFailure = .unavailable
-    await outgoing.reload()
-    #expect(outgoing.failed && outgoing.entries.isEmpty)
+    await #expect(throws: SessionFailure.unavailable) {
+      try await vault.reopen().list(profile: "personal")
+    }
     vault.profileFailure = nil
     vault.isCurrent = false
     await #expect(throws: DraftFailure.stale) {
