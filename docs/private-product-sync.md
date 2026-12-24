@@ -57,15 +57,18 @@ removing one all need this confirmation first.
 
 If another device replaced the Recovery Key before this one confirmed its first key,
 for example after that key unlocked the other device, the first key can no longer
-recover the account. In the Swift client on iPhone, iPad and Mac, the next sync that
-reaches Convex finds this out: from a newer key ring, because a removal replaces the
-Recovery Key too, or from a published recovery envelope that its key no longer opens.
-The device then deletes its copy of the first key, stops offering it and
-no longer accepts its confirmation. This trusts Convex to return the account's current
-envelope, which the device cannot check without the newer key.
-On iPhone and iPad the Inbox opens. On the Mac the key button and an open backup sheet
-close. The device then counts as backed up, so **Replace…**, device approval and removal
-work, and it never receives the newer key. Until such a sync, for example offline or
+recover the account. In the Swift client on iPhone, iPad and Mac, a sync finds this out
+from a newer key ring, because a removal replaces the Recovery Key too, or from a
+published recovery envelope sealed with another key. The device then deletes its copy of
+the first key, stops offering it and no longer accepts its confirmation. This trusts
+Convex to return the account's current envelope, which the device cannot check without the
+newer key. A failed request, or an envelope that this version cannot read, proves nothing:
+the key stays and a later sync checks again.
+
+On iPhone and iPad the Inbox then opens. On the Mac the key button and an open backup sheet
+close. The device counts as backed up, so **Replace…**, device approval and removal
+work, and it never receives the newer key. A device that also lost its encryption key
+enrolls again instead. Until a sync finds the replacement, for example offline or
 with an expired sign-in, the key can still be confirmed. The Expo and React Native macOS
 clients do not check this yet
 ([#4596](https://github.com/unwired-dev/product/issues/4596)).

@@ -142,7 +142,13 @@ extension SessionVault {
         }
       }
       if try store.loadVault(account)?.recoveryKeyConfirmed == false {
-        try await dropReplacedKey()
+        do {
+          try await dropReplacedKey()
+        } catch let error as RegistrationError where error.endsAccess {
+          throw error
+        } catch {
+          // The key stays, and mail still syncs. A later sync checks again.
+        }
       }
       var receipt: (proposal: String, current: Bool)?
       if let proposal, let pending = vault.revocation {

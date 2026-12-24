@@ -218,7 +218,7 @@ prompt. The [existing protocol](private-product-sync.md) and Convex routes are u
   write. An older proposal without a revision can resume against its
   original confirmed wrapper only. An unconfirmed first key ends when another
   device replaces it. Catching up deletes the key in the Keychain write that
-  adopts a removal's ring, or when the key no longer opens the published wrapper.
+  adopts a removal's ring, or when the published wrapper is sealed with another key.
   A device missing its encryption key
   can recover an exact winner after fresh sign-in and device proof, but
   cannot publish a replacement. Until the request is settled, the same saved

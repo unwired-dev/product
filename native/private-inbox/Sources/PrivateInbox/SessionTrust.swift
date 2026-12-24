@@ -253,15 +253,15 @@ extension SessionVault {
     return record
   }
 
-  // Another device can replace the account's key before this one confirms it. Only a key that no
-  // longer opens the published envelope is dropped.
+  // Another device can replace the account's key before this one confirms it. Only a published
+  // envelope sealed with another key proves that.
   func dropReplacedKey() async throws {
     let current = try await recovery()
     var vault = try store.publishedVault()
     guard !vault.recoveryKeyConfirmed,
       let key = try vault.recoveryKey.map(RecoveryKey.init(bytes:)),
-      (try? KeyRingEnvelope.openRecovery(
-        current.encryptedPayload, key: key, account: vault.productAccountId)) == nil
+      KeyRingEnvelope.isSealedWithAnotherKey(
+        current.encryptedPayload, than: key, account: vault.productAccountId)
     else { return }
     vault.dropReplacedKey()
     try store.saveVault(vault)

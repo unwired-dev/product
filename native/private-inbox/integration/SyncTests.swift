@@ -578,7 +578,7 @@ extension PrivateInboxTests {
     // Adopting the removal's ring already ends the key. Otherwise only the published wrapper does.
     fixture.recoveryUnavailable = true
     if !byRemoval {
-      await #expect(throws: SessionFailure.offline) { try await first.synchronize(for: account) }
+      _ = try await first.synchronize(for: account)
       #expect(try created.firstRecoveryKey(account: account) == old)
       fixture.recoveryUnavailable = false
     }
@@ -654,6 +654,39 @@ extension PrivateInboxTests {
     _ = try await session.synchronize(for: account)
     #expect(try store.saved().product?.pending == true)
     #expect(try adapter.backupPrompt(account: account).recovery == nil)
+  }
+
+  // An envelope this version cannot read does not prove that another device replaced the key.
+  @Test(arguments: ["schema", "algorithm", "encoding", "nonce", "tag", "ring"]) @MainActor
+  func anUnreadableRecoveryEnvelopeKeepsTheFirstKey(_ damage: String) async throws {
+    let fixture = SyncFixture()
+    defer { fixture.cleanup() }
+    let (store, adapter, session) = fixture.device()
+    guard case .account(let active) = try await session.signIn(.google) else {
+      Issue.record("Missing account")
+      return
+    }
+    let account = active.account
+    let old = try #require(try adapter.firstRecoveryKey(account: account))
+    let key = try KeyRingEnvelope.recoveryKey(RecoveryKey(parsing: old), account: account.id)
+    let schema = KeyRingEnvelope.recoverySchemaVersion
+    let sealed = try ProductSyncSeal.seal(
+      Data("{}".utf8), using: key, purpose: "recovery", context: [account.id], keyVersion: 1,
+      schemaVersion: schema)
+    fixture.backend.recovery[account.id] = EncryptedPayload(
+      algorithm: damage == "algorithm" ? "unknown" : sealed.algorithm,
+      ciphertextBase64: damage == "encoding" ? "!" : sealed.ciphertextBase64,
+      keyVersion: sealed.keyVersion, nonceBase64: damage == "nonce" ? "AA==" : sealed.nonceBase64,
+      schemaVersion: damage == "schema" ? schema + 1 : schema,
+      tagBase64: damage == "tag" ? "AA==" : sealed.tagBase64)
+    _ = try await session.synchronize(for: account)
+    #expect(try adapter.firstRecoveryKey(account: account) == old)
+
+    try store.keys.remove(store.deviceKeyAccount(account.id))
+    await #expect(throws: SessionFailure.backupRequired) {
+      try await session.synchronize(for: account)
+    }
+    #expect(try adapter.firstRecoveryKey(account: account) == old)
   }
 
   @Test @MainActor func replacementChangesNothingUntilItsLastFourCharactersMatch() async throws {
