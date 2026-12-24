@@ -215,7 +215,7 @@ public enum LocalMailModels {
   // Escapes the request's text holds with the same word after them, such as C:\new, stay.
   static func decodingCopiedEscapes(in text: String, from input: String) -> String {
     // A JSON object, bare or fenced, stays as it is, so the caller still recognizes and rejects it.
-    let object = #/\s*(?:(?:```|~~~)[^\n]*\n)?\s*(\{.*\})[\s`~]*/#.dotMatchesNewlines()
+    let object = #/\s*(?:(?:```|~~~)\V*\R)?\s*(\{.*\})[\s`~]*/#.dotMatchesNewlines()
     if let object = text.wholeMatch(of: object), fields(String(object.1)) != nil { return text }
     // A quote stands alone: the model can copy its escape beside a decoded, written \n.
     let escapes = #/\\"|(?:\\[\\nrt])+\w*/#
