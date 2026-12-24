@@ -70,20 +70,19 @@ import UniformTypeIdentifiers
   #if os(iOS)
     var slash: SlashMenu?
     var editingBody = false
-    // Nil is a caret. A nonempty range can contain only whitespace.
-    var selectedText: Bool?
-  #else
-    /// What the body's selection holds, for the format bar.
-    struct BodyFormat: Equatable {
-      var marks = Set<Draft.Span.Mark>()
-      var kind = Draft.Block.Kind.paragraph
-      var link: DraftLink?
-      /// Nil is a caret. A nonempty range can contain only whitespace.
-      var text: Bool?
-    }
-    var format = BodyFormat()
-    var selectedText: Bool? { format.text }
+    /// The Format panel, which takes the keyboard's place on iPhone.
+    var formatting = false
   #endif
+  /// What the body's selection holds, for the format controls.
+  struct BodyFormat: Equatable {
+    var marks = Set<Draft.Span.Mark>()
+    var kind = Draft.Block.Kind.paragraph
+    var link: DraftLink?
+    /// Nil is a caret. A nonempty range can contain only whitespace.
+    var text: Bool?
+  }
+  var format = BodyFormat()
+  var selectedText: Bool? { format.text }
   public private(set) var closed = false
   public private(set) var busy = false
   public private(set) var question = false
@@ -427,6 +426,18 @@ import UniformTypeIdentifiers
     for url in urls {
       await attach(Self.asset(url)) { try await session.pickedBytes(url) }
     }
+  }
+
+  /// Send waits while the photo library reads the photo, whose name is not known before.
+  func attachPhoto(_ load: () async throws -> (name: String, bytes: Data)) async {
+    guard !busy, !detached, !closed, !question else { return }
+    let id = UUID().uuidString
+    reading.insert(id)
+    defer { reading.remove(id) }
+    do {
+      let photo = try await load()
+      await attach(Self.asset(URL(filePath: photo.name))) { photo.bytes }
+    } catch { problem = .attachment }
   }
 
   /// The file's MIME type comes from its extension.
