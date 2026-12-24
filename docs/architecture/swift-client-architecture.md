@@ -1924,10 +1924,10 @@ edits in the encrypted collection before syncing. Windows serialize local
 Pin edits and share a sync pass. An edit during that pass requests another
 pass, and foreground polling retries offline edits across all Profiles.
 The synthetic pilot keeps
-Pins in memory. On iPhone and iPad the reader's toolbar, iPad's More menu, V and
-Commands open the same Move picker. The button is disabled while no destination
-exists or a Draft is open. Snooze remains unavailable. The pilot has no delivery
-service or access to personal files.
+Pins in memory. On iPhone and iPad the reader's toolbar and Commands open the same
+Move picker, as iPad's More menu and V do. The buttons are disabled while a Draft is
+open or no folder, Archive or other connection can take the message. Snooze remains unavailable.
+The pilot has no delivery service or access to personal files.
 
 Scene storage holds digests for the mailbox, its folder and the selected message. All
 Inboxes, Pins and a Unified Mailbox also save a digest of the account and Profile, so they can

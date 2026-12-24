@@ -267,10 +267,29 @@ struct InboxFilter: Equatable {
     return inbox.selected?.id
   }
 
-  /// Whether the open message can have a destination: a folder, Archive or another connection.
+  private var movesLocally: Bool { inbox.canArchive || !inbox.destinations.isEmpty }
+  /// The open message that another connection takes, once that connection's folders have loaded.
+  private var peerMove: MailboxProjection.ID?
+
+  /// Whether the open message has a destination: a folder, Archive or another connection.
   var offersMove: Bool {
     composer == nil && !inbox.saving && !inbox.readOnly && readerMailbox != nil
-      && (inbox.canArchive || !inbox.destinations.isEmpty || profileMailboxes.count > 1)
+      && (movesLocally || inbox.selected.map { $0.id == peerMove } == true)
+  }
+
+  /// The open message whose only possible destinations are in other connections.
+  var peerMoveCandidate: MailboxProjection.ID? {
+    guard !inbox.saving, !inbox.readOnly, !movesLocally, profileMailboxes.count > 1 else {
+      return nil
+    }
+    return inbox.selected?.id
+  }
+
+  func loadPeerMove() async {
+    peerMove = nil
+    guard let id = peerMoveCandidate else { return }
+    let targets = await inbox.moveTargets(for: id)
+    if !Task.isCancelled, peerMoveCandidate == id, !targets.isEmpty { peerMove = id }
   }
 
   func openMovePicker(for target: MailboxProjection.ID) async {
@@ -278,7 +297,7 @@ struct InboxFilter: Equatable {
     var peers = [SearchCoordinator.MoveTarget]()
     // Archive and the message's own folders are immediately available. Only wait for other
     // connections when one of them would have to provide the first enabled row.
-    if !inbox.canArchive && inbox.destinations.isEmpty {
+    if !movesLocally {
       moveRequests += 1
       let request = moveRequests
       let model = inbox

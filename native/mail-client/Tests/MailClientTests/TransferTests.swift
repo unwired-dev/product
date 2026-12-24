@@ -414,6 +414,33 @@ func mobileMoveShortcutRespectsAvailabilityAndFocus(offersMove: Bool) async thro
   #expect(!scene.palette)
 }
 
+// Another connection alone does not make a message movable: this server cannot take its own message
+// out, so no other connection's folder is a destination and the reader's button stays disabled.
+@Test(.hangLimit) @MainActor
+func anotherConnectionAloneDoesNotOfferMove() async throws {
+  let account = UUID().uuidString
+  let server = IMAPFixture(account: account)
+  await server.moves(false)
+  let source = MailboxWorker(mailbox: ICloudSource(server), profile: "personal")
+  try await source.refresh()
+  let (_, target) = try await gmailDestination(account: account)
+  let scene = MobileScene(
+    connections: [
+      InboxConnection(address: "pat@icloud.com", worker: source) {},
+      InboxConnection(address: "pat@gmail.com", worker: target) {},
+    ],
+    drafts: DraftRepository(DraftFixture()), outbox: nil, catalog: InterfaceCatalog())
+  let inbox = scene.inbox
+  let observing = Task { await inbox.observe(profile: "personal") }
+  defer { observing.cancel() }
+  try await waitUntil { inbox.snapshot?.rows.isEmpty == false }
+  let id = try #require(inbox.snapshot?.rows.first?.id)
+  inbox.select(id)
+  #expect(scene.peerMoveCandidate == id)
+  await scene.loadPeerMove()
+  #expect(!scene.offersMove)
+}
+
 // The APPEND landed but its reply was lost, then the server refused the reconciling SEARCH. That
 // proves nothing, so the move keeps its mark and the next attempt finds the copy.
 @Test func refusedReconciliationKeepsTheMoveUnresolved() async throws {
@@ -708,6 +735,10 @@ private func gmailDestination(account: String) async throws -> (Gmail, MailboxWo
     #expect(!scene.palette)
     await scene.openMovePicker(for: id)
     #expect(scene.requestedMove?.peers.first?.scope == peer.scope)
+    // The reader's button waits for the same folders.
+    #expect(!scene.offersMove)
+    await scene.loadPeerMove()
+    #expect(scene.offersMove)
   }
 
   // A Microsoft message moves into an iCloud folder byte for byte, read from Graph's MIME, and the

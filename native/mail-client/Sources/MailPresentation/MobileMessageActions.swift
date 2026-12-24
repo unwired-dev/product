@@ -162,7 +162,7 @@ import Observation
             }.disabled(scene.composer != nil)
           }
           if UIDevice.current.userInterfaceIdiom == .pad {
-            ReaderMove(scene: scene).keyboardShortcut("v", modifiers: [])
+            ReaderMove(scene: scene)
           }
           if scene.inbox.canRestore(row) {
             let spam = scene.inbox.snapshot?.removed(row) == .spam

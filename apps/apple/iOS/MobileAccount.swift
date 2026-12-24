@@ -182,6 +182,7 @@
           }
           .multilineTextAlignment(.center).foregroundStyle(colors.secondary)
           .padding(.horizontal, MailSpacing.xxl)
+          .padding(.top, max(0, proxy.safeAreaInsets.bottom - proxy.safeAreaInsets.top))
           .padding(.bottom, max(0, proxy.safeAreaInsets.top - proxy.safeAreaInsets.bottom))
           .frame(maxWidth: .infinity, minHeight: proxy.size.height)
         }

@@ -198,17 +198,18 @@ struct Reader<Document: View>: View {
         }
       }
       .background { if compact { ReaderBack(label: backLabel, count: unreadCount) } }
+      .task(id: mobile?.peerMoveCandidate) { await mobile?.loadPeerMove() }
       .toolbar {
         ToolbarItem(placement: compact ? .bottomBar : narrow ? .topBarLeading : .topBarTrailing) {
           archive
         }
         if let mobile {
-          if UIDevice.current.userInterfaceIdiom == .phone {
-            ToolbarItem(placement: compact ? .bottomBar : .topBarTrailing) {
+          if compact || narrow || UIDevice.current.userInterfaceIdiom == .phone {
+            ToolbarItem(
+              placement: compact ? .bottomBar : narrow ? .topBarLeading : .topBarTrailing
+            ) {
               ReaderMove(scene: mobile)
             }
-          }
-          if compact || narrow || UIDevice.current.userInterfaceIdiom == .phone {
             if compact && UIDevice.current.userInterfaceIdiom == .pad {
               ToolbarItem(placement: .principal) {
                 CommandInput(scene: mobile, compactReader: true)
