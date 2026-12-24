@@ -1136,9 +1136,11 @@ private let sender = Draft.Sender(
         #expect(model.notices[role] == nil && editor.string.isEmpty, "\(role) \(name)")
         #expect(field.currentEditor() === editor && window.firstResponder === editor)
       }
-      // A busy app can receive more edits before the view updates: here "x" is replaced, and
-      // the "t" of the third address is refused at first.
-      let quick = ["first", "second", "third"].map { "\($0)@\(role.rawValue.lowercased()).example" }
+      // A busy app can receive more edits before the view updates: here "x" is replaced, the "t"
+      // of the third address is refused at first, and text follows a duplicate and Return.
+      let quick = ["first", "second", "third", "fourth", "fifth"].map {
+        "\($0)@\(role.rawValue.lowercased()).example"
+      }
       func insert(_ text: String) {
         editor.insertText(text, replacementRange: editor.selectedRange())
       }
@@ -1150,8 +1152,14 @@ private let sender = Draft.Sender(
       insert("t")
       drafts.profileFailure = nil
       insert(quick[2].dropFirst() + ",")
+      insert(quick[0] + ",")
+      #expect(model.notices[role] == .duplicate)
+      insert(quick[3])
+      #expect(model.notices[role] == nil, "\(role) after a duplicate")
+      editor.insertNewline(nil)
+      insert(quick[4] + ",")
       try await settle()
-      #expect(model.draft[keyPath: role.recipients].suffix(3).map(\.address) == quick)
+      #expect(model.draft[keyPath: role.recipients].suffix(5).map(\.address) == quick)
       #expect(model.notices[role] == nil && editor.string.isEmpty, "\(role) quick")
     }
   }
