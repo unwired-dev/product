@@ -1622,8 +1622,10 @@ another window has it open or a change from another device has reached it. A
 change still on its way returns as a conflicting copy, as after an empty Close
 ([#4386](https://github.com/unwired-dev/product/issues/4386)). Adding, removing or moving a mailbox replaces
 the Mac runtime and closes every open composer. Their last text stays in memory
-until the same account’s next runtime journals it, and the key Inbox offers it in the
-same way. Signing out drops it, and a Draft being discarded is not offered again.
+until a runtime of the same account journals it, even if the device locks or further
+changes replace that runtime first, and the key Inbox offers it in the
+same way. If storing it fails for another reason, the last checkpoint on the device is
+offered instead. Signing out drops it, and a Draft being discarded is not offered again.
 Other windows observe the same committed
 changes without starting another delivery processor. Removing the Profile’s
 last mailbox leaves local Drafts and recovery available. The editor keeps
@@ -1675,6 +1677,15 @@ Use the registration configuration for an enrolled account. The ordinary
 configuration still admits no account. The separate Debug testing application
 uses the same scene with synthetic workers and an in-memory Draft repository.
 It cannot submit messages or import personal files.
+
+Adding, removing or moving a mailbox replaces the runtime and closes every open
+composer. [MobileScenes](../../native/mail-client/Sources/MailPresentation/MobileScenes.swift)
+retires all windows together and keeps their last text in memory until a runtime of the
+same account journals it, even if the device locks or further changes replace that
+runtime first. Each window then offers the unsaved Drafts of
+its Profile. Of two windows on one Draft, the newest text is offered. If storing it fails
+for another reason, the last checkpoint on the device is offered instead. Signing out
+drops the text.
 
 | Expo responsibility                                                                                                                                                  | Swift owner                                                                                                                                                                                                                                                                                                                                                                                                 |
 | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
