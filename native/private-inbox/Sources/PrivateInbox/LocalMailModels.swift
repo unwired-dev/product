@@ -211,6 +211,26 @@ public enum LocalMailModels {
     (try? JSONSerialization.jsonObject(with: Data(input.utf8))) as? [String: Any]
   }
 
+  // The model sees line breaks, quotes and backslashes as JSON escapes and sometimes copies them.
+  // Escapes the request's text holds with the same word after them, such as C:\new, stay.
+  static func decodingCopiedEscapes(in text: String, from input: String) -> String {
+    // A JSON object stays as it is, so the caller still recognizes and rejects it.
+    if let open = text.firstIndex(of: "{"), let close = text.lastIndex(of: "}"), open < close,
+      fields(String(text[open...close])) != nil
+    {
+      return text
+    }
+    let escapes = #/(?:\\[\\"nrt])+\w*/#
+    let written = Set(
+      (fields(input) ?? [:]).values.compactMap { $0 as? String }
+        .flatMap { $0.matches(of: escapes).map { String($0.output) } })
+    return text.replacing(escapes) { match in
+      let escape = String(match.output)
+      guard !written.contains(escape) else { return escape }
+      return (try? JSONDecoder().decode(String.self, from: Data("\"\(escape)\"".utf8))) ?? escape
+    }
+  }
+
   // Whether the model says the text cannot be edited without guessing. Guided generation always
   // runs the default guardrails, which reject some ordinary text the plain edit accepts, such as a
   // request to transfer money; a check that cannot answer leaves the edit to proceed as before.
@@ -247,11 +267,12 @@ public enum LocalMailModels {
       }
       try Task.checkCancellation()
       let session = LanguageModelSession(instructions: instructions)
-      let text = try await session.respond(
+      let response = try await session.respond(
         to: input,
         options: GenerationOptions(
           temperature: 0, maximumResponseTokens: operation.maximumResponseTokens)
       ).content
+      let text = decodingCopiedEscapes(in: response, from: input)
       if let source, let written = language(of: text), written != source {
         throw Failure.language
       }
