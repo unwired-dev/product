@@ -5,7 +5,8 @@ import Observation
 /// An editor's last text, kept while a registration change replaces its repository.
 public struct UnsavedDraft {
   let session: DraftSession
-  let edit: Draft
+  /// Nil when the editor was being discarded. The next repository still waits for that Discard.
+  let edit: Draft?
 }
 
 // One open composer. Only explicit Save commits the authored version. The first
@@ -98,12 +99,12 @@ public struct UnsavedDraft {
     try await task.value
   }
 
-  /// Stop editing without saving. A Draft that the user is discarding has nothing to keep.
+  /// Stop editing without saving. A Draft that the user is discarding has no edit to keep.
   package func retire(_ edit: Draft) -> UnsavedDraft? {
     guard !closed else { return nil }
     closed = true
     timer?.cancel()
-    return discarding ? nil : UnsavedDraft(session: self, edit: edit)
+    return UnsavedDraft(session: self, edit: discarding ? nil : edit)
   }
 
   // A Save or checkpoint that started before `retire` still decides what is left to keep.
@@ -168,8 +169,9 @@ public struct UnsavedDraft {
     }
   }
 
-  private func freeze() async throws {
+  private func freeze(discarding: Bool = false) async throws {
     guard !closed, !busy, imports.isEmpty else { throw DraftFailure.busy }
+    self.discarding = discarding
     followPending()
     assistance?.cancel()
     busy = true
@@ -180,6 +182,7 @@ public struct UnsavedDraft {
 
   private func unfreeze() {
     busy = false
+    discarding = false
     followPending()
     for waiter in waiting { waiter.resume() }
     waiting.removeAll()
@@ -228,11 +231,10 @@ public struct UnsavedDraft {
   }
 
   package func close(_ action: Close) async throws {
-    discarding = action == .discard || action == .empty
-    defer { discarding = false }
-    try await freeze()
+    let discarding = action == .discard || action == .empty
+    try await freeze(discarding: discarding)
     defer { unfreeze() }
-    if action == .discard || action == .empty {
+    if discarding {
       // Discarding the original would leave the copy that replaced it.
       guard !pendingMoves.contains(where: { $0.0 == base }) else { throw DraftFailure.busy }
       try await repository.discard(
