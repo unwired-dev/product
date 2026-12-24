@@ -201,7 +201,7 @@ import Observation
   // because a failed save opens it again unless the person opened another message meanwhile.
   private struct Leaving {
     let id: MailboxProjection.ID
-    let settled: Bool
+    var settled: Bool
     var returns = true
   }
   private var leaving: Leaving?
@@ -624,6 +624,7 @@ import Observation
       // Sending the read now only spares it the wait for the next refresh.
       if let marked { Task { _ = await window.send(marked) } }
       if self.window === window { await window.settleActions(in: row.id.thread.scope) }
+      if marked != nil && leaving?.id == row.id { leaving?.settled = true }
       guard self.opening?.id == row.id, self.opening?.ended == false else { return }
       if marked != nil { endOpening() } else { self.opening?.marking = false }
     }
@@ -838,6 +839,7 @@ import Observation
   ) async throws -> SearchCoordinator.Outcome {
     var list = window, attempts = 0
     while true {
+      let started = if let scope { await window.savedRevision(in: scope) } else { 0 }
       let result: Result<SearchCoordinator.Outcome, any Error>
       do { result = .success(try await change(list)) } catch { result = .failure(error) }
       if list !== window { await list.close() }
@@ -847,7 +849,12 @@ import Observation
         case .failure(let error): error as? MailboxFailure
         }
       attempts += 1
-      guard attempts < 4, scope != nil, failure == .invalidated || failure == .conflict,
+      guard let scope, failure == .invalidated || failure == .conflict else {
+        return try result.get()
+      }
+      var retries = attempts < 4
+      if !retries { retries = await window.savedRevision(in: scope) > started }
+      guard retries,
         let next = try await window.reopened()
       else { return try result.get() }
       list = next

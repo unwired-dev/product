@@ -361,6 +361,50 @@ import Testing
     #expect(await gmail.requests == 2)
   }
 
+  // The replies to a long Thread's change can each overtake one read of the next Thread.
+  @Test(arguments: [false, true])
+  func manyRepliesDuringTheThreadReadKeepTheSpam(closed: Bool) async throws {
+    let worker = await gmail.worker()
+    let (model, observing) = try await open(worker)
+    defer { observing.cancel() }
+    let inbox = try await worker.open(profile: "personal")
+    var updates = inbox.snapshots.makeAsyncIterator()
+    let other = try #require(await updates.next()?.rows.first { $0.message.id == "1" })
+    let check = Gate()
+    defer { check.open() }
+    let commits = Mutex((count: 0, busy: false)), holds = Mutex(closed)
+    let second = try row("2", in: model).id
+    await gmail.beforeRead {
+      let first = holds.withLock { hold in
+        defer { hold = false }
+        return hold
+      }
+      if first { try? await check.hold() }
+      let next = commits.withLock { state -> Int? in
+        guard !state.busy, state.count < 60 else { return nil }
+        state.busy = true
+        state.count += 1
+        return state.count
+      }
+      guard let next else { return }
+      do {
+        try await worker.organize(next.isMultiple(of: 2) ? .unstar : .star, other, in: inbox)
+      } catch { Issue.record(error) }
+      commits.withLock { $0.busy = false }
+    }
+    model.change(.spam, second)
+    if closed {
+      await check.entered()
+      observing.cancel()
+      await observing.value
+      check.open()
+    }
+    try await waitUntil { await gmail.state("2").contains("SPAM") && !model.saving }
+    #expect(commits.withLock { $0.count } == 60)
+    #expect(!model.actionFailed)
+    await worker.close(inbox)
+  }
+
   // Archive closes the reader, which held a message that the list does not show. The first reply
   // then replaces the list while the Archive is being saved.
   @Test func aReplyDuringTheSaveKeepsTheArchiveOfAMessageOutsideTheList() async throws {

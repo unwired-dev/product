@@ -223,6 +223,11 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
     onCommit = nil
     await action?()
     guard try expectedRevision == stored().revision else { throw .conflict }
+    if let refused, document.contains(refused.text), self.document?.contains(refused.text) != true {
+      self.refused = nil
+      await refused.action()
+      throw .unavailable
+    }
     if rejectCommit {
       rejectCommit = false
       throw .unavailable
@@ -244,6 +249,11 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
 
   func interrupt(at offset: Int) { stopped = offset }
   func failCommit() { rejectCommit = true }
+  // Fails the first commit that adds this text, after the action.
+  private var refused: (text: String, action: @Sendable () async -> Void)?
+  func failCommit(adding text: String, after action: @Sendable @escaping () async -> Void) {
+    refused = (text, action)
+  }
   func expireToken() { rejectToken = true }
   func failWrites(_ count: Int) { failures = count }
   func loseReply() { lost = true }

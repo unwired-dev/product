@@ -558,7 +558,8 @@ public actor SearchCoordinator {
 
   /// Runs one message's command. The mailbox refuses it on a list from before a later commit, such
   /// as the provider's reply to the change before it. It then runs again on the new list, which
-  /// refuses it if the message no longer offers it.
+  /// refuses it if the message no longer offers it. It gives up once the mailbox saves nothing more
+  /// that could have caused the refusal.
   private func onCurrentList(
     _ id: MailboxProjection.ID, _ command: () async throws -> Outcome
   ) async throws -> Outcome {
@@ -569,7 +570,8 @@ public actor SearchCoordinator {
       // server's match. The command follows the saved copy.
       func saved() -> Bool { (current.rows + current.held).contains { $0.id == id } }
       // Read first, so that a commit which overtakes that search is not missed.
-      var revision = await sources[scope]?.worker.savedRevision ?? 0
+      let started = await savedRevision(in: scope)
+      var revision = started
       if !saved(), let source = sources[scope],
         let row = try await savedCopy(of: id, in: source),
         !saved()
@@ -591,13 +593,19 @@ public actor SearchCoordinator {
         failure = .conflict
       }
       attempts += 1
-      guard attempts < 4, observer != nil, await superseded(scope, since: revision)
+      var retries = attempts < 4
+      if !retries { retries = await savedRevision(in: scope) > started }
+      guard retries, observer != nil, await superseded(scope, since: revision)
       else {
         guard let refused else { throw failure }
         return refused
       }
       await settleActions(in: scope)
     }
+  }
+
+  package func savedRevision(in scope: MailboxScope) async -> Int {
+    await workers.first { $0.scope == scope }?.savedRevision ?? 0
   }
 
   private func savedCopy(of id: MailboxProjection.ID, in source: Source) async throws
