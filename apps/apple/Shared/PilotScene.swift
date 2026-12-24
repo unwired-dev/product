@@ -522,22 +522,27 @@ import SwiftUI
       }
       await restoration?.value
       #if os(iOS)
-        // Work outside activation can replace the runtime under a window, which must not show a
-        // newly quarantined mailbox. A suspended app publishes the new one when it activates.
-        if let refresh, mobile.runtime !== refresh {
-          if active {
-            refreshAssistance()
-            mobile.update(self)
-          } else {
-            mobile.conceal()
-          }
-        }
+        // Work outside activation can replace the runtime under a window.
+        if let refresh, mobile.runtime !== refresh { publish() }
       #endif
       // Not left to the caller, whose time can end or whose request can be refused.
       refresh?.continueForeground { self.active }
       refreshRecoveryKey()
       return refresh
     }
+
+    #if os(iOS)
+      /// Gives windows the current runtime. They must not show a newly quarantined mailbox, so a
+      /// suspended app hides outdated ones until it activates.
+      private func publish() {
+        guard active else {
+          if mobile.runtime !== refresh { mobile.conceal() }
+          return
+        }
+        refreshAssistance()
+        mobile.update(self)
+      }
+    #endif
 
     func activate() {
       #if os(iOS)
@@ -565,9 +570,10 @@ import SwiftUI
       activation = Task {
         defer { if !Task.isCancelled { activation = nil } }
         let prepared = await prepare(restoring: restoring)
-        refreshAssistance()
         #if os(iOS)
-          mobile.update(self)
+          publish()
+        #else
+          refreshAssistance()
         #endif
         guard prepared != nil else { return }
         while active, !Task.isCancelled, let current = refresh {
@@ -606,7 +612,7 @@ import SwiftUI
     func retry(_ id: MailboxScope.Connection.ID, automatic: Bool = false) async {
       let current = await prepare(routed: id, verifying: automatic)
       #if os(iOS)
-        mobile.update(self)
+        publish()
       #endif
       guard let current else { return }
       // This attempt replaced the runtime, which has not taken over delivery and the others yet.

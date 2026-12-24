@@ -415,6 +415,24 @@ func encryptedOutboxFencesExpiryAndRevocationDuringRenewal(cacheOnly: Bool) asyn
   let sender = try #require(try access.sender(connection))
   #expect(try await access.aliases(sender) == ["me@work.example"])
   #expect(try adapter.defaultSenders(account: account).isEmpty)
+  let runtime = RefreshCoordinator(
+    outbox: outbox,
+    workers: [MailboxWorker(mailbox: mailbox, profile: mailbox.assignment, quarantined: true)],
+    hold: { _ in false }, release: {}, route: { _ in nil }, reconcile: { _ in })
+  defer { runtime.retire() }
+  #expect(runtime.matches(account: account, scopes: [mailbox.scope]))
+  #expect(runtime.reusable.count == 1)
+
+  // Another assignment leaves the scope equal, but its worker's access ended with the runtime's.
+  var moved = owner
+  moved["profile"] = "home"
+  saved.profiles = try JSONSerialization.data(
+    withJSONObject: ["profiles": [], "owners": [moved]])
+  try store.save(saved)
+  let reassigned = try adapter.mailbox(account: account, connection: connection, profile: nil)
+  #expect(reassigned.scope == mailbox.scope && reassigned.assignment == "home")
+  #expect(!runtime.matches(account: account, scopes: [reassigned.scope]))
+  #expect(runtime.reusable.isEmpty)
 
   saved.profiles = try JSONSerialization.data(withJSONObject: [
     "profiles": [["id": "work", "name": "Work", "version": 1, "updatedAt": 1]], "owners": [owner],

@@ -91,7 +91,10 @@ import Synchronization
     self.reminders = reminders
     self.notificationsAllowed = notificationsAllowed
     previous?.retire(keeping: workers)
-    continuing = previous?.continuing ?? []
+    // A push can ask a new worker's mailbox before `takeOver` does, so its work starts here.
+    let new = all.filter { worker in previous?.all.contains { $0 === worker } != true }
+    continuing = (previous?.continuing ?? []).union(
+      new.flatMap { [.idle($0.scope.connection.id), .backfill($0.scope.connection.id)] })
     self.previous = previous?.passing()
     outbox.activeMailbox = { [all] scope in all.first { $0.scope == scope } }
     outbox.repository.syncWarningsChanged = { [weak self] in self?.outgoingChanged?() }

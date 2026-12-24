@@ -958,3 +958,17 @@ func aPushThatReplacesTheRuntimeKeepsItInTheForeground(suspended: Bool) async th
   try await waitUntil { await returned.labelReads == 1 }
   #expect(new.active)
 }
+
+// Removing a mailbox leaves no runtime to replace, and the push asks its mailbox before the new
+// runtime takes over.
+@Test(.hangLimit) @MainActor func aTakeoverStartsTheHistoryOfAMailboxThatAPushAsked() async throws {
+  let gmail = Gmail(count: 150)
+  let worker = await gmail.worker()
+  let runtime = RefreshCoordinator(
+    outbox: DeliveryFixture().reopen(), workers: [worker], hold: { _ in false }, release: {},
+    route: { _ in worker.scope.connection.id }, reconcile: { _ in })
+  defer { runtime.retire() }
+  #expect(await runtime.handleWake(.push("hint")) == .synchronized)
+  await runtime.takeOver()
+  try await waitUntil { await gmail.pages.last == 100 }
+}
