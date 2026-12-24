@@ -126,7 +126,7 @@ private struct ComposerHost<Guard: View>: ViewModifier {
     // guard's Close check, and `closed` then clears the model, which dismisses the sheet.
     .sheet(item: Binding(get: { model?.sheet == true ? model : nil }, set: { _ in })) { item in
       form(item, placement: .sheet)
-        .interactiveDismissDisabled()
+        .interactiveDismissDisabled().presentationDragIndicator(.visible)
         // Downward swipes must pass the same final-edit check as the Close button.
         .background(sheetGuard { [weak item] in Task { await item?.perform(.close) } })
     }

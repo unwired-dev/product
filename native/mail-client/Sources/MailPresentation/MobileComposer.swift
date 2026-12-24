@@ -26,6 +26,8 @@
     @State private var linking: LinkTarget?
     @State private var pickingPhoto = false
     @State private var photo: PhotosPickerItem?
+    /// An iPad's docked keyboard leaves the composer little height.
+    @State private var short = false
 
     /// The iPad frames, which draw the Mac composer larger. Otherwise the iPhone ones.
     private var regular: Bool { size == .regular && placement != .sheet }
@@ -53,8 +55,11 @@
           model: model, catalog: catalog, regular: regular, docked: placement == .dock,
           linking: $linking, pickingPhoto: $pickingPhoto, field: $field)
         if regular {
-          PinnedFields(model: model, catalog: catalog, field: $field)
-            .padding(.bottom, placement == .dock ? 0 : 6 * MailScale.ipadList)
+          PinnedFields(
+            model: model, catalog: catalog, limit: short ? (model.editingBody ? 88 : 132) : nil,
+            field: $field
+          )
+          .padding(.bottom, placement == .dock ? 0 : 6 * MailScale.ipadList)
           if placement == .dock {
             colors.separator.frame(height: 1)
             HStack {
@@ -68,6 +73,13 @@
             .padding(.bottom, MailSpacing.m * MailScale.ipadList)
           }
         }
+      }
+      // The card's border.
+      .padding(placement == .card ? MailScale.ipadList : 0)
+      .onGeometryChange(for: Bool.self) {
+        $0.size.height < 460
+      } action: {
+        short = $0
       }
       .disabled(model.busy)
       .overlay(alignment: .bottom) {
@@ -267,8 +279,8 @@
           CardSend(model: model, catalog: catalog)
         }
         .font(.subheadline)
-        .padding(.leading, MailSpacing.xxl).padding(.trailing, 17)
-        .padding(.top, 6).frame(minHeight: 64)
+        .padding(.leading, MailSpacing.xl * MailScale.ipadList).padding(.trailing, 16)
+        .padding(.top, 5).frame(minHeight: 63)
         if large {
           colors.separator.frame(height: 1)
           CardSender(model: model, catalog: catalog)
@@ -324,7 +336,9 @@
           }
         }
       }
-      .padding(.leading, 32 * MailScale.ipadList).padding(.trailing, MailSpacing.l * MailScale.ipadList)
+      .padding(.leading, 32 * MailScale.ipadList).padding(
+        .trailing, MailSpacing.l * MailScale.ipadList
+      )
       .padding(.top, 10 * MailScale.ipadList).padding(.bottom, 2 * MailScale.ipadList)
     }
   }
@@ -375,7 +389,8 @@
           ? nil : KeyboardShortcut(.return, modifiers: .command)
       )
       .disabled((refusal != nil && !explains) || model.question)
-      .accessibilityHint(refusal.flatMap { problem in mobile.map { problem.reason($0.catalog) } } ?? "")
+      .accessibilityHint(
+        refusal.flatMap { problem in mobile.map { problem.reason($0.catalog) } } ?? "")
     }
   }
 
@@ -434,7 +449,7 @@
               } label: {
                 Text(sender.address.replacing("@", with: "@\u{200B}"))
                 Text(mobile.senderDescription(sender))
-                if selected { Image(systemName: "checkmark") }
+                if selected { Image(systemName: "checkmark").accessibilityHidden(true) }
               }
               .accessibilityAddTraits(selected ? .isSelected : [])
             }
@@ -554,7 +569,9 @@
       linking.wrappedValue = LinkTarget(link: link, source: draft.body)
     }
 
-    var linkTitle: String { format.link?.destination == "" ? "drafts.link.add" : "drafts.link.edit" }
+    var linkTitle: String {
+      format.link?.destination == "" ? "drafts.link.add" : "drafts.link.edit"
+    }
     var offersTemplates: Bool { !templates.isEmpty || shelf?.unavailable == true }
 
     /// The field that Send waits for, if one can answer it.
@@ -606,8 +623,8 @@
     var body: some View {
       let editable = model.draft.body.supportsNativeEditing
       // The reader beside a narrow window's list can leave the dock two lines.
-      FlowLayout(spacing: 0, lineSpacing: 4.6, lastWidth: 0) {
-        HStack(spacing: 0) {
+      FlowLayout(spacing: 4.6, lineSpacing: 4.6, lastWidth: 0) {
+        HStack(spacing: 4.6) {
           TextStyleMenu(model: model, catalog: catalog)
           separator
           ForEach(Self.marks, id: \.0) { mark, symbol, size in
@@ -618,7 +635,7 @@
           separator
         }
         .disabled(!editable)
-        HStack(spacing: 0) {
+        HStack(spacing: 4.6) {
           ForEach(Self.lists, id: \.0) { kind, symbol in
             toggle("blocks." + kind.rawValue, symbol, 16, on: model.format.kind == kind) {
               model.editor.toggle(kind)
@@ -628,7 +645,7 @@
             .buttonStyle(BarStyle(size: 14.72)).disabled(model.format.link == nil)
         }
         .disabled(!editable)
-        HStack(spacing: 0) {
+        HStack(spacing: 4.6) {
           if model.offersWriting {
             WritingTools(model: model, catalog: catalog, promptText: $promptText, regular: true)
               .buttonStyle(BarStyle())
@@ -806,7 +823,7 @@
               choice(label("marks." + mark.rawValue), on: model.format.marks.contains(mark)) {
                 editor.toggle(mark)
               } content: {
-                Image(systemName: symbol).font(.system(size: size))
+                Image(systemName: symbol).font(.system(size: size)).accessibilityHidden(true)
               }
             }
           }
@@ -1081,8 +1098,8 @@
     @State private var scroll = ScrollPosition(edge: .top)
     @State private var height: CGFloat = 0
     @State private var filesHeight: CGFloat = 0
-    /// From an attachment to the bottom of iPhone's sheet, where the pill floats.
-    private static let pill: CGFloat = 64
+    /// From an attachment to the bottom of iPhone's page: 12pt, the pill and its margin.
+    private static let pill: CGFloat = 74
 
     private var review: AssistanceSession.Review? {
       model.review.flatMap { $0.phase == .prompt ? nil : $0 }
@@ -1141,7 +1158,7 @@
             ComposerNotice(model: model, catalog: catalog)
           }
           .textFieldStyle(.plain)
-          .padding(.horizontal, regular ? 32 * MailScale.ipadList + (docked ? 0 : 1.15) : 20)
+          .padding(.horizontal, regular ? 32 * MailScale.ipadList : 20)
           .padding(.top, top).padding(.bottom, regular ? MailSpacing.m : 0)
           if !regular {
             Spacer(minLength: 0)
@@ -1152,10 +1169,9 @@
               } action: {
                 filesHeight = $0
               }
-            Color.clear.frame(height: 10)
+            Color.clear.frame(height: Self.pill)
           }
         }
-        .frame(minHeight: regular ? nil : max(0, height - Self.pill + 10), alignment: .top)
         .frame(minHeight: regular ? nil : height, alignment: .top)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: review?.id)
         if !regular {
@@ -1211,6 +1227,8 @@
   private struct PinnedFields: View {
     let model: ComposerModel
     let catalog: InterfaceCatalog
+    /// The height to scroll in, which leaves the body some lines.
+    let limit: CGFloat?
     @FocusState.Binding var field: Draft.Field?
     @State private var height: CGFloat = 0
 
@@ -1229,8 +1247,9 @@
         }
       }
       .scrollBounceBehavior(.basedOnSize)
-      .frame(maxHeight: height).fixedSize(horizontal: false, vertical: height <= 240)
-      .layoutPriority(height <= 240 ? 1 : 0)
+      .frame(maxHeight: min(height, limit ?? height))
+      .fixedSize(horizontal: false, vertical: limit != nil || height <= 240)
+      .layoutPriority(limit != nil || height <= 240 ? 1 : 0)
     }
   }
 
@@ -1308,6 +1327,7 @@
               set: { text in model.edit { $0.subject = text } }),
             prompt: Text(verbatim: "")
           )
+          .accessibilityLabel(label("subject"))
           .focused($subject).frame(minHeight: regular ? 40.4 : 43)
         } select: {
           subject = true
@@ -1361,7 +1381,10 @@
           content.frame(maxWidth: .infinity, alignment: .leading)
         }
       }
-      .contentShape(.rect).onTapGesture(perform: select)
+      .contentShape(.rect)
+      // VoiceOver reaches the field itself.
+      // swiftlint:disable:next accessibility_trait_for_button
+      .onTapGesture(perform: select)
     }
   }
 

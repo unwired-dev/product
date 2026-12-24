@@ -333,6 +333,9 @@ final class BodyEditor: NSObject {
     #if os(macOS)
       view.needsDisplay = true
     #else
+      let space = max(
+        0, height(.paragraph, gap: false) - font(.paragraph, marks: []).lineHeight)
+      view.textContainerInset = UIEdgeInsets(top: space / 2, left: 0, bottom: space / 2, right: 0)
       view.setNeedsDisplay()
     #endif
     view.invalidateIntrinsicContentSize()
@@ -369,8 +372,20 @@ final class BodyEditor: NSObject {
     let line = height(block.kind, gap: gap)
     let font = font(block.kind, marks: [])
     let style = NSMutableParagraphStyle()
-    style.minimumLineHeight = line
-    style.maximumLineHeight = line
+    #if os(iOS)
+      // TextKit 2 takes a baseline offset out of the line height. `render` centers the text instead.
+      let fixed = gap
+      if !gap { style.lineSpacing = max(0, line - font.lineHeight) }
+      let offset: CGFloat = 0
+    #else
+      let fixed = true
+      // The text system puts the space a line height adds above the text. The frames center the text.
+      let offset = gap ? 0 : max(0, (line - font.ascender + font.descender) / 2)
+    #endif
+    if fixed {
+      style.minimumLineHeight = line
+      style.maximumLineHeight = line
+    }
     if block.kind.isList {
       let indent = indent * CGFloat((block.indent ?? 0) + 1)
       style.firstLineHeadIndent = indent
@@ -384,8 +399,7 @@ final class BodyEditor: NSObject {
     }
     return [
       .font: font, .foregroundColor: DraftTextView.ink, .paragraphStyle: style,
-      // The text system puts the space a line height adds above the text. The frames center the text.
-      .baselineOffset: gap ? 0 : max(0, (line - font.ascender + font.descender) / 2),
+      .baselineOffset: offset,
     ]
   }
 
