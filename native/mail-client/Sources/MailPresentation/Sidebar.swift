@@ -224,6 +224,7 @@ struct SidebarList<Profile: View, Outbox: View>: View {
   @Environment(\.colorScheme) private var scheme
   @Environment(\.dynamicTypeSize) private var type
   @FocusState private var focused: String?
+  @State private var position = ScrollPosition(edge: .top)
 
   private var colors: MailColors { MailColors(scheme: scheme) }
   /// iPad's rows and headers are 44pt targets that touch each other.
@@ -234,38 +235,37 @@ struct SidebarList<Profile: View, Outbox: View>: View {
   private var rim: CGFloat { touch ? MailSpacing.xs : 0 }
 
   var body: some View {
-    ScrollViewReader { proxy in
-      ScrollView {
-        VStack(alignment: .leading, spacing: 0) {
-          item("profile", profile.padding(.bottom, touch ? 0 : MailSpacing.xs))
-          section("favorites", catalog.text("mailboxes.favorites")) {
-            ForEach(mailboxes.favorites(connections, catalog: catalog)) { favorite in
-              row(favorite, proxy)
-              if favorite.destination == .unified(.sent) { item("outbox", outbox) }
-            }
+    ScrollView {
+      VStack(alignment: .leading, spacing: 0) {
+        item("profile", profile.padding(.bottom, touch ? 0 : MailSpacing.xs))
+        section("favorites", catalog.text("mailboxes.favorites")) {
+          ForEach(mailboxes.favorites(connections, catalog: catalog)) { favorite in
+            row(favorite)
+            if favorite.destination == .unified(.sent) { item("outbox", outbox) }
           }
-          ForEach(mailboxes.sections(connections, catalog: catalog)) { mailbox in
-            section(mailbox.id, mailbox.title, largest: .accessibility1) {
-              ForEach(mailbox.rows) { row($0, proxy) }
-            }
+        }
+        ForEach(mailboxes.sections(connections, catalog: catalog)) { mailbox in
+          section(mailbox.id, mailbox.title, largest: .accessibility1) {
+            ForEach(mailbox.rows) { row($0) }
           }
-          if !searches.isEmpty {
-            section("saved-searches", catalog.text("savedSearches.heading")) {
-              ForEach(searches, id: \.id) { search in
-                row(
-                  SidebarRow(
-                    destination: .search(search), symbol: "magnifyingglass", title: search.name),
-                  proxy)
-              }
+        }
+        if !searches.isEmpty {
+          section("saved-searches", catalog.text("savedSearches.heading")) {
+            ForEach(searches, id: \.id) { search in
+              row(
+                SidebarRow(
+                  destination: .search(search), symbol: "magnifyingglass", title: search.name))
             }
           }
         }
-        .font(text.body).foregroundStyle(colors.primary)
-        .padding(.horizontal, MailSpacing.s + MailSpacing.s * scale)
       }
-      // Moving the focus does not scroll by itself.
-      .onChange(of: focused) { if let focused { proxy.scrollTo(focused) } }
+      .font(text.body).foregroundStyle(colors.primary)
+      .scrollTargetLayout()
+      .padding(.horizontal, MailSpacing.s + MailSpacing.s * scale)
     }
+    .scrollPosition($position)
+    // Moving the focus does not scroll by itself.
+    .onChange(of: focused) { if let focused { position.scrollTo(id: focused) } }
   }
 
   /// A part of the list that scrolls into view when it takes the focus.
@@ -313,7 +313,7 @@ struct SidebarList<Profile: View, Outbox: View>: View {
     if !hidden { rows() }
   }
 
-  private func row(_ row: SidebarRow, _ proxy: ScrollViewProxy) -> some View {
+  private func row(_ row: SidebarRow) -> some View {
     let active = shows(row.destination)
     let button = Button {
       open(row.destination)
@@ -338,7 +338,7 @@ struct SidebarList<Profile: View, Outbox: View>: View {
     .accessibilityValue(row.value(catalog))
     .accessibilityAddTraits(active ? .isSelected : [])
     // A menu or the Command Palette can choose a row that is scrolled away.
-    return item(row.id, button).onChange(of: active) { if active { proxy.scrollTo(row.id) } }
+    return item(row.id, button).onChange(of: active) { if active { position.scrollTo(id: row.id) } }
   }
 }
 
