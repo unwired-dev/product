@@ -1471,6 +1471,11 @@ document and require the maintained editor for body editing and sending.
 [ADR 0080](../adr/0080-edit-the-draft-body-in-the-tiptap-page.md) still governs
 a page editor. The Swift composer uses no page, HTML or reader bridge.
 
+At the accessibility text sizes the iPhone composer's title stays small,
+on up to two lines, because the header's controls leave no room for more. Touching
+and holding it shows it in the system's Large Content Viewer. At those sizes the
+iPhone and iPad recipient addresses wrap after "@" and "." and take no hyphen.
+
 Send is bound to the Draft ID the composer opened. If a competing edit or removal
 would require a conflict copy, Send leaves the composer open. An explicit Save
 can still preserve those edits as a separate Draft. If synchronization moves
