@@ -8,8 +8,11 @@ import MailDomain
   func settle(recovery: String? = nil) async throws -> Bool {
     var state = try vault.trust()
     if !state.pending && !state.deviceKey && (state.initialized == true || state.published) {
-      if state.removalSubmitted == true { try await vault.catchUp() }
-      guard !state.backupRequired, try vault.trust().removalSubmitted != true
+      if state.removalSubmitted == true || state.backupRequired {
+        try await vault.catchUp()
+        state = try vault.trust()
+      }
+      guard !state.backupRequired, state.removalSubmitted != true
       else { throw SessionFailure.backupRequired }
       try await vault.reenroll()
       state = try vault.trust()

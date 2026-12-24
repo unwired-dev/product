@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 extension SessionVault {
@@ -251,6 +252,32 @@ extension SessionVault {
       ["payloadIdentifier": id, "mailProfileCapability": 1])
     guard record.payloadIdentifier == id else { throw RegistrationError.unavailable }
     return record
+  }
+
+  // Another device can replace the account's key before this one confirms it. That changes the
+  // published envelope and its verifier together; a change to only one of them may be damage.
+  func findReplacedKey() async throws {
+    let vault = try store.publishedVault()
+    guard !vault.recoveryKeyConfirmed, let key = vault.recoveryKey else { return }
+    let account = vault.productAccountId
+    let first = try RecoveryKey(bytes: key)
+    do {
+      let replaced: Bool = try await result(
+        .query, "productSync:isRecoveryKeyReplaced",
+        ["recoveryVerifier": KeyRingEnvelope.recoveryVerifier(first, account: account)])
+      guard replaced else { return }
+      let envelope = try await recovery().encryptedPayload
+      if (try? KeyRingEnvelope.openRecovery(envelope, key: first, account: account)) != nil {
+        return
+      }
+    } catch let error as RegistrationError where error.endsAccess {
+      throw error
+    } catch {
+      // A failed check proves nothing. The key stays, mail still syncs and a later sync checks again.
+      try Task.checkCancellation()
+      return
+    }
+    store.replacedRecoveryKey = SHA256.hash(data: key)
   }
 
   private func replacementVault(_ proposal: RecoveryReplacement, account: String) throws

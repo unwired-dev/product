@@ -161,7 +161,7 @@ import Observation
 
   #if REGISTRATION
     private(set) var registration = MacRegistration.opening
-    // A renewed code or confirmed backup need not change the account snapshot.
+    // A renewed code, or a confirmed or replaced backup, need not change the account snapshot.
     private(set) var setupRevision = 0
 
     private func update() {
@@ -180,6 +180,7 @@ import Observation
         }
         return
       }
+      setupRevision += 1
       do {
         guard let refresh = session.refresh, let adapter = session.adapter,
           refresh.matches(

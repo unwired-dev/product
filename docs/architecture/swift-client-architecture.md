@@ -171,7 +171,8 @@ connection, an admitted account can confirm its first
 Recovery Key and grant Gmail access separately. Once a mailbox is connected,
 the normal Mac windows open against the matching account and mailbox scopes.
 If the first Recovery Key is still unconfirmed, the focused first Inbox offers
-a key button beside New Message. It opens a dismissible backup sheet. Removing
+a key button beside New Message. It opens a dismissible backup sheet. Both go
+once a sync finds that another device replaced the key. Removing
 the last mailbox keeps the Inbox runtime available for local Drafts and recovery.
 The internal Gmail build does not offer new IMAP or Microsoft connections here.
 
@@ -197,7 +198,9 @@ Both Swift targets use the same session command gate for sign-in, synchronizatio
 and removal. Sign-in, restore and mailbox consent attempt a refresh. Explicit
 commands name the Product Account. [AppleSession](../../native/mail-client/Sources/AppleAdapters/AppleSync.swift)
 supplies the vault operations and the transient Enrollment Code or Recovery Key
-prompt. The [existing protocol](private-product-sync.md) and Convex routes are unchanged.
+prompt. The [existing protocol](private-product-sync.md) is unchanged. The one added Convex
+query, `productSync:isRecoveryKeyReplaced`, tells a device whether the account has a
+verifier that differs from its first Recovery Key's.
 
 - [TrustCoordinator](../../native/mail-client/Sources/MailEngine/PrivateSync/TrustCoordinator.swift)
   replaces the enrollment, recovery and revocation flow in
@@ -215,7 +218,11 @@ prompt. The [existing protocol](private-product-sync.md) and Convex routes are u
   lost response, seeing the old revision still leaves the proposal pending.
   An authenticated retry reads the winner or repeats the same conditional
   write. An older proposal without a revision can resume against its
-  original confirmed wrapper only. A device missing its encryption key
+  original confirmed wrapper only. An unconfirmed first key ends when another
+  device replaces it. Catching up deletes the key in the Keychain write that
+  adopts a removal's ring, or once the published wrapper and its verifier both belong to
+  another key.
+  A device missing its encryption key
   can recover an exact winner after fresh sign-in and device proof, but
   cannot publish a replacement. Until the request is settled, the same saved
   and possibly sent key is shown again and no new one is generated.
@@ -1792,7 +1799,7 @@ the preferences of Profiles with reminders owned by this device before
 reconciling their alerts. New mail checks quiet hours again at each alert.
 Privacy & Data holds the on-device assistance controls. On iPhone and iPad,
 [RecoveryKeyStep](../../apps/apple/iOS/RecoveryKeyStep.swift) covers the window from the
-first mailbox until the first Recovery Key is confirmed, and
+first mailbox until the first Recovery Key is confirmed or a sync finds it replaced, and
 Account & Devices replaces a confirmed one.
 [RecoveryKeyReplacement](../../native/mail-client/Sources/MailPresentation/RecoveryKeyReplacement.swift)
 decides whether a failed request keeps or drops the key on screen.
