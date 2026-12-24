@@ -1124,7 +1124,8 @@ private let sender = Draft.Sender(
         let address = "\(name)@\(role.rawValue.lowercased()).example"
         for part in whole ? [address + end] : (address + end).map(String.init) {
           editor.insertText(part, replacementRange: editor.selectedRange())
-          try await settle()
+          // Return can follow the last key before the view updates.
+          if !end.isEmpty { try await settle() }
         }
         if end.isEmpty { editor.insertNewline(nil) }
         try await settle()

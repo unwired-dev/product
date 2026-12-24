@@ -158,14 +158,16 @@ struct RecipientEntry: View {
   let prompt: Text
   @FocusState.Binding var field: Draft.Field?
   @State private var text = ""
+  private var entry: String { model.draft[entry: role] }
 
   var body: some View {
-    let entry = model.draft[entry: role]
     TextField(
       name,
       text: Binding(
         get: { text },
         set: {
+          // The end of editing writes the shown text back, which may be older than the Draft's.
+          guard $0 != text else { return }
           text = $0
           model.enter($0, in: role)
         }),
