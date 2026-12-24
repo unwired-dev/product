@@ -381,6 +381,28 @@ export const bindDeviceEncryptionKey = mutation({
   returns: v.object({ bound: v.boolean() }),
 });
 
+// Whether the account no longer accepts the caller's Recovery Key because another one replaced it.
+// The verifier commits with each recovery envelope, so it also answers when that envelope is damaged.
+export const isRecoveryKeyReplaced = query({
+  args: {
+    ...trustedDeviceCredentialArgs,
+    recoveryVerifier: v.string(),
+    trustedDeviceId: v.id('trustedDevices'),
+  },
+  handler: async (ctx, args) => {
+    requireRecoveryVerifier(args.recoveryVerifier);
+    const { productAccountId } = await requireAuthenticatedTrustedDevice(
+      ctx,
+      args.trustedDeviceId,
+      args.trustedDeviceCredential,
+    );
+    const account = await ctx.db.get('productAccounts', productAccountId);
+    const current = account?.productSyncRecoveryVerifier;
+    return current !== undefined && current !== args.recoveryVerifier;
+  },
+  returns: v.boolean(),
+});
+
 const encryptedPayloadRevisionValidator = v.object({
   expectedUpdatedAt: v.number(),
   payloadIdentifier: v.string(),

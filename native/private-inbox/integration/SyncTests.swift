@@ -165,6 +165,9 @@ import Testing
         StoredPayload(
           payloadIdentifier: "product-account-recovery-v1",
           encryptedPayload: #require(backend.recovery[account]), updatedAt: recoveryRevision))
+    case "productSync:isRecoveryKeyReplaced":
+      if recoveryUnavailable { throw URLError(.notConnectedToInternet) }
+      return try backend.transport(request)
     case "/product-sync/recovery-material":
       replacements += 1
       let expected = try #require(args["expectedUpdatedAt"] as? Double)
@@ -591,7 +594,7 @@ extension PrivateInboxTests {
     let proof =
       byRemoval
       ? "productAccount:getProductSyncKeyRotation"
-      : "productSync:getEncryptedPayloadForTrustedDevice"
+      : "productSync:isRecoveryKeyReplaced"
     fixture.onRequest = { if $0 == proof { keychain.failNextUpdate() } }
     await #expect(throws: (any Error).self) { try await first.synchronize(for: account) }
     fixture.onRequest = nil
@@ -629,7 +632,7 @@ extension PrivateInboxTests {
   }
 
   // Earlier versions saved a removal's key as unconfirmed beside the account's first wrapper.
-  @Test @MainActor func anUnconfirmedKeyStaysWhileItOpensThePublishedWrapper() async throws {
+  @Test @MainActor func anUnconfirmedKeyStaysWhileTheAccountAcceptsIt() async throws {
     let fixture = SyncFixture()
     defer { fixture.cleanup() }
     let (store, adapter, session) = fixture.device()
@@ -647,6 +650,8 @@ extension PrivateInboxTests {
     fixture.backend.committed[account.id] = 2
     fixture.backend.recovery[account.id] = try KeyRingEnvelope.recovery(
       vault.ring, key: key, account: account.id)
+    fixture.backend.verifiers[account.id] = KeyRingEnvelope.recoveryVerifier(
+      key, account: account.id)
     _ = try await session.synchronize(for: account)
     #expect(try adapter.firstRecoveryKey(account: account) == key.display)
     _ = try await session.synchronize(.confirmBackup(String(key.display.suffix(4))), for: account)
@@ -664,15 +669,13 @@ extension PrivateInboxTests {
     }
     let account = active.account
     let old = try #require(try adapter.firstRecoveryKey(account: account))
-    let ring = try store.publishedVault().ring
     try store.keys.remove(store.deviceKeyAccount(account.id))
     await #expect(throws: SessionFailure.backupRequired) {
       try await session.synchronize(for: account)
     }
     #expect(try adapter.firstRecoveryKey(account: account) == old)
-    fixture.backend.recovery[account.id] = try KeyRingEnvelope.recovery(
-      ring, key: .generate(), account: account.id)
-    fixture.recoveryRevision += 1
+    fixture.backend.verifiers[account.id] = KeyRingEnvelope.recoveryVerifier(
+      .generate(), account: account.id)
     _ = try await session.synchronize(for: account)
     #expect(try store.saved().product?.pending == true)
     #expect(try adapter.backupPrompt(account: account).recovery == nil)
@@ -688,11 +691,10 @@ extension PrivateInboxTests {
       return
     }
     let account = active.account
-    fixture.backend.recovery[account.id] = try KeyRingEnvelope.recovery(
-      store.publishedVault().ring, key: .generate(), account: account.id)
-    fixture.recoveryRevision += 1
+    fixture.backend.verifiers[account.id] = KeyRingEnvelope.recoveryVerifier(
+      .generate(), account: account.id)
     fixture.onRequest = {
-      if $0 == "productSync:getEncryptedPayloadForTrustedDevice" { keychain.failNextUpdate() }
+      if $0 == "productSync:isRecoveryKeyReplaced" { keychain.failNextUpdate() }
     }
     await #expect(throws: (any Error).self) { try await session.synchronize(for: account) }
     #expect(store.replacedRecoveryKey != nil)
@@ -700,11 +702,9 @@ extension PrivateInboxTests {
     #expect(store.replacedRecoveryKey == nil)
   }
 
-  // An envelope this version cannot read does not prove that another device replaced the key.
-  @Test(arguments: [
-    "schema", "algorithm", "encoding", "empty", "truncated", "nonce", "tag", "epoch", "ring",
-  ]) @MainActor
-  func anUnreadableRecoveryEnvelopeKeepsTheFirstKey(_ damage: String) async throws {
+  // One changed byte keeps the envelope from opening but does not prove a replacement.
+  @Test(arguments: ["ciphertext", "nonce", "tag"]) @MainActor
+  func aDamagedRecoveryEnvelopeKeepsTheFirstKey(_ damaged: String) async throws {
     let fixture = SyncFixture()
     defer { fixture.cleanup() }
     let (store, adapter, session) = fixture.device()
@@ -714,21 +714,16 @@ extension PrivateInboxTests {
     }
     let account = active.account
     let old = try #require(try adapter.firstRecoveryKey(account: account))
-    let key = try KeyRingEnvelope.recoveryKey(RecoveryKey(parsing: old), account: account.id)
-    let schema = KeyRingEnvelope.recoverySchemaVersion
-    let ring = try JSONEncoder().encode(store.publishedVault().ring)
-    let sealed = try ProductSyncSeal.seal(
-      damage == "ring" ? Data(repeating: 32, count: ring.count) : ring, using: key,
-      purpose: "recovery", context: [account.id], keyVersion: 1, schemaVersion: schema)
-    let half = try #require(Data(base64Encoded: sealed.ciphertextBase64)).prefix(ring.count / 2)
-    let ciphertexts = ["encoding": "!", "empty": "", "truncated": half.base64EncodedString()]
+    let sealed = try #require(fixture.backend.recovery[account.id])
+    func bytes(_ field: String, _ base64: String) throws -> String {
+      var data = try #require(Data(base64Encoded: base64))
+      if field == damaged { data[0] ^= 1 }
+      return data.base64EncodedString()
+    }
     fixture.backend.recovery[account.id] = EncryptedPayload(
-      algorithm: damage == "algorithm" ? "unknown" : sealed.algorithm,
-      ciphertextBase64: ciphertexts[damage] ?? sealed.ciphertextBase64,
-      keyVersion: damage == "epoch" ? 0 : sealed.keyVersion,
-      nonceBase64: damage == "nonce" ? "AA==" : sealed.nonceBase64,
-      schemaVersion: damage == "schema" ? schema + 1 : schema,
-      tagBase64: damage == "tag" ? "AA==" : sealed.tagBase64)
+      ciphertextBase64: try bytes("ciphertext", sealed.ciphertextBase64),
+      keyVersion: sealed.keyVersion, nonceBase64: try bytes("nonce", sealed.nonceBase64),
+      schemaVersion: sealed.schemaVersion, tagBase64: try bytes("tag", sealed.tagBase64))
     _ = try await session.synchronize(for: account)
     #expect(try adapter.firstRecoveryKey(account: account) == old)
 

@@ -59,27 +59,20 @@ enum ProductSyncSeal {
   static func open(
     _ payload: EncryptedPayload, using key: SymmetricKey, purpose: String, context: [String]
   ) throws -> Data {
-    do {
-      return try decrypt(payload, using: key, purpose: purpose, context: context)
-    } catch {
-      throw ProductSyncError.rejected
-    }
-  }
-
-  // Keeps CryptoKit's error, which tells a wrong key from a malformed payload.
-  static func decrypt(
-    _ payload: EncryptedPayload, using key: SymmetricKey, purpose: String, context: [String]
-  ) throws -> Data {
     guard payload.algorithm == EncryptedPayload.algorithmName,
       let nonce = Data(base64Encoded: payload.nonceBase64),
       let ciphertext = Data(base64Encoded: payload.ciphertextBase64),
       let tag = Data(base64Encoded: payload.tagBase64)
     else { throw ProductSyncError.rejected }
-    return try AES.GCM.open(
-      AES.GCM.SealedBox(nonce: AES.GCM.Nonce(data: nonce), ciphertext: ciphertext, tag: tag),
-      using: key,
-      authenticating: associatedData(
-        purpose, context, keyVersion: payload.keyVersion, schemaVersion: payload.schemaVersion))
+    do {
+      return try AES.GCM.open(
+        AES.GCM.SealedBox(nonce: AES.GCM.Nonce(data: nonce), ciphertext: ciphertext, tag: tag),
+        using: key,
+        authenticating: associatedData(
+          purpose, context, keyVersion: payload.keyVersion, schemaVersion: payload.schemaVersion))
+    } catch {
+      throw ProductSyncError.rejected
+    }
   }
 
   static func randomKey() -> Data {
@@ -281,27 +274,6 @@ enum KeyRingEnvelope {
       throw ProductSyncError.rejected
     }
     return ring
-  }
-
-  // Whether the envelope is sealed with a different Recovery Key. One that this version cannot
-  // read, that opens to an invalid ring, or that cannot carry this device's ring proves nothing.
-  static func isSealedWithAnotherKey(
-    _ payload: EncryptedPayload, than key: RecoveryKey, holding ring: ProductSyncKeyRing,
-    account: String
-  ) -> Bool {
-    // The shortest encoding of this device's ring; a replacement's ring holds at least its keys.
-    let encoder = JSONEncoder()
-    encoder.outputFormatting = .withoutEscapingSlashes
-    guard payload.schemaVersion == recoverySchemaVersion, payload.keyVersion >= ring.current,
-      let shortest = try? encoder.encode(ring),
-      let ciphertext = Data(base64Encoded: payload.ciphertextBase64),
-      ciphertext.count >= shortest.count
-    else { return false }
-    do {
-      _ = try ProductSyncSeal.decrypt(
-        payload, using: recoveryKey(key, account: account), purpose: "recovery", context: [account])
-      return false
-    } catch CryptoKitError.authenticationFailure { return true } catch { return false }
   }
 
   // A removal's complete new key ring, sealed separately to each remaining Trusted Device's

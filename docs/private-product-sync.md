@@ -58,13 +58,15 @@ removing one all need this confirmation first.
 If another device replaced the Recovery Key before this one confirmed its first key,
 for example after that key unlocked the other device, the first key can no longer
 recover the account. In the Swift client on iPhone, iPad and Mac, a sync finds this out
-from a newer key ring, because a removal replaces the Recovery Key too, or from a
-published recovery envelope sealed with another key. The device then deletes its copy of
-the first key, stops offering it and no longer accepts its confirmation. This trusts
-Convex to return the account's current envelope, which the device cannot check without the
-newer key. A failed request, or an envelope that this version cannot read or that is too
-short to hold this device's keys, proves nothing: the key stays and a later sync checks
-again. If the Keychain refuses the deletion, that
+from a newer key ring, because a removal replaces the Recovery Key too, or by asking
+Convex whether the first key still matches the account's [Recovery Key
+verifier](#keys-and-envelopes). The device then deletes its copy of the first key, stops
+offering it and no longer accepts its confirmation. Only a Trusted Device of the account
+can ask. It sends the verifier that Convex received when the key was published, and
+learns only whether another key replaced it. This trusts Convex's answer, which the
+device cannot check without the newer key. A failed request proves nothing, and neither
+does a recovery envelope that does not open, because it may only be damaged: the key
+stays and a later sync checks again. If the Keychain refuses the deletion, that
 sync fails, the key stays hidden while the app runs and the next sync deletes it. An app
 that quits before that shows the key again until it syncs.
 
