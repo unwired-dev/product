@@ -678,6 +678,28 @@ extension PrivateInboxTests {
     #expect(try adapter.backupPrompt(account: account).recovery == nil)
   }
 
+  @Test @MainActor func aPurgeForgetsAReplacedKeyWhoseDeletionFailed() async throws {
+    let fixture = SyncFixture()
+    let keychain = RecordingKeychain()
+    fixture.items = .init(keychain)
+    let (store, _, session) = fixture.device()
+    guard case .account(let active) = try await session.signIn(.google) else {
+      Issue.record("Missing account")
+      return
+    }
+    let account = active.account
+    fixture.backend.recovery[account.id] = try KeyRingEnvelope.recovery(
+      store.publishedVault().ring, key: .generate(), account: account.id)
+    fixture.recoveryRevision += 1
+    fixture.onRequest = {
+      if $0 == "productSync:getEncryptedPayloadForTrustedDevice" { keychain.failNextUpdate() }
+    }
+    await #expect(throws: (any Error).self) { try await session.synchronize(for: account) }
+    #expect(store.replacedRecoveryKey != nil)
+    try await store.purge()
+    #expect(store.replacedRecoveryKey == nil)
+  }
+
   // An envelope this version cannot read does not prove that another device replaced the key.
   @Test(arguments: [
     "schema", "algorithm", "encoding", "empty", "nonce", "tag", "epoch", "ring",

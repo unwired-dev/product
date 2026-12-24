@@ -1112,6 +1112,7 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
       }
     }
     if let failure { throw failure }
+    replacedRecoveryKey = nil
     try keys.remove("registration")
     pushRegistrationFailure = nil
   }
