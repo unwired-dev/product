@@ -152,14 +152,13 @@
 
     func makeBody(configuration: Configuration) -> some View {
       let colors = MailColors(scheme: scheme)
+      let fill =
+        on || configuration.isPressed ? colors.selection : hovered ? colors.quiet : .clear
       configuration.label.font(.system(size: size))
         .foregroundStyle(presenting && scheme == .light ? colors.ink : colors.primary)
         .frame(width: 32, height: 28)
         .background(
-          presenting
-            ? .clear
-            : on || configuration.isPressed ? colors.selection : hovered ? colors.quiet : .clear,
-          in: .rect(cornerRadius: MailRadius.control)
+          presenting ? .clear : fill, in: .rect(cornerRadius: MailRadius.control)
         )
         // Not by fill alone, so that a control that is on also shows without color.
         .overlay {
