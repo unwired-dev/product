@@ -267,6 +267,12 @@ struct InboxFilter: Equatable {
     return inbox.selected?.id
   }
 
+  /// Whether the open message can have a destination: a folder, Archive or another connection.
+  var offersMove: Bool {
+    composer == nil && !inbox.saving && !inbox.readOnly && readerMailbox != nil
+      && (inbox.canArchive || !inbox.destinations.isEmpty || profileMailboxes.count > 1)
+  }
+
   func openMovePicker(for target: MailboxProjection.ID) async {
     guard moveShortcutTarget == target else { return }
     var peers = [SearchCoordinator.MoveTarget]()

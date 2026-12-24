@@ -203,6 +203,11 @@ struct Reader<Document: View>: View {
           archive
         }
         if let mobile {
+          if UIDevice.current.userInterfaceIdiom == .phone {
+            ToolbarItem(placement: compact ? .bottomBar : .topBarTrailing) {
+              ReaderMove(scene: mobile)
+            }
+          }
           if compact || narrow || UIDevice.current.userInterfaceIdiom == .phone {
             if compact && UIDevice.current.userInterfaceIdiom == .pad {
               ToolbarItem(placement: .principal) {
@@ -232,6 +237,7 @@ struct Reader<Document: View>: View {
                 }.disabled(mobile.composer != nil || model.saving)
               }
             }
+            ToolbarItem(placement: .topBarTrailing) { ReaderMove(scene: mobile) }
             ToolbarSpacer(.fixed, placement: .topBarTrailing)
             ToolbarItemGroup(placement: .topBarTrailing) {
               ReaderResponses(scene: mobile)

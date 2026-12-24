@@ -384,6 +384,7 @@ func mobileMoveShortcutRespectsAvailabilityAndFocus(offersMove: Bool) async thro
   let id = try #require(inbox.snapshot?.rows.first?.id)
   inbox.select(id)
 
+  #expect(scene.offersMove == offersMove)
   await scene.openMovePicker(for: id)
   #expect(scene.palette == offersMove)
   guard offersMove else { return }
@@ -408,6 +409,7 @@ func mobileMoveShortcutRespectsAvailabilityAndFocus(offersMove: Bool) async thro
   scene.open()
   try await waitUntil { scene.composer != nil || scene.failure }
   _ = try #require(scene.composer)
+  #expect(!scene.offersMove)
   await scene.openMovePicker(for: id)
   #expect(!scene.palette)
 }

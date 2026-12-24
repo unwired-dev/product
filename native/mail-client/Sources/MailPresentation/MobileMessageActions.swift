@@ -61,6 +61,21 @@ import Observation
     }
   }
 
+  /// Opens the Move picker for the open message, as V and the palette's Move to… do.
+  struct ReaderMove: View {
+    let scene: MobileScene
+
+    var body: some View {
+      Button(scene.catalog.text("commands.move"), systemImage: "folder") {
+        // Unlike V, a tap means the message even while Search has the keyboard.
+        scene.searchFocused = false
+        guard let target = scene.moveShortcutTarget else { return }
+        Task { await scene.openMovePicker(for: target) }
+      }
+      .disabled(!scene.offersMove)
+    }
+  }
+
   struct ReaderPin: View {
     let scene: MobileScene
     let row: MailboxProjection.Row
@@ -145,6 +160,9 @@ import Observation
               else { return }
               scene.inbox.change(.spam, row.id)
             }.disabled(scene.composer != nil)
+          }
+          if UIDevice.current.userInterfaceIdiom == .pad {
+            ReaderMove(scene: scene).keyboardShortcut("v", modifiers: [])
           }
           if scene.inbox.canRestore(row) {
             let spam = scene.inbox.snapshot?.removed(row) == .spam
