@@ -639,6 +639,35 @@ func discardedRecoveryKeepsAnEmptyDraftOpenInAnotherWindow(otherProcess: Bool) a
   #expect(try await next.recovered(profile: "personal").isEmpty)
 }
 
+@Test @MainActor func queuedRecoveryDiscardIsNotOffered() async throws {
+  let vault = DraftFixture()
+  let author = DraftRepository(vault, automaticSync: false)
+  var drafts = [Draft]()
+  for subject in ["First", "Second"] {
+    var draft = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
+    draft.subject = subject
+    _ = try await author.create(draft, profile: "personal")
+    let editor = try await author.open(id: draft.id, profile: "personal")
+    draft.subject += " edited"
+    try editor.edit(draft)
+    try await editor.checkpoint()
+    drafts.append(draft)
+  }
+  let repository = DraftRepository(vault, automaticSync: false)
+  #expect(try await repository.recovered(profile: "personal").count == 2)
+  var queued: Task<Void, any Error>?
+  var offered: Task<[Draft], any Error>?
+  vault.beforeForget = {
+    queued = Task { try await repository.discardRecovery(id: drafts[1].id, profile: "personal") }
+    await Task.yield()
+    offered = Task { try await repository.recovered(profile: "personal") }
+    for _ in 0..<100 { await Task.yield() }
+  }
+  try await repository.discardRecovery(id: drafts[0].id, profile: "personal")
+  try await #require(queued).value
+  #expect(try await #require(offered).value.isEmpty)
+}
+
 @Test @MainActor func discardedRecoveryKeepsAnotherDevicesVersion() async throws {
   let left = DraftFixture()
   let right = DraftFixture()

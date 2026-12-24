@@ -185,7 +185,7 @@ struct Recovery: Codable {
     } while adopting != nil
   }
 
-  // The repository that this one replaced may still be discarding a recovery, by account.
+  // By account, because the repository that this one replaced may still be discarding a recovery.
   private static var discarding = [String: Task<Void, any Error>]()
 
   private func readRecovery() async throws {
@@ -243,6 +243,12 @@ struct Recovery: Codable {
   }
 
   public func recovered(profile: String) async throws -> [Draft] {
+    // A Discard that waits for another one still has its record here.
+    _ = await Self.discarding[vault.accountID]?.result
+    return try await offers(profile: profile)
+  }
+
+  private func offers(profile: String) async throws -> [Draft] {
     try await loadRecovery()
     let document = try await read().document
     return previous?.values.compactMap { record in
@@ -367,7 +373,7 @@ struct Recovery: Codable {
   }
 
   public func discardRecovery(id: Draft.ID, profile: String) async throws {
-    // The first read waits for a Discard, so it cannot be part of one.
+    // The first read waits for a pending Discard, so it cannot be part of one.
     try await loadRecovery()
     let account = vault.accountID
     let prior = Self.discarding[account]
@@ -381,7 +387,7 @@ struct Recovery: Codable {
   }
 
   private func removeRecovery(id: Draft.ID, profile: String) async throws {
-    guard try await recovered(profile: profile).contains(where: { $0.id == id }) else {
+    guard try await offers(profile: profile).contains(where: { $0.id == id }) else {
       throw DraftFailure.stale
     }
     guard let record = previous?.removeValue(forKey: id), let token = record.token else {
