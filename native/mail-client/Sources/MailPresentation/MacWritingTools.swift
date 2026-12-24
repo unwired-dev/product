@@ -78,6 +78,7 @@
     private func submenu(_ languages: [TranslationLanguage]?, catalog: InterfaceCatalog) -> NSMenu {
       let menu = NSMenu()
       menu.autoenablesItems = false
+      menu.minimumWidth = 190
       for language in (languages ?? []).sorted(using: KeyPathComparator(\.name)) {
         add(language.name, to: menu, choosing: language)
       }
@@ -93,6 +94,14 @@
       let item = menu.addItem(withTitle: title, action: #selector(choose(_:)), keyEquivalent: "")
       item.target = self
       item.representedObject = choice
+      // The frame's rows are 28pt, AppKit's 24pt.
+      let line = NSMutableParagraphStyle()
+      line.minimumLineHeight = 22
+      item.attributedTitle = NSAttributedString(
+        string: title,
+        attributes: [
+          .font: NSFont.menuFont(ofSize: 13), .paragraphStyle: line, .baselineOffset: 3,
+        ])
       return item
     }
 
