@@ -1036,12 +1036,13 @@ private let sender = Draft.Sender(
     #expect(body.font == font)
   }
 
-  @Test @MainActor func deleteRemovesOnlyTheChosenRecipient() async throws {
+  @Test @MainActor func recipientFieldsAddAndRemoveRecipients() async throws {
     var draft = sender.message()
     for name in ["ana", "ben"] {
       draft.enter(name + "@example.org", in: .to, finish: true)
     }
-    let model = try await openComposer(DraftFixture(), draft: draft)
+    let drafts = DraftFixture()
+    let model = try await openComposer(drafts, draft: draft)
     defer { model.tearDown() }
     let window = NSWindow(
       contentRect: NSRect(x: 0, y: 0, width: 650, height: 600),
@@ -1110,6 +1111,73 @@ private let sender = Draft.Sender(
     text.setSelectedRange(NSRange(location: 0, length: 2))
     try delete()
     #expect(people() == ["ben"] && model.draft[entry: .to] == "w")
+    // An address that becomes a recipient leaves the field, not only the Draft, so the next one
+    // is not read as a duplicate. Only one window has the focus, so this shares the test above.
+    text.selectAll(nil)
+    model.showCopies()
+    try await settle()
+    for (index, role) in Draft.Field.allCases.enumerated() {
+      let field = try #require(fields(in: content).suffix(3).dropFirst(index).first)
+      window.makeFirstResponder(field)
+      try await settle()
+      let editor = try #require(field.currentEditor() as? NSTextView)
+      func insert(_ text: String) {
+        editor.insertText(text, replacementRange: editor.selectedRange())
+      }
+      func shows(_ text: String) async throws {
+        try await waitUntil {
+          content.layoutSubtreeIfNeeded()
+          return editor.string == text
+        }
+      }
+      for (name, end, whole) in [
+        ("typed", ",", false), ("pasted", ",", true), ("return", "", true),
+      ] {
+        let address = "\(name)@\(role.rawValue.lowercased()).example"
+        for part in whole ? [address + end] : (address + end).map(String.init) {
+          insert(part)
+          // Slow typing lets the view update between keys. Every other case here is fast.
+          if !whole { try await settle() }
+        }
+        if end.isEmpty { editor.insertNewline(nil) }
+        try await shows("")
+        #expect(model.draft[keyPath: role.recipients].last?.address == address)
+        #expect(model.notices[role] == nil, "\(role) \(name)")
+        #expect(field.currentEditor() === editor && window.firstResponder === editor)
+      }
+      insert(try #require(model.draft[keyPath: role.recipients].last).address)
+      editor.insertNewline(nil)
+      try await shows("")
+      #expect(model.notices[role] == .duplicate, "\(role) duplicate at Return")
+      // A busy app can receive more edits before the view updates: here "x" is replaced, the "t"
+      // of the third address is refused at first, and text follows a duplicate and Return held down.
+      // The last address starts with the one before it.
+      var quick = ["first", "second", "third", "fourth"].map {
+        "\($0)@\(role.rawValue.lowercased()).example"
+      }
+      quick.append(quick[3] + "s")
+      insert(quick[0])
+      #expect(model.notices[role] == nil, "\(role) typing after a duplicate at Return")
+      insert(",x")
+      editor.setSelectedRange(NSRange(location: editor.selectedRange().location - 1, length: 1))
+      insert(quick[1] + ",")
+      #expect(model.notices[role] == nil, "\(role) replaced")
+      drafts.profileFailure = .locked
+      insert("t")
+      drafts.profileFailure = nil
+      insert(quick[2].dropFirst() + ",")
+      insert(quick[0] + ",")
+      #expect(model.notices[role] == .duplicate)
+      insert(quick[3])
+      #expect(model.notices[role] == nil, "\(role) after a duplicate")
+      try await shows(quick[3])
+      for _ in 1...2 { editor.insertNewline(nil) }
+      #expect(model.notices[role] == nil, "\(role) after two Returns")
+      insert(quick[4] + ",")
+      try await shows("")
+      #expect(model.draft[keyPath: role.recipients].suffix(5).map(\.address) == quick)
+      #expect(model.notices[role] == nil, "\(role) quick")
+    }
   }
 
   @Test @MainActor func nativeUndoAndPlainPasteStayWithTheFocusedComposer() async throws {

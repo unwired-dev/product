@@ -590,15 +590,12 @@
     }
 
     private func entry(_ name: String) -> some View {
-      TextField(
-        name,
-        text: Binding(get: { model.draft[entry: role] }, set: { model.enter($0, in: role) }),
+      RecipientEntry(
+        name: name, role: role, model: model,
         prompt: Text(people.isEmpty ? label("addRecipients") : "")
-          .foregroundStyle(MailColors(scheme: scheme).secondary)
+          .foregroundStyle(MailColors(scheme: scheme).secondary), field: $field
       )
       .textFieldStyle(.plain).autocorrectionDisabled().frame(height: 20)
-      .focused($field, equals: role)
-      .onSubmit { model.enter(model.draft[entry: role], in: role, finish: true) }
       // Delete removes the chosen recipient, or chooses the last one when there is no text.
       // The key sends U+007F, where SwiftUI's `.delete` is U+0008.
       .onKeyPress(phases: [.down, .repeat]) { press in
