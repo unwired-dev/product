@@ -460,6 +460,15 @@ extension MailboxProjection {
     return status.destinations.filter { $0.id != "INBOX" && !row.message.labels.contains($0.id) }
   }
 
+  /// Whether the message's own mailbox lets it go to another connection: once copied, it must be
+  /// able to go to Trash.
+  package func canTransfer(_ row: Row) -> Bool {
+    !row.found && row.message.draft != true && row.message.inView("INBOX")
+      && coverage.contains {
+        $0.scope == row.id.thread.scope && !$0.cacheOnly && $0.failure == nil && $0.canTrash
+      }
+  }
+
   package var pending: Int { coverage.reduce(0) { $0 + $1.pending } }
   package var cacheOnly: Bool { coverage.allSatisfy(\.cacheOnly) }
 }

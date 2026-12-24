@@ -61,6 +61,18 @@ import Observation
     }
   }
 
+  /// Opens the Move picker for the open message, as V and the palette's Move to… do.
+  struct ReaderMove: View {
+    let scene: MobileScene
+
+    var body: some View {
+      Button(scene.catalog.text("commands.move"), systemImage: "folder") {
+        scene.openMovePicker()
+      }
+      .disabled(!scene.offersMove)
+    }
+  }
+
   struct ReaderPin: View {
     let scene: MobileScene
     let row: MailboxProjection.Row
@@ -111,6 +123,7 @@ import Observation
     @Binding var fallback: Bool
     let showsDelete: Bool
     let anchor: UIView
+    @Environment(\.colorScheme) private var scheme
     @State private var busy = false
     @State private var notice: String?
     @State private var confirm = false
@@ -160,6 +173,7 @@ import Observation
             ) {
               scene.inbox.change(.trash, row.id)
             }
+            .tint(MailColors(scheme: scheme).destructive)
           }
         }
       }

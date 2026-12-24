@@ -260,19 +260,41 @@ struct InboxFilter: Equatable {
   /// A later shortcut or a visit to a text field or palette supersedes a pending folder read.
   @ObservationIgnored private var moveRequests = 0
 
+  /// A Draft is open or on its way, which would put its composer under an open picker.
+  private var composing: Bool { composer != nil || opening || undoing }
+
   var moveShortcutTarget: MailboxProjection.ID? {
     guard !retired, !account, !draftList, !editingFilters, !searchFocused, !palette,
-      composer == nil, !opening, !inbox.saving, !inbox.readOnly, readerMailbox != nil
+      !composing, !inbox.saving, !inbox.readOnly, readerMailbox != nil
     else { return nil }
     return inbox.selected?.id
   }
 
+  private var movesLocally: Bool { inbox.canArchive || !inbox.destinations.isEmpty }
+
+  /// Whether the open message can go to a folder, Archive or another connection.
+  var offersMove: Bool {
+    guard !composing, !inbox.saving, !inbox.readOnly, readerMailbox != nil,
+      let row = inbox.selected
+    else { return false }
+    return movesLocally
+      || (profileMailboxes.count > 1 && inbox.snapshot?.canTransfer(row) == true)
+  }
+
+  /// Opens the picker at once for a tap. Other connections' folders load inside it.
+  func openMovePicker() {
+    guard offersMove, let target = inbox.selected?.id else { return }
+    requestedMove = (target, [])
+    palette = true
+  }
+
+  /// Opens the picker for V, once the message is known to have a destination.
   func openMovePicker(for target: MailboxProjection.ID) async {
     guard moveShortcutTarget == target else { return }
     var peers = [SearchCoordinator.MoveTarget]()
     // Archive and the message's own folders are immediately available. Only wait for other
     // connections when one of them would have to provide the first enabled row.
-    if !inbox.canArchive && inbox.destinations.isEmpty {
+    if !movesLocally {
       moveRequests += 1
       let request = moveRequests
       let model = inbox

@@ -512,13 +512,15 @@ struct MailWindow<Document: View, Settings: View>: View {
         }
         .toolbar { if !sidebarShown { sidebarToggle } }
       #else
-        list().navigationSplitViewColumnWidth(340 * scale)
+        list()
           .toolbarVisibility(mobile == nil ? .automatic : .hidden, for: .navigationBar)
           .onGeometryChange(for: CGFloat.self) {
             $0.frame(in: .named("mail-window")).minX
           } action: {
             mobile?.sidebarWidth = max(0, $0)
           }
+          // The split view ignores a width that other modifiers wrap.
+          .navigationSplitViewColumnWidth(340 * scale)
       #endif
     } detail: {
       #if os(macOS)

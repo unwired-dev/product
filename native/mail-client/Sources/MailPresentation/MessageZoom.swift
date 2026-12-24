@@ -85,6 +85,7 @@ public struct MessageZoom: Equatable {
     @ViewBuilder let actions: () -> Actions
     @AppStorage("UnwiredMessageZoom") private var stored = 100
     @State private var showing = false
+    @Environment(\.colorScheme) private var scheme
 
     private var zoom: MessageZoom { scene.inbox.messageZoom ?? MessageZoom(stored) }
 
@@ -92,15 +93,19 @@ public struct MessageZoom: Equatable {
       let inbox = scene.inbox
       let selected = inbox.selection
       Menu(scene.catalog.text("message.more"), systemImage: "ellipsis") {
-        actions()
-        Section {
-          Button {
-            showing = true
-          } label: {
-            Label(scene.catalog.text("reading.zoomMenu"), systemImage: "plus.magnifyingglass")
-            Text(scene.catalog.text("reading.percent", values: ["value": String(zoom.percent)]))
-          }.disabled(!formatted)
+        Group {
+          actions()
+          Section {
+            Button {
+              showing = true
+            } label: {
+              Label(scene.catalog.text("reading.zoomMenu"), systemImage: "plus.magnifyingglass")
+              Text(scene.catalog.text("reading.percent", values: ["value": String(zoom.percent)]))
+            }.disabled(!formatted)
+          }
         }
+        // The system draws the symbols in this color, and the titles in its own.
+        .tint(MailColors(scheme: scheme).secondary)
       }
       .popover(isPresented: $showing) {
         ZoomPanel(catalog: scene.catalog, zoom: zoom, compact: scene.compact) { level in
