@@ -117,9 +117,14 @@ extension AssistanceSession.Review {
             catalog.text("translation.title", values: ["language": target?.name ?? ""])
           }
         let changes = preview.details?.changes.count ?? 0
-        let warning =
-          changes == 0 ? nil : catalog.text("assistance.detailsDiffer", count: changes)
-        return [title, preview.text, warning].compactMap(\.self).joined(separator: "\n")
+        guard changes > 0 else {
+          return catalog.text(
+            "assistance.announcement", values: ["title": title, "text": preview.text])
+        }
+        let warning = catalog.text("assistance.detailsDiffer", count: changes)
+        return catalog.text(
+          "assistance.announcementWithWarning",
+          values: ["title": title, "text": preview.text, "warning": warning])
       #else
         return marker(catalog)
       #endif

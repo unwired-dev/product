@@ -63,11 +63,11 @@
     }
 
     private var applied: some View {
-      let undo = catalog.text("drafts.undo")
-      return HStack(spacing: MailSpacing.s) {
+      HStack(spacing: MailSpacing.s) {
         Text(review.message(catalog)).frame(maxWidth: .infinity, alignment: .leading)
-        Button(undo + "  ⌘Z") { model.respond(to: review, with: .undo) }
-          .buttonStyle(MacFilledStyle(tone: .secondary)).accessibilityLabel(undo)
+        Button(catalog.text("drafts.undoWithShortcut")) { model.respond(to: review, with: .undo) }
+          .buttonStyle(MacFilledStyle(tone: .secondary))
+          .accessibilityLabel(catalog.text("drafts.undo"))
       }
       .padding(MailSpacing.m)
       .background(colors.avatar, in: .rect(cornerRadius: MailRadius.card))

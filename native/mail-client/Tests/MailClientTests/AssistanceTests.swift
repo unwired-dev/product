@@ -16,6 +16,7 @@ import Testing
   var inputs = [String]()
   var translations = [String]()
   var answer = "Preview"
+  var checks = 0
   var holdCheck = false
   var holdResponse = false
   var pending: CheckedContinuation<Void, Never>?
@@ -33,6 +34,7 @@ import Testing
   }
 
   func checkAvailability() async throws {
+    checks += 1
     if holdCheck { await pause() }
     if let unavailable { throw unavailable }
   }
@@ -361,10 +363,11 @@ import Testing
     let clarification = try #require(model.review)
     #expect(clarification.phase == .failed(.clarification))
     #expect(model.actions(for: clarification).map(\.id) == [.retry, .close])
+    let checks = fixture.checks
     model.respond(to: clarification, with: .retry)
     await session.task?.value
     let again = try #require(model.review)
-    #expect(again.phase == .failed(.clarification))
+    #expect(again.phase == .failed(.clarification) && fixture.checks == checks + 1)
     model.respond(to: again, with: .editDraft)
     #expect(model.review == nil && window.firstResponder === body)
     #expect(fixture.inputs.isEmpty && session.task == nil && !undo.canUndo)
