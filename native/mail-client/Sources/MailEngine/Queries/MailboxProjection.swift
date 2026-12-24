@@ -354,12 +354,17 @@ extension MailboxProjection {
     case .spam: return .spam
     case .restore: return removed(row).map { .restore(from: $0.rawValue) }
     case .move(let destination):
-      // A label's list moves its message out of that label and keeps the others.
-      var source = "INBOX"
-      if case .folder(_, let label) = view, row.message.labels.contains(label) { source = label }
-      return .move(to: destination, from: source)
+      return .move(to: destination, from: moveSource(row, in: view))
     case .toggleRead: return row.message.unread ? .read : .unread
     }
+  }
+
+  /// A label's list moves its message out of that label and keeps the others.
+  func moveSource(_ row: Row, in view: MailboxSelection) -> String {
+    guard case .folder(_, let label) = view, row.message.labels.contains(label) else {
+      return "INBOX"
+    }
+    return label
   }
 
   /// This list as a change to one message will leave it, while the device still saves that change.

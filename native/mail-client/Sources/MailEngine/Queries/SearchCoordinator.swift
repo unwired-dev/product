@@ -679,13 +679,27 @@ public actor SearchCoordinator {
         }
         // The automatic read has settled, and this list can be older than its refusal.
         await settleActions(in: row.id.thread.scope)
-        guard observer != nil, !closed else { throw MailboxFailure.invalidated }
+        guard observer != nil, !closed else {
+          // Nothing keeps this list current. If the saved message is still as it was offered, a
+          // new list runs the command.
+          let saved = try? await source.worker.located(
+            row.id.message, thread: false, in: source.inbox)
+          if let saved, saved.message.unread != offered { return Outcome() }
+          throw MailboxFailure.invalidated
+        }
         guard current.row(row.id)?.message.unread == offered else { return Outcome() }
       }
       // Not Spam moves the whole Thread and Move to Inbox one message, so neither becomes the
       // other. `removed` is the role offered: an IMAP folder can change roles while this waits.
       if action == .restore, let latest = current.row(row.id),
         current.removed(latest) != removed
+      {
+        throw MailboxFailure.invalidated
+      }
+      // Another window can have moved the message out of the label that this Move takes it from.
+      // It would then leave the Inbox instead.
+      if case .move = action, let latest = current.row(row.id),
+        current.moveSource(latest, in: view) != current.moveSource(row, in: view)
       {
         throw MailboxFailure.invalidated
       }

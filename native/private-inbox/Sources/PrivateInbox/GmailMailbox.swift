@@ -243,10 +243,12 @@ extension RegistrationStore {
 
   // A message's label change. This file writes the body, so only label identifiers cross from
   // TypeScript. Given the operation gate it holds, the change releases it like a read, so the next
-  // change is saved while Gmail answers.
+  // change is saved while Gmail answers. `permitted` then says whether its owner still has the
+  // mailbox once the token has renewed.
   func gmailModify(
     message: String, add: [String], remove: [String], connection: String, address: String,
-    generation: String, gate: RegistrationOperationGate? = nil
+    generation: String, permitted: @escaping @MainActor () -> Bool = { true },
+    gate: RegistrationOperationGate? = nil
   ) async throws -> [String: Any] {
     func valid(_ value: String, _ pattern: String) -> Bool {
       value.range(of: pattern, options: .regularExpression) != nil
@@ -261,7 +263,7 @@ extension RegistrationStore {
     ])
     return try await gmail(
       url: url, body: body, connection: connection, address: address, generation: generation,
-      gate: gate)
+      permitted: permitted, gate: gate)
   }
 
   // A message another connection moved here, imported byte for byte into the labels it arrives
@@ -269,7 +271,7 @@ extension RegistrationStore {
   // classifier and Calendar never see it, and nothing is sent.
   func gmailImport(
     message: Data, labels: [String], connection: String, address: String, generation: String,
-    gate: RegistrationOperationGate? = nil
+    permitted: @escaping @MainActor () -> Bool = { true }, gate: RegistrationOperationGate? = nil
   ) async throws -> [String: Any] {
     guard !message.isEmpty, message.count <= 40 * 1024 * 1024, (1...3).contains(labels.count),
       labels.allSatisfy({
@@ -289,7 +291,8 @@ extension RegistrationStore {
     body.append(Data("\r\n--\(boundary)--\r\n".utf8))
     return try await gmail(
       url: url, body: body, contentType: "multipart/related; boundary=" + boundary,
-      connection: connection, address: address, generation: generation, gate: gate)
+      connection: connection, address: address, generation: generation, permitted: permitted,
+      gate: gate)
   }
 
   // A new user label that Gmail lists and shows on messages. This file writes the body, so only
@@ -449,7 +452,7 @@ extension RegistrationStore {
     }
     try Task.checkCancellation()
     guard identity.subject == mailbox.subject else { throw RegistrationError.gmailUnavailable }
-    guard current() else { throw PrivateInboxError.mailboxInvalidated }
+    guard current(), sending || permitted() else { throw PrivateInboxError.mailboxInvalidated }
     // Keep a renewed access token unless the connection changed while it was renewed.
     if identity.credential != credential, var latest = try load(),
       latest.connection(id)?.credential == credential

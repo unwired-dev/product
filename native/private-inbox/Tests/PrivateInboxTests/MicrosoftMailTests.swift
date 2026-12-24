@@ -77,6 +77,7 @@ private final class ControlledMicrosoftHTTP: URLProtocol, @unchecked Sendable {
   // Answers every Graph request in place of the replies above when set: method, URL and body.
   var graphReply: ((String, URL, Data?) throws -> (Int, Data))?
   var beforeGraph: (() async -> Void)?
+  var beforeRefresh: (() async -> Void)?
   // Upload session ranges as Microsoft receives them, and its answer to each.
   var uploads: [(url: URL, range: String, body: Data)] = []
   var uploadReply: () throws -> (Int, Data) = { (200, Data()) }
@@ -99,6 +100,9 @@ private final class ControlledMicrosoftHTTP: URLProtocol, @unchecked Sendable {
     refreshed.append(credential)
     if let refreshFailure { throw refreshFailure }
     refreshes += 1
+    let pause = beforeRefresh
+    beforeRefresh = nil
+    await pause?()
     return identity()
   }
   func verify(_ identity: MicrosoftMailIdentity) async throws -> GmailRegistrationReceipt {
@@ -1148,17 +1152,21 @@ extension PrivateInboxTests {
     try store.storeMailbox()
     let account = try store.mailboxAccount(id).productAccountId
     let gate = RegistrationOperationGate()
-    let gmail = try GmailMailboxAccess(
-      store: store, gate: gate, account: account,
-      connection: MailboxConnection.id(subject: google.subject))
-    let outlook = try GmailMailboxAccess(
-      store: store, gate: gate, account: account, connection: id, provider: .microsoftGraph)
+    func gmail() throws -> GmailMailboxAccess {
+      try GmailMailboxAccess(
+        store: store, gate: gate, account: account,
+        connection: MailboxConnection.id(subject: google.subject))
+    }
+    func outlook() throws -> GmailMailboxAccess {
+      try GmailMailboxAccess(
+        store: store, gate: gate, account: account, connection: id, provider: .microsoftGraph)
+    }
     let mime = Data("Message-ID: <trip@example.org>\r\n\r\nHello\r\n".utf8)
     let writes: [() async throws -> Int] = [
-      { try await gmail.request(.modify(message: "1", add: [], remove: ["INBOX"])).status },
-      { try await gmail.request(.importMessage(mime, labels: ["INBOX"])).status },
-      { try await outlook.graph(.modify("AAMk-id=", folder: "archive")).status },
-      { try await outlook.graph(.importMIME(folder: "inbox", message: mime)).status },
+      { try await gmail().request(.modify(message: "1", add: [], remove: ["INBOX"])).status },
+      { try await gmail().request(.importMessage(mime, labels: ["INBOX"])).status },
+      { try await outlook().graph(.modify("AAMk-id=", folder: "archive")).status },
+      { try await outlook().graph(.importMIME(folder: "inbox", message: mime)).status },
     ]
     for (index, write) in writes.enumerated() {
       let answering = MailboxPause()
@@ -1173,6 +1181,33 @@ extension PrivateInboxTests {
       #expect([200, 202].contains(try await writing.value))
       google.beforeGmail = nil
       microsoft.beforeGraph = nil
+    }
+    // Private Sync can meanwhile change who owns the connection. The change then stays here.
+    for (index, write) in writes.enumerated() {
+      let renewing = MailboxPause()
+      var sent = false
+      google.beforeRefresh = { await renewing.wait() }
+      microsoft.beforeRefresh = { await renewing.wait() }
+      google.beforeGmail = { sent = true }
+      microsoft.beforeGraph = { sent = true }
+      let writing = Task { try await write() }
+      await renewing.reached()
+      var saved = try #require(try store.load())
+      saved.profiles = try JSONSerialization.data(withJSONObject: [
+        "profiles": [],
+        "owners": [
+          [
+            "record": "mailbox.moved", "epoch": "\(index)", "version": 1, "profile": "default",
+            "updatedAt": 1.0,
+          ]
+        ],
+      ])
+      try store.save(saved)
+      renewing.resume()
+      await #expect(throws: PrivateInboxError.mailboxInvalidated) { try await writing.value }
+      #expect(!sent, "Write \(index) reached the provider")
+      google.beforeRefresh = nil
+      microsoft.beforeRefresh = nil
     }
   }
 

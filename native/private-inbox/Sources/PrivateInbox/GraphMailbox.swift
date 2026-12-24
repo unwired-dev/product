@@ -37,14 +37,15 @@ extension RegistrationStore {
   // name. Graph takes the MIME base64 encoded in one request of at most 4 MB.
   func graphImport(
     folder: String, message: Data, connection: String, address: String, generation: String,
-    gate: RegistrationOperationGate? = nil
+    permitted: @escaping @MainActor () -> Bool = { true }, gate: RegistrationOperationGate? = nil
   ) async throws -> [String: Any] {
     guard Self.graphID(folder), !message.isEmpty, message.count <= Self.graphMessageLimit,
       let url = URL(string: Self.graphImportFolders + folder + "/importMime")
     else { throw RegistrationError.unavailable }
     return try await graphCall(
       url: url, method: "POST", body: message.base64EncodedData(), contentType: "text/plain",
-      connection: connection, address: address, generation: generation, gate: gate)
+      connection: connection, address: address, generation: generation, permitted: permitted,
+      gate: gate)
   }
 
   // Whether the connection's tokens grant Graph's import. Only a work or school account's
@@ -98,7 +99,7 @@ extension RegistrationStore {
   func graphModify(
     message: String, read: Bool?, folder: String?, categories: [String]? = nil,
     connection: String, address: String, generation: String,
-    gate: RegistrationOperationGate? = nil
+    permitted: @escaping @MainActor () -> Bool = { true }, gate: RegistrationOperationGate? = nil
   ) async throws -> [String: Any] {
     func valid(_ value: String) -> Bool {
       value.range(of: #"^[\w=-]{1,512}$"#, options: .regularExpression) != nil
@@ -116,7 +117,7 @@ extension RegistrationStore {
     return try await graphCall(
       url: url, method: folder == nil ? "PATCH" : "POST",
       body: try JSONSerialization.data(withJSONObject: body), connection: connection,
-      address: address, generation: generation, gate: gate)
+      address: address, generation: generation, permitted: permitted, gate: gate)
   }
 
   // An Outlook category name: one line of at most 255 characters. Format characters such as the
@@ -467,7 +468,7 @@ extension RegistrationStore {
       throw RegistrationError.unavailable
     }
     try Task.checkCancellation()
-    guard current() else { throw PrivateInboxError.mailboxInvalidated }
+    guard current(), sending || permitted() else { throw PrivateInboxError.mailboxInvalidated }
     // Keep renewed tokens unless the connection changed while they were renewed.
     if identity.credential != credential, var latest = try load(),
       latest.connection(id)?.credential == credential

@@ -3902,11 +3902,31 @@ export function createInboxStore(
     }
     const startedFor = ownership;
     const observed = yield* providerLabels(current.cache, head.message);
-    const next = settledResult(
+    const answered = settledResult(
       current.document,
       head,
       Option.getOrUndefined(observed),
     );
+    const next =
+      head.claimed === true &&
+      Option.isSome(observed) &&
+      !(answered.pending ?? []).some(
+        ({ action, message }) =>
+          message.id === head.message.id &&
+          (action.kind === 'read' || action.kind === 'unread'),
+      )
+        ? {
+            ...answered,
+            pending: [
+              {
+                ...Struct.pick(head, ['action', 'message']),
+                ...(head.owner === undefined ? {} : { owner: head.owner }),
+                id: `${yield* Random.nextInt}:${yield* Random.nextInt}`,
+              },
+              ...(answered.pending ?? []),
+            ],
+          }
+        : answered;
     // Keep rejection feedback if settlement loses its reply; a late read cannot restore the
     // previous owner's message, and forget() clears this notice while a commit is pending.
     if (startedFor === ownership && !forgotten && head.quiet !== true) {

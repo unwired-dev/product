@@ -274,6 +274,38 @@
       #expect(await Set(store.state("1")) == ["INBOX", "UNREAD", "Label_1"])
     }
 
+    // Another window can take the message out of the label first. The Move would then take it out of
+    // the Inbox instead.
+    @Test func aLateMoveFromALabelLeavesTheInboxAlone() async throws {
+      let store = Gmail(count: 1)
+      let worker = await store.worker()
+      try await worker.refresh(allowBackfill: { false })
+      let browsing = try await worker.open(profile: "personal")
+      _ = try await worker.folder("Label_2", in: browsing)
+      let label = MailboxSelection.folder(connection: store.scope.connection.id, name: "Label_2")
+      let window = try SearchCoordinator(
+        account: store.scope.account, profile: "personal", workers: [worker])
+      var rows = [MailboxProjection.Row]()
+      let watch = Task {
+        try await window.observe(label, pins: { [] }, automatic: true, openResult: { nil }) {
+          value, _ in
+          rows = value.rows
+        }
+      }
+      defer { watch.cancel() }
+      try await waitUntil { rows.count == 1 }
+      let offered = rows[0]
+      var snapshots = browsing.snapshots.makeAsyncIterator()
+      let row = try #require(await snapshots.next()?.rows.first)
+      try await worker.organize(.unlabel("Label_2"), row, in: browsing)
+      await #expect(throws: MailboxFailure.invalidated) {
+        try await window.apply(.move("Label_1"), to: offered, removed: nil) {}
+      }
+      try await worker.reconnect()
+      #expect(await Set(store.state("1")) == ["INBOX", "UNREAD"])
+      await worker.close(browsing)
+    }
+
     @Test func movingFromAProjectedLabelKeepsTheMessagesOtherLabels() async throws {
       let store = Gmail(count: 1)
       let worker = await store.worker()

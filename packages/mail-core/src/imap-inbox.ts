@@ -3348,7 +3348,29 @@ export function createImapInbox(
         diagnostic: 'Inbox closed',
       });
     }
-    const answered = settle(document, change, answer);
+    const settledDocument = settle(document, change, answer);
+    const answered =
+      change.claimed === true &&
+      answer.outcome === 'refused' &&
+      !(settledDocument.pending ?? []).some(
+        (later) =>
+          later.message.id === message.id &&
+          (later.action.kind === 'read' || later.action.kind === 'unread'),
+      )
+        ? {
+            ...settledDocument,
+            pending: [
+              {
+                action,
+                message,
+                attempts: 0,
+                ...(change.owner === undefined ? {} : { owner: change.owner }),
+                id: `${yield* Random.nextInt}:${yield* Random.nextInt}`,
+              },
+              ...(settledDocument.pending ?? []),
+            ],
+          }
+        : settledDocument;
     // A message that left its folder takes its kept body with it, even when its segment was unread.
     const next: ImapDocument =
       revise === withoutRecipients

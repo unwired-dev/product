@@ -1985,7 +1985,8 @@ mise exec -- zsh scripts/with-native-build-lock.zsh zsh native/private-inbox/int
 The runner signs two test binaries as `dev.unwired.storage-probe.StorageHost`
 and compares entitlements. Each [journey](../../packages/mail-core/test/upgrade.mjs)
 uses a fresh sandbox subdirectory and Keychain services across launches.
-The bridge seeds synthetic Gmail and outgoing mail. Swift archives offline, edits
+The bridge seeds synthetic Gmail, with an automatic read the person also asked for,
+and outgoing mail. Swift archives offline, edits
 the Draft and recovers an interrupted handoff as unknown. The maintained
 TypeScript stores reopen that revision and save a Draft edit and an uncertain
 Invitation Response. Swift then verifies the edit, attachment and pending action.

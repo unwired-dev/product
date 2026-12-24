@@ -110,6 +110,8 @@ const PendingSchema = Schema.Struct({
   attempts: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   // Opening the message asked for it, so neither its outcome nor a refusal is announced.
   quiet: Schema.optionalKey(Schema.Literal(true)),
+  // In the Swift client the person also asked for this quiet read, so a refusal repeats it once.
+  claimed: Schema.optionalKey(Schema.Literal(true)),
   // An Undo moves the message back to the folder it came from, whatever role that folder has now.
   undoing: Schema.optionalKey(Schema.Literal(true)),
   // COPYUID is committed before the fallback may delete its source. Recovery finishes this copy.
