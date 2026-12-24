@@ -1134,9 +1134,13 @@ measures the cost across both connections.
 The interactive iPhone pilot includes a [Reading UI test](../../apps/apple/Tests/PilotReadingTests.swift).
 Generate the project with `--testing` alone. On a fresh iPhone simulator the
 test opens the same unread message twice, first with Personal set to Manually
-and then to Immediately. It checks the Inbox row after each opening. Run it
-with the [native validation guide](../agents/native-validation.md) and the
-simulator's UDID in `DEVICE_ID`.
+and then to Immediately. It checks the Inbox row after each opening.
+The [slash menu UI test](../../apps/apple/Tests/PilotSlashMenuTests.swift) runs
+on iPhone and iPad. It moves through every command with the arrow keys, rotates
+the device and filters, and checks that the highlighted command stays in view.
+Run one test with `-only-testing:PilotReadingTests/<class>`, the
+[native validation guide](../agents/native-validation.md) and the simulator's
+UDID in `DEVICE_ID`.
 
 ```sh
 mise exec -- zsh scripts/with-native-build-lock.zsh xcodebuild \
