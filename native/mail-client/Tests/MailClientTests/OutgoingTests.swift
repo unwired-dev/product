@@ -80,6 +80,42 @@
     #expect(!outgoing.failed && outgoing.drafts == [draft])
   }
 
+  @Test @MainActor func quarantinedMailboxHidesOnlyItsOwnDraftsAndOutboxEntries() async throws {
+    let window = Window()
+    defer { window.close() }
+    let vault = window.vault
+    let hidden = try await vault.admit()
+    var draft = try vault.draft()
+    draft.connection = "other"
+    let entry = try await vault.admit(draft)
+    draft.id = .unique()
+    _ = try await DraftRepository(vault).create(draft, profile: "personal")
+    let stored = vault.document
+    let outgoing = try window.outgoing()
+    outgoing.folder = .outbox
+
+    vault.quarantined = [hidden.draft.connection]
+    await outgoing.reload()
+    #expect(!outgoing.failed && outgoing.entries == [entry] && outgoing.drafts == [draft])
+
+    // An unreadable owner or a replaced registration could hide any Profile's messages.
+    vault.profileFailure = .unavailable
+    await #expect(throws: SessionFailure.unavailable) {
+      try await vault.reopen().list(profile: "personal")
+    }
+    vault.profileFailure = nil
+    vault.isCurrent = false
+    await #expect(throws: DraftFailure.stale) {
+      try await vault.reopen().list(profile: "personal")
+    }
+
+    vault.isCurrent = true
+    vault.quarantined = []
+    await outgoing.reload()
+    #expect(!outgoing.failed && outgoing.entries == [hidden, entry])
+    #expect(vault.document == stored)
+  }
+
   @Test @MainActor func recoverySpeaksTheStateAndNamesASubjectlessMessage() async throws {
     let window = Window()
     defer { window.close() }
