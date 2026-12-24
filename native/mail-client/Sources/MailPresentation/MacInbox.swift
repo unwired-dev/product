@@ -707,7 +707,6 @@
         desktop: self, connection: Binding(get: { self.destination.scope }, set: choose),
         render: render
       )
-      .id(ObjectIdentifier(model))
       .onChange(of: place) { if self.place != nil { self.invalidatePlace() } }
     }
 
@@ -763,6 +762,7 @@
           .contentShape(Rectangle())
         }.buttonStyle(.plain)
       }.foregroundStyle(colors.primary).padding(.horizontal, MailSpacing.l).padding(.bottom, 18)
+        .focusSection()
     }
   }
 #endif

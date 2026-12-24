@@ -174,6 +174,8 @@ struct SidebarRow: Identifiable {
   var failure: String?
   var label: String?
   var id: String {
+    // Saved Searches can share a name.
+    if case .search(let saved) = destination { return "search:" + saved.id }
     let mailbox = destination.scope?.connection.id.rawValue ?? ""
     return symbol + "/" + title + "/" + mailbox + "/" + (destination.folder ?? "")
   }
@@ -221,6 +223,8 @@ struct SidebarList<Profile: View, Outbox: View>: View {
   @ViewBuilder let outbox: Outbox
   @Environment(\.colorScheme) private var scheme
   @Environment(\.dynamicTypeSize) private var type
+  @FocusState private var focused: String?
+  @State private var position = ScrollPosition(edge: .top)
 
   private var colors: MailColors { MailColors(scheme: scheme) }
   /// iPad's rows and headers are 44pt targets that touch each other.
@@ -233,11 +237,11 @@ struct SidebarList<Profile: View, Outbox: View>: View {
   var body: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 0) {
-        profile.padding(.bottom, touch ? 0 : MailSpacing.xs)
+        item("profile", profile.padding(.bottom, touch ? 0 : MailSpacing.xs))
         section("favorites", catalog.text("mailboxes.favorites")) {
           ForEach(mailboxes.favorites(connections, catalog: catalog)) { favorite in
             row(favorite)
-            if favorite.destination == .unified(.sent) { outbox }
+            if favorite.destination == .unified(.sent) { item("outbox", outbox) }
           }
         }
         ForEach(mailboxes.sections(connections, catalog: catalog)) { mailbox in
@@ -256,8 +260,17 @@ struct SidebarList<Profile: View, Outbox: View>: View {
         }
       }
       .font(text.body).foregroundStyle(colors.primary)
+      .scrollTargetLayout()
       .padding(.horizontal, MailSpacing.s + MailSpacing.s * scale)
     }
+    .scrollPosition($position)
+    // Moving the focus does not scroll by itself.
+    .onChange(of: focused) { if let focused { position.scrollTo(id: focused) } }
+  }
+
+  /// A part of the list that scrolls into view when it takes the focus.
+  private func item(_ id: String, _ content: some View) -> some View {
+    content.id(id).focused($focused, equals: id)
   }
 
   @ViewBuilder private func section<Rows: View>(
@@ -265,7 +278,7 @@ struct SidebarList<Profile: View, Outbox: View>: View {
     @ViewBuilder rows: () -> Rows
   ) -> some View {
     let hidden = collapsed.contains(key)
-    Button {
+    let header = Button {
       collapsed.formSymmetricDifference([key])
     } label: {
       HStack(spacing: 6) {
@@ -296,12 +309,13 @@ struct SidebarList<Profile: View, Outbox: View>: View {
     // A button, so VoiceOver lists the disclosure with the controls.
     .accessibilityLabel(title)
     .accessibilityValue(hidden ? catalog.text("mailboxes.collapsed") : "")
+    item(key, header)
     if !hidden { rows() }
   }
 
   private func row(_ row: SidebarRow) -> some View {
     let active = shows(row.destination)
-    return Button {
+    let button = Button {
       open(row.destination)
     } label: {
       HStack(spacing: MailSpacing.s * scale) {
@@ -323,6 +337,8 @@ struct SidebarList<Profile: View, Outbox: View>: View {
     .accessibilityLabel(row.label ?? row.title)
     .accessibilityValue(row.value(catalog))
     .accessibilityAddTraits(active ? .isSelected : [])
+    // A menu or the Command Palette can choose a row that is scrolled away.
+    return item(row.id, button).onChange(of: active) { if active { position.scrollTo(id: row.id) } }
   }
 }
 

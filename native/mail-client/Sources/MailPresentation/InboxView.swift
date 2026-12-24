@@ -401,7 +401,7 @@ struct MailWindow<Document: View, Settings: View>: View {
         await mobile?.observe()
       }
     #else
-      .task(id: attempt) { await desktop?.observe() }
+      .task(id: [ObjectIdentifier(model), attempt] as [AnyHashable]) { await desktop?.observe() }
       // Drafts and the Outbox replace the reader, so its summary goes.
       .onChange(of: desktop?.outgoing?.folder != nil) {
         if desktop?.outgoing?.folder != nil { model.dismissAssistance() }
@@ -477,6 +477,7 @@ struct MailWindow<Document: View, Settings: View>: View {
       VStack(alignment: .leading, spacing: 0) {
         #if os(macOS)
           desktop?.sidebar(colors: colors)
+          desktop?.sidebarActions(colors: colors)
         #else
           if let mobile {
             MobileSidebar(scene: mobile) { withAnimation { visibility = .doubleColumn } }
@@ -485,9 +486,6 @@ struct MailWindow<Document: View, Settings: View>: View {
       }
       .navigationTitle("")
       #if os(macOS)
-        .safeAreaInset(edge: .bottom) {
-          desktop?.sidebarActions(colors: colors)
-        }
         .toolbar(removing: .sidebarToggle)
         .toolbar {
           if sidebarShown {
@@ -508,7 +506,8 @@ struct MailWindow<Document: View, Settings: View>: View {
           } else if let desktop, desktop.noMailboxes {
             desktop.emptyInbox(colors: colors)
           } else {
-            list().navigationSplitViewColumnWidth(340)
+            // Another mailbox's list and reader start afresh. The sidebar keeps its place and focus.
+            list().id(ObjectIdentifier(model)).navigationSplitViewColumnWidth(340)
           }
         }
         .toolbar { if !sidebarShown { sidebarToggle } }
@@ -529,7 +528,7 @@ struct MailWindow<Document: View, Settings: View>: View {
               .frame(maxWidth: .infinity, maxHeight: .infinity)
               .background(colors.content.ignoresSafeArea())
           } else {
-            detail()
+            detail().id(ObjectIdentifier(model))
           }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -550,7 +549,7 @@ struct MailWindow<Document: View, Settings: View>: View {
       .onGeometryChange(for: Bool.self) {
         $0.size.width > 900
       } action: {
-        // A search replaces this view. That must not undo the person's own choice.
+        // A replaced view must not undo the person's own choice.
         guard desktop?.wide != $0 else { return }
         desktop?.wide = $0
         visibility = $0 ? .all : .doubleColumn
