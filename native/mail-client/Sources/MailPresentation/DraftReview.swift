@@ -103,12 +103,38 @@ extension AssistanceSession.Review {
   }
 
   /// What VoiceOver hears when this review replaces the one before it.
-  func announce(_ catalog: InterfaceCatalog) {
+  func announcement(_ catalog: InterfaceCatalog) -> String? {
     switch phase {
-    case .working, .prompt: break
-    case .preview: AccessibilityNotification.Announcement(marker(catalog)).post()
-    default: AccessibilityNotification.Announcement(message(catalog)).post()
+    case .working, .prompt: return nil
+    case .preview(let preview):
+      #if os(macOS)
+        let title =
+          switch kind {
+          case .edit(let tool): catalog.text("assistance." + tool.rawValue + "Title")
+          case .generate: catalog.text("assistance.generateTitle")
+          case .reply: catalog.text("assistance.replyTitle")
+          case .translation:
+            catalog.text("translation.title", values: ["language": target?.name ?? ""])
+          }
+        let changes = preview.details?.changes.count ?? 0
+        let warning =
+          changes == 0 ? nil : catalog.text("assistance.detailsDiffer", count: changes)
+        return [title, preview.text, warning].compactMap(\.self).joined(separator: "\n")
+      #else
+        return marker(catalog)
+      #endif
+    default: return message(catalog)
     }
+  }
+
+  func announce(_ catalog: InterfaceCatalog) {
+    guard let announcement = announcement(catalog) else { return }
+    var text = AttributedString(announcement)
+    #if os(macOS)
+      // A result waits for current speech.
+      if case .preview = phase { text.accessibilitySpeechAnnouncementPriority = .low }
+    #endif
+    AccessibilityNotification.Announcement(text).post()
   }
 
   func disclaimer(_ preview: AssistanceSession.Preview, catalog: InterfaceCatalog) -> String? {

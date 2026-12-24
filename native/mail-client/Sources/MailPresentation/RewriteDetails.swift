@@ -9,6 +9,7 @@ private nonisolated enum ReviewScale {
     static let summary = Font.callout
     static let value = Font.body
     static let row: CGFloat = 13 / 11
+    static let (headerBottom, rowPadding): (CGFloat, CGFloat) = (4, 7)
     static let table: CGFloat = 620
     // Long statuses wrap in their column instead of giving up the table.
     static let ideal: CGFloat? = 620
@@ -18,6 +19,7 @@ private nonisolated enum ReviewScale {
     static let summary = Font.footnote
     static let value = Font.subheadline
     static let row: CGFloat = 18 / 15
+    static let (headerBottom, rowPadding): (CGFloat, CGFloat) = (6, 8)
     static let table: CGFloat = 760
     static let ideal: CGFloat? = nil
   #endif
@@ -104,13 +106,13 @@ struct RewriteDetails: View {
           original: catalog.text("assistance.originalColumn"),
           result: catalog.text("assistance.resultColumn"), status: nil
         )
-        .padding(.top, 6 * ReviewScale.factor).padding(.bottom, 4 * ReviewScale.factor)
+        .padding(.top, 6).padding(.bottom, ReviewScale.headerBottom)
       } else {
         Text(catalog.text("assistance.comparison"))
       }
       ForEach(changes.enumerated(), id: \.element.id) { index, change in
         if table || index > 0 { colors.separator.frame(height: 1) }
-        row(change, table: table).padding(.vertical, table ? 7 * ReviewScale.factor : 5)
+        row(change, table: table).padding(.vertical, table ? ReviewScale.rowPadding : 5)
       }
     }
     .font(ReviewScale.note).lineHeight(.multiple(factor: 16 / 13))

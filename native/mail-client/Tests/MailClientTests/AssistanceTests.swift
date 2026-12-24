@@ -12,6 +12,7 @@ import Testing
   var storeFailure: MailboxFailure?
   var unavailable: AssistanceFailure?
   var translationFailure: AssistanceFailure?
+  var failLanguages = false
   var inputs = [String]()
   var translations = [String]()
   var answer = "Preview"
@@ -53,7 +54,7 @@ import Testing
   }
 
   func languages() async -> [TranslationLanguage] {
-    [TranslationLanguage(code: "de", name: "German")]
+    [TranslationLanguage(code: failLanguages ? "" : "de", name: "German")]
   }
   func translate(_ text: String, to target: String) async throws -> (source: String, text: String) {
     translations.append(text)
@@ -477,19 +478,28 @@ import Testing
     let catalogs = URL(filePath: #filePath).deletingLastPathComponent()
       .appending(path: "../../../../packages/localization/catalogs.bundle").standardizedFileURL
     let catalog = InterfaceCatalog(directory: catalogs, preferred: { ["en"] })
-    let languages = try await session.availableLanguages()
-    #expect(model.review == nil)
-    func menu() -> NSMenu {
-      let choices = MacWritingMenu(
-        model: model, catalog: catalog, languages: languages, scheme: .light)
-      // The items keep only a weak reference to their target.
-      objc_setAssociatedObject(choices.root, "target", choices, .OBJC_ASSOCIATION_RETAIN)
-      return choices.root
-    }
+    fixture.failLanguages = true
+    let writing = MacWritingMenu(model: model)
+    func menu() -> NSMenu { writing.build(catalog: catalog, scheme: .light) }
     func choose(_ title: String, in menu: NSMenu) {
       let index = menu.indexOfItem(withTitle: title)
       if index < 0 { Issue.record("No \(title)") } else { menu.performActionForItem(at: index) }
     }
+
+    // A submenu that is already open follows the languages as they load, fail and load again.
+    body.setSelectedRange(NSRange(location: 2, length: 5))
+    let opened = menu()
+    let languages = try #require(opened.item(withTitle: "Translate To")?.submenu)
+    #expect(languages.items.map(\.title) == ["Loading languages"])
+    await writing.loading?.value
+    #expect(
+      languages.items.map(\.title) == [
+        "Translation languages didn’t load. Choose Try Again to load them again.", "Try Again",
+      ])
+    fixture.failLanguages = false
+    choose("Try Again", in: languages)
+    await writing.loading?.value
+    #expect(languages.items.map(\.title) == ["German"] && model.review == nil)
 
     #expect(model.offersWriting)
     body.setSelectedRange(NSRange(location: 0, length: 0))
@@ -509,11 +519,23 @@ import Testing
     await session.task?.value
     let translated = try #require(model.review)
     #expect(translated.marker(catalog) == "Translation into German · On device")
+    #expect(translated.announcement(catalog) == "Translation into German\nHallo")
     #expect(fixture.translations == ["Hello"] && model.draft.body == draft.body)
     model.respond(to: translated, with: .apply)
     #expect(model.draft.body.text == "A Hallo B")
     model.respond(to: try #require(model.review), with: .undo)
     #expect(model.draft.body == draft.body)
+
+    // VoiceOver hears the result and how many details differ, not only that one arrived.
+    fixture.answer = "A Hello B at 17:30"
+    choose("Shorten Text", in: menu())
+    await session.task?.value
+    let changed = try #require(model.review)
+    #expect(
+      changed.announcement(catalog)
+        == "Shorten Text\nA Hello B at 17:30\n1 detail differs from your original. "
+        + "Compare it before using this rewrite.")
+    model.respond(to: changed, with: .close)
 
     // Escape stops the request first, and only then reaches the composer.
     fixture.holdResponse = true

@@ -9,20 +9,15 @@
     let catalog: InterfaceCatalog
     let focusBody: () -> Void
     @State private var anchor = NSView()
-    // The menu keeps only weak references to its targets.
     @State private var menu: MacWritingMenu?
-    /// Nil until they load. Empty when this device has none.
-    @State private var languages: [TranslationLanguage]?
     @Environment(\.colorScheme) private var scheme
 
     private func open() {
-      let menu = MacWritingMenu(
-        model: model, catalog: catalog, languages: languages, scheme: scheme)
-      self.menu = menu
+      guard let root = menu?.build(catalog: catalog, scheme: scheme) else { return }
       // The frame ends the menu 4pt after the button and 4pt below it. AppKit draws it 5pt above
       // this point.
-      menu.root.popUp(
-        positioning: nil, at: NSPoint(x: anchor.bounds.maxX + 4 - menu.root.size.width, y: -9),
+      root.popUp(
+        positioning: nil, at: NSPoint(x: anchor.bounds.maxX + 4 - root.size.width, y: -9),
         in: anchor)
     }
 
@@ -43,20 +38,49 @@
             open()
           }
         }
-        .task { languages = (try? await model.assistance?.availableLanguages()) ?? [] }
+        .task(id: ObjectIdentifier(model)) { menu = MacWritingMenu(model: model) }
     }
   }
 
+  /// The items keep only a weak reference to this target, so its owner outlives an open menu.
   final class MacWritingMenu: NSObject {
-    let root = NSMenu()
     private let model: ComposerModel
+    private var catalog: InterfaceCatalog?
+    private var submenu = NSMenu()
+    /// Nil while they load. Empty when this device has none.
+    private var languages: Result<[TranslationLanguage], any Error>?
+    private(set) var loading: Task<Void, Never>?
 
-    init(
-      model: ComposerModel, catalog: InterfaceCatalog, languages: [TranslationLanguage]?,
-      scheme: ColorScheme
-    ) {
+    init(model: ComposerModel) {
       self.model = model
       super.init()
+      load(retried: false)
+    }
+
+    private func load(retried: Bool) {
+      languages = nil
+      loading = Task { [weak self, assistance = model.assistance] in
+        let loaded: Result<[TranslationLanguage], any Error>
+        do { loaded = .success(try await assistance?.availableLanguages() ?? []) } catch {
+          loaded = .failure(error)
+        }
+        guard let self else { return }
+        languages = loaded
+        // The submenu can already be open.
+        list()
+        if retried, case .failure = loaded, let catalog {
+          AccessibilityNotification.Announcement(catalog.text("translation.languagesFailed")).post()
+        }
+      }
+    }
+
+    func build(catalog: InterfaceCatalog, scheme: ColorScheme) -> NSMenu {
+      self.catalog = catalog
+      submenu = NSMenu()
+      submenu.autoenablesItems = false
+      submenu.minimumWidth = 190
+      list()
+      let root = NSMenu()
       root.autoenablesItems = false
       root.minimumWidth = 230
       for group in WritingCommand.groups {
@@ -70,24 +94,34 @@
             systemSymbolName: command.symbol(in: scheme), accessibilityDescription: nil)
           item.preferredImageVisibility = .visible
           item.isEnabled = model.allows(command)
-          if translates { item.submenu = submenu(languages, catalog: catalog) }
+          if translates { item.submenu = submenu }
         }
+      }
+      return root
+    }
+
+    private func list() {
+      guard let catalog else { return }
+      submenu.removeAllItems()
+      func note(_ key: String) {
+        add(catalog.text(key), to: submenu, choosing: nil).isEnabled = false
+      }
+      switch languages {
+      case nil: note("translation.loading")
+      case .success(let languages):
+        if languages.isEmpty { note("translation.noLanguages") }
+        for language in languages.sorted(using: KeyPathComparator(\.name)) {
+          add(language.name, to: submenu, choosing: language)
+        }
+      case .failure:
+        note("translation.languagesFailed")
+        let retry = add(catalog.text("translation.tryAgain"), to: submenu, choosing: nil)
+        retry.action = #selector(reload)
+        retry.setAccessibilityLabel(catalog.text("translation.tryAgainLabel"))
       }
     }
 
-    private func submenu(_ languages: [TranslationLanguage]?, catalog: InterfaceCatalog) -> NSMenu {
-      let menu = NSMenu()
-      menu.autoenablesItems = false
-      menu.minimumWidth = 190
-      for language in (languages ?? []).sorted(using: KeyPathComparator(\.name)) {
-        add(language.name, to: menu, choosing: language)
-      }
-      if menu.numberOfItems == 0 {
-        let key = languages == nil ? "translation.loading" : "translation.noLanguages"
-        add(catalog.text(key), to: menu, choosing: nil).isEnabled = false
-      }
-      return menu
-    }
+    @objc private func reload() { load(retried: true) }
 
     @discardableResult
     private func add(_ title: String, to menu: NSMenu, choosing choice: Any?) -> NSMenuItem {
