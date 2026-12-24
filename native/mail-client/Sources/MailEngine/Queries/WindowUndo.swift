@@ -95,45 +95,28 @@ package actor WindowUndo {
     return ids == receipts.mapValues(\.undo.id)
   }
 
-  /// `refreshed` names the mailboxes the window sends queued changes for after this.
-  func undo(refreshed: Set<MailboxScope>) async throws -> SearchCoordinator.Outcome {
+  func undo() async throws -> SearchCoordinator.Outcome {
     guard !undoing, !receipts.isEmpty || moved != nil else { throw MailboxFailure.invalidated }
     undoing = true
     defer { undoing = false }
     guard try await permits() else { throw MailboxFailure.unavailable }
     var outcome = SearchCoordinator.Outcome()
     if let moved {
-      let changed = try await moved.source.undoTransfer(moved.id)
+      outcome.saved = try await moved.source.undoTransfer(moved.id)
       if self.moved?.id == moved.id { self.moved = nil }
-      outcome.failures = try await Self.send(changed.filter { !refreshed.contains($0.scope) })
       outcome.changed = 1
       return outcome
     }
-    var undone = [MailboxWorker]()
     for (scope, receipt) in receipts {
       do {
         outcome.changed += try await receipt.worker.undo(receipt.undo, in: receipt.inbox)
-        undone.append(receipt.worker)
+        outcome.saved.append(receipt.worker)
         if receipts[scope]?.undo.id == receipt.undo.id { receipts[scope] = nil }
       } catch MailboxFailure.deviceRevoked {
         throw MailboxFailure.deviceRevoked
       } catch { outcome.failures[scope] = error as? MailboxFailure ?? .unavailable }
     }
     outcome.hasUndo = !receipts.isEmpty
-    let failures = try await Self.send(undone.filter { !refreshed.contains($0.scope) })
-    outcome.failures.merge(failures) { first, _ in first }
     return outcome
-  }
-
-  /// Sends changes saved in mailboxes no list refreshes for them. One that fails waits in its
-  /// mailbox's queue for the next refresh.
-  static func send(_ workers: [MailboxWorker]) async throws -> [MailboxScope: MailboxFailure] {
-    var failures = [MailboxScope: MailboxFailure]()
-    for worker in workers {
-      do { try await worker.reconnect() } catch MailboxFailure.deviceRevoked {
-        throw MailboxFailure.deviceRevoked
-      } catch { failures[worker.scope] = error as? MailboxFailure ?? .unavailable }
-    }
-    return failures
   }
 }

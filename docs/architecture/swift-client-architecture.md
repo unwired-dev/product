@@ -675,10 +675,22 @@ a search opens a new coordinator, so the window keeps its latest Undo in one
 [WindowUndo](../../native/mail-client/Sources/MailEngine/Queries/WindowUndo.swift)
 and passes it to each of them. Give another window, mailbox or Profile its own.
 A search cannot make a change until the one before it is saved, or the older one
-could replace the newer one's Undo. Reconnect the affected workers to dispatch
-queued changes and report failures for each connection. Undo reconnects those the
-current list leaves out, as after a search of every mailbox. An Undo given before
-a search replaced the list still runs, and the scene's notices report its failure.
+could replace the newer one's Undo. An Undo given before a search replaced the list
+still runs, and the scene's notices report its failure.
+
+A change has two waits, and only the first holds back the next command:
+
+1. **Saving on this device.** The list shows the change at once through
+   `MailboxProjection.previewing`, over whatever the mailbox publishes meanwhile.
+   Every entry point withdraws its commands. After 300 ms the list says
+   **Saving the change on this device…**. A failed save returns the message and
+   reports the failure. Nothing has reached the provider.
+2. **Sending it.** Once the window shows the saved list, Undo and the other
+   commands return. `SearchCoordinator.send` then reconnects the mailboxes
+   that saved the change, and reports their failures. A later change or Undo queues
+   behind it. The reply can replace the list a command was given on: the mailbox
+   refuses that command as `invalidated`, and the coordinator runs it again on the
+   new list if the message still offers it. A refusal returns only its own message.
 
 #### Saved history and sync status
 
@@ -1322,9 +1334,9 @@ validate the message, it keeps the selection and offers **Try Again** in place
 of the stale body and actions.
 The automatic read carries the shared document's `quiet` flag, so a refusal is not
 announced and the window keeps its latest Undo. A change the person makes while
-the read is saved and sent waits for it, so the read's commits cannot make that
-change stale. After 2 seconds counts only time with the app active, and returning
-starts it again. An opening ends once it marks or sees the message read, in any
+the read is saved waits for it, but not for the provider's reply. If the provider
+then refuses the read, a Mark as Read chosen meanwhile asks for it again.
+After 2 seconds counts only time with the app active, and returning starts it again. An opening ends once it marks or sees the message read, in any
 window. Selecting the open message again keeps it, so Mark as Unread stands.
 The interactive synthetic pilot follows the choice in Reading for the rest
 of the session. On iPhone and iPad, open Settings from Mailboxes or

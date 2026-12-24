@@ -300,7 +300,9 @@ func movesUndoFindsTheRemovedDevice(sent: Bool, betweenReads: Bool) async throws
   _ = try await window.move(to: try #require(targets.first { $0.folder == "Saved" }))
   _ = try await window.reconnect()
   #expect(await gmail.state("1").contains("TRASH"))
-  #expect(try await window.undo().changed == 1)
+  let undone = try await window.undo()
+  #expect(undone.changed == 1)
+  #expect(await window.send(undone).isEmpty)
   #expect(await icloud.moved == ["4 Saved -> Bin"])
 }
 

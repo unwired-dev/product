@@ -639,8 +639,7 @@
       case .nextMessage: adjacent(1) != nil
       case .previousMessage: adjacent(-1) != nil
       case .archive: model.canArchive
-      case .delete:
-        !model.saving && model.selected.map { model.snapshot?.canTrash($0) == true } == true
+      case .delete: model.selected.map(model.canTrash) == true
       case .undo: model.canUndo
       case .print, .exportPDF: model.selected != nil && model.body != nil
       case .showOriginal: original != nil

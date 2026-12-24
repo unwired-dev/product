@@ -1018,7 +1018,11 @@ do nothing while a menu is open
 ([#3986](https://github.com/unwired-dev/product/issues/3986)).
 
 A change shows at once with **Saving the change on this device…** until local
-storage confirms it; on the Mac a move shows only its toast. It then becomes a durable **Pending Provider Action** before
+storage confirms it; on the Mac a move shows only its toast. The Swift clients say
+**Saving** only when that takes longer than 300 ms, so the list does not jump at every
+change. They say it for a move on the Mac too, whose toast waits for the save. They
+accept the next change or **Undo** without waiting for the provider's reply. The change
+then becomes a durable **Pending Provider Action** before
 Gmail is asked. A current Gmail request may finish before the local save completes;
 **Saving** remains visible until the change is durable. Gmail's answer replaces
 the pending change. Changes are

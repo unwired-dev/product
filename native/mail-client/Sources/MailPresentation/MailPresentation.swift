@@ -17,7 +17,10 @@ import Observation
   private var starting: MailboxProjection?
   /// What the list draws.
   var displayed: MailboxProjection? { snapshot ?? (unavailable ? nil : starting) }
+  /// The mailbox's list, with the change this device is still saving already applied.
   private(set) var snapshot: MailboxProjection?
+  @ObservationIgnored private var published: MailboxProjection?
+  @ObservationIgnored private var preview: ((MailboxProjection) -> MailboxProjection)?
   private(set) var selection: MailboxProjection.ID? {
     didSet { if selection != oldValue { messageZoom = nil } }
   }
@@ -31,9 +34,11 @@ import Observation
   private(set) var presentation: MessageReader?
   private(set) var body: ReaderBody?
   private(set) var unavailable = false
-  private var applying = false
-  /// Whether a change is under way. One from the last search counts until its mailbox saved it.
-  var saving: Bool { applying || last.changing }
+  /// Whether this device is still saving a change, also one from the last search. Every command
+  /// waits for that, but not for the provider's reply.
+  var saving: Bool { last.changing }
+  /// Whether to say so: only once a person would notice the wait.
+  var showsSaving: Bool { last.slow }
   private(set) var readerFailed = false
   // The mailboxes whose failure this window reports. Nil is a failure of no one mailbox.
   private var failures = Set<MailboxScope?>()
@@ -64,7 +69,19 @@ import Observation
 
     // From the command until the mailbox has saved it. A search meanwhile must not make a second
     // change, which the first would then replace.
-    fileprivate var changing = false { didSet { if !changing { finished?() } } }
+    fileprivate var changing = false {
+      didSet {
+        delay?.cancel()
+        slow = false
+        guard changing else { return finished?() ?? () }
+        delay = Task { [weak self] in
+          try? await Task.sleep(for: .milliseconds(300))
+          if !Task.isCancelled { self?.slow = true }
+        }
+      }
+    }
+    fileprivate private(set) var slow = false
+    @ObservationIgnored private var delay: Task<Void, Never>?
     // Set by the list on screen, which may not be the one that made the change.
     @ObservationIgnored fileprivate var finished: (() -> Void)?
 
@@ -180,6 +197,10 @@ import Observation
   }
   // A person's change waits for the automatic read, whose commits would otherwise make it stale.
   private var reading: Task<Void, Never>?
+  // The provider can still refuse that read, which would also undo a Mark as Read the person chose
+  // meanwhile. `wanted` then asks for it again.
+  private var sendingRead: (id: MailboxProjection.ID, task: Task<Void, Never>)?
+  private var wanted: MailboxProjection.ID?
   // Scoped to the selected message's own mailbox, so All Inboxes uses that mailbox's Profile.
   private(set) var assistance: AssistanceSession?
   private var assistanceScope: MailboxScope?
@@ -242,7 +263,7 @@ import Observation
 
   var selected: MailboxProjection.Row? { selection.flatMap { snapshot?.row($0) } }
   var unread: Int { snapshot?.unread ?? 0 }
-  var canArchive: Bool { canChange && selected.map { snapshot?.canArchive($0) == true } == true }
+  var canArchive: Bool { selected.map(canArchive) == true }
   var canUndo: Bool { offersUndo && window != nil }
   /// Whether to show Undo. It stays, disabled, while an edited search opens, so it does not blink.
   var offersUndo: Bool {
@@ -258,6 +279,14 @@ import Observation
       && snapshot?.coverage.contains {
         $0.scope == row.id.thread.scope && !$0.cacheOnly && $0.failure == nil
       } == true
+  }
+
+  func canArchive(_ row: MailboxProjection.Row) -> Bool {
+    canChange && snapshot?.canArchive(row) == true
+  }
+
+  func canTrash(_ row: MailboxProjection.Row) -> Bool {
+    canChange && snapshot?.canTrash(row) == true
   }
 
   func canSpam(_ row: MailboxProjection.Row) -> Bool {
@@ -294,7 +323,8 @@ import Observation
       if !saving { await last.check() }
       try Task.checkCancellation()
       if eligible.isEmpty {
-        snapshot = MailboxProjection()
+        published = MailboxProjection()
+        showPublished()
         loadedQuery = query
         if !observeOthers && !observeRecovery { return }
       }
@@ -321,7 +351,7 @@ import Observation
         let previous = selected
         #if os(macOS)
           // Animate a row returning after a user command, never ordinary sync or a new query.
-          if let before = snapshot, value.rows.count > before.rows.count,
+          if let before = published, value.rows.count > before.rows.count,
             before.coverage.flatMap(\.changes).contains(where: { change in
               change.recovery != nil
                 && !value.coverage.contains { source in
@@ -332,7 +362,8 @@ import Observation
             recoveryReturns += 1
           }
         #endif
-        snapshot = observeRecovery ? value : value.listed
+        published = observeRecovery ? value : value.listed
+        showPublished()
         if let refused = value.refused { failures.insert(refused) }
         loadedQuery = query
         if let id = restoring(value) {
@@ -365,12 +396,20 @@ import Observation
     settled = settledReader
     window = nil
     select(nil)
+    published = nil
+    preview = nil
     snapshot = nil
     starting = nil
     loadedQuery = nil
-    applying = false
     restoration = nil
     failures = []
+  }
+
+  private func showPublished() { snapshot = published.map { preview?($0) ?? $0 } }
+
+  private func endPreview() {
+    preview = nil
+    showPublished()
   }
 
   /// Opens a message the list does not show from its connection's saved mail, unless the
@@ -560,10 +599,27 @@ import Observation
     else { return }
     self.opening?.marking = true
     reading = Task {
-      let marked: Void? = try? await window.readOpened(row.id)
+      let marked = try? await window.readOpened(row.id)
+      // Sending the read now only spares it the wait for the next refresh.
+      if let marked {
+        sendingRead = (row.id, Task { _ = await window.send(marked) })
+      }
       if self.window === window { await window.settleActions(in: row.id.thread.scope) }
       guard self.opening?.id == row.id, self.opening?.ended == false else { return }
       if marked != nil { endOpening() } else { self.opening?.marking = false }
+    }
+  }
+
+  private func markReadIfRefused(_ id: MailboxProjection.ID, in window: SearchCoordinator) {
+    guard let sending = sendingRead?.task else { return }
+    wanted = id
+    Task {
+      await sending.value
+      await window.settleActions(in: id.thread.scope)
+      for await saving in Observations({ self.saving }) where !saving { break }
+      guard self.window === window, wanted == id else { return }
+      wanted = nil
+      if snapshot?.row(id)?.message.unread == true { change(.toggleRead, id, unread: true) }
     }
   }
 
@@ -647,7 +703,17 @@ import Observation
       Task { @MainActor in notices?.reject(id.thread.scope) }
     }
     let removed = offered ?? snapshot?.removed(row)
-    apply(action, in: id.thread.scope, then: then) { window in
+    let view = opened ?? .inboxes
+    let shown = row.message.unread
+    if action == .toggleRead { wanted = nil }
+    apply(
+      action, to: id,
+      preview: {
+        // The list can already show the read state asked for.
+        action == .toggleRead && ($0.row(id)?.message.unread != shown || unread ?? shown != shown)
+          ? $0 : $0.previewing(action, of: id, in: view)
+      }, then: then
+    ) { window in
       try await window.apply(
         action, to: row, removed: removed, unread: unread, reportSpamFailure: report)
     }
@@ -668,9 +734,8 @@ import Observation
 
   func move(_ id: MailboxProjection.ID, to target: SearchCoordinator.MoveTarget) {
     guard canChange, snapshot?.row(id) != nil else { return }
-    apply(.move(target.folder), in: id.thread.scope) { window in
-      try await window.select([id])
-      return try await window.move(to: target)
+    apply(.move(target.folder), to: id, preview: { $0.removing(id) }) { window in
+      try await window.move(id, to: target)
     }
   }
 
@@ -689,12 +754,12 @@ import Observation
   }
 
   private func apply(
-    _ action: SearchCoordinator.Action? = nil, in scope: MailboxScope? = nil,
-    then: (() -> Void)? = nil,
+    _ action: SearchCoordinator.Action? = nil, to id: MailboxProjection.ID? = nil,
+    preview: ((MailboxProjection) -> MailboxProjection)? = nil, then: (() -> Void)? = nil,
     change: @escaping (SearchCoordinator) async throws -> SearchCoordinator.Outcome
   ) {
     guard let window, !last.changing else { return }
-    applying = true
+    let scope = id?.thread.scope
     last.changing = true
     last.undoable = false
     // A search meanwhile moves this list's failures to the scene's notices.
@@ -707,56 +772,56 @@ import Observation
     // A message can already be as the person asked once its automatic read has settled. The
     // command then changes nothing and leaves every notice.
     if action != .toggleRead { acknowledge() }
+    self.preview = preview
+    showPublished()
+    // The reader of a message that leaves the list closes with it.
+    if selection != nil && selected == nil { select(nil) }
     let automatic = reading
     Task {
-      defer {
-        if self.window === window {
-          applying = false
-          readOpened()
-        }
-      }
       await automatic?.value
+      let outcome: SearchCoordinator.Outcome
       do {
-        let outcome = try await change(window)
-        last.changing = false
-        if action == .toggleRead {
-          if outcome.changed == 0 && outcome.failures.isEmpty {
-            // The read also sent what waited before it, so an earlier change can have lost its Undo.
-            return await last.check()
-          }
-          acknowledge()
-        }
-        // Undo still belongs to the last change that went through.
-        let applied = outcome.changed > 0 ? action : nil
-        if let applied { last.action = applied }
-        await last.check()
-        let failed = Set(outcome.failures.keys)
-        if self.window === window {
-          if let applied {
-            if applied == .restore { confirmRestore() }
-            then?()
-          }
-          failures = failed
-        }
-        let unsent = await window.send(except: failed)
-        if self.window === window {
-          failures.formUnion(reached(unsent))
-          await refresh(window, sending: false)
-          if self.window === window { await window.settleActions(in: scope) }
-        } else {
-          // The list that asked is gone, so the scene reports what failed.
-          (reached(unsent) + failed.map(Optional.some)).forEach(notices.reject)
-        }
+        outcome = try await change(window)
+        if self.window === window { await window.settleActions(in: scope) }
       } catch {
-        last.changing = false
         if action == .toggleRead { acknowledge() }
-        await last.check()
-        if self.window === window {
-          failures.insert(scope)
-        } else {
-          notices.reject(scope)
-        }
+        if self.window === window { endPreview() }
+        report([scope], from: window)
+        last.changing = false
+        return await last.check()
       }
+      if self.window === window { endPreview() }
+      if action == .toggleRead {
+        if outcome.changed == 0 && outcome.failures.isEmpty {
+          last.changing = false
+          if let id, id == sendingRead?.id { markReadIfRefused(id, in: window) }
+          // The read also sent what waited before it, so an earlier change can have lost its Undo.
+          return await last.check()
+        }
+        acknowledge()
+      }
+      report(outcome.failures.keys.map(Optional.some), from: window)
+      // Undo still belongs to the last change that went through.
+      let applied = outcome.changed > 0 ? action : nil
+      if let applied { last.action = applied }
+      last.changing = false
+      await last.check()
+      if let applied, self.window === window {
+        if applied == .restore { confirmRestore() }
+        then?()
+      }
+      // Only this waits for the provider. Another command can run meanwhile.
+      report(reached(await window.send(outcome)), from: window)
+      if self.window === window { await refresh(window, sending: false) }
+    }
+  }
+
+  /// Once the list that asked is gone, the scene reports what failed.
+  private func report(_ failed: [MailboxScope?], from window: SearchCoordinator) {
+    if self.window === window {
+      failures.formUnion(failed)
+    } else {
+      failed.forEach(notices.reject)
     }
   }
 }

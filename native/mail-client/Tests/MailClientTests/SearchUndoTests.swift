@@ -37,8 +37,7 @@ import Testing
       try await waitUntil { inbox.model.snapshot != nil }
       let row = try #require(inbox.model.snapshot?.rows.first { $0.message.id == id })
       inbox.model.change(.archive, row.id)
-      try await waitUntil { inbox.allows(.undo) }
-      #expect(await !gmail.state(id).contains("INBOX"))
+      try await waitUntil { await !gmail.state(id).contains("INBOX") && inbox.allows(.undo) }
     }
 
     /// Observes as the window does, which restarts whenever the search replaces the list.
@@ -149,7 +148,6 @@ import Testing
       inbox.model.select(inbox.model.snapshot?.rows.first?.id)
       inbox.model.change(.trash, try #require(inbox.selectedID))
       await write.entered()
-      #expect(!inbox.allows(.undo))
       try await watch.search("lena")
       #expect(inbox.allows(.undo) && inbox.model.lastChange == .trash)
       write.open()
@@ -212,18 +210,20 @@ import Testing
         InboxConnection(address: "home@example.org", worker: worker, readOnOpen: .immediately) {})
       let watch = Watch(inbox)
       try await archive("1", in: inbox)
-      let write = Gate()
-      defer { write.open() }
-      await gmail.duringWrite { [gmail] in
-        try? await write.hold()
-        if failing { await gmail.duringWrite { await gmail.failWrites(1) } }
+      let save = await holdNextSave()
+      defer { save.open() }
+      if failing {
+        // Sending the read can already try the restore once.
+        await gmail.duringWrite { [gmail] in
+          await gmail.duringWrite { await gmail.failWrites(2) }
+        }
       }
       inbox.model.select(inbox.model.snapshot?.rows.first?.id)
-      await write.entered()
+      await save.entered()
       inbox.run(.undo)
       #expect(inbox.model.saving)
       try await watch.search("lena")
-      write.open()
+      save.open()
       if failing {
         // The notice is true: nothing has sent the restore again.
         try await waitUntil { inbox.model.actionFailed }
@@ -340,9 +340,6 @@ import Testing
       #expect(inbox.selectedMessage?.id == "2" && !inbox.allows(.archive) && !inbox.showsToast)
       save.open()
       try await waitUntil { inbox.allows(.undo) && inbox.allows(.archive) }
-      // The mailbox refuses a command on a list from before Gmail confirmed the first change.
-      try await home.worker.reconnect()
-      await inbox.model.window?.settleActions(in: nil)
       inbox.run(.archive)
       try await waitUntil { await !gmail.state("2").contains("INBOX") && inbox.allows(.undo) }
       inbox.run(.undo)

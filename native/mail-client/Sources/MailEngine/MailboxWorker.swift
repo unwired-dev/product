@@ -6,7 +6,7 @@ import Synchronization
 public actor MailboxWorker {
   public struct Row: Sendable {
     let window: UUID
-    public let message: InboxMessage
+    public internal(set) var message: InboxMessage
     var imap: IMAPState.Message?
     var folder: String?
     var searchRevision: Int?
@@ -155,6 +155,8 @@ public actor MailboxWorker {
   private var undoInFlight = Set<UUID>()
   private(set) var published: InboxState?
   private var latest = (revision: -1, cacheOnly: false, publication: 0)
+  /// The last revision this worker published to its windows.
+  var savedRevision: Int { latest.revision }
   let reads = ReadScheduler()
   var gmail: GmailReader {
     get throws {

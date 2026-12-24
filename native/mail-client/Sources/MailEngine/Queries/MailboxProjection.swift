@@ -46,7 +46,7 @@ public struct MailboxProjection: Sendable {
     /// The mailbox revision this row was listed at, so that its open reader follows later commits.
     /// The Inbox's first page lists rows that need none.
     package var readerRevision: Int? { source.searchRevision }
-    let source: MailboxWorker.Row
+    fileprivate(set) var source: MailboxWorker.Row
     /// A mail server's match. Only the saved copy of a message can change.
     package let found: Bool
     public var categories: Set<SystemCategory> { source.categories }
@@ -343,6 +343,58 @@ extension MailboxProjection {
   package var needsAttention: Bool {
     if case .attention = syncStatus { return true }
     return recoveryUnavailable || coverage.contains(where: \.blocked)
+  }
+
+  func change(_ action: SearchCoordinator.Action, _ row: Row, in view: MailboxSelection)
+    -> GmailAction?
+  {
+    switch action {
+    case .archive: return .archive
+    case .trash: return .trash
+    case .spam: return .spam
+    case .restore: return removed(row).map { .restore(from: $0.rawValue) }
+    case .move(let destination):
+      // A label's list moves its message out of that label and keeps the others.
+      var source = "INBOX"
+      if case .folder(_, let label) = view, row.message.labels.contains(label) { source = label }
+      return .move(to: destination, from: source)
+    case .toggleRead: return row.message.unread ? .read : .unread
+    }
+  }
+
+  /// This list as a change to one message will leave it, while the device still saves that change.
+  package func previewing(
+    _ action: SearchCoordinator.Action, of id: ID, in view: MailboxSelection
+  ) -> Self {
+    guard let row = row(id), let change = change(action, row, in: view).map(Pending.Change.init),
+      let status = coverage.first(where: { $0.scope == id.thread.scope })
+    else { return self }
+    var changed = row.message
+    changed.labels =
+      status.graph ? change.graphApplied(to: changed.labels) : change.applied(to: changed.labels)
+    changed.unread = action == .toggleRead ? !changed.unread : changed.unread
+    // An IMAP move leaves every list until the server names the message's new place.
+    let stays =
+      action == .toggleRead
+      || (row.source.imap == nil
+        && (view == .pins || status.folders.contains(where: changed.inView)))
+    guard stays else { return removing(id) }
+    var copy = self
+    func show(_ rows: inout [Row]) {
+      for index in rows.indices where rows[index].id == id { rows[index].source.message = changed }
+    }
+    show(&copy.rows)
+    show(&copy.online)
+    show(&copy.held)
+    return copy
+  }
+
+  package func removing(_ id: ID) -> Self {
+    var copy = self
+    copy.rows.removeAll { $0.id == id }
+    copy.online.removeAll { $0.id == id }
+    copy.held.removeAll { $0.id == id }
+    return copy
   }
 
   package func canArchive(_ row: Row) -> Bool {

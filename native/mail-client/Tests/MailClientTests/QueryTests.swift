@@ -223,7 +223,7 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   pins.archive()
   pins.archive()
   try await waitFor { !pins.saving && list.snapshot?.rows.count == 310 }
-  #expect(await b.effects == 1)
+  try await waitUntil { await b.effects == 1 }
   #expect(list.selection == selected && list.snapshot?.nextPage == nil)
   let replacement = Task { await list.observe(profile: "work") }
   defer { replacement.cancel() }
@@ -1512,12 +1512,12 @@ func closingDuringPeerOpenStillRevokesOtherWindows() async throws {
   try await waitFor { first.snapshot != nil && second.snapshot != nil }
   first.select(first.snapshot?.rows.first?.id)
   first.archive()
-  try await waitFor { !first.saving && second.snapshot?.rows.count == 1 }
-  #expect(first.canUndo && !second.canUndo)
+  try await waitFor { first.canUndo && second.snapshot?.rows.count == 1 }
+  #expect(!second.canUndo)
   second.select(second.snapshot?.rows.first?.id)
   second.archive()
-  try await waitFor { !second.saving && first.snapshot?.rows.isEmpty == true }
-  try #require(first.canUndo && second.canUndo)
+  try await waitFor { second.canUndo && first.snapshot?.rows.isEmpty == true }
+  try #require(first.canUndo)
   first.restore()
   try await waitFor {
     !first.saving && first.snapshot?.rows.count == 1 && second.snapshot?.rows.count == 1
@@ -1529,8 +1529,7 @@ func closingDuringPeerOpenStillRevokesOtherWindows() async throws {
   await store.failWrites(1)
   first.select(first.snapshot?.rows.first?.id)
   first.archive()
-  try await waitFor { !first.saving }
-  try #require(first.canUndo && first.actionFailed)
+  try await waitFor { first.canUndo && first.actionFailed }
   await store.change(["2"], to: nil, event: "messagesDeleted")
   await second.synchronize([
     InboxConnection(address: "test@example.org", worker: worker) {
@@ -1647,7 +1646,7 @@ func closingDuringPeerOpenStillRevokesOtherWindows() async throws {
   let row = try #require(list.snapshot?.rows.first)
   await gmail.failWrites(1)
   list.change(.spam, row.id)
-  try await waitFor { !list.saving }
+  try await waitFor { !list.saving && list.actionFailed }
   search.cancel()
   await search.value
   let inbox = Task { await list.observe(profile: "personal") }
@@ -3477,8 +3476,8 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
     inbox.run(.nextMessage)
     await gmail.failWrite(GmailReply(status: 400, body: ""))
     inbox.run(.restore)
-    try await waitFor { !inbox.model.saving && inbox.model.actionFailed }
-    #expect(!inbox.model.confirmsRestore && inbox.model.snapshot?.rows.count == 1)
+    try await waitFor { inbox.model.actionFailed && inbox.model.snapshot?.rows.count == 1 }
+    #expect(!inbox.model.saving && !inbox.model.confirmsRestore)
     await inbox.model.synchronize([home])
     #expect(!inbox.model.actionFailed && !inbox.model.confirmsRestore)
 

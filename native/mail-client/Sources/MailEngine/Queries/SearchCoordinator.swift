@@ -27,7 +27,7 @@ public actor SearchCoordinator {
   private enum Update: Sendable {
     case subscribe(Source)
     case rescan(MailboxScope)
-    case settled(UUID)
+    case settled(UUID, [MailboxScope: Int])
     case snapshot(MailboxWorker.Snapshot)
     case observePeers
     case peer(MailboxProjection.Coverage, openFailed: Bool = false)
@@ -430,8 +430,12 @@ public actor SearchCoordinator {
   // A local commit can invalidate a reader request before its snapshot reaches the window.
   // An expunged IMAP message also reports invalidation, even with no new local revision.
   package func refreshIfSuperseded(_ row: MailboxProjection.Row) async -> Bool {
-    guard let revision = row.readerRevision, let source = sources[row.id.thread.scope]
-    else { return false }
+    guard let revision = row.readerRevision else { return false }
+    return await superseded(row.id.thread.scope, since: revision)
+  }
+
+  private func superseded(_ scope: MailboxScope, since revision: Int) async -> Bool {
+    guard let source = sources[scope] else { return false }
     do {
       let (saved, _, _) = try await source.worker.savedState(view, in: source.inbox)
       return saved.revision.number > revision
@@ -499,34 +503,31 @@ public actor SearchCoordinator {
     public internal(set) var changed = 0
     public internal(set) var hasUndo = false
     public internal(set) var failures = [MailboxScope: MailboxFailure]()
+    /// The mailboxes that saved the change, which `send` still has to send.
+    var saved = [MailboxWorker]()
   }
 
   private func plan(_ action: Action) -> (GmailAction, [MailboxProjection.Row])? {
     guard !changing, !closed, !selection.isEmpty else { return nil }
     var selected = (current.rows + current.held).filter { selection.contains($0.id) }
     guard selected.count == selection.count else { return nil }
-    let change: GmailAction
+    if action == .toggleRead, selected.contains(where: \.message.unread) {
+      selected.removeAll { !$0.message.unread }
+    }
+    guard let change = selected.first.flatMap({ current.change(action, $0, in: view) })
+    else { return nil }
     switch action {
-    case .archive: change = .archive
-    case .trash: return selected.allSatisfy(current.canTrash) ? (.trash, selected) : nil
-    case .spam: return selected.allSatisfy(current.canSpam) ? (.spam, selected) : nil
+    case .archive, .toggleRead: break
+    case .trash: return selected.allSatisfy(current.canTrash) ? (change, selected) : nil
+    case .spam: return selected.allSatisfy(current.canSpam) ? (change, selected) : nil
     case .restore:
-      guard let role = selected.first.flatMap(current.removed),
-        selected.allSatisfy({ current.removed($0) == role && current.canRestore($0) })
-      else { return nil }
-      return (.restore(from: role.rawValue), selected)
+      let role = selected.first.flatMap(current.removed)
+      return selected.allSatisfy { current.removed($0) == role && current.canRestore($0) }
+        ? (change, selected) : nil
     case .move(let destination):
       guard selected.count == 1, let row = selected.first,
         current.destinations(for: row).contains(where: { $0.id == destination })
       else { return nil }
-      // A label's list moves its message out of that label and keeps the others.
-      var source = "INBOX"
-      if case .folder(_, let label) = view, row.message.labels.contains(label) { source = label }
-      change = .move(to: destination, from: source)
-    case .toggleRead:
-      let markRead = selected.contains { $0.message.unread }
-      if markRead { selected.removeAll { !$0.message.unread } }
-      change = markRead ? .read : .unread
     }
     for row in selected {
       guard let status = current.coverage.first(where: { $0.scope == row.id.thread.scope }),
@@ -538,6 +539,33 @@ public actor SearchCoordinator {
   }
 
   public func offers(_ action: Action) -> Bool { plan(action) != nil }
+
+  /// Runs one message's command. The mailbox refuses it on a list from before a later commit, such
+  /// as the provider's reply to the change before it. It then runs again on the new list, which
+  /// refuses it if the message no longer offers it.
+  private func onCurrentList(
+    _ id: MailboxProjection.ID, _ command: () async throws -> Outcome
+  ) async throws -> Outcome {
+    let scope = id.thread.scope
+    var attempts = 0
+    while true {
+      var revision = await sources[scope]?.worker.savedRevision ?? 0
+      if let listed = current.row(id)?.readerRevision { revision = min(revision, listed) }
+      let refused: Outcome?
+      do {
+        let outcome = try await command()
+        guard outcome.failures[scope] == .invalidated else { return outcome }
+        refused = outcome
+      } catch MailboxFailure.invalidated { refused = nil }
+      attempts += 1
+      guard attempts < 4, observer != nil, await superseded(scope, since: revision)
+      else {
+        guard let refused else { throw MailboxFailure.invalidated }
+        return refused
+      }
+      await settleActions(in: scope)
+    }
+  }
 
   public struct MoveTarget: Sendable, Hashable {
     public let scope: MailboxScope
@@ -556,6 +584,13 @@ public actor SearchCoordinator {
       }
     }
     return targets
+  }
+
+  package func move(_ id: MailboxProjection.ID, to target: MoveTarget) async throws -> Outcome {
+    try await onCurrentList(id) {
+      try select([id])
+      return try await move(to: target)
+    }
   }
 
   public func move(to target: MoveTarget) async throws -> Outcome {
@@ -578,6 +613,7 @@ public actor SearchCoordinator {
     var outcome = Outcome()
     outcome.changed = 1
     outcome.hasUndo = true
+    outcome.saved = [source.worker]
     return outcome
   }
 
@@ -599,20 +635,22 @@ public actor SearchCoordinator {
     _ action: Action, to row: MailboxProjection.Row, removed: MailboxSelection.Role?,
     unread: Bool? = nil, reportSpamFailure: @Sendable @escaping () -> Void
   ) async throws -> Outcome {
-    if action == .toggleRead, let latest = current.row(row.id),
-      latest.message.unread != unread ?? row.message.unread
-    {
-      return Outcome()
+    try await onCurrentList(row.id) {
+      if action == .toggleRead, let latest = current.row(row.id),
+        latest.message.unread != unread ?? row.message.unread
+      {
+        return Outcome()
+      }
+      // Not Spam moves the whole Thread and Move to Inbox one message, so neither becomes the
+      // other. `removed` is the role offered: an IMAP folder can change roles while this waits.
+      if action == .restore, let latest = current.row(row.id),
+        current.removed(latest) != removed
+      {
+        throw MailboxFailure.invalidated
+      }
+      try select([row.id])
+      return try await apply(action, reportSpamFailure: reportSpamFailure)
     }
-    // Not Spam moves the whole Thread and Move to Inbox one message, so neither becomes the other.
-    // `removed` is the role offered: an IMAP folder can change roles while this waits.
-    if action == .restore, let latest = current.row(row.id),
-      current.removed(latest) != removed
-    {
-      throw MailboxFailure.invalidated
-    }
-    try select([row.id])
-    return try await apply(action, reportSpamFailure: reportSpamFailure)
   }
 
   public func apply(_ action: Action, reportSpamFailure: (@Sendable () -> Void)? = nil) async throws
@@ -652,6 +690,7 @@ public actor SearchCoordinator {
         outcome.changed += count
         outcome.failures[scope] = error
         receipts[scope] = receipt
+        if error == nil, let source = sources[scope] { outcome.saved.append(source.worker) }
       }
     }
     if action != .toggleRead && outcome.changed > 0 { selected.map(\.id).forEach(release) }
@@ -663,7 +702,7 @@ public actor SearchCoordinator {
 
   /// Marks a listed message the person opened as read, as Mark as Read does, without touching the
   /// selection or the latest Undo. A refusal settles quietly, as for any quiet change.
-  package func readOpened(_ id: MailboxProjection.ID) async throws {
+  package func readOpened(_ id: MailboxProjection.ID) async throws -> Outcome {
     guard !closed, let row = current.row(id), !row.found, row.message.unread,
       row.message.draft != true,
       let status = current.coverage.first(where: { $0.scope == id.thread.scope }),
@@ -671,10 +710,10 @@ public actor SearchCoordinator {
     else { throw MailboxFailure.invalidated }
     do {
       _ = try await source.worker.organize(.read, rows: [row.source], in: source.inbox, quiet: true)
-      // The read is saved; sending it now only spares it the wait for the next refresh.
-      do { try await source.worker.reconnect() } catch MailboxFailure.deviceRevoked {
-        throw MailboxFailure.deviceRevoked
-      } catch {}
+      var outcome = Outcome()
+      outcome.changed = 1
+      outcome.saved = [source.worker]
+      return outcome
     } catch MailboxFailure.deviceRevoked {
       throw await revoke()
     }
@@ -695,13 +734,13 @@ public actor SearchCoordinator {
   }
 
   /// Also works once a search has replaced this window's list, since the Undo is the window's.
+  /// Like every change, `send` sends it.
   public func undo() async throws -> Outcome {
     guard !changing else { throw MailboxFailure.invalidated }
     changing = true
     if observer == nil { request = UUID() }
     defer { changing = false }
-    let refreshed = closed ? [] : Set(workers.filter { includes($0, in: view) }.map(\.scope))
-    do { return try await latest.undo(refreshed: refreshed) } catch MailboxFailure.deviceRevoked {
+    do { return try await latest.undo() } catch MailboxFailure.deviceRevoked {
       throw await revoke()
     }
   }
@@ -713,16 +752,20 @@ extension SearchCoordinator {
   }
 
   // A queued action and its provider acknowledgement publish different revisions.
-  // Don't enable the next action against a result from before the acknowledgement.
+  // Don't enable the next action against a result from before the acknowledgement. Returns once
+  // the window has shown what those mailboxes had saved.
   package func settleActions(in changed: MailboxScope?) async {
     guard let observer, !closed else { return }
-    for scope in sources.keys where changed == nil || changed == scope {
+    var saved = [MailboxScope: Int]()
+    for (scope, source) in sources where changed == nil || changed == scope {
       observer.yield(.rescan(scope))
+      saved[scope] = await source.worker.savedRevision
     }
+    guard self.observer != nil else { return }
     let id = UUID()
     await withCheckedContinuation { continuation in
       refreshes[id] = continuation
-      if case .terminated = observer.yield(.settled(id)) {
+      if case .terminated = observer.yield(.settled(id, saved)) {
         refreshes.removeValue(forKey: id)?.resume()
       }
     }
@@ -876,7 +919,16 @@ extension SearchCoordinator {
       if !unlisted.isEmpty { sink.yield(.observePeers) }
       var subscribed = Set<UUID>()
       var pages = max(0, initialPages)
+      // A commit's snapshot can arrive after the request to settle it.
+      var shownRevisions = [MailboxScope: Int](), settling = [UUID: [MailboxScope: Int]]()
       for await update in updates {
+        defer {
+          for (id, saved) in settling
+          where saved.allSatisfy({ shownRevisions[$0] ?? .max >= $1 }) {
+            settling[id] = nil
+            refreshes.removeValue(forKey: id)?.resume()
+          }
+        }
         try check(token)
         let usesSnapshot = filter == nil && view == .inboxes && pages == 0
         var reload: [MailboxScope]
@@ -919,8 +971,8 @@ extension SearchCoordinator {
           if openFailed { observing.remove(status.scope) }
           others[status.scope] = status
           reload = []
-        case .settled(let id):
-          refreshes.removeValue(forKey: id)?.resume()
+        case .settled(let id, let saved):
+          settling[id] = saved
           continue
         case .subscribe(let source):
           let inbox = source.inbox
@@ -953,6 +1005,7 @@ extension SearchCoordinator {
           reload = usesSnapshot ? [] : [scope]
         case .snapshot(let snapshot):
           let scope = snapshot.revision.scope
+          shownRevisions[scope] = snapshot.revision.number
           // Protected storage can become unreadable without a new revision.
           if snapshot.coverage.failure != nil { withdrawHeld(in: scope) }
           // A held message read from this revision is still current.
@@ -1101,14 +1154,17 @@ extension SearchCoordinator {
     }
   }
 
-  /// Sends a saved change from the listed mailboxes, except those that already failed. It does
-  /// not stop when a search replaces this window's list, so no failure is lost or sent again.
-  package func send(except failed: Set<MailboxScope>) async -> [MailboxScope: MailboxFailure] {
-    let listed = workers.filter { includes($0, in: view) && !failed.contains($0.scope) }
-    do { return try await WindowUndo.send(listed) } catch {
-      _ = await revoke()
-      return [:]
+  /// Sends what a change saved. It does not stop when a search replaces this window's list, so no
+  /// failure is lost. A change that is not sent waits in its mailbox's queue for the next refresh.
+  package func send(_ change: Outcome) async -> [MailboxScope: MailboxFailure] {
+    var failures = [MailboxScope: MailboxFailure]()
+    for worker in change.saved {
+      do { try await worker.reconnect() } catch MailboxFailure.deviceRevoked {
+        _ = await revoke()
+        return [:]
+      } catch { failures[worker.scope] = error as? MailboxFailure ?? .unavailable }
     }
+    return failures
   }
 
   /// Sends queued changes, unless `sending` says an attempt just did, and opens mailboxes that
