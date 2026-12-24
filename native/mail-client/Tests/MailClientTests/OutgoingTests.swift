@@ -65,6 +65,21 @@
     }
   }
 
+  @Test @MainActor func unreadableOwnerShowsAFailureUntilDraftsCanBeListed() async throws {
+    let window = Window()
+    defer { window.close() }
+    let draft = try window.vault.draft()
+    _ = try await DraftRepository(window.vault).create(draft, profile: "personal")
+    let outgoing = try window.outgoing()
+    outgoing.folder = .drafts
+    window.vault.profileFailure = .unavailable
+    await outgoing.reload()
+    #expect(outgoing.failed && outgoing.drafts.isEmpty)
+    window.vault.profileFailure = nil
+    await outgoing.reload()
+    #expect(!outgoing.failed && outgoing.drafts == [draft])
+  }
+
   @Test @MainActor func recoverySpeaksTheStateAndNamesASubjectlessMessage() async throws {
     let window = Window()
     defer { window.close() }
