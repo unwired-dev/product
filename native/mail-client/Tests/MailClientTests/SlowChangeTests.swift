@@ -220,6 +220,61 @@ import Testing
     #expect(await !gmail.state("1").contains("INBOX"))
   }
 
+  // A refusal saves twice. The second time can overtake the check that the first one replaced the
+  // list, before the second Archive runs again.
+  @Test func aRefusalDuringTheRetryCheckKeepsTheSecondArchive() async throws {
+    let worker = await gmail.worker()
+    try await worker.refresh()
+    let window = try SearchCoordinator(
+      account: gmail.scope.account, profile: "personal", workers: [worker])
+    var shown: MailboxProjection?
+    let observing = Task {
+      try await window.observe(
+        .inboxes, pins: { [] }, query: "is:unread", openResult: { nil }
+      ) { list, _ in shown = list }
+    }
+    defer { observing.cancel() }
+    func row(_ id: String) throws -> MailboxProjection.Row {
+      try #require(shown?.rows.first { $0.message.id == id })
+    }
+    try await waitUntil { shown?.rows.count == 3 }
+    let write = Gate(), labels = Gate()
+    defer { write.open(); labels.open() }
+    await gmail.duringWrite { [gmail] in
+      try? await write.hold()
+      await gmail.duringMetadata { try? await labels.hold() }
+      await gmail.failWrite(GmailReply(status: 404, body: ""))
+    }
+    let first = try await window.apply(.archive, to: row("1"), removed: nil) {}
+    let sending = Task { await window.send(first) }
+    await write.entered()
+    await window.settleActions(in: nil)
+    let save = await holdSave()
+    defer { save.open() }
+    let second = try row("2")
+    async let archive = window.apply(.archive, to: second, removed: nil) {}
+    await save.entered()
+    write.open()
+    await labels.entered()
+    await window.settleActions(in: nil)
+    let settled = Mutex(false)
+    // The refused save reads the mailbox first, and then the check does.
+    await gmail.duringRead { [gmail] in
+      await gmail.duringRead {
+        labels.open()
+        _ = await sending.value
+        settled.withLock { $0 = true }
+      }
+    }
+    save.open()
+    let outcome = try await archive
+    #expect(settled.withLock { $0 })
+    #expect(outcome.changed == 1 && outcome.failures.isEmpty)
+    #expect(await window.send(outcome).isEmpty)
+    #expect(await gmail.state("1").contains("INBOX"))
+    #expect(await !gmail.state("2").contains("INBOX"))
+  }
+
   // A search then closes the list that asked, and opens its own or, as when the person leaves the
   // mailbox, none.
   @Test(arguments: [false, true])

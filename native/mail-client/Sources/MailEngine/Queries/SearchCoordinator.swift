@@ -455,6 +455,9 @@ public actor SearchCoordinator {
     } catch MailboxFailure.deviceRevoked {
       _ = await revoke()
       return false
+    } catch MailboxFailure.conflict {
+      // Another commit overtook this read as well.
+      return await source.worker.savedRevision > revision
     } catch { return false }
   }
 

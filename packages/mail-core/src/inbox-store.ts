@@ -3918,10 +3918,15 @@ export function createInboxStore(
         ? {
             ...answered,
             pending: [
+              // It keeps its ID, so stores that settle this refusal together still save one read.
               {
-                ...Struct.pick(head, ['action', 'message']),
-                ...(head.owner === undefined ? {} : { owner: head.owner }),
-                id: `${yield* Random.nextInt}:${yield* Random.nextInt}`,
+                ...Struct.omit(head, [
+                  'claimed',
+                  'quiet',
+                  'refused',
+                  'retryFrom',
+                ]),
+                attempts: [],
               },
               ...(answered.pending ?? []),
             ],

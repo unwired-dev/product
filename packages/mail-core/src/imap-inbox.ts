@@ -3360,13 +3360,8 @@ export function createImapInbox(
         ? {
             ...settledDocument,
             pending: [
-              {
-                action,
-                message,
-                attempts: 0,
-                ...(change.owner === undefined ? {} : { owner: change.owner }),
-                id: `${yield* Random.nextInt}:${yield* Random.nextInt}`,
-              },
+              // It keeps its ID, so stores that settle this refusal together still save one read.
+              { ...Struct.omit(change, ['claimed', 'quiet']), attempts: 0 },
               ...(settledDocument.pending ?? []),
             ],
           }
