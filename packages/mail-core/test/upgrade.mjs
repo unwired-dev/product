@@ -59,34 +59,23 @@ function seed(connection) {
   };
 }
 
-const offline = {
-  id: '101',
-  threadId: '2',
-  labels: ['INBOX'],
-  sender: 'Synthetic',
-  address,
-  subject: 'Offline',
-  preview: '',
-  unread: true,
-  receivedAt: '2026-01-01T00:00:00Z',
-};
-// The mailbox with an automatic read that the person then also asked for in the Swift client.
-const inbox = (connection) => ({
+const inbox = {
   version: 1,
   checkpoint: { kind: 'current', historyId: '23' },
-  messages: [offline],
-  pending: [
+  messages: [
     {
-      owner: { account: owner, connection, profile: 'default', epoch: 'epoch' },
-      id: '00000000-0000-4000-8000-000000000001',
-      attempts: [],
-      quiet: true,
-      claimed: true,
-      action: { kind: 'read', add: [], remove: ['UNREAD'] },
-      message: offline,
+      id: '101',
+      threadId: '2',
+      labels: ['INBOX'],
+      sender: 'Synthetic',
+      address,
+      subject: 'Offline',
+      preview: '',
+      unread: true,
+      receivedAt: '2026-01-01T00:00:00Z',
     },
   ],
-});
+};
 
 async function run(binary, id, mode) {
   const child = spawn(binary, [id, mode], {
@@ -152,7 +141,7 @@ async function updateMailbox(opened, commit) {
     await store.showSaved();
     const state = store.getSnapshot();
     assert.equal(state.kind, 'ready');
-    assert.equal(state.pending, 2);
+    assert.equal(state.pending, 1);
     assert.deepEqual(state.messages, []);
     assert.equal(await store.recordResponse(response, response), true);
   } finally {
@@ -169,10 +158,7 @@ async function journey(id) {
       document: JSON.stringify(document),
       keep: [file.id],
     });
-    await commit({
-      expected: 0,
-      document: JSON.stringify(inbox(opened.connection)),
-    });
+    await commit({ expected: 0, document: JSON.stringify(inbox) });
     return document;
   });
   const latest = await launch(id, 'upgrade', (opened) => opened);
@@ -231,8 +217,7 @@ async function journey(id) {
     assert.equal(opened.mailbox.revision, 3);
     const mailbox = await parse(opened.mailbox.document);
     const prior = await parse(latest.mailbox.document);
-    assert.equal(prior.pending[0].claimed, true);
-    assert.equal(prior.pending[1].action.kind, 'archive');
+    assert.equal(prior.pending[0].action.kind, 'archive');
     assert.deepEqual(mailbox, { ...prior, responses: [response] });
   });
 }

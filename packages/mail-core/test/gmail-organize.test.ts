@@ -15,13 +15,6 @@ import { createInboxStore } from '../src/inbox-store.ts';
 import { createSyntheticGmail } from '../src/testing/gmail-mailbox.ts';
 
 const parseJson = Schema.decodeSync(Schema.fromJsonString(Schema.Unknown));
-const pendingIds = Schema.decodeSync(
-  Schema.fromJsonString(
-    Schema.Struct({
-      pending: Schema.Array(Schema.Struct({ id: Schema.String })),
-    }),
-  ),
-);
 
 const ready = (state: GmailInboxState) => {
   if (state.kind !== 'ready') {
@@ -682,7 +675,7 @@ describe('organizing Gmail mail', () => {
     });
   });
 
-  it('repeats a refused read that the person also asked for in the Swift client', async () => {
+  it('announces a refused read that the person also asked for in the Swift client', async () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail();
     gmail.deliver({ subject: 'Unread' });
@@ -691,66 +684,26 @@ describe('organizing Gmail mail', () => {
     const [id = ''] = ready(swift.getSnapshot()).messages.map((row) => row.id);
     gmail.failModify({ code: 'unavailable' });
     await swift.readOpened(message(swift, id));
-    // The Swift client marks the saved read when the person then chooses Mark as Read.
+    // The Swift client saves this in place of `quiet` when the person then chooses Mark as Read.
     const opened = await gmail.native.openMailbox();
-    const document = required(opened.document, 'a saved mailbox');
-    await gmail.native.commitMailbox(
-      opened,
-      opened.revision,
-      document.replace('"quiet":true', '"quiet":true,"claimed":true'),
-    );
-
-    const maintained = createInboxStore(gmail.native);
-    gmail.failModify({ status: 400 });
-    await maintained.load();
-    expect(gmail.modifies).toHaveLength(3);
-    expect(gmail.labelsOf(id)).not.toContain('UNREAD');
-    expect(ready(maintained.getSnapshot())).toMatchObject({ pending: 0 });
-    expect(message(maintained, id).unread).toBe(false);
-  });
-
-  it('sends the repeat of a refused read once when two stores settle the refusal', async () => {
-    expect.hasAssertions();
-    const gmail = createSyntheticGmail();
-    gmail.deliver({ subject: 'Unread' });
-    const swift = createInboxStore(gmail.native);
-    await swift.load();
-    const [id = ''] = ready(swift.getSnapshot()).messages.map((row) => row.id);
-    gmail.failModify({ code: 'unavailable' });
-    await swift.readOpened(message(swift, id));
-    const opened = await gmail.native.openMailbox();
-    // The Swift client stopped after it saved the refusal.
     await gmail.native.commitMailbox(
       opened,
       opened.revision,
       required(opened.document, 'a saved mailbox').replace(
         '"quiet":true',
-        '"quiet":true,"claimed":true,"refused":true',
+        '"claimed":true',
       ),
     );
-    const saved = async () => {
-      const { document } = await gmail.native.openMailbox();
-      return pendingIds(required(document, 'a saved mailbox')).pending;
-    };
-    const refusal = await saved();
 
-    const { native, hold } = holdingNextCommit(gmail.native);
-    const second = createInboxStore(native);
-    const settling = second.load();
-    await hold.entered.promise;
-    const sending = holdingModify(gmail.native);
-    const first = createInboxStore(sending.native);
-    const repeating = first.load();
-    await sending.entered.promise;
-    hold.release.resolve(undefined);
-    await settling;
-    // The Swift client reads this ID as a UUID, so the repeat keeps it.
-    await expect(saved()).resolves.toStrictEqual(refusal);
-    sending.release.resolve(undefined);
-    await repeating;
+    const maintained = createInboxStore(gmail.native);
+    gmail.failModify({ status: 400 });
+    await maintained.load();
     expect(gmail.modifies).toHaveLength(2);
-    expect(gmail.labelsOf(id)).not.toContain('UNREAD');
-    await expect(saved()).resolves.toStrictEqual([]);
+    expect(message(maintained, id).unread).toBe(true);
+    expect(ready(maintained.getSnapshot())).toMatchObject({
+      pending: 0,
+      notice: { kind: 'rejected' },
+    });
   });
 
   it('reconciles refused, repeated and interrupted changes in order without losing later ones', async () => {

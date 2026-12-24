@@ -3348,24 +3348,7 @@ export function createImapInbox(
         diagnostic: 'Inbox closed',
       });
     }
-    const settledDocument = settle(document, change, answer);
-    const answered =
-      change.claimed === true &&
-      answer.outcome === 'refused' &&
-      !(settledDocument.pending ?? []).some(
-        (later) =>
-          later.message.id === message.id &&
-          (later.action.kind === 'read' || later.action.kind === 'unread'),
-      )
-        ? {
-            ...settledDocument,
-            pending: [
-              // It keeps its ID, so stores that settle this refusal together still save one read.
-              { ...Struct.omit(change, ['claimed', 'quiet']), attempts: 0 },
-              ...(settledDocument.pending ?? []),
-            ],
-          }
-        : settledDocument;
+    const answered = settle(document, change, answer);
     // A message that left its folder takes its kept body with it, even when its segment was unread.
     const next: ImapDocument =
       revise === withoutRecipients

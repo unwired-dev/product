@@ -691,6 +691,9 @@ func imapRepeatsARefusedReadThePersonAskedFor(unreadSince: Bool, restarting: Boo
     if restarting && count == 2 { throw IMAPFailure.rejected }
     guard count == 1 else { return }
     #expect(try await worker.claimRead(row.message.id, in: inbox))
+    // The TypeScript client reads only `quiet`, and announces the refusal without it.
+    let saved = try IMAPState.decode(await store.read().document).pending?.first
+    #expect(saved?.quiet == nil && saved?.claimed == true)
     if unreadSince { try await worker.organize(.unread, row, in: inbox) }
     if restarting { throw MailboxFailure.unavailable }
     throw IMAPFailure.rejected

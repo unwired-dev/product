@@ -913,14 +913,16 @@ public actor MailboxWorker {
     func claim(_ state: inout InboxState) -> [String] {
       var ids = [String]()
       for i in (state.pending ?? []).indices {
-        guard let read = state.pending?[i], read.quiet == true, read.message.id == message
+        guard let read = state.pending?[i], read.silent, read.message.id == message
         else { continue }
+        state.pending?[i].quiet = nil
         state.pending?[i].claimed = true
         ids.append(read.id.uuidString)
       }
       for i in (state.imap?.pending ?? []).indices {
-        guard let read = state.imap?.pending?[i], read.quiet == true, read.message.id == message
+        guard let read = state.imap?.pending?[i], read.silent, read.message.id == message
         else { continue }
+        state.imap?.pending?[i].quiet = nil
         state.imap?.pending?[i].claimed = true
         ids.append(read.id)
       }
@@ -1069,6 +1071,7 @@ public actor MailboxWorker {
   // A claim can be saved while its read is being sent.
   private nonisolated func requireHead(_ head: Pending, _ state: InboxState) throws {
     var first = state.pending?.first
+    first?.quiet = head.quiet
     first?.claimed = head.claimed
     guard first != head else { return }
     if head.attempts.isEmpty, state.pending?.contains(where: { $0.id == head.id }) != true {
@@ -1079,6 +1082,7 @@ public actor MailboxWorker {
 
   private nonisolated func requireHead(_ head: IMAPState.Intent, _ state: IMAPState) throws {
     var first = state.pending?.first
+    first?.quiet = head.quiet
     first?.claimed = head.claimed
     guard first != head else { return }
     if head.attempts == 0, state.pending?.contains(where: { $0.id == head.id }) != true {
@@ -1227,7 +1231,7 @@ public actor MailboxWorker {
       }
       let refusal =
         !discarding && head.refused == true
-        && (head.quiet != true || recovering[head.id] != nil)
+        && (!head.silent || recovering[head.id] != nil)
       var followed = true
       let repeated = UUID()
       let settled = try await update(rejection: refusal ? head.id : nil) { current in
@@ -2302,7 +2306,7 @@ extension MailboxWorker {
     let rejection: UUID? =
       switch outcome {
       case .absent, .refused, .partial, .draft:
-        head.quiet == true ? nil : UUID(uuidString: head.id) ?? UUID()
+        head.silent ? nil : UUID(uuidString: head.id) ?? UUID()
       default: nil
       }
     let repeated = UUID()

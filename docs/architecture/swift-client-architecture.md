@@ -1348,8 +1348,9 @@ announced and the window keeps its latest Undo. A change the person makes while
 the read is saved waits for it, but not for the provider's reply. If the provider
 then refuses the read, a Mark as Read chosen meanwhile has the mailbox send it once more,
 unless a later change already sets the read state. The queued read saves that choice as
-`claimed`, so it also survives a restart. That keeps the Undo of a later change, and a
-second refusal is reported.
+`claimed` in place of `quiet`, so it also survives a restart. That keeps the Undo of a
+later change, and a second refusal is reported. The TypeScript client drops `claimed`, so
+there the read is an ordinary Mark as Read, whose first refusal is announced.
 After 2 seconds counts only time with the app active, and returning starts it again.
 An opening ends once it marks or sees the message read, in any
 window. Selecting the open message again keeps it, so Mark as Unread stands.
@@ -1989,8 +1990,7 @@ mise exec -- zsh scripts/with-native-build-lock.zsh zsh native/private-inbox/int
 The runner signs two test binaries as `dev.unwired.storage-probe.StorageHost`
 and compares entitlements. Each [journey](../../packages/mail-core/test/upgrade.mjs)
 uses a fresh sandbox subdirectory and Keychain services across launches.
-The bridge seeds synthetic Gmail, with an automatic read the person also asked for,
-and outgoing mail. Swift archives offline, edits
+The bridge seeds synthetic Gmail and outgoing mail. Swift archives offline, edits
 the Draft and recovers an interrupted handoff as unknown. The maintained
 TypeScript stores reopen that revision and save a Draft edit and an uncertain
 Invitation Response. Swift then verifies the edit, attachment and pending action.

@@ -83,8 +83,6 @@ const PendingActionSchema = Schema.Struct({
   refused: Schema.optionalKey(Schema.Literal(true)),
   // Opening the message asked for it, so neither its outcome nor a refusal is announced.
   quiet: Schema.optionalKey(Schema.Literal(true)),
-  // In the Swift client the person also asked for this quiet read, so a refusal repeats it once.
-  claimed: Schema.optionalKey(Schema.Literal(true)),
   action: GmailActionSchema,
   message: GmailMessageSchema,
 });

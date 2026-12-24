@@ -63,6 +63,7 @@ extension IMAPState {
     var copied: Copy?
     var owner: MailboxOwner?
 
+    var silent: Bool { quiet == true || claimed == true }
     var blocked: Bool { action.destination != nil && attempts > 0 && copied == nil }
     /// Whether both set the same flag of the same message.
     func repeats(_ item: Self) -> Bool {
