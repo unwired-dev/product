@@ -1666,6 +1666,13 @@ configuration still admits no account. The separate Debug testing application
 uses the same scene with synthetic workers and an in-memory Draft repository.
 It cannot submit messages or import personal files.
 
+Adding, removing or moving a mailbox replaces the runtime and closes every open
+composer. [MobileScenes](../../native/mail-client/Sources/MailPresentation/MobileScenes.swift)
+retires all windows together and keeps their last text in memory until the same
+account’s next runtime journals it. Each window then offers the unsaved Drafts of
+its Profile. Of two windows on one Draft, the newest text is offered. Signing out
+drops the text.
+
 | Expo responsibility                                                                                                                                                  | Swift owner                                                                                                                                                                                                                                                                                                                                                                                                 |
 | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | [Root layout](../../apps/mobile/app/_layout.tsx), [native intents](../../apps/mobile/app/+native-intent.tsx) and [scene place](../../apps/mobile/src/scene-place.ts) | The window receives OAuth callbacks, mailto and unwired-mail links. Notification taps wait for the addressed scene and registration. [MobileScene](../../native/mail-client/Sources/MailPresentation/MobileScene.swift) checks the account and mailbox incarnation before revealing a notification. A mailto link opens a reviewable Draft from the startup Profile.                                        |

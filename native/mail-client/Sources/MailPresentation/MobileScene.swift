@@ -602,7 +602,7 @@ struct InboxFilter: Equatable {
   }
 
   /// Returns an open composer's last text for the account's next runtime.
-  @discardableResult public func retire() -> UnsavedDraft? {
+  @discardableResult func retire() -> UnsavedDraft? {
     retired = true
     cancelReveal()
     pending = nil

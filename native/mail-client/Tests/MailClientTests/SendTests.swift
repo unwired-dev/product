@@ -1394,28 +1394,92 @@ func graphEditDiscardsOnlyKnownUnsentPreparation(uncertain: Bool) async throws {
   #expect(vault.submissions == [entry.message] && releases == 2)
 }
 
-// Another mailbox's attempt can replace the runtime while a person writes.
-@Test @MainActor func aReplacedSceneKeepsTheComposersText() async throws {
+// Adding, removing or moving a mailbox replaces the runtime while a person writes.
+@MainActor private struct WritingWindows {
   let vault = DeliveryFixture()
-  let worker = MailboxWorker(mailbox: vault.server, profile: "personal")
-  let scene = MobileScene(
-    connections: [InboxConnection(address: "from@example.org", worker: worker) {}],
-    drafts: DraftRepository(vault), outbox: vault.reopen(), catalog: InterfaceCatalog())
-  scene.open()
-  try await waitUntil { scene.composer != nil }
+  let drafts: DraftRepository
+  let scenes = MobileScenes()
+
+  init() { drafts = DraftRepository(vault) }
+
+  func write(_ text: String, in id: Draft.ID? = nil, at time: Double = 0) async throws
+    -> MobileScene
+  {
+    let worker = MailboxWorker(mailbox: vault.server, profile: "personal")
+    let scene = MobileScene(
+      connections: [InboxConnection(address: "from@example.org", worker: worker) {}],
+      drafts: drafts, outbox: vault.reopen(), catalog: InterfaceCatalog())
+    scenes.insert(scene)
+    scene.open(id: id)
+    try await waitUntil { scene.composer != nil }
+    let composer = try #require(scene.composer)
+    composer.edit { $0.body = Draft.paragraphs(text) }
+    var edit = composer.draft
+    edit.updatedAt += time
+    try composer.session.edit(edit)
+    return scene
+  }
+}
+
+@Test @MainActor func aReplacedSceneKeepsTheComposersLastInput() async throws {
+  let windows = WritingWindows()
+  let scene = try await windows.write("Typed")
   let composer = try #require(scene.composer)
-  composer.edit { $0.subject = "Lunch" }
   composer.editor.mount()
   #if os(macOS)
     composer.editor.view.string = "Last input"
   #else
     composer.editor.view.text = "Last input"
   #endif
-  let unsaved = try #require(scene.retire())
-  let next = DraftRepository(vault)
-  next.adopt([unsaved])
+  windows.vault.invalidated = true
+  let next = DraftRepository(windows.vault)
+  windows.scenes.retire(for: next)
+  windows.vault.invalidated = false
+  #expect(try await next.recovered(profile: "personal").map(\.body.text) == ["Last input"])
+}
+
+@Test @MainActor func everyWindowsTextWaitsForTheNextRuntime() async throws {
+  let windows = WritingWindows()
+  let first = try await windows.write("First")
+  var second: MobileScene? = try await windows.write("Second")
+  windows.scenes.retire(for: nil)
+  #expect(second?.composer?.retire() == nil)
+  // Its window closes before the account has a runtime again.
+  second = nil
+  let next = DraftRepository(windows.vault)
+  windows.scenes.retire(for: next)
   let offered = try await next.recovered(profile: "personal")
-  #expect(offered.map(\.subject) == ["Lunch"] && offered.map(\.body.text) == ["Last input"])
+  #expect(Set(offered.map(\.body.text)) == ["First", "Second"])
+  withExtendedLifetime(first) {}
+}
+
+@Test(arguments: [-1.0, 1]) @MainActor
+func twoWindowsOnOneDraftOfferItsNewestText(secondIsLaterBy time: Double) async throws {
+  let windows = WritingWindows()
+  let first = try await windows.write("First")
+  let id = try #require(first.composer).draft.id
+  let second = try await windows.write("Second", in: id, at: time * 60_000)
+  let next = DraftRepository(windows.vault)
+  windows.scenes.retire(for: next)
+  #expect(
+    try await next.recovered(profile: "personal").map(\.body.text)
+      == [time > 0 ? "Second" : "First"])
+  withExtendedLifetime(second) {}
+}
+
+@Test(arguments: [false, true]) @MainActor
+func unsavedTextStaysWithItsAccount(signedOut: Bool) async throws {
+  let windows = WritingWindows()
+  let scene = try await windows.write("Private")
+  windows.scenes.retire(for: nil)
+  let vault = DeliveryFixture()
+  vault.document = windows.vault.document
+  if signedOut { windows.scenes.signOut() } else { vault.accountID = "another" }
+  let next = DraftRepository(vault)
+  windows.scenes.retire(for: next)
+  #expect(try await next.recovered(profile: "personal").isEmpty)
+  #expect(vault.recovery.isEmpty)
+  withExtendedLifetime(scene) {}
 }
 
 @Test(.hangLimit) @MainActor
