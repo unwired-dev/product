@@ -92,14 +92,22 @@ protocol ImapSession: Sendable {
   func flags(_ uids: [UInt32]) async throws -> [UInt32: [String]]
   // Examines the folder and searches it; refuses a folder the server no longer selects, one
   // without UIDVALIDITY, and a text in a charset the server cannot search.
-  func search(_ folder: String, for criterion: ImapSearchCriterion, newest: Int) async throws
-    -> ImapMatches
+  func search(_ folder: String, for criterion: ImapSearchCriterion, newest: Int, below: UInt32?)
+    async throws -> ImapMatches
   // Appends the message to the folder byte for byte, with the flags and received date given, and
   // returns where APPENDUID says it went when the server reports it. Once sent, a failure other than
   // the server's refusal leaves it uncertain whether the message arrived.
   func append(_ folder: String, message: Data, flags: [ImapStoredFlag], date: Date?) async throws
     -> ImapCopy?
   func close() async
+}
+
+extension ImapSession {
+  func search(_ folder: String, for criterion: ImapSearchCriterion, newest: Int) async throws
+    -> ImapMatches
+  {
+    try await search(folder, for: criterion, newest: newest, below: nil)
+  }
 }
 
 // The flags a change stores: read state, the star, and deletion before a targeted expunge.
@@ -308,9 +316,9 @@ enum ImapStoredFlag: String, Sendable {
         uidValidity: copied.destinationUIDValidity.value, uid: mapped.destination.value)
     }
 
-    func search(_ folder: String, for criterion: ImapSearchCriterion, newest: Int) async throws
-      -> ImapMatches
-    {
+    func search(
+      _ folder: String, for criterion: ImapSearchCriterion, newest: Int, below: UInt32?
+    ) async throws -> ImapMatches {
       let search: [SearchCriteria] =
         switch criterion {
         case .text(let text, let fields):
@@ -344,10 +352,15 @@ enum ImapStoredFlag: String, Sendable {
           throw ImapFailure.unsupported
         }
         // The newest, without expanding ranges an untrusted server may report billions wide.
-        let uids = matches.ranges.reversed().lazy.flatMap { $0.reversed() }.prefix(newest)
+        let end = below.map { Int($0) - 1 } ?? .max
+        let ranges = matches.ranges.filter { $0.lowerBound <= end }.map {
+          $0.lowerBound...min($0.upperBound, end)
+        }
+        let uids = ranges.reversed().lazy.flatMap { $0.reversed() }.prefix(newest)
           .map { UInt32($0) }
         return ImapMatches(
-          uidValidity: selection.uidValidity.value, uids: Array(uids), total: matches.count)
+          uidValidity: selection.uidValidity.value, uids: Array(uids),
+          total: ranges.reduce(0) { $0 + $1.count })
       }
     }
 
@@ -613,16 +626,16 @@ extension RegistrationStore {
   }
 
   // The server's search of one folder for a short text or a Sent copy's Message-ID: its newest
-  // matches, at most 200, and how many matched in all.
+  // matches, at most 200, and how many matched in all. `below` leaves out the UIDs from there on.
   func imapSearch(
     connection: String, address: String, generation: String, session: String, folder: String,
-    for criterion: ImapSearchCriterion, newest: Int
+    for criterion: ImapSearchCriterion, newest: Int, below: UInt32? = nil
   ) async throws -> [String: Any] {
     guard Self.imapFolderName(folder), Self.imapCriterion(criterion), (1...200).contains(newest)
     else { throw RegistrationError.unavailable }
     let matches = try await imapCommand(
       session, connection: connection, address: address, generation: generation
-    ) { try await $0.search(folder, for: criterion, newest: newest) }
+    ) { try await $0.search(folder, for: criterion, newest: newest, below: below) }
     return [
       "uidValidity": Double(matches.uidValidity), "uids": matches.uids.map(Double.init),
       "total": Double(matches.total),

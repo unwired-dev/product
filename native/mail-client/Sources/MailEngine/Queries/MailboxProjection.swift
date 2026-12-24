@@ -101,6 +101,9 @@ public struct MailboxProjection: Sendable {
     public internal(set) var checkedBodies = 0
     public internal(set) var bodyFailure = false
     public internal(set) var server: Server = .offline
+    /// Whether the server can be asked for the matches after those it sent, also when it was asked
+    /// and failed.
+    package internal(set) var hasNextMatches = false
     public internal(set) var cacheOnly = true
     public internal(set) var paused = false
     public internal(set) var refreshing = false

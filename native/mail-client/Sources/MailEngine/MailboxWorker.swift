@@ -1963,27 +1963,30 @@ extension MailboxWorker {
     )
   }
 
-  /// Asks the mail server. `list` shows the answer with what this device has changed since.
-  func find(_ query: String, in inbox: Inbox) async throws -> Found {
+  /// Asks the mail server for its first page, or for the `next` one. `list` shows the answer with
+  /// what this device has changed since.
+  func find(_ query: String, after next: Found.Next? = nil, in inbox: Inbox) async throws -> Found {
     guard windows[inbox.id] != nil, !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     else { throw MailboxFailure.invalidated }
     let (base, state) = try await read()
     guard !base.cacheOnly else { throw MailboxFailure.unavailable }
     if let imap, let saved = state.imap {
-      let result = try await imap.search(query)
+      let page: [IMAPReader.Unread]? = if case .folders(let unread) = next { unread } else { nil }
+      let result = try await imap.search(query, page: page)
       return Found(
-        imap: result.rows, folders: result.folders, saved: saved, limited: result.limited,
-        revision: base.revision)
+        imap: result.rows, folders: result.folders, saved: saved, next: result.next,
+        cut: result.skipped, revision: base.revision)
     }
-    let result: (rows: [InboxMessage], limited: Bool)
+    let link: String? = if case .link(let link) = next { link } else { nil }
     if let graph {
       if roles.isEmpty { roles = try await graph.discover() }
-      result = try await graph.search(query, roles: roles)
-    } else {
-      result = try await gmail.search(query)
+      let result = try await graph.search(query, roles: roles, page: link)
+      return Found(
+        result.rows, saved: state, next: result.next, cut: result.limited, revision: base.revision)
     }
+    let result = try await gmail.search(query, page: link)
     return Found(
-      result.rows, saved: state, limited: result.limited, revision: base.revision)
+      result.rows, saved: state, next: result.next, cut: false, revision: base.revision)
   }
 
   /// The found mail that is still in the place where the search found it, at one revision, which

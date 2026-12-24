@@ -92,6 +92,10 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
   private var searchFails = false, lostFolder: String?
   func failSearch(_ value: Bool) { searchFails = value }
   func loseFolder(_ name: String) { lostFolder = name }
+  // The Inbox matches with these many UIDs, among more folders than one page of a search reads.
+  private var found: Int?
+  private(set) var searched = [(folder: String, below: UInt32?)]()
+  func find(_ count: Int) { found = count }
   private var findsNothing = false
   func findNothing() { findsNothing = true }
 
@@ -236,6 +240,7 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
         folders[1]["name"] = "Renamed \(number)"
       }
       if archiveRemoved { folders.remove(at: 1) }
+      if found != nil { folders += (1...50).map { ["name": "Extra \($0)", "attributes": []] } }
       if skipped {
         folders.remove(at: 1)
         return try json(["folders": folders, "skippable": ["s%v*D"]])
@@ -258,6 +263,8 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
     case .newest(let count, _):
       #expect(count == 200)
       return try json(["messages": absent ? [] : [row]])
+    case .envelopes(let uids) where found != nil:
+      return try json(["messages": uids.map { uid in row.merging(["uid": uid]) { $1 } }])
     case .envelopes(let uids):
       #expect(uids == [UInt32(uid)])
       return try json(["messages": [row]])
@@ -272,8 +279,15 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
         "messages": [row], "below": 1, "present": [],
       ])
     case .search where searchFails: throw MailboxFailure.unavailable
-    case .search(let folder, _, _) where folder == lostFolder: throw IMAPFailure.missingFolder
-    case .search(let folder, let text, let fields):
+    case .search(let folder, _, _, _) where folder == lostFolder: throw IMAPFailure.missingFolder
+    case .search(let folder, _, _, let below) where found != nil:
+      searched.append((folder, below))
+      let total = folder == "INBOX" ? min(found ?? 0, Int(below ?? .max) - 1) : 0
+      return try json([
+        "uidValidity": validity, "uids": Array((0...total).reversed().prefix(min(total, 50))),
+        "total": total,
+      ])
+    case .search(let folder, let text, let fields, _):
       // A window's own search asks the server too. Without fields, only these two get an answer.
       if !["is:unread status", "(is:unread status)"].contains(text) {
         if text == "invoice" || fields.isEmpty { throw MailboxFailure.unavailable }

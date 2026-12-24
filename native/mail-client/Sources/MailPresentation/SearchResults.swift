@@ -14,20 +14,22 @@ struct SearchStatus {
   /// The mailboxes that were not searched, or not completely.
   private(set) var notes = [Note]()
   private(set) var canRetry = false
+  /// Whether a mail server has another page of matches, also one that failed to arrive.
+  private(set) var hasMore = false
   /// Names the view, or the mailboxes, that this search covers.
   let scope: String
   /// Whether saved mail matches.
   let matches: Bool
   private let found: Bool
   private let asksServers: Bool
-  // A server has more matches than it sent.
+  // A server has more matches than it can send.
   private var partial = false
 
   /// Nothing matches in saved mail, and every mail server says so too.
-  var noResults: Bool { !matches && !found && !searching && notes.isEmpty }
+  var noResults: Bool { !matches && !found && !searching && !hasMore && notes.isEmpty }
   /// The servers add nothing to the saved matches.
   var nothingFound: Bool {
-    asksServers && matches && !found && !searching && !partial && notes.isEmpty
+    asksServers && matches && !found && !searching && !hasMore && !partial && notes.isEmpty
   }
   var hasHeading: Bool { found || !notes.isEmpty }
 
@@ -54,6 +56,9 @@ struct SearchStatus {
       let connection = connections.first { $0.id == status.scope }
       let sync = status.sync(asking: asking)
       let reason: String
+      if status.failure == nil, status.hasNextMatches, status.server != .searching {
+        hasMore = true
+      }
       switch (status.failure, status.server) {
       case (.authorizationRequired?, _), (nil, .failed(.authorizationRequired)):
         reason = "unavailable.authentication"
@@ -71,6 +76,7 @@ struct SearchStatus {
           searching = true
           continue
         }
+      case (nil, .limited) where status.hasNextMatches: continue
       // The note describes IMAP's folders. Other servers list their newest matches first.
       case (nil, .limited) where connection?.workers.first?.provider == "imap":
         reason = "foldersLimited"
@@ -109,7 +115,7 @@ struct ServerResults<Rows: View>: View {
   let colors: MailColors
   let compact: Bool
   let scale: CGFloat
-  let retry: () -> Void
+  let more, retry: () -> Void
   @ViewBuilder let rows: Rows
 
   var body: some View {
@@ -132,21 +138,9 @@ struct ServerResults<Rows: View>: View {
           .frame(maxWidth: .infinity, alignment: .leading)
           .padding(.horizontal, inset).padding(.vertical, MailSpacing.xl)
       }
-      // Above the progress, so the button stays in place when the other servers answer.
-      if status.canRetry {
-        Button(action: retry) {
-          Text(catalog.text("search.retry")).font(text.body)
-            #if os(iOS)
-              .foregroundStyle(colors.ink).frame(minHeight: 44).contentShape(.rect)
-            #endif
-        }
-        #if os(macOS)
-          .buttonStyle(MacFilledStyle(tone: .secondary))
-        #endif
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, inset)
-        .padding(.vertical, compact ? MailSpacing.s : MailSpacing.m)
-      }
+      // Above the progress, so the buttons stay in place when the other servers answer.
+      if status.hasMore { button("search.more", action: more) }
+      if status.canRetry { button("search.retry", action: retry) }
       if status.searching {
         #if os(macOS)
           SearchSkeleton(colors: colors).accessibilityElement()
@@ -159,6 +153,21 @@ struct ServerResults<Rows: View>: View {
         #endif
       }
     }
+  }
+
+  private func button(_ title: String, action: @escaping () -> Void) -> some View {
+    Button(action: action) {
+      Text(catalog.text(title)).font(text.body)
+        #if os(iOS)
+          .foregroundStyle(colors.ink).frame(minHeight: 44).contentShape(.rect)
+        #endif
+    }
+    #if os(macOS)
+      .buttonStyle(MacFilledStyle(tone: .secondary))
+    #endif
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .padding(.horizontal, inset)
+    .padding(.vertical, compact ? MailSpacing.s : MailSpacing.m)
   }
 
   // Styled as Top Results on iPhone, and as a day elsewhere.
@@ -181,7 +190,7 @@ struct ServerResults<Rows: View>: View {
 
 extension SearchStatus {
   /// Whether the list holds anything that Searching goes below.
-  var hasRows: Bool { matches || hasHeading }
+  var hasRows: Bool { matches || hasHeading || hasMore }
 }
 
 #if os(iOS)

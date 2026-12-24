@@ -531,8 +531,10 @@ the Inbox and eight recent folder windows of up to 200 envelopes each.
 [History](../../native/mail-client/Sources/MailEngine/IMAP/IMAPHistory.swift)
 commits up to 500 rows with each cursor and checks saved UIDs for expunges.
 A UIDVALIDITY change retires that folder’s old windows and history. Online
-search takes at most 50 matches in each of 50 selectable folders outside
-Junk and Trash. Use the connection’s saved folder choices only for roles
+search reads pages of at most 50 matches in each of 50 selectable folders outside
+Junk and Trash. The next page takes the folders left out first, then the older
+matches of the folders already read, by UID. A folder whose UIDVALIDITY changed
+between two pages fails that page. Use the connection’s saved folder choices only for roles
 the server leaves unassigned. A combined Sent and All Mail folder never
 supplies recipient history. Search uses its live folder listing through
 projection, even when the cached roles differ. Check `searchLimited` before presenting a complete result.
@@ -637,7 +639,12 @@ reading only through a saved copy. Show **No Results** only when `SearchStatus.n
 nothing saved matches, every server has answered that nothing does, and every mailbox has listed its
 mail once (`Coverage.listed`). Until that first listing arrives the search reads as Searching, and
 when it fails the mailbox offers Try Again, also while other servers have still to answer. `searchAgain` asks the servers that failed, and each one
-with more matches to send while none of that mailbox's mail is shown. `observe`
+that ended its answer early without a next page while none of that mailbox's mail is shown.
+`searchMore`, behind **More from Mail Servers**, asks each server with another page for it, one
+request at a time per mailbox. The new matches join that server's answer, and a failed page keeps the
+answer and its place, so `searchMore` asks for that page again while `searchAgain` starts from the
+first page. A server that is asked again for another reason sends as many pages as it had
+([#4574](https://github.com/unwired-dev/product/issues/4574)). `observe`
 asks a server again when its answer can have missed a change: the mailbox replaced its expired
 history, folded its saved changes, or changed before its first page of history downloaded. The
 search reads as Searching until that server answers. An IMAP match that another client removes
@@ -661,7 +668,7 @@ that locks withdraws its saved, online and open mail in the same update. IMAP an
 `is:unread` as search text, so their read matches stay. This was not checked against a live server.
 Gmail sends the original query as the existing messages.list
 [`q` parameter](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages/list)
-and marks a continuation after the first 50 results as limited. Opening an
+and keeps the continuation after each 50 results for the next page. Opening an
 uncached Gmail arrival or search result requests the [full message](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages/get)
 and any separately stored [text part](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages.attachments/get).
 Windows opening the same Gmail result share the request and cache write.
@@ -669,7 +676,7 @@ Only messages retained in a cached view can enter the encrypted body cache.
 Gmail and Graph writes protect the [recent Inbox working set](../../packages/mail-core/src/message-body.ts)
 from eviction.
 See [bounded message reads](#bounded-message-reads) for attachment and offline behavior.
-Graph reports the 1,000-result ceiling as limited. Pins list saved mail only.
+Graph reports the 1,000-result ceiling as limited, without a next page. Pins list saved mail only.
 
 [MailCollections](../../native/mail-client/Sources/MailEngine/Queries/MailCollections.swift)
 opens the maintained [Saved Searches](../../packages/mail-core/src/saved-searches.ts)
@@ -1188,10 +1195,11 @@ series, one meeting in a series, and an update that names no one meeting.
 The Move variant gives Personal the Mac design's Gmail mailbox, with Receipts
 and Travel, and its in-memory iCloud mailbox. Open Ana’s Lisbon message and
 choose Move to… in Commands to see both mailboxes' folders.
-Every Gmail fixture, on Mac too, answers a server search after six seconds. Only `timetable` finds
-a message there, which no fixture saves, so other words without a saved match end in No Results.
-The exception is `tram` in the Move variant's All Inboxes: the iCloud mailbox fails that search, so the
-list names the failure and offers Try Again.
+Every Gmail fixture, on Mac too, answers a server search after six seconds. Only `timetable` and
+`ferry` find messages there, which no fixture saves: one, and another behind More from Mail Servers.
+Other words without a saved match end in No Results. The exception is the Move variant's All Inboxes,
+where the iCloud mailbox fails a search for `tram` or `ferry`, so the list names the failure and offers
+Try Again.
 No variant supplies registration, provider
 delivery or access to personal files.
 
