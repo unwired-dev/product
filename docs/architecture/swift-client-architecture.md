@@ -423,7 +423,9 @@ use the same commands. On the Mac the format bar's
 opens an `NSPopover` below the button. The session keeps the original range and retry input
 until the request ends. The [iPhone and iPad card](../../native/mail-client/Sources/MailPresentation/DraftReview.swift)
 and the [Mac card](../../native/mail-client/Sources/MailPresentation/MacDraftReview.swift)
-share the Draft's scroll view, text and actions. Changing languages keeps the range, and each
+share the Draft's scroll view, text and actions. Changing languages on iPhone and iPad keeps
+the range. On the Mac, each choice in **Translate To** captures the current selection, and Try
+Again reuses the range of the request that failed. Each
 phase gets a new identity so an earlier button cannot accept a later result.
 Keep both maintained hosts, their TypeScript assistance and translation stores,
 Draft detail checks, bridge, corpus and tests for comparison and rollback through

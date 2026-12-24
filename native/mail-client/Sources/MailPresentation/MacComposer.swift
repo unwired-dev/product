@@ -198,8 +198,10 @@
     ]
 
     var body: some View {
-      HStack(spacing: MailSpacing.xs) {
-        Group {
+      let editable = model.draft.body.supportsNativeEditing
+      // A docked composer can be 360pt wide, which takes two lines.
+      MacFlow(spacing: MailSpacing.xs, lineSpacing: MailSpacing.xs, lastWidth: 0) {
+        HStack(spacing: MailSpacing.xs) {
           MacTextStyleMenu(model: model, catalog: catalog)
           separator
           ForEach(Self.marks, id: \.0) { mark, symbol in
@@ -208,6 +210,9 @@
             }
           }
           separator
+        }
+        .disabled(!editable)
+        HStack(spacing: MailSpacing.xs) {
           ForEach(Self.lists, id: \.0) { kind, symbol in
             toggle(label("blocks." + kind.rawValue), symbol, on: model.format.kind == kind) {
               editor.toggle(kind)
@@ -222,15 +227,17 @@
           }
           .disabled(model.format.link == nil)
         }
-        .disabled(!model.draft.body.supportsNativeEditing)
-        Spacer(minLength: 0)
-        if model.offersWriting {
-          MacWritingTools(model: model, catalog: catalog, focusBody: focusBody)
-          separator
+        .disabled(!editable)
+        HStack(spacing: MailSpacing.xs) {
+          if model.offersWriting {
+            MacWritingTools(model: model, catalog: catalog, focusBody: focusBody)
+            separator
+          }
+          MacBarButton(label("assets.attachFile"), symbol: "paperclip") { model.picking = true }
+            .keyboardShortcut("a", modifiers: [.command, .shift])
+          if !model.templates.isEmpty || model.shelf?.unavailable == true { templates }
         }
-        MacBarButton(label("assets.attachFile"), symbol: "paperclip") { model.picking = true }
-          .keyboardShortcut("a", modifiers: [.command, .shift])
-        if !model.templates.isEmpty || model.shelf?.unavailable == true { templates }
+        .frame(maxWidth: .infinity, alignment: .trailing)
       }
       .padding(.trailing, MailSpacing.l).padding(.vertical, MailSpacing.xs)
       .accessibilityElement(children: .contain).accessibilityLabel(label("formatting"))
@@ -582,7 +589,7 @@
       MacFieldRow(title: name, catalog: catalog) {
         VStack(alignment: .leading, spacing: 0) {
           HStack(spacing: MailSpacing.s) {
-            MacFlow(spacing: MailSpacing.s, lineSpacing: MailSpacing.s, fillsLast: true) {
+            MacFlow(spacing: MailSpacing.s, lineSpacing: MailSpacing.s, lastWidth: 120) {
               ForEach(people, id: \.address) { token($0, field: name) }
               entry(name)
             }
@@ -882,23 +889,24 @@
     }
   }
 
-  /// Wraps its views to new lines. `fillsLast` gives the last one the rest of its line.
+  /// Wraps its views to new lines. With `lastWidth`, the last one fills the rest of its line and
+  /// wraps when less than that is left.
   struct MacFlow: Layout {
     let spacing, lineSpacing: CGFloat
-    var fillsLast = false
+    var lastWidth: CGFloat?
 
     private func frames(_ width: CGFloat, _ subviews: Subviews) -> [CGRect] {
       var frames = [CGRect]()
       var origin = CGPoint.zero
       var line: CGFloat = 0
       for (index, view) in subviews.enumerated() {
-        let fills = fillsLast && index == subviews.count - 1
-        var size = view.sizeThatFits(.init(width: fills ? 120 : width, height: nil))
+        let last = index == subviews.count - 1 ? lastWidth : nil
+        var size = view.sizeThatFits(.init(width: last ?? width, height: nil))
         if origin.x > 0, origin.x + min(size.width, width) > width {
           origin = CGPoint(x: 0, y: origin.y + line + lineSpacing)
           line = 0
         }
-        if fills { size.width = width - origin.x }
+        if last != nil { size.width = width - origin.x }
         frames.append(CGRect(origin: origin, size: size))
         origin.x += size.width + spacing
         line = max(line, size.height)

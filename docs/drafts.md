@@ -192,7 +192,8 @@ transport and known native exit gaps.
   Photo, Insert Image, Paste Image and the Templates menu).
   In the Mac overlay, **From** and **Send** share the bottom row; in its New
   Message window they share the toolbar row above the format bar;
-  on iPhone and iPad, **From** sits under the header and **Send** in it.
+  on iPhone and iPad, **From** sits under the header and **Send** in it. A Mac format bar
+  too narrow for its controls, such as a 360pt overlay's, continues on a second line.
   These platform control rows stay fixed. Save status, errors and confirmations
   scroll with the body, assets and fields in one outer scroll view; stacked
   feedback can scroll away in a short overlay or above the keyboard.
