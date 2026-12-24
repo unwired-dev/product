@@ -42,6 +42,12 @@ import SwiftUI
     }
   }
 
+  /// Runs the command as `inbox` offered it for a message that was `unread`.
+  func toggleRead(_ id: MailboxProjection.ID, unread: Bool, in inbox: MacInbox) {
+    guard self.inbox === inbox, inbox.selectedID == id, allows(.toggleRead) else { return }
+    inbox.toggleRead(id, unread: unread)
+  }
+
   func run(_ action: MacInbox.Command) {
     guard allows(action), let inbox else { return }
     // These leave the thread, or need the Search field that the composer covers.

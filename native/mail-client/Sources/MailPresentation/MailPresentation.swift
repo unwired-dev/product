@@ -40,6 +40,13 @@ import Observation
   // A queued refusal belongs to this scene even after its query subscription closes.
   @Observable final class Notices {
     var rejected = Set<MailboxScope?>()
+    /// Tells a new refusal from the one its mailbox already reports.
+    private(set) var reports = 0
+
+    func reject(_ scope: MailboxScope?) {
+      rejected.insert(scope)
+      reports += 1
+    }
 
     /// Forgets the mailboxes that a replaced runtime no longer has.
     func keep(_ connections: [InboxConnection]) {
@@ -135,7 +142,7 @@ import Observation
         do {
           try await window.recover(change, action)
         } catch is MailboxWorker.RecoveryRefused {
-          notices.rejected.insert(change.scope)
+          notices.reject(change.scope)
         } catch {
           // A failed retry publishes its own notice. A stale command may already
           // have settled in another window.
@@ -617,9 +624,11 @@ import Observation
     change(.archive, selection)
   }
 
+  /// `removed` and `unread` are the states the command was offered for, which can change under an
+  /// open menu.
   func change(
     _ action: SearchCoordinator.Action, _ id: MailboxProjection.ID,
-    removed offered: MailboxSelection.Role? = nil, then: (() -> Void)? = nil
+    removed offered: MailboxSelection.Role? = nil, unread: Bool? = nil, then: (() -> Void)? = nil
   ) {
     if canChange, let offered, let row = snapshot?.row(id), snapshot?.removed(row) != offered {
       return actionRefused()
@@ -629,11 +638,12 @@ import Observation
       action != .restore || canRestore(row)
     else { return }
     let report: @Sendable () -> Void = { [weak notices] in
-      Task { @MainActor in notices?.rejected.insert(id.thread.scope) }
+      Task { @MainActor in notices?.reject(id.thread.scope) }
     }
     let removed = offered ?? snapshot?.removed(row)
     apply(action, in: id.thread.scope, then: then) { window in
-      try await window.apply(action, to: row, removed: removed, reportSpamFailure: report)
+      try await window.apply(
+        action, to: row, removed: removed, unread: unread, reportSpamFailure: report)
     }
   }
 
@@ -681,8 +691,16 @@ import Observation
     applying = true
     last.changing = true
     last.undoable = false
-    restoration = nil
-    acknowledgeFailure()
+    // A search meanwhile moves this list's failures to the scene's notices.
+    let reported = failures.union(notices.rejected), reports = notices.reports
+    func acknowledge() {
+      restoration = nil
+      failures.subtract(reported)
+      if notices.reports == reports { notices.rejected.subtract(reported) }
+    }
+    // A message can already be as the person asked once its automatic read has settled. The
+    // command then changes nothing and leaves every notice.
+    if action != .toggleRead { acknowledge() }
     let automatic = reading
     Task {
       defer {
@@ -695,6 +713,13 @@ import Observation
       do {
         let outcome = try await change(window)
         last.changing = false
+        if action == .toggleRead {
+          if outcome.changed == 0 && outcome.failures.isEmpty {
+            // The read also sent what waited before it, so an earlier change can have lost its Undo.
+            return await last.check()
+          }
+          acknowledge()
+        }
         // Undo still belongs to the last change that went through.
         let applied = outcome.changed > 0 ? action : nil
         if let applied { last.action = applied }
@@ -714,15 +739,16 @@ import Observation
           if self.window === window { await window.settleActions(in: scope) }
         } else {
           // The list that asked is gone, so the scene reports what failed.
-          notices.rejected.formUnion(reached(unsent) + failed.map(Optional.some))
+          (reached(unsent) + failed.map(Optional.some)).forEach(notices.reject)
         }
       } catch {
         last.changing = false
+        if action == .toggleRead { acknowledge() }
         await last.check()
         if self.window === window {
           failures.insert(scope)
         } else {
-          notices.rejected.insert(scope)
+          notices.reject(scope)
         }
       }
     }

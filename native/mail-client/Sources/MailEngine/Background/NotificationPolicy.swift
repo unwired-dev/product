@@ -121,7 +121,11 @@ import MailDomain
         else { return }
         let key = String(
           decoding: try encoder.encode([reminder.profile, reminder.draft.rawValue]), as: UTF8.self)
-        guard owned.contains(key), let draft = byID[reminder.draft] else { continue }
+        // Its Profile's quiet hours apply, so a reminder from before the Draft's mailbox moved posts
+        // nothing. An unreadable owner leaves the schedule alone, as a locked file does.
+        guard owned.contains(key), let draft = byID[reminder.draft],
+          try drafts.vault.profile(draft.connection) == reminder.profile
+        else { continue }
         let (title, body) = content(draft, previews: settings.previews)
         let prefix = settings.previews ? "send-reminder.preview." : "send-reminder."
         alerts.append(
