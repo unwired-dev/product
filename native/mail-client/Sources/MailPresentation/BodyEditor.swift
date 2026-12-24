@@ -553,15 +553,15 @@ final class BodyEditor: NSObject {
 
     @objc private func handleSlash(_ command: UIKeyCommand) {
       guard let model, let menu = model.slash, markedTextRange == nil else { return }
-      let index = menu.highlight ?? 0
       switch command.input {
-      case "\t", "\r": model.selectSlash(menu, index: index)
+      case "\t", "\r": model.selectSlash(menu, id: menu.choice)
       case UIKeyCommand.inputUpArrow, UIKeyCommand.inputDownArrow:
         let step = command.input == UIKeyCommand.inputUpArrow ? -1 : 1
-        let next = min(menu.rows.count - 1, max(0, index + step))
-        model.slash?.highlight = next
+        let index = menu.rows.firstIndex { $0.id == menu.choice } ?? 0
+        let next = menu.rows[min(menu.rows.count - 1, max(0, index + step))]
+        model.slash?.highlight = next.id
         if let catalog = model.mobileOwner?.catalog {
-          AccessibilityNotification.Announcement(menu.rows[next].announcement(catalog)).post()
+          AccessibilityNotification.Announcement(next.announcement(catalog)).post()
         }
       default: model.slash = nil
       }
@@ -578,7 +578,7 @@ final class BodyEditor: NSObject {
       if let model, let menu = model.slash, textView.markedTextRange == nil,
         text == "\n" || text == "\t"
       {
-        model.selectSlash(menu, index: menu.highlight ?? 0)
+        model.selectSlash(menu, id: menu.choice)
         return false
       }
       if ranges.count == 1, typedSlash || model?.slash != nil {
