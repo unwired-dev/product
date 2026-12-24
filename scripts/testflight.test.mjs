@@ -903,6 +903,8 @@ test('Each TestFlight trigger uploads its client', () => {
       encoding: 'utf8',
     });
     assert.equal(result.stdout, `${client}\n`, trigger);
+    // The symbol upload takes this flag alone; legacy builds also send Hermes maps.
+    assert.equal(env.SWIFT_CLIENT === '--swift', client === '--swift', trigger);
   }
   // The release names no client, so it takes the workflow_call default.
   assert.doesNotMatch(
