@@ -184,8 +184,8 @@ struct SlashMenu {
           }
       }
       .scrollPosition($position)
-      // A filter can also move the highlighted row to the top.
-      .onChange(of: [menu.highlight, menu.rows[0].id]) {
+      // Follows the highlight's place, which a filter can change while the row stays the same.
+      .onChange(of: menu.rows.firstIndex { $0.id == menu.highlight }) {
         if let id = menu.highlight, id != menu.rows[0].id {
           position.scrollTo(id: id)
         } else {
