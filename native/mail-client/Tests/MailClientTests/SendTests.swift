@@ -1486,7 +1486,8 @@ func unsavedTextOutlivesAReplacementThatIsReplaced(refused: Bool) async throws {
 }
 
 // A locked device refuses the text like a replaced registration, but keeps the repository.
-@Test @MainActor func textThatALockDelayedStaysDiscarded() async throws {
+@Test(arguments: [false, true]) @MainActor
+func textThatALockDelayedStaysDiscarded(readWhileLocked: Bool) async throws {
   let windows = WritingWindows()
   let scene = try await windows.write("Checkpointed")
   let composer = try #require(scene.composer)
@@ -1496,7 +1497,12 @@ func unsavedTextOutlivesAReplacementThatIsReplaced(refused: Bool) async throws {
   windows.vault.isCurrent = false
   let next = DraftRepository(windows.vault)
   windows.scenes.retire(for: next)
-  await #expect(throws: DraftFailure.stale) { try await next.recovered(profile: "personal") }
+  if readWhileLocked {
+    await #expect(throws: DraftFailure.stale) { try await next.recovered(profile: "personal") }
+  } else {
+    // Let the adoption end while the device is locked.
+    for _ in 0..<100 { await Task.yield() }
+  }
   windows.vault.invalidated = false
   windows.vault.isCurrent = true
   let offered = try await next.recovered(profile: "personal")
@@ -1505,6 +1511,21 @@ func unsavedTextOutlivesAReplacementThatIsReplaced(refused: Bool) async throws {
   let last = DraftRepository(windows.vault)
   windows.scenes.retire(for: last)
   #expect(try await last.recovered(profile: "personal").isEmpty)
+}
+
+@Test @MainActor func unlockingBetweenTwoWindowsKeepsTheNewestText() async throws {
+  let windows = WritingWindows()
+  let first = try await windows.write("Older")
+  let id = try #require(first.composer).draft.id
+  let second = try await windows.write("Newest", in: id, at: 60_000)
+  // Only the older text is refused, before the device unlocks.
+  windows.vault.isCurrent = false
+  windows.vault.refuseNextJournal = true
+  let next = DraftRepository(windows.vault)
+  windows.scenes.retire(for: next)
+  #expect(try await next.recovered(profile: "personal").map(\.body.text) == ["Newest"])
+  #expect(!windows.vault.refuseNextJournal)
+  withExtendedLifetime(second) {}
 }
 
 @Test(arguments: [false, true]) @MainActor
