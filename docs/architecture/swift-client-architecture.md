@@ -1380,11 +1380,11 @@ For [#4279](https://github.com/unwired-dev/product/issues/4279), share one
 per Product Account across windows. Obtain its device-bound storage and sync
 operations from `AppleSession.drafts(account:)`. Replace the handle when the
 registration, connection incarnation or Profile assignment changes. List and
-open Drafts only for the current Profile. A list reads each connection's owner
-once and keeps no answer for the next list. It leaves out a quarantined
-connection's Drafts, and fails when an owner cannot be read, so an empty list
-means that the Profile has no Drafts to show. Local reads work without a live
-provider or Private Sync session.
+open Drafts only for the current Profile. A Drafts or Outbox list reads each
+connection's owner once and keeps no answer for the next list. It leaves out a
+quarantined connection's messages, and fails when an owner cannot be read, so an
+empty list means that the Profile has no messages to show. Local reads work
+without a live provider or Private Sync session.
 
 Each [DraftSession](../../native/mail-client/Sources/MailEngine/Composition/DraftSession.swift)
 keeps its starting version. Continuous typing checkpoints the latest unsaved
