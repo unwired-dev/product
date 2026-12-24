@@ -1,6 +1,24 @@
 import MailDomain
 import SwiftUI
 
+/// Each blank line takes the 16pt that the frames, and rich messages, leave between paragraphs.
+nonisolated func paragraphed(_ plain: String) -> AttributedString {
+  var text = AttributedString()
+  var start = plain.startIndex
+  var afterNewline = false
+  for index in plain.indices {
+    let newline = plain[index].isNewline
+    if newline, afterNewline {
+      var blank = AttributedString(plain[index...index])
+      blank.lineHeight = .multiple(factor: 16 / 17)
+      text += AttributedString(plain[start..<index]) + blank
+      start = plain.index(after: index)
+    }
+    afterNewline = newline
+  }
+  return text + AttributedString(plain[start...])
+}
+
 struct Reader<Document: View>: View {
   let render: (ReaderBody.Rich, Binding<Bool>) -> Document
   let model: InboxModel
@@ -351,18 +369,7 @@ struct Reader<Document: View>: View {
 
   private func plainText(_ body: ReaderBody) -> AttributedString {
     #if os(iOS)
-      if !compact {
-        // A blank line takes the 16pt that the frames, and rich messages, leave between paragraphs.
-        var gap = AttributedString("\n")
-        gap.lineHeight = .multiple(factor: 16 / 17)
-        var text = AttributedString()
-        let paragraphs = body.plainText.split(separator: "\n\n", omittingEmptySubsequences: false)
-        for (index, paragraph) in paragraphs.enumerated() {
-          if index > 0 { text += AttributedString("\n") + gap }
-          text += AttributedString(paragraph)
-        }
-        return text
-      }
+      if !compact { return paragraphed(body.plainText) }
     #endif
     return AttributedString(body.plainText)
   }
