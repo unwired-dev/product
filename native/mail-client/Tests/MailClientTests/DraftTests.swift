@@ -6,7 +6,7 @@ import Testing
 // Exercise the maintained v1 document through the editor and a shared revision.
 // The hosted suite covers the real registration, Keychain and encrypted storage.
 @MainActor class DraftFixture: DraftOperations {
-  let accountID = "account"
+  var accountID = "account"
   var revision = 4
   var document: String?
   var recovery = [Draft.ID: DraftJournal]()
@@ -14,6 +14,7 @@ import Testing
   var refuseWrite = false
   var refuseForget = false
   var refuseJournal = false
+  var journalFailures = [(any Error)?]()
   var loseReply = false
   var stale = false
   var retained: [String] = []
@@ -71,6 +72,7 @@ import Testing
   func recoveries() async throws -> [DraftJournal] { Array(recovery.values) }
   func journal(id: Draft.ID, document: String, assets: [String]) async throws -> String {
     if invalidated || refuseJournal { throw DraftFailure.stale }
+    if !journalFailures.isEmpty, let failure = journalFailures.removeFirst() { throw failure }
     if failAfterImport && !stored.isEmpty {
       failAfterImport = false
       throw DraftFailure.unavailable

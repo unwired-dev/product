@@ -172,7 +172,9 @@ import Observation
         if case .setup(let state) = registration {
           switch state {
           case .account: setupRevision += 1
-          case .signedOut, .interrupted, .removing: unsaved = []
+          case .signedOut, .interrupted, .removing:
+            unsaved = []
+            drafts = nil
           }
           // AppKit can restore several old Inbox windows. Only one may enter setup or
           // inherit the newly connected account.
@@ -248,8 +250,9 @@ import Observation
             places: windows.places, reading: reading,
             writing: session.writingSettings(for: account, adapter: adapter),
             collections: try adapter.collections(account: account), assistance: session.assistance))
-        refresh.drafts.adopt(unsaved)
+        refresh.drafts.adopt(unsaved, replacing: drafts)
         unsaved = []
+        drafts = refresh.drafts
         mail?.synchronizeCollections()
       } catch { replaceMail(nil) }
     }
@@ -280,6 +283,7 @@ import Observation
     /// Text from composers that a registration change closed. Removing a mailbox leaves no
     /// runtime for a while, so it waits here for the account's next repository.
     @ObservationIgnored private var unsaved = [UnsavedDraft]()
+    @ObservationIgnored private var drafts: DraftRepository?
 
     private func replaceMail(_ next: MacMail?) {
       unsaved += UnwiredMac.shared.windows.compactMap { $0.composer?.retire() }
