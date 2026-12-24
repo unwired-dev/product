@@ -865,7 +865,9 @@ Settings › Reading › **Mark as Read** offers one pop-up per Mail Profile, th
 first, because Settings has no Profile of its own. **Immediately**, the default, marks a message as
 it opens. **After 2 seconds** marks it only once it has stayed open 2 seconds with the app in front:
 closing it, opening another or leaving the app sooner leaves it unread, and returning starts the
-2 seconds again. **Manually** never marks on opening, so mail stays unread until **Mark as Read**.
+2 seconds again. On the Swift Mac client, so does switching to Drafts or the Outbox, which stand in
+for the reader: nothing marks a message they cover, whatever the setting
+([#4492](https://github.com/unwired-dev/product/issues/4492)). **Manually** never marks on opening, so mail stays unread until **Mark as Read**.
 The choice is a Mail Workflow Preference
 ([ADR 0019](adr/product-sync.md#adr-0019-sync-mail-workflow-preferences-not-device-state)): it survives a relaunch
 and reaches the Profile's other Trusted Devices, and the footer adds “Waiting to sync with your
