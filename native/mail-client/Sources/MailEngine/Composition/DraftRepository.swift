@@ -166,7 +166,7 @@ struct Recovery: Codable {
       }
     }
     // A failed journal or Discard leaves the editor's last checkpoint on disk. Offer that.
-    if let record = try? await records()[base.id] { previous?[base.id] = record }
+    if let records = try? await records() { previous?[base.id] = records[base.id] }
   }
 
   private func record(_ edit: Draft, base: Draft) async throws -> String {
@@ -185,8 +185,12 @@ struct Recovery: Codable {
     } while adopting != nil
   }
 
+  // The repository that this one replaced may still be discarding a recovery, by account.
+  private static var discarding = [String: Task<Void, any Error>]()
+
   private func readRecovery() async throws {
     guard previous == nil else { return }
+    _ = await Self.discarding[vault.accountID]?.result
     let records = try await records()
     if previous == nil { previous = records }
   }
@@ -238,15 +242,7 @@ struct Recovery: Codable {
     return base
   }
 
-  // Shared, because the repository that replaces this one must not offer what it still discards.
-  private static var discarding: Task<Void, any Error>?
-
   public func recovered(profile: String) async throws -> [Draft] {
-    _ = await Self.discarding?.result
-    return try await offers(profile: profile)
-  }
-
-  private func offers(profile: String) async throws -> [Draft] {
     try await loadRecovery()
     let document = try await read().document
     return previous?.values.compactMap { record in
@@ -371,17 +367,21 @@ struct Recovery: Codable {
   }
 
   public func discardRecovery(id: Draft.ID, profile: String) async throws {
-    let prior = Self.discarding
+    // The first read waits for a Discard, so it cannot be part of one.
+    try await loadRecovery()
+    let account = vault.accountID
+    let prior = Self.discarding[account]
     let task = Task {
       _ = await prior?.result
       try await removeRecovery(id: id, profile: profile)
     }
-    Self.discarding = task
+    Self.discarding[account] = task
+    defer { if Self.discarding[account] == task { Self.discarding[account] = nil } }
     try await task.value
   }
 
   private func removeRecovery(id: Draft.ID, profile: String) async throws {
-    guard try await offers(profile: profile).contains(where: { $0.id == id }) else {
+    guard try await recovered(profile: profile).contains(where: { $0.id == id }) else {
       throw DraftFailure.stale
     }
     guard let record = previous?.removeValue(forKey: id), let token = record.token else {

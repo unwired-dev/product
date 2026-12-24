@@ -21,6 +21,7 @@ import Testing
   var picked: Data?
   var beforePull: (() async throws -> Void)?
   var beforeCommit: (() async throws -> Void)?
+  var beforeForget: (() async throws -> Void)?
   var unreadable: [Draft.ID] = []
   var stored = [String: Data]()
   var failAfterImport = false
@@ -78,6 +79,9 @@ import Testing
     return token
   }
   func forget(id: Draft.ID, token: String) async throws {
+    let hook = beforeForget
+    beforeForget = nil
+    try await hook?()
     if refuseForget { throw DraftFailure.unavailable }
     if recovery[id]?.token == token { recovery[id] = nil }
   }
@@ -608,27 +612,31 @@ func discardedRecoveryKeepsAnEmptyDraftOpenInAnotherWindow(otherProcess: Bool) a
   #expect(window?.closed == false)
 }
 
-// A mailbox change can replace the repository while its recovery is being discarded.
+// A mailbox change can replace the repository while its recovery is being discarded, and the
+// next one can open another Draft before that finishes.
 @Test @MainActor func discardedRecoveryIsNotOfferedByTheNextRepository() async throws {
   let vault = DraftFixture()
   let author = DraftRepository(vault, automaticSync: false)
-  let blank = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
-  _ = try await author.create(blank, profile: "personal")
-  let editor = try await author.open(id: blank.id, profile: "personal")
-  var edit = blank
+  var saved = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
+  saved.subject = "Saved"
+  let other = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
+  for draft in [saved, other] { _ = try await author.create(draft, profile: "personal") }
+  let editor = try await author.open(id: saved.id, profile: "personal")
+  var edit = saved
   edit.subject = "Unsaved"
   try editor.edit(edit)
   try await editor.checkpoint()
   let retired = DraftRepository(vault, automaticSync: false)
-  var offered: Task<[Draft], any Error>?
-  vault.beforeCommit = {
-    let next = DraftRepository(vault, automaticSync: false)
-    offered = Task { try await next.recovered(profile: "personal") }
-    // Hold the commit open long enough for an answer that does not wait for it.
+  let next = DraftRepository(vault, automaticSync: false)
+  var opened: Task<DraftSession, any Error>?
+  vault.beforeForget = {
+    opened = Task { try await next.open(id: other.id, profile: "personal") }
+    // Hold the Discard open long enough for a read that does not wait for it.
     for _ in 0..<100 { await Task.yield() }
   }
-  try await retired.discardRecovery(id: blank.id, profile: "personal")
-  #expect(try await #require(offered).value.isEmpty)
+  try await retired.discardRecovery(id: saved.id, profile: "personal")
+  _ = try await #require(opened).value
+  #expect(try await next.recovered(profile: "personal").isEmpty)
 }
 
 @Test @MainActor func discardedRecoveryKeepsAnotherDevicesVersion() async throws {
