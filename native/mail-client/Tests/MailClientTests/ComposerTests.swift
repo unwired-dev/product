@@ -1116,9 +1116,10 @@ private let sender = Draft.Sender(
     model.showCopies()
     try await settle()
     for (index, role) in Draft.Field.allCases.enumerated() {
-      window.makeFirstResponder(fields(in: content).suffix(3).dropFirst(index).first)
+      let field = try #require(fields(in: content).suffix(3).dropFirst(index).first)
+      window.makeFirstResponder(field)
       try await settle()
-      let editor = try #require(window.firstResponder as? NSTextView)
+      let editor = try #require(field.currentEditor() as? NSTextView)
       for (name, end, whole) in [("typed", ",", false), ("pasted", ",", true), ("return", "", true)]
       {
         let address = "\(name)@\(role.rawValue.lowercased()).example"
@@ -1131,8 +1132,16 @@ private let sender = Draft.Sender(
         try await settle()
         #expect(model.draft[keyPath: role.recipients].last?.address == address)
         #expect(model.notices[role] == nil && editor.string.isEmpty, "\(role) \(name)")
-        #expect(window.firstResponder === editor)
+        #expect(field.currentEditor() === editor && window.firstResponder === editor)
       }
+      // A busy app can receive the next address before the view updates.
+      let quick = ["first", "second"].map { "\($0)@\(role.rawValue.lowercased()).example" }
+      for address in quick {
+        editor.insertText(address + ",", replacementRange: editor.selectedRange())
+      }
+      try await settle()
+      #expect(model.draft[keyPath: role.recipients].suffix(2).map(\.address) == quick)
+      #expect(model.notices[role] == nil && editor.string.isEmpty, "\(role) quick")
     }
   }
 

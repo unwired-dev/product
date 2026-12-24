@@ -168,8 +168,11 @@ struct RecipientEntry: View {
         set: {
           // The end of editing writes the shown text back, which may be older than the Draft's.
           guard $0 != text else { return }
+          // Until the view updates, the shown text still holds the recipients it became.
+          let consumed = $0.hasPrefix(text) && text.hasSuffix(entry)
+          let new = consumed ? entry + $0.dropFirst(text.count) : $0
           text = $0
-          model.enter($0, in: role)
+          model.enter(new, in: role)
         }),
       prompt: prompt
     )
