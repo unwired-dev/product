@@ -1137,7 +1137,7 @@ private let sender = Draft.Sender(
         #expect(field.currentEditor() === editor && window.firstResponder === editor)
       }
       // A busy app can receive more edits before the view updates: here "x" is replaced, the "t"
-      // of the third address is refused at first, and text follows a duplicate and Return.
+      // of the third address is refused at first, and text follows a duplicate and Return held down.
       // The last address starts with the one before it.
       var quick = ["first", "second", "third", "fourth"].map {
         "\($0)@\(role.rawValue.lowercased()).example"
@@ -1159,7 +1159,8 @@ private let sender = Draft.Sender(
       insert(quick[3])
       #expect(model.notices[role] == nil, "\(role) after a duplicate")
       try await settle()
-      editor.insertNewline(nil)
+      for _ in 1...2 { editor.insertNewline(nil) }
+      #expect(model.notices[role] == nil, "\(role) after two Returns")
       insert(quick[4] + ",")
       try await settle()
       #expect(model.draft[keyPath: role.recipients].suffix(5).map(\.address) == quick)

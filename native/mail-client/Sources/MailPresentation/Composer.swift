@@ -166,8 +166,16 @@ struct RecipientEntry: View {
       name,
       text: Binding(
         get: { text },
-        // The end of editing writes the shown text back, which may be older than the Draft's.
-        set: { if $0 != text { enter($0) } }),
+        set: {
+          // The end of editing writes the shown text back, which may be older than the Draft's.
+          guard $0 != text else { return }
+          // Until the view updates, the shown text still starts with what became recipients.
+          let new = $0.hasPrefix(taken) ? String($0.dropFirst(taken.count)) : $0
+          text = $0
+          if model.enter(new, in: role), new.hasSuffix(entry) {
+            taken = String($0.dropLast(entry.count))
+          }
+        }),
       prompt: prompt
     )
     .focused($field, equals: role)
@@ -178,18 +186,9 @@ struct RecipientEntry: View {
     .onSubmit {
       // Return ends editing on iPhone and iPad. After an address, the next one may follow.
       if !entry.isEmpty { field = role }
-      enter(text, finish: true)
+      model.enter(entry, in: role, finish: true)
       // The next key replaces the text on Mac, and waits for the focus on iPhone and iPad.
       taken = ""
-    }
-  }
-
-  private func enter(_ shown: String, finish: Bool = false) {
-    // Until the view updates, the shown text still starts with what became recipients.
-    let new = shown.hasPrefix(taken) ? String(shown.dropFirst(taken.count)) : shown
-    text = shown
-    if model.enter(new, in: role, finish: finish), new.hasSuffix(entry) {
-      taken = String(shown.dropLast(entry.count))
     }
   }
 }
