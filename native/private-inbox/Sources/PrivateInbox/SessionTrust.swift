@@ -253,13 +253,20 @@ extension SessionVault {
     return record
   }
 
-  // Convex returns only this account's published envelope. A different one than this device made
-  // means another device replaced the first key.
+  // Another device can replace the account's first key before this one confirms it. That key then
+  // recovers nothing, so this device is left like one that was admitted with the newer key.
   func dropReplacedFirstKey() async throws {
-    let current = try await recovery()
     var vault = try store.publishedVault()
-    guard let own = vault.recoveryEnvelope, current.encryptedPayload != own else { return }
-    vault.forgetReplacedFirstKey()
+    guard !vault.recoveryKeyConfirmed, let own = vault.recoveryEnvelope else { return }
+    // A removal replaces the ring and the key together, so a newer ring needs no further proof.
+    if vault.ring.current == own.keyVersion {
+      guard try await recovery().encryptedPayload != own else { return }
+      vault = try store.publishedVault()
+      guard !vault.recoveryKeyConfirmed else { return }
+    }
+    vault.recoveryKey = nil
+    vault.recoveryEnvelope = nil
+    vault.recoveryKeyConfirmed = true
     try store.saveVault(vault)
   }
 

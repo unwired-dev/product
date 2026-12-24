@@ -140,6 +140,9 @@ extension SessionVault {
           ])
         }
       }
+      if try store.loadVault(account)?.recoveryKeyConfirmed == false {
+        try await dropReplacedFirstKey()
+      }
       var receipt: (proposal: String, current: Bool)?
       if let proposal, let pending = vault.revocation {
         try store.settleRevocation(
@@ -158,9 +161,6 @@ extension SessionVault {
         } catch {
           // Adoption is durable. A later sync can acknowledge it.
         }
-      }
-      if try store.loadVault(account)?.recoveryKeyConfirmed == false {
-        try await dropReplacedFirstKey()
       }
       return receipt
     }

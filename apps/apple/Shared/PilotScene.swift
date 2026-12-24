@@ -419,10 +419,20 @@ import SwiftUI
       }
     }
 
-    /// The unconfirmed first Recovery Key. A sync can drop it and leave every worker as it was.
-    private var firstRecoveryKey: String? {
-      guard let adapter, case .account(let session) = try? adapter.state() else { return nil }
-      return try? adapter.firstRecoveryKey(account: session.account)
+    private var offersRecoveryKey = false
+
+    /// A sync can drop the unconfirmed first Recovery Key and leave every worker as it was.
+    private func refreshRecoveryKey() {
+      let offers =
+        if let adapter, case .account(let session) = try? adapter.state() {
+          (try? adapter.firstRecoveryKey(account: session.account)) != nil
+        } else { false }
+      guard offers != offersRecoveryKey else { return }
+      offersRecoveryKey = offers
+      #if os(iOS)
+        mobile.update(self)
+      #endif
+      refreshChanged?()
     }
 
     private func prepare(
@@ -442,7 +452,6 @@ import SwiftUI
       {
         return refresh
       }
-      let offered = firstRecoveryKey
       restoration = Task {
         defer { restoration = nil }
         guard
@@ -504,12 +513,8 @@ import SwiftUI
         }
       }
       await restoration?.value
-      if firstRecoveryKey != offered {
-        #if os(iOS)
-          mobile.update(self)
-        #endif
-        refreshChanged?()
-      }
+      // Restoration has loaded the Keychain cache, so this read does not block.
+      refreshRecoveryKey()
       return refresh
     }
 

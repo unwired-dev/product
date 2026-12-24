@@ -217,9 +217,9 @@ prompt. The [existing protocol](private-product-sync.md) and Convex routes are u
   An authenticated retry reads the winner or repeats the same conditional
   write. An older proposal without a revision can resume against its
   original confirmed wrapper only. An unconfirmed first key ends when another
-  device replaces it. Adopting a rotated ring deletes the key and its wrapper in
-  the same Keychain write. Otherwise catching up reads the published wrapper and
-  deletes both if it differs from the one this device made. A device missing its encryption key
+  device replaces it. Catching up deletes the key and its wrapper when the ring
+  is newer than the wrapper, or else when the published wrapper differs from it.
+  A device missing its encryption key
   can recover an exact winner after fresh sign-in and device proof, but
   cannot publish a replacement. Until the request is settled, the same saved
   and possibly sent key is shown again and no new one is generated.

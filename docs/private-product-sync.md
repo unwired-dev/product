@@ -67,7 +67,7 @@ On iPhone and iPad the Inbox opens. On the Mac the key button and an open backup
 close. The device then counts as backed up, so **Replace…**, device approval and removal
 work, and it never receives the newer key. Until such a sync, for example offline or
 with an expired sign-in, the key can still be confirmed. The Expo and React Native macOS
-clients drop the key with a newer key ring but do not compare the envelope yet
+clients do not check this yet
 ([#4596](https://github.com/unwired-dev/product/issues/4596)).
 
 In the Swift client on iPhone and iPad, **Replace…** under **Account & Devices**
