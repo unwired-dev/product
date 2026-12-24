@@ -16,6 +16,7 @@ import path from 'node:path';
 import { env as inheritedEnv } from 'node:process';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { runInNewContext } from 'node:vm';
 
 import * as Schema from 'effect/Schema';
 
@@ -46,11 +47,17 @@ const signedScenarios = new Set([
 const reportingMode = (scenario) =>
   ['qualification', 'unqualified-reporting'].includes(scenario)
     ? {
-        flags: ['--qualification'],
+        client: '--qualification',
+        qualification: '--qualification',
         channel: 'qualification',
         nativeQualified: true,
       }
-    : { flags: [], channel: 'testflight', nativeQualified: false };
+    : {
+        client: '--legacy',
+        qualification: '',
+        channel: 'testflight',
+        nativeQualified: false,
+      };
 
 // fallow-ignore-next-line complexity -- One fixture builds the whole fake checkout and toolchain every release scenario shares.
 function fixture(scenario, { dotenv = false } = {}) {
@@ -345,8 +352,10 @@ for (const [scenario, refusal, platforms] of [
             [
               'scripts/testflight.zsh',
               platform,
-              '--swift',
-              ...(scenario === 'archive-only' ? ['--archive-only'] : []),
+              // Uploads name no client: Swift is the default.
+              ...(scenario === 'archive-only'
+                ? ['--swift', '--archive-only']
+                : []),
             ],
             {
               cwd: checkout,
@@ -451,11 +460,12 @@ for (const [scenario, platform, expected, workflowRevision] of [
           env.TESTFLIGHT_IDENTITY_SHA1 = identity;
         }
         // Run from outside the checkout, as the script must not rely on it.
-        const { flags, channel, nativeQualified } = reportingMode(scenario);
+        const { client, qualification, channel, nativeQualified } =
+          reportingMode(scenario);
         let args = [
           path.join(checkout, 'scripts/testflight.zsh'),
           platform,
-          ...flags,
+          client,
         ];
         if (workflowRevision) {
           const tools = path.join(
@@ -520,7 +530,7 @@ for (const [scenario, platform, expected, workflowRevision] of [
             .replaceAll(/^ {10}/gmu, '');
           env.RUNNER_TEMP = directory;
           env.HOST = platform;
-          env.QUALIFICATION = flags.join('');
+          env.QUALIFICATION = qualification;
           args = ['-e', '-o', 'pipefail', '-c', script];
         }
         const result = spawnSync('/bin/zsh', args, {
@@ -785,11 +795,15 @@ test('TestFlight rejects tracked changes and untracked source files before gener
       '#!/bin/sh\necho GENERATION_REACHED\nexit 77\n',
     );
     const run = (expected) => {
-      const result = spawnSync('/bin/zsh', ['scripts/testflight.zsh', 'ios'], {
-        cwd: checkout,
-        env: { ...env, UNWIRED_TESTFLIGHT_ENV_LOADED: '1' },
-        encoding: 'utf8',
-      });
+      const result = spawnSync(
+        '/bin/zsh',
+        ['scripts/testflight.zsh', 'ios', '--legacy'],
+        {
+          cwd: checkout,
+          env: { ...env, UNWIRED_TESTFLIGHT_ENV_LOADED: '1' },
+          encoding: 'utf8',
+        },
+      );
       assert.equal(result.status, expected, result.stdout + result.stderr);
       assert.equal(
         result.stdout.includes('GENERATION_REACHED'),
@@ -843,6 +857,57 @@ test('Only a dispatched TestFlight run builds for error reporting qualification'
   assert.match(
     workflow,
     /\n {10}QUALIFICATION: \$\{\{ inputs\.qualification == true && '--qualification' \|\| '' \}\}\n/u,
+  );
+});
+
+test('Each TestFlight trigger uploads its client', () => {
+  const workflow = readFileSync(
+    path.join(root, '.github/workflows/testflight.yml'),
+    'utf8',
+  );
+  const [dispatch, call] = workflow
+    .split('\npermissions:\n')[0]
+    .split('\n  workflow_call:\n')
+    .map((trigger) => ({
+      client: /\n {6}client:\n(?: {8}.*\n)*? {8}default: (?<client>\w+)/u.exec(
+        trigger,
+      )?.groups?.client,
+    }));
+  const expression = (name) =>
+    new RegExp(`\\n +${name}: \\$\\{\\{ (?<value>.*) \\}\\}\\n`, 'u').exec(
+      workflow,
+    )?.groups?.value;
+  const options = /scripts\/testflight\.zsh "\$HOST" (?<options>.*)\n/u.exec(
+    workflow,
+  )?.groups?.options;
+  for (const [trigger, inputs, client] of [
+    ['nightly', {}, '--swift'],
+    ['dispatch', dispatch, '--swift'],
+    ['legacy dispatch', { client: 'legacy' }, '--legacy'],
+    [
+      'qualification dispatch',
+      { ...dispatch, qualification: true },
+      '--qualification',
+    ],
+    ['versioned release', call, '--legacy'],
+  ]) {
+    // These expressions mean the same in JavaScript.
+    const env = Object.fromEntries(
+      ['SWIFT_CLIENT', 'QUALIFICATION'].map((name) => [
+        name,
+        runInNewContext(expression(name), { inputs }),
+      ]),
+    );
+    const result = spawnSync('/bin/sh', ['-c', `echo ${options}`], {
+      env,
+      encoding: 'utf8',
+    });
+    assert.equal(result.stdout, `${client}\n`, trigger);
+  }
+  // The release names no client, so it takes the workflow_call default.
+  assert.doesNotMatch(
+    readFileSync(path.join(root, '.github/workflows/release.yml'), 'utf8'),
+    /\n +client:/u,
   );
 });
 
@@ -1028,7 +1093,7 @@ test(
       );
       const result = spawnSync(
         '/bin/zsh',
-        [path.join(checkout, 'scripts/testflight.zsh'), 'ios'],
+        [path.join(checkout, 'scripts/testflight.zsh'), 'ios', '--legacy'],
         {
           cwd: directory,
           env: {

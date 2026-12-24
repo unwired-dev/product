@@ -18,11 +18,11 @@ on:
       client:
         description: Client to upload (Swift is internal testing only)
         type: choice
-        options: [legacy, swift]
-        default: legacy
+        options: [swift, legacy]
+        default: swift
       # Dispatch only: nightly and release uploads never qualify native crash reporting.
       qualification:
-        description: Internal error reporting qualification build (#3004)
+        description: Internal error reporting qualification build (#3004); always legacy
         type: boolean
         default: false
   workflow_call:
@@ -33,6 +33,10 @@ on:
       ref:
         type: string
         default: ''
+      # Versioned releases stay on the legacy hosts until the cutover (#4294).
+      client:
+        type: string
+        default: legacy
     # Environment secrets still need a named mapping across reusable calls.
     # Signing keys come from testflight; the deploy key comes from convex-production.
     secrets:
@@ -169,7 +173,8 @@ jobs:
       CI: '1'
       EXPO_NO_TELEMETRY: '1'
       DEVELOPER_DIR: ${{ vars.APPLE_DEVELOPER_DIR || '/Applications/Xcode_27.0.app/Contents/Developer' }}
-      SWIFT_CLIENT: ${{ inputs.client == 'swift' && '--swift' || '' }}
+      # Scheduled runs have no inputs and upload Swift. Qualification builds are legacy only.
+      SWIFT_CLIENT: ${{ inputs.qualification != true && (inputs.client || 'swift') == 'swift' && '--swift' || '' }}
     steps:
       - name: Validate host selection
         env:
@@ -191,7 +196,7 @@ jobs:
           cache: pnpm
           cache-dependency-path: pnpm-lock.yaml
       - name: Cache CocoaPods
-        if: inputs.client != 'swift'
+        if: env.SWIFT_CLIENT == ''
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/Library/Caches/CocoaPods
@@ -250,7 +255,7 @@ jobs:
           trap 'rm -f "$ASC_KEY_PATH"; trap - EXIT; exit 130' INT
           trap 'rm -f "$ASC_KEY_PATH"; trap - EXIT; exit 143' TERM
           export TESTFLIGHT_SOURCE_ROOT="$PWD"
-          zsh artifacts/testflight/signing-tools/scripts/testflight-signing.zsh zsh artifacts/testflight/signing-tools/scripts/testflight.zsh "$HOST" $SWIFT_CLIENT $QUALIFICATION
+          zsh artifacts/testflight/signing-tools/scripts/testflight-signing.zsh zsh artifacts/testflight/signing-tools/scripts/testflight.zsh "$HOST" ${QUALIFICATION:-${SWIFT_CLIENT:---legacy}}
       # Notes can fail after the build is already on App Store Connect. Still upload symbols.
       - name: Take the PostHog CLI from its build job
         if: ${{ !cancelled() }}

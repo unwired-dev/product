@@ -55,8 +55,9 @@ An absent required check blocks every pull request. Update
 ## Change first
 
 [Swift TestFlight builds](testflight.md#swift-builds-for-internal-testing)
-are available alongside the default legacy path. After #4294, keep the Swift
-path and finish these changes before deleting the legacy directories.
+are the default. Versioned releases still upload the legacy hosts. After #4294,
+keep the Swift path and finish these changes before deleting the legacy
+directories.
 
 | Consumer                          | Remaining change                                                                                                                                                           |
 | --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
