@@ -936,9 +936,8 @@ func aPushThatReplacesTheRuntimeKeepsItInTheForeground(suspended: Bool) async th
 
   let new = runtime([await returned.worker(), kept], replacing: old)
   defer { new.retire() }
-  if suspended { new.suspend() }
   vault.time = entry.sendAt
-  new.continueForeground()
+  new.continueForeground { !suspended }
   guard !suspended else {
     #expect(await new.handleWake(.push("hint")) == .synchronized)
     #expect(!new.active && vault.submissions.isEmpty)

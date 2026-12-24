@@ -52,8 +52,6 @@ import Synchronization
   private var continuing = Set<Observation>()
   private var retired = false
   public private(set) var active = false
-  // The replaced runtime was active, and this one has not taken over from it yet.
-  private var interrupted = false
   private var held = false
   private var spent = false
   private var revision = -1
@@ -92,7 +90,6 @@ import Synchronization
     self.reconcile = reconcile
     self.reminders = reminders
     self.notificationsAllowed = notificationsAllowed
-    interrupted = previous.map { $0.active || $0.interrupted } ?? false
     previous?.retire(keeping: workers)
     continuing = previous?.continuing ?? []
     self.previous = previous?.passing()
@@ -168,7 +165,6 @@ import Synchronization
     guard !retired, !Task.isCancelled else { return false }
     if foreground {
       active = true
-      interrupted = false
       spent = false
     } else {
       guard !active, !held else { return true }
@@ -201,7 +197,6 @@ import Synchronization
 
   public func suspend() {
     active = false
-    interrupted = false
     if !held { outbox.pause() }
     for observer in observers.values { observer.cancel() }
     observers.removeAll()
@@ -261,11 +256,11 @@ import Synchronization
     }
   }
 
-  /// Takes over from an active runtime that a push or notification action replaced, unless the
-  /// caller does so first. A suspended app does not start delivery.
-  public func continueForeground() {
-    guard interrupted else { return }
-    Task { if interrupted { await takeOver() } }
+  /// Takes over in an `open` app when a push or notification action replaced the runtime, unless
+  /// the caller does so first. A suspended app does not start delivery.
+  public func continueForeground(open: @escaping () -> Bool) {
+    guard !active else { return }
+    Task { if open(), !active { await takeOver() } }
   }
 
   private func finishWake(_ result: Result) async -> Result {

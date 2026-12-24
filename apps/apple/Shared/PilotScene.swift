@@ -523,11 +523,18 @@ import SwiftUI
       await restoration?.value
       #if os(iOS)
         // Work outside activation can replace the runtime under a window, which must not show a
-        // newly quarantined mailbox, also when the app is suspended now and returns later.
-        if let refresh, mobile.runtime !== refresh { mobile.update(self) }
+        // newly quarantined mailbox. A suspended app publishes the new one when it activates.
+        if let refresh, mobile.runtime !== refresh {
+          if active {
+            refreshAssistance()
+            mobile.update(self)
+          } else {
+            mobile.conceal()
+          }
+        }
       #endif
       // Not left to the caller, whose time can end or whose request can be refused.
-      refresh?.continueForeground()
+      refresh?.continueForeground { self.active }
       refreshRecoveryKey()
       return refresh
     }
