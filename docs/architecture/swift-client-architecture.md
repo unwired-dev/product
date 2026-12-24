@@ -1488,6 +1488,11 @@ metadata so a newly resolved image cannot disappear from the forwarded copy.
 Move checks the destination against the receiving mailbox again before
 enqueueing. Draft commands use the window’s active editor.
 
+At the accessibility text sizes the iPhone composer's title stays small,
+on up to two lines, because the header's controls leave no room for more. Touching
+and holding it shows it in the system's Large Content Viewer. Recipient addresses
+wrap after "@" and "." and never take a hyphen.
+
 A docked composer covers the Search bar, which keeps its text. Search from the
 Command Palette or ⌘F closes the Draft first, with the same question as a mailbox change.
 The menus, Command Palette, More menu and Keyboard Shortcuts sheet list only
