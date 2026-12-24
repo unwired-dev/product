@@ -58,6 +58,12 @@
       try await workers[0].refresh(allowBackfill: { false })
       try await waitUntil { mobile.updatedAt != nil }
       mobile.navigate(.list(.mailbox(workers[0].scope, folder: "Label_2")))
+      let label = Task { await mobile.observe() }
+      defer { label.cancel() }
+      try await waitUntil {
+        mobile.inbox.syncStatus == .idle
+          && mobile.inbox.syncRows(mobile.connections).updated != nil
+      }
       #expect(mobile.updatedAt == nil)
     }
 
