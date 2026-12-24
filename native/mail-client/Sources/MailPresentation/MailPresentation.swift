@@ -31,7 +31,9 @@ import Observation
   private(set) var presentation: MessageReader?
   private(set) var body: ReaderBody?
   private(set) var unavailable = false
-  private(set) var saving = false
+  private var applying = false
+  /// Whether a change is under way. One from the last search counts until its mailbox saved it.
+  var saving: Bool { applying || last.changing }
   private(set) var readerFailed = false
   // The mailboxes whose failure this window reports. Nil is a failure of no one mailbox.
   private var failures = Set<MailboxScope?>()
@@ -53,6 +55,34 @@ import Observation
     }
   }
   var notices = Notices()
+
+  /// The last change and whether Undo reverses it. An edited search keeps them.
+  @Observable final class LastChange {
+    fileprivate(set) var action = SearchCoordinator.Action.archive
+    fileprivate(set) var undoable = false
+    @ObservationIgnored let undo = WindowUndo()
+
+    // From the command until the mailbox has saved it. A search meanwhile must not make a second
+    // change, which the first would then replace.
+    fileprivate var changing = false { didSet { if !changing { finished?() } } }
+    // Set by the list on screen, which may not be the one that made the change.
+    @ObservationIgnored fileprivate var finished: (() -> Void)?
+
+    @ObservationIgnored private var checks = 0
+
+    /// A check that a later one overtakes can have read the mailbox before the latest change. One
+    /// that the next letter of a search cancels says nothing about Undo.
+    func check() async {
+      checks += 1
+      let check = checks
+      let ready = await undo.offered()
+      if !changing && check == checks && !Task.isCancelled { undoable = ready }
+    }
+  }
+  private var last = LastChange()
+  var lastChange: SearchCoordinator.Action { last.action }
+  /// Only for a model that searches the same mailbox in the same window.
+  func keepUndo(of previous: InboxModel) { last = previous.last }
   /// Lets the notices outlive this model with the failures it reports.
   func keepFailures() { notices.rejected.formUnion(failures) }
   private var failed: Bool { !failures.isEmpty || !notices.rejected.isEmpty }
@@ -125,12 +155,10 @@ import Observation
       }
     }
   #endif
-  private var archived = false
   private var restoration: UUID?
   /// Whether to say that mail left Trash or Spam. Without an Undo, the toast leaves on its own.
   var confirmsRestore: Bool { restoration != nil && !failed }
   func actionRefused() { failures.insert(nil) }
-  private(set) var lastChange = SearchCoordinator.Action.archive
   private let comparison: Bool
   var readOnly: Bool { comparison || snapshot?.cacheOnly != false }
 
@@ -215,7 +243,11 @@ import Observation
   var selected: MailboxProjection.Row? { selection.flatMap { snapshot?.row($0) } }
   var unread: Int { snapshot?.unread ?? 0 }
   var canArchive: Bool { canChange && selected.map { snapshot?.canArchive($0) == true } == true }
-  var canUndo: Bool { archived && canChange }
+  var canUndo: Bool { offersUndo && window != nil }
+  /// Whether to show Undo. It stays, disabled, while an edited search opens, so it does not blink.
+  var offersUndo: Bool {
+    last.undoable && !saving && !comparison && !unavailable
+  }
   private var canChange: Bool { !saving && !readOnly }
 
   func showOlder(_ page: MailboxProjection.Page) async { await window?.showOlder(page) }
@@ -258,6 +290,8 @@ import Observation
     do {
       guard let account = workers.first?.scope.account else { throw MailboxFailure.unavailable }
       let eligible = try await preferences?.visibleInboxes(workers, profile: profile) ?? workers
+      // The mailbox can have locked or lost its access since the last list showed.
+      if !saving { await last.check() }
       try Task.checkCancellation()
       if eligible.isEmpty {
         snapshot = MailboxProjection()
@@ -266,12 +300,14 @@ import Observation
       }
       if searches { starting = MailboxProjection(searching: eligible, in: view) }
       coordinator = try SearchCoordinator(
-        account: account, profile: profile, workers: eligible, peers: peers)
+        account: account, profile: profile, workers: eligible, peers: peers,
+        undo: last.undo)
     } catch {
       if !Task.isCancelled { unavailable = true }
       return
     }
     window = coordinator
+    last.finished = { [weak self] in self?.readOpened() }
     // Another query or set of Pins reads the view again only from saved mail.
     let automatic = automatic || view == opened
     opened = view
@@ -280,7 +316,7 @@ import Observation
         view, pins: pins, query: query, initialPages: initialPages,
         observeOthers: observeOthers || observeRecovery, automatic: automatic,
         openResult: { [weak self] in self?.selection }
-      ) { [weak self] value, ready in
+      ) { [weak self] value, _ in
         guard let self, window === coordinator else { return }
         let previous = selected
         #if os(macOS)
@@ -305,7 +341,9 @@ import Observation
           if id == settled { endOpening() }
           settled = nil
         }
-        if !saving { archived = ready }
+        // Another window's move can end the Undo. What the list itself says can be older than a
+        // change from the last search.
+        if !saving { Task { [last] in await last.check() } }
         if previous?.message.subject != selected?.message.subject { assistance?.cancel() }
         if selection != nil && selected == nil { select(nil) }
         // A mailbox commit can advance the open row even when another message changed.
@@ -330,8 +368,7 @@ import Observation
     snapshot = nil
     starting = nil
     loadedQuery = nil
-    saving = false
-    archived = false
+    applying = false
     restoration = nil
     failures = []
   }
@@ -574,16 +611,18 @@ import Observation
   ) async {
     do {
       let failures = try await window.reconnect(scopes, sending: sending)
-      // Sync Status already shows a mailbox that could not be reached.
-      let reached = failures.keys.filter { scope in
-        snapshot?.coverage.contains { $0.scope == scope && $0.failing } != true
-      }
-      if self.window === window { self.failures.formUnion(reached) }
+      if self.window === window { self.failures.formUnion(reached(failures)) }
     } catch {
       if self.window === window { failures.insert(nil) }
     }
-    let ready = await window.canUndo()
-    if self.window === window { archived = ready }
+    await last.check()
+  }
+
+  /// Sync Status already shows a mailbox that could not be reached.
+  private func reached(_ failures: [MailboxScope: MailboxFailure]) -> [MailboxScope?] {
+    failures.keys.filter { scope in
+      snapshot?.coverage.contains { $0.scope == scope && $0.failing } != true
+    }
   }
 
   func archive() {
@@ -654,13 +693,16 @@ import Observation
     then: (() -> Void)? = nil,
     change: @escaping (SearchCoordinator) async throws -> SearchCoordinator.Outcome
   ) {
-    guard let window else { return }
-    saving = true
-    let reported = (failures, notices.rejected, notices.reports)
+    guard let window, !last.changing else { return }
+    applying = true
+    last.changing = true
+    last.undoable = false
+    // A search meanwhile moves this list's failures to the scene's notices.
+    let reported = failures.union(notices.rejected), reports = notices.reports
     func acknowledge() {
       restoration = nil
-      failures.subtract(reported.0)
-      if notices.reports == reported.2 { notices.rejected.subtract(reported.1) }
+      failures.subtract(reported)
+      if notices.reports == reports { notices.rejected.subtract(reported) }
     }
     // A message can already be as the person asked once its automatic read has settled. The
     // command then changes nothing and leaves every notice.
@@ -669,38 +711,51 @@ import Observation
     Task {
       defer {
         if self.window === window {
-          saving = false
+          applying = false
           readOpened()
         }
       }
       await automatic?.value
       do {
         let outcome = try await change(window)
-        guard self.window === window else { return }
+        last.changing = false
         if action == .toggleRead {
           if outcome.changed == 0 && outcome.failures.isEmpty {
             // The read also sent what waited before it, so an earlier change can have lost its Undo.
-            let ready = await window.canUndo()
-            if self.window === window { archived = ready }
-            return
+            return await last.check()
           }
           acknowledge()
         }
         // Undo still belongs to the last change that went through.
-        if let action, outcome.changed > 0 {
-          lastChange = action
-          if action == .restore { confirmRestore() }
-          then?()
+        let applied = outcome.changed > 0 ? action : nil
+        if let applied { last.action = applied }
+        await last.check()
+        let failed = Set(outcome.failures.keys)
+        if self.window === window {
+          if let applied {
+            if applied == .restore { confirmRestore() }
+            then?()
+          }
+          failures = failed
         }
-        failures = Set(outcome.failures.keys)
-        await refresh(window)
-        if self.window === window { await window.settleActions(in: scope) }
+        let unsent = await window.send(except: failed)
+        if self.window === window {
+          failures.formUnion(reached(unsent))
+          await refresh(window, sending: false)
+          if self.window === window { await window.settleActions(in: scope) }
+        } else {
+          // The list that asked is gone, so the scene reports what failed.
+          (reached(unsent) + failed.map(Optional.some)).forEach(notices.reject)
+        }
       } catch {
-        guard self.window === window else { return }
+        last.changing = false
         if action == .toggleRead { acknowledge() }
-        failures.insert(scope)
-        let ready = await window.canUndo()
-        if self.window === window { archived = ready }
+        await last.check()
+        if self.window === window {
+          failures.insert(scope)
+        } else {
+          notices.reject(scope)
+        }
       }
     }
   }

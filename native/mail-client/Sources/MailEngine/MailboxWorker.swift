@@ -75,6 +75,8 @@ public actor MailboxWorker {
 
   public struct Inbox: Sendable {
     let id: UUID
+    // Whose Undo its changes offer. A window's outlasts each subscription.
+    fileprivate let undo: UUID
     public let snapshots: AsyncStream<Snapshot>
   }
 
@@ -146,6 +148,7 @@ public actor MailboxWorker {
   private let viewOpenings = WaitLine()
   private var bodyObservers = [UUID: @Sendable () -> Void]()
   private var searches = [UUID: UUID]()
+  // By window, or by subscription for one that no window opened.
   private var undoable = [UUID: Undo]()
   // Cross-provider moves this process completed, until their Undo is used or replaced.
   var moved = [UUID: Transfer.Moved]()
@@ -310,6 +313,10 @@ public actor MailboxWorker {
   }
 
   public func open(profile: String) async throws -> Inbox {
+    try await open(profile: profile, undo: nil)
+  }
+
+  func open(profile: String, undo: WindowUndo?) async throws -> Inbox {
     guard profile == owner.profile else { throw MailboxFailure.invalidated }
     await loadCategories()
     let (document, state) = try await read(displayOnly: true)
@@ -320,7 +327,7 @@ public actor MailboxWorker {
     windows[id] = continuation
     continuation.onTermination = { [weak self] _ in Task { await self?.close(id) } }
     publish(state, revision: document.revision, cacheOnly: document.cacheOnly)
-    return Inbox(id: id, snapshots: stream)
+    return Inbox(id: id, undo: undo?.id ?? id, snapshots: stream)
   }
 
   func coverage(_ state: InboxState, cacheOnly: Bool, view: MailboxSelection = .inboxes)
@@ -463,6 +470,8 @@ public actor MailboxWorker {
     undoable[id] = nil
   }
 
+  func forgetUndo(of window: UUID) { undoable[window] = nil }
+
   func observeBodies(in inbox: Inbox, changed: @escaping @Sendable () -> Void) {
     if windows[inbox.id] != nil { bodyObservers[inbox.id] = changed }
   }
@@ -557,6 +566,13 @@ public actor MailboxWorker {
           canMove: folderState?.capabilities?.moves ?? (imap == nil),
           canArchive: progress.canArchive, canTrash: progress.canTrash, coverage: progress))
     }
+  }
+
+  /// Nil when the mailbox cannot be read now. Throws only when this device was removed.
+  func readable() async throws -> (MailboxDocument, InboxState)? {
+    do { return try await read() } catch MailboxFailure.deviceRevoked {
+      throw MailboxFailure.deviceRevoked
+    } catch { return nil }
   }
 
   func read(displayOnly: Bool = false) async throws -> (MailboxDocument, InboxState) {
@@ -851,7 +867,7 @@ public actor MailboxWorker {
       return (items, queued)
     }
     if quiet { return nil }
-    undoable[inbox.id] = nil
+    undoable[inbox.undo] = nil
     if change.destination != nil {
       // A newer move supersedes a grouped restore if any of its messages moved again.
       let moved = Set(rows.map { $0.message.id })
@@ -871,15 +887,16 @@ public actor MailboxWorker {
     if let origin {
       for id in queued { spamOrigins[id] = origin }
     }
-    guard items.count == rows.count, windows[inbox.id] != nil else { return nil }
+    guard items.count == rows.count, windows[inbox.id] != nil || inbox.undo != inbox.id
+    else { return nil }
     let receipt = Undo(items: items, spamOrigin: origin)
-    undoable[inbox.id] = receipt
+    undoable[inbox.undo] = receipt
     return receipt
   }
 
   func permits(_ undo: Undo, in inbox: Inbox) async throws -> Bool {
     let (base, state) = try await read()
-    guard !base.cacheOnly, let current = undoable[inbox.id], current.id == undo.id,
+    guard !base.cacheOnly, let current = undoable[inbox.undo], current.id == undo.id,
       !undoInFlight.contains(undo.id)
     else { return false }
     return current.items.allSatisfy { state.imap?.permits($0.id, original: $0.message) != false }
@@ -888,13 +905,13 @@ public actor MailboxWorker {
   /// Returns how many messages it reverses.
   @discardableResult
   public func undo(_ undo: Undo, in inbox: Inbox) async throws -> Int {
-    guard undoable[inbox.id]?.id == undo.id, undoInFlight.insert(undo.id).inserted else {
+    guard undoable[inbox.undo]?.id == undo.id, undoInFlight.insert(undo.id).inserted else {
       throw MailboxFailure.invalidated
     }
     defer { undoInFlight.remove(undo.id) }
     let undoID = undo.id
     let (inverses, count) = try await update { state in
-      guard let undo = undoable[inbox.id], undo.id == undoID else {
+      guard let undo = undoable[inbox.undo], undo.id == undoID else {
         throw MailboxFailure.invalidated
       }
       var ids = [UUID]()
@@ -931,7 +948,7 @@ public actor MailboxWorker {
     if let origin = undo.spamOrigin {
       for id in inverses { spamOrigins[id] = origin }
     }
-    if undoable[inbox.id]?.id == undo.id { undoable[inbox.id] = nil }
+    if undoable[inbox.undo]?.id == undo.id { undoable[inbox.undo] = nil }
     return count
   }
 

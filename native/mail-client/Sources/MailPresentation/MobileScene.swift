@@ -373,7 +373,10 @@ struct InboxFilter: Equatable {
 
   var searchAll = false {
     didSet {
-      if oldValue != searchAll && destination.scope != nil { replaceInbox() }
+      guard oldValue != searchAll && destination.scope != nil else { return }
+      let previous = inbox
+      replaceInbox()
+      inbox.keepUndo(of: previous)
     }
   }
   var readerMailbox: InboxConnection? {

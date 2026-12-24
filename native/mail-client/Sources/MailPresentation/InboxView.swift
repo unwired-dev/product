@@ -144,7 +144,7 @@ extension InterfaceCatalog {
 
     var body: some View {
       let colors = MailColors(scheme: scheme)
-      if model.canUndo {
+      if model.offersUndo {
         HStack(spacing: 26) {
           ChangeLabel(change: model.lastChange, catalog: catalog)
             .labelReservedIconWidth(22).labelIconToTitleSpacing(10).font(.subheadline)
@@ -152,9 +152,10 @@ extension InterfaceCatalog {
           // The action is accent/ink in Light and text/primary in Dark (DESIGN.md › Toast).
           let blocked = mobile?.palette == true || mobile?.composer != nil
           Button(catalog.text("native.undo")) { model.restore() }.keyboardShortcut("z")
-            .disabled(blocked)
+            .disabled(blocked || !model.canUndo)
             .foregroundStyle(scheme == .light ? colors.ink : colors.primary)
             // The explicit colour would hide the system's disabled dimming.
+            // Not while an edited search opens, which would flicker at every letter.
             .opacity(blocked ? 0.4 : 1)
         }
         .fontWeight(.semibold).padding(.leading, MailSpacing.l).padding(.trailing, MailSpacing.xl)

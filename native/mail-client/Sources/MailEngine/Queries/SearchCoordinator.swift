@@ -1,7 +1,8 @@
 import Foundation
 import MailDomain
 
-/// One per window. Workers are shared. Results, subscriptions and receipts are not.
+/// One per window and query. Workers are shared. Results and subscriptions are not, and the
+/// window's queries share its `WindowUndo`.
 public actor SearchCoordinator {
   // A device removal purges the account, even in windows showing disjoint Profiles.
   private actor Windows {
@@ -72,9 +73,7 @@ public actor SearchCoordinator {
   private var sources = [MailboxScope: Source]()
   private var current = MailboxProjection()
   public private(set) var selection = Set<MailboxProjection.ID>()
-  private var receipts = [MailboxScope: MailboxWorker.Undo]()
-  // The latest move into another connection, which Undo reverses instead of `receipts`.
-  private var moved: (scope: MailboxScope, id: UUID, target: MailboxWorker)?
+  private let latest: WindowUndo
   private var changing = false
   // A message opened outside the list, looked up again whenever its connection changes.
   private struct Holding: Equatable {
@@ -95,7 +94,17 @@ public actor SearchCoordinator {
     account: MailboxScope.Account, profile: String, workers: [MailboxWorker],
     peers: [MailboxWorker] = []
   ) throws {
+    try self.init(
+      account: account, profile: profile, workers: workers, peers: peers, undo: WindowUndo())
+  }
+
+  /// Only searches of one mailbox in one window and Profile share `undo`.
+  package init(
+    account: MailboxScope.Account, profile: String, workers: [MailboxWorker],
+    peers: [MailboxWorker], undo: WindowUndo
+  ) throws {
     self.account = account
+    latest = undo
     self.profile = profile
     func owned(_ worker: MailboxWorker) -> Bool {
       worker.scope.account == account && worker.owner.profile == profile
@@ -115,8 +124,6 @@ public actor SearchCoordinator {
     request = UUID()
     current = MailboxProjection()
     selection = []
-    receipts = [:]
-    moved = nil
     holding = nil
     held = []
     answers = [:]
@@ -129,6 +136,7 @@ public actor SearchCoordinator {
 
   private func invalidate() async {
     revoked = true
+    _ = await latest.begin()
     await close()
   }
 
@@ -155,7 +163,8 @@ public actor SearchCoordinator {
       await Windows.shared.add(self)
       try check(token)
     }
-    let inbox = try await worker.open(profile: profile)
+    await latest.follow(worker)
+    let inbox = try await worker.open(profile: profile, undo: latest)
     do { try check(token) } catch { await worker.close(inbox); throw error }
     if let existing = sources[worker.scope] {
       await worker.close(inbox)
@@ -557,19 +566,18 @@ public actor SearchCoordinator {
     if observer == nil { request = UUID() }
     defer { changing = false }
     selection = []
-    receipts = [:]
-    moved = nil
+    let change = await latest.begin()
     do {
       let id = try await source.worker.transfer(
         row.source, in: source.inbox, to: worker, folder: target.folder)
-      if !closed { moved = (row.id.thread.scope, id, worker) }
+      await latest.finish(change, .init(id: id, source: source.worker, target: worker))
       release(row.id)
     } catch MailboxFailure.deviceRevoked {
       throw await revoke()
     }
     var outcome = Outcome()
     outcome.changed = 1
-    outcome.hasUndo = moved != nil
+    outcome.hasUndo = true
     return outcome
   }
 
@@ -616,10 +624,10 @@ public actor SearchCoordinator {
     if observer == nil { request = UUID() }
     defer { changing = false }
     selection = []
-    receipts = [:]
-    moved = nil
+    let latestChange = await latest.begin()
+    var receipts = [MailboxScope: WindowUndo.Receipt]()
     var outcome = Outcome()
-    typealias Part = (MailboxScope, Int, MailboxWorker.Undo?, MailboxFailure?)
+    typealias Part = (MailboxScope, Int, WindowUndo.Receipt?, MailboxFailure?)
     try await withThrowingTaskGroup(of: Part.self) { group in
       for (scope, rows) in Dictionary(grouping: selected, by: \.id.thread.scope) {
         guard let source = sources[scope] else { outcome.failures[scope] = .invalidated; continue }
@@ -632,19 +640,23 @@ public actor SearchCoordinator {
             let undo = try await source.worker.organize(
               change, rows: targets, in: source.inbox,
               reportSpamFailure: reportSpamFailure)
-            return (scope, targets.count, undo, nil)
+            let receipt = undo.map {
+              WindowUndo.Receipt(worker: source.worker, inbox: source.inbox, undo: $0)
+            }
+            return (scope, targets.count, receipt, nil)
           } catch { return (scope, 0, nil, error as? MailboxFailure ?? .unavailable) }
         }
       }
-      for try await (scope, count, undo, error) in group {
+      for try await (scope, count, receipt, error) in group {
         if error == .deviceRevoked { throw await revoke() }
         outcome.changed += count
         outcome.failures[scope] = error
-        if !closed { receipts[scope] = undo }
+        receipts[scope] = receipt
       }
     }
     if action != .toggleRead && outcome.changed > 0 { selected.map(\.id).forEach(release) }
-    if receipts.values.reduce(0, { $0 + $1.count }) != outcome.changed { receipts = [:] }
+    if receipts.values.reduce(0, { $0 + $1.undo.count }) != outcome.changed { receipts = [:] }
+    await latest.finish(latestChange, receipts)
     outcome.hasUndo = !receipts.isEmpty
     return outcome
   }
@@ -675,58 +687,23 @@ public actor SearchCoordinator {
   }
 
   public func canUndo() async -> Bool {
-    if let moved {
-      guard !closed, let source = sources[moved.scope] else { return false }
-      return await source.worker.permitsTransferUndo(moved.id) && self.moved?.id == moved.id
+    guard !closed else { return false }
+    do { return try await latest.permitted() && !closed } catch {
+      _ = await revoke()
+      return false
     }
-    guard !closed, !receipts.isEmpty else { return false }
-    let checking = receipts
-    for (scope, undo) in checking {
-      guard let source = sources[scope] else { return false }
-      do {
-        guard try await source.worker.permits(undo, in: source.inbox) else { return false }
-      } catch {
-        if error as? MailboxFailure == .deviceRevoked { _ = await revoke() }
-        return false
-      }
-    }
-    return !closed && checking.mapValues(\.id) == receipts.mapValues(\.id)
   }
 
+  /// Also works once a search has replaced this window's list, since the Undo is the window's.
   public func undo() async throws -> Outcome {
-    guard !changing, !closed, !receipts.isEmpty || moved != nil else {
-      throw MailboxFailure.invalidated
-    }
+    guard !changing else { throw MailboxFailure.invalidated }
     changing = true
     if observer == nil { request = UUID() }
     defer { changing = false }
-    guard await canUndo() else { throw revoked ? MailboxFailure.deviceRevoked : .unavailable }
-    var outcome = Outcome()
-    if let moved {
-      guard let source = sources[moved.scope] else { throw MailboxFailure.invalidated }
-      do { try await source.worker.undoTransfer(moved.id) } catch MailboxFailure.deviceRevoked {
-        throw await revoke()
-      }
-      // A peer this window doesn't refresh sends the copy to its Trash now. A failure waits in
-      // its queue for the next refresh.
-      do { try await moved.target.reconnect() } catch MailboxFailure.deviceRevoked {
-        throw await revoke()
-      } catch {}
-      if self.moved?.id == moved.id { self.moved = nil }
-      outcome.changed = 1
-      return outcome
+    let refreshed = closed ? [] : Set(workers.filter { includes($0, in: view) }.map(\.scope))
+    do { return try await latest.undo(refreshed: refreshed) } catch MailboxFailure.deviceRevoked {
+      throw await revoke()
     }
-    for (scope, undo) in receipts {
-      guard let source = sources[scope] else { throw MailboxFailure.invalidated }
-      do {
-        outcome.changed += try await source.worker.undo(undo, in: source.inbox)
-        receipts[scope] = nil
-      } catch MailboxFailure.deviceRevoked {
-        throw await revoke()
-      } catch { outcome.failures[scope] = error as? MailboxFailure ?? .unavailable }
-    }
-    outcome.hasUndo = !receipts.isEmpty
-    return outcome
   }
 }
 
@@ -813,10 +790,8 @@ extension SearchCoordinator {
   /// The mailboxes of the latest action that turn out to be locked, once its Undo is not offered.
   /// Whether Undo applies can be the first read to find the lock.
   private func lockedActions(token: UUID) async throws -> [MailboxScope] {
-    var scopes = Set(receipts.keys)
-    if let moved { scopes.formUnion([moved.scope, moved.target.scope]) }
     var locked = [MailboxScope]()
-    for scope in scopes {
+    for scope in await latest.scopes {
       guard let source = sources[scope] else { continue }
       do { _ = try await source.worker.savedState(view, in: source.inbox) } catch MailboxFailure
         .deviceRevoked
@@ -1123,6 +1098,16 @@ extension SearchCoordinator {
       try await worker.recover(change.token, action)
     } catch MailboxFailure.deviceRevoked {
       throw await revoke()
+    }
+  }
+
+  /// Sends a saved change from the listed mailboxes, except those that already failed. It does
+  /// not stop when a search replaces this window's list, so no failure is lost or sent again.
+  package func send(except failed: Set<MailboxScope>) async -> [MailboxScope: MailboxFailure] {
+    let listed = workers.filter { includes($0, in: view) && !failed.contains($0.scope) }
+    do { return try await WindowUndo.send(listed) } catch {
+      _ = await revoke()
+      return [:]
     }
   }
 
