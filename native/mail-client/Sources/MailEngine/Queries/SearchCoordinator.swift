@@ -571,7 +571,7 @@ public actor SearchCoordinator {
       // Read first, so that a commit which overtakes that search is not missed.
       var revision = await sources[scope]?.worker.savedRevision ?? 0
       if !saved(), let source = sources[scope],
-        let row = try? await source.worker.located(id.message, thread: false, in: source.inbox),
+        let row = try await savedCopy(of: id, in: source),
         !saved()
       {
         current.held.append(row)
@@ -598,6 +598,16 @@ public actor SearchCoordinator {
       }
       await settleActions(in: scope)
     }
+  }
+
+  private func savedCopy(of id: MailboxProjection.ID, in source: Source) async throws
+    -> MailboxProjection.Row?
+  {
+    do {
+      return try await source.worker.located(id.message, thread: false, in: source.inbox)
+    } catch MailboxFailure.deviceRevoked {
+      throw await revoke()
+    } catch { return nil }
   }
 
   public struct MoveTarget: Sendable, Hashable {
@@ -685,8 +695,7 @@ public actor SearchCoordinator {
         guard observer != nil, !closed else {
           // Nothing keeps this list current. If the saved message is still as it was offered, a
           // new list runs the command.
-          let saved = try? await source.worker.located(
-            row.id.message, thread: false, in: source.inbox)
+          let saved = try await savedCopy(of: row.id, in: source)
           if let saved, saved.message.unread != offered { return Outcome() }
           throw MailboxFailure.invalidated
         }

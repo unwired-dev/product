@@ -694,7 +694,7 @@ import Observation
       preview: {
         // The list can already show the read state asked for.
         action == .toggleRead && ($0.row(id)?.message.unread != shown || unread ?? shown != shown)
-          ? $0 : $0.previewing(action, of: id, in: view)
+          ? $0 : $0.previewing(action, of: row, in: view)
       }, then: then
     ) { window in
       try await window.apply(

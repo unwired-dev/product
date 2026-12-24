@@ -48,7 +48,7 @@ public struct MailboxProjection: Sendable {
     package var readerRevision: Int? { source.searchRevision }
     fileprivate(set) var source: MailboxWorker.Row
     /// A mail server's match. Only the saved copy of a message can change.
-    package let found: Bool
+    package fileprivate(set) var found: Bool
     public var categories: Set<SystemCategory> { source.categories }
     /// The folder or label this row was listed from, when its view names one.
     package var folder: String? { source.folder ?? source.imap?.folder }
@@ -368,17 +368,22 @@ extension MailboxProjection {
   }
 
   /// This list as a change to one message will leave it, while the device still saves that change.
+  /// `row` is the message when the person chose the change, because the list can lose it meanwhile.
   /// Spam and Not Spam also change the rest of its Thread, as `spamTargets` does.
   package func previewing(
-    _ action: SearchCoordinator.Action, of id: ID, in view: MailboxSelection
+    _ action: SearchCoordinator.Action, of row: Row, in view: MailboxSelection
   ) -> Self {
-    guard let row = row(id), let change = change(action, row, in: view).map(Pending.Change.init)
-    else { return self }
+    guard let change = change(action, row, in: view).map(Pending.Change.init) else { return self }
     let notSpam = action == .restore && removed(row) == .spam
-    guard action == .spam || notSpam else { return previewing(action, change, of: row, in: view) }
+    guard action == .spam || notSpam else {
+      return self.row(row.id).map { previewing(action, change, of: $0, in: view) } ?? self
+    }
     return (rows + online + held).filter {
-      $0.id.thread == id.thread
-        && (notSpam ? removed($0) == .spam && canRestore($0) : canSpam($0))
+      guard $0.id.thread == row.id.thread else { return false }
+      // A mail server's match stands for its saved copy, which the change includes.
+      var saved = $0
+      saved.found = false
+      return notSpam ? removed(saved) == .spam && canRestore(saved) : canSpam(saved)
     }.reduce(self) { $0.previewing(action, change, of: $1, in: view) }
   }
 

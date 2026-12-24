@@ -424,6 +424,40 @@ import Testing
     #expect(!model.actionFailed && model.canUndo)
   }
 
+  // Spam closes the reader, which held the saved copy of a mail server's match or a message outside
+  // the list. The list then loses that copy, but none of the Thread returns during the save.
+  @Test(arguments: [false, true])
+  func spamOfASavedCopyHidesItsThreadDuringTheSave(matched: Bool) async throws {
+    await gmail.groupThreads()
+    await gmail.find(matched ? ["1", "2"] : [])
+    if !matched { await gmail.change(["1"], to: ["INBOX"], event: "labelsRemoved") }
+    let worker = await gmail.worker()
+    try await worker.refresh()
+    let model = InboxModel(workers: [worker])
+    let query = matched ? "timetable" : "is:unread"
+    let observing = Task { await model.observe(profile: "personal", query: query) }
+    defer { observing.cancel() }
+    func listed() -> [String]? {
+      model.snapshot.map { ($0.rows + $0.online).map(\.message.id).sorted() }
+    }
+    let before = matched ? ["1", "2"] : ["2", "3"]
+    try await waitUntil { listed() == before }
+    #expect(await model.reveal("1", thread: false, in: worker.scope, since: model.selections))
+    let row = try #require(model.selected)
+    #expect(model.canSpam(row))
+    let save = await holdSave()
+    defer { save.open() }
+    model.change(.spam, row.id)
+    #expect(listed() == [] && model.selection == nil)
+    await save.entered()
+    // The fixed sleep only shows that the scan after the reader closed brings nothing back.
+    try await Task.sleep(for: .milliseconds(200))
+    #expect(model.saving && listed() == [])
+    await gmail.failCommit()
+    save.open()
+    try await waitUntil { listed() == before && !model.saving && model.actionFailed }
+  }
+
   // A commit can also overtake the search for the saved copy itself.
   @Test func aCommitWhileTheSavedCopyIsFoundKeepsTheArchive() async throws {
     let worker = await gmail.worker()
