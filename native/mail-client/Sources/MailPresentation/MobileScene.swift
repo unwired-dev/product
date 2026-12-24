@@ -271,7 +271,7 @@ struct InboxFilter: Equatable {
 
   /// Whether the open message can go to a folder, Archive or another connection.
   var offersMove: Bool {
-    guard composer == nil, !inbox.saving, !inbox.readOnly, readerMailbox != nil,
+    guard composer == nil, !opening, !inbox.saving, !inbox.readOnly, readerMailbox != nil,
       let row = inbox.selected
     else { return false }
     return movesLocally

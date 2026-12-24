@@ -1121,9 +1121,9 @@ decides for what cannot be customized in a provided control:
   decision is open in [#4655](https://github.com/unwired-dev/product/issues/4655).
 - **Swift iPad More menu:** it opens over More with the system's width and row height, where the
   frames (2551:25951, 2551:26721) hang it below
-  ([#4655](https://github.com/unwired-dev/product/issues/4655)). It leaves out Move to…, which the
-  toolbar has, as [#2867](https://github.com/unwired-dev/product/issues/2867) decides, and its
-  shortcut letter.
+  ([#4655](https://github.com/unwired-dev/product/issues/4655)). It leaves out Move to… and its
+  letter: a More menu lists only what its toolbar lacks, and
+  [#2867](https://github.com/unwired-dev/product/issues/2867) will take the row out of the frames.
 - **Swift account pages:** on iPad, Add a Mailbox fills the window, where the frames draw
   a sheet over the Inbox. The IMAP form adds an incoming Username row, and its iPad
   fields are 36pt high in 44pt rows, so that each is a 44pt target. The footers of the

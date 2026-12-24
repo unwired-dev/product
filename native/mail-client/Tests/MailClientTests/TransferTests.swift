@@ -411,6 +411,8 @@ func mobileMoveShortcutRespectsAvailabilityAndFocus(offersMove: Bool) async thro
 
   inbox.select(id)
   scene.open()
+  // The Draft is still being created: the picker must not open over its composer.
+  #expect(scene.composer == nil && !scene.offersMove)
   try await waitUntil { scene.composer != nil || scene.failure }
   _ = try #require(scene.composer)
   #expect(!scene.offersMove)
