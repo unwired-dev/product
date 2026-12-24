@@ -260,9 +260,12 @@ struct InboxFilter: Equatable {
   /// A later shortcut or a visit to a text field or palette supersedes a pending folder read.
   @ObservationIgnored private var moveRequests = 0
 
+  /// A Draft is open or on its way, which would put its composer under an open picker.
+  private var composing: Bool { composer != nil || opening || undoing }
+
   var moveShortcutTarget: MailboxProjection.ID? {
     guard !retired, !account, !draftList, !editingFilters, !searchFocused, !palette,
-      composer == nil, !opening, !inbox.saving, !inbox.readOnly, readerMailbox != nil
+      !composing, !inbox.saving, !inbox.readOnly, readerMailbox != nil
     else { return nil }
     return inbox.selected?.id
   }
@@ -271,7 +274,7 @@ struct InboxFilter: Equatable {
 
   /// Whether the open message can go to a folder, Archive or another connection.
   var offersMove: Bool {
-    guard composer == nil, !opening, !inbox.saving, !inbox.readOnly, readerMailbox != nil,
+    guard !composing, !inbox.saving, !inbox.readOnly, readerMailbox != nil,
       let row = inbox.selected
     else { return false }
     return movesLocally

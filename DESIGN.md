@@ -1113,12 +1113,16 @@ decides for what cannot be customized in a provided control:
 - **System glass on iPhone and iPad:** toasts, toolbar buttons, the composer's Close,
   the list's Refresh, menus and popovers, such as Message Zoom, keep the system's own
   glass, which Dark draws lighter than the frames' `surface/panel`. Glass the app draws itself takes `material/glass-tint`.
-- **Swift reader toolbar on iPhone and iPad:** the system sets its place and the size of its
-  buttons and symbols; `font`, `imageScale` and extra safe area change neither. On iPad
-  (70:10332, 70:10711) its centre is at y54, where the frames draw it at y68, and its first group is
-  163 × 44pt for 125 × 42pt. On iPhone (2758:445, 2758:513) its centre is at y822 for y812. The
-  folder symbol is 24 × 20pt on both, for 19 × 15pt on iPad and 20 × 16pt on iPhone. The owner's
-  decision is open in [#4655](https://github.com/unwired-dev/product/issues/4655).
+- **Swift reader toolbar on iPhone and iPad:** the system sets its place, the space between its
+  buttons and the size of their symbols; `font`, `imageScale` and extra safe area change none of
+  them. On iPad (70:10332, 70:10711) its centre is at y54, where the frames draw it at y68. Its
+  first group is 163 × 44pt from x744 for 125 × 42pt from x798, so Move to… is centred at x881 for
+  x900. On iPhone (2758:445, 2758:513) its centre is at y822 for y812, and its group is 224 × 48pt
+  from x28 for 188 × 52pt from x16, so Move to… is centred at x113 for x110. The folder symbol is
+  24 × 20pt on both, for 19 × 15pt on iPad and 20 × 16pt on iPhone. The glass draws the
+  `text/primary` tint as about #323232 in Light and #E4E4E4 in Dark. A color set on the symbol
+  itself is exact, but then the system no longer dims a disabled button. The owner's decision is
+  open in [#4655](https://github.com/unwired-dev/product/issues/4655).
 - **Swift iPad More menu:** it opens over More with the system's width and row height, where the
   frames (2551:25951, 2551:26721) hang it below
   ([#4655](https://github.com/unwired-dev/product/issues/4655)). It leaves out Move to… and its

@@ -420,6 +420,31 @@ func mobileMoveShortcutRespectsAvailabilityAndFocus(offersMove: Bool) async thro
   #expect(!scene.palette)
 }
 
+// Undo Send reopens its Draft after a write, so Move waits as it does for a new Draft.
+@Test(.hangLimit) @MainActor func moveWaitsForUndoSend() async throws {
+  let store = IMAPFixture(account: UUID().uuidString)
+  await store.moves(true)
+  let worker = MailboxWorker(mailbox: store, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let vault = DeliveryFixture()
+  let entry = try await vault.admit()
+  let scene = MobileScene(
+    connections: [InboxConnection(address: "pat@example.org", worker: worker) {}],
+    drafts: DraftRepository(vault), outbox: vault.reopen(), catalog: InterfaceCatalog())
+  let inbox = scene.inbox
+  let observing = Task { await inbox.observe(profile: "personal") }
+  defer { observing.cancel() }
+  try await waitUntil { inbox.snapshot?.rows.isEmpty == false }
+  inbox.select(inbox.snapshot?.rows.first?.id)
+  #expect(scene.offersMove && scene.moveShortcutTarget != nil)
+
+  scene.undo = entry
+  scene.undoSend(entry)
+  #expect(scene.composer == nil && !scene.offersMove && scene.moveShortcutTarget == nil)
+  try await waitUntil { scene.composer != nil || scene.failure }
+  #expect(scene.composer != nil && !scene.offersMove)
+}
+
 // Another connection alone does not make a message movable: this server cannot take its own message
 // out, so no other connection's folder is a destination and the reader's button stays disabled.
 @Test(.hangLimit) @MainActor
