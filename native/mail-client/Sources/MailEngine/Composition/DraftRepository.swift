@@ -41,6 +41,9 @@ struct Recovery: Codable {
   }
 
   private var previous: [Draft.ID: Recovery]?
+  // Checkpoints that were discarded or are being discarded. Shared, because the repository that
+  // replaces this one can still read or hold them. Each checkpoint has its own token.
+  private static var discarded = Set<String>()
   private var adopting: Task<Void, Never>?
   private var editors = [WeakEditor]()
   private var readers = [Draft.ID: PendingReads]()
@@ -185,12 +188,8 @@ struct Recovery: Codable {
     } while adopting != nil
   }
 
-  // By account, because the repository that this one replaced may still be discarding a recovery.
-  private static var discarding = [String: Task<Void, any Error>]()
-
   private func readRecovery() async throws {
     guard previous == nil else { return }
-    _ = await Self.discarding[vault.accountID]?.result
     let records = try await records()
     if previous == nil { previous = records }
   }
@@ -243,24 +242,20 @@ struct Recovery: Codable {
   }
 
   public func recovered(profile: String) async throws -> [Draft] {
-    // A Discard keeps its record here until its turn, so read again after each one that started.
-    var waited: Task<Void, any Error>?
-    while true {
-      let drafts = try await offers(profile: profile)
-      guard let pending = Self.discarding[vault.accountID], pending != waited else {
-        return drafts
-      }
-      _ = await pending.result
-      waited = pending
-    }
-  }
-
-  private func offers(profile: String) async throws -> [Draft] {
     try await loadRecovery()
     let document = try await read().document
-    return previous?.values.compactMap { record in
-      recoveryBase(record, in: document, profile: profile) == nil ? nil : record.version
+    return previous?.keys.compactMap { id in
+      guard let record = recovery(of: id),
+        recoveryBase(record, in: document, profile: profile) != nil
+      else { return nil }
+      return record.version
     } ?? []
+  }
+
+  private func recovery(of id: Draft.ID) -> Recovery? {
+    guard let record = previous?[id] else { return nil }
+    if let token = record.token, Self.discarded.contains(token) { return nil }
+    return record
   }
 
   public func open(id: Draft.ID, profile: String, restoring: Bool = false) async throws
@@ -274,7 +269,7 @@ struct Recovery: Codable {
     let value: Draft
     var token: String?
     if restoring {
-      guard let recovery = previous?[id],
+      guard let recovery = recovery(of: id),
         let original = recoveryBase(recovery, in: document, profile: profile)
       else { throw DraftFailure.stale }
       base = original
@@ -286,7 +281,7 @@ struct Recovery: Codable {
         try vault.profile(stored.connection) == profile
       else { throw DraftFailure.stale }
       // A crash between saving and removing a checkpoint may leave a redundant record.
-      if let record = previous?[id] {
+      if let record = recovery(of: id) {
         guard record.version.sameContent(as: stored) else { throw DraftFailure.busy }
         token = record.token
         previous?[id] = nil
@@ -365,7 +360,7 @@ struct Recovery: Codable {
   func journal(_ edit: Draft, base: Draft, profile: String) async throws -> String {
     guard try vault.profile(edit.connection) == profile,
       try vault.profile(base.connection) == profile,
-      previous?[edit.id] == nil
+      recovery(of: edit.id) == nil
     else { throw DraftFailure.stale }
     return try await record(edit, base: base)
   }
@@ -380,27 +375,13 @@ struct Recovery: Codable {
   }
 
   public func discardRecovery(id: Draft.ID, profile: String) async throws {
-    // The first read waits for a pending Discard, so it cannot be part of one.
     try await loadRecovery()
-    let account = vault.accountID
-    let prior = Self.discarding[account]
-    let task = Task {
-      _ = await prior?.result
-      try await removeRecovery(id: id, profile: profile)
-    }
-    Self.discarding[account] = task
-    defer { if Self.discarding[account] == task { Self.discarding[account] = nil } }
-    try await task.value
-  }
-
-  private func removeRecovery(id: Draft.ID, profile: String) async throws {
-    guard try await offers(profile: profile).contains(where: { $0.id == id }) else {
-      throw DraftFailure.stale
-    }
-    guard let record = previous?.removeValue(forKey: id), let token = record.token else {
-      throw DraftFailure.stale
-    }
+    guard let record = recovery(of: id), let token = record.token else { throw DraftFailure.stale }
+    Self.discarded.insert(token)
     do {
+      guard recoveryBase(record, in: try await read().document, profile: profile) != nil else {
+        throw DraftFailure.stale
+      }
       // New Message stores an empty Draft before its first edit, so the recovery held
       // everything. Remove that Draft with the record unless another window still has it.
       if let base = record.base, base.isBlank {
@@ -414,7 +395,7 @@ struct Recovery: Codable {
       }
       try await vault.forget(id: id, token: token)
     } catch {
-      previous?[id] = record
+      Self.discarded.remove(token)
       throw error
     }
   }

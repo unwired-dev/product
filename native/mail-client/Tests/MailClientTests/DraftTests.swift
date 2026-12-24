@@ -612,15 +612,15 @@ func discardedRecoveryKeepsAnEmptyDraftOpenInAnotherWindow(otherProcess: Bool) a
   #expect(window?.closed == false)
 }
 
-// A mailbox change can replace the repository while its recovery is being discarded, and the
-// next one can open another Draft before that finishes.
-@Test @MainActor func discardedRecoveryIsNotOfferedByTheNextRepository() async throws {
+// A mailbox change can replace the repository while its recovery is being discarded, after the
+// next one has read the same checkpoint.
+@Test(arguments: [false, true]) @MainActor
+func discardedRecoveryIsNotOfferedByTheNextRepository(failing: Bool) async throws {
   let vault = DraftFixture()
   let author = DraftRepository(vault, automaticSync: false)
   var saved = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
   saved.subject = "Saved"
-  let other = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
-  for draft in [saved, other] { _ = try await author.create(draft, profile: "personal") }
+  _ = try await author.create(saved, profile: "personal")
   let editor = try await author.open(id: saved.id, profile: "personal")
   var edit = saved
   edit.subject = "Unsaved"
@@ -628,50 +628,24 @@ func discardedRecoveryKeepsAnEmptyDraftOpenInAnotherWindow(otherProcess: Bool) a
   try await editor.checkpoint()
   let retired = DraftRepository(vault, automaticSync: false)
   let next = DraftRepository(vault, automaticSync: false)
-  var opened: Task<DraftSession, any Error>?
   vault.beforeForget = {
-    opened = Task { try await next.open(id: other.id, profile: "personal") }
-    // Hold the Discard open long enough for a read that does not wait for it.
-    for _ in 0..<100 { await Task.yield() }
+    #expect(try await next.recovered(profile: "personal").isEmpty)
+    if failing { throw DraftFailure.unavailable }
   }
-  try await retired.discardRecovery(id: saved.id, profile: "personal")
-  _ = try await #require(opened).value
-  #expect(try await next.recovered(profile: "personal").isEmpty)
-}
-
-@Test @MainActor func queuedRecoveryDiscardIsNotOffered() async throws {
-  let vault = DraftFixture()
-  let author = DraftRepository(vault, automaticSync: false)
-  var drafts = [Draft]()
-  for subject in ["First", "Second"] {
-    var draft = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
-    draft.subject = subject
-    _ = try await author.create(draft, profile: "personal")
-    let editor = try await author.open(id: draft.id, profile: "personal")
-    draft.subject += " edited"
-    try editor.edit(draft)
-    try await editor.checkpoint()
-    drafts.append(draft)
+  do {
+    try await retired.discardRecovery(id: saved.id, profile: "personal")
+    #expect(!failing)
+  } catch { #expect(failing) }
+  for repository in [retired, next] {
+    #expect(
+      try await repository.recovered(profile: "personal").map(\.subject)
+        == (failing ? ["Unsaved"] : []))
   }
-  let repository = DraftRepository(vault, automaticSync: false)
-  #expect(try await repository.recovered(profile: "personal").count == 2)
-  var queued: Task<Void, any Error>?
-  var offered = [Task<[Draft], any Error>]()
-  vault.beforeForget = {
-    // Ask before and after the second Discard starts to wait for this one.
-    offered.append(Task { try await repository.recovered(profile: "personal") })
-    for _ in 0..<100 { await Task.yield() }
-    queued = Task { try await repository.discardRecovery(id: drafts[1].id, profile: "personal") }
-    await Task.yield()
-    offered.append(Task { try await repository.recovered(profile: "personal") })
-    for _ in 0..<100 { await Task.yield() }
-    // Hold the second Discard before it takes its record.
-    vault.beforeRead = { for _ in 0..<100 { await Task.yield() } }
-  }
-  try await repository.discardRecovery(id: drafts[0].id, profile: "personal")
-  try await #require(queued).value
-  #expect(offered.count == 2)
-  for answer in offered { #expect(try await answer.value.isEmpty) }
+  guard !failing else { return }
+  // The discarded checkpoint does not block new edits either.
+  let window = try await next.open(id: saved.id, profile: "personal")
+  try window.edit(edit)
+  try await window.checkpoint()
 }
 
 @Test @MainActor func discardedRecoveryKeepsAnotherDevicesVersion() async throws {
