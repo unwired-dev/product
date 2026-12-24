@@ -322,13 +322,7 @@ extension ComposerModel.Problem {
 
     private func reviewChanged() {
       guard let review else { return }
-      switch review.phase {
-      case .working, .prompt: break
-      case .preview:
-        AccessibilityNotification.Announcement(review.marker(catalog)).post()
-      default:
-        AccessibilityNotification.Announcement(review.message(catalog)).post()
-      }
+      review.announce(catalog)
       if review.phase != .dropped { scroll.scrollTo(edge: .top) }
     }
 

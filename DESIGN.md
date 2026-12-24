@@ -862,7 +862,10 @@ form accessories, keyboards, status bar).
   and recovery. The language chooser stays available during translation and
   after an unsupported pair. The whole preview scrolls with the Draft. Actions
   follow the last line and stack when they no longer fit. Acceptance replaces
-  the card with a neutral Undo notice. The Mac keeps its rimmed Translate panel.
+  the card with a neutral Undo notice. The Swift composer
+  on the Mac puts every request, translation included, on the Mac card above
+  ([#4439](https://github.com/unwired-dev/product/issues/4439)). The React Native
+  Mac app keeps its rimmed Translate panel.
   With an expanded iPad reply, or the iPhone sheet with the keyboard hidden, the card
   sits in the composer chrome the
   [#3258 frames](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=2832-2)
@@ -1198,6 +1201,17 @@ decides for what cannot be customized in a provided control:
   pointer. **Manage Sending Identities…** and its separator are left out until
   [#4430](https://github.com/unwired-dev/product/issues/4430) adds the Mac Settings page
   they open. The text colors, width, rows, check and place below From follow the frames.
+- **Swift Mac Writing tools:** AppKit draws the menu (297:46536, 297:46752) and its
+  **Translate To** submenu (518:63681, 518:63769). Its symbols are about 11pt instead of 14pt
+  and take the menu's text color, its text starts 5pt further right, and its glass takes its
+  color from what is behind it, as in the From menu above. AppKit also insets the separators
+  4pt more on each side and the highlighted row 5pt, with its arrow 10pt further from the
+  menu's edge. The submenu opens to the right
+  when the screen has room, where the frames open it to the left. **Translate To** is dimmed while no
+  text is selected. The rows, width and place below the button follow the frames. The
+  Generate a Draft popover (297:46968, 297:47139) has the system's edge and shadow, shows
+  **Generate** dimmed until the prompt has text and offers no prompt history
+  ([#4439](https://github.com/unwired-dev/product/issues/4439)).
 - **Swift Mac Settings pop-ups:** the system pop-up draws its value in the regular weight
   directly beside its up-down chevron, where the Settings frames (33:5246, 34:6366) draw
   it in Medium, 12pt before the disc. SwiftUI's pop-up ignores both settings, and the
@@ -1210,6 +1224,9 @@ decides for what cannot be customized in a provided control:
   The format bar draws its text mark and list symbols at one size in their natural
   proportions, so Bold is about 2pt shorter, and Italic about 2pt narrower and shorter,
   than the frames, which fit each symbol to a 16pt box.
+  The frames draw the Link control at full strength with nothing selected; the app dims
+  it while it is unavailable, as [Drafts](docs/drafts.md#composing) describes
+  ([#4653](https://github.com/unwired-dev/product/issues/4653)).
   While its menu is open, the system dims the Text Style control, and the selected text
   behind the Link Editor has the system's inactive selection color. The Dark Link Editor
   frame still draws the Command Input expanded; the app follows its Light sibling and

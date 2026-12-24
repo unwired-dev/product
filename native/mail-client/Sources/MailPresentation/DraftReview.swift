@@ -1,99 +1,158 @@
-#if os(iOS)
-  import MailDomain
-  import MailEngine
-  import SwiftUI
+import MailDomain
+import MailEngine
+import SwiftUI
 
-  extension AssistanceSession.Review {
-    var translates: Bool {
-      if case .translation = kind { return true }
-      return false
+extension AssistanceSession.Review {
+  var translates: Bool {
+    if case .translation = kind { return true }
+    return false
+  }
+
+  func marker(_ catalog: InterfaceCatalog) -> String {
+    let name: String
+    switch kind {
+    case .edit(let tool): name = catalog.text("assistance." + tool.rawValue + "Marker")
+    case .generate: name = catalog.text("assistance.generateMarker")
+    case .reply: name = catalog.text("assistance.replyMarker")
+    case .translation:
+      guard let target else { return catalog.text("translation.target") }
+      name = catalog.text("translation.title", values: ["language": target.name])
     }
+    return catalog.text("common.onDeviceMarker", values: ["kind": name])
+  }
 
-    func marker(_ catalog: InterfaceCatalog) -> String {
-      let name: String
+  func message(_ catalog: InterfaceCatalog) -> String {
+    switch phase {
+    case .prompt: return catalog.text("assistance.generatePromptTitle")
+    case .choosing:
+      return catalog.text(languages.isEmpty ? "translation.noLanguages" : "translation.target")
+    case .working:
       switch kind {
-      case .edit(let tool): name = catalog.text("assistance." + tool.rawValue + "Marker")
-      case .generate: name = catalog.text("assistance.generateMarker")
-      case .reply: name = catalog.text("assistance.replyMarker")
-      case .translation:
-        guard let target else { return catalog.text("translation.target") }
-        name = catalog.text("translation.title", values: ["language": target.name])
-      }
-      return catalog.text("common.onDeviceMarker", values: ["kind": name])
-    }
-
-    func message(_ catalog: InterfaceCatalog) -> String {
-      switch phase {
-      case .prompt: return catalog.text("assistance.generatePromptTitle")
-      case .choosing:
-        return catalog.text(languages.isEmpty ? "translation.noLanguages" : "translation.target")
-      case .working:
-        switch kind {
+      #if os(macOS)
+        case .edit(.proofread), .edit(.paragraphs): return catalog.text("assistance.generating")
+        case .edit: return catalog.text("assistance.rewriting_mac")
+      #else
         case .edit:
           return catalog.text(
             UIDevice.current.userInterfaceIdiom == .pad
               ? "assistance.rewriting_ipad" : "assistance.rewriting_iphone")
-        case .translation:
-          return catalog.text(target == nil ? "translation.loading" : "translation.translating")
-        default: return catalog.text("assistance.generating")
-        }
-      case .dropped: return catalog.text("assistance.dropped")
-      case .applied:
-        return switch kind {
-        case .edit: catalog.text("assistance.rewriteApplied")
-        case .generate: catalog.text("assistance.generateApplied")
-        case .reply: catalog.text("assistance.replyApplied")
-        case .translation: catalog.text("assistance.translationApplied")
-        }
-      case .failed(let reason):
-        return catalog.text(failureKey(reason))
-      case .preview(let preview):
-        return preview.text
+      #endif
+      case .translation:
+        return catalog.text(target == nil ? "translation.loading" : "translation.translating")
+      default: return catalog.text("assistance.generating")
       }
-    }
-
-    private func failureKey(_ reason: AssistanceFailure) -> String {
-      if case .translation(let body) = kind {
-        switch reason {
-        case .notInstalled, .unsupportedPair, .sameLanguage, .unidentified:
-          return "translation." + reason.rawValue
-        case .tooLong: return "translation.selectionTooLong"
-        case .image: return body ? "translation.bodyHasImage" : "translation.selectionHasImage"
-        default: return target == nil ? "translation.languagesFailed" : "translation.failed"
-        }
+    case .dropped: return catalog.text("assistance.dropped")
+    case .applied:
+      return switch kind {
+      case .edit: catalog.text("assistance.rewriteApplied")
+      case .generate: catalog.text("assistance.generateApplied")
+      case .reply: catalog.text("assistance.replyApplied")
+      case .translation: catalog.text("assistance.translationApplied")
       }
-      switch reason {
-      case .ineligible, .disabled, .notReady, .locale, .language, .refused:
-        return "assistance." + reason.rawValue
-      case .clarification: return "assistance.clarifyDraft"
-      case .empty: return kind == .reply ? "assistance.replyNoContext" : "assistance.failed"
-      case .image, .tooLong:
-        let suffix = reason == .image ? "HasImage" : "TooLong"
-        switch kind {
-        case .edit(let tool): return "assistance." + tool.rawValue + suffix
-        case .generate:
-          return reason == .tooLong ? "assistance.generateTooLong" : "assistance.failed"
-        case .reply: return "assistance.reply" + suffix
-        case .translation: return "translation.failed"
-        }
-      default: return "assistance.failed"
-      }
-    }
-
-    var acceptKey: String {
-      switch kind {
-      case .edit:
-        if case .preview(let preview) = phase, preview.details?.changes.isEmpty == false {
-          return "assistance.replaceWithChanges"
-        }
-        return "assistance.replace"
-      case .generate: return "assistance.insert"
-      case .reply: return "assistance.useReply"
-      case .translation(let body): return body ? "translation.replaceBody" : "translation.replace"
-      }
+    case .failed(let reason):
+      return catalog.text(failureKey(reason))
+    case .preview(let preview):
+      return preview.text
     }
   }
 
+  private func failureKey(_ reason: AssistanceFailure) -> String {
+    if case .translation(let body) = kind {
+      switch reason {
+      case .notInstalled, .unsupportedPair, .sameLanguage, .unidentified:
+        return "translation." + reason.rawValue
+      case .tooLong: return "translation.selectionTooLong"
+      case .image: return body ? "translation.bodyHasImage" : "translation.selectionHasImage"
+      default: return target == nil ? "translation.languagesFailed" : "translation.failed"
+      }
+    }
+    switch reason {
+    case .ineligible, .disabled, .notReady, .locale, .language, .refused:
+      return "assistance." + reason.rawValue
+    case .clarification:
+      #if os(macOS)
+        return "assistance.clarification"
+      #else
+        return "assistance.clarifyDraft"
+      #endif
+    case .empty: return kind == .reply ? "assistance.replyNoContext" : "assistance.failed"
+    case .image, .tooLong:
+      let suffix = reason == .image ? "HasImage" : "TooLong"
+      switch kind {
+      case .edit(let tool): return "assistance." + tool.rawValue + suffix
+      case .generate:
+        return reason == .tooLong ? "assistance.generateTooLong" : "assistance.failed"
+      case .reply: return "assistance.reply" + suffix
+      case .translation: return "translation.failed"
+      }
+    default: return "assistance.failed"
+    }
+  }
+
+  var acceptKey: String {
+    switch kind {
+    case .edit:
+      if case .preview(let preview) = phase, preview.details?.changes.isEmpty == false {
+        return "assistance.replaceWithChanges"
+      }
+      return "assistance.replace"
+    case .generate: return "assistance.insert"
+    case .reply: return "assistance.useReply"
+    case .translation(let body): return body ? "translation.replaceBody" : "translation.replace"
+    }
+  }
+
+  /// What VoiceOver hears when this review replaces the one before it.
+  func announcement(_ catalog: InterfaceCatalog) -> String? {
+    switch phase {
+    case .working, .prompt: return nil
+    case .preview(let preview):
+      #if os(macOS)
+        let title =
+          switch kind {
+          case .edit(let tool): catalog.text("assistance." + tool.rawValue + "Title")
+          case .generate: catalog.text("assistance.generateTitle")
+          case .reply: catalog.text("assistance.replyTitle")
+          case .translation:
+            catalog.text("translation.title", values: ["language": target?.name ?? ""])
+          }
+        let changes = preview.details?.changes.count ?? 0
+        guard changes > 0 else {
+          return catalog.text(
+            "assistance.announcement", values: ["title": title, "text": preview.text])
+        }
+        let warning = catalog.text("assistance.detailsDiffer", count: changes)
+        return catalog.text(
+          "assistance.announcementWithWarning",
+          values: ["title": title, "text": preview.text, "warning": warning])
+      #else
+        return marker(catalog)
+      #endif
+    default: return message(catalog)
+    }
+  }
+
+  func announce(_ catalog: InterfaceCatalog) {
+    guard let announcement = announcement(catalog) else { return }
+    var text = AttributedString(announcement)
+    #if os(macOS)
+      // A result waits for current speech.
+      if case .preview = phase { text.accessibilitySpeechAnnouncementPriority = .low }
+    #endif
+    AccessibilityNotification.Announcement(text).post()
+  }
+
+  func disclaimer(_ preview: AssistanceSession.Preview, catalog: InterfaceCatalog) -> String? {
+    guard let source = preview.source, let target else { return nil }
+    let name =
+      languages.first { $0.code == source }?.name
+      ?? catalog.locale.localizedString(forIdentifier: source) ?? source
+    return catalog.text(
+      "translation.disclaimer", values: ["source": name, "target": target.name])
+  }
+}
+
+#if os(iOS)
   extension DynamicTypeSize {
     /// The accessibility frames specify the marker and actions relative to 28pt body text.
     var reviewScale: CGFloat {
@@ -248,15 +307,8 @@
             Text(catalog.text("assistance.omitted")).font(.footnote).foregroundStyle(
               colors.secondary)
           }
-          if let source = preview.source, let target = review.target {
-            let name =
-              review.languages.first { $0.code == source }?.name
-              ?? catalog.locale.localizedString(forIdentifier: source) ?? source
-            ReviewNote(
-              symbol: "info.circle",
-              text: catalog.text(
-                "translation.disclaimer",
-                values: ["source": name, "target": target.name]), regular: regular)
+          if let text = review.disclaimer(preview, catalog: catalog) {
+            ReviewNote(symbol: "info.circle", text: text, regular: regular)
           }
         }
       }

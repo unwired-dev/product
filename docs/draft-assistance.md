@@ -249,7 +249,9 @@ undoable edit and leaves Send to the person writing the message.
   on iPhone and iPad the clarification reads “Draft unchanged. Clarify the
   original text, then try again.” **Edit Draft** restores editor focus without
   another request or an Undo entry. **Close** dismisses the card
-  ([#4037](https://github.com/unwired-dev/product/issues/4037)).
+  ([#4037](https://github.com/unwired-dev/product/issues/4037)). On the Mac it
+  keeps the text above with **Try Again** and **Close**, as the W3 frames draw it
+  ([#4439](https://github.com/unwired-dev/product/issues/4439)).
 - Send closes any assistance preview and cancels its pending request. Rewrite and
   Suggest Reply wait while Send is pending and become available again if it is refused.
 - When the model cannot run, the Draft is unchanged and the panel says why, with

@@ -394,9 +394,13 @@
   }
 
   /// Fills each line as the frames do. `Text` moves a word down rather than leave one alone.
-  private struct FilledText: NSViewRepresentable {
+  struct FilledText: NSViewRepresentable {
     let text: String
     let color: Color
+    var font = NSFont.preferredFont(forTextStyle: .title3)
+    var spacing: CGFloat = 4
+    /// Zero keeps the font's own.
+    var lineHeight: CGFloat = 0
 
     final class Canvas: NSView {
       var text = NSAttributedString() { didSet { needsDisplay = true } }
@@ -413,11 +417,12 @@
     func updateNSView(_ view: Canvas, context: Context) {
       let paragraph = NSMutableParagraphStyle()
       paragraph.lineBreakStrategy = []
-      paragraph.lineSpacing = 4
+      paragraph.lineSpacing = spacing
+      paragraph.maximumLineHeight = lineHeight
       view.text = NSAttributedString(
         string: text,
         attributes: [
-          .font: NSFont.preferredFont(forTextStyle: .title3), .foregroundColor: NSColor(color),
+          .font: font, .foregroundColor: NSColor(color),
           .paragraphStyle: paragraph,
         ])
     }

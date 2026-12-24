@@ -54,7 +54,8 @@ fallback and nothing is downloaded by the app.
   selected. It captures the selection without list markers and opens a review
   panel. On Mac, the format bar's **Writing tools** menu has a **Translate To**
   submenu of the same languages, enabled while body text is selected. Choosing
-  one captures the selection and starts that translation. The Draft is unchanged
+  one captures the selection and starts that translation. The Swift composer on
+  the Mac shows it on the same tinted card as its other Writing tools. The Draft is unchanged
   until **Replace Selection**, which replaces exactly the captured selection
   as one edit that one **Undo** reverts. In the Swift composer on iPhone and
   iPad the language chooser stays on the tinted card
