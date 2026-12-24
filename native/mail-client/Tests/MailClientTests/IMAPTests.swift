@@ -96,6 +96,8 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
   private var found: Int?
   private(set) var searched = [(folder: String, below: UInt32?)]()
   func find(_ count: Int) { found = count }
+  private var trashed: String?
+  func trash(_ folder: String) { trashed = folder }
   private var findsNothing = false
   func findNothing() { findsNothing = true }
 
@@ -240,7 +242,12 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
         folders[1]["name"] = "Renamed \(number)"
       }
       if archiveRemoved { folders.remove(at: 1) }
-      if found != nil { folders += (1...50).map { ["name": "Extra \($0)", "attributes": []] } }
+      if found != nil {
+        for number in 1...50 {
+          let name = "Extra \(number)"
+          folders.append(["name": name, "attributes": name == trashed ? ["\\Trash"] : []])
+        }
+      }
       if skipped {
         folders.remove(at: 1)
         return try json(["folders": folders, "skippable": ["s%v*D"]])

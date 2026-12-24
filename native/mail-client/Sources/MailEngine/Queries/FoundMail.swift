@@ -21,9 +21,11 @@ extension MailboxWorker {
     /// Where the server's next page starts.
     enum Next: Sendable { case link(String), folders([IMAPReader.Unread]) }
     private(set) var next: Next?
+    /// The links that led to the pages here.
+    private(set) var links = Set<String>()
     private(set) var pages = 1
-    // The server ended the search without its last matches, or left a folder out.
-    private var cut: Bool
+    /// The server ended the search without its last matches, or left a folder out.
+    private(set) var cut: Bool
     /// Whether the server has more matches than it sent.
     var limited: Bool { next != nil || cut }
     /// The last commit this answer follows.
@@ -58,6 +60,7 @@ extension MailboxWorker {
       matches += page.matches.filter { !known.contains($0.message.id) }
       imap += page.imap.filter { !known.contains($0.match.id) }
       folders = page.folders
+      if case .link(let link) = next { links.insert(link) }
       next = page.next
       pages += 1
       cut = cut || page.cut

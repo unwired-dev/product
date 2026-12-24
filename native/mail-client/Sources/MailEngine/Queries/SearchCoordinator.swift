@@ -32,7 +32,9 @@ public actor SearchCoordinator {
     case observePeers
     case peer(MailboxProjection.Coverage, openFailed: Bool = false)
     case older(MailboxProjection.Page)
-    case answered(MailboxScope, UUID, Result<MailboxWorker.Found, MailboxFailure>)
+    // The failure is that of a later page, after those found.
+    case answered(
+      MailboxScope, UUID, Result<(MailboxWorker.Found, MailboxFailure?), MailboxFailure>)
     case searchAgain, searchMore
     case pins
   }
@@ -212,17 +214,24 @@ public actor SearchCoordinator {
   private func send(_ query: String, to source: Source, id: UUID) {
     let scope = source.worker.scope
     guard let answer = answers[scope], answer.id == id else { return }
-    let next = answer.page == nil ? nil : answer.found?.next
+    let earlier = answer.page == nil ? nil : answer.found
     // A server asked again sends as many pages as it had, so that their matches stay.
-    let pages = next == nil ? answer.found?.pages ?? 1 : 1
+    let pages = earlier == nil ? answer.found?.pages ?? 1 : 1
     Task {
-      let result: Result<MailboxWorker.Found, MailboxFailure>
+      let result: Result<(MailboxWorker.Found, MailboxFailure?), MailboxFailure>
       do {
-        var found = try await source.worker.find(query, after: next, in: source.inbox)
-        while found.pages < pages, let next = found.next {
-          found.append(try await source.worker.find(query, after: next, in: source.inbox))
+        var found = try await source.worker.find(query, after: earlier, in: source.inbox)
+        var failure: MailboxFailure?
+        while failure == nil, found.pages < pages, found.next != nil {
+          do {
+            found.append(try await source.worker.find(query, after: found, in: source.inbox))
+          } catch MailboxFailure.deviceRevoked {
+            throw MailboxFailure.deviceRevoked
+          } catch {
+            failure = error as? MailboxFailure ?? .unavailable
+          }
         }
-        result = .success(found)
+        result = .success((found, failure))
       } catch MailboxFailure.deviceRevoked {
         // This also closes the account's other windows, even when this search has ended.
         _ = await revoke()
@@ -981,7 +990,7 @@ extension SearchCoordinator {
         case .answered(let scope, let id, let result):
           guard var answer = answers[scope], answer.id == id else { continue }
           switch result {
-          case .success(var found):
+          case .success((var found, let failure)):
             reload = []
             if answer.page != nil, var earlier = answer.found {
               earlier.append(found)
@@ -991,6 +1000,7 @@ extension SearchCoordinator {
               answer.bodiesChanged = true
             } else {
               answer.current = true
+              answer.page = failure.map(MailboxProjection.Server.failed)
               answer.revision = -1
             }
             found.keepPlaces(&places[scope, default: [:]], in: answer.view)
@@ -1109,6 +1119,7 @@ extension SearchCoordinator {
             if let answer {
               next.coverage[index].server = answer.page ?? answer.server
               next.coverage[index].hasNextMatches = answer.current && answer.found?.next != nil
+              next.coverage[index].cut = answer.current && answer.found?.cut == true
             }
             let unreadOnly =
               filter?.gmailRequiresUnread == true && sources[scope]?.worker.provider == "gmail"

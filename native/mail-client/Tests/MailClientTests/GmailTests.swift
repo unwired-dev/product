@@ -262,14 +262,16 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
   /// The searches sent here, as Gmail received them.
   private(set) var searches = [String]()
   private(set) var searchTokens = [String?]()
-  private var searchFailure: MailboxFailure?
-  func failSearch(_ failure: MailboxFailure?) { searchFailure = failure }
+  private var searchFailure: MailboxFailure?, failsFirstPage = true
+  func failSearch(_ failure: MailboxFailure?, firstPage: Bool = true) {
+    (searchFailure, failsFirstPage) = (failure, firstPage)
+  }
   // By default Gmail finds every message and offers another page.
   private var matches: (ids: [String], more: Bool)?
   func find(_ ids: [String], more: Bool = false) { matches = (ids, more) }
   // The page after `matches`.
-  private var nextMatches = [String]()
-  func findNext(_ ids: [String]) { nextMatches = ids }
+  private var nextMatches: (ids: [String], token: String?) = ([], nil)
+  func findNext(_ ids: [String], then token: String? = nil) { nextMatches = (ids, token) }
 
   private var onReply: (@Sendable () async -> Void)?
   func beforeReply(_ action: @Sendable @escaping () async -> Void) { onReply = action }
@@ -333,13 +335,13 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
           || ["invoice", "is:unread"].contains(text.trimmingCharacters(in: .whitespaces))
       else { throw .invalidated }
       // Failing, or finding other mail, is decided when the request arrives.
-      let failure = searchFailure
-      let matches = token == nil ? matches : (nextMatches, false)
+      let failure = failsFirstPage || token != nil ? searchFailure : nil
+      let matches = token == nil ? matches.map { ($0.ids, $0.more ? "more" : nil) } : nextMatches
       await onSearch?()
       if let failure { throw failure }
       if let matches {
-        var reply: [String: Any] = ["messages": matches.ids.map { ["id": $0] }]
-        if matches.more { reply["nextPageToken"] = "more" }
+        var reply: [String: Any] = ["messages": matches.0.map { ["id": $0] }]
+        reply["nextPageToken"] = matches.1
         return json(reply)
       }
       return json(["messages": labels.keys.map { ["id": $0] }, "nextPageToken": "more"])

@@ -291,9 +291,7 @@ struct GmailReader: Sendable {
     let listing: Listing = try decode(
       await transport.request(.search(query, pageToken: token)))
     let ids = listing.messages ?? []
-    guard ids.count <= 50,
-      listing.nextPageToken == nil || listing.nextPageToken != token && listing.nextPageToken != ""
-    else { throw MailboxFailure.unavailable }
+    guard ids.count <= 50 else { throw MailboxFailure.unavailable }
     let rows = try await fetch(Set(ids.map(\.id)))
     return (rows.filter { $0.inView("ALL_MAIL") }, listing.nextPageToken)
   }

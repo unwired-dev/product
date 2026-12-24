@@ -104,6 +104,8 @@ public struct MailboxProjection: Sendable {
     /// Whether the server can be asked for the matches after those it sent, also when it was asked
     /// and failed.
     package internal(set) var hasNextMatches = false
+    /// Whether the search ended early, or left out a folder that the server no longer selects.
+    package internal(set) var cut = false
     public internal(set) var cacheOnly = true
     public internal(set) var paused = false
     public internal(set) var refreshing = false

@@ -1411,6 +1411,7 @@
       "failed": "The mail server search didn’t finish. Mail saved on this device is still shown. Choose Try Again to search again."
     },
     "foldersLimited": "Some folders or older matches were not searched. The search covers the newest 50 matches in each of up to 50 folders including the Inbox, without Trash and Spam.",
+    "foldersSkipped": "Some folders could not be searched.",
     "placeholder": "Search",
     "clear": "Clear Search",
     "close": "Close Search",

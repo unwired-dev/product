@@ -643,7 +643,8 @@ that ended its answer early without a next page while none of that mailbox's mai
 `searchMore`, behind **More from Mail Servers**, asks each server with another page for it, one
 request at a time per mailbox. The new matches join that server's answer, and a failed page keeps the
 answer and its place, so `searchMore` asks for that page again while `searchAgain` starts from the
-first page. A server that is asked again for another reason sends as many pages as it had
+first page. A server that is asked again for another reason sends as many pages as it had, and one of
+them that fails leaves those before it
 ([#4574](https://github.com/unwired-dev/product/issues/4574)). `observe`
 asks a server again when its answer can have missed a change: the mailbox replaced its expired
 history, folded its saved changes, or changed before its first page of history downloaded. The

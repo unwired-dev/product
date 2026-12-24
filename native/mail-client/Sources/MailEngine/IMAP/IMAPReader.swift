@@ -333,11 +333,12 @@ struct IMAPReader: Sendable {
     }
     return try await session { session in
       let live = try await session.listing().folders
-      let folders =
-        page
-        ?? live.resolving(transport.imapChoices)
+      let searched = live.resolving(transport.imapChoices)
         .filter { $0.selectable && Set($0.roles).isDisjoint(with: ["junk", "trash"]) }
         .sorted { $0.priority < $1.priority }.map { Unread(folder: $0.name) }
+      // A folder can become Junk or Trash between two pages.
+      let left = Set(live.map(\.name)).subtracting(searched.map(\.folder))
+      let folders = page?.filter { !left.contains($0.folder) } ?? searched
       var rows = [IMAPState.Message]()
       var next = Array(folders.dropFirst(50))
       var skipped = false

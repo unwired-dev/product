@@ -76,10 +76,10 @@ struct SearchStatus {
           searching = true
           continue
         }
+      // An IMAP server left out a folder. Other servers end with their oldest matches.
+      case (nil, .limited) where status.cut && connection?.workers.first?.provider == "imap":
+        reason = "foldersSkipped"
       case (nil, .limited) where status.hasNextMatches: continue
-      // The note describes IMAP's folders. Other servers list their newest matches first.
-      case (nil, .limited) where connection?.workers.first?.provider == "imap":
-        reason = "foldersLimited"
       // Its newest matches have all gone, so older ones are still to be asked for.
       case (nil, .limited) where !shown.contains(status.scope): reason = "unavailable.failed"
       case (nil, .limited):
@@ -94,7 +94,7 @@ struct SearchStatus {
         }
         reason = sync == .refused ? "unavailable.authentication" : "unavailable.offline"
       }
-      if reason != "foldersLimited" { canRetry = true }
+      if reason != "foldersSkipped" { canRetry = true }
       let text = catalog.text("search." + reason)
       notes.append(
         Note(
