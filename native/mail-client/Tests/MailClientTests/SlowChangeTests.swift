@@ -458,6 +458,50 @@ import Testing
     try await waitUntil { listed() == before && !model.saving && model.actionFailed }
   }
 
+  // Only its open reader keeps a read message in an unread search, or shows one from outside the
+  // list. The reader closes at once, but a failed save still returns the message.
+  @Test(arguments: [false, true], [false, true])
+  func aFailedSaveReturnsWhatOnlyItsReaderShowed(outside: Bool, leaving: Bool) async throws {
+    if outside { await gmail.change(["1"], to: ["INBOX"], event: "labelsRemoved") }
+    await gmail.find([])
+    let worker = await gmail.worker()
+    try await worker.refresh()
+    let model = InboxModel(workers: [worker])
+    let observing = Task { await model.observe(profile: "personal", query: "is:unread") }
+    defer { observing.cancel() }
+    try await waitUntil { ids(model) == (outside ? ["3", "2"] : ["3", "2", "1"]) }
+    if outside {
+      #expect(await model.reveal("1", thread: false, in: worker.scope, since: model.selections))
+    } else {
+      let row = try row("1", in: model)
+      model.select(row.id)
+      model.change(.toggleRead, row.id)
+      try await waitUntil { await gmail.effects == 1 && model.snapshot?.pending == 0 }
+      try await waitUntil { model.canArchive && ids(model) == ["3", "2", "1"] }
+    }
+    let shown = try #require(model.selection)
+    let save = await holdSave()
+    defer { save.open() }
+    model.archive()
+    #expect(model.selection == nil && ids(model) == ["3", "2"])
+    await save.entered()
+    // The fixed sleep gives a scan after the reader closed the time to drop the message.
+    try await Task.sleep(for: .milliseconds(200))
+    let other = try row("2", in: model).id
+    if leaving { model.select(other) }
+    await gmail.failCommit()
+    save.open()
+    try await waitUntil { !model.saving && model.actionFailed }
+    if leaving {
+      #expect(model.selection == other)
+      try await waitUntil { ids(model) == ["3", "2"] }
+    } else {
+      #expect(model.selection == shown && model.canArchive)
+      #expect(ids(model) == (outside ? ["3", "2"] : ["3", "2", "1"]))
+      try await waitUntil { model.body != nil }
+    }
+  }
+
   // Archive's own search can list an Inbox message that only the mail server matched. It is listed
   // where the search found it, so it leaves with the Inbox although Archive now holds it.
   @Test func aMatchLeavesThePlaceWhereItWasFoundAtOnce() async throws {

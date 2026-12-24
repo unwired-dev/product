@@ -197,6 +197,14 @@ import Observation
     var marking = false
     var ended = false
   }
+  // The message whose reader closed with a change that this device still saves. The list keeps it,
+  // because a failed save opens it again unless the person opened another message meanwhile.
+  private struct Leaving {
+    let id: MailboxProjection.ID
+    let settled: Bool
+    var returns = true
+  }
+  private var leaving: Leaving?
   // A person's change waits for the automatic read, whose commits would otherwise make it stale.
   private var reading: Task<Void, Never>?
   // Scoped to the selected message's own mailbox, so All Inboxes uses that mailbox's Profile.
@@ -344,7 +352,7 @@ import Observation
       try await coordinator.observe(
         view, pins: pins, query: query, initialPages: initialPages,
         observeOthers: observeOthers || observeRecovery, automatic: automatic,
-        openResult: { [weak self] in self?.selection }
+        openResult: { [weak self] in self?.selection ?? self?.leaving?.id }
       ) { [weak self] value, _ in
         guard let self, window === coordinator else { return }
         let previous = selected
@@ -393,6 +401,7 @@ import Observation
 
   private func reset() {
     settled = settledReader
+    leaving = nil
     window = nil
     select(nil)
     published = nil
@@ -406,9 +415,21 @@ import Observation
 
   private func showPublished() { snapshot = published.map { preview?($0) ?? $0 } }
 
-  private func endPreview() {
+  private func endPreview(saved: Bool) {
     preview = nil
     showPublished()
+    guard let window, let leaving else { return }
+    self.leaving = nil
+    if !saved && leaving.returns {
+      select(leaving.id)
+      // The message returned. It was not opened again.
+      if leaving.settled { endOpening() }
+    } else {
+      Task {
+        await window.release(leaving.id)
+        await window.recheckBodies(in: leaving.id.thread.scope)
+      }
+    }
   }
 
   /// Opens a message the list does not show from its connection's saved mail, unless the
@@ -433,8 +454,9 @@ import Observation
 
   func select(_ id: MailboxProjection.ID?) {
     selections += 1
+    if id != nil { leaving?.returns = false }
     // A held message may since have joined the list. Releasing a message not held does nothing.
-    if let window, let previous = selection, previous != id {
+    if let window, let previous = selection, previous != id, previous != leaving?.id {
       Task { await window.release(previous) }
     }
     if let window, let query = loadedQuery, !query.isEmpty {
@@ -760,7 +782,10 @@ import Observation
     self.preview = preview
     showPublished()
     // The reader of a message that leaves the list closes with it.
-    if selection != nil && selected == nil { select(nil) }
+    if let selection, selected == nil {
+      leaving = Leaving(id: selection, settled: settledReader == selection)
+      select(nil)
+    }
     let automatic = reading
     Task {
       await automatic?.value
@@ -775,12 +800,12 @@ import Observation
         } while last.window !== shown
       } catch {
         if action == .toggleRead { acknowledge() }
-        if self.window === window { endPreview() }
+        if self.window === window { endPreview(saved: false) }
         report([scope], from: window)
         last.changing = false
         return await last.check()
       }
-      if self.window === window { endPreview() }
+      if self.window === window { endPreview(saved: outcome.changed > 0) }
       if action == .toggleRead {
         if outcome.changed == 0 && outcome.failures.isEmpty {
           last.changing = false

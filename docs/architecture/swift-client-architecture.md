@@ -690,8 +690,9 @@ A change has two waits, and only the first holds back the next command:
 1. **Saving on this device.** The list shows the change at once through
    `MailboxProjection.previewing`, over whatever the mailbox publishes meanwhile.
    Every entry point withdraws its commands. After 300 ms the list says
-   **Saving the change on this device…**. A failed save returns the message and
-   reports the failure. Nothing has reached the provider.
+   **Saving the change on this device…**. A failed save returns the message, reopens the
+   reader that closed with it unless the person opened another message, and reports the
+   failure. Nothing has reached the provider.
 2. **Sending it.** Once the window shows the saved list, Undo and the other
    commands return. `SearchCoordinator.send` then reconnects the mailboxes
    that saved the change, and reports their failures. A later change or Undo queues
