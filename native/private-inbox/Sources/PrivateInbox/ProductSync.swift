@@ -129,6 +129,15 @@ struct ProductSyncVault: Codable {
     (replacement != nil && replacement != .superseded)
       || (recoveryKey != nil && !recoveryKeyConfirmed) || revocation?.submitted == true
   }
+
+  // Another device replaced the account's first key before this one confirmed it. The key then
+  // recovers nothing, so this device is left like one that was admitted with the newer key.
+  mutating func forgetReplacedFirstKey() {
+    guard !recoveryKeyConfirmed else { return }
+    recoveryKey = nil
+    recoveryEnvelope = nil
+    recoveryKeyConfirmed = true
+  }
 }
 
 enum RecoveryReplacement: Codable, Equatable {
@@ -573,10 +582,10 @@ extension RegistrationStore {
     guard let saved = try load(), let product = saved.product,
       var vault = try loadVault(product.productAccountId), vault.published
     else { throw RegistrationError.unavailable }
+    // A sync may have dropped a replaced key while this confirmation waited for it.
+    guard let recoveryKey = vault.recoveryKey else { throw RegistrationError.recoveryKeyMismatch }
     if !vault.recoveryKeyConfirmed {
-      guard let recoveryKey = vault.recoveryKey,
-        try RecoveryKey(bytes: recoveryKey).confirms(entry)
-      else {
+      guard try RecoveryKey(bytes: recoveryKey).confirms(entry) else {
         throw RegistrationError.recoveryKeyMismatch
       }
       vault.recoveryKeyConfirmed = true

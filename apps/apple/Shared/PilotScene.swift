@@ -419,6 +419,12 @@ import SwiftUI
       }
     }
 
+    /// The unconfirmed first Recovery Key. A sync can drop it and leave every worker as it was.
+    private var firstRecoveryKey: String? {
+      guard let adapter, case .account(let session) = try? adapter.state() else { return nil }
+      return try? adapter.firstRecoveryKey(account: session.account)
+    }
+
     private func prepare(
       routed: MailboxScope.Connection.ID? = nil, restoring: Bool = false, verifying: Bool = false
     ) async -> RefreshCoordinator? {
@@ -436,6 +442,7 @@ import SwiftUI
       {
         return refresh
       }
+      let offered = firstRecoveryKey
       restoration = Task {
         defer { restoration = nil }
         guard
@@ -497,6 +504,12 @@ import SwiftUI
         }
       }
       await restoration?.value
+      if firstRecoveryKey != offered {
+        #if os(iOS)
+          mobile.update(self)
+        #endif
+        refreshChanged?()
+      }
       return refresh
     }
 

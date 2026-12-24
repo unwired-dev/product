@@ -27,6 +27,8 @@ extension RegistrationStore {
         account: product.productAccountId, device: product.trustedDeviceId,
         publicKey: key.publicKey),
       current: vault.ring)
+    // The removal that rotated the ring replaced the Recovery Key in the same transaction.
+    vault.forgetReplacedFirstKey()
     try saveVault(vault)
   }
 

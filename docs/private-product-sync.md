@@ -58,13 +58,16 @@ removing one all need this confirmation first.
 If another device replaced the Recovery Key before this one confirmed its first key,
 for example after that key unlocked the other device, the first key can no longer
 recover the account. In the Swift client on iPhone, iPad and Mac, the next sync that
-reaches Convex compares the published recovery envelope with the one this device made.
-When they differ, the device deletes its copy of the first key and stops offering it.
+reaches Convex finds this out: from a newer key ring, because a removal replaces the
+Recovery Key too, or from a published recovery envelope that differs from the one this
+device made. The device then deletes its copy of the first key, stops offering it and
+no longer accepts its confirmation. This trusts Convex to return the account's current
+envelope, which the device cannot check without the newer key.
 On iPhone and iPad the Inbox opens. On the Mac the key button and an open backup sheet
 close. The device then counts as backed up, so **Replace…**, device approval and removal
 work, and it never receives the newer key. Until such a sync, for example offline or
 with an expired sign-in, the key can still be confirmed. The Expo and React Native macOS
-clients do not make this comparison yet
+clients drop the key with a newer key ring but do not compare the envelope yet
 ([#4596](https://github.com/unwired-dev/product/issues/4596)).
 
 In the Swift client on iPhone and iPad, **Replace…** under **Account & Devices**

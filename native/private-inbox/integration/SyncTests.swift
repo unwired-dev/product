@@ -575,12 +575,19 @@ extension PrivateInboxTests {
         published, key: RecoveryKey(parsing: old), account: account.id)
     }
 
-    // Unknown until a sync reads the published wrapper.
+    // A rotated ring already proves the replacement. Otherwise only the published wrapper does.
     fixture.recoveryUnavailable = true
-    await #expect(throws: SessionFailure.offline) { try await first.synchronize(for: account) }
-    #expect(try created.firstRecoveryKey(account: account) == old)
-    fixture.recoveryUnavailable = false
+    if !byRemoval {
+      await #expect(throws: SessionFailure.offline) { try await first.synchronize(for: account) }
+      #expect(try created.firstRecoveryKey(account: account) == old)
+      fixture.recoveryUnavailable = false
+    }
     _ = try await first.synchronize(for: account)
+    fixture.recoveryUnavailable = false
+    // A confirmation that waited for that sync must not vouch for the dropped key.
+    await #expect(throws: SyncFailure.rejected) {
+      try await first.synchronize(.confirmBackup(String(old.suffix(4))), for: account)
+    }
     #expect(try created.firstRecoveryKey(account: account) == nil)
     let settled = try creator.publishedVault()
     #expect(settled.recoveryKey == nil && !settled.holdsUnsettledKeys)
