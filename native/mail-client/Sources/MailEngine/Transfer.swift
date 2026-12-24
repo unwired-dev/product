@@ -357,7 +357,13 @@ extension MailboxWorker {
     do { try await reconnect() } catch MailboxFailure.deviceRevoked {
       throw MailboxFailure.deviceRevoked
     } catch {
-      if try await waits() { throw error }
+      do { guard try await waits() else { return } } catch let failure as MailboxFailure
+        where [.deviceRevoked, .cancelled].contains(failure)
+      { throw failure } catch {}
+      // These would have the window run the move again, as they do when only its list was old.
+      guard let failure = error as? MailboxFailure, [.invalidated, .conflict].contains(failure)
+      else { throw error }
+      throw MailboxFailure.unavailable
     }
   }
 

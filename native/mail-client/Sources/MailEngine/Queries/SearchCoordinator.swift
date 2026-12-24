@@ -83,6 +83,8 @@ public actor SearchCoordinator {
   }
   private var holding: Holding?
   private var held = [MailboxProjection.Row]()
+  // The revision of the last completed lookup. Nil when it failed, so nothing waits for a new one.
+  private var heldRevision: Int?
   private var holds = 0
   private(set) var answers = [MailboxScope: Answer]()
   // How many replies have joined the window's updates, stale ones too. Tests wait for them.
@@ -859,6 +861,7 @@ extension SearchCoordinator {
     let attempt = holds
     holding = Holding(scope: scope, id: id, thread: thread)
     held = []
+    heldRevision = -1
     await settleActions(in: scope)
     return holds == attempt ? held.first?.id : nil
   }
@@ -880,7 +883,7 @@ extension SearchCoordinator {
   /// Returns false when the mailbox turned out to be locked.
   private func locate(token: UUID) async throws -> Bool {
     guard let request = holding, let source = sources[request.scope] else { return true }
-    for attempt in 0...1 {
+    for _ in 0...1 {
       try check(token)
       do {
         let row = try await source.worker.located(
@@ -888,11 +891,12 @@ extension SearchCoordinator {
         try check(token)
         guard holding == request else { return true }
         held = row.map { [$0] } ?? []
+        heldRevision = row?.readerRevision
         // Keep the message that opened, even when its Thread gains a newer one. A message
         // that is gone ends the hold.
         holding = row.map { Holding(scope: request.scope, id: $0.message.id, thread: false) }
         return true
-      } catch MailboxFailure.conflict where attempt == 0 {
+      } catch MailboxFailure.conflict {
         continue
       } catch MailboxFailure.deviceRevoked {
         throw await revoke()
@@ -901,9 +905,12 @@ extension SearchCoordinator {
         return false
       } catch {
         // Keep what is open. The next change of its connection looks again.
+        if holding == request { heldRevision = nil }
         return true
       }
     }
+    // Commits overtook both lookups. The open message's next command waits for a newer one.
+    observer?.yield(.rescan(request.scope))
     return true
   }
 
@@ -1001,6 +1008,7 @@ extension SearchCoordinator {
       var shownRevisions = [MailboxScope: Int](), settling = [UUID: [MailboxScope: Int]]()
       func shows(_ scope: MailboxScope, _ revision: Int) -> Bool {
         guard let shown = shownRevisions[scope] else { return true }
+        if holding?.scope == scope, let heldRevision, heldRevision < revision { return false }
         guard let answer = answers[scope], answer.found != nil else { return shown >= revision }
         return min(shown, answer.revision) >= revision
       }

@@ -672,9 +672,10 @@ public actor MailboxWorker {
   }
 
   // Reapply just this transition to the winning document. Never replay a provider call.
+  // `rejection` is read after `change`, which can decide it.
   func update<Value>(
     expectedRevision: Int? = nil, settling: IMAPState.Settlement? = nil,
-    rejection: UUID? = nil,
+    rejection: @autoclosure () -> UUID? = nil,
     _ change: (inout InboxState) throws -> Value
   ) async throws -> Value {
     var conflicts = 0
@@ -691,7 +692,7 @@ public actor MailboxWorker {
           files = try await state.imap?.settleHistory(settling, store: store)
         }
         try await commit(
-          state, over: base, files: files, rejection: rejection, absent: settling?.absent == true)
+          state, over: base, files: files, rejection: rejection(), absent: settling?.absent == true)
         return result
       } catch MailboxFailure.conflict where conflicts < 2 || latest.revision > started {
         // The replies to a long change can overtake this one many times.
@@ -1237,7 +1238,7 @@ public actor MailboxWorker {
         labels = found?.labels
         draft = found?.draft == true
       }
-      let refusal =
+      var refusal =
         !discarding && head.refused == true
         && (!head.silent || recovering[head.id] != nil)
       var followed = true
@@ -1267,15 +1268,21 @@ public actor MailboxWorker {
           if movedElsewhere || head.refused == true {
             current.pending?.removeAll { $0.undoes == head.id }
           }
-          // In the same commit, so no list shows the message unread meanwhile.
-          if claimed, recovering[head.id]?.action != .discard, head.refused == true, labels != nil,
+          if claimed, !discarding, head.refused == true, labels != nil,
             current.pending?.contains(where: {
               $0.message.id == head.message.id && [.read, .unread].contains($0.action.kind)
             }) != true
           {
-            current.pending?.insert(
-              Pending(id: repeated, owner: owner, message: head.message, action: head.action), at: 0
-            )
+            if head.count < 5 {
+              // In the same commit, so no list shows the message unread meanwhile.
+              current.pending?.insert(
+                Pending(id: repeated, owner: owner, message: head.message, action: head.action),
+                at: 0)
+            } else {
+              // It has used all its attempts, and Discard may be waiting for it. Report it instead.
+              refusal = true
+              spamOrigins[head.id] = claimedReads[head.id.uuidString]
+            }
           }
         }
         if let catalog, current.labels == observed.labels { current.adopt(catalog) }
@@ -1296,10 +1303,6 @@ public actor MailboxWorker {
         return true
       }
       if !settled { continue }
-      // Discard can also be chosen while that commit is written, and then waits behind this send.
-      if !discarding, recovering[head.id]?.action == .discard {
-        try await update { $0.pending?.removeAll { $0.id == repeated } }
-      }
       if !followed { followable = latest.revision }
       if discarding { invalidateUndo(for: head.id) }
       if movedElsewhere { excludeFromUndo(head.id) }

@@ -911,17 +911,32 @@ private func gmailDestination(account: String) async throws -> (Gmail, MailboxWo
   #expect(await icloud.appended.count == 1 && copy.flags == [.seen])
 }
 
-// Each attempt counts towards the change's limit, so a move that cannot send it tries only once.
-@Test(.hangLimit) @MainActor func moveTriesTheMessagesOwnChangeOnce() async throws {
+enum Unsent: CaseIterable { case unavailable, otherMessage, overtaken }
+
+// Each attempt counts towards the change's limit, so a move that cannot send it tries only once,
+// also when Gmail answers for another message or a commit overtakes the read of what is unsent.
+@Test(.hangLimit, arguments: Unsent.allCases) @MainActor
+func moveTriesTheMessagesOwnChangeOnce(failure: Unsent) async throws {
   let (gmail, source, icloud, target) = try await connections()
   let model = InboxModel(workers: [source], peers: [source, target])
   let observing = Task { await model.observe(profile: "personal") }
   defer { observing.cancel() }
   try await waitUntil { model.snapshot?.rows.count == 1 }
   let id = try #require(model.snapshot?.rows.first).id
-  await gmail.failWrites(5)
+  await gmail.failWrites(failure == .otherMessage ? 1 : 5)
   model.change(.toggleRead, id)
   try await waitUntil { await gmail.requests == 1 && !model.saving }
+  if failure == .otherMessage {
+    let body = #"{"id":"1","threadId":"other","labelIds":[]}"#
+    await gmail.failWrite(GmailReply(status: 200, body: body))
+  } else if failure == .overtaken {
+    let (inbox, row) = try await firstRow(source)
+    await gmail.duringWrite { [gmail] in
+      await gmail.duringRead {
+        do { try await source.organize(.star, row, in: inbox) } catch { Issue.record(error) }
+      }
+    }
+  }
   let saved = try #require(await model.moveTargets(for: id).first { $0.folder == "Saved" })
   model.move(id, to: saved)
   #expect(model.saving)

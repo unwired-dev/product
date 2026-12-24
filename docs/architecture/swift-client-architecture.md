@@ -1372,7 +1372,8 @@ the read is saved waits for it, but not for the provider's reply. If the provide
 then refuses the read, a Mark as Read chosen meanwhile has the mailbox send it once more,
 unless a later change already sets the read state. The queued read saves that choice as
 `claimed` in place of `quiet`, so it also survives a restart. That keeps the Undo of a
-later change, and a second refusal is reported unless the app restarted meanwhile. The
+later change, and a second refusal is reported unless the app restarted meanwhile. A read
+refused on its fifth attempt is reported at once and not sent again. The
 TypeScript client drops `claimed`, so there the read is an ordinary Mark as Read, whose
 first refusal is announced.
 After 2 seconds counts only time with the app active, and returning starts it again.

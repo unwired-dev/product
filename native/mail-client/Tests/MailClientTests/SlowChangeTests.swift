@@ -41,6 +41,27 @@ import Testing
     return gate
   }
 
+  // Other commits overtake the next reads. The save itself, and the reads before it, are not.
+  private func overtakeReadsAfterTheNextSave(
+    _ worker: MailboxWorker, _ other: MailboxWorker.Row, in inbox: MailboxWorker.Inbox
+  ) async {
+    let commits = Mutex((count: 0, busy: true))
+    await gmail.beforeRead {
+      let next = commits.withLock { state -> Int? in
+        guard !state.busy, state.count < 40 else { return nil }
+        state.busy = true
+        state.count += 1
+        return state.count
+      }
+      guard let next else { return }
+      do {
+        try await worker.organize(next.isMultiple(of: 2) ? .unstar : .star, other, in: inbox)
+      } catch { Issue.record(error) }
+      commits.withLock { $0.busy = false }
+    }
+    await gmail.duringCommit { commits.withLock { $0.busy = false } }
+  }
+
   @Test(arguments: [false, true]) func savingShowsTheArchiveAtOnce(failing: Bool) async throws {
     let (model, observing) = try await open()
     defer { observing.cancel() }
@@ -504,27 +525,41 @@ import Testing
     let inbox = try await worker.open(profile: "personal")
     var updates = inbox.snapshots.makeAsyncIterator()
     let other = try #require(await updates.next()?.rows.first { $0.message.id == "2" })
-    let commits = Mutex((count: 0, busy: true))
-    await gmail.beforeRead {
-      let next = commits.withLock { state -> Int? in
-        guard !state.busy, state.count < 40 else { return nil }
-        state.busy = true
-        state.count += 1
-        return state.count
-      }
-      guard let next else { return }
-      do {
-        try await worker.organize(next.isMultiple(of: 2) ? .unstar : .star, other, in: inbox)
-      } catch { Issue.record(error) }
-      commits.withLock { $0.busy = false }
-    }
-    // Only the reads after the Archive is saved are overtaken.
-    await gmail.duringCommit { commits.withLock { $0.busy = false } }
+    await overtakeReadsAfterTheNextSave(worker, other, in: inbox)
     let row = try #require(shown?.rows.first { $0.message.id == "1" })
     let outcome = try await window.apply(.archive, to: row, removed: nil) {}
     #expect(outcome.changed == 1)
     await window.settleActions(in: worker.scope)
     #expect(shown?.rows.map(\.message.id) == ["3", "2"])
+    await worker.close(inbox)
+  }
+
+  // The message open outside the list is looked up again after each commit. When other commits
+  // overtake that lookup, its next command still waits for the saved read state.
+  @Test func aCommandOnAHeldMessageWaitsForItsNewState() async throws {
+    await gmail.change(["1"], to: ["UNREAD"], event: "labelsRemoved")
+    let worker = await gmail.worker()
+    try await worker.refresh()
+    let window = try SearchCoordinator(
+      account: worker.scope.account, profile: "personal", workers: [worker])
+    var shown: MailboxProjection?
+    let observing = Task {
+      try await window.observe(.inboxes, pins: { [] }, openResult: { nil }) {
+        projection, _ in shown = projection
+      }
+    }
+    defer { observing.cancel() }
+    try await waitUntil { shown?.rows.count == 2 }
+    let id = try #require(await window.hold("1", thread: false, in: worker.scope))
+    let row = try #require(shown?.held.first { $0.id == id })
+    #expect(row.message.unread)
+    let inbox = try await worker.open(profile: "personal")
+    var updates = inbox.snapshots.makeAsyncIterator()
+    let other = try #require(await updates.next()?.rows.first { $0.message.id == "2" })
+    await overtakeReadsAfterTheNextSave(worker, other, in: inbox)
+    #expect(try await window.apply(.toggleRead, to: row, removed: nil) {}.changed == 1)
+    await window.settleActions(in: worker.scope)
+    #expect(shown?.held.first?.message.unread == false)
     await worker.close(inbox)
   }
 
