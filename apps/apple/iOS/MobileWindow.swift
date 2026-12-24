@@ -400,7 +400,9 @@
         switch installation.access {
         case .opening: ProgressView()
         case .locked:
-          MobileAccount.unavailable(text("locked.title"), text("locked.description")) {
+          MobileRetry(
+            title: text("locked.title"), symbol: "lock", message: text("locked.description")
+          ) {
             guard UIApplication.shared.isProtectedDataAvailable else { return }
             session.reactivate()
           }

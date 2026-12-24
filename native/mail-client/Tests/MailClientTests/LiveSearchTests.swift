@@ -73,6 +73,7 @@ private final class TypingPause: Sendable {
     let found = try #require(model.snapshot)
     #expect(found.rows.isEmpty && found.online.map(\.id.message) == ["2", "1"])
     #expect(!SearchStatus(found, connections: mailbox, catalog: catalog).noResults)
+    #expect(!found.canTransfer(found.online[0]))
 
     model.select(found.online[0].id)
     try await waitUntil { model.body != nil }
@@ -82,6 +83,8 @@ private final class TypingPause: Sendable {
     try await waitUntil { model.snapshot?.rows.map(\.id.message) == ["2"] }
     #expect(model.snapshot?.online.map(\.id.message) == ["1"])
     #expect(model.selection?.message == "2" && model.selected != nil)
+    // Only the saved copy can go to another connection.
+    #expect(model.selected.map { model.snapshot?.canTransfer($0) == true } == true)
 
     // The other match follows what this device learns of it: it is read, and then deleted.
     await gmail.change(["1"], to: ["INBOX"], event: "labelsRemoved")
