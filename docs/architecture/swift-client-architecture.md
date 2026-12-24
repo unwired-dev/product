@@ -1370,7 +1370,9 @@ later change, and a second refusal is reported unless the app restarted meanwhil
 TypeScript client drops `claimed`, so there the read is an ordinary Mark as Read, whose
 first refusal is announced.
 After 2 seconds counts only time with the app active, and returning starts it again.
-An opening ends once it marks or sees the message read, in any
+While Drafts or the Outbox cover the Mac reader, `MacInbox` sets the model's
+`readerCovered`: the list stays observed, but the opening waits and starts over, its delay included,
+when the reader is back. An opening ends once it marks or sees the message read, in any
 window. Selecting the open message again keeps it, so Mark as Unread stands.
 The interactive synthetic pilot follows the choice in Reading for the rest
 of the session. On iPhone and iPad, open Settings from Mailboxes or
