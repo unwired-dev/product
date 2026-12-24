@@ -308,6 +308,71 @@ import Testing
   #expect(try await repository.list(profile: "personal").map(\.draft) == [draft])
 }
 
+@Test @MainActor func unreadableOwnerFailsTheDraftListInsteadOfHidingDrafts() async throws {
+  final class Vault: DraftFixture {
+    var owners: [MailboxScope.Connection.ID: Result<String, any Error>] = [
+      "one": .success("personal"), "two": .success("personal"), "three": .success("work"),
+    ]
+    var lookups = [MailboxScope.Connection.ID]()
+    override func profile(_ connection: MailboxScope.Connection.ID) throws -> String {
+      lookups.append(connection)
+      return try #require(owners[connection]).get()
+    }
+  }
+  let vault = Vault()
+  let repository = DraftRepository(vault, automaticSync: false)
+  var drafts = [Draft]()
+  for (connection, profile) in [
+    ("one", "personal"), ("three", "work"), ("one", "personal"), ("two", "personal"),
+    ("one", "personal"),
+  ] {
+    let draft = Draft(
+      connection: try #require(.init(rawValue: connection)), from: "a@example.org", updatedAt: 1)
+    _ = try await repository.create(draft, profile: profile)
+    drafts.append(draft)
+  }
+  let stored = vault.document
+  let personal = drafts.filter { $0.connection != "three" }
+
+  vault.lookups = []
+  #expect(try await repository.list(profile: "personal").map(\.draft) == personal)
+  #expect(vault.lookups.sorted { $0.rawValue < $1.rawValue } == ["one", "three", "two"])
+  #expect(try await repository.list(profile: "work").map(\.draft) == [drafts[1]])
+
+  // One unreadable owner could belong to any Profile, so no list may look complete.
+  vault.owners["two"] = .failure(SessionFailure.unavailable)
+  for profile in ["personal", "work"] {
+    await #expect(throws: SessionFailure.unavailable) {
+      try await repository.list(profile: profile)
+    }
+  }
+
+  // A quarantined connection hides only its own Drafts.
+  vault.owners["two"] = .failure(DraftFailure.stale)
+  #expect(
+    try await repository.list(profile: "personal").map(\.draft)
+      == personal.filter { $0.connection == "one" })
+
+  // The next list reads owners again, so recovery and a moved mailbox both show.
+  vault.owners["two"] = .success("work")
+  #expect(try await repository.list(profile: "work").map(\.draft) == [drafts[1], drafts[3]])
+  vault.owners["two"] = .success("personal")
+  #expect(try await repository.list(profile: "personal").map(\.draft) == personal)
+  #expect(vault.document == stored)
+}
+
+@Test @MainActor func replacedRegistrationFailsTheDraftList() async throws {
+  let vault = DeliveryFixture()
+  let repository = DraftRepository(vault, automaticSync: false)
+  _ = try await repository.create(vault.draft(), profile: "personal")
+  // The registration changed after the read, so every owner lookup is refused.
+  vault.beforeRead = {
+    vault.invalidated = true
+    vault.isCurrent = false
+  }
+  await #expect(throws: DraftFailure.stale) { try await repository.list(profile: "personal") }
+}
+
 @Test(arguments: [("v1-", [1.0]), ("", [2.0]), ("v2-", [2.0]), ("v1-", [2.0, 2.0])]) @MainActor
 func ambiguousCopyCannotTakeOverTheDeletedDraft(tag: String, timestamps: [Double]) async throws {
   let vault = DraftFixture()
