@@ -14,7 +14,7 @@ import Testing
   var refuseWrite = false
   var refuseForget = false
   var refuseJournal = false
-  var journalFailures = [any Error]()
+  var journalFailures = [(any Error)?]()
   var loseReply = false
   var stale = false
   var retained: [String] = []
@@ -71,7 +71,7 @@ import Testing
   func recoveries() async throws -> [DraftJournal] { Array(recovery.values) }
   func journal(id: Draft.ID, document: String, assets: [String]) async throws -> String {
     if invalidated || refuseJournal { throw DraftFailure.stale }
-    if !journalFailures.isEmpty { throw journalFailures.removeFirst() }
+    if !journalFailures.isEmpty, let failure = journalFailures.removeFirst() { throw failure }
     if failAfterImport && !stored.isEmpty {
       failAfterImport = false
       throw DraftFailure.unavailable
