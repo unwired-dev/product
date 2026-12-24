@@ -513,6 +513,8 @@ struct InboxFilter: Equatable {
     return catalog.text("inbox.inMailbox", values: ["mailbox": mailbox.address])
   }
   var failure = false
+  /// Forward refused, because the files of the original message are not known.
+  var forwardRefused = false
   var undo: OutboxEntry?
   private var undoing = false
   private(set) var opening = false
@@ -602,7 +604,7 @@ struct InboxFilter: Equatable {
   }
 
   /// Returns an open composer's last text for the account's next runtime.
-  @discardableResult public func retire() -> UnsavedDraft? {
+  @discardableResult func retire() -> UnsavedDraft? {
     retired = true
     cancelReveal()
     pending = nil
@@ -1023,7 +1025,10 @@ struct InboxFilter: Equatable {
       let body = inbox.body
     else { return }
     let reader = inbox.presentation
-    if kind == .forward, reader?.attachmentFailure != nil { failure = true; return }
+    if kind == .forward, reader?.attachmentInventoryComplete != true {
+      forwardRefused = true
+      return
+    }
     // The search index may include Bcc. Only the opened body supplies correspondence headers.
     var headers = reader?.correspondence ?? [:]
     if headers["from"] == nil { headers["from"] = message.address }
@@ -1042,7 +1047,7 @@ struct InboxFilter: Equatable {
 
   var recoveryProfile: String? {
     guard !retired, !opening, composer == nil, !account, !draftList, !editingFilters, !palette,
-      !failure
+      !failure, !forwardRefused
     else { return nil }
     return connection.profile
   }

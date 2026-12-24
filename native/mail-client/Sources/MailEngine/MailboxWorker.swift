@@ -93,6 +93,9 @@ public actor MailboxWorker {
   }
 
   public nonisolated let scope: MailboxScope
+  /// Whether no Mail Profile shows this mailbox. It still syncs, and its changes still belong to
+  /// the Profile that it is assigned to.
+  nonisolated let quarantined: Bool
   package nonisolated let hasGmailArchive: Bool
   /// The mail-core `mailProviders` catalog key.
   public nonisolated let provider: String
@@ -287,13 +290,14 @@ public actor MailboxWorker {
   private let arrived: @Sendable ([InboxMessage]) async -> Void
 
   public init(
-    mailbox: some MailboxStore, profile: String,
+    mailbox: some MailboxStore, profile: String, quarantined: Bool = false,
     arrived: @escaping @Sendable ([InboxMessage]) async -> Void = { _ in },
     now: @escaping @Sendable () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) },
     waits: GmailWaits = GmailWaits(), transferPeer: Bool = true, readsOpenedViews: Bool = true
   ) {
     self.waits = waits
     self.mailbox = mailbox
+    self.quarantined = quarantined
     self.readsOpenedViews = readsOpenedViews
     if let transport = mailbox as? any GraphTransport, transport.isMicrosoft {
       graph = GraphReader(transport: transport, reads: reads)

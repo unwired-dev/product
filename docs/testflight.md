@@ -27,7 +27,9 @@ gh workflow run testflight.yml --ref <branch> -f platform=both
 gh run watch
 ```
 
-`platform` is `ios`, `macos` or `both`. `--ref` selects the workflow revision;
+`platform` is `ios`, `macos` or `both`. The run uploads the
+[Swift client](#swift-builds-for-internal-testing) unless you add
+`-f client=legacy`. `--ref` selects the workflow revision;
 the optional `ref` input builds another branch, tag or commit with that revision.
 Without it, both hosts build the commit the run was triggered for, even if the
 branch moves while the run waits in the queue.
@@ -40,9 +42,9 @@ The workflow deliberately has no approval gate. Write access and the selected
 branch's code are trusted with the App Store Connect key; a read-only GitHub
 token does not constrain what that code can do with the Apple credentials.
 
-The same workflow also uploads both hosts from `main` every night at 01:17 UTC,
-whether or not `main` changed since the previous night. GitHub can delay
-scheduled runs.
+The same workflow also uploads the Swift client for both hosts from `main` every
+night at 01:17 UTC, whether or not `main` changed since the previous night.
+GitHub can delay scheduled runs.
 
 Runs from `main`, including nightly and release uploads, first deploy the
 triggering main commit's backend through the [Convex workflow](convex-deploy.md).
@@ -58,27 +60,28 @@ internal testing group.
 
 ## Swift builds for internal testing
 
-The default is `legacy` for local runs, manual dispatches, nightly builds and
-versioned releases. The Swift client is opt-in for the owner's
-[Gmail checks](https://github.com/unwired-dev/product/issues/4282).
+Local runs, manual dispatches and nightly builds upload the Swift client by
+default. [Versioned releases](#versioned-releases) still upload the legacy
+hosts: the [cutover](https://github.com/unwired-dev/product/issues/4294) needs
+its own approval, and this default does not grant it.
 Use TestFlight for observable app and provider behavior. The
 [protected Debug run](qualification/swift-gmail-beta.md#prepare-the-protected-run)
 still requires an isolated deployment and Xcode for counting claims and
 upload attempts and interrupting delivery at breakpoints.
-Keep automatic updates off on the test devices so a legacy nightly cannot
-replace the build during the checks. Both clients use the same app identifier
-and storage. [Rollout approval](https://github.com/unwired-dev/product/issues/4294)
-remains separate.
+Both clients use the same app identifier and storage, so the newest upload
+replaces the other client on a device with automatic updates. A versioned
+release or a `client=legacy` upload can still replace the Swift build. Keep
+automatic updates off on the test devices during the checks.
 
 ```sh
 # Sign and inspect both Swift Release archives locally, without exporting.
 mise exec -- zsh scripts/testflight.zsh both --swift --archive-only
 
 # Upload from main through CI, including dSYMs.
-gh workflow run testflight.yml --ref main -f platform=both -f client=swift
+gh workflow run testflight.yml --ref main -f platform=both
 
 # Or upload locally from a clean checkout with the credentials below.
-mise exec -- zsh scripts/testflight.zsh both --swift
+mise exec -- zsh scripts/testflight.zsh both
 ```
 
 For an Expo-to-Swift update, use the same release workflow as the previous
@@ -89,10 +92,12 @@ registration. If an update reports R1, check those build inputs before choosing
 installed to preserve local Drafts and Outbox messages.
 
 Select `ios` or `macos` in place of `both` for one host. Use `--legacy` or
-`client=legacy` to choose the maintained clients explicitly. Swift exports set
+`client=legacy` to upload the maintained clients, also when `ref` names a
+commit from before the Swift TestFlight project. Swift exports set
 `testFlightInternalTestingOnly` and preserve the stamped build number. The
 **What to Test** notes identify the Swift client. The error reporting
-qualification option applies only to legacy builds.
+qualification option always builds the legacy hosts, whichever client is
+selected.
 
 The Swift path generates `apps/apple/TestFlight.xcodeproj` with production
 registration, the shared icon, app privacy manifest and push entitlements.
@@ -196,7 +201,7 @@ the retained raw logs as private; do not attach them to a public issue or run.
 ## What the script does
 
 ```text
-scripts/testflight.zsh ios|macos|both [--legacy | --qualification | --swift [--archive-only]]
+scripts/testflight.zsh ios|macos|both [--swift [--archive-only] | --legacy | --qualification]
   refuse a selected Mock Mail Session scenario or a missing Gmail push topic
   generate the native project and install Pods for legacy hosts
   xcodebuild archive        # Release, automatic signing through the API key, dSYM
@@ -545,11 +550,14 @@ job finds the tag at the merge commit and stops without uploading; it refuses a
 tag that points to another commit. If the tag exists but its GitHub Release does
 not, the plan job failed before either upload: create the Release with
 `gh release create vX.Y.Z --verify-tag`, then dispatch the TestFlight workflow
-for the tag with `platform=both`.
+for the tag with `platform=both` and `client=legacy`.
 
 ```sh
-gh workflow run testflight.yml -f platform=macos -f ref=vX.Y.Z
+gh workflow run testflight.yml -f platform=macos -f client=legacy -f ref=vX.Y.Z
 ```
+
+Name `client=legacy` in that dispatch: releases upload the legacy hosts, while a
+dispatch defaults to Swift.
 
 ## One-time setup
 

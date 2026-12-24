@@ -263,28 +263,40 @@ extension RegistrationStore {
     return ["junk": choice.junk, "trash": choice.trash].compactMapValues { $0 }
   }
 
-  func profile(of connection: MailboxConnection, saved: SavedRegistration) throws -> String {
+  /// The Mail Profile that a connection is assigned to, and the one that shows it. No Profile shows
+  /// a quarantined connection, whose Profile is missing, unpublished or being removed.
+  func ownership(of connection: MailboxConnection, saved: SavedRegistration) throws -> (
+    assignment: String, profile: String?
+  ) {
     let state = try ProfileState(saved.profiles)
-    guard state.hasNonDefaultOwner else { return "default" }
+    guard state.hasNonDefaultOwner else { return ("default", "default") }
     let record = try publishedVault().ring.identifier("mailbox", connection.receipt.account)
     guard let owner = state.owners.first(where: { $0["record"] as? String == record }),
       owner["epoch"] as? String == connection.epoch, let id = owner["profile"] as? String,
       id != "default"
-    else { return "default" }
+    else { return ("default", "default") }
     guard let definition = state.definitions.first(where: { $0["id"] as? String == id }),
       definition["version"] != nil, definition["pendingRemoval"] == nil
-    else { throw PrivateInboxError.mailboxInvalidated }
-    return definition["name"] == nil ? "default" : id
+    else { return (id, nil) }
+    return definition["name"] == nil ? ("default", "default") : (id, id)
+  }
+
+  func profile(of connection: MailboxConnection, saved: SavedRegistration) throws -> String {
+    guard let profile = try ownership(of: connection, saved: saved).profile else {
+      throw PrivateInboxError.mailboxInvalidated
+    }
+    return profile
   }
 }
 
 extension SessionVault {
-  public func assignedProfile(_ connection: String) throws -> String {
+  /// Nil while the connection is quarantined.
+  public func assignedProfile(_ connection: String) throws -> String? {
     let saved = try store.saved()
     guard let mailbox = saved.connection(connection), saved.accountRemoval == nil,
       let product = saved.product, product.pending != true
     else { throw RegistrationError.unavailable }
-    return try store.profile(of: mailbox, saved: saved)
+    return try store.ownership(of: mailbox, saved: saved).profile
   }
 
   /// Throws while an older client on another Trusted Device keeps Profiles unpublished.

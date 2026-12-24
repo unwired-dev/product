@@ -63,6 +63,10 @@
       try Self.profile(connection, in: draftScopes)
     }
 
+    public func assignment(_ connection: MailboxScope.Connection.ID) throws -> String {
+      try profile(connection)
+    }
+
     static func profile(
       _ connection: MailboxScope.Connection.ID, in scopes: [MailboxScope]
     ) throws -> String {

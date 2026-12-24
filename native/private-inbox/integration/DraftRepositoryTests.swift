@@ -361,7 +361,8 @@ func encryptedOutboxFencesExpiryAndRevocationDuringRenewal(cacheOnly: Bool) asyn
   let account = signedIn.account
   _ = try await session.authorize(.gmail)
   let connection = try #require(adapter.localMailboxes().connections.first).id
-  let address = try #require(store.provider as? SyntheticGoogleRegistrationProvider).address
+  let google = try #require(store.provider as? SyntheticGoogleRegistrationProvider)
+  let address = google.address
   func open() throws -> DraftRepository {
     DraftRepository(try adapter.drafts(account: account), automaticSync: false)
   }
@@ -378,10 +379,10 @@ func encryptedOutboxFencesExpiryAndRevocationDuringRenewal(cacheOnly: Bool) asyn
 
   // The mailbox moved to a Profile that this device cannot read yet.
   var saved = try store.saved()
-  let mailbox = try #require(saved.connection(connection.rawValue))
+  let registered = try #require(saved.connection(connection.rawValue))
   let owner: [String: Any] = [
-    "profile": "work", "epoch": try #require(mailbox.epoch), "version": 1, "updatedAt": 1,
-    "record": try store.publishedVault().ring.identifier("mailbox", mailbox.receipt.account),
+    "profile": "work", "epoch": try #require(registered.epoch), "version": 1, "updatedAt": 1,
+    "record": try store.publishedVault().ring.identifier("mailbox", registered.receipt.account),
   ]
   saved.profiles = try JSONSerialization.data(
     withJSONObject: ["profiles": [], "owners": [owner]])
@@ -393,6 +394,45 @@ func encryptedOutboxFencesExpiryAndRevocationDuringRenewal(cacheOnly: Bool) asyn
     #expect(try await outbox.list(profile: profile).isEmpty)
   }
   #expect(try await quarantined.list(profile: "default").map(\.draft) == [kept])
+  // The mailbox still syncs and sends for the Profile that it is assigned to.
+  #expect(try adapter.assignedProfile(connection) == nil)
+  for profile in ["default", "work"] {
+    #expect(throws: MailboxFailure.invalidated) {
+      try adapter.mailbox(account: account, connection: connection, profile: profile)
+    }
+  }
+  let mailbox = try adapter.mailbox(account: account, connection: connection, profile: nil)
+  #expect(mailbox.scope.profile == nil && mailbox.assignment == "work")
+  let empty = try await mailbox.read().revision
+  _ = try await mailbox.commit(document: "{}", expectedRevision: empty)
+  let access = try #require(adapter.drafts(account: account) as? any DeliveryOperations)
+  #expect(try access.assignment(connection) == "work")
+  let aliases = """
+    {"sendAs":[{"sendAsEmail":"\(address)","isPrimary":true},
+      {"sendAsEmail":"me@work.example","verificationStatus":"accepted"}]}
+    """
+  google.gmailResponse = (200, Data(aliases.utf8))
+  let sender = try #require(try access.sender(connection))
+  #expect(try await access.aliases(sender) == ["me@work.example"])
+  #expect(try adapter.defaultSenders(account: account).isEmpty)
+  let runtime = RefreshCoordinator(
+    outbox: outbox,
+    workers: [MailboxWorker(mailbox: mailbox, profile: mailbox.assignment, quarantined: true)],
+    hold: { _ in false }, release: {}, route: { _ in nil }, reconcile: { _ in })
+  defer { runtime.retire() }
+  #expect(runtime.matches(account: account, scopes: [mailbox.scope]))
+  #expect(runtime.reusable.count == 1)
+
+  // Another assignment leaves the scope equal, but its worker's access ended with the runtime's.
+  var moved = owner
+  moved["profile"] = "home"
+  saved.profiles = try JSONSerialization.data(
+    withJSONObject: ["profiles": [], "owners": [moved]])
+  try store.save(saved)
+  let reassigned = try adapter.mailbox(account: account, connection: connection, profile: nil)
+  #expect(reassigned.scope == mailbox.scope && reassigned.assignment == "home")
+  #expect(!runtime.matches(account: account, scopes: [reassigned.scope]))
+  #expect(runtime.reusable.isEmpty)
 
   saved.profiles = try JSONSerialization.data(withJSONObject: [
     "profiles": [["id": "work", "name": "Work", "version": 1, "updatedAt": 1]], "owners": [owner],
@@ -400,5 +440,13 @@ func encryptedOutboxFencesExpiryAndRevocationDuringRenewal(cacheOnly: Bool) asyn
   try store.save(saved)
   let readable = try open()
   #expect(try await readable.outbox().list(profile: "work") == [entry])
+  #expect(try adapter.assignedProfile(connection) == "work")
+  await #expect(throws: MailboxFailure.invalidated) { try await mailbox.read() }
+  let returned = try adapter.mailbox(account: account, connection: connection, profile: "work")
+  #expect(try await returned.read().document == "{}")
   #expect(try await readable.list(profile: "default").map(\.draft) == [kept])
+  // An unreadable registration fails instead of hiding the mailbox.
+  saved.profiles = Data("{".utf8)
+  try store.save(saved)
+  #expect(throws: (any Error).self) { try adapter.assignedProfile(connection) }
 }

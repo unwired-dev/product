@@ -172,7 +172,9 @@ import Observation
         if case .setup(let state) = registration {
           switch state {
           case .account: setupRevision += 1
-          case .signedOut, .interrupted, .removing: unsaved = []
+          case .signedOut, .interrupted, .removing:
+            unsaved = []
+            drafts = nil
           }
           // AppKit can restore several old Inbox windows. Only one may enter setup or
           // inherit the newly connected account.
@@ -198,11 +200,12 @@ import Observation
         let list: [ProfileDetails] =
           [("default", "", nil, nil, false, nil)] + (try adapter.profiles(account: account.id))
         let identities = try? adapter.macWindows(account: account).identities
-        // Accounts that wait for sign-in have no worker.
-        let accounts = try current.mailboxes.map { mailbox in
+        // Accounts that wait for sign-in have no worker. No Profile lists a quarantined one.
+        let accounts = try current.mailboxes.compactMap { mailbox -> MacProfiles.Account? in
+          guard let profile = try adapter.assignedProfile(mailbox.id) else { return nil }
           let address = identities?.first { $0.id == mailbox.id }?.address
           return MacProfiles.Account(
-            profile: try adapter.assignedProfile(mailbox.id),
+            profile: profile,
             provider: ApplicationSession.providerKey(mailbox, address: address ?? ""),
             needsSignIn: mailbox.access == .authorizationRequired)
         }
@@ -248,8 +251,9 @@ import Observation
             places: windows.places, reading: reading,
             writing: session.writingSettings(for: account, adapter: adapter),
             collections: try adapter.collections(account: account), assistance: session.assistance))
-        refresh.drafts.adopt(unsaved)
+        refresh.drafts.adopt(unsaved, replacing: drafts)
         unsaved = []
+        drafts = refresh.drafts
         mail?.synchronizeCollections()
       } catch { replaceMail(nil) }
     }
@@ -280,6 +284,7 @@ import Observation
     /// Text from composers that a registration change closed. Removing a mailbox leaves no
     /// runtime for a while, so it waits here for the account's next repository.
     @ObservationIgnored private var unsaved = [UnsavedDraft]()
+    @ObservationIgnored private var drafts: DraftRepository?
 
     private func replaceMail(_ next: MacMail?) {
       unsaved += UnwiredMac.shared.windows.compactMap { $0.composer?.retire() }

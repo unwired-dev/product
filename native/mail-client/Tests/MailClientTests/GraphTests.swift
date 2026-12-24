@@ -2,6 +2,7 @@
   import Foundation
   import MailDomain
   import MailEngine
+  @testable import MailPresentation
   import Synchronization
   import Testing
 
@@ -554,6 +555,57 @@
     await store.offline()
     let offline = try await worker.presentation(row, in: inbox) { NoImages() }
     #expect(offline.attachments == reader.attachments)
+  }
+
+  /// What the local copy of a message records about its attachments.
+  enum SavedFiles: CaseIterable { case missing, unidentified, none, listed }
+
+  @Test(.hangLimit, arguments: SavedFiles.allCases) @MainActor
+  func mobileForwardNeedsAKnownAttachmentListOffline(files: SavedFiles) async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    let window = try await worker.open(profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let row = try #require(try await snapshot(window).rows.first)
+    let id = row.message.id
+    let online = try await worker.presentation(row, in: window) { NoImages() }
+    #expect(online.attachments.count == 2)
+    let saved = try #require(await store.body(id: id, readOnly: true))
+    var copy = try #require(
+      try JSONSerialization.jsonObject(with: Data(saved.utf8)) as? [String: Any])
+    switch files {
+    case .missing: copy.removeValue(forKey: "attachments")
+    case .unidentified:
+      let listed = try #require(copy["attachments"] as? [[String: Any]])
+      copy["attachments"] = listed.map { $0.filter { $0.key != "providerID" } }
+    case .none: copy["attachments"] = [[String: Any]]()
+    case .listed: break
+    }
+    let document = String(decoding: try JSONSerialization.data(withJSONObject: copy), as: UTF8.self)
+    try await store.cache(document, id: id, protectedIDs: [], revision: store.read().revision)
+    await store.offline()
+
+    let scene = MobileScene(
+      connections: [InboxConnection(address: "a@example.org", worker: worker) {}],
+      drafts: DraftRepository(DraftFixture()), outbox: nil, catalog: InterfaceCatalog(),
+      transfer: { NoImages() })
+    let inbox = scene.inbox
+    let observing = Task { await inbox.observe(profile: "personal") }
+    defer { observing.cancel() }
+    try await waitUntil { inbox.snapshot?.rows.isEmpty == false }
+    inbox.select(try #require(inbox.snapshot?.rows.first { $0.message.id == id }).id)
+    try await waitUntil { inbox.presentation != nil || inbox.readerFailed }
+    try #require(scene.canRespond)
+
+    scene.respond(.forward)
+    let known = files == .none || files == .listed
+    #expect(scene.forwardRefused != known && scene.opening == known)
+    try await waitUntil { !scene.opening }
+    #expect(!scene.failure && (scene.composer != nil) == known)
+    let forwarded = scene.composer?.draft.attachments?.map(\.name) ?? []
+    #expect(forwarded == (files == .listed ? ["plan.pdf", "ordinary.png"] : []))
+    scene.retire()
   }
 
   @Test(.hangLimit) func graphOpenSurvivesUnrelatedHistoryCommit() async throws {

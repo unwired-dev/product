@@ -45,6 +45,10 @@ struct Recovery: Codable {
   // replaces this one can still read or hold them. Each checkpoint has its own token.
   private static var discarded = Set<String>()
   private var adopting: Task<Void, Never>?
+  // Edits that a changed or locked registration kept out of the journal.
+  private var refused = [(edit: Draft, base: Draft)]()
+  // The replacement journals `refused` instead. Two writers would replace each other's tokens.
+  private var isReplaced = false
   private var editors = [WeakEditor]()
   private var readers = [Draft.ID: PendingReads]()
   var scheduled: Task<Void, Never>?
@@ -142,38 +146,64 @@ struct Recovery: Codable {
 
   // A registration change retires the repository that opened an editor. Journal the unsaved
   // edits here, before any window lists recoveries, so the same question offers them back.
-  public func adopt(_ unsaved: [UnsavedDraft]) {
+  // `replaced` may be replaced before it journals its own edits, so take over those as well.
+  public func adopt(_ unsaved: [UnsavedDraft], replacing replaced: DraftRepository? = nil) {
+    let replaced = replaced.flatMap {
+      $0 !== self && $0.vault.accountID == vault.accountID ? $0 : nil
+    }
+    isReplaced = false
+    replaced?.isReplaced = true
     let prior = adopting
+    let earlier = replaced?.adopting
     adopting = Task {
       await prior?.value
-      // A Draft has one recovery record, so the newest of two windows' edits goes last.
-      for draft in unsaved.sorted(by: {
-        ($0.edit?.updatedAt ?? 0) < ($1.edit?.updatedAt ?? 0)
-      }) {
-        await adopt(draft)
+      await earlier?.value
+      var edits = refused
+      if let replaced {
+        edits += replaced.refused
+        replaced.refused = []
       }
+      for draft in unsaved where draft.session.repository.vault.accountID == vault.accountID {
+        await draft.session.settle()
+        let base = draft.session.base
+        guard let edit = draft.edit else { await offerCheckpoint(of: base.id); continue }
+        // A completed Save moved the base to this edit or to its conflict copy.
+        guard base.id == edit.id, !base.sameContent(as: edit), (try? edit.validate()) != nil
+        else { continue }
+        edits.append((edit, base))
+      }
+      // A Draft has one recovery record, so journal only the newest of its edits. An older one
+      // could replace newer text, now or in a retry.
+      let newest = Dictionary(edits.map { ($0.edit.id, $0) }) {
+        $1.edit.updatedAt < $0.edit.updatedAt ? $0 : $1
+      }.values
+      var ids = Set<Draft.ID>()
+      for (edit, base) in newest where await !adopt(edit, base: base) { ids.insert(edit.id) }
+      refused = newest.filter { ids.contains($0.edit.id) }
     }
   }
 
-  private func adopt(_ unsaved: UnsavedDraft) async {
-    await unsaved.session.settle()
-    let base = unsaved.session.base
-    guard unsaved.session.repository.vault.accountID == vault.accountID else { return }
-    if let edit = unsaved.edit {
-      // A completed Save moved the base to this edit or to its conflict copy.
-      guard base.id == edit.id, !base.sameContent(as: edit), (try? edit.validate()) != nil
-      else { return }
-      do {
-        try await readRecovery()
-        let token = try await record(edit, base: base)
-        previous?[edit.id] = Recovery(version: edit, base: base, token: token)
-        return
-      } catch {
-        // Fall back to the last checkpoint.
+  // False when the registration refused the edit.
+  private func adopt(_ edit: Draft, base: Draft) async -> Bool {
+    do {
+      try await readRecovery()
+      let token = try await record(edit, base: base)
+      previous?[edit.id] = Recovery(version: edit, base: base, token: token)
+    } catch {
+      // The device can unlock before a write that failed while it was locked returns.
+      if error as? SessionFailure == .locked
+        || (vault as? any DeliveryOperations)?.isCurrent == false
+      {
+        return false
       }
+      await offerCheckpoint(of: base.id)
     }
-    // A failed journal or Discard leaves the editor's last checkpoint on disk. Offer that.
-    if let records = try? await records() { previous?[base.id] = records[base.id] }
+    return true
+  }
+
+  // A failed journal or Discard leaves the editor's last checkpoint on disk. Offer that.
+  private func offerCheckpoint(of id: Draft.ID) async {
+    if let records = try? await records() { previous?[id] = records[id] }
   }
 
   private func record(_ edit: Draft, base: Draft) async throws -> String {
@@ -183,10 +213,19 @@ struct Recovery: Codable {
   }
 
   private func loadRecovery() async throws {
+    var retried = false
     repeat {
       while let task = adopting {
         await task.value
         if adopting == task { adopting = nil }
+      }
+      // Unlocking the device keeps this repository. Journal the edits before anyone answers for
+      // their older checkpoints.
+      if !refused.isEmpty {
+        guard !retried, !isReplaced else { throw DraftFailure.stale }
+        retried = true
+        adopt([])
+        continue
       }
       try await readRecovery()
     } while adopting != nil

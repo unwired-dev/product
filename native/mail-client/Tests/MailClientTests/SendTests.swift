@@ -13,6 +13,7 @@ import Testing
 // every engine object. The provider accepts duplicates so the trace exposes them.
 @MainActor final class DeliveryFixture: DraftFixture, SMTPDelivery, UnsubscribeOperations {
   var isCurrent = true
+  func assignment(_ connection: MailboxScope.Connection.ID) -> String { "personal" }
   var generation = "session"
   var requestsDocument: String?
   var requestsRevision = 0
@@ -1394,28 +1395,176 @@ func graphEditDiscardsOnlyKnownUnsentPreparation(uncertain: Bool) async throws {
   #expect(vault.submissions == [entry.message] && releases == 2)
 }
 
-// Another mailbox's attempt can replace the runtime while a person writes.
-@Test @MainActor func aReplacedSceneKeepsTheComposersText() async throws {
+// Adding, removing or moving a mailbox replaces the runtime while a person writes.
+@MainActor private struct WritingWindows {
   let vault = DeliveryFixture()
-  let worker = MailboxWorker(mailbox: vault.server, profile: "personal")
-  let scene = MobileScene(
-    connections: [InboxConnection(address: "from@example.org", worker: worker) {}],
-    drafts: DraftRepository(vault), outbox: vault.reopen(), catalog: InterfaceCatalog())
-  scene.open()
-  try await waitUntil { scene.composer != nil }
+  let drafts: DraftRepository
+  let scenes = MobileScenes()
+
+  init() { drafts = DraftRepository(vault) }
+
+  func write(_ text: String, in id: Draft.ID? = nil, at time: Double = 0) async throws
+    -> MobileScene
+  {
+    let worker = MailboxWorker(mailbox: vault.server, profile: "personal")
+    let scene = MobileScene(
+      connections: [InboxConnection(address: "from@example.org", worker: worker) {}],
+      drafts: drafts, outbox: vault.reopen(), catalog: InterfaceCatalog())
+    scenes.insert(scene)
+    scene.open(id: id)
+    try await waitUntil { scene.composer != nil }
+    let composer = try #require(scene.composer)
+    composer.edit { $0.body = Draft.paragraphs(text) }
+    var edit = composer.draft
+    edit.updatedAt += time
+    try composer.session.edit(edit)
+    return scene
+  }
+}
+
+@Test(.hangLimit) @MainActor func aReplacedSceneKeepsTheComposersLastInput() async throws {
+  let windows = WritingWindows()
+  let scene = try await windows.write("Typed")
   let composer = try #require(scene.composer)
-  composer.edit { $0.subject = "Lunch" }
   composer.editor.mount()
   #if os(macOS)
     composer.editor.view.string = "Last input"
   #else
     composer.editor.view.text = "Last input"
   #endif
-  let unsaved = try #require(scene.retire())
-  let next = DraftRepository(vault)
-  next.adopt([unsaved])
+  windows.vault.invalidated = true
+  let next = DraftRepository(windows.vault)
+  windows.scenes.retire(for: next)
+  windows.vault.invalidated = false
+  #expect(try await next.recovered(profile: "personal").map(\.body.text) == ["Last input"])
+}
+
+@Test(.hangLimit) @MainActor func everyWindowsTextWaitsForTheNextRuntime() async throws {
+  let windows = WritingWindows()
+  let first = try await windows.write("First")
+  var second: MobileScene? = try await windows.write("Second")
+  windows.scenes.retire(for: nil)
+  #expect(second?.composer?.retire() == nil)
+  // Its window closes before the account has a runtime again.
+  second = nil
+  let next = DraftRepository(windows.vault)
+  windows.scenes.retire(for: next)
   let offered = try await next.recovered(profile: "personal")
-  #expect(offered.map(\.subject) == ["Lunch"] && offered.map(\.body.text) == ["Last input"])
+  #expect(Set(offered.map(\.body.text)) == ["First", "Second"])
+  withExtendedLifetime(first) {}
+}
+
+@Test(.hangLimit, arguments: [-1.0, 1]) @MainActor
+func twoWindowsOnOneDraftOfferItsNewestText(secondIsLaterBy time: Double) async throws {
+  let windows = WritingWindows()
+  let first = try await windows.write("First")
+  let id = try #require(first.composer).draft.id
+  let second = try await windows.write("Second", in: id, at: time * 60_000)
+  let next = DraftRepository(windows.vault)
+  windows.scenes.retire(for: next)
+  #expect(
+    try await next.recovered(profile: "personal").map(\.body.text)
+      == [time > 0 ? "Second" : "First"])
+  withExtendedLifetime(second) {}
+}
+
+// Another mailbox change can replace the next runtime before or while it journals the text.
+@Test(.hangLimit, arguments: [false, true]) @MainActor
+func unsavedTextOutlivesAReplacementThatIsReplaced(refused: Bool) async throws {
+  let windows = WritingWindows()
+  let scene = try await windows.write("Typed")
+  let replaced = DeliveryFixture()
+  replaced.document = windows.vault.document
+  replaced.invalidated = true
+  replaced.isCurrent = false
+  let skipped = DraftRepository(replaced)
+  windows.scenes.retire(for: skipped)
+  if refused { _ = try? await skipped.recovered(profile: "personal") }
+  let next = DraftRepository(windows.vault)
+  windows.scenes.retire(for: next)
+  #expect(try await next.recovered(profile: "personal").map(\.body.text) == ["Typed"])
+  withExtendedLifetime(scene) {}
+}
+
+// A locked device refuses the text like a replaced registration, but keeps the repository.
+@Test(.hangLimit, arguments: [false, true]) @MainActor
+func textThatALockDelayedStaysDiscarded(readWhileLocked: Bool) async throws {
+  let windows = WritingWindows()
+  let vault = windows.vault
+  let scene = try await windows.write("Checkpointed")
+  let composer = try #require(scene.composer)
+  try await composer.session.checkpoint()
+  composer.edit { $0.body = Draft.paragraphs("Typed") }
+  let next = DraftRepository(vault)
+  if readWhileLocked {
+    vault.invalidated = true
+    vault.isCurrent = false
+    windows.scenes.retire(for: next)
+    await #expect(throws: DraftFailure.stale) { try await next.recovered(profile: "personal") }
+    vault.invalidated = false
+    vault.isCurrent = true
+  } else {
+    // The registration is readable again when the refused write returns.
+    vault.journalFailures = [SessionFailure.locked]
+    windows.scenes.retire(for: next)
+    try await waitUntil { vault.journalFailures.isEmpty }
+  }
+  #expect(try await next.recovered(profile: "personal").map(\.body.text) == ["Typed"])
+  try await next.discardRecovery(id: composer.draft.id, profile: "personal")
+  let last = DraftRepository(vault)
+  windows.scenes.retire(for: last)
+  #expect(try await last.recovered(profile: "personal").isEmpty)
+}
+
+@Test(.hangLimit, arguments: [false, true]) @MainActor
+func unlockingBetweenTwoWindowsKeepsTheNewestText(checkpointed: Bool) async throws {
+  let windows = WritingWindows()
+  let first = try await windows.write("Older")
+  let id = try #require(first.composer).draft.id
+  let second = try await windows.write("Newest", in: id, at: 60_000)
+  if checkpointed { try await second.composer?.session.checkpoint() }
+  // The device unlocks after the first write. If the older text were stored too, the last failure
+  // would lose the newest.
+  let stored: [(any Error)?] = checkpointed ? [nil] : [nil, nil]
+  windows.vault.journalFailures = [SessionFailure.locked] + stored + [DraftFailure.unavailable]
+  let next = DraftRepository(windows.vault)
+  windows.scenes.retire(for: next)
+  #expect(try await next.recovered(profile: "personal").map(\.body.text) == ["Newest"])
+  withExtendedLifetime(second) {}
+}
+
+// A window can still wait for the replaced repository, which may keep a readable registration.
+@Test(.hangLimit) @MainActor func aReplacedRepositoryLeavesRefusedTextToTheNext() async throws {
+  let windows = WritingWindows()
+  let scene = try await windows.write("Typed")
+  let id = try #require(scene.composer).draft.id
+  windows.vault.journalFailures = [SessionFailure.locked]
+  let replaced = DraftRepository(windows.vault)
+  windows.scenes.retire(for: replaced)
+  let reader = Task { try await replaced.recovered(profile: "personal") }
+  let next = DraftRepository(windows.vault)
+  windows.scenes.retire(for: next)
+  _ = await reader.result
+  #expect(try await next.recovered(profile: "personal").map(\.body.text) == ["Typed"])
+  try await next.discardRecovery(id: id, profile: "personal")
+  let last = DraftRepository(windows.vault)
+  windows.scenes.retire(for: last)
+  #expect(try await last.recovered(profile: "personal").isEmpty)
+}
+
+@Test(.hangLimit, arguments: [false, true]) @MainActor
+func unsavedTextStaysWithItsAccount(signedOut: Bool) async throws {
+  let windows = WritingWindows()
+  let scene = try await windows.write("Private")
+  windows.scenes.retire(for: nil)
+  let vault = DeliveryFixture()
+  vault.document = windows.vault.document
+  if signedOut { windows.scenes.signOut() } else { vault.accountID = "another" }
+  let next = DraftRepository(vault)
+  windows.scenes.retire(for: next)
+  #expect(try await next.recovered(profile: "personal").isEmpty)
+  #expect(vault.recovery.isEmpty)
+  withExtendedLifetime(scene) {}
 }
 
 @Test(.hangLimit) @MainActor

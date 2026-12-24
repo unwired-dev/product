@@ -888,3 +888,111 @@ func deletedDuringWriteStaysDeleted(afterMutation: Bool) async throws {
   await runtime.resumeDelivery(foreground: true)
   #expect(vault.submissions.count == 1)
 }
+
+@Test(.hangLimit) @MainActor func quarantinedMailboxSyncsForNoProfile() async throws {
+  let hidden = Gmail(count: 2), shown = Gmail(count: 1, profile: "personal")
+  let vault = DeliveryFixture()
+  vault.quarantined = [hidden.scope.connection.id]
+  var counted = [MailboxScope]()
+  func runtime(
+    _ workers: [MailboxWorker], replacing previous: RefreshCoordinator? = nil
+  ) -> RefreshCoordinator {
+    RefreshCoordinator(
+      outbox: vault.reopen(), workers: workers, replacing: previous,
+      hold: { _ in false }, release: {}, route: { _ in hidden.scope.connection.id },
+      reconcile: { counted = $0.map(\.0) })
+  }
+  let worker = MailboxWorker(mailbox: hidden, profile: "work", quarantined: true)
+  let first = runtime([worker, await shown.worker()])
+  let account = shown.scope.account, scopes = [hidden.scope, shown.scope]
+  #expect(first.workers.map(\.scope) == [shown.scope])
+  #expect(first.matches(account: account, scopes: scopes))
+  #expect(!first.matches(account: account, scopes: [shown.scope]))
+  // A push keeps this runtime. A poll restores the session, which can find the Profile.
+  #expect(first.isWarm(account: account, scopes: scopes, routed: true))
+  #expect(!first.isWarm(account: account, scopes: scopes, routed: false))
+
+  #expect(await first.handleWake(.foreground) == .synchronized)
+  #expect(await worker.unreadInbox() == 2)
+  #expect(await shown.labelReads == 1)
+  // Its unread messages stay out of the badge.
+  #expect(counted == [shown.scope])
+  await hidden.change(["3"], to: ["INBOX", "UNREAD"], event: "messagesAdded")
+  #expect(await first.handleWake(.push("hint")) == .synchronized)
+  #expect(await worker.unreadInbox() == 3)
+  #expect(counted == [shown.scope])
+
+  // The next runtime keeps it, and an account can have no other mailbox.
+  let last = runtime([worker], replacing: first)
+  defer { last.retire() }
+  #expect(last.workers.isEmpty && last.reusable.first === worker)
+  #expect(last.matches(account: account, scopes: [hidden.scope]))
+  vault.isCurrent = false
+  #expect(!last.matches(account: account, scopes: [hidden.scope]))
+}
+
+// A push can find that a quarantined mailbox's Profile returned, which replaces the runtime.
+@Test(.hangLimit, arguments: [false, true]) @MainActor
+func aPushThatReplacesTheRuntimeKeepsItInTheForeground(suspended: Bool) async throws {
+  let hidden = Gmail(count: 1), returned = Gmail(count: 1), shown = Gmail(count: 150)
+  let vault = DeliveryFixture()
+  let entry = try await vault.admit()
+  let kept = await shown.worker()
+  try await kept.refresh(allowBackfill: { false })
+  func runtime(
+    _ workers: [MailboxWorker], replacing previous: RefreshCoordinator? = nil
+  ) -> RefreshCoordinator {
+    RefreshCoordinator(
+      outbox: vault.reopen(), workers: workers, replacing: previous,
+      hold: { _ in false }, release: {}, route: { _ in shown.scope.connection.id },
+      reconcile: { _ in })
+  }
+  let old = runtime([MailboxWorker(mailbox: hidden, profile: "work", quarantined: true), kept])
+  await old.resumeDelivery(foreground: true)
+  let (paging, page) = AsyncStream.makeStream(of: Void.self)
+  await shown.beforePage {
+    page.finish()
+    try? await Task.sleep(for: .seconds(600))
+  }
+  old.observe()
+  for await _ in paging {}
+  await shown.beforePage {}
+
+  let new = runtime([await returned.worker(), kept], replacing: old)
+  defer { new.retire() }
+  vault.time = entry.sendAt
+  new.continueForeground { !suspended }
+  guard !suspended else {
+    #expect(await new.handleWake(.push("hint")) == .synchronized)
+    #expect(!new.active && vault.submissions.isEmpty)
+    #expect(await returned.labelReads == 0)
+    return
+  }
+  // Neither the end of the push's time nor a refused action stops it.
+  let wake = Task { await new.handleWake(.push("hint")) }
+  wake.cancel()
+  #expect(await wake.value == .ignored)
+  await #expect(throws: MailboxFailure.invalidated) {
+    try await new.perform(
+      .read, account: vault.accountID, connection: shown.scope.connection.id, epoch: "stale",
+      message: "1")
+  }
+  try await waitUntil { vault.submissions.count == 1 }
+  try await waitUntil { await shown.pages.last == 100 }
+  try await waitUntil { await returned.labelReads == 1 }
+  #expect(new.active)
+}
+
+// Removing a mailbox leaves no runtime to replace, and the push asks its mailbox before the new
+// runtime takes over.
+@Test(.hangLimit) @MainActor func aTakeoverStartsTheHistoryOfAMailboxThatAPushAsked() async throws {
+  let gmail = Gmail(count: 150)
+  let worker = await gmail.worker()
+  let runtime = RefreshCoordinator(
+    outbox: DeliveryFixture().reopen(), workers: [worker], hold: { _ in false }, release: {},
+    route: { _ in worker.scope.connection.id }, reconcile: { _ in })
+  defer { runtime.retire() }
+  #expect(await runtime.handleWake(.push("hint")) == .synchronized)
+  await runtime.takeOver()
+  try await waitUntil { await gmail.pages.last == 100 }
+}

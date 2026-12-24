@@ -54,9 +54,10 @@ existing [PrivateInbox package](../../native/private-inbox/Package.swift).
 The ordinary app builds have no admitted account. They have separate pilot identifiers
 (`dev.unwired.pilot.mobile` and `dev.unwired.pilot.mac`), no production service
 configuration and no credentials, push or shared Keychain entitlements.
-The maintained clients remain the default release path. The separate
+The maintained clients remain the path for versioned releases. The separate
 [Swift TestFlight projects](../testflight.md#swift-builds-for-internal-testing)
-use the production identity for internal testing.
+use the production identity for internal testing and are the default TestFlight
+upload.
 
 Use Xcode 27 and the repository Ruby with the same `xcodeproj` gem (1.28.1)
 as the maintained hosts. Run from the repository root. Regenerate after
@@ -486,6 +487,11 @@ unsupported styling it can recover plain text without loading resources.
 Complete encrypted bodies reopen locally with admitted inline images and file
 descriptors. An incomplete read retries on the next online open. A search
 result outside the saved views cannot authorize a body write.
+An offline copy without an attachment list, or with one saved before Graph
+attachment IDs, does not say which files the message has. Its text stays
+readable, but Forward refuses it; on iPhone and iPad an alert says that the
+attachments could not be checked. A known list, even an empty one, still
+forwards offline.
 
 The [Outbox](#gmail-outbox) also owns Microsoft delivery. It freezes a Message-ID
 and follows the [two request paths](microsoft-mail.md#sending-and-uncertain-outcomes).
@@ -879,6 +885,15 @@ refreshing and reads other saved Inboxes for the badge. Each connection's
 progress uses the same [coverage and status](#saved-history-and-sync-status)
 as the window observing its worker.
 
+A quarantined connection, whose Mail Profile is missing or being removed, keeps a
+worker that syncs, sends and takes push wakes, as the
+[ADR](../adr/profiles.md#replacement-connection-bound-routing-amendment--2026-10-17)
+requires. Its scope has no Profile, and the coordinator's public `workers` leave it
+out, so windows, badges and alerts never show its mail. Its queued changes keep the
+assigned Profile, so they continue when the Profile returns. Each activation or poll
+restores the session until then. A push keeps the warm runtime. A registration that
+cannot be read still fails.
+
 [NotificationPolicy](../../native/mail-client/Sources/MailEngine/Background/NotificationPolicy.swift)
 receives unread arrivals after each provider commit. The vault opens the
 connection rule and checks ownership against Private Sync. A hidden mailbox,
@@ -892,10 +907,10 @@ Subject follows [ADR 0077](../adr/0077-remove-friction-that-privacy-does-not-req
 Archive and Mark as Read resolve the listed message in the current connection
 incarnation and use the worker's durable queue. Only locally owned reminders
 for listed Drafts enter the system schedule, at their saved instants, and only
-while the reminder's Profile still owns the Draft's connection. Locked stores
-leave the schedule and incomplete badge count alone. An owner that cannot be
-read leaves the schedule alone too. One refused request doesn't stop the others
-in its batch. Refusals go to
+while the reminder's Profile still owns the Draft's connection, so a quarantined
+connection's Drafts post none. Locked stores leave the schedule and incomplete
+badge count alone. An owner that cannot be read leaves the schedule alone too.
+One refused request doesn't stop the others in its batch. Refusals go to
 [error reporting](telemetry.md#swift-client).
 
 The Mac application owns execution through last-window close. Its poll
@@ -903,7 +918,8 @@ survives a locked Keychain and restores the account after unlock. Mobile
 drops the poll on suspension. Only activation and bounded delivery time
 resume the [Outbox](#gmail-outbox).
 Expiry pauses new handoffs before returning time. A push or Inbox task
-cannot start delivery. The host reuses the maintained
+cannot start delivery. If one replaces the runtime while the app is open, the
+new runtime continues delivery and observation. The host reuses the maintained
 [refresh](../../apps/mobile/src/freshness.ts) and [delivery](../../apps/mobile/src/delivery.ts)
 task identifiers. A refused background task request or APNs registration is
 made again at the next foreground or launch. A failed relay step stays due,
@@ -1635,8 +1651,10 @@ another window has it open or a change from another device has reached it. A
 change still on its way returns as a conflicting copy, as after an empty Close
 ([#4386](https://github.com/unwired-dev/product/issues/4386)). Adding, removing or moving a mailbox replaces
 the Mac runtime and closes every open composer. Their last text stays in memory
-until the same account’s next runtime journals it, and the key Inbox offers it in the
-same way. Signing out drops it, and a Draft being discarded is not offered again.
+until a runtime of the same account journals it, even if the device locks or further
+changes replace that runtime first, and the key Inbox offers it in the
+same way. If storing it fails for another reason, the last checkpoint on the device is
+offered instead. Signing out drops it, and a Draft being discarded is not offered again.
 Other windows observe the same committed
 changes without starting another delivery processor. Removing the Profile’s
 last mailbox leaves local Drafts and recovery available. The editor keeps
@@ -1688,6 +1706,15 @@ Use the registration configuration for an enrolled account. The ordinary
 configuration still admits no account. The separate Debug testing application
 uses the same scene with synthetic workers and an in-memory Draft repository.
 It cannot submit messages or import personal files.
+
+Adding, removing or moving a mailbox replaces the runtime and closes every open
+composer. [MobileScenes](../../native/mail-client/Sources/MailPresentation/MobileScenes.swift)
+retires all windows together and keeps their last text in memory until a runtime of the
+same account journals it, even if the device locks or further changes replace that
+runtime first. Each window then offers the unsaved Drafts of
+its Profile. Of two windows on one Draft, the newest text is offered. If storing it fails
+for another reason, the last checkpoint on the device is offered instead. Signing out
+drops the text.
 
 | Expo responsibility                                                                                                                                                  | Swift owner                                                                                                                                                                                                                                                                                                                                                                                                 |
 | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

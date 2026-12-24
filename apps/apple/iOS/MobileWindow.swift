@@ -16,7 +16,17 @@
       private(set) var access = MobileSession.opening
       var state: SessionState? { access.state }
       var ready: Bool { state != nil }
-      private(set) var runtime: RefreshCoordinator?
+      private(set) var runtime: RefreshCoordinator? {
+        didSet {
+          guard runtime !== oldValue else { return }
+          pins = nil
+          replacements += 1
+          scenes.retire(for: runtime?.drafts)
+        }
+      }
+      /// A background window can miss a runtime that goes away and returns. It still loads again.
+      private(set) var replacements = 0
+      let scenes = MobileScenes()
       /// The first Recovery Key, which the person confirms before the Inbox opens.
       private(set) var recoveryKey: String?
       struct Sending: Equatable {
@@ -52,6 +62,11 @@
       func unlock() {
         // Restoration can wait on a provider. Keep mail hidden until it finishes.
         if access == .locked { access = .opening }
+      }
+
+      /// Hides an outdated window and keeps its composer until activation updates it.
+      func conceal() {
+        if ready { access = .opening }
       }
 
       var startupFailure: AppleSession.StartupFailure?
@@ -91,14 +106,16 @@
         if case .account(let current) = state, !current.pendingDevice,
           let refresh = session.refresh, refresh.workers.first?.scope.account == current.account
         {
-          if runtime !== refresh { pins = nil }
           runtime = refresh
           sending = session.adapter.flatMap { try? Sending($0, account: current.account) }
           if let pins { Task { await pins.reconnect() } }
         } else {
           runtime = nil
           sending = nil
-          pins = nil
+          switch state {
+          case .signedOut, .interrupted, .removing: scenes.signOut()
+          default: break
+          }
         }
         if let state {
           let account: MailboxScope.Account? =
@@ -190,8 +207,6 @@
     @Environment(\.scenePhase) private var phase
     #if REGISTRATION
       @State private var unavailable = false
-      // Text from a composer that a replaced runtime closed. The next one offers it again.
-      @State private var unsaved = [UnsavedDraft]()
       private let session = ApplicationSession.shared
       private var catalog: InterfaceCatalog { session.catalog }
       private var installation: MobileInstallation { session.mobile }
@@ -325,7 +340,7 @@
         .background(WindowIdentity(identifier: $identifier, view: anchor))
         .onChange(of: identifier) { route() }
         .onChange(of: installation.revision) { route() }
-        .onChange(of: installation.runtime.map(ObjectIdentifier.init), initial: true) { load() }
+        .onChange(of: installation.replacements, initial: true) { load() }
         .onChange(of: installation.sending) {
           let sending = installation.sending
           scene?.updateDefaults(
@@ -453,18 +468,9 @@
       #if REGISTRATION
         if scene != nil { pending = nil }
         let previous = scene
-        if let draft = scene?.retire() { unsaved.append(draft) }
         scene = nil
         unavailable = false
-        guard let runtime = installation.runtime else {
-          switch installation.state {
-          case .signedOut, .interrupted, .removing: unsaved = []
-          default: break
-          }
-          return
-        }
-        runtime.drafts.adopt(unsaved)
-        unsaved = []
+        guard let runtime = installation.runtime else { return }
         do {
           guard let adapter = session.adapter, case .account(let active) = installation.state,
             let reading = session.markReadSettings(for: active.account)
@@ -482,16 +488,18 @@
           }
           guard let first = runtime.workers.first else { return }
           let sending = try MobileInstallation.Sending(adapter, account: first.scope.account)
-          scene = MobileScene(
+          let next = MobileScene(
             connections: connections, drafts: runtime.drafts, outbox: runtime.outbox,
             catalog: session.catalog,
             preferences: PreferenceStore(adapter, account: first.scope.account),
             writing: session.writingSettings(for: active.account, adapter: adapter),
             pins: try installation.pins(for: first.scope.account, using: adapter),
             savePDF: saveMessagePDF, transfer: { AppleRemoteImages() }, replacing: previous)
-          scene?.authorize = authorize
-          scene?.updateDefaults(
+          next.authorize = authorize
+          next.updateDefaults(
             sending.values, revisions: sending.revisions, aliasProfiles: sending.aliasProfiles)
+          installation.scenes.insert(next)
+          scene = next
         } catch {
           session.reporting.record(MailboxFailure.unavailable)
           unavailable = true
