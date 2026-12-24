@@ -691,10 +691,12 @@ import Observation
     let shown = row.message.unread
     apply(
       action, to: id,
-      preview: {
+      preview: { [weak self] in
         // The list can already show the read state asked for.
         action == .toggleRead && ($0.row(id)?.message.unread != shown || unread ?? shown != shown)
-          ? $0 : $0.previewing(action, of: row, in: view)
+          ? $0
+          : $0.previewing(
+            action, of: row, in: view, query: self?.loadedQuery ?? "", open: self?.selection)
       }, then: then
     ) { window in
       try await window.apply(

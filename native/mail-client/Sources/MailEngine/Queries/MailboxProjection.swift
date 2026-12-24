@@ -371,12 +371,16 @@ extension MailboxProjection {
   /// `row` is the message when the person chose the change, because the list can lose it meanwhile.
   /// Spam and Not Spam also change the rest of its Thread, as `spamTargets` does.
   package func previewing(
-    _ action: SearchCoordinator.Action, of row: Row, in view: MailboxSelection
+    _ action: SearchCoordinator.Action, of row: Row, in view: MailboxSelection, query: String,
+    open: ID?
   ) -> Self {
+    let query = SavedQuery(query)
     guard let change = change(action, row, in: view).map(Pending.Change.init) else { return self }
     let notSpam = action == .restore && removed(row) == .spam
     guard action == .spam || notSpam else {
-      return self.row(row.id).map { previewing(action, change, of: $0, in: view) } ?? self
+      return self.row(row.id).map {
+        previewing(action, change, of: $0, in: view, query: query, open: open)
+      } ?? self
     }
     return (rows + online + held).filter {
       guard $0.id.thread == row.id.thread else { return false }
@@ -384,32 +388,51 @@ extension MailboxProjection {
       var saved = $0
       saved.found = false
       return notSpam ? removed(saved) == .spam && canRestore(saved) : canSpam(saved)
-    }.reduce(self) { $0.previewing(action, change, of: $1, in: view) }
+    }.reduce(self) { $0.previewing(action, change, of: $1, in: view, query: query, open: open) }
   }
 
   private func previewing(
     _ action: SearchCoordinator.Action, _ change: Pending.Change, of row: Row,
-    in view: MailboxSelection
+    in view: MailboxSelection, query: SavedQuery, open: ID?
   ) -> Self {
     let id = row.id
     guard let status = coverage.first(where: { $0.scope == id.thread.scope }) else { return self }
-    var changed = row.message
-    changed.labels =
-      status.graph ? change.graphApplied(to: changed.labels) : change.applied(to: changed.labels)
-    changed.unread = action == .toggleRead ? !changed.unread : changed.unread
-    // An IMAP move leaves every list until the server names the message's new place.
-    let stays =
-      action == .toggleRead
-      || (row.source.imap == nil
-        && (view == .pins || status.folders.contains(where: changed.inView)))
-    guard stays else { return removing(id) }
-    var copy = self
-    func show(_ rows: inout [Row]) {
-      for index in rows.indices where rows[index].id == id { rows[index].source.message = changed }
+    let unread = action == .toggleRead ? !row.message.unread : row.message.unread
+    func show(_ rows: [Row], while stays: (Row, InboxMessage) -> Bool) -> [Row] {
+      rows.compactMap { row in
+        guard row.id == id else { return row }
+        var row = row, changed = row.message
+        changed.labels =
+          status.graph
+          ? change.graphApplied(to: changed.labels) : change.applied(to: changed.labels)
+        changed.unread = unread
+        // An IMAP move leaves every list until the server names the message's new place.
+        guard action == .toggleRead || (row.source.imap == nil && stays(row, changed)) else {
+          return nil
+        }
+        row.source.message = changed
+        return row
+      }
     }
-    show(&copy.rows)
-    show(&copy.online)
-    show(&copy.held)
+    func listed(_ row: Row, _ changed: InboxMessage) -> Bool {
+      view == .pins || status.folders.contains(where: changed.inView)
+    }
+    var copy = self
+    copy.rows = show(rows, while: listed)
+    // A mail server's match leaves with the place where the search found it.
+    copy.online = show(online) { row, changed in
+      changed.stays(at: row.source.place(in: status), graph: status.graph)
+    }
+    copy.held = show(held, while: listed)
+    // Reading a message ends its match of is:unread, but it stays while open.
+    if action == .toggleRead && !unread && query.unreadOnly && id != open {
+      copy.rows.removeAll { $0.id == id }
+    }
+    // The reader closes with its row in the list.
+    let shown = (rows + online).contains { $0.id == id }
+    if shown && !(copy.rows + copy.online).contains(where: { $0.id == id }) {
+      copy.held.removeAll { $0.id == id }
+    }
     return copy
   }
 

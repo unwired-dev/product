@@ -623,7 +623,8 @@ describe('organizing IMAP mail', () => {
       );
     const maintained = createImapInbox({ ...imap.native, imapStore });
     await maintained.load();
-    expect(imapStore.mock.calls).toHaveLength(1);
+    const { calls } = imapStore.mock;
+    expect(calls).toHaveLength(1);
     expect(inboxMessage(maintained.getSnapshot(), 'Unread').unread).toBe(true);
     expect(ready(maintained.getSnapshot())).toMatchObject({
       pending: 0,

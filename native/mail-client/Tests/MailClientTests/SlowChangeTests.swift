@@ -458,6 +458,48 @@ import Testing
     try await waitUntil { listed() == before && !model.saving && model.actionFailed }
   }
 
+  // Archive's own search can list an Inbox message that only the mail server matched. It is listed
+  // where the search found it, so it leaves with the Inbox although Archive now holds it.
+  @Test func aMatchLeavesThePlaceWhereItWasFoundAtOnce() async throws {
+    await gmail.find(["1"])
+    let worker = await gmail.worker()
+    try await worker.refresh()
+    let model = InboxModel(workers: [worker])
+    let observing = Task {
+      await model.observe(profile: "personal", view: .unified(.archive), query: "timetable")
+    }
+    defer { observing.cancel() }
+    try await waitUntil { model.snapshot?.online.count == 1 }
+    model.select(try #require(model.snapshot?.online.first).id)
+    try await waitUntil { model.canArchive }
+    let save = await holdSave()
+    defer { save.open() }
+    model.archive()
+    #expect(model.snapshot?.online.isEmpty == true && model.selection == nil)
+    await save.entered()
+    save.open()
+    try await waitUntil { await !gmail.state("1").contains("INBOX") && !model.saving }
+    #expect(model.snapshot?.online.isEmpty == true && !model.actionFailed)
+  }
+
+  // Marking a message read ends its match of is:unread, unless it is open.
+  @Test(arguments: [false, true])
+  func markAsReadLeavesAnUnreadSearchAtOnce(opened: Bool) async throws {
+    let (model, observing) = try await open(query: "is:unread")
+    defer { observing.cancel() }
+    let row = try row("1", in: model)
+    if opened { model.select(row.id) }
+    let save = await holdSave()
+    defer { save.open() }
+    let expected = opened ? ["3", "2", "1"] : ["3", "2"]
+    model.change(.toggleRead, row.id)
+    #expect(ids(model) == expected && model.unread == 2)
+    await save.entered()
+    save.open()
+    try await waitUntil { await !gmail.state("1").contains("UNREAD") && !model.saving }
+    #expect(ids(model) == expected && model.unread == 2 && !model.actionFailed)
+  }
+
   // A commit can also overtake the search for the saved copy itself.
   @Test func aCommitWhileTheSavedCopyIsFoundKeepsTheArchive() async throws {
     let worker = await gmail.worker()
