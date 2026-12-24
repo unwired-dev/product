@@ -17,6 +17,10 @@
     private func label(_ name: String) -> String { catalog.text("drafts." + name) }
     private func perform(_ action: ComposerModel.Action) { Task { await model.perform(action) } }
 
+    private func escape() {
+      if !model.cancelWriting(), placement == .dock { perform(.close) }
+    }
+
     var body: some View {
       VStack(spacing: 0) {
         if placement == .window {
@@ -25,7 +29,7 @@
         } else {
           header
         }
-        MacFormatBar(model: model, catalog: catalog, linking: $linking)
+        MacFormatBar(model: model, catalog: catalog, linking: $linking) { focus(model.editor.view) }
           .padding(.leading, placement == .window ? 17 : MailSpacing.xxl)
         if placement == .window { rule }
         MacComposerBody(
@@ -47,8 +51,8 @@
       .font(.body).foregroundStyle(colors.primary)
       .disabled(model.busy)
       .background(colors.content)
-      .onExitCommand { if placement == .dock { perform(.close) } }
-      .accessibilityAction(.escape) { if placement == .dock { perform(.close) } }
+      .onExitCommand(perform: escape)
+      .accessibilityAction(.escape, escape)
       .onAppear { if model.needsRecipient { field = .to } else { focus(model.editor.view) } }
       .onChange(of: field) { previous, _ in
         if let previous { model.enter(model.draft[entry: previous], in: previous, finish: true) }
@@ -137,7 +141,7 @@
     }
   }
 
-  private struct MacBarStyle: ButtonStyle {
+  struct MacBarStyle: ButtonStyle {
     let on: Bool
     let size: CGFloat
     @Environment(\.colorScheme) private var scheme
@@ -180,6 +184,7 @@
     let model: ComposerModel
     let catalog: InterfaceCatalog
     @Binding var linking: LinkTarget?
+    let focusBody: () -> Void
     @Environment(\.colorScheme) private var scheme
     private var editor: BodyEditor { model.editor }
     private func label(_ name: String) -> String { catalog.text("drafts." + name) }
@@ -219,6 +224,10 @@
         }
         .disabled(!model.draft.body.supportsNativeEditing)
         Spacer(minLength: 0)
+        if model.offersWriting {
+          MacWritingTools(model: model, catalog: catalog, focusBody: focusBody)
+          separator
+        }
         MacBarButton(label("assets.attachFile"), symbol: "paperclip") { model.picking = true }
           .keyboardShortcut("a", modifiers: [.command, .shift])
         if !model.templates.isEmpty || model.shelf?.unavailable == true { templates }
@@ -402,10 +411,18 @@
     @Binding var linking: LinkTarget?
     let focusBody: () -> Void
     @State private var height: CGFloat = 0
+    @State private var scroll = ScrollPosition(edge: .top)
+    private var review: AssistanceSession.Review? {
+      model.review.flatMap { $0.phase == .prompt ? nil : $0 }
+    }
 
     var body: some View {
       ScrollView {
         VStack(alignment: .leading, spacing: 10) {
+          if let review {
+            MacDraftReview(model: model, review: review, catalog: catalog)
+              .padding(.bottom, MailSpacing.xs)
+          }
           if !model.draft.body.supportsNativeEditing {
             Text(catalog.text("drafts.unsupportedBody"))
           }
@@ -433,6 +450,13 @@
         .textFieldStyle(.plain)
         .padding(.horizontal, 32).padding(.top, inset).padding(.bottom, MailSpacing.m)
       }
+      .scrollPosition($scroll)
+      .onChange(of: review?.id) {
+        guard let review else { return }
+        review.announce(catalog)
+        // A dropped result follows typing, which must stay in view.
+        if review.phase != .dropped { scroll.scrollTo(edge: .top) }
+      }
       .onGeometryChange(for: CGFloat.self) {
         $0.size.height
       } action: {
@@ -444,7 +468,8 @@
     /// Whether anything follows the body in its page.
     private var extras: Bool {
       let draft = model.draft
-      return model.signatureUnavailable || draft.signature != nil || draft.quoted != nil
+      return review != nil || model.signatureUnavailable || draft.signature != nil
+        || draft.quoted != nil
         || model.offered != nil
         || model.notice != nil || !draft.body.supportsNativeEditing
     }
@@ -858,7 +883,7 @@
   }
 
   /// Wraps its views to new lines. `fillsLast` gives the last one the rest of its line.
-  private struct MacFlow: Layout {
+  struct MacFlow: Layout {
     let spacing, lineSpacing: CGFloat
     var fillsLast = false
 

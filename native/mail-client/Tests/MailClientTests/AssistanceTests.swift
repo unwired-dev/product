@@ -359,9 +359,12 @@ import Testing
     await session.task?.value
     let clarification = try #require(model.review)
     #expect(clarification.phase == .failed(.clarification))
+    #expect(model.actions(for: clarification).map(\.id) == [.retry, .close])
     model.respond(to: clarification, with: .retry)
-    #expect(model.review == clarification && session.task == nil)
-    model.respond(to: clarification, with: .editDraft)
+    await session.task?.value
+    let again = try #require(model.review)
+    #expect(again.phase == .failed(.clarification))
+    model.respond(to: again, with: .editDraft)
     #expect(model.review == nil && window.firstResponder === body)
     #expect(fixture.inputs.isEmpty && session.task == nil && !undo.canUndo)
     #expect(model.draft == draft)
@@ -445,6 +448,95 @@ import Testing
     #expect(model.review == empty && session.task == nil)
     model.tearDown()
     #expect(model.review == nil)
+  }
+
+  @Test(.hangLimit) @MainActor func macWritingMenuRunsOnTheBodySelection() async throws {
+    _ = NSApplication.shared
+    let sender = Draft.Sender(connection: "home", address: "me@example.org")
+    var draft = sender.response(
+      .reply, message: "one", subject: "Dinner",
+      headers: ["from": "Pat <pat@example.org>"], received: "Sunday", readable: "When?")
+    draft.body = Draft.paragraphs("A Hello B")
+    let repository = DraftRepository(DraftFixture())
+    _ = try await repository.create(draft, profile: "personal")
+    let editor = try await repository.open(id: draft.id, profile: "personal")
+    let fixture = AssistanceFixture()
+    fixture.allowed = ["personal"]
+    let settings = fixture.settings
+    let model = ComposerModel(session: editor, senders: [sender], assistance: settings) { _ in
+      Issue.record("Unexpected Send")
+    }
+    let session = try #require(model.assistance)
+    let window = NSWindow(
+      contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+    model.editor.mount()
+    let body = model.editor.view
+    window.contentView = body
+    let catalogs = URL(filePath: #filePath).deletingLastPathComponent()
+      .appending(path: "../../../../packages/localization/catalogs.bundle").standardizedFileURL
+    let catalog = InterfaceCatalog(directory: catalogs, preferred: { ["en"] })
+    let languages = try await session.availableLanguages()
+    #expect(model.review == nil)
+    func menu() -> NSMenu {
+      let choices = MacWritingMenu(
+        model: model, catalog: catalog, languages: languages, scheme: .light)
+      // The items keep only a weak reference to their target.
+      objc_setAssociatedObject(choices.root, "target", choices, .OBJC_ASSOCIATION_RETAIN)
+      return choices.root
+    }
+    func choose(_ title: String, in menu: NSMenu) {
+      let index = menu.indexOfItem(withTitle: title)
+      if index < 0 { Issue.record("No \(title)") } else { menu.performActionForItem(at: index) }
+    }
+
+    #expect(model.offersWriting)
+    body.setSelectedRange(NSRange(location: 0, length: 0))
+    #expect(
+      menu().items.map(\.title) == [
+        "Generate a Draft…", "Rewrite", "Suggest Reply", "", "Proofread", "Break into Paragraphs",
+        "", "Translate To", "", "Expand Text", "Shorten Text", "", "Make More Friendly",
+        "Make More Neutral",
+      ])
+    #expect(
+      menu().items.filter { !$0.isEnabled && !$0.isSeparatorItem }.map(\.title) == ["Translate To"])
+
+    body.setSelectedRange(NSRange(location: 2, length: 5))
+    let translate = try #require(menu().item(withTitle: "Translate To"))
+    #expect(translate.isEnabled && translate.submenu?.items.map(\.title) == ["German"])
+    choose("German", in: try #require(translate.submenu))
+    await session.task?.value
+    let translated = try #require(model.review)
+    #expect(translated.marker(catalog) == "Translation into German · On device")
+    #expect(fixture.translations == ["Hello"] && model.draft.body == draft.body)
+    model.respond(to: translated, with: .apply)
+    #expect(model.draft.body.text == "A Hallo B")
+    model.respond(to: try #require(model.review), with: .undo)
+    #expect(model.draft.body == draft.body)
+
+    // Escape stops the request first, and only then reaches the composer.
+    fixture.holdResponse = true
+    choose("Shorten Text", in: menu())
+    let pending = session.task
+    try await waitUntil { fixture.pending != nil }
+    #expect(model.review?.message(catalog) == "Rewriting on this Mac…")
+    let escape = #selector(NSResponder.cancelOperation)
+    #expect(model.editor.textView(body, doCommandBy: escape))
+    #expect(model.review == nil && !model.closed && !model.busy)
+    fixture.resume()
+    await pending?.value
+    #expect(fixture.cancelled && !model.cancelWriting() && model.draft.body == draft.body)
+
+    // An empty body has nothing to rewrite, and withdrawn consent takes the menu away.
+    body.setSelectedRange(NSRange(location: 0, length: 9))
+    body.insertText("", replacementRange: body.selectedRange())
+    #expect(
+      menu().items.filter(\.isEnabled).map(\.title).filter { !$0.isEmpty } == [
+        "Generate a Draft…", "Suggest Reply",
+      ])
+    try settings.setEnabled(false, profile: "personal")
+    #expect(!model.offersWriting)
   }
 
   @Test(.hangLimit) @MainActor func assistanceRejectsStaleDraftAndUndo() async throws {

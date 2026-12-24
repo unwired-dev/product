@@ -78,8 +78,11 @@ import UniformTypeIdentifiers
       var marks = Set<Draft.Span.Mark>()
       var kind = Draft.Block.Kind.paragraph
       var link: DraftLink?
+      /// Nil is a caret. A nonempty range can contain only whitespace.
+      var text: Bool?
     }
     var format = BodyFormat()
+    var selectedText: Bool? { format.text }
   #endif
   public private(set) var closed = false
   public private(set) var busy = false
@@ -230,6 +233,20 @@ import UniformTypeIdentifiers
     }
     assistance.draft(draft, selection: selection, action: action)
   }
+
+  #if os(macOS)
+    func translate(to language: TranslationLanguage) {
+      guard let selection = editor.selection, selectedText == true else { return }
+      assistance?.translate(draft, selection: selection, to: language)
+    }
+
+    /// Escape stops a running request before it closes the composer.
+    func cancelWriting() -> Bool {
+      guard review?.phase == .working else { return false }
+      assistance?.cancel()
+      return true
+    }
+  #endif
 
   public func accept(_ preview: AssistanceSession.Preview) {
     guard let assistance, case .preview(let live) = assistance.state, live.id == preview.id else {

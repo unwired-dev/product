@@ -1,0 +1,214 @@
+#if os(macOS)
+  import MailDomain
+  import MailEngine
+  import SwiftUI
+
+  /// The format bar's Writing tools menu, and the Generate a Draft prompt it opens below itself.
+  struct MacWritingTools: View {
+    let model: ComposerModel
+    let catalog: InterfaceCatalog
+    let focusBody: () -> Void
+    @State private var anchor = NSView()
+    // The menu keeps only weak references to its targets.
+    @State private var menu: MacWritingMenu?
+    /// Nil until they load. Empty when this device has none.
+    @State private var languages: [TranslationLanguage]?
+    @Environment(\.colorScheme) private var scheme
+
+    private func open() {
+      let menu = MacWritingMenu(
+        model: model, catalog: catalog, languages: languages, scheme: scheme)
+      self.menu = menu
+      // The frame ends the menu 4pt after the button and 4pt below it. AppKit draws it 5pt above
+      // this point.
+      menu.root.popUp(
+        positioning: nil, at: NSPoint(x: anchor.bounds.maxX + 4 - menu.root.size.width, y: -9),
+        in: anchor)
+    }
+
+    var body: some View {
+      let title = catalog.text("drafts.writingTools")
+      Button(action: open) { Image(systemName: "sparkles").accessibilityHidden(true) }
+        .buttonStyle(MacBarStyle(on: false, size: 14)).help(title)
+        .background { MenuAnchor(view: anchor) }
+        .background {
+          MacPromptPopover(
+            model: model, catalog: catalog,
+            review: model.review.flatMap { $0.phase == .prompt ? $0 : nil }, focusBody: focusBody)
+        }
+        // VoiceOver announces a control that opens a menu, not a plain button.
+        .accessibilityRepresentation {
+          Menu(title) {
+          } primaryAction: {
+            open()
+          }
+        }
+        .task { languages = (try? await model.assistance?.availableLanguages()) ?? [] }
+    }
+  }
+
+  final class MacWritingMenu: NSObject {
+    let root = NSMenu()
+    private let model: ComposerModel
+
+    init(
+      model: ComposerModel, catalog: InterfaceCatalog, languages: [TranslationLanguage]?,
+      scheme: ColorScheme
+    ) {
+      self.model = model
+      super.init()
+      root.autoenablesItems = false
+      root.minimumWidth = 230
+      for group in WritingCommand.groups {
+        if root.numberOfItems > 0 { root.addItem(.separator()) }
+        for command in group where command != .reply || model.offersReply {
+          let translates = command == .translate
+          let item = add(
+            translates ? catalog.text("translation.translateTo") : command.title(catalog),
+            to: root, choosing: command)
+          item.image = NSImage(
+            systemSymbolName: command.symbol(in: scheme), accessibilityDescription: nil)
+          item.preferredImageVisibility = .visible
+          item.isEnabled = model.allows(command)
+          if translates { item.submenu = submenu(languages, catalog: catalog) }
+        }
+      }
+    }
+
+    private func submenu(_ languages: [TranslationLanguage]?, catalog: InterfaceCatalog) -> NSMenu {
+      let menu = NSMenu()
+      menu.autoenablesItems = false
+      for language in (languages ?? []).sorted(using: KeyPathComparator(\.name)) {
+        add(language.name, to: menu, choosing: language)
+      }
+      if menu.numberOfItems == 0 {
+        let key = languages == nil ? "translation.loading" : "translation.noLanguages"
+        add(catalog.text(key), to: menu, choosing: nil).isEnabled = false
+      }
+      return menu
+    }
+
+    @discardableResult
+    private func add(_ title: String, to menu: NSMenu, choosing choice: Any?) -> NSMenuItem {
+      let item = menu.addItem(withTitle: title, action: #selector(choose(_:)), keyEquivalent: "")
+      item.target = self
+      item.representedObject = choice
+      return item
+    }
+
+    @objc private func choose(_ item: NSMenuItem) {
+      switch item.representedObject {
+      case let command as WritingCommand: model.write(command)
+      case let language as TranslationLanguage: model.translate(to: language)
+      default: break
+      }
+    }
+  }
+
+  /// SwiftUI's popover on the Mac always draws an arrow, which the frames do not.
+  private struct MacPromptPopover: NSViewRepresentable {
+    let model: ComposerModel
+    let catalog: InterfaceCatalog
+    let review: AssistanceSession.Review?
+    let focusBody: () -> Void
+
+    func makeNSView(context: Context) -> Anchor { Anchor() }
+    func updateNSView(_ view: Anchor, context: Context) { view.show(self) }
+    static func dismantleNSView(_ view: Anchor, coordinator: ()) { view.popover?.close() }
+
+    final class Anchor: NSView, NSPopoverDelegate {
+      private static let width: CGFloat = 360
+      private let edge = NSView()
+      private(set) var popover: NSPopover?
+      private var shown: MacPromptPopover?
+
+      override init(frame: NSRect) {
+        super.init(frame: frame)
+        addSubview(edge)
+      }
+      required init?(coder: NSCoder) { nil }
+
+      func show(_ prompt: MacPromptPopover) {
+        guard shown?.review?.id != prompt.review?.id else { return }
+        popover?.close()
+        guard let review = prompt.review, window != nil else { return }
+        let next = NSPopover()
+        let content = NSHostingController(
+          rootView: MacGeneratePrompt(model: prompt.model, catalog: prompt.catalog, review: review))
+        // A resize would place the popover again and bring the arrow back.
+        content.sizingOptions = []
+        next.contentViewController = content
+        next.contentSize = content.sizeThatFits(in: NSSize(width: Self.width, height: 600))
+        next.behavior = .transient
+        next.delegate = self
+        popover = next
+        shown = prompt
+        // The frame ends the prompt 4pt after the button and opens it 6pt below. AppKit leaves 11pt.
+        edge.frame = NSRect(
+          x: bounds.maxX + 4 - Self.width, y: isFlipped ? bounds.maxY - 5 : 5, width: Self.width,
+          height: 1)
+        next.show(relativeTo: edge.bounds, of: edge, preferredEdge: .minY)
+        // Without a rect to point at, the popover drops its arrow and stays where it opened.
+        next.positioningRect = .zero
+        content.view.window?.setAccessibilityLabel(
+          prompt.catalog.text("assistance.generatePromptTitle"))
+      }
+
+      func popoverDidClose(_ notification: Notification) {
+        guard notification.object as? NSPopover === popover, let shown else { return }
+        popover = nil
+        self.shown = nil
+        // Escape or a click elsewhere closes only the popover. The prompt is never kept.
+        if let review = shown.review { shown.model.respond(to: review, with: .close) }
+        shown.focusBody()
+      }
+    }
+  }
+
+  private struct MacGeneratePrompt: View {
+    let model: ComposerModel
+    let catalog: InterfaceCatalog
+    let review: AssistanceSession.Review
+    @State private var text = ""
+    @FocusState private var focused: Bool
+    @Environment(\.colorScheme) private var scheme
+
+    private func close() { model.respond(to: review, with: .close) }
+    private func generate() {
+      guard hasVisibleText(text) else { return }
+      model.assistance?.continueDraft(model.draft, from: review, prompt: text)
+    }
+
+    var body: some View {
+      let colors = MailColors(scheme: scheme)
+      VStack(alignment: .leading, spacing: 9) {
+        HStack(spacing: MailSpacing.s) {
+          Image(systemName: "sparkles").font(.system(size: 11)).accessibilityHidden(true)
+          Text(catalog.text("assistance.generatePromptTitle")).fontWeight(.semibold)
+            .frame(maxWidth: .infinity, alignment: .leading).accessibilityAddTraits(.isHeader)
+          Button(action: close) {
+            Image(systemName: "xmark").font(.system(size: 9)).frame(width: 22, height: 22)
+              .background(colors.quiet, in: .circle)
+          }
+          .buttonStyle(.plain).accessibilityLabel(catalog.text("assistance.closeGenerate"))
+          .help(catalog.text("assistance.closeGenerate"))
+        }
+        TextField(
+          catalog.text("assistance.generatePromptLabel"), text: $text,
+          prompt: Text(catalog.text("assistance.generatePrompt")).foregroundStyle(colors.secondary),
+          axis: .vertical
+        )
+        .textFieldStyle(.plain).lineLimit(2, reservesSpace: true).font(.callout)
+        .focused($focused).onSubmit(generate)
+        Button(action: generate) { Text(catalog.text("assistance.generateAction")).font(.callout) }
+          .buttonStyle(MacFilledStyle(tone: .primary)).disabled(!hasVisibleText(text))
+          .frame(maxWidth: .infinity, alignment: .trailing)
+      }
+      .font(.body).foregroundStyle(colors.primary)
+      .padding(.horizontal, MailSpacing.l).padding(.top, 14).padding(.bottom, 10).frame(width: 360)
+      .background(colors.panel.opacity(0.92))
+      .onExitCommand(perform: close)
+      .onAppear { focused = true }
+    }
+  }
+#endif

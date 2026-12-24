@@ -1,8 +1,53 @@
-#if os(iOS)
-  import MailDomain
-  import MailEngine
-  import SwiftUI
+import MailDomain
+import MailEngine
+import SwiftUI
 
+struct ReviewButton: Identifiable {
+  let id: ComposerModel.ReviewAction
+  let key: String
+  var primary = false
+  var disabled = false
+}
+
+extension ComposerModel {
+  func actions(for review: AssistanceSession.Review) -> [ReviewButton] {
+    let close = ReviewButton(id: .close, key: "assistance.close")
+    let keep = ReviewButton(
+      id: .close,
+      key: review.kind == .generate ? "assistance.discard" : "assistance.keepOriginal")
+    let retry = ReviewButton(id: .retry, key: "common.retry")
+    switch review.phase {
+    case .working: return [ReviewButton(id: .close, key: "common.cancel")]
+    case .choosing: return [keep]
+    case .failed(.clarification):
+      #if os(macOS)
+        return [retry, close]
+      #else
+        return [ReviewButton(id: .editDraft, key: "outbox.editDraft"), close]
+      #endif
+    case .failed:
+      let dismiss = review.translates ? keep : close
+      return review.canRetry ? [retry, dismiss] : [dismiss]
+    case .dropped:
+      return [
+        ReviewButton(
+          id: .retry, key: "assistance.rewriteAgain",
+          disabled: !(selectedText ?? hasVisibleText(draft.body.text))), close,
+      ]
+    case .preview(let preview):
+      let changed = preview.details?.changes.isEmpty == false
+      var result = [
+        ReviewButton(id: .apply, key: review.acceptKey, primary: !changed),
+        ReviewButton(id: .close, key: keep.key, primary: changed),
+      ]
+      if review.canRetry { result.append(retry) }
+      return result
+    case .applied, .prompt: return []
+    }
+  }
+}
+
+#if os(iOS)
   struct ReviewActions: View {
     let model: ComposerModel
     let review: AssistanceSession.Review
@@ -12,47 +57,8 @@
     @Environment(\.dynamicTypeSize) private var type
     private var colors: MailColors { MailColors(scheme: scheme) }
 
-    private struct Action: Identifiable {
-      let id: ComposerModel.ReviewAction
-      let key: String
-      var primary = false
-      var disabled = false
-    }
-
-    private var actions: [Action] {
-      let close = Action(id: .close, key: "assistance.close")
-      let keep = Action(
-        id: .close,
-        key: review.kind == .generate ? "assistance.discard" : "assistance.keepOriginal")
-      let retry = Action(id: .retry, key: "common.retry")
-      switch review.phase {
-      case .working: return [Action(id: .close, key: "common.cancel")]
-      case .choosing: return [keep]
-      case .failed(.clarification):
-        return [Action(id: .editDraft, key: "outbox.editDraft"), close]
-      case .failed:
-        let dismiss = review.translates ? keep : close
-        return review.canRetry ? [retry, dismiss] : [dismiss]
-      case .dropped:
-        return [
-          Action(
-            id: .retry, key: "assistance.rewriteAgain",
-            disabled: !(model.selectedText ?? hasVisibleText(model.draft.body.text))), close,
-        ]
-      case .preview(let preview):
-        let changed = preview.details?.changes.isEmpty == false
-        var result = [
-          Action(id: .apply, key: review.acceptKey, primary: !changed),
-          Action(id: .close, key: keep.key, primary: changed),
-        ]
-        if review.canRetry { result.append(Action(id: .retry, key: "common.retry")) }
-        return result
-      case .applied, .prompt: return []
-      }
-    }
-
     var body: some View {
-      let items = actions
+      let items = model.actions(for: review)
       ViewThatFits(in: .horizontal) {
         if regular {
           HStack(spacing: 9.2) {
@@ -75,7 +81,7 @@
       }
     }
 
-    private func button(_ action: Action, fullWidth: Bool) -> some View {
+    private func button(_ action: ReviewButton, fullWidth: Bool) -> some View {
       let height: CGFloat = type.isAccessibilitySize ? (regular ? 52 : 56) : (regular ? 32.2 : 44)
       return Button {
         model.respond(to: review, with: action.id)
