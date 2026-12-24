@@ -329,6 +329,22 @@ approved on 23 December 2026 for [iPhone](https://www.figma.com/design/d1mHEaUNm
 - As the bar turns into the reply, its close button, with the arrow on iPad and Mac,
   fades out before the one beside Not sent fades in. Neither moves, and a press there
   does nothing while neither shows.
+- The Reply ready bar appears (approved on 24 December 2026 for
+  [iPhone](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3784-7893),
+  [iPad](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3784-30640) and
+  [Mac](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3784-48111))
+  when a reply becomes ready while its Thread is open and the reply starts below the
+  edge. A Thread that opens with a ready reply already shows the bar. It takes 200 ms. On iPhone, Reply fades as the
+  toolbar shortens, the bar opens into the space beside it, and New Message fades out
+  where the close button fades in. On iPad and Mac the bar rises 8pt as it fades in,
+  its surface ahead of its words, together with the fade behind it, and nothing else
+  moves. With Reduce Motion everything fades in place.
+- The bar waits on iPhone and iPad while a finger is on the screen or the Thread is
+  moving, on Mac while the Thread is scrolling, and on iPad and Mac also until a toast
+  on its line has left. It accepts taps and clicks half a second after it starts to
+  appear, so one meant for what was there before cannot open or dismiss the reply. It
+  has no sound or haptic and leaves the focus where it is. VoiceOver announces "Reply
+  ready" once it has finished speaking.
 
 **Search** (approved on 23 December 2026 for
 [iPhone](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3776-22305),
