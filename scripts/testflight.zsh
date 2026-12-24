@@ -14,11 +14,11 @@ if [[ -n ${RUNNER_TEMP:-} ]]; then
   rm -f "$RUNNER_TEMP/current-testflight-evidence"
 fi
 platform=${1:-}
-client=${2:---legacy}
+client=${2:---swift}
 if [[ "$platform" != ios && "$platform" != macos && "$platform" != both || $# -gt 3 ||
       "$client" != --swift && "$client" != --legacy && "$client" != --qualification ||
       $# -eq 3 && ( "$client" != --swift || "$3" != --archive-only ) ]]; then
-  print -u2 'Usage: scripts/testflight.zsh ios|macos|both [--legacy | --qualification | --swift [--archive-only]]'
+  print -u2 'Usage: scripts/testflight.zsh ios|macos|both [--swift [--archive-only] | --legacy | --qualification]'
   exit 2
 fi
 # Only an explicit qualification build enables native crash reporting (#3004).

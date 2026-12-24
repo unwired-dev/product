@@ -54,9 +54,10 @@ existing [PrivateInbox package](../../native/private-inbox/Package.swift).
 The ordinary app builds have no admitted account. They have separate pilot identifiers
 (`dev.unwired.pilot.mobile` and `dev.unwired.pilot.mac`), no production service
 configuration and no credentials, push or shared Keychain entitlements.
-The maintained clients remain the default release path. The separate
+The maintained clients remain the path for versioned releases. The separate
 [Swift TestFlight projects](../testflight.md#swift-builds-for-internal-testing)
-use the production identity for internal testing.
+use the production identity for internal testing and are the default TestFlight
+upload.
 
 Use Xcode 27 and the repository Ruby with the same `xcodeproj` gem (1.28.1)
 as the maintained hosts. Run from the repository root. Regenerate after
