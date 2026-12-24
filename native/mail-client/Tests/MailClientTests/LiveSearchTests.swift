@@ -1587,6 +1587,27 @@ private final class TypingPause: Sendable {
     #expect(Set(first + second.map(\.folder)).count == 53)
   }
 
+  // The first page has no bound, so it can hold the highest UID. A later page ends below its own.
+  @Test func onlyALaterPageOfAnIMAPFolderHasAHighestUID() async throws {
+    let store = IMAPFixture()
+    await store.find(60, newest: .max)
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let model = InboxModel(workers: [worker])
+    let observing = Task { await model.observe(profile: "personal", query: "timetable") }
+    defer { observing.cancel() }
+    try await waitUntil { model.snapshot?.coverage.first?.server == .limited }
+    #expect(model.snapshot?.online.count == 50)
+    #expect(model.snapshot?.online.contains { $0.message.id.contains(".\(UInt32.max).") } == true)
+    await store.ignoreBound(true)
+    await model.searchMore()
+    try await waitUntil { model.snapshot?.coverage.first?.server == .failed(.unavailable) }
+    #expect(model.snapshot?.online.count == 50)
+    await store.ignoreBound(false)
+    await model.searchMore()
+    try await waitUntil { model.snapshot?.online.count == 60 }
+  }
+
   @Test func theNextPageLeavesOutAFolderThatBecameTrash() async throws {
     let store = IMAPFixture()
     await store.find(60)

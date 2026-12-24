@@ -93,9 +93,12 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
   func failSearch(_ value: Bool) { searchFails = value }
   func loseFolder(_ name: String) { lostFolder = name }
   // The Inbox matches with these many UIDs, among more folders than one page of a search reads.
-  private var found: Int?
+  private var found: Int?, newestFound: UInt32 = 0, ignoresBound = false
   private(set) var searched = [(folder: String, below: UInt32?)]()
-  func find(_ count: Int) { found = count }
+  func find(_ count: Int, newest: UInt32? = nil) {
+    (found, newestFound) = (count, newest ?? UInt32(count))
+  }
+  func ignoreBound(_ value: Bool) { ignoresBound = value }
   private var marked: (folder: String, attribute: String)?
   func mark(_ folder: String, as attribute: String) { marked = (folder, attribute) }
   private var findsNothing = false
@@ -290,10 +293,10 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
     case .search(let folder, _, _, _) where folder == lostFolder: throw IMAPFailure.missingFolder
     case .search(let folder, _, _, let below) where found != nil:
       searched.append((folder, below))
-      let total = folder == "INBOX" ? min(found ?? 0, Int(below ?? .max) - 1) : 0
+      let uids = (0..<UInt32(folder == "INBOX" ? found ?? 0 : 0)).map { newestFound - $0 }
+        .filter { uid in below.map { uid < $0 || ignoresBound && uid == $0 } ?? true }
       return try json([
-        "uidValidity": validity, "uids": Array((0...total).reversed().prefix(min(total, 50))),
-        "total": total,
+        "uidValidity": validity, "uids": Array(uids.prefix(50)), "total": uids.count,
       ])
     case .search(let folder, let text, let fields, _):
       // A window's own search asks the server too. Without fields, only these two get an answer.

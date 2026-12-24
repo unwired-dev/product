@@ -353,9 +353,11 @@ struct IMAPReader: Sendable {
         } catch IMAPFailure.missingFolder { skipped = true; continue }
         try page.validate(limit: 50)
         // A renumbered folder has lost its place, so only a new search can list it.
-        guard end == nil || end?.validity == page.uidValidity,
-          page.uids.allSatisfy({ $0 < end?.uid ?? .max })
-        else { throw MailboxFailure.unavailable }
+        if let end {
+          guard end.validity == page.uidValidity, page.uids.allSatisfy({ $0 < end.uid }) else {
+            throw MailboxFailure.unavailable
+          }
+        }
         guard let last = page.uids.min() else { continue }
         if page.total > page.uids.count {
           next.append(Unread(folder: folder, end: (page.uidValidity, last)))
