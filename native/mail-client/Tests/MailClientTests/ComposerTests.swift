@@ -866,27 +866,47 @@ private let sender = Draft.Sender(
     #expect(vault.recovery.isEmpty)
   }
 
-  // A locked Keychain drops the runtime and then reuses the same repository.
-  @Test(arguments: [ComposerModel.Action.discard, .save]) @MainActor
-  func retiredEditorKeepsNothingAfterItsActionFinishes(_ action: ComposerModel.Action) async throws
-  {
+  // A locked Keychain drops the runtime and then reuses the same repository. A mailbox change
+  // replaces it.
+  @Test(arguments: [ComposerModel.Action.discard, .save], [false, true]) @MainActor
+  func retiredEditorKeepsNothingAfterItsActionFinishes(
+    _ action: ComposerModel.Action, replaced: Bool
+  ) async throws {
     let vault = DraftFixture()
     let model = try await openComposer(vault)
     model.edit { $0.subject = "Edited" }
     try await model.session.checkpoint()
     model.edit { $0.subject = "Edited again" }
-    let repository = model.session.repository
+    let repository = replaced ? DraftRepository(vault) : model.session.repository
+    var offered: Task<[Draft], any Error>?
     vault.beforeCommit = {
       repository.adopt([model.retire()].compactMap(\.self))
-      // Hold the action open long enough for an adoption that does not wait for it.
+      offered = Task { try await repository.recovered(profile: "personal") }
+      // Hold the action open long enough for an answer that does not wait for it.
       for _ in 0..<100 { await Task.yield() }
     }
     await model.perform(action)
-    #expect(try await repository.recovered(profile: "personal").isEmpty)
+    #expect(try await #require(offered).value.isEmpty)
     #expect(vault.recovery.isEmpty)
     #expect(
       try await repository.list(profile: "personal").map(\.draft.subject)
         == (action == .save ? ["Edited again"] : []))
+  }
+
+  @Test(arguments: [false, true]) @MainActor
+  func failedDiscardOffersTheLastCheckpoint(replaced: Bool) async throws {
+    let vault = DraftFixture()
+    let model = try await openComposer(vault)
+    model.edit { $0.subject = "Checkpointed" }
+    try await model.session.checkpoint()
+    let repository = replaced ? DraftRepository(vault) : model.session.repository
+    vault.beforeCommit = {
+      repository.adopt([model.retire()].compactMap(\.self))
+      throw DraftFailure.unavailable
+    }
+    await model.perform(.discard)
+    #expect(
+      try await repository.recovered(profile: "personal").map(\.subject) == ["Checkpointed"])
   }
 
   @Test @MainActor func retiredEditorsOfferTheNewestEditOrTheLastCheckpoint() async throws {
