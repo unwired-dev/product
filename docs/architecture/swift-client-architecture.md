@@ -1924,8 +1924,9 @@ edits in the encrypted collection before syncing. Windows serialize local
 Pin edits and share a sync pass. An edit during that pass requests another
 pass, and foreground polling retries offline edits across all Profiles.
 The synthetic pilot keeps
-Pins in memory. Move to… stays visible with a reason while the reader has
-no folder picker. Snooze remains unavailable. The pilot has no delivery
+Pins in memory. On iPhone and iPad the reader's toolbar, iPad's More menu, V and
+Commands open the same Move picker. The button is disabled while no destination
+exists or a Draft is open. Snooze remains unavailable. The pilot has no delivery
 service or access to personal files.
 
 Scene storage holds digests for the mailbox, its folder and the selected message. All
