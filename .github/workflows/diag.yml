@@ -1,0 +1,42 @@
+name: Storage runner diagnostics
+on:
+  pull_request:
+    types: [opened, synchronize]
+permissions:
+  contents: read
+concurrency:
+  group: storage-diagnostics
+  cancel-in-progress: true
+jobs:
+  probe:
+    runs-on: xcode-27
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [boot, suite]
+    defaults:
+      run:
+        shell: zsh -e -o pipefail {0}
+    env:
+      CI: '1'
+      DEVELOPER_DIR: ${{ vars.APPLE_DEVELOPER_DIR || '/Applications/Xcode_27.0.app/Contents/Developer' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 24
+      - name: Probe
+        timeout-minutes: 38
+        run: zsh diag/${{ matrix.variant }}.zsh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        timeout-minutes: 5
+        with:
+          name: diag-${{ matrix.variant }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            diag/out/**
+            artifacts/private-inbox/*/*.log
+          retention-days: 3
