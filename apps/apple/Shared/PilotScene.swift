@@ -454,9 +454,8 @@ import SwiftUI
           (routed != nil && routed != $0.id) || $0.access == .verified
             || $0.access == .authorizationRequired
         }), let stores = try? stores(session, adapter),
-        // Only a restoration reads the Profile that a quarantined mailbox waits for.
-        stores.allSatisfy({ $0.scope.profile != nil }),
-        refresh.matches(account: session.account, scopes: stores.map(\.scope))
+        refresh.isWarm(
+          account: session.account, scopes: stores.map(\.scope), routed: routed != nil)
       {
         return refresh
       }
@@ -522,6 +521,10 @@ import SwiftUI
         }
       }
       await restoration?.value
+      #if os(iOS)
+        // Work outside activation can replace the runtime under an open window.
+        if active, let refresh, mobile.runtime !== refresh { mobile.update(self) }
+      #endif
       refreshRecoveryKey()
       return refresh
     }
@@ -598,7 +601,6 @@ import SwiftUI
       guard let current else { return }
       // This attempt replaced the runtime, which has not taken over delivery and the others yet.
       if active, !current.active {
-        await current.resumeDelivery(foreground: true)
         await current.takeOver(except: id)
         // Another mailbox's attempt can replace it again meanwhile.
         if let refresh, refresh !== current { return await retry(id, automatic: automatic) }

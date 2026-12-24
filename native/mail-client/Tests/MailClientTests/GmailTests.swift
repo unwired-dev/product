@@ -884,6 +884,9 @@ func deletedDuringWriteStaysDeleted(afterMutation: Bool) async throws {
   #expect(first.workers.map(\.scope) == [shown.scope])
   #expect(first.matches(account: account, scopes: scopes))
   #expect(!first.matches(account: account, scopes: [shown.scope]))
+  // A push keeps this runtime. A poll restores the session, which can find the Profile.
+  #expect(first.isWarm(account: account, scopes: scopes, routed: true))
+  #expect(!first.isWarm(account: account, scopes: scopes, routed: false))
 
   #expect(await first.handleWake(.foreground) == .synchronized)
   #expect(await worker.unreadInbox() == 2)
@@ -902,4 +905,47 @@ func deletedDuringWriteStaysDeleted(afterMutation: Bool) async throws {
   #expect(last.matches(account: account, scopes: [hidden.scope]))
   vault.isCurrent = false
   #expect(!last.matches(account: account, scopes: [hidden.scope]))
+}
+
+// A push can find that a quarantined mailbox's Profile returned, which replaces the runtime.
+@Test(.hangLimit, arguments: [false, true]) @MainActor
+func aPushThatReplacesTheRuntimeKeepsItInTheForeground(suspended: Bool) async throws {
+  let hidden = Gmail(count: 1), returned = Gmail(count: 1), shown = Gmail(count: 150)
+  let vault = DeliveryFixture()
+  let entry = try await vault.admit()
+  let kept = await shown.worker()
+  try await kept.refresh(allowBackfill: { false })
+  func runtime(
+    _ workers: [MailboxWorker], replacing previous: RefreshCoordinator? = nil
+  ) -> RefreshCoordinator {
+    RefreshCoordinator(
+      outbox: vault.reopen(), workers: workers, replacing: previous,
+      hold: { _ in false }, release: {}, route: { _ in shown.scope.connection.id },
+      reconcile: { _ in })
+  }
+  let old = runtime([MailboxWorker(mailbox: hidden, profile: "work", quarantined: true), kept])
+  await old.resumeDelivery(foreground: true)
+  let (paging, page) = AsyncStream.makeStream(of: Void.self)
+  await shown.beforePage {
+    page.finish()
+    try? await Task.sleep(for: .seconds(600))
+  }
+  old.observe()
+  for await _ in paging {}
+  await shown.beforePage {}
+
+  let new = runtime([await returned.worker(), kept], replacing: old)
+  defer { new.retire() }
+  if suspended { new.suspend() }
+  vault.time = entry.sendAt
+  #expect(await new.handleWake(.push("hint")) == .synchronized)
+  guard !suspended else {
+    #expect(!new.active && vault.submissions.isEmpty)
+    #expect(await returned.labelReads == 0)
+    return
+  }
+  try await waitUntil { vault.submissions.count == 1 }
+  try await waitUntil { await shown.pages.last == 100 }
+  try await waitUntil { await returned.labelReads == 1 }
+  #expect(new.active)
 }

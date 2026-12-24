@@ -868,7 +868,8 @@ worker that syncs, sends and takes push wakes, as the
 requires. Its scope has no Profile, and the coordinator's public `workers` leave it
 out, so windows, badges and alerts never show its mail. Its queued changes keep the
 assigned Profile, so they continue when the Profile returns. Each activation or poll
-restores the session until then. A registration that cannot be read still fails.
+restores the session until then. A push keeps the warm runtime. A registration that
+cannot be read still fails.
 
 [NotificationPolicy](../../native/mail-client/Sources/MailEngine/Background/NotificationPolicy.swift)
 receives unread arrivals after each provider commit. The vault opens the
@@ -894,7 +895,8 @@ survives a locked Keychain and restores the account after unlock. Mobile
 drops the poll on suspension. Only activation and bounded delivery time
 resume the [Outbox](#gmail-outbox).
 Expiry pauses new handoffs before returning time. A push or Inbox task
-cannot start delivery. The host reuses the maintained
+cannot start delivery. If one replaces the runtime while the app is open, the
+new runtime continues delivery and observation. The host reuses the maintained
 [refresh](../../apps/mobile/src/freshness.ts) and [delivery](../../apps/mobile/src/delivery.ts)
 task identifiers. A refused background task request or APNs registration is
 made again at the next foreground or launch. A failed relay step stays due,

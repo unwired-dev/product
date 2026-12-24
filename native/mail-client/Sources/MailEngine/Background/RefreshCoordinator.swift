@@ -27,6 +27,13 @@ import Synchronization
     return (try? drafts.vault.profile(first.connection.id)) == first.profile
   }
 
+  /// Whether a wake can use this runtime before a restoration. Only a restoration reads the
+  /// Profile that a quarantined mailbox waits for, so activation and polls ask for one. Work
+  /// `routed` to one mailbox does not wait for it.
+  public func isWarm(account: MailboxScope.Account, scopes: [MailboxScope], routed: Bool) -> Bool {
+    matches(account: account, scopes: scopes) && (routed || workers.count == all.count)
+  }
+
   private let route: (String) -> MailboxScope.Connection.ID?
   private let refreshReminderPreferences: () async -> Void
   private let reconcile: ([(MailboxScope, Int?)]) async -> Void
@@ -45,6 +52,8 @@ import Synchronization
   private var continuing = Set<Observation>()
   private var retired = false
   public private(set) var active = false
+  // The replaced runtime was active, and this one has not taken over from it yet.
+  private var interrupted = false
   private var held = false
   private var spent = false
   private var revision = -1
@@ -83,6 +92,7 @@ import Synchronization
     self.reconcile = reconcile
     self.reminders = reminders
     self.notificationsAllowed = notificationsAllowed
+    interrupted = previous.map { $0.active || $0.interrupted } ?? false
     previous?.retire(keeping: workers)
     continuing = previous?.continuing ?? []
     self.previous = previous?.passing()
@@ -153,11 +163,12 @@ import Synchronization
     if ending { release() }
   }
 
-  // Neither APNs nor background Inbox refresh calls this entry point.
+  // APNs and background Inbox refresh reach this only through `continueForeground`.
   @discardableResult public func resumeDelivery(foreground: Bool) async -> Bool {
     guard !retired, !Task.isCancelled else { return false }
     if foreground {
       active = true
+      interrupted = false
       spent = false
     } else {
       guard !active, !held else { return true }
@@ -190,6 +201,7 @@ import Synchronization
 
   public func suspend() {
     active = false
+    interrupted = false
     if !held { outbox.pause() }
     for observer in observers.values { observer.cancel() }
     observers.removeAll()
@@ -197,6 +209,7 @@ import Synchronization
 
   public func handleWake(_ wake: Wake) async -> Result {
     guard !retired, !Task.isCancelled else { return .ignored }
+    continueForeground()
     let tasks: [Task<Result, Never>]
     if case .push(let hint) = wake {
       guard !hint.isEmpty, let id = route(hint),
@@ -236,9 +249,10 @@ import Synchronization
     _ = await finishWake(result)
   }
 
-  /// Continues the other mailboxes after one mailbox's attempt replaced the runtime. Kept workers
+  /// Continues delivery and the other mailboxes after the runtime was replaced. Kept workers
   /// resume the work that was running. A new one has not asked its mailbox yet.
-  public func takeOver(except id: MailboxScope.Connection.ID) async {
+  public func takeOver(except id: MailboxScope.Connection.ID? = nil) async {
+    await resumeDelivery(foreground: true)
     for worker in all where worker.scope.connection.id != id {
       if await !worker.asked {
         Task { await retry(worker.scope.connection.id, automatic: true) }
@@ -246,6 +260,13 @@ import Synchronization
         observe(worker, continuing)
       }
     }
+  }
+
+  // A push or notification action can replace the runtime while the app is open. Its own time can
+  // end sooner than this, and a suspended app must not start delivery.
+  private func continueForeground() {
+    guard interrupted else { return }
+    Task { if interrupted { await takeOver() } }
   }
 
   private func finishWake(_ result: Result) async -> Result {
@@ -380,6 +401,7 @@ import Synchronization
           && $0.scope.connection.epoch == epoch
       })
     else { throw MailboxFailure.invalidated }
+    continueForeground()
     try await worker.notification(action, message: message)
     await updateNotifications()
     guard !retired else { return }
