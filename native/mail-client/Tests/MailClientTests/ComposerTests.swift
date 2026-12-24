@@ -1121,21 +1121,34 @@ private let sender = Draft.Sender(
       window.makeFirstResponder(field)
       try await settle()
       let editor = try #require(field.currentEditor() as? NSTextView)
+      func insert(_ text: String) {
+        editor.insertText(text, replacementRange: editor.selectedRange())
+      }
+      func shows(_ text: String) async throws {
+        try await waitUntil {
+          content.layoutSubtreeIfNeeded()
+          return editor.string == text
+        }
+      }
       for (name, end, whole) in [
         ("typed", ",", false), ("pasted", ",", true), ("return", "", true),
       ] {
         let address = "\(name)@\(role.rawValue.lowercased()).example"
         for part in whole ? [address + end] : (address + end).map(String.init) {
-          editor.insertText(part, replacementRange: editor.selectedRange())
-          // Return can follow the last key before the view updates.
-          if !end.isEmpty { try await settle() }
+          insert(part)
+          // Slow typing lets the view update between keys. Every other case here is fast.
+          if !whole { try await settle() }
         }
         if end.isEmpty { editor.insertNewline(nil) }
-        try await settle()
+        try await shows("")
         #expect(model.draft[keyPath: role.recipients].last?.address == address)
-        #expect(model.notices[role] == nil && editor.string.isEmpty, "\(role) \(name)")
+        #expect(model.notices[role] == nil, "\(role) \(name)")
         #expect(field.currentEditor() === editor && window.firstResponder === editor)
       }
+      insert(try #require(model.draft[keyPath: role.recipients].last).address)
+      editor.insertNewline(nil)
+      try await shows("")
+      #expect(model.notices[role] == .duplicate, "\(role) duplicate at Return")
       // A busy app can receive more edits before the view updates: here "x" is replaced, the "t"
       // of the third address is refused at first, and text follows a duplicate and Return held down.
       // The last address starts with the one before it.
@@ -1143,9 +1156,6 @@ private let sender = Draft.Sender(
         "\($0)@\(role.rawValue.lowercased()).example"
       }
       quick.append(quick[3] + "s")
-      func insert(_ text: String) {
-        editor.insertText(text, replacementRange: editor.selectedRange())
-      }
       insert(quick[0] + ",x")
       editor.setSelectedRange(NSRange(location: editor.selectedRange().location - 1, length: 1))
       insert(quick[1] + ",")
@@ -1158,13 +1168,13 @@ private let sender = Draft.Sender(
       #expect(model.notices[role] == .duplicate)
       insert(quick[3])
       #expect(model.notices[role] == nil, "\(role) after a duplicate")
-      try await settle()
+      try await shows(quick[3])
       for _ in 1...2 { editor.insertNewline(nil) }
       #expect(model.notices[role] == nil, "\(role) after two Returns")
       insert(quick[4] + ",")
-      try await settle()
+      try await shows("")
       #expect(model.draft[keyPath: role.recipients].suffix(5).map(\.address) == quick)
-      #expect(model.notices[role] == nil && editor.string.isEmpty, "\(role) quick")
+      #expect(model.notices[role] == nil, "\(role) quick")
     }
   }
 
