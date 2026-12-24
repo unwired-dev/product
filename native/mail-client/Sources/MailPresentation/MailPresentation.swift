@@ -764,7 +764,7 @@ import Observation
       await automatic?.value
       let outcome: SearchCoordinator.Outcome
       do {
-        outcome = try await change(window)
+        outcome = try await run(change, on: window, in: scope)
         // A search meanwhile offers its commands on the saved list too.
         var shown: SearchCoordinator?
         repeat {
@@ -800,6 +800,30 @@ import Observation
       // Only this waits for the provider. Another command can run meanwhile.
       report(reached(await window.send(outcome)), from: window)
       if self.window === window { await refresh(window, sending: false) }
+    }
+  }
+
+  /// The coordinator runs a refused command again only while its list is open. A search can close
+  /// that list first, so the command then runs on a new list of the same view.
+  private func run(
+    _ change: (SearchCoordinator) async throws -> SearchCoordinator.Outcome,
+    on window: SearchCoordinator, in scope: MailboxScope?
+  ) async throws -> SearchCoordinator.Outcome {
+    var list = window, attempts = 0
+    while true {
+      let result: Result<SearchCoordinator.Outcome, any Error>
+      do { result = .success(try await change(list)) } catch { result = .failure(error) }
+      if list !== window { await list.close() }
+      let failure: MailboxFailure? =
+        switch result {
+        case .success(let outcome): scope.flatMap { outcome.failures[$0] }
+        case .failure(let error): error as? MailboxFailure
+        }
+      attempts += 1
+      guard attempts < 4, scope != nil, failure == .invalidated || failure == .conflict,
+        let next = try await window.reopened()
+      else { return try result.get() }
+      list = next
     }
   }
 

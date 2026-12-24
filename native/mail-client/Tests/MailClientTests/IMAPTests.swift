@@ -670,10 +670,10 @@ private func imapLinkSurvivesPruningOlderInboxDepartures(source: DepartureSource
   await worker.close(inbox)
 }
 
-// The person chose Mark as Read while the automatic read was being sent.
-@Test(arguments: [false, true]) func imapRepeatsARefusedReadThePersonAskedFor(unreadSince: Bool)
-  async throws
-{
+// The person chose Mark as Read while the automatic read was being sent. That is saved, so the
+// server's refusal can also follow a lost connection and a restart.
+@Test(arguments: [false, true], [false, true])
+func imapRepeatsARefusedReadThePersonAskedFor(unreadSince: Bool, restarting: Bool) async throws {
   let store = IMAPFixture()
   let worker = MailboxWorker(mailbox: store, profile: "personal")
   try await worker.refresh(allowBackfill: { false })
@@ -684,17 +684,24 @@ private func imapLinkSurvivesPruningOlderInboxDepartures(source: DepartureSource
   let marks = Mutex([Bool]())
   await store.beforeRequest { request in
     guard case .mark(_, _, let set) = request else { return }
-    let first = marks.withLock { marks in
+    let count = marks.withLock { marks in
       marks.append(set)
-      return marks.count == 1
+      return marks.count
     }
-    guard first else { return }
+    if restarting && count == 2 { throw IMAPFailure.rejected }
+    guard count == 1 else { return }
     #expect(try await worker.claimRead(row.message.id, in: inbox))
     if unreadSince { try await worker.organize(.unread, row, in: inbox) }
+    if restarting { throw MailboxFailure.unavailable }
     throw IMAPFailure.rejected
   }
-  try await worker.reconnect()
-  #expect(marks.withLock { $0 } == [true, !unreadSince])
+  if restarting {
+    await #expect(throws: MailboxFailure.unavailable) { try await worker.reconnect() }
+    try await MailboxWorker(mailbox: store, profile: "personal").reconnect()
+  } else {
+    try await worker.reconnect()
+  }
+  #expect(marks.withLock { $0 } == (restarting ? [true] : []) + [true, !unreadSince])
   #expect(try IMAPState.decode(await store.read().document).pending?.isEmpty == true)
   await worker.close(inbox)
 }

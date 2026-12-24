@@ -84,13 +84,7 @@ package actor WindowUndo {
     let ids = receipts.mapValues(\.undo.id)
     guard !ids.isEmpty else { return false }
     for receipt in receipts.values {
-      do {
-        guard try await receipt.worker.permits(receipt.undo, in: receipt.inbox) else {
-          return false
-        }
-      } catch MailboxFailure.deviceRevoked {
-        throw MailboxFailure.deviceRevoked
-      } catch { return false }
+      guard try await receipt.worker.permits(receipt.undo, in: receipt.inbox) else { return false }
     }
     return ids == receipts.mapValues(\.undo.id)
   }

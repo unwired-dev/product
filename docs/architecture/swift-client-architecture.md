@@ -699,7 +699,7 @@ A change has two waits, and only the first holds back the next command:
    was never attempted out of the queue, and the rest is still sent. The reply can replace the list a command was given on: the mailbox
    refuses that command as `invalidated` or `conflict`, and the coordinator runs it again
    on the new list if the message still offers it, also when that list no longer shows the
-   message. A refusal returns only its own message.
+   message or a search has closed the list. A refusal returns only its own message.
    A move to another connection is the exception: it cannot queue behind the message's
    own unsent change, so its first wait also covers sending that change.
 

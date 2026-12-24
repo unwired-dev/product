@@ -574,9 +574,14 @@ public actor MailboxWorker {
 
   /// Nil when the mailbox cannot be read now. Throws only when this device was removed.
   func readable() async throws -> (MailboxDocument, InboxState)? {
-    do { return try await read() } catch MailboxFailure.deviceRevoked {
-      throw MailboxFailure.deviceRevoked
-    } catch { return nil }
+    // A commit such as a provider's reply can overtake the read, and the next one sees it.
+    for _ in 0...2 {
+      do { return try await read() } catch MailboxFailure.conflict { continue } catch {
+        if error as? MailboxFailure == .deviceRevoked { throw error }
+        return nil
+      }
+    }
+    return nil
   }
 
   func read(displayOnly: Bool = false) async throws -> (MailboxDocument, InboxState) {
@@ -929,8 +934,8 @@ public actor MailboxWorker {
   }
 
   func permits(_ undo: Undo, in inbox: Inbox) async throws -> Bool {
-    let (base, state) = try await read()
-    guard !base.cacheOnly, let current = undoable[inbox.undo], current.id == undo.id,
+    guard let (base, state) = try await readable(), !base.cacheOnly,
+      let current = undoable[inbox.undo], current.id == undo.id,
       !undoInFlight.contains(undo.id)
     else { return false }
     return current.items.allSatisfy { state.imap?.permits($0.id, original: $0.message) != false }

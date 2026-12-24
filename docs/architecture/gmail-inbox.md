@@ -158,9 +158,10 @@ renewal and provider response, preventing a suspended
 operation from using or returning the previous mailbox after cleanup or
 reselection. Token renewal itself does not change the generation, so concurrent
 metadata reads can refresh without invalidating each other. A single Gmail or Graph
-read hands the gate on while its token renews and while the provider answers, and
-queues to take it back, so a Draft save or its recovery write never waits behind a
-download. Once the read holds the gate again it validates the generation, so a
+read, message change or import hands the gate on while its token renews and while the
+provider answers, and queues to take it back, so a Draft save, its recovery write or the
+next message change never waits behind the provider. Once the request holds the gate again
+it validates the generation, so a
 renewal that failed or succeeded for a connection removed meanwhile reads as
 invalidated, and it keeps the renewed token only if the connection's credential is
 unchanged. An IMAP message read takes only the store under the gate

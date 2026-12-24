@@ -76,6 +76,7 @@ private final class ControlledMicrosoftHTTP: URLProtocol, @unchecked Sendable {
   var sendReply: () throws -> (Int, Data) = { (202, Data()) }
   // Answers every Graph request in place of the replies above when set: method, URL and body.
   var graphReply: ((String, URL, Data?) throws -> (Int, Data))?
+  var beforeGraph: (() async -> Void)?
   // Upload session ranges as Microsoft receives them, and its answer to each.
   var uploads: [(url: URL, range: String, body: Data)] = []
   var uploadReply: () throws -> (Int, Data) = { (200, Data()) }
@@ -107,6 +108,9 @@ private final class ControlledMicrosoftHTTP: URLProtocol, @unchecked Sendable {
   func graph(
     _ identity: MicrosoftMailIdentity, url: URL, method: String, body: Data?, contentType: String
   ) async throws -> (Int, Data) {
+    let pause = beforeGraph
+    beforeGraph = nil
+    await pause?()
     if let graphReply { return try graphReply(method, url, body) }
     guard let body else {
       graphRequests.append(url)
@@ -1116,6 +1120,59 @@ extension PrivateInboxTests {
           folder: folder, message: message, connection: id, address: address,
           generation: generation)
       }
+    }
+  }
+
+  // The next change is saved while the provider answers this one (#4505).
+  @Test @MainActor func aProviderWriteLeavesTheOperationGateToALocalSave() async throws {
+    let keys = DeviceKeychain(
+      service: "dev.unwired.provider-write.tests.\(UUID().uuidString)",
+      items: .init(RecordingKeychain(), available: false))
+    let google = SyntheticGoogleRegistrationProvider()
+    google.scopes = [RegistrationStore.gmailScope]
+    let microsoft = SyntheticMicrosoftMailProvider()
+    microsoft.scopes = ["Mail.ReadWrite", "Mail.Send", "User.Read", "offline_access"]
+    let backend = SyntheticProductSyncBackend()
+    let store = RegistrationStore(
+      keys: keys, deployment: "https://synthetic.example.invalid", clientID: "synthetic-client",
+      provider: google, microsoft: microsoft, productSync: backend.backend,
+      deviceRevoked: { _ in false }, transport: { try backend.transport($0) },
+      connect: { identity, device, _ in
+        try backend.connect("account-" + identity.subject, device: device)
+      })
+    _ = try await store.signIn()
+    _ = try await store.authorizeGmail()
+    _ = try await store.signInMailbox(nil, suggest: true, provider: .microsoftGraph)
+    let id = try #require(try await store.verifyMailbox()["connection"] as? String)
+    try await store.retryMailboxCleanup()
+    try store.storeMailbox()
+    let account = try store.mailboxAccount(id).productAccountId
+    let gate = RegistrationOperationGate()
+    let gmail = try GmailMailboxAccess(
+      store: store, gate: gate, account: account,
+      connection: MailboxConnection.id(subject: google.subject))
+    let outlook = try GmailMailboxAccess(
+      store: store, gate: gate, account: account, connection: id, provider: .microsoftGraph)
+    let mime = Data("Message-ID: <trip@example.org>\r\n\r\nHello\r\n".utf8)
+    let writes: [() async throws -> Int] = [
+      { try await gmail.request(.modify(message: "1", add: [], remove: ["INBOX"])).status },
+      { try await gmail.request(.importMessage(mime, labels: ["INBOX"])).status },
+      { try await outlook.graph(.modify("AAMk-id=", folder: "archive")).status },
+      { try await outlook.graph(.importMIME(folder: "inbox", message: mime)).status },
+    ]
+    for (index, write) in writes.enumerated() {
+      let answering = MailboxPause()
+      google.beforeGmail = { await answering.wait() }
+      microsoft.beforeGraph = { await answering.wait() }
+      let writing = Task { try await write() }
+      await answering.reached()
+      let held = !gate.tryAcquire()
+      if !held { gate.release() }
+      #expect(!held, "Write \(index) keeps the gate")
+      answering.resume()
+      #expect([200, 202].contains(try await writing.value))
+      google.beforeGmail = nil
+      microsoft.beforeGraph = nil
     }
   }
 

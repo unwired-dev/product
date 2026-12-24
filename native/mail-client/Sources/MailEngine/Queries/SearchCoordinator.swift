@@ -140,6 +140,19 @@ public actor SearchCoordinator {
     await close()
   }
 
+  /// A list of the same view, read from saved mail, once a search has closed this one. A command
+  /// that this list was asked for can still run on it.
+  package func reopened() async throws -> SearchCoordinator? {
+    guard closed || observer == nil, !revoked else { return nil }
+    let list = try SearchCoordinator(
+      account: account, profile: profile, workers: workers, peers: peers, undo: latest)
+    do { _ = try await list.project(view) } catch {
+      await list.close()
+      throw error
+    }
+    return list
+  }
+
   /// Private Sync can learn of a removed device while no window is reading mail.
   static func revokeWindows(of account: MailboxScope.Account) async {
     await Windows.shared.revoke(account)
@@ -656,12 +669,17 @@ public actor SearchCoordinator {
     try await onCurrentList(row.id) {
       let offered = unread ?? row.message.unread
       if action == .toggleRead, let latest = current.row(row.id), latest.message.unread != offered {
-        guard offered, let source = sources[row.id.thread.scope],
-          try await !source.worker.claimRead(
+        guard offered, let source = sources[row.id.thread.scope] else { return Outcome() }
+        do {
+          let claimed = try await source.worker.claimRead(
             row.id.message, in: source.inbox, report: reportSpamFailure)
-        else { return Outcome() }
+          if claimed { return Outcome() }
+        } catch MailboxFailure.deviceRevoked {
+          throw await revoke()
+        }
         // The automatic read has settled, and this list can be older than its refusal.
         await settleActions(in: row.id.thread.scope)
+        guard observer != nil, !closed else { throw MailboxFailure.invalidated }
         guard current.row(row.id)?.message.unread == offered else { return Outcome() }
       }
       // Not Spam moves the whole Thread and Move to Inbox one message, so neither becomes the

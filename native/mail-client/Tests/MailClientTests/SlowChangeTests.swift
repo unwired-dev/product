@@ -154,6 +154,32 @@ import Testing
     #expect(ids(model) == ["3", "2", "1"] && !model.actionFailed && !model.canUndo)
   }
 
+  // The reply can also arrive while Undo checks whether it still applies.
+  @Test func aReplyDuringTheUndoCheckKeepsTheUndo() async throws {
+    let worker = await gmail.worker()
+    try await worker.refresh()
+    let window = try SearchCoordinator(
+      account: gmail.scope.account, profile: "personal", workers: [worker])
+    let first = try #require(
+      try await window.project(.inboxes).rows.first { $0.message.id == "1" })
+    let write = await holdWrite()
+    defer { write.open() }
+    try await window.select([first.id])
+    let archived = try await window.apply(.archive)
+    let sending = Task { await window.send(archived) }
+    await write.entered()
+    await gmail.duringRead {
+      write.open()
+      _ = await sending.value
+    }
+    let undone = try await window.undo()
+    #expect(await gmail.effects == 1)
+    #expect(undone.changed == 1 && undone.failures.isEmpty)
+    #expect(await window.send(undone).isEmpty)
+    #expect(await gmail.state("1").contains("INBOX"))
+    await window.close()
+  }
+
   // A search lists rows at one saved revision, which the first reply replaces. `replying` lets
   // that reply arrive while the second change is being saved.
   @Test(arguments: ["", "is:unread"], [false, true])
@@ -192,6 +218,44 @@ import Testing
     model.restore()
     try await waitUntil { await gmail.state("2").contains("INBOX") && ids(model) == ["3", "2"] }
     #expect(await !gmail.state("1").contains("INBOX"))
+  }
+
+  // A search then closes the list that asked, and opens its own or, as when the person leaves the
+  // mailbox, none.
+  @Test(arguments: [false, true])
+  func aReplyAfterASearchKeepsTheSecondArchive(opening: Bool) async throws {
+    let worker = await gmail.worker()
+    let (first, observing) = try await open(query: "is:unread", worker)
+    defer { observing.cancel() }
+    let write = await holdWrite()
+    defer { write.open() }
+    let second = try row("2", in: first)
+    first.change(.archive, try row("1", in: first).id)
+    await write.entered()
+    try await waitUntil { first.canArchive(second) }
+    let save = await holdSave()
+    defer { save.open() }
+    first.change(.archive, second.id)
+    await save.entered()
+    observing.cancel()
+    await observing.value
+    let next = InboxModel(workers: [worker])
+    next.keepUndo(of: first)
+    let searching = opening ? Task { await next.observe(profile: "personal", query: "in") } : nil
+    defer { searching?.cancel() }
+    if opening { try await waitUntil { next.loadedQuery == "in" } }
+    write.open()
+    try await waitUntil {
+      let state = try await worker.read().1
+      return await gmail.effects == 1 && state.pending?.isEmpty != false
+    }
+    #expect(first.saving)
+    save.open()
+    try await waitUntil { await gmail.effects == 2 && !first.saving }
+    #expect(await !gmail.state("2").contains("INBOX"))
+    #expect(await gmail.requests == 2)
+    #expect(!first.actionFailed && !next.actionFailed)
+    if opening { try await waitUntil { next.canUndo && ids(next)?.contains("2") == false } }
   }
 
   // Spam reads the whole Thread before it saves. The first reply can arrive during that read.
