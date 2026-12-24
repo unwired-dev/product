@@ -698,9 +698,14 @@
       #expect(mobile.inbox.selected?.id.message == held && mobile.inbox.snapshot?.nextPage != nil)
       #expect(mobile.readerNeighbors.older == nil && mobile.readerNeighbors.previous == nil)
       mobile.inbox.select(rows.last?.id)
-      let page = try #require(mobile.readerNeighbors.older)
-      await mobile.inbox.showOlder(page)
-      try await waitUntil { mobile.readerNeighbors.next != nil }
+      #expect(mobile.readerNeighbors.older != nil)
+      // The first pages can hold only listed mail, so the reader asks for each in turn.
+      while let page = mobile.readerNeighbors.older {
+        await mobile.inbox.showOlder(page)
+        try await waitUntil { mobile.readerNeighbors.older != page }
+      }
+      let next = try #require(mobile.readerNeighbors.next)
+      #expect(!rows.contains { $0.id == next })
     }
 
     @Test func aRemovedLabelLeavesTheOpenMessageUnread() async throws {
