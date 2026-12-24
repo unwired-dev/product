@@ -4,7 +4,9 @@ import SwiftUI
 
 struct SlashMenu {
   struct Row: Equatable, Identifiable {
-    enum ID: Hashable { case block(Draft.Block.Kind), attachFile, writing(WritingCommand) }
+    nonisolated enum ID: Hashable {
+      case block(Draft.Block.Kind), attachFile, writing(WritingCommand)
+    }
     let kind: Draft.Block.Kind?
     let title, marker: String
     var icon: String = ""
@@ -182,7 +184,8 @@ struct SlashMenu {
           }
       }
       .scrollPosition($position)
-      .onChange(of: menu.highlight) {
+      // A filter can also move the highlighted row to the top.
+      .onChange(of: [menu.highlight, menu.rows[0].id]) {
         if let id = menu.highlight, id != menu.rows[0].id {
           position.scrollTo(id: id)
         } else {
