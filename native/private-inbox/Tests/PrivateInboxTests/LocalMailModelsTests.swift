@@ -33,13 +33,19 @@ struct LocalMailModelsTests {
     let path = #"It is in C:\new\menus."#
     #expect(try decoded(result, authored: path) == expected)
     #expect(try decoded(result, authored: "", quoted: path) == expected)
+  }
+
+  @Test(arguments: [
+    #"Type "\n" here.\n\nMara"#, #"Type \"\n\" here.\n\nMara"#, #"Type \"\\n\" here.\n\nMara"#,
+  ])
+  func writtenLineBreakEscapeStays(result: String) throws {
     #expect(
-      try decoded(#"Type \n here.\n\nMara"#, authored: #"Type \n here."#)
-        == "Type \\n here.\n\nMara")
+      try decoded(result, authored: #"Type "\n" here."#) == "Type \"\\n\" here.\n\nMara")
   }
 
   @Test func jsonObjectStaysRecognizable() throws {
     let result = "```json\n" + #"{"text": "Hi,\n\nMara"}"# + "\n```"
     #expect(try decoded(result, authored: "Hi") == result)
+    #expect(try decoded(#"Send {} please.\n\nMara"#, authored: "Hi") == "Send {} please.\n\nMara")
   }
 }

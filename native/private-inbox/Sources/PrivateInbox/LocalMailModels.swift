@@ -214,13 +214,11 @@ public enum LocalMailModels {
   // The model sees line breaks, quotes and backslashes as JSON escapes and sometimes copies them.
   // Escapes the request's text holds with the same word after them, such as C:\new, stay.
   static func decodingCopiedEscapes(in text: String, from input: String) -> String {
-    // A JSON object stays as it is, so the caller still recognizes and rejects it.
-    if let open = text.firstIndex(of: "{"), let close = text.lastIndex(of: "}"), open < close,
-      fields(String(text[open...close])) != nil
-    {
-      return text
-    }
-    let escapes = #/(?:\\[\\"nrt])+\w*/#
+    // A JSON object, bare or fenced, stays as it is, so the caller still recognizes and rejects it.
+    let object = #/\s*(?:(?:```|~~~)[^\n]*\n)?\s*(\{.*\})[\s`~]*/#.dotMatchesNewlines()
+    if let object = text.wholeMatch(of: object), fields(String(object.1)) != nil { return text }
+    // A quote stands alone: the model can copy its escape beside a decoded, written \n.
+    let escapes = #/\\"|(?:\\[\\nrt])+\w*/#
     let written = Set(
       (fields(input) ?? [:]).values.compactMap { $0 as? String }
         .flatMap { $0.matches(of: escapes).map { String($0.output) } })
