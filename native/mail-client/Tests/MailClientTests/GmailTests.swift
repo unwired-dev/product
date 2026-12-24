@@ -938,11 +938,21 @@ func aPushThatReplacesTheRuntimeKeepsItInTheForeground(suspended: Bool) async th
   defer { new.retire() }
   if suspended { new.suspend() }
   vault.time = entry.sendAt
-  #expect(await new.handleWake(.push("hint")) == .synchronized)
+  new.continueForeground()
   guard !suspended else {
+    #expect(await new.handleWake(.push("hint")) == .synchronized)
     #expect(!new.active && vault.submissions.isEmpty)
     #expect(await returned.labelReads == 0)
     return
+  }
+  // Neither the end of the push's time nor a refused action stops it.
+  let wake = Task { await new.handleWake(.push("hint")) }
+  wake.cancel()
+  #expect(await wake.value == .ignored)
+  await #expect(throws: MailboxFailure.invalidated) {
+    try await new.perform(
+      .read, account: vault.accountID, connection: shown.scope.connection.id, epoch: "stale",
+      message: "1")
   }
   try await waitUntil { vault.submissions.count == 1 }
   try await waitUntil { await shown.pages.last == 100 }

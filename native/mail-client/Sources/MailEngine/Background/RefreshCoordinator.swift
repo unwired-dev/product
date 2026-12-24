@@ -209,7 +209,6 @@ import Synchronization
 
   public func handleWake(_ wake: Wake) async -> Result {
     guard !retired, !Task.isCancelled else { return .ignored }
-    continueForeground()
     let tasks: [Task<Result, Never>]
     if case .push(let hint) = wake {
       guard !hint.isEmpty, let id = route(hint),
@@ -262,9 +261,9 @@ import Synchronization
     }
   }
 
-  // A push or notification action can replace the runtime while the app is open. Its own time can
-  // end sooner than this, and a suspended app must not start delivery.
-  private func continueForeground() {
+  /// Takes over from an active runtime that a push or notification action replaced, unless the
+  /// caller does so first. A suspended app does not start delivery.
+  public func continueForeground() {
     guard interrupted else { return }
     Task { if interrupted { await takeOver() } }
   }
@@ -401,7 +400,6 @@ import Synchronization
           && $0.scope.connection.epoch == epoch
       })
     else { throw MailboxFailure.invalidated }
-    continueForeground()
     try await worker.notification(action, message: message)
     await updateNotifications()
     guard !retired else { return }
