@@ -117,20 +117,24 @@ struct Recovery: Codable {
 
   public func list(profile: String) async throws -> [DraftRevision] {
     let (revision, document) = try await read()
-    // Each list reads the owners again, because a mailbox can move between Profiles.
-    let owned = try Set(document.drafts.map(\.connection)).filter { try owner($0) == profile }
+    let owned = try connections(of: document.drafts, ownedBy: profile)
     return document.drafts.filter { owned.contains($0.connection) }.map {
       DraftRevision(source: source, matchesEdit: true, number: revision, draft: $0)
     }
   }
 
-  // Nil while the connection is quarantined, so no Profile shows its Drafts. A replaced
-  // registration refuses every connection with the same error, but that and an unreadable
-  // owner say nothing about whose Drafts these are, so they fail instead.
-  private func owner(_ connection: MailboxScope.Connection.ID) throws -> String? {
-    do { return try vault.profile(connection) } catch DraftFailure.stale
-      where (vault as? any DeliveryOperations)?.isCurrent != false
-    { return nil }
+  // Each list reads the owners again, because a mailbox can move between Profiles. A quarantined
+  // connection has no owner, so no Profile shows its messages. A replaced registration refuses
+  // every connection with the same error, but that and an unreadable owner say nothing about
+  // whose messages these are, so they fail the list instead.
+  func connections(of drafts: [Draft], ownedBy profile: String) throws
+    -> Set<MailboxScope.Connection.ID>
+  {
+    try Set(drafts.map(\.connection)).filter {
+      do { return try vault.profile($0) == profile } catch DraftFailure.stale
+        where (vault as? any DeliveryOperations)?.isCurrent != false
+      { return false }
+    }
   }
 
   // A registration change retires the repository that opened an editor. Journal the unsaved
