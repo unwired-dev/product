@@ -182,6 +182,23 @@ import Testing
       try await waitUntil { ids(inbox) == ["2", "1"] && !inbox.showsToast }
     }
 
+    // Gmail refuses the restore once, after its list is gone. Sending it again would hide that.
+    @Test func aSearchWhileUndoIsSentStillReportsItsFailure() async throws {
+      let inbox = try open(try await mailbox())
+      let watch = Watch(inbox)
+      try await archive("2", in: inbox)
+      let write = Gate()
+      defer { write.open() }
+      await gmail.duringWrite { try? await write.hold() }
+      inbox.run(.undo)
+      await write.entered()
+      try await watch.search("lena")
+      await gmail.failWrites(1)
+      write.open()
+      try await waitUntil { inbox.model.actionFailed && !inbox.model.saving }
+      #expect(await !gmail.state("2").contains("INBOX"))
+    }
+
     // An automatic read holds the Undo back until the list that asked for it is gone.
     @Test(arguments: [false, true])
     func aSearchWhileUndoWaitsStillUndoes(failing: Bool) async throws {
@@ -301,6 +318,8 @@ import Testing
       try await waitUntil { ids(other) == ["1"] }
       other.go(.mailbox(home.worker.scope, folder: "ARCHIVED"))
       try await second.search("lena")
+      // Opening Archive also reads it, and the mailbox refuses a change from a list before that.
+      await other.model.window?.settleActions(in: nil)
       let row = try #require(other.model.snapshot?.rows.first { $0.message.id == "2" })
       other.model.change(.trash, row.id)
       try await waitUntil { !inbox.allows(.undo) && !other.model.saving }

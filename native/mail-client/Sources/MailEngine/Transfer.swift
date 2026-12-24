@@ -384,22 +384,23 @@ extension MailboxWorker {
 
   // Before a copy could have been sent, Undo drops the move. After the copy, it restores the
   // source from Trash and queues our copy for the destination's Trash. Nothing is expunged.
-  func permitsTransferUndo(_ id: UUID) async -> Bool {
+  func permitsTransferUndo(_ id: UUID) async throws -> Bool {
     if let done = moved[id] {
       guard let target = TransferPeers.shared.worker(done.transfer.destination),
         target.receives(done.transfer.destination)
       else { return false }
       if imap != nil, !done.restored,
-        (try? await read().1.imap?.permits(done.trash, original: done.transfer.message)) != true
+        try await readable()?.1.imap?.permits(done.trash, original: done.transfer.message) != true
       {
         return false
       }
       return await target.trashes(done.transfer.destination.folder)
     }
-    return (try? await read().1.transfers?.contains { $0.id == id && $0.mark == nil }) == true
+    return try await readable()?.1.transfers?.contains { $0.id == id && $0.mark == nil } == true
   }
 
-  func undoTransfer(_ id: UUID) async throws {
+  /// Returns the mailboxes that now have a change to send.
+  @discardableResult func undoTransfer(_ id: UUID) async throws -> [MailboxWorker] {
     guard var done = moved[id] else {
       try await update { state in
         guard let index = state.transfers?.firstIndex(where: { $0.id == id && $0.mark == nil })
@@ -407,7 +408,7 @@ extension MailboxWorker {
         state.transfers?.remove(at: index)
       }
       refusalOrigins[id] = nil
-      return
+      return []
     }
     let transfer = done.transfer
     guard let target = TransferPeers.shared.worker(transfer.destination),
@@ -435,6 +436,7 @@ extension MailboxWorker {
     }
     try await target.trashCopy(done.copy, of: transfer)
     moved[id] = nil
+    return [self, target]
   }
 
   // Keep the stop marker through the attempt. A failed manual retry, even before

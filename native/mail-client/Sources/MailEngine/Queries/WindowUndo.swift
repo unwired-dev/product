@@ -74,11 +74,12 @@ package actor WindowUndo {
 
   private func permits() async throws -> Bool {
     if let moved {
-      let source = try await writable(moved.source), target = try await writable(moved.target)
+      let source = try await moved.source.readable()?.0.cacheOnly == false
+      let target = try await moved.target.readable()?.0.cacheOnly == false
       // Until the copy is sent, Undo only drops the move from the source.
       let sent = await moved.source.moved[moved.id] != nil
       guard source, target || !sent else { return false }
-      return await moved.source.permitsTransferUndo(moved.id) && self.moved?.id == moved.id
+      return try await moved.source.permitsTransferUndo(moved.id) && self.moved?.id == moved.id
     }
     let ids = receipts.mapValues(\.undo.id)
     guard !ids.isEmpty else { return false }
@@ -94,12 +95,6 @@ package actor WindowUndo {
     return ids == receipts.mapValues(\.undo.id)
   }
 
-  private func writable(_ worker: MailboxWorker) async throws -> Bool {
-    do { return try await !worker.read().0.cacheOnly } catch MailboxFailure.deviceRevoked {
-      throw MailboxFailure.deviceRevoked
-    } catch { return false }
-  }
-
   /// `refreshed` names the mailboxes the window sends queued changes for after this.
   func undo(refreshed: Set<MailboxScope>) async throws -> SearchCoordinator.Outcome {
     guard !undoing, !receipts.isEmpty || moved != nil else { throw MailboxFailure.invalidated }
@@ -108,10 +103,9 @@ package actor WindowUndo {
     guard try await permits() else { throw MailboxFailure.unavailable }
     var outcome = SearchCoordinator.Outcome()
     if let moved {
-      try await moved.source.undoTransfer(moved.id)
+      let changed = try await moved.source.undoTransfer(moved.id)
       if self.moved?.id == moved.id { self.moved = nil }
-      outcome.failures = try await Self.send(
-        [moved.source, moved.target].filter { !refreshed.contains($0.scope) })
+      outcome.failures = try await Self.send(changed.filter { !refreshed.contains($0.scope) })
       outcome.changed = 1
       return outcome
     }

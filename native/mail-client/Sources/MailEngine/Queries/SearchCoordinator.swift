@@ -1100,12 +1100,11 @@ extension SearchCoordinator {
     }
   }
 
-  /// Sends a change that was saved after a search had replaced this window's list, except in the
-  /// mailboxes that already failed.
-  package func sendAfterClosing(except failed: Set<MailboxScope>) async
-    -> [MailboxScope: MailboxFailure]
-  {
-    do { return try await WindowUndo.send(workers.filter { !failed.contains($0.scope) }) } catch {
+  /// Sends a saved change from the listed mailboxes, except those that already failed. It does
+  /// not stop when a search replaces this window's list, so no failure is lost or sent again.
+  package func send(except failed: Set<MailboxScope>) async -> [MailboxScope: MailboxFailure] {
+    let listed = workers.filter { includes($0, in: view) && !failed.contains($0.scope) }
+    do { return try await WindowUndo.send(listed) } catch {
       _ = await revoke()
       return [:]
     }

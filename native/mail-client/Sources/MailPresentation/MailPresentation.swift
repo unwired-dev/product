@@ -699,20 +699,22 @@ import Observation
         let applied = outcome.changed > 0 ? action : nil
         if let applied { last.action = applied }
         await last.check()
+        let failed = Set(outcome.failures.keys)
         if self.window === window {
           if let applied {
             if applied == .restore { confirmRestore() }
             then?()
           }
-          failures = Set(outcome.failures.keys)
-          await refresh(window)
+          failures = failed
         }
+        let unsent = await window.send(except: failed)
         if self.window === window {
-          await window.settleActions(in: scope)
+          failures.formUnion(reached(unsent))
+          await refresh(window, sending: false)
+          if self.window === window { await window.settleActions(in: scope) }
         } else {
           // The list that asked is gone, so the scene reports what failed.
-          let unsent = await window.sendAfterClosing(except: Set(outcome.failures.keys))
-          notices.rejected.formUnion(reached(unsent) + outcome.failures.keys.map(Optional.some))
+          notices.rejected.formUnion(reached(unsent) + failed.map(Optional.some))
         }
       } catch {
         last.changing = false

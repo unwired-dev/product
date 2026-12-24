@@ -59,7 +59,7 @@ private func firstRow(_ worker: MailboxWorker) async throws -> (
   // Undo returns the original even after another client took it out of Trash.
   if archivedSince { await gmail.change(["1"], to: [], event: "labelsRemoved") }
 
-  #expect(await source.permitsTransferUndo(id))
+  #expect(try await source.permitsTransferUndo(id))
   try await source.undoTransfer(id)
   try await source.reconnect()
   let restored = await gmail.state("1")
@@ -158,13 +158,13 @@ private func firstRow(_ worker: MailboxWorker) async throws -> (
   let id = try await source.transfer(row, in: inbox, to: target, folder: "Saved")
   try await source.reconnect()
   #expect(await gmail.state("1").contains("INBOX"))
-  #expect(!(await source.permitsTransferUndo(id)))
+  #expect(!(try await source.permitsTransferUndo(id)))
 
   let restarted = await gmail.worker()
   try await restarted.reconnect()
   #expect(await icloud.appended.count == 1)
   #expect(await gmail.state("1").contains("TRASH"))
-  #expect(await restarted.permitsTransferUndo(id))
+  #expect(try await restarted.permitsTransferUndo(id))
   try await restarted.undoTransfer(id)
   let pending = try IMAPState.decode(await icloud.read().document).pending
   #expect(pending?.map(\.message.uid) == [4])
@@ -226,7 +226,9 @@ private func firstRow(_ worker: MailboxWorker) async throws -> (
 }
 
 // Whether a move can be undone may be the first read to find that this device was removed.
-@Test(arguments: [false, true]) func movesUndoFindsTheRemovedDevice(sent: Bool) async throws {
+// The check reads the source again after it has read both mailboxes.
+@Test(arguments: [(false, false), (true, false), (false, true)])
+func movesUndoFindsTheRemovedDevice(sent: Bool, betweenReads: Bool) async throws {
   let (gmail, source, _, target) = try await connections()
   let undo = WindowUndo()
   let window = try SearchCoordinator(
@@ -241,7 +243,13 @@ private func firstRow(_ worker: MailboxWorker) async throws -> (
   if sent { try await source.reconnect() }
   await window.close()
   #expect(await undo.offered())
-  await gmail.removeDevice()
+  if betweenReads {
+    await gmail.beforeRead { [gmail] in
+      await gmail.beforeRead { [gmail] in await gmail.removeDevice() }
+    }
+  } else {
+    await gmail.removeDevice()
+  }
   #expect(await !undo.offered())
   await #expect(throws: MailboxFailure.deviceRevoked) { try await other.project(.inboxes) }
 }
@@ -265,6 +273,21 @@ private func firstRow(_ worker: MailboxWorker) async throws -> (
   #expect(await !undo.offered())
   await gmail.useCache(false)
   #expect(await undo.offered())
+}
+
+// Dropping a move that was not sent changes nothing at the destination, so its lock is no failure.
+@Test func undoOfAWaitingMoveIgnoresItsLockedDestination() async throws {
+  let account = UUID().uuidString
+  let source = try await icloudSource(account: account).worker
+  let (gmail, target) = try await gmailDestination(account: account)
+  let window = try SearchCoordinator(
+    account: source.scope.account, profile: "personal", workers: [source], peers: [target])
+  try await window.select([try #require(try await window.project(.inboxes).rows.first).id])
+  _ = try await window.move(to: try #require(await window.moveTargets().first))
+  await gmail.lock(true)
+  let outcome = try await window.undo()
+  #expect(outcome.changed == 1 && outcome.failures.isEmpty)
+  #expect(try await source.read().1.transfers?.isEmpty != false)
 }
 
 // Undo in a window that does not list the destination still trashes the copy at once.
@@ -578,13 +601,13 @@ private func gmailDestination(account: String) async throws -> (Gmail, MailboxWo
   try await source.reconnect()
   #expect(await gmail.imported.count == 1)
   #expect(await server.moved.isEmpty)
-  #expect(!(await source.permitsTransferUndo(id)))
+  #expect(!(try await source.permitsTransferUndo(id)))
 
   let restarted = MailboxWorker(mailbox: icloud, profile: "personal")
   try await restarted.reconnect()
   #expect(await gmail.imported.count == 1)
   #expect(await server.moved == ["3 INBOX -> Bin"])
-  #expect(await restarted.permitsTransferUndo(id))
+  #expect(try await restarted.permitsTransferUndo(id))
   try await restarted.undoTransfer(id)
   try await target.reconnect()
   #expect(await gmail.state("900").contains("TRASH"))
@@ -716,7 +739,7 @@ private func gmailDestination(account: String) async throws -> (Gmail, MailboxWo
     #expect(try await folder() != inboxFolder)
     #expect(try await !source.read().1.projected.contains { $0.id == row.message.id })
 
-    #expect(await source.permitsTransferUndo(id))
+    #expect(try await source.permitsTransferUndo(id))
     try await source.undoTransfer(id)
     try await source.reconnect()
     #expect(try await folder() == inboxFolder)
@@ -786,7 +809,7 @@ private func gmailDestination(account: String) async throws -> (Gmail, MailboxWo
     try await restarted.reconnect()
     #expect(await outlook.imports == 1)
     #expect(await server.moved == ["3 INBOX -> Bin"])
-    #expect(await restarted.permitsTransferUndo(id))
+    #expect(try await restarted.permitsTransferUndo(id))
   }
 
   // A Gmail message imports into an Outlook folder whose account holds the grant.

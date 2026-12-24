@@ -568,6 +568,13 @@ public actor MailboxWorker {
     }
   }
 
+  /// Nil when the mailbox cannot be read now. Throws only when this device was removed.
+  func readable() async throws -> (MailboxDocument, InboxState)? {
+    do { return try await read() } catch MailboxFailure.deviceRevoked {
+      throw MailboxFailure.deviceRevoked
+    } catch { return nil }
+  }
+
   func read(displayOnly: Bool = false) async throws -> (MailboxDocument, InboxState) {
     guard scope.profile == nil || scope.profile == owner.profile else {
       throw MailboxFailure.invalidated
