@@ -18,7 +18,8 @@ struct Reader<Document: View>: View {
     @State private var actionAnchor = UIView()
     @AppStorage("UnwiredMessageZoom") private var storedZoom = 100
     private var zoom: MessageZoom { model.messageZoom ?? MessageZoom(storedZoom) }
-    private var topInset: CGFloat { compact ? 8 : 28 }
+    // The compact subject's 44pt command target starts 4pt under the bar, as its text sits in the frames.
+    private var topInset: CGFloat { compact ? -4 : 28 }
     private var inset: CGFloat { compact ? 24 : narrow ? 23 : 46 }
     @ScaledMetric private var subjectSize: CGFloat = 23
     private var metadataSpacing: CGFloat { compact ? 2 : 4 }
@@ -85,7 +86,7 @@ struct Reader<Document: View>: View {
         Text(catalog.text("message.count", count: 1)).font(.subheadline).foregroundStyle(
           colors.secondary
         )
-        .padding(.top, 28).padding(.bottom, 30)
+        .padding(.top, 16).padding(.bottom, 28)
       }
       HStack(alignment: compact ? .center : .top, spacing: 10) {
         if compact {
@@ -113,7 +114,7 @@ struct Reader<Document: View>: View {
       }
       .font(sender)
       #if os(iOS)
-        .padding(.top, compact ? (hasInvitation && !pinsImagePrompt ? 36 : 0) : 20)
+        .padding(.top, compact ? (hasInvitation && !pinsImagePrompt ? 26 : 0) : 20)
         .padding(.bottom, compact ? 10 : 16)
       #else
         .padding(.top, 16).padding(.bottom, 13)

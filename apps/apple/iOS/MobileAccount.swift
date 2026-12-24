@@ -145,29 +145,47 @@
     }
   #endif
 
+  /// A whole window with one way on. The frames center it on the screen, not in its safe area.
   struct MobileRetry: View {
     let title: String
     let symbol: String
     var message: String?
     let retry: () -> Void
+    @ScaledMetric(relativeTo: .title3) private var symbolSize: CGFloat = 29
 
     var body: some View {
       let colors = AccountColors()
-      ContentUnavailableView {
-        Label(title, systemImage: symbol)
-          .font(UIDevice.current.userInterfaceIdiom == .pad ? .headline : .title3.weight(.semibold))
-          .foregroundStyle(colors.secondary)
-      } description: {
-        if let message {
-          Text(message).font(.subheadline).foregroundStyle(colors.secondary).frame(maxWidth: 300)
+      let pad = UIDevice.current.userInterfaceIdiom == .pad
+      GeometryReader { proxy in
+        ScrollView {
+          VStack(spacing: 0) {
+            Image(systemName: symbol).font(.system(size: symbolSize))
+              .frame(minWidth: 36, minHeight: pad ? 33 : 36)
+              .accessibilityHidden(true)
+            Text(title).font(pad ? .headline : .title3.weight(.semibold))
+              .accessibilityAddTraits(.isHeader)
+              .padding(.top, 20)
+            if let message {
+              Text(message).font(.subheadline)
+                .lineHeight(.multiple(factor: (pad ? 18.0 : 20) / 15))
+                .frame(maxWidth: 300).padding(.top, pad ? 7 : 6)
+            }
+            Button(action: retry) {
+              Text(text("common.retry")).font(.footnote).foregroundStyle(colors.primary)
+                .padding(.horizontal, pad ? 12 : 16).frame(minHeight: 44)
+                .background(colors.quiet, in: .rect(cornerRadius: MailRadius.control))
+            }
+            .buttonStyle(.plain).padding(.top, pad ? 30 : 28)
+            #if REGISTRATION
+              SeparateStorage().padding(.top, MailSpacing.l)
+            #endif
+          }
+          .multilineTextAlignment(.center).foregroundStyle(colors.secondary)
+          .padding(.horizontal, MailSpacing.xxl)
+          .padding(.bottom, max(0, proxy.safeAreaInsets.top - proxy.safeAreaInsets.bottom))
+          .frame(maxWidth: .infinity, minHeight: proxy.size.height)
         }
-      } actions: {
-        Button(text("common.retry"), action: retry)
-          .font(.footnote).buttonStyle(.bordered).controlSize(.large).tint(colors.ink)
-          .padding(.top, message == nil ? 16 : 0)
-        #if REGISTRATION
-          SeparateStorage()
-        #endif
+        .scrollBounceBehavior(.basedOnSize)
       }
       .background(colors.content.ignoresSafeArea())
     }
@@ -628,7 +646,7 @@
         signIn
       case .removing(let removal, let acknowledged):
         if acknowledged || removal == .revoked {
-          Self.unavailable(text("registration.setupFailed"), "", retry: retry)
+          MobileRetry(title: text("registration.setupFailed"), symbol: "lock", retry: retry)
         } else {
           let deleting = removal == .deletion
           let key = deleting ? "deletion" : "sign-out"
@@ -655,18 +673,6 @@
             }
           }
         }
-      }
-    }
-
-    static func unavailable(_ title: String, _ detail: String, retry: @escaping () -> Void)
-      -> some View
-    {
-      ContentUnavailableView {
-        Label(title, systemImage: "lock")
-      } description: {
-        Text(detail)
-      } actions: {
-        Button(text("common.retry"), action: retry)
       }
     }
 
@@ -1220,8 +1226,7 @@
         .id(profile)
       } else {
         ScrollView {
-          let groupSpacing: CGFloat = page == .appearance ? 20.7 : 20
-          VStack(alignment: .leading, spacing: regular ? groupSpacing : 24) {
+          VStack(alignment: .leading, spacing: regular ? 20.7 : 24) {
             switch page {
             case .account: devices(account)
             case .mailboxes: emailAccounts(account)
@@ -1327,7 +1332,7 @@
     }
 
     private func privacy(_ account: AccountSession) -> some View {
-      VStack(alignment: .leading, spacing: regular ? 20 : 23) {
+      VStack(alignment: .leading, spacing: regular ? 20.7 : 23) {
         RemoteContentGroup(regular: regular)
         #if REGISTRATION
           if let assistance = session.assistance, assistance.accountID == account.account.id {
@@ -1704,7 +1709,7 @@
                 selectedDevice = device.id
               } label: {
                 HStack(spacing: 12) {
-                  Image(systemName: deviceSymbol(device)).font(regular ? .caption : .subheadline)
+                  Image(systemName: deviceSymbol(device)).font(regular ? .caption : .footnote)
                     .symbolRenderingMode(.monochrome)
                     .frame(minWidth: regular ? 20 : 24).foregroundStyle(colors.ink)
                   caption(device.name, activity(device))
@@ -1755,7 +1760,7 @@
         Text(text("accountRemoval.mailboxesSeparate"))
           .font(regular ? .footnote : .subheadline).foregroundStyle(colors.secondary)
           .padding(.horizontal, regular ? 14 : 16)
-      }
+      }.padding(.top, 2)
     }
 
     private func loadDevices(_ account: AccountSession, renew: Bool = false) async {
