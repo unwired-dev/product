@@ -1156,7 +1156,9 @@ private let sender = Draft.Sender(
         "\($0)@\(role.rawValue.lowercased()).example"
       }
       quick.append(quick[3] + "s")
-      insert(quick[0] + ",x")
+      insert(quick[0])
+      #expect(model.notices[role] == nil, "\(role) typing after a duplicate at Return")
+      insert(",x")
       editor.setSelectedRange(NSRange(location: editor.selectedRange().location - 1, length: 1))
       insert(quick[1] + ",")
       #expect(model.notices[role] == nil, "\(role) replaced")
