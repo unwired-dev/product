@@ -865,7 +865,6 @@ func tryAgainSharesTheResultOfAPassUnderWay(automatic: Bool) async throws {
   await running.beforePage {}
   let new = runtime(middle.reusable + [await changed.worker()], replacing: middle)
   defer { new.retire() }
-  await new.resumeDelivery(foreground: true)
   await new.takeOver(except: "refused")
   release.finish()
   await attempt.value

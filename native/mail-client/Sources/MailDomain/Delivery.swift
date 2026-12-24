@@ -74,6 +74,8 @@ public enum Submission: Sendable {
 // No Scheduled Send credentials, transferable claims or provider schedules here.
 @MainActor public protocol DeliveryOperations: DraftOperations {
   var isCurrent: Bool { get }
+  /// The Mail Profile a connection is assigned to, also while it is quarantined.
+  func assignment(_ connection: MailboxScope.Connection.ID) throws -> String
   func receivingAddress(_ scope: MailboxScope) throws -> String
   func sender(_ connection: MailboxScope.Connection.ID) throws -> DeliveryMailbox?
   func aliases(_ mailbox: DeliveryMailbox) async throws -> [String]

@@ -64,6 +64,11 @@
         if access == .locked { access = .opening }
       }
 
+      /// Hides an outdated window and keeps its composer until activation updates it.
+      func conceal() {
+        if ready { access = .opening }
+      }
+
       var startupFailure: AppleSession.StartupFailure?
 
       func openFailed(_ failure: AppleSession.StartupFailure, signedOut: Bool) {

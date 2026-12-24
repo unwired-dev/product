@@ -436,7 +436,7 @@ import SwiftUI
       guard offers != offersRecoveryKey else { return }
       offersRecoveryKey = offers
       #if os(iOS)
-        mobile.update(self)
+        publish()
       #endif
       refreshChanged?()
     }
@@ -454,7 +454,8 @@ import SwiftUI
           (routed != nil && routed != $0.id) || $0.access == .verified
             || $0.access == .authorizationRequired
         }), let stores = try? stores(session, adapter),
-        refresh.matches(account: session.account, scopes: stores.map(\.scope))
+        refresh.isWarm(
+          account: session.account, scopes: stores.map(\.scope), routed: routed != nil)
       {
         return refresh
       }
@@ -494,7 +495,8 @@ import SwiftUI
           let workers = stores.map { store in
             kept.first { $0.scope == store.scope }
               ?? MailboxWorker(
-                mailbox: store, profile: store.scope.profile ?? "default",
+                mailbox: store, profile: store.assignment,
+                quarantined: store.scope.profile == nil,
                 arrived: {
                   await policy.arrived($0, in: store.scope)
                 }, waits: gmailWaits)
@@ -519,9 +521,28 @@ import SwiftUI
         }
       }
       await restoration?.value
+      #if os(iOS)
+        // Work outside activation can replace the runtime under a window.
+        if let refresh, mobile.runtime !== refresh { publish() }
+      #endif
+      // Not left to the caller, whose time can end or whose request can be refused.
+      refresh?.continueForeground { self.active }
       refreshRecoveryKey()
       return refresh
     }
+
+    #if os(iOS)
+      /// Gives windows the current runtime. They must not show a newly quarantined mailbox, so a
+      /// suspended app hides outdated ones until it activates.
+      private func publish() {
+        guard active else {
+          if mobile.runtime !== refresh { mobile.conceal() }
+          return
+        }
+        refreshAssistance()
+        mobile.update(self)
+      }
+    #endif
 
     func activate() {
       #if os(iOS)
@@ -549,9 +570,10 @@ import SwiftUI
       activation = Task {
         defer { if !Task.isCancelled { activation = nil } }
         let prepared = await prepare(restoring: restoring)
-        refreshAssistance()
         #if os(iOS)
-          mobile.update(self)
+          publish()
+        #else
+          refreshAssistance()
         #endif
         guard prepared != nil else { return }
         while active, !Task.isCancelled, let current = refresh {
@@ -590,12 +612,11 @@ import SwiftUI
     func retry(_ id: MailboxScope.Connection.ID, automatic: Bool = false) async {
       let current = await prepare(routed: id, verifying: automatic)
       #if os(iOS)
-        mobile.update(self)
+        publish()
       #endif
       guard let current else { return }
       // This attempt replaced the runtime, which has not taken over delivery and the others yet.
       if active, !current.active {
-        await current.resumeDelivery(foreground: true)
         await current.takeOver(except: id)
         // Another mailbox's attempt can replace it again meanwhile.
         if let refresh, refresh !== current { return await retry(id, automatic: automatic) }

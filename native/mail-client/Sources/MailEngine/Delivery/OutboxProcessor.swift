@@ -391,7 +391,7 @@ import MailDomain
   private func verified(_ entry: OutboxEntry) async throws -> DeliveryMailbox {
     if let request = entry.unsubscribe {
       guard request.account == vault.accountID,
-        try vault.profile(entry.draft.connection) == request.profile
+        try vault.assignment(entry.draft.connection) == request.profile
       else {
         throw DeliveryFailure.mailbox
       }
@@ -663,7 +663,7 @@ import MailDomain
         entry, from: mailbox, permitted: permitted)
       // The copy is confirmed. A failed view refresh must not cause another APPEND.
       if permitted(), let smtp = vault as? any SMTPDelivery, let store = try? smtp.imap(mailbox),
-        let profile = try? vault.profile(mailbox.connection)
+        let profile = try? vault.assignment(mailbox.connection)
       {
         // A worker only for Sent filing never stands in for the session's as a move destination.
         let worker =

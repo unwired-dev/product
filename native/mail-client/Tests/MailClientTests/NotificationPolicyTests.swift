@@ -359,3 +359,26 @@ import Testing
   #expect(sink.schedules.count == 3)
   #expect(sink.schedules.last?.isEmpty == true)
 }
+
+@Test @MainActor func quarantinedMailboxWithdrawsOnlyItsOwnReminderAlerts() async throws {
+  let sink = NotificationFixture()
+  let drafts = DraftFixture()
+  let policy = sink.policy(drafts)
+  drafts.document = """
+    {"version":1,"drafts":[{"id":"d","connection":"one","from":"a@example.org","subject":"private",
+    "to":[],"cc":[],"bcc":[],"updatedAt":1,"body":[{"kind":"paragraph","spans":[]}]},
+    {"id":"e","connection":"two","from":"b@example.org","subject":"kept",
+    "to":[],"cc":[],"bcc":[],"updatedAt":1,"body":[{"kind":"paragraph","spans":[]}]}]}
+    """
+  sink.document = #"""
+    {"reminders":[{"profile":"personal","draft":"d","dueAt":2222222222000,"timeZone":"UTC"},
+      {"profile":"personal","draft":"e","dueAt":3333333333000,"timeZone":"UTC"}],
+      "notifies":["[\"personal\",\"d\"]","[\"personal\",\"e\"]"]}
+    """#
+  drafts.quarantined = ["one"]
+  await policy.reconcile(unread: [])
+  #expect(sink.schedules.map { $0.map(\.draft) } == [["e"]] && sink.failures.isEmpty)
+  drafts.quarantined = []
+  await policy.reconcile(unread: [])
+  #expect(sink.schedules.last?.map(\.draft) == ["d", "e"])
+}

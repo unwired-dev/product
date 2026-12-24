@@ -9,7 +9,10 @@ import Synchronization
   public enum Result: Sendable { case synchronized, ignored, failed }
   public enum Action: Sendable { case archive, read }
   public let outbox: OutboxProcessor
+  /// The mailboxes that a Mail Profile shows.
   public let workers: [MailboxWorker]
+  /// Also the quarantined ones, which sync and send for no Profile.
+  private let all: [MailboxWorker]
   package let reminders: (String) async -> [Draft.ID: DraftReminder]
   package let notificationsAllowed: () async -> Bool
   public var outgoingChanged: (() -> Void)?
@@ -18,10 +21,17 @@ import Synchronization
   public var accountID: String { drafts.vault.accountID }
 
   public func matches(account: MailboxScope.Account, scopes: [MailboxScope]) -> Bool {
-    guard !retired, accountID == account.id, workers.map(\.scope) == scopes else { return false }
-    guard let first = scopes.first else { return outbox.vault.isCurrent }
+    guard !retired, accountID == account.id, all.map(\.scope) == scopes else { return false }
+    guard let first = workers.first?.scope else { return outbox.vault.isCurrent }
     // Draft access also checks the Trusted Device and Profile ownership.
     return (try? drafts.vault.profile(first.connection.id)) == first.profile
+  }
+
+  /// Whether a wake can use this runtime before a restoration. Only a restoration reads the
+  /// Profile that a quarantined mailbox waits for, so activation and polls ask for one. Work
+  /// `routed` to one mailbox does not wait for it.
+  public func isWarm(account: MailboxScope.Account, scopes: [MailboxScope], routed: Bool) -> Bool {
+    matches(account: account, scopes: scopes) && (routed || workers.count == all.count)
   }
 
   private let route: (String) -> MailboxScope.Connection.ID?
@@ -55,7 +65,7 @@ import Synchronization
   public private(set) var progress = [MailboxScope.Connection.ID: MailboxProjection.Coverage]()
 
   /// The workers that the next runtime can keep, with their requests, failures and history.
-  public var reusable: [MailboxWorker] { outbox.vault.isCurrent ? workers : [] }
+  public var reusable: [MailboxWorker] { outbox.vault.isCurrent ? all : [] }
 
   /// Retires the `previous` runtime, except for the workers that this one keeps.
   public init(
@@ -70,7 +80,8 @@ import Synchronization
     retryDelay: Duration = .seconds(2)
   ) {
     self.outbox = outbox
-    self.workers = workers.filter { $0.scope.account.id == outbox.repository.vault.accountID }
+    all = workers.filter { $0.scope.account.id == outbox.repository.vault.accountID }
+    self.workers = all.filter { !$0.quarantined }
     self.hold = hold
     self.release = release
     self.retryDelay = retryDelay
@@ -80,9 +91,12 @@ import Synchronization
     self.reminders = reminders
     self.notificationsAllowed = notificationsAllowed
     previous?.retire(keeping: workers)
-    continuing = previous?.continuing ?? []
+    // A push can ask a new worker's mailbox before `takeOver` does, so its work starts here.
+    let new = all.filter { worker in previous?.all.contains { $0 === worker } != true }
+    continuing = (previous?.continuing ?? []).union(
+      new.flatMap { [.idle($0.scope.connection.id), .backfill($0.scope.connection.id)] })
     self.previous = previous?.passing()
-    outbox.activeMailbox = { [workers = self.workers] scope in workers.first { $0.scope == scope } }
+    outbox.activeMailbox = { [all] scope in all.first { $0.scope == scope } }
     outbox.repository.syncWarningsChanged = { [weak self] in self?.outgoingChanged?() }
     outbox.repository.committed = { [weak self] revision, document, draftsChanged in
       self?.pending(revision, document)
@@ -110,7 +124,7 @@ import Synchronization
   }
 
   private func cancelPasses(keeping kept: [MailboxWorker]) {
-    for worker in workers where !kept.contains(where: { $0 === worker }) {
+    for worker in all where !kept.contains(where: { $0 === worker }) {
       running[worker.scope.connection.id]?.cancel()
     }
     previous?.cancelPasses(keeping: kept)
@@ -149,7 +163,7 @@ import Synchronization
     if ending { release() }
   }
 
-  // Neither APNs nor background Inbox refresh calls this entry point.
+  // APNs and background Inbox refresh reach this only through `continueForeground`.
   @discardableResult public func resumeDelivery(foreground: Bool) async -> Bool {
     guard !retired, !Task.isCancelled else { return false }
     if foreground {
@@ -196,11 +210,11 @@ import Synchronization
     let tasks: [Task<Result, Never>]
     if case .push(let hint) = wake {
       guard !hint.isEmpty, let id = route(hint),
-        let worker = workers.first(where: { $0.scope.connection.id == id })
+        let worker = all.first(where: { $0.scope.connection.id == id })
       else { return .ignored }
       tasks = [refresh(worker, signal: .push(hint))]
     } else {
-      tasks = workers.map { refresh($0) }
+      tasks = all.map { refresh($0) }
     }
     var result = Result.synchronized
     for task in tasks {
@@ -213,7 +227,7 @@ import Synchronization
   /// One attempt for a person's pull or Try Again, which also resumes a history pass that stopped.
   /// An `automatic` one after a wait respects a newer wait.
   public func retry(_ id: MailboxScope.Connection.ID, automatic: Bool = false) async {
-    guard !retired, let worker = workers.first(where: { $0.scope.connection.id == id }) else {
+    guard !retired, let worker = all.first(where: { $0.scope.connection.id == id }) else {
       return
     }
     continuing.formUnion([.idle(id), .backfill(id)])
@@ -232,16 +246,24 @@ import Synchronization
     _ = await finishWake(result)
   }
 
-  /// Continues the other mailboxes after one mailbox's attempt replaced the runtime. Kept workers
+  /// Continues delivery and the other mailboxes after the runtime was replaced. Kept workers
   /// resume the work that was running. A new one has not asked its mailbox yet.
-  public func takeOver(except id: MailboxScope.Connection.ID) async {
-    for worker in workers where worker.scope.connection.id != id {
+  public func takeOver(except id: MailboxScope.Connection.ID? = nil) async {
+    await resumeDelivery(foreground: true)
+    for worker in all where worker.scope.connection.id != id {
       if await !worker.asked {
         Task { await retry(worker.scope.connection.id, automatic: true) }
       } else if active, !retired {
         observe(worker, continuing)
       }
     }
+  }
+
+  /// Takes over in an `open` app when a push or notification action replaced the runtime, unless
+  /// the caller does so first. A suspended app does not start delivery.
+  public func continueForeground(open: @escaping () -> Bool) {
+    guard !active else { return }
+    Task { if open(), !active { await takeOver() } }
   }
 
   private func finishWake(_ result: Result) async -> Result {
@@ -299,7 +321,7 @@ import Synchronization
   private func join(_ worker: MailboxWorker, signal: Signal?, manual: Bool) -> Task<Result, Never>?
   {
     let id = worker.scope.connection.id
-    guard let task = running[id], workers.contains(where: { $0 === worker }) else {
+    guard let task = running[id], all.contains(where: { $0 === worker }) else {
       return previous?.join(worker, signal: signal, manual: manual)
     }
     // A provider signal can follow the last committed page. Polls just join the pass.
@@ -334,7 +356,7 @@ import Synchronization
   /// Mac retains these through last-window close. Mobile drops them on suspension.
   public func observe() {
     guard !retired else { return }
-    for worker in workers { observe(worker) }
+    for worker in all { observe(worker) }
   }
 
   private func observe(
@@ -371,7 +393,7 @@ import Synchronization
     message: String
   ) async throws {
     guard !retired, !epoch.isEmpty, !message.isEmpty,
-      let worker = workers.first(where: {
+      let worker = all.first(where: {
         $0.scope.account.id == account && $0.scope.connection.id == connection
           && $0.scope.connection.epoch == epoch
       })

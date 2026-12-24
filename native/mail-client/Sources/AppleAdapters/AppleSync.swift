@@ -116,7 +116,7 @@ extension AppleSession: PrivateSyncOperations {
   }
   public func refreshProfiles() async throws { try await run(vault.refreshProfiles) }
   public func reportActivity() async throws { try await run(vault.reportActivity) }
-  public func assignedProfile(_ connection: MailboxScope.Connection.ID) throws -> String {
+  public func assignedProfile(_ connection: MailboxScope.Connection.ID) throws -> String? {
     try read { try vault.assignedProfile(connection.rawValue) }
   }
   public func assign(_ connection: MailboxScope.Connection.ID, to profile: String) async throws
@@ -181,7 +181,7 @@ extension AppleSession: PrivateSyncOperations {
 
 extension AppleSession {
   public func mailbox(
-    account: MailboxScope.Account, connection: MailboxScope.Connection.ID, profile: String
+    account: MailboxScope.Account, connection: MailboxScope.Connection.ID, profile: String?
   ) throws -> AppleMailbox {
     do {
       return try AppleMailbox(
