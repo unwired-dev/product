@@ -34,6 +34,7 @@ extension RegistrationStore {
       vault.dropReplacedKey()
     }
     try saveVault(vault)
+    replacedRecoveryKey = nil
   }
 
   // Settles this device's submitted removal, which the account committed at `keyEpoch`. Without its

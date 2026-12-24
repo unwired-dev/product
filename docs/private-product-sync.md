@@ -63,7 +63,9 @@ published recovery envelope sealed with another key. The device then deletes its
 the first key, stops offering it and no longer accepts its confirmation. This trusts
 Convex to return the account's current envelope, which the device cannot check without the
 newer key. A failed request, or an envelope that this version cannot read, proves nothing:
-the key stays and a later sync checks again.
+the key stays and a later sync checks again. If the Keychain refuses the deletion, that
+sync fails, the key stays hidden while the app runs and the next sync deletes it. An app
+that quits before that shows the key again until it syncs.
 
 On iPhone and iPad the Inbox then opens. On the Mac the key button and an open backup sheet
 close. The device counts as backed up, so **Replace…**, device approval and removal
