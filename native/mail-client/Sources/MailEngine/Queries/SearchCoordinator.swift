@@ -564,14 +564,13 @@ public actor SearchCoordinator {
     _ id: MailboxProjection.ID, _ command: () async throws -> Outcome
   ) async throws -> Outcome {
     let scope = id.thread.scope
-    var attempts = 0
+    var attempts = 0, started = await savedRevision(in: scope)
     while true {
       // The list can lose the message meanwhile, as when its reader closes, or show only the mail
       // server's match. The command follows the saved copy.
       func saved() -> Bool { (current.rows + current.held).contains { $0.id == id } }
       // Read first, so that a commit which overtakes that search is not missed.
-      let started = await savedRevision(in: scope)
-      var revision = started
+      var revision = await savedRevision(in: scope)
       if !saved(), let source = sources[scope],
         let row = try await savedCopy(of: id, in: source),
         !saved()
@@ -593,9 +592,11 @@ public actor SearchCoordinator {
         failure = .conflict
       }
       attempts += 1
-      var retries = attempts < 4
-      if !retries { retries = await savedRevision(in: scope) > started }
-      guard retries, observer != nil, await superseded(scope, since: revision)
+      // Counted from before the list was read, because a save during that read also refuses it.
+      let saved = await savedRevision(in: scope), overtaken = saved > started
+      started = saved
+      guard attempts < 4 || overtaken, observer != nil,
+        await superseded(scope, since: revision)
       else {
         guard let refused else { throw failure }
         return refused
@@ -995,12 +996,17 @@ extension SearchCoordinator {
       if !unlisted.isEmpty { sink.yield(.observePeers) }
       var subscribed = Set<UUID>()
       var pages = max(0, initialPages)
-      // A commit's snapshot can arrive after the request to settle it.
+      // A commit's snapshot can arrive after the request to settle it, and a later commit can
+      // overtake the read of its rows or matches. An unreadable mailbox has nothing to wait for.
       var shownRevisions = [MailboxScope: Int](), settling = [UUID: [MailboxScope: Int]]()
+      func shows(_ scope: MailboxScope, _ revision: Int) -> Bool {
+        guard let shown = shownRevisions[scope] else { return true }
+        guard let answer = answers[scope], answer.found != nil else { return shown >= revision }
+        return min(shown, answer.revision) >= revision
+      }
       for await update in updates {
         defer {
-          for (id, saved) in settling
-          where saved.allSatisfy({ shownRevisions[$0] ?? .max >= $1 }) {
+          for (id, saved) in settling where saved.allSatisfy(shows) {
             settling[id] = nil
             refreshes.removeValue(forKey: id)?.resume()
           }
@@ -1081,7 +1087,6 @@ extension SearchCoordinator {
           reload = usesSnapshot ? [] : [scope]
         case .snapshot(let snapshot):
           let scope = snapshot.revision.scope
-          shownRevisions[scope] = snapshot.revision.number
           // Protected storage can become unreadable without a new revision.
           if snapshot.coverage.failure != nil { withdrawHeld(in: scope) }
           // A held message read from this revision is still current.
@@ -1089,6 +1094,8 @@ extension SearchCoordinator {
           if snapshot.coverage.failure == .deviceRevoked { throw await revoke() }
           if snapshot.coverage.failure != nil || usesSnapshot {
             parts[scope] = .init(inbox: snapshot, profile: profile)
+            shownRevisions[scope] =
+              snapshot.coverage.failure == nil ? snapshot.revision.number : nil
             reload = []
           } else {
             reload = [scope]
@@ -1133,6 +1140,7 @@ extension SearchCoordinator {
               parts[scope] = try await localMail(
                 view, source: source, filter: filter, pins: await pins(), token: token,
                 pages: pages, previous: parts[scope], openResult: openResult)
+              shownRevisions[scope] = parts[scope]?.coverage.first?.revision
               if searchesServers, let part = parts[scope], let status = part.coverage.first {
                 for row in part.rows where places[scope]?[row.message.id] == nil {
                   places[scope, default: [:]].updateValue(
@@ -1147,6 +1155,7 @@ extension SearchCoordinator {
               throw await revoke()
             } catch {
               parts[scope] = .init(unreadable: await source.worker.unreadable(error))
+              shownRevisions[scope] = nil
               withdrawHeld(in: scope)
             }
             try check(token)
@@ -1166,6 +1175,7 @@ extension SearchCoordinator {
         for scope in locked {
           guard let source = sources[scope] else { continue }
           parts[scope] = .init(unreadable: await source.worker.unreadable(MailboxFailure.locked))
+          shownRevisions[scope] = nil
           withdrawHeld(in: scope)
         }
         if searchesServers {

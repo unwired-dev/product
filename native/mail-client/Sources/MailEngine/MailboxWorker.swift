@@ -675,6 +675,7 @@ public actor MailboxWorker {
   ) async throws -> Value {
     var conflicts = 0
     while true {
+      let started = latest.revision
       do {
         var (base, state) = try await read()
         guard expectedRevision == nil || base.revision.number == expectedRevision else {
@@ -688,7 +689,10 @@ public actor MailboxWorker {
         try await commit(
           state, over: base, files: files, rejection: rejection, absent: settling?.absent == true)
         return result
-      } catch MailboxFailure.conflict where conflicts < 2 { conflicts += 1 }
+      } catch MailboxFailure.conflict where conflicts < 2 || latest.revision > started {
+        // The replies to a long change can overtake this one many times.
+        conflicts += 1
+      }
     }
   }
 

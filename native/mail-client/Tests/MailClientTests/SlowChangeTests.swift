@@ -405,6 +405,129 @@ import Testing
     await worker.close(inbox)
   }
 
+  // A new list reads each mailbox in turn. Replies in the first one can arrive while it reads the
+  // next one, so the list is out of date before the command runs on it.
+  @Test func repliesWhileTheNextMailboxLoadsKeepTheArchive() async throws {
+    let other = Gmail(count: 1)
+    await gmail.find([])
+    await other.find([])
+    let worker = await gmail.worker(), next = await other.worker()
+    try await worker.refresh()
+    try await next.refresh()
+    let model = InboxModel(workers: [worker, next])
+    let observing = Task { await model.observe(profile: "personal", query: "is:unread") }
+    defer { observing.cancel() }
+    try await waitUntil {
+      model.snapshot?.rows.count == 4
+        && model.snapshot?.coverage.allSatisfy { $0.server == .complete } == true
+    }
+    let inbox = try await worker.open(profile: "personal")
+    var updates = inbox.snapshots.makeAsyncIterator()
+    let first = try #require(await updates.next()?.rows.first { $0.message.id == "1" })
+    let id = try #require(
+      model.snapshot?.rows.first { $0.id.thread.scope == worker.scope && $0.message.id == "2" }
+    ).id
+    let commits = Mutex(0), save = await holdSave()
+    defer { save.open() }
+    model.change(.archive, id)
+    await save.entered()
+    observing.cancel()
+    await observing.value
+    try await worker.organize(.star, first, in: inbox)
+    await other.beforeRead {
+      let count = commits.withLock { count in
+        count += 1
+        return count
+      }
+      guard count <= 12 else { return }
+      do {
+        try await worker.organize(count.isMultiple(of: 2) ? .star : .unstar, first, in: inbox)
+      } catch { Issue.record(error) }
+    }
+    save.open()
+    try await waitUntil { await !gmail.state("2").contains("INBOX") && !model.saving }
+    #expect(commits.withLock { $0 } > 12)
+    #expect(!model.actionFailed)
+    await worker.close(inbox)
+  }
+
+  // Each reply to a long Thread's change can overtake one attempt to save the Undo.
+  @Test func manyRepliesDuringTheUndoKeepIt() async throws {
+    let gmail = gmail
+    let worker = await gmail.worker()
+    let (model, observing) = try await open(worker)
+    defer { observing.cancel() }
+    let inbox = try await worker.open(profile: "personal")
+    var updates = inbox.snapshots.makeAsyncIterator()
+    let other = try #require(await updates.next()?.rows.first { $0.message.id == "2" })
+    model.change(.archive, try row("1", in: model).id)
+    try await waitUntil {
+      await gmail.effects == 1 && model.canUndo && model.snapshot?.pending == 0
+    }
+    let commits = Mutex(0)
+    @Sendable func overtake() async {
+      await gmail.duringCommit {
+        let count = commits.withLock { count in
+          count += 1
+          return count
+        }
+        do {
+          try await worker.organize(count.isMultiple(of: 2) ? .unstar : .star, other, in: inbox)
+        } catch { Issue.record(error) }
+        if count < 6 { await overtake() }
+      }
+    }
+    await overtake()
+    model.restore()
+    try await waitUntil { await gmail.state("1").contains("INBOX") && !model.saving }
+    #expect(commits.withLock { $0 } == 6 && !model.actionFailed)
+    #expect(ids(model) == ["3", "2", "1"])
+    await worker.close(inbox)
+  }
+
+  // A search reads its saved rows again after each commit. While commits overtake that read, the
+  // list is still the one from before the change.
+  @Test func aSearchWaitsForAListWithTheSavedChange() async throws {
+    await gmail.find([])
+    let worker = await gmail.worker()
+    try await worker.refresh()
+    let window = try SearchCoordinator(
+      account: gmail.scope.account, profile: "personal", workers: [worker])
+    var shown: MailboxProjection?
+    let observing = Task {
+      try await window.observe(.inboxes, pins: { [] }, query: "is:unread", openResult: { nil }) {
+        list, _ in shown = list
+      }
+    }
+    defer { observing.cancel() }
+    try await waitUntil { shown?.rows.count == 3 }
+    let inbox = try await worker.open(profile: "personal")
+    var updates = inbox.snapshots.makeAsyncIterator()
+    let other = try #require(await updates.next()?.rows.first { $0.message.id == "2" })
+    let commits = Mutex((count: 0, busy: true))
+    await gmail.beforeRead {
+      let next = commits.withLock { state -> Int? in
+        guard !state.busy, state.count < 40 else { return nil }
+        state.busy = true
+        state.count += 1
+        return state.count
+      }
+      guard let next else { return }
+      do {
+        try await worker.organize(next.isMultiple(of: 2) ? .unstar : .star, other, in: inbox)
+      } catch { Issue.record(error) }
+      commits.withLock { $0.busy = false }
+    }
+    // Only the reads after the Archive is saved are overtaken.
+    await gmail.duringCommit { commits.withLock { $0.busy = false } }
+    let row = try #require(shown?.rows.first { $0.message.id == "1" })
+    let outcome = try await window.apply(.archive, to: row, removed: nil) {}
+    #expect(outcome.changed == 1)
+    await window.settleActions(in: worker.scope)
+    #expect(shown?.rows.map(\.message.id) == ["3", "2"])
+    await worker.close(inbox)
+  }
+
   // Archive closes the reader, which held a message that the list does not show. The first reply
   // then replaces the list while the Archive is being saved.
   @Test func aReplyDuringTheSaveKeepsTheArchiveOfAMessageOutsideTheList() async throws {
@@ -586,6 +709,33 @@ import Testing
     save.open()
     try await waitUntil { await !gmail.state("1").contains("UNREAD") && !model.saving }
     #expect(ids(model) == expected && model.unread == 2 && !model.actionFailed)
+  }
+
+  // The same for a match that only Gmail found, once its reader closes.
+  @Test func markAsReadEndsAnUnreadMatchWithItsReader() async throws {
+    await gmail.find(["1"])
+    let worker = await gmail.worker()
+    try await worker.refresh()
+    let model = InboxModel(workers: [worker])
+    let observing = Task {
+      await model.observe(profile: "personal", view: .unified(.archive), query: "is:unread")
+    }
+    defer { observing.cancel() }
+    try await waitUntil { model.snapshot?.online.count == 1 }
+    let match = try #require(model.snapshot?.online.first)
+    model.select(match.id)
+    try await waitUntil { model.selected.map(model.canMarkRead) == true }
+    let save = await holdSave()
+    defer { save.open() }
+    model.change(.toggleRead, match.id)
+    await save.entered()
+    #expect(model.snapshot?.online.map(\.id) == [match.id])
+    model.select(nil)
+    try await waitUntil { model.snapshot?.online.isEmpty == true }
+    #expect(model.saving)
+    save.open()
+    try await waitUntil { await !gmail.state("1").contains("UNREAD") && !model.saving }
+    #expect(model.snapshot?.online.isEmpty == true && !model.actionFailed)
   }
 
   // A commit can also overtake the search for the saved copy itself.

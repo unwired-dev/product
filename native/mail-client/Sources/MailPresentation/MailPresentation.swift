@@ -838,8 +838,8 @@ import Observation
     on window: SearchCoordinator, in scope: MailboxScope?
   ) async throws -> SearchCoordinator.Outcome {
     var list = window, attempts = 0
+    var started = if let scope { await window.savedRevision(in: scope) } else { 0 }
     while true {
-      let started = if let scope { await window.savedRevision(in: scope) } else { 0 }
       let result: Result<SearchCoordinator.Outcome, any Error>
       do { result = .success(try await change(list)) } catch { result = .failure(error) }
       if list !== window { await list.close() }
@@ -852,10 +852,10 @@ import Observation
       guard let scope, failure == .invalidated || failure == .conflict else {
         return try result.get()
       }
-      var retries = attempts < 4
-      if !retries { retries = await window.savedRevision(in: scope) > started }
-      guard retries,
-        let next = try await window.reopened()
+      // Counted from before the list was read, because a save during that read also refuses it.
+      let saved = await window.savedRevision(in: scope), overtaken = saved > started
+      started = saved
+      guard attempts < 4 || overtaken, let next = try await window.reopened()
       else { return try result.get() }
       list = next
     }
