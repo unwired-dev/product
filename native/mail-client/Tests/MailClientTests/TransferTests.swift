@@ -911,6 +911,26 @@ private func gmailDestination(account: String) async throws -> (Gmail, MailboxWo
   #expect(await icloud.appended.count == 1 && copy.flags == [.seen])
 }
 
+// Each attempt counts towards the change's limit, so a move that cannot send it tries only once.
+@Test(.hangLimit) @MainActor func moveTriesTheMessagesOwnChangeOnce() async throws {
+  let (gmail, source, icloud, target) = try await connections()
+  let model = InboxModel(workers: [source], peers: [source, target])
+  let observing = Task { await model.observe(profile: "personal") }
+  defer { observing.cancel() }
+  try await waitUntil { model.snapshot?.rows.count == 1 }
+  let id = try #require(model.snapshot?.rows.first).id
+  await gmail.failWrites(5)
+  model.change(.toggleRead, id)
+  try await waitUntil { await gmail.requests == 1 && !model.saving }
+  let saved = try #require(await model.moveTargets(for: id).first { $0.folder == "Saved" })
+  model.move(id, to: saved)
+  #expect(model.saving)
+  try await waitUntil { !model.saving }
+  #expect(model.actionFailed && model.snapshot?.rows.count == 1)
+  #expect(await gmail.requests == 2)
+  #expect(await icloud.appended.isEmpty)
+}
+
 // Another commit can overtake the read that looks for the message's own change.
 @Test(.hangLimit) @MainActor func moveSurvivesACommitWhileItReadsTheQueue() async throws {
   let (gmail, source, icloud, target) = try await connections()

@@ -587,8 +587,8 @@ import Testing
     try await sending.value
     try await waitUntil { model.snapshot?.pending == 0 }
     save.open()
-    try await waitUntil { await !gmail.state("1").contains("INBOX") && !model.saving }
-    #expect(!model.actionFailed && model.canUndo)
+    try await waitUntil { await !gmail.state("1").contains("INBOX") && model.canUndo }
+    #expect(!model.actionFailed)
   }
 
   // Spam closes the reader, which held the saved copy of a mail server's match or a message outside

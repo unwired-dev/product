@@ -1527,7 +1527,8 @@ func closingDuringPeerOpenStillRevokesOtherWindows() async throws {
   try await waitFor { first.snapshot?.pending == 0 && second.snapshot?.pending == 0 }
 
   // A rejection reported by the other window's Refresh only withdraws the affected receipt.
-  await store.failWrites(1)
+  // The sends that end the two changes above can each try the archive before its own window does.
+  await store.failWrites(3)
   first.select(first.snapshot?.rows.first?.id)
   first.archive()
   try await waitFor { first.canUndo && first.actionFailed }
@@ -3424,6 +3425,7 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
     try await waitFor { inbox.allows(.undo) && inbox.model.snapshot?.rows.count == 1 }
     #expect(inbox.model.lastChange == .spam && !inbox.allows(.spam))
     #expect(inbox.model.snapshot?.rows.contains { $0.id == selected } == false)
+    try await waitUntil { await gmail.state(selected.message).contains("SPAM") }
     inbox.run(.undo)
     try await waitFor { inbox.model.snapshot?.rows.count == 2 && !inbox.allows(.undo) }
     #expect(inbox.model.snapshot?.rows.contains { $0.id == selected } == true)

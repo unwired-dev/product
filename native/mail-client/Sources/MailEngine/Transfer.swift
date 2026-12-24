@@ -346,16 +346,19 @@ extension MailboxWorker {
   func sendsCopies() -> Bool { readsSource && moves(published?.imap).trash }
 
   /// A move to another connection cannot queue behind the message's own change, so that is sent
-  /// first. If it stays unsent, `transfer` refuses the move.
+  /// first. If it stays unsent, the move fails after that one attempt.
   func sendChange(to row: Row) async throws {
-    let state = try await read().1
-    guard
-      state.pending?.contains(where: { $0.message.id == row.message.id }) == true
-        || state.imap?.pending?.contains(where: { $0.message.id == row.message.id }) == true
-    else { return }
+    func waits() async throws -> Bool {
+      let state = try await read().1
+      return state.pending?.contains { $0.message.id == row.message.id } == true
+        || state.imap?.pending?.contains { $0.message.id == row.message.id } == true
+    }
+    guard try await waits() else { return }
     do { try await reconnect() } catch MailboxFailure.deviceRevoked {
       throw MailboxFailure.deviceRevoked
-    } catch {}
+    } catch {
+      if try await waits() { throw error }
+    }
   }
 
   public func transfer(

@@ -1268,7 +1268,7 @@ public actor MailboxWorker {
             current.pending?.removeAll { $0.undoes == head.id }
           }
           // In the same commit, so no list shows the message unread meanwhile.
-          if claimed, !discarding, head.refused == true, labels != nil,
+          if claimed, recovering[head.id]?.action != .discard, head.refused == true, labels != nil,
             current.pending?.contains(where: {
               $0.message.id == head.message.id && [.read, .unread].contains($0.action.kind)
             }) != true
@@ -1296,6 +1296,10 @@ public actor MailboxWorker {
         return true
       }
       if !settled { continue }
+      // Discard can also be chosen while that commit is written, and then waits behind this send.
+      if !discarding, recovering[head.id]?.action == .discard {
+        try await update { $0.pending?.removeAll { $0.id == repeated } }
+      }
       if !followed { followable = latest.revision }
       if discarding { invalidateUndo(for: head.id) }
       if movedElsewhere { excludeFromUndo(head.id) }

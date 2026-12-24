@@ -163,9 +163,11 @@ queues to take it back, so a Draft save or its recovery write never waits behind
 download. Once the read holds the gate again it validates the generation, so a
 renewal that failed or succeeded for a connection removed meanwhile reads as
 invalidated, and it keeps the renewed token only if the connection's credential is
-unchanged. In the Swift client a message change or import does the same, so the next
-change never waits behind the provider, and it also validates the Mail Profile that owns the
-connection before anything is sent. The React Native bridge holds the gate throughout both. An IMAP message read takes only the store under the gate
+unchanged. In the Swift client a message change or import does the same, so the
+next change never waits behind the provider, and it also validates the Mail
+Profile that owns the connection before anything is sent. The React Native bridge
+holds the gate throughout a message change. An IMAP message read takes only the
+store under the gate
 ([#3119](https://github.com/unwired-dev/product/issues/3119)). Revocation preflight runs when opening the cache and before each committed page,
 so the backend receives no per-message read activity. A positive device revocation
 purges before cache access or commit. Gmail reads perform local account,
