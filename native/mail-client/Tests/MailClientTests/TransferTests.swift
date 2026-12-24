@@ -515,7 +515,7 @@ func anotherConnectionAloneDoesNotOfferMove() async throws {
 }
 
 // Undo can take another change out of the queue while it is prepared. The move had its attempt.
-@Test func anUndoneChangeCostsAWaitingMoveOneAttempt() async throws {
+@Test(.hangLimit) func anUndoneChangeCostsAWaitingMoveOneAttempt() async throws {
   let account = UUID().uuidString
   let gmail = Gmail(count: 2, account: account)
   await gmail.supplyRaw("1", original)
@@ -1021,8 +1021,8 @@ private func gmailDestination(account: String) async throws -> (Gmail, MailboxWo
   let saved = try #require(await model.moveTargets(for: id).first { $0.folder == "Saved" })
   model.move(id, to: saved)
   #expect(model.selection == nil)
+  // This window need not see the message read in between.
   try await source.organize(.read, row, in: inbox)
-  try await waitUntil { model.snapshot?.pending == 2 }
   try await source.organize(.unread, row, in: inbox)
   try await waitUntil { model.snapshot?.pending == 3 }
   write.open()

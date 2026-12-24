@@ -1110,12 +1110,8 @@ public actor MailboxWorker {
   private func checkWithdrawn(
     after error: any Error, _ check: (InboxState) throws -> Void
   ) async throws {
-    guard !Self.ends(error) else { return }
-    do { try check(try await read().1) } catch let later
-      where later is Withdrawn || Self.ends(later)
-    {
-      throw later
-    } catch {}
+    guard !Self.ends(error), let state = try await readable()?.1 else { return }
+    do { try check(state) } catch let withdrawn as Withdrawn { throw withdrawn } catch {}
   }
 
   func dispatch(_ recovery: (UUID, Recovery)?, transfers: Bool = true) async throws {
@@ -1253,9 +1249,14 @@ public actor MailboxWorker {
           current.pending?[0].refused = true
         }
         head.refused = true
-        let found = try await membership(head)
-        labels = found?.labels
-        draft = found?.draft == true
+        do {
+          let found = try await membership(head)
+          labels = found?.labels
+          draft = found?.draft == true
+        } catch {
+          try await checkWithdrawn(after: error) { try requireHead(head, $0) }
+          throw error
+        }
       }
       var refusal =
         !discarding && head.refused == true
@@ -1293,10 +1294,12 @@ public actor MailboxWorker {
             }) != true
           {
             if head.count < 5 {
-              // In the same commit, so no list shows the message unread meanwhile.
+              // In the same commit, so no list shows the message unread meanwhile. It is the same
+              // read, so the attempts so far count.
               current.pending?.insert(
-                Pending(id: repeated, owner: owner, message: head.message, action: head.action),
-                at: 0)
+                Pending(
+                  id: repeated, owner: owner, message: head.message, action: head.action,
+                  attempts: head.attempts, retryFrom: head.retryFrom), at: 0)
             } else {
               // It has used all its attempts, and Discard may be waiting for it. Report it instead.
               refusal = true

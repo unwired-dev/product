@@ -214,7 +214,6 @@ import Observation
   // because a failed save opens it again unless the person opened another message meanwhile.
   private struct Leaving {
     let id: MailboxProjection.ID
-    var settled: Bool
     var returns = true
   }
   private var leaving: Leaving?
@@ -383,10 +382,6 @@ import Observation
           }
         #endif
         published = observeRecovery ? value : value.listed
-        // Another window can read the message that is leaving, and then mark it unread again.
-        if let id = leaving?.id, published?.row(id)?.message.unread == false {
-          leaving?.settled = true
-        }
         showPublished()
         if let refused = value.refused { failures.insert(refused) }
         loadedQuery = query
@@ -439,8 +434,9 @@ import Observation
     self.leaving = nil
     if !saved && leaving.returns {
       select(leaving.id)
-      // The message returned. It was not opened again.
-      if leaving.settled { endOpening() }
+      // The message returned. It was not opened again, and another window can have marked it
+      // unread meanwhile.
+      endOpening()
     } else {
       Task {
         await window.release(leaving.id)
@@ -645,7 +641,6 @@ import Observation
       // Sending the read now only spares it the wait for the next refresh.
       if let marked { Task { _ = await window.send(marked) } }
       if self.window === window { await window.settleActions(in: row.id.thread.scope) }
-      if marked != nil && leaving?.id == row.id { leaving?.settled = true }
       guard self.opening?.id == row.id, self.opening?.ended == false else { return }
       if marked != nil { endOpening() } else { self.opening?.marking = false }
     }
@@ -805,7 +800,7 @@ import Observation
     showPublished()
     // The reader of a message that leaves the list closes with it.
     if let selection, selected == nil {
-      leaving = Leaving(id: selection, settled: settledReader == selection)
+      leaving = Leaving(id: selection)
       select(nil)
     }
     let automatic = reading

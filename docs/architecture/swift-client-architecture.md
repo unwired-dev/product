@@ -1372,7 +1372,8 @@ the read is saved waits for it, but not for the provider's reply. If the provide
 then refuses the read, a Mark as Read chosen meanwhile has the mailbox send it once more,
 unless a later change already sets the read state. The queued read saves that choice as
 `claimed` in place of `quiet`, so it also survives a restart. That keeps the Undo of a
-later change, and a second refusal is reported unless the app restarted meanwhile. A read
+later change, and a second refusal is reported unless the app restarted meanwhile. Both
+count towards the read's five attempts. A read
 refused on its fifth attempt is reported at once and not sent again. The
 TypeScript client drops `claimed`, so there the read is an ordinary Mark as Read, whose
 first refusal is announced.
@@ -1380,7 +1381,8 @@ After 2 seconds counts only time with the app active, and returning starts it ag
 While Drafts or the Outbox cover the Mac reader, `MacInbox` sets the model's
 `readerCovered`: the list stays observed, but the opening waits and starts over, its delay included,
 when the reader is back. An opening ends once it marks or sees the message read, in any
-window. Selecting the open message again keeps it, so Mark as Unread stands.
+window. Selecting the open message again keeps it, so Mark as Unread stands. A message
+that returns because its change could not be saved is not opened again, so it stays as it is.
 The interactive synthetic pilot follows the choice in Reading for the rest
 of the session. On iPhone and iPad, open Settings from Mailboxes or
 command palette. Design, fixture and performance mailboxes keep their seeded

@@ -822,16 +822,29 @@ import Testing
     await worker.close(inbox)
   }
 
+  enum Preparation: CaseIterable { case succeeds, fails, refusesThenFails }
+
   // Undo takes the change out of the queue before its first attempt. What waits behind it goes.
-  @Test(arguments: [false, true])
-  func undoWhileTheChangeIsPreparedIsNoFailure(failing: Bool) async throws {
+  // The labels are read a second time after a refusal, as when the message has become a Draft.
+  @Test(arguments: Preparation.allCases)
+  func undoWhileTheChangeIsPreparedIsNoFailure(preparation: Preparation) async throws {
     let (model, observing) = try await open()
     defer { observing.cancel() }
     let check = Gate()
     defer { check.open() }
-    await gmail.duringMetadata { () async throws(MailboxFailure) in
+    let labels = await gmail.state("1")
+    let hold: @Sendable () async throws(MailboxFailure) -> Void = { [gmail] in
       try? await check.hold()
-      if failing { throw .unavailable }
+      await gmail.change(["1"], to: labels, event: "labelsRemoved")
+      if preparation != .succeeds { throw .unavailable }
+    }
+    if preparation == .refusesThenFails {
+      await gmail.duringMetadata { [gmail] () async throws(MailboxFailure) in
+        await gmail.change(["1"], to: labels + ["DRAFT"], event: "labelsAdded")
+        await gmail.duringMetadata(hold)
+      }
+    } else {
+      await gmail.duringMetadata(hold)
     }
     model.change(.spam, try row("1", in: model).id)
     await check.entered()
