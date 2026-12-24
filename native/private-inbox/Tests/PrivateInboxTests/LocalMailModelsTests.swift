@@ -47,6 +47,12 @@ struct LocalMailModelsTests {
         == "Hello\\nWorld.\n\nMara")
   }
 
+  @Test func lineBreakAfterAWordInAPathIsRestored() throws {
+    let folder = "Folder: C:\\docs\nFile: C:\\docs\\notes.txt"
+    #expect(
+      try decoded(#"Folder: C:\\docs\nFile: C:\\docs\\notes.txt"#, authored: folder) == folder)
+  }
+
   @Test(arguments: ["\n", "\r\n", "\r"])
   func jsonObjectStaysRecognizable(newline: String) throws {
     let result = "```json\(newline)" + #"{"text": "Hi,\n\nMara"}"# + "\(newline)```"

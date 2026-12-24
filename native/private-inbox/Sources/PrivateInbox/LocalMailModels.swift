@@ -219,24 +219,35 @@ public enum LocalMailModels {
     if let object = text.wholeMatch(of: object), fields(String(object.1)) != nil { return text }
     // A quote stands alone: the model can copy its escape beside a decoded, written \n.
     let escapes = #/\\"|(?:\\[\\nrt])+/#
-    // An edit can change one neighbor, so each escape is known by the word on either side.
-    func uses(of range: Range<String.Index>, in text: String) -> [String] {
+    func neighbors(of range: Range<String.Index>, in text: String) -> (String, String) {
       func isWord(_ character: Character) -> Bool { character.isLetter || character.isNumber }
-      let escape = String(text[range])
       let before = text[..<range.lowerBound].reversed().prefix(while: isWord).reversed()
-      let after = escape + String(text[range.upperBound...].prefix(while: isWord))
-      return before.isEmpty ? [after] : [after, String(before) + escape]
+      return (String(before), String(text[range.upperBound...].prefix(while: isWord)))
     }
+    let sources = (fields(input) ?? [:]).values.compactMap { $0 as? String }
+    // An edit can change one neighbor, so a written escape is known by the word on either side.
     var written: Set<String> = []
-    for case let source as String in (fields(input) ?? [:]).values {
+    for source in sources {
       for match in source.matches(of: escapes) {
-        written.formUnion(uses(of: match.range, in: source))
+        let (before, after) = neighbors(of: match.range, in: source)
+        written.insert(match.output + after)
+        if !before.isEmpty { written.insert(before + match.output) }
       }
     }
     return text.replacing(escapes) { match in
       let escape = String(match.output)
-      guard written.isDisjoint(with: uses(of: match.range, in: text)) else { return escape }
-      return (try? JSONDecoder().decode(String.self, from: Data("\"\(escape)\"".utf8))) ?? escape
+      let decoded = try? JSONDecoder().decode(String.self, from: Data("\"\(escape)\"".utf8))
+      guard let decoded else { return escape }
+      let (before, after) = neighbors(of: match.range, in: text)
+      // The text that the escape stands for, between the same two words, is a copy.
+      if !before.isEmpty, !after.isEmpty,
+        sources.contains(where: { $0.contains(before + decoded + after) })
+      {
+        return decoded
+      }
+      let isWritten =
+        written.contains(escape + after) || (!before.isEmpty && written.contains(before + escape))
+      return isWritten ? escape : decoded
     }
   }
 
