@@ -1560,7 +1560,11 @@ The sidebar follows the approved Populated Inbox frames
 ([#4353](https://github.com/unwired-dev/product/issues/4353)): Favorites lists All
 Inboxes, Pins and the Unified Mailboxes Sent, Archive, All Mail, Spam and Trash; each
 Mailbox Connection has a section with its Inbox, folders or labels and, for Gmail,
-Archive; Saved Searches follow. Each section collapses per window. The engine counts
+Archive; Saved Searches follow. Each section collapses per window. On the Mac the list
+scrolls above Drafts and Settings, which stay below it at every window height. A row that
+takes the keyboard focus or becomes the window's view scrolls into sight, and choosing one
+replaces only the list and the reader
+([#4479](https://github.com/unwired-dev/product/issues/4479)). The engine counts
 each mailbox's unread mail in its coverage, and a window follows the mailboxes it does
 not list too, so every count stays current: each Inbox counts its saved mail, and a
 Gmail label or Microsoft folder its saved view, as the React Native sidebar does; All

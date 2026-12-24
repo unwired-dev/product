@@ -13,7 +13,12 @@
         collapsed: Binding(get: { self.collapsed }, set: { self.collapsed = $0 }),
         catalog: catalog, shows: { self.outgoing?.folder == nil && self.destination == $0 },
         open: { self.go($0) }, profile: { profileMenu(colors: colors) },
-        outbox: { outgoing?.outboxRow(colors: colors) })
+        outbox: { outgoing?.outboxRow(colors: colors) }
+      )
+      // Keeps the last row and its focus ring off the footer.
+      .contentMargins(.bottom, MailSpacing.xs, for: .scrollContent)
+      // Tab goes through every row before the footer, also the rows scrolled away.
+      .focusSection()
     }
   }
 #endif

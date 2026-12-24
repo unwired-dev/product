@@ -1,8 +1,10 @@
 #if os(macOS)
+  import AppKit
   import MailDomain
   @testable import MailEngine
   @testable import MailPresentation
   import MailScenarios
+  import SwiftUI
   import Testing
 
   @Suite(.hangLimit) @MainActor struct MailboxNavigationTests {
@@ -65,6 +67,40 @@
           && mobile.destination == shown && mobile.inbox.snapshot?.coverage.count == 1)
       // Only the Mac offers recovery for the mailboxes it does not list.
       #expect(mobile.inbox.snapshot?.otherConnections.isEmpty == true)
+    }
+
+    @Test func shortSidebarScrollsAboveItsFooterAndKeepsItsPlace() async throws {
+      let workers = await [Gmail(count: 1).worker(), Gmail(count: 1).worker()]
+      let inbox = try #require(
+        MacInbox(
+          profile: "personal",
+          connections: workers.map { InboxConnection(address: "a", worker: $0) {} }))
+      let window = NSWindow(
+        contentRect: NSRect(x: 0, y: 0, width: 1280, height: 300), styleMask: [.titled],
+        backing: .buffered, defer: false)
+      window.isReleasedWhenClosed = false
+      defer { window.close() }
+      let content = NSHostingView(rootView: inbox.view { _, _ in EmptyView() })
+      content.sizingOptions = []
+      window.contentView = content
+      window.orderFront(nil)
+      func sidebar(in view: NSView) -> NSScrollView? {
+        if let scroll = view as? NSScrollView, scroll.frame.width < 300 { return scroll }
+        return view.subviews.lazy.compactMap { sidebar(in: $0) }.first
+      }
+      var found: NSScrollView?
+      try await waitUntil {
+        content.layoutSubtreeIfNeeded()
+        found = sidebar(in: content)
+        return found != nil
+      }
+      let list = try #require(found)
+      // Drafts and Settings stay below the rows, so none can show through them.
+      #expect(list.convert(list.bounds, to: nil).minY >= 2 * 28)
+      let top = list.contentView.bounds.minY
+      inbox.go(.mailbox(workers[1].scope, folder: nil))
+      try await waitUntil { list.contentView.bounds.minY > top }
+      #expect(sidebar(in: content) === list)
     }
 
     @Test func relaunchReopensTheLabelAndItsMessage() async throws {
