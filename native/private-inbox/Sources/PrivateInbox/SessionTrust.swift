@@ -253,6 +253,20 @@ extension SessionVault {
     return record
   }
 
+  // Another device can replace the account's first key before this one confirms it. That key then
+  // recovers nothing, so this device forgets it, like one that was admitted with a newer key.
+  func dropReplacedFirstKey() async throws {
+    let current = try await recovery()
+    var vault = try store.publishedVault()
+    guard !vault.recoveryKeyConfirmed, let own = vault.recoveryEnvelope,
+      current.encryptedPayload != own
+    else { return }
+    vault.recoveryKey = nil
+    vault.recoveryEnvelope = nil
+    vault.recoveryKeyConfirmed = true
+    try store.saveVault(vault)
+  }
+
   private func replacementVault(_ proposal: RecoveryReplacement, account: String) throws
     -> ProductSyncVault
   {

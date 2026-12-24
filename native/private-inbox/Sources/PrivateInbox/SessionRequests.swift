@@ -159,6 +159,7 @@ extension SessionVault {
           // Adoption is durable. A later sync can acknowledge it.
         }
       }
+      if !vault.recoveryKeyConfirmed { try await dropReplacedFirstKey() }
       return receipt
     }
     return nil

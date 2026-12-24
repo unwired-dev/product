@@ -55,6 +55,18 @@ sign-in, because the key and its check stay on the device. The key is hidden, an
 started entry cleared, while the app is inactive. **Replace…**, approving a device and
 removing one all need this confirmation first.
 
+If another device replaced the Recovery Key before this one confirmed its first key,
+for example after that key unlocked the other device, the first key can no longer
+recover the account. In the Swift client on iPhone, iPad and Mac, the next sync that
+reaches Convex compares the published recovery envelope with the one this device made.
+When they differ, the device deletes its copy of the first key and stops offering it.
+On iPhone and iPad the Inbox opens. On the Mac the key button and an open backup sheet
+close. The device then counts as backed up, so **Replace…**, device approval and removal
+work, and it never receives the newer key. Until such a sync, for example offline or
+with an expired sign-in, the key can still be confirmed. The Expo and React Native macOS
+clients do not make this comparison yet
+([#4596](https://github.com/unwired-dev/product/issues/4596)).
+
 In the Swift client on iPhone and iPad, **Replace…** under **Account & Devices**
 replaces a confirmed Recovery Key. It asks for a fresh Product Sign-In, then shows a
 new key. A newly generated key is neither saved nor sent: the previous key works until
@@ -126,7 +138,7 @@ saved to private sync opens the account page first.
 
 If the device loses its encryption key before the initial Recovery Key was
 confirmed, that Recovery Key stays visible and must be confirmed before fresh
-enrollment. Retaining that backup does not permit Private Sync writes or decisions
+enrollment, unless the Swift client finds that another device replaced it. Retaining that backup does not permit Private Sync writes or decisions
 about another device's enrollment. An unanswered removal also keeps its proposal
 and Recovery Key. Checking again or cancelling reconciles a committed removal;
 confirming again retries only the same previously submitted proposal. Once settled,

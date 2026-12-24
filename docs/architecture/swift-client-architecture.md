@@ -171,7 +171,8 @@ connection, an admitted account can confirm its first
 Recovery Key and grant Gmail access separately. Once a mailbox is connected,
 the normal Mac windows open against the matching account and mailbox scopes.
 If the first Recovery Key is still unconfirmed, the focused first Inbox offers
-a key button beside New Message. It opens a dismissible backup sheet. Removing
+a key button beside New Message. It opens a dismissible backup sheet. Both go
+once a sync finds that another device replaced the key. Removing
 the last mailbox keeps the Inbox runtime available for local Drafts and recovery.
 The internal Gmail build does not offer new IMAP or Microsoft connections here.
 
@@ -215,7 +216,10 @@ prompt. The [existing protocol](private-product-sync.md) and Convex routes are u
   lost response, seeing the old revision still leaves the proposal pending.
   An authenticated retry reads the winner or repeats the same conditional
   write. An older proposal without a revision can resume against its
-  original confirmed wrapper only. A device missing its encryption key
+  original confirmed wrapper only. While a device's first key is unconfirmed,
+  catching up also reads the published wrapper. If it differs from the one this
+  device made, another device replaced the key, so PrivateInbox deletes the first
+  key and its wrapper. A device missing its encryption key
   can recover an exact winner after fresh sign-in and device proof, but
   cannot publish a replacement. Until the request is settled, the same saved
   and possibly sent key is shown again and no new one is generated.
@@ -1773,7 +1777,7 @@ the preferences of Profiles with reminders owned by this device before
 reconciling their alerts. New mail checks quiet hours again at each alert.
 Privacy & Data holds the on-device assistance controls. On iPhone and iPad,
 [RecoveryKeyStep](../../apps/apple/iOS/RecoveryKeyStep.swift) covers the window from the
-first mailbox until the first Recovery Key is confirmed, and
+first mailbox until the first Recovery Key is confirmed or a sync finds it replaced, and
 Account & Devices replaces a confirmed one.
 [RecoveryKeyReplacement](../../native/mail-client/Sources/MailPresentation/RecoveryKeyReplacement.swift)
 decides whether a failed request keeps or drops the key on screen.
