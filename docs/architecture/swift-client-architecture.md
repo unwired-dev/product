@@ -199,8 +199,8 @@ and removal. Sign-in, restore and mailbox consent attempt a refresh. Explicit
 commands name the Product Account. [AppleSession](../../native/mail-client/Sources/AppleAdapters/AppleSync.swift)
 supplies the vault operations and the transient Enrollment Code or Recovery Key
 prompt. The [existing protocol](private-product-sync.md) is unchanged. The one added Convex
-query, `productSync:isRecoveryKeyReplaced`, tells a device whether its first Recovery Key
-still matches the account's verifier.
+query, `productSync:isRecoveryKeyReplaced`, tells a device whether the account has a
+verifier that differs from its first Recovery Key's.
 
 - [TrustCoordinator](../../native/mail-client/Sources/MailEngine/PrivateSync/TrustCoordinator.swift)
   replaces the enrollment, recovery and revocation flow in
