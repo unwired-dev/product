@@ -339,9 +339,17 @@ extension ComposerModel.Problem {
     private var standardHeader: some View {
       HStack {
         if placement != .window { close }
-        // The header is full of controls at the accessibility sizes, so the title stays one line.
-        Text(title).font(.headline).lineLimit(1)
-        Spacer()
+        if typeSize.isAccessibilitySize {
+          // The controls leave no room for a title that grows. Like a system bar's, it keeps its
+          // size, and touching and holding it shows it large.
+          Text(title).font(.headline).lineLimit(2).minimumScaleFactor(0.65)
+            .dynamicTypeSize(.large)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityShowsLargeContentViewer()
+        } else {
+          Text(title).font(.headline).lineLimit(1)
+          Spacer()
+        }
         if placement == .window { sender }
         tools
         send
@@ -387,6 +395,7 @@ extension ComposerModel.Problem {
           }
           sendButton {
             Text(label("send")).fontWeight(.semibold).foregroundStyle(colors.accentOnFill)
+              .padding(.horizontal, typeSize.isAccessibilitySize ? MailSpacing.m : 0)
               .frame(minWidth: 65.6, minHeight: 32.2)
               .background(colors.accent, in: .rect(cornerRadius: MailRadius.control))
               .frame(minHeight: 44).contentShape(Rectangle())
@@ -538,11 +547,21 @@ extension ComposerModel.Problem {
 
     private func recipients(_ role: Draft.Field) -> some View {
       let name = label("fields." + role.rawValue.lowercased())
+      let large = typeSize.isAccessibilitySize
       return VStack(alignment: .leading) {
         Divider()
         ForEach(draft[keyPath: role.recipients], id: \.address) { person in
-          Button(person.name ?? person.address, systemImage: "xmark.circle") {
+          Button {
             model.edit { $0[keyPath: role.recipients].removeAll { $0 == person } }
+          } label: {
+            Label {
+              // Without a language, a part of an address longer than the line takes no hyphen.
+              Text(person.name ?? (large ? person.address.wrappable : person.address))
+                .typesettingLanguage(
+                  .init(identifier: "zxx"), isEnabled: large && person.name == nil)
+            } icon: {
+              Image(systemName: "xmark.circle")
+            }
           }
           .accessibilityLabel(
             catalog.text(
