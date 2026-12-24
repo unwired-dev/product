@@ -169,6 +169,19 @@ import Observation
   private var opening: Opening? {
     willSet { if newValue?.id != opening?.id { opening?.task?.cancel() } }
   }
+  /// Whether Drafts or the Outbox stand in for the reader. An opening waits out of sight without
+  /// marking, and starts its whole wait again once the reader is back.
+  var readerCovered = false {
+    didSet {
+      guard readerCovered != oldValue else { return }
+      if readerCovered {
+        opening?.task?.cancel()
+        opening?.due = false
+      } else {
+        awaitChoice()
+      }
+    }
+  }
   // Ends when it marks, when the message is read or when the choice is Manually. Selecting the
   // open message again keeps it, so Mark as Unread stands while the message stays open.
   private struct Opening {
@@ -502,15 +515,19 @@ import Observation
   // immediately. After 2 seconds waits only for an opening that began unread.
   private func open(_ id: MailboxProjection.ID) {
     opening = Opening(id: id, ended: readOnOpen == nil || selected?.message.unread != true)
-    guard let readOnOpen, opening?.ended == false else { return }
-    opening?.task = Task { [weak self] in
-      let choice = (try? await readOnOpen.choice(id.thread.profile)) ?? .immediately
+    awaitChoice()
+  }
+
+  private func awaitChoice() {
+    guard let readOnOpen, let opening, !opening.ended, !readerCovered else { return }
+    self.opening?.task = Task { [weak self] in
+      let choice = (try? await readOnOpen.choice(opening.id.thread.profile)) ?? .immediately
       if choice == .afterTwoSeconds { await Self.stayInFront(readOnOpen) }
       guard !Task.isCancelled, let self else { return }
       if choice == .manually {
         endOpening()
       } else {
-        opening?.due = true
+        self.opening?.due = true
         readOpened()
       }
     }

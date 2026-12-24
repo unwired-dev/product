@@ -448,6 +448,8 @@
       if resolved, anyFolder || folder == start.folder {
         pending = saved?.selected
       }
+      model.readerCovered = outgoing?.folder != nil
+      outgoing?.coversReader = { [weak self] in self?.model.readerCovered = $0 }
       outgoing?.outboxEmptied = { [weak self] in self?.choose(nil) }
     }
 
@@ -586,10 +588,12 @@
         workers: listed.workers, assistance: listed.assistance, readOnOpen: listed.readOnOpen,
         peers: connections.dropFirst().flatMap(\.workers))
       model.notices = notices
+      model.readerCovered = outgoing?.folder != nil
     }
 
     func go(_ next: Destination) {
-      outgoing?.folder = nil
+      // After the reload, so the reader of the view being left does not come back meanwhile.
+      defer { outgoing?.folder = nil }
       guard next != destination, connections.contains(where: { $0.id == next.scope }) else {
         return
       }
