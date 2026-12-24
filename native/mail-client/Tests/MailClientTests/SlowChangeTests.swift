@@ -62,6 +62,22 @@ import Testing
     await gmail.duringCommit { commits.withLock { $0.busy = false } }
   }
 
+  // Three commits in a row, each to another message, overtake the next reads.
+  private func overtakeThreeReads(
+    _ worker: MailboxWorker, _ other: MailboxWorker.Row, in inbox: MailboxWorker.Inbox
+  ) async {
+    let star: @Sendable (GmailAction) async -> Void = { action in
+      do { try await worker.organize(action, other, in: inbox) } catch { Issue.record(error) }
+    }
+    await gmail.duringRead { [gmail] in
+      await star(.star)
+      await gmail.duringRead {
+        await star(.unstar)
+        await gmail.duringRead { await star(.star) }
+      }
+    }
+  }
+
   @Test(arguments: [false, true]) func savingShowsTheArchiveAtOnce(failing: Bool) async throws {
     let (model, observing) = try await open()
     defer { observing.cancel() }
@@ -199,6 +215,31 @@ import Testing
     #expect(await window.send(undone).isEmpty)
     #expect(await gmail.state("1").contains("INBOX"))
     await window.close()
+  }
+
+  @Test func severalCommitsDuringTheUndoCheckKeepTheUndo() async throws {
+    let worker = await gmail.worker()
+    try await worker.refresh()
+    let inbox = try await worker.open(profile: "personal")
+    let other = try #require(
+      try await worker.historyPage(0, in: inbox).first { $0.message.id == "3" })
+    let window = try SearchCoordinator(
+      account: gmail.scope.account, profile: "personal", workers: [worker])
+    let first = try #require(
+      try await window.project(.inboxes).rows.first { $0.message.id == "1" })
+    try await window.select([first.id])
+    let archived = try await window.apply(.archive)
+    #expect(await window.send(archived).isEmpty)
+    let revision = try await worker.read().0.revision.number
+    await overtakeThreeReads(worker, other, in: inbox)
+    let undone = try await window.undo()
+    // Three commits, and then the Undo.
+    #expect(try await worker.read().0.revision.number == revision + 4)
+    #expect(undone.changed == 1 && undone.failures.isEmpty)
+    #expect(await window.send(undone).isEmpty)
+    #expect(await gmail.state("1").contains("INBOX"))
+    await window.close()
+    await worker.close(inbox)
   }
 
   // A search lists rows at one saved revision, which the first reply replaces. `replying` lets
@@ -860,6 +901,34 @@ import Testing
     // The fixed sleep only shows that no failure follows.
     try await Task.sleep(for: .milliseconds(100))
     #expect(ids(model) == ["3", "1"] && !model.actionFailed)
+  }
+
+  // The failed preparation looks for its change in the queue, while other changes are saved.
+  @Test func severalCommitsAfterAnUndoneChangeAreNoFailure() async throws {
+    let worker = await gmail.worker()
+    try await worker.refresh()
+    let inbox = try await worker.open(profile: "personal")
+    let rows = try await worker.historyPage(0, in: inbox)
+    let first = try #require(rows.first { $0.message.id == "1" })
+    let other = try #require(rows.first { $0.message.id == "3" })
+    let check = Gate()
+    defer { check.open() }
+    await gmail.duringMetadata { () async throws(MailboxFailure) in
+      try? await check.hold()
+      throw .unavailable
+    }
+    let spam = try #require(try await worker.organize(.spam, first, in: inbox))
+    let sending = Task { try await worker.reconnect() }
+    await check.entered()
+    #expect(try await worker.undo(spam, in: inbox) == 1)
+    let revision = try await worker.read().0.revision.number
+    await overtakeThreeReads(worker, other, in: inbox)
+    check.open()
+    try await sending.value
+    #expect(try await worker.read().0.revision.number >= revision + 3)
+    #expect(await gmail.state("1").contains("INBOX"))
+    #expect(await gmail.state("3").contains("STARRED"))
+    await worker.close(inbox)
   }
 
   @Test func aRefusalReturnsOnlyItsOwnMessage() async throws {

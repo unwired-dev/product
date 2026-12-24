@@ -578,14 +578,19 @@ public actor MailboxWorker {
 
   /// Nil when the mailbox cannot be read now. Throws only when this device was removed.
   func readable() async throws -> (MailboxDocument, InboxState)? {
-    // A commit such as a provider's reply can overtake the read, and the next one sees it.
-    for _ in 0...2 {
-      do { return try await read() } catch MailboxFailure.conflict { continue } catch {
+    var conflicts = 0
+    while true {
+      let started = latest.revision
+      do { return try await read() } catch MailboxFailure.conflict
+        where conflicts < 2 || latest.revision > started
+      {
+        // Commits such as a provider's replies can overtake the read many times.
+        conflicts += 1
+      } catch {
         if error as? MailboxFailure == .deviceRevoked { throw error }
         return nil
       }
     }
-    return nil
   }
 
   func read(displayOnly: Bool = false) async throws -> (MailboxDocument, InboxState) {
