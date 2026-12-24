@@ -158,6 +158,7 @@ struct RecipientEntry: View {
   let prompt: Text
   @FocusState.Binding var field: Draft.Field?
   @State private var text = ""
+  @State private var taken = ""
   private var entry: String { model.draft[entry: role] }
 
   var body: some View {
@@ -168,16 +169,22 @@ struct RecipientEntry: View {
         set: {
           // The end of editing writes the shown text back, which may be older than the Draft's.
           guard $0 != text else { return }
-          // Until the view updates, the shown text still holds the recipients it became.
-          let consumed = $0.hasPrefix(text) && text.hasSuffix(entry)
-          let new = consumed ? entry + $0.dropFirst(text.count) : $0
+          // Until the view updates, the shown text still starts with what became recipients.
+          let new = $0.hasPrefix(taken) ? String($0.dropFirst(taken.count)) : $0
+          let draft = model.draft
           text = $0
           model.enter(new, in: role)
+          if model.draft != draft, new.hasSuffix(entry) {
+            taken = String($0.dropLast(entry.count))
+          }
         }),
       prompt: prompt
     )
     .focused($field, equals: role)
-    .onChange(of: [text, entry], initial: true) { text = entry }
+    .onChange(of: [text, entry], initial: true) {
+      text = entry
+      taken = ""
+    }
     .onSubmit {
       // Return ends editing on iPhone and iPad. After an address, the next one may follow.
       if !entry.isEmpty { field = role }

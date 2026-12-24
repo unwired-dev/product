@@ -1041,7 +1041,8 @@ private let sender = Draft.Sender(
     for name in ["ana", "ben"] {
       draft.enter(name + "@example.org", in: .to, finish: true)
     }
-    let model = try await openComposer(DraftFixture(), draft: draft)
+    let drafts = DraftFixture()
+    let model = try await openComposer(drafts, draft: draft)
     defer { model.tearDown() }
     let window = NSWindow(
       contentRect: NSRect(x: 0, y: 0, width: 650, height: 600),
@@ -1120,8 +1121,9 @@ private let sender = Draft.Sender(
       window.makeFirstResponder(field)
       try await settle()
       let editor = try #require(field.currentEditor() as? NSTextView)
-      for (name, end, whole) in [("typed", ",", false), ("pasted", ",", true), ("return", "", true)]
-      {
+      for (name, end, whole) in [
+        ("typed", ",", false), ("pasted", ",", true), ("return", "", true),
+      ] {
         let address = "\(name)@\(role.rawValue.lowercased()).example"
         for part in whole ? [address + end] : (address + end).map(String.init) {
           editor.insertText(part, replacementRange: editor.selectedRange())
@@ -1134,13 +1136,22 @@ private let sender = Draft.Sender(
         #expect(model.notices[role] == nil && editor.string.isEmpty, "\(role) \(name)")
         #expect(field.currentEditor() === editor && window.firstResponder === editor)
       }
-      // A busy app can receive the next address before the view updates.
-      let quick = ["first", "second"].map { "\($0)@\(role.rawValue.lowercased()).example" }
-      for address in quick {
-        editor.insertText(address + ",", replacementRange: editor.selectedRange())
+      // A busy app can receive more edits before the view updates: here "x" is replaced, and
+      // the "t" of the third address is refused at first.
+      let quick = ["first", "second", "third"].map { "\($0)@\(role.rawValue.lowercased()).example" }
+      func insert(_ text: String) {
+        editor.insertText(text, replacementRange: editor.selectedRange())
       }
+      insert(quick[0] + ",x")
+      editor.setSelectedRange(NSRange(location: editor.selectedRange().location - 1, length: 1))
+      insert(quick[1] + ",")
+      #expect(model.notices[role] == nil, "\(role) replaced")
+      drafts.profileFailure = .locked
+      insert("t")
+      drafts.profileFailure = nil
+      insert(quick[2].dropFirst() + ",")
       try await settle()
-      #expect(model.draft[keyPath: role.recipients].suffix(2).map(\.address) == quick)
+      #expect(model.draft[keyPath: role.recipients].suffix(3).map(\.address) == quick)
       #expect(model.notices[role] == nil && editor.string.isEmpty, "\(role) quick")
     }
   }
