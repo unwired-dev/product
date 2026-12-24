@@ -689,7 +689,7 @@ private func imapLinkSurvivesPruningOlderInboxDepartures(source: DepartureSource
       return marks.count == 1
     }
     guard first else { return }
-    #expect(await worker.claimRead(row.message.id, in: inbox))
+    #expect(try await worker.claimRead(row.message.id, in: inbox))
     if unreadSince { try await worker.organize(.unread, row, in: inbox) }
     throw IMAPFailure.rejected
   }

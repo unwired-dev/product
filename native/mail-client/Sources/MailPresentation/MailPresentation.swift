@@ -762,7 +762,12 @@ import Observation
       let outcome: SearchCoordinator.Outcome
       do {
         outcome = try await change(window)
-        if self.window === window { await window.settleActions(in: scope) }
+        // A search meanwhile offers its commands on the saved list too.
+        var shown: SearchCoordinator?
+        repeat {
+          shown = self.window
+          await shown?.settleActions(in: scope)
+        } while self.window !== shown
       } catch {
         if action == .toggleRead { acknowledge() }
         if self.window === window { endPreview() }

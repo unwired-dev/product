@@ -902,14 +902,23 @@ public actor MailboxWorker {
   /// provider refuses that read, it is sent once more as the person's own, unless a later change
   /// already sets the read state. `report` hears of a second refusal. Returns false when no
   /// automatic read is waiting.
-  func claimRead(_ message: String, in inbox: Inbox, report: (@Sendable () -> Void)? = nil) -> Bool
+  func claimRead(_ message: String, in inbox: Inbox, report: (@Sendable () -> Void)? = nil)
+    async throws -> Bool
   {
-    let pending = published?.pending ?? [], imap = published?.imap?.pending ?? []
-    let reads =
-      pending.filter { $0.quiet == true && $0.message.id == message }.map(\.id.uuidString)
-      + imap.filter { $0.quiet == true && $0.message.id == message }.map(\.id)
-    for id in reads { claimedReads[id] = .init(subscription: inbox.id, report: report) }
-    return !reads.isEmpty
+    func reads(_ state: InboxState) -> [String] {
+      (state.pending ?? []).filter { $0.quiet == true && $0.message.id == message }
+        .map(\.id.uuidString)
+        + (state.imap?.pending ?? []).filter { $0.quiet == true && $0.message.id == message }
+        .map(\.id)
+    }
+    guard let published, !reads(published).isEmpty else { return false }
+    // This saves nothing new, but its commit orders the claim against the commit that settles the
+    // read: that one sees the claim, or this one finds the read gone.
+    return try await update { state in
+      let reads = reads(state)
+      for id in reads { claimedReads[id] = .init(subscription: inbox.id, report: report) }
+      return !reads.isEmpty
+    }
   }
 
   func permits(_ undo: Undo, in inbox: Inbox) async throws -> Bool {
@@ -1204,6 +1213,7 @@ public actor MailboxWorker {
         !discarding && head.refused == true
         && (head.quiet != true || recovering[head.id] != nil)
       var followed = true
+      let repeated = UUID()
       let settled = try await update(rejection: refusal ? head.id : nil) { current in
         try requireHead(head, current)
         func target(in state: InboxState) -> GmailHistory.Change? {
@@ -1229,6 +1239,16 @@ public actor MailboxWorker {
           if movedElsewhere || head.refused == true {
             current.pending?.removeAll { $0.undoes == head.id }
           }
+          // In the same commit, so no list shows the message unread meanwhile.
+          if claimedReads[head.id.uuidString] != nil, head.refused == true, labels != nil,
+            current.pending?.contains(where: {
+              $0.message.id == head.message.id && [.read, .unread].contains($0.action.kind)
+            }) != true
+          {
+            current.pending?.insert(
+              Pending(id: repeated, owner: owner, message: head.message, action: head.action), at: 0
+            )
+          }
         }
         if let catalog, current.labels == observed.labels { current.adopt(catalog) }
         // Only our requested memberships can supersede an independent refresh.
@@ -1252,23 +1272,7 @@ public actor MailboxWorker {
       if discarding { invalidateUndo(for: head.id) }
       if movedElsewhere { excludeFromUndo(head.id) }
       recovery = nil
-      guard let origin = claimedReads.removeValue(forKey: head.id.uuidString),
-        head.refused == true, labels != nil
-      else { continue }
-      let id = UUID()
-      spamOrigins[id] = origin
-      // The refusal is saved, so nothing else would send the read again.
-      try await withTaskCancellationShield {
-        try await update { current in
-          guard
-            current.pending?.contains(where: {
-              $0.message.id == head.message.id && [.read, .unread].contains($0.action.kind)
-            }) != true
-          else { return }
-          let again = Pending(id: id, owner: owner, message: head.message, action: head.action)
-          current.pending = [again] + (current.pending ?? [])
-        }
-      }
+      spamOrigins[repeated] = claimedReads.removeValue(forKey: head.id.uuidString)
     }
   }
 
@@ -2285,6 +2289,7 @@ extension MailboxWorker {
         head.quiet == true ? nil : UUID(uuidString: head.id) ?? UUID()
       default: nil
       }
+    let repeated = UUID()
     try await changeIMAP(settling: settling, rejection: rejection) { current in
       var expected = head
       if head.action.destination != nil && current.pending?.first?.attempts == 1 {
@@ -2312,22 +2317,20 @@ extension MailboxWorker {
         }
       }
       if let settling { current.finish(settling) } else { current.pending?.removeFirst() }
+      if claimedReads[head.id] != nil, case .refused = outcome,
+        current.pending?.contains(where: { $0.repeats(head) }) != true
+      {
+        current.pending?.insert(
+          .init(
+            id: repeated.uuidString, action: head.action, message: head.message, attempts: 0,
+            owner: owner), at: 0)
+      }
     }
     if let settling, settling.departed, !settling.absent, let destination = head.action.destination
     {
       movedInto.insert(destination)
     }
-    guard let origin = claimedReads.removeValue(forKey: head.id), case .refused = outcome
-    else { return }
-    let id = UUID()
-    spamOrigins[id] = origin
-    try await changeIMAP { current in
-      guard current.pending?.contains(where: { $0.repeats(head) }) != true else { return }
-      let again = IMAPState.Intent(
-        id: id.uuidString, action: head.action, message: head.message, attempts: 0,
-        owner: owner)
-      current.pending = [again] + (current.pending ?? [])
-    }
+    spamOrigins[repeated] = claimedReads.removeValue(forKey: head.id)
   }
 
   /// One active connection watch. Its owner cancels this call on background or removal.

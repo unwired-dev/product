@@ -95,11 +95,16 @@ import Testing
     try await waitUntil { ids(model) == ["3", "2", "1"] && !model.saving && model.actionFailed }
   }
 
-  // The new list reads saved mail only, so nothing else sends the change.
+  // The new list reads saved mail only, so nothing else sends the change. It offers no command
+  // until it shows the saved change.
   @Test func aSearchDuringTheSaveStillSendsTheChange() async throws {
     let (model, observing) = try await open()
-    let save = await holdSave()
-    defer { save.open() }
+    let save = Gate(), reading = Gate()
+    defer { save.open(); reading.open() }
+    await gmail.duringCommit { [gmail] in
+      try? await save.hold()
+      await gmail.beforeRead { try? await reading.hold() }
+    }
     model.change(.archive, try row("1", in: model).id)
     await save.entered()
     observing.cancel()
@@ -107,6 +112,14 @@ import Testing
     defer { searching.cancel() }
     try await waitUntil { model.loadedQuery == "is:unread" }
     save.open()
+    await reading.entered()
+    // The fixed sleep only shows that the command keeps waiting for the list.
+    try await Task.sleep(for: .milliseconds(100))
+    #expect(model.saving && ids(model) == ["3", "2", "1"])
+    await gmail.beforeRead(nil)
+    reading.open()
+    try await waitUntil { !model.saving }
+    #expect(ids(model) == ["3", "2"])
     try await waitUntil { await !gmail.state("1").contains("INBOX") && model.canUndo }
     #expect(await gmail.requests == 1)
   }
@@ -245,6 +258,39 @@ import Testing
     save.open()
     try await waitUntil { await !gmail.state("1").contains("INBOX") && !model.saving }
     #expect(!model.actionFailed && model.canUndo && ids(model) == ["3"])
+  }
+
+  // The same for a mail server's match, which stays listed when the reader lets go of its saved copy.
+  @Test func aReplyDuringTheSaveKeepsTheArchiveOfAMatch() async throws {
+    await gmail.find(["1"])
+    let worker = await gmail.worker()
+    try await worker.refresh()
+    let inbox = try await worker.open(profile: "personal")
+    var updates = inbox.snapshots.makeAsyncIterator()
+    let first = try #require(await updates.next()?.rows.first { $0.message.id == "2" })
+    let model = InboxModel(workers: [worker])
+    let observing = Task { await model.observe(profile: "personal", query: "timetable") }
+    defer { observing.cancel() }
+    try await waitUntil { model.snapshot?.online.count == 1 }
+    let write = await holdWrite()
+    defer { write.open() }
+    _ = try await worker.archive(first, in: inbox)
+    let sending = Task { try await worker.reconnect() }
+    await write.entered()
+    try await waitUntil { model.snapshot?.pending == 1 }
+    model.select(try #require(model.snapshot?.online.first).id)
+    try await waitUntil { model.canArchive }
+    let save = await holdSave()
+    defer { save.open() }
+    model.archive()
+    model.select(nil)
+    await save.entered()
+    write.open()
+    try await sending.value
+    try await waitUntil { model.snapshot?.pending == 0 }
+    save.open()
+    try await waitUntil { await !gmail.state("1").contains("INBOX") && !model.saving }
+    #expect(!model.actionFailed && model.canUndo)
   }
 
   // Undo takes the change out of the queue before its first attempt. What waits behind it goes.

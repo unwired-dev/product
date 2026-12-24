@@ -549,10 +549,12 @@ public actor SearchCoordinator {
     let scope = id.thread.scope
     var attempts = 0
     while true {
-      // The list can lose the message meanwhile, as when its reader closes. The command follows it.
-      if current.row(id) == nil, let source = sources[scope],
+      // The list can lose the message meanwhile, as when its reader closes, or show only the mail
+      // server's match. The command follows the saved copy.
+      func saved() -> Bool { (current.rows + current.held).contains { $0.id == id } }
+      if !saved(), let source = sources[scope],
         let row = try? await source.worker.located(id.message, thread: false, in: source.inbox),
-        current.row(id) == nil
+        !saved()
       {
         current.held.append(row)
       }
@@ -654,7 +656,7 @@ public actor SearchCoordinator {
       let offered = unread ?? row.message.unread
       if action == .toggleRead, let latest = current.row(row.id), latest.message.unread != offered {
         guard offered, let source = sources[row.id.thread.scope],
-          await !source.worker.claimRead(
+          try await !source.worker.claimRead(
             row.id.message, in: source.inbox, report: reportSpamFailure)
         else { return Outcome() }
         // The automatic read has settled, and this list can be older than its refusal.
