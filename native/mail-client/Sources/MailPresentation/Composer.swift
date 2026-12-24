@@ -179,6 +179,8 @@ struct RecipientEntry: View {
       // Return ends editing on iPhone and iPad. After an address, the next one may follow.
       if !entry.isEmpty { field = role }
       enter(text, finish: true)
+      // The next key replaces the text on Mac, and waits for the focus on iPhone and iPad.
+      taken = ""
     }
   }
 
