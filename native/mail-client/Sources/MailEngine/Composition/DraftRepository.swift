@@ -140,28 +140,33 @@ struct Recovery: Codable {
     adopting = Task {
       await prior?.value
       // A Draft has one recovery record, so the newest of two windows' edits goes last.
-      for draft in unsaved.sorted(by: { $0.edit.updatedAt < $1.edit.updatedAt }) {
+      for draft in unsaved.sorted(by: {
+        ($0.edit?.updatedAt ?? 0) < ($1.edit?.updatedAt ?? 0)
+      }) {
         await adopt(draft)
       }
     }
   }
 
   private func adopt(_ unsaved: UnsavedDraft) async {
-    let edit = unsaved.edit
     await unsaved.session.settle()
     let base = unsaved.session.base
-    guard unsaved.session.repository.vault.accountID == vault.accountID,
+    guard unsaved.session.repository.vault.accountID == vault.accountID else { return }
+    if let edit = unsaved.edit {
       // A completed Save moved the base to this edit or to its conflict copy.
-      base.id == edit.id, !base.sameContent(as: edit), (try? edit.validate()) != nil
-    else { return }
-    do {
-      try await readRecovery()
-      let token = try await record(edit, base: base)
-      previous?[edit.id] = Recovery(version: edit, base: base, token: token)
-    } catch {
-      // The editor's last checkpoint is still on disk. Offer that.
-      if let record = try? await records()[edit.id] { previous?[edit.id] = record }
+      guard base.id == edit.id, !base.sameContent(as: edit), (try? edit.validate()) != nil
+      else { return }
+      do {
+        try await readRecovery()
+        let token = try await record(edit, base: base)
+        previous?[edit.id] = Recovery(version: edit, base: base, token: token)
+        return
+      } catch {
+        // Fall back to the last checkpoint.
+      }
     }
+    // A failed journal or Discard leaves the editor's last checkpoint on disk. Offer that.
+    if let record = try? await records()[base.id] { previous?[base.id] = record }
   }
 
   private func record(_ edit: Draft, base: Draft) async throws -> String {
@@ -233,7 +238,15 @@ struct Recovery: Codable {
     return base
   }
 
+  // Shared, because the repository that replaces this one must not offer what it still discards.
+  private static var discarding: Task<Void, any Error>?
+
   public func recovered(profile: String) async throws -> [Draft] {
+    _ = await Self.discarding?.result
+    return try await offers(profile: profile)
+  }
+
+  private func offers(profile: String) async throws -> [Draft] {
     try await loadRecovery()
     let document = try await read().document
     return previous?.values.compactMap { record in
@@ -358,7 +371,17 @@ struct Recovery: Codable {
   }
 
   public func discardRecovery(id: Draft.ID, profile: String) async throws {
-    guard try await recovered(profile: profile).contains(where: { $0.id == id }) else {
+    let prior = Self.discarding
+    let task = Task {
+      _ = await prior?.result
+      try await removeRecovery(id: id, profile: profile)
+    }
+    Self.discarding = task
+    try await task.value
+  }
+
+  private func removeRecovery(id: Draft.ID, profile: String) async throws {
+    guard try await offers(profile: profile).contains(where: { $0.id == id }) else {
       throw DraftFailure.stale
     }
     guard let record = previous?.removeValue(forKey: id), let token = record.token else {

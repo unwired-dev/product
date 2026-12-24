@@ -1397,7 +1397,10 @@ digest of the encrypted checkpoint it consumed in the local file revision.
 This keeps a committed conflict from resurfacing after a crash and leaves
 another window’s newer checkpoint alone. Retry an interrupted attachment
 completion with the same descriptor and bytes. Explicit discard
-removes only the unchanged stored version.
+removes only the unchanged stored version. A repository that replaces
+another waits for a Discard still in progress before it offers unsaved edits.
+The discarded Draft is never offered back, and a failed Discard still offers
+its last checkpoint.
 
 The repository reads the [maintained v1 document](../../packages/mail-core/src/drafts.ts)
 on every transaction. Delivery transitions use the same revision check and

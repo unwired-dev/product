@@ -608,6 +608,29 @@ func discardedRecoveryKeepsAnEmptyDraftOpenInAnotherWindow(otherProcess: Bool) a
   #expect(window?.closed == false)
 }
 
+// A mailbox change can replace the repository while its recovery is being discarded.
+@Test @MainActor func discardedRecoveryIsNotOfferedByTheNextRepository() async throws {
+  let vault = DraftFixture()
+  let author = DraftRepository(vault, automaticSync: false)
+  let blank = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
+  _ = try await author.create(blank, profile: "personal")
+  let editor = try await author.open(id: blank.id, profile: "personal")
+  var edit = blank
+  edit.subject = "Unsaved"
+  try editor.edit(edit)
+  try await editor.checkpoint()
+  let retired = DraftRepository(vault, automaticSync: false)
+  var offered: Task<[Draft], any Error>?
+  vault.beforeCommit = {
+    let next = DraftRepository(vault, automaticSync: false)
+    offered = Task { try await next.recovered(profile: "personal") }
+    // Hold the commit open long enough for an answer that does not wait for it.
+    for _ in 0..<100 { await Task.yield() }
+  }
+  try await retired.discardRecovery(id: blank.id, profile: "personal")
+  #expect(try await #require(offered).value.isEmpty)
+}
+
 @Test @MainActor func discardedRecoveryKeepsAnotherDevicesVersion() async throws {
   let left = DraftFixture()
   let right = DraftFixture()
