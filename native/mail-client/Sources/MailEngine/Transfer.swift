@@ -354,12 +354,14 @@ extension MailboxWorker {
         || state.imap?.pending?.contains { $0.message.id == row.message.id } == true
     }
     guard try await waits() else { return }
-    do { try await reconnect() } catch MailboxFailure.deviceRevoked {
-      throw MailboxFailure.deviceRevoked
-    } catch {
-      do { guard try await waits() else { return } } catch let failure as MailboxFailure
-        where [.deviceRevoked, .cancelled].contains(failure)
-      { throw failure } catch {}
+    func ends(_ error: any Error) -> Bool {
+      error is CancellationError
+        || (error as? MailboxFailure).map([.deviceRevoked, .cancelled].contains) == true
+    }
+    do { try await reconnect() } catch let error where !ends(error) {
+      do { guard try await waits() else { return } } catch let failure where ends(failure) {
+        throw failure
+      } catch {}
       // These would have the window run the move again, as they do when only its list was old.
       guard let failure = error as? MailboxFailure, [.invalidated, .conflict].contains(failure)
       else { throw error }

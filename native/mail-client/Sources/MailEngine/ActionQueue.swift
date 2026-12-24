@@ -320,12 +320,12 @@ actor ActionQueue {
     let line = lines[key] ?? WaitLine()
     lines[key] = line
     try await line.run {
-      var recovery = recovery
+      do { return try await worker.dispatch(recovery) } catch is MailboxWorker.Withdrawn {}
+      // The rest of the queue is still to send. The moves to other connections had their attempt.
       while true {
-        // The rest of the queue is still to send.
-        do { return try await worker.dispatch(recovery) } catch is MailboxWorker.Withdrawn {
-          recovery = nil
-        }
+        do { return try await worker.dispatch(nil, transfers: false) } catch is MailboxWorker
+          .Withdrawn
+        {}
       }
     }
   }

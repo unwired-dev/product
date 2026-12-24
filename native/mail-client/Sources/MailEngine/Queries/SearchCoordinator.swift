@@ -83,7 +83,7 @@ public actor SearchCoordinator {
   }
   private var holding: Holding?
   private var held = [MailboxProjection.Row]()
-  // The revision of the last completed lookup. Nil when it failed, so nothing waits for a new one.
+  // The revision of the last completed lookup. Nil when one failed since, so nothing waits for it.
   private var heldRevision: Int?
   private var holds = 0
   private(set) var answers = [MailboxScope: Answer]()
@@ -675,7 +675,7 @@ public actor SearchCoordinator {
   private func moving() -> (MailboxProjection.Row, Source)? {
     guard !changing, !closed, selection.count == 1,
       let row = (current.rows + current.held).first(where: { selection.contains($0.id) }),
-      row.message.draft != true,
+      !row.found, row.message.draft != true,
       row.message.inView("INBOX"),
       let status = current.coverage.first(where: { $0.scope == row.id.thread.scope }),
       !status.cacheOnly, status.failure == nil, let source = sources[row.id.thread.scope]
@@ -904,8 +904,17 @@ extension SearchCoordinator {
         try check(token)
         return false
       } catch {
-        // Keep what is open. The next change of its connection looks again.
-        if holding == request { heldRevision = nil }
+        // Keep what is open. The next change of its connection looks again. Until then an old copy
+        // offers no commands, as a mail server's match without a saved copy does not.
+        let saved = await source.worker.savedRevision
+        if holding == request, heldRevision != saved {
+          heldRevision = nil
+          held = held.map {
+            .init(
+              $0.source, scope: request.scope, profile: profile, savedBody: $0.savedBody,
+              found: true)
+          }
+        }
         return true
       }
     }

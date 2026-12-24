@@ -535,8 +535,10 @@ import Testing
   }
 
   // The message open outside the list is looked up again after each commit. When other commits
-  // overtake that lookup, its next command still waits for the saved read state.
-  @Test func aCommandOnAHeldMessageWaitsForItsNewState() async throws {
+  // overtake that lookup, its next command still waits for the saved read state. When the lookup
+  // fails, the message stays open and offers no command until a later one succeeds.
+  @Test(arguments: [false, true])
+  func aCommandOnAHeldMessageWaitsForItsNewState(failing: Bool) async throws {
     await gmail.change(["1"], to: ["UNREAD"], event: "labelsRemoved")
     let worker = await gmail.worker()
     try await worker.refresh()
@@ -552,14 +554,23 @@ import Testing
     try await waitUntil { shown?.rows.count == 2 }
     let id = try #require(await window.hold("1", thread: false, in: worker.scope))
     let row = try #require(shown?.held.first { $0.id == id })
-    #expect(row.message.unread)
+    #expect(row.message.unread && !row.found)
     let inbox = try await worker.open(profile: "personal")
     var updates = inbox.snapshots.makeAsyncIterator()
     let other = try #require(await updates.next()?.rows.first { $0.message.id == "2" })
-    await overtakeReadsAfterTheNextSave(worker, other, in: inbox)
+    if failing {
+      await gmail.duringCommit { [gmail] in await gmail.failReads(true) }
+    } else {
+      await overtakeReadsAfterTheNextSave(worker, other, in: inbox)
+    }
     #expect(try await window.apply(.toggleRead, to: row, removed: nil) {}.changed == 1)
     await window.settleActions(in: worker.scope)
-    #expect(shown?.held.first?.message.unread == false)
+    if failing {
+      #expect(shown?.held.first?.found == true)
+      await gmail.failReads(false)
+      await window.settleActions(in: worker.scope)
+    }
+    #expect(shown?.held.first?.message.unread == false && shown?.held.first?.found == false)
     await worker.close(inbox)
   }
 

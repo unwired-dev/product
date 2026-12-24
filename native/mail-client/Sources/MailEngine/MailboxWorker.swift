@@ -1100,7 +1100,7 @@ public actor MailboxWorker {
     throw MailboxFailure.conflict
   }
 
-  func dispatch(_ recovery: (UUID, Recovery)?) async throws {
+  func dispatch(_ recovery: (UUID, Recovery)?, transfers: Bool = true) async throws {
     var recovery = recovery
     if let (id, action) = recovery {
       let (base, state) = try await read()
@@ -1112,7 +1112,7 @@ public actor MailboxWorker {
         if action == .discard { return }
         recovery = nil
       }
-    } else {
+    } else if transfers {
       // A regular drain also picks up the Trash change queued by a successful copy.
       try await dispatchTransfers()
     }

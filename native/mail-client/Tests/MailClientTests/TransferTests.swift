@@ -453,6 +453,53 @@ func mobileMoveShortcutRespectsAvailabilityAndFocus(offersMove: Bool) async thro
   #expect(try await source.read().1.projected.contains { $0.id == "1" })
 }
 
+// Undo can take another change out of the queue while it is prepared. The move had its attempt.
+@Test func anUndoneChangeCostsAWaitingMoveOneAttempt() async throws {
+  let gmail = Gmail(count: 2)
+  await gmail.supplyRaw("1", original)
+  let source = await gmail.worker()
+  try await source.refresh()
+  let inbox = try await source.open(profile: "personal")
+  var updates = inbox.snapshots.makeAsyncIterator()
+  let rows = try #require(await updates.next()?.rows)
+  let first = try #require(rows.first { $0.message.id == "1" })
+  let second = try #require(rows.first { $0.message.id == "2" })
+  do {
+    let target = MailboxWorker(
+      mailbox: IMAPFixture(account: gmail.scope.account.id), profile: "personal")
+    try await target.refresh()
+    _ = try await source.transfer(first, in: inbox, to: target, folder: "Saved")
+  }
+  let undo = try #require(try await source.organize(.spam, second, in: inbox))
+  let check = Gate()
+  defer { check.open() }
+  await gmail.duringMetadata { try? await check.hold() }
+  let sending = Task { try await source.reconnect() }
+  await check.entered()
+  try await source.undo(undo, in: inbox)
+  check.open()
+  try await sending.value
+  #expect(try await source.read().1.transfers?.map(\.attempts) == [1])
+  #expect(await gmail.requests == 0)
+}
+
+// A cancelled drain ends the move, also once it has sent the message's own change.
+@Test func aCancelledDrainEndsTheMove() async throws {
+  let gmail = Gmail(count: 2)
+  let source = await gmail.worker()
+  try await source.refresh()
+  let inbox = try await source.open(profile: "personal")
+  var updates = inbox.snapshots.makeAsyncIterator()
+  let rows = try #require(await updates.next()?.rows)
+  let first = try #require(rows.first { $0.message.id == "1" })
+  let second = try #require(rows.first { $0.message.id == "2" })
+  try await source.organize(.star, first, in: inbox)
+  try await source.organize(.star, second, in: inbox)
+  await gmail.beforeReply { [gmail] in await gmail.failRequests(.cancelled) }
+  await #expect(throws: MailboxFailure.cancelled) { try await source.sendChange(to: first) }
+  #expect(await gmail.effects == 1)
+}
+
 // A search row of a message in the Inbox that the cached Inbox does not list yet can move.
 @Test func searchRowOutsideTheCachedInboxMoves() async throws {
   let (gmail, source, icloud, target) = try await connections()
