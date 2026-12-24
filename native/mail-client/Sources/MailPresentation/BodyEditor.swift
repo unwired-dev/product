@@ -223,9 +223,9 @@ final class BodyEditor: NSObject {
         choose(.paragraph)
         return true
       }
-      guard selector == #selector(NSResponder.cancelOperation), let model,
-        model.placement(compact: false) == .dock
-      else { return false }
+      guard selector == #selector(NSResponder.cancelOperation), let model else { return false }
+      if model.cancelWriting() { return true }
+      guard model.placement(compact: false) == .dock else { return false }
       Task { await model.perform(.close) }
       return true
     }
@@ -311,6 +311,9 @@ final class BodyEditor: NSObject {
       format.marks = pending.map { Set($0.marks ?? []) } ?? body.marks(in: selection)
       format.kind = body.blocks(in: selection).first.map { body[$0].kind } ?? .paragraph
       format.link = body.link(at: selection)
+      if !selection.isEmpty, let indices = Range(NSRange(selection), in: text) {
+        format.text = hasVisibleText(String(text[indices]))
+      }
       if model.format != format { model.format = format }
     }
 
