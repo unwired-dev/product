@@ -880,6 +880,10 @@ test('Each TestFlight trigger uploads its client', () => {
   const options = /scripts\/testflight\.zsh "\$HOST" (?<options>.*)\n/u.exec(
     workflow,
   )?.groups?.options;
+  const symbolOptions =
+    /upload-release-symbols\.mjs \\\n +--platform "\$HOST" (?<options>.*) \\\n/u.exec(
+      workflow,
+    )?.groups?.options;
   for (const [trigger, inputs, client] of [
     ['nightly', {}, '--swift'],
     ['dispatch', dispatch, '--swift'],
@@ -898,13 +902,17 @@ test('Each TestFlight trigger uploads its client', () => {
         runInNewContext(expression(name), { inputs }),
       ]),
     );
-    const result = spawnSync('/bin/sh', ['-c', `echo ${options}`], {
-      env,
-      encoding: 'utf8',
-    });
-    assert.equal(result.stdout, `${client}\n`, trigger);
-    // The symbol upload takes this flag alone; legacy builds also send Hermes maps.
-    assert.equal(env.SWIFT_CLIENT === '--swift', client === '--swift', trigger);
+    const result = spawnSync(
+      '/bin/sh',
+      ['-c', `echo ${options}; echo ${symbolOptions}`],
+      {
+        env,
+        encoding: 'utf8',
+      },
+    );
+    // Legacy symbol uploads also send Hermes maps, so only Swift passes its flag.
+    const symbols = client === '--swift' ? client : '';
+    assert.equal(result.stdout, `${client}\n${symbols}\n`, trigger);
   }
   // The release names no client, so it takes the workflow_call default.
   assert.doesNotMatch(
