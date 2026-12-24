@@ -874,7 +874,8 @@ import Testing
     let check = Gate()
     defer { check.open() }
     let labels = await gmail.state("1")
-    let hold: @Sendable () async throws(MailboxFailure) -> Void = { [gmail] in
+    let hold: @Sendable () async throws(MailboxFailure) -> Void = {
+      [gmail] () async throws(MailboxFailure) in
       try? await check.hold()
       await gmail.change(["1"], to: labels, event: "labelsRemoved")
       if preparation != .succeeds { throw .unavailable }
