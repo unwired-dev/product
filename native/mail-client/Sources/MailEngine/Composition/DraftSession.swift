@@ -3,7 +3,7 @@ import MailDomain
 import Observation
 
 /// An editor's last text, kept while a registration change replaces its repository.
-public struct UnsavedDraft {
+public struct UnsavedDraft: Sendable {
   let session: DraftSession
   /// Nil when the editor was being discarded. The next repository still waits for that Discard.
   let edit: Draft?

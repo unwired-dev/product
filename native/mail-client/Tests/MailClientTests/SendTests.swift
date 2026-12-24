@@ -1467,6 +1467,24 @@ func twoWindowsOnOneDraftOfferItsNewestText(secondIsLaterBy time: Double) async 
   withExtendedLifetime(second) {}
 }
 
+// Another mailbox change can replace the next runtime before or while it journals the text.
+@Test(arguments: [false, true]) @MainActor
+func unsavedTextOutlivesAReplacementThatIsReplaced(refused: Bool) async throws {
+  let windows = WritingWindows()
+  let scene = try await windows.write("Typed")
+  let replaced = DeliveryFixture()
+  replaced.document = windows.vault.document
+  replaced.invalidated = true
+  replaced.isCurrent = false
+  let skipped = DraftRepository(replaced)
+  windows.scenes.retire(for: skipped)
+  if refused { _ = try? await skipped.recovered(profile: "personal") }
+  let next = DraftRepository(windows.vault)
+  windows.scenes.retire(for: next)
+  #expect(try await next.recovered(profile: "personal").map(\.body.text) == ["Typed"])
+  withExtendedLifetime(scene) {}
+}
+
 @Test(arguments: [false, true]) @MainActor
 func unsavedTextStaysWithItsAccount(signedOut: Bool) async throws {
   let windows = WritingWindows()
