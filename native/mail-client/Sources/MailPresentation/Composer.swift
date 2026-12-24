@@ -149,6 +149,38 @@ extension String {
   var breakable: String { map(String.init).joined(separator: "\u{200B}") }
 }
 
+/// The text after a field's recipients. `TextField` keeps showing what was typed when the value
+/// changes inside its setter, so it edits a copy, which takes the model's text an update later.
+struct RecipientEntry: View {
+  let name: String
+  let role: Draft.Field
+  let model: ComposerModel
+  let prompt: Text
+  @FocusState.Binding var field: Draft.Field?
+  @State private var text = ""
+
+  var body: some View {
+    let entry = model.draft[entry: role]
+    TextField(
+      name,
+      text: Binding(
+        get: { text },
+        set: {
+          text = $0
+          model.enter($0, in: role)
+        }),
+      prompt: prompt
+    )
+    .focused($field, equals: role)
+    .onChange(of: [text, entry], initial: true) { text = entry }
+    .onSubmit {
+      // Return ends editing on iPhone and iPad. After an address, the next one may follow.
+      if !entry.isEmpty { field = role }
+      model.enter(entry, in: role, finish: true)
+    }
+  }
+}
+
 /// What the body leads into: the signature, the offer to replace it, and the quoted message.
 struct ComposerSignature: View {
   let model: ComposerModel
@@ -578,14 +610,11 @@ extension ComposerModel.Problem {
         }
         HStack {
           Text(name).foregroundStyle(.secondary)
-          TextField(
-            name, text: Binding(get: { draft[entry: role] }, set: { model.enter($0, in: role) }),
-            prompt: Text("")
+          RecipientEntry(
+            name: name, role: role, model: model, prompt: Text(""), field: $field
           )
-          .focused($field, equals: role)
           .autocorrectionDisabled()
           .textInputAutocapitalization(.never).keyboardType(.emailAddress)
-          .onSubmit { model.enter(draft[entry: role], in: role, finish: true) }
           if role == .to && !model.copies {
             Button(label("ccBcc")) { model.showCopies() }.accessibilityLabel(label("showCcBcc"))
           }

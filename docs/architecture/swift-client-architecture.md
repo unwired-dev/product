@@ -1457,6 +1457,9 @@ on up to two lines, because the header's controls leave no room for more. Touchi
 and holding it shows it in the system's Large Content Viewer. At those sizes the
 iPhone and iPad recipient addresses wrap after "@" and "." and take no hyphen.
 
+On iPhone and iPad, Return after an address in To, Cc or Bcc adds the recipient
+and keeps the keyboard for the next address. In an empty field, Return closes it.
+
 Send is bound to the Draft ID the composer opened. If a competing edit or removal
 would require a conflict copy, Send leaves the composer open. An explicit Save
 can still preserve those edits as a separate Draft. If synchronization moves

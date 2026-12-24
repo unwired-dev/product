@@ -1036,7 +1036,7 @@ private let sender = Draft.Sender(
     #expect(body.font == font)
   }
 
-  @Test @MainActor func deleteRemovesOnlyTheChosenRecipient() async throws {
+  @Test @MainActor func recipientFieldsAddAndRemoveRecipients() async throws {
     var draft = sender.message()
     for name in ["ana", "ben"] {
       draft.enter(name + "@example.org", in: .to, finish: true)
@@ -1110,6 +1110,29 @@ private let sender = Draft.Sender(
     text.setSelectedRange(NSRange(location: 0, length: 2))
     try delete()
     #expect(people() == ["ben"] && model.draft[entry: .to] == "w")
+    // An address that becomes a recipient leaves the field, not only the Draft, so the next one
+    // is not read as a duplicate. Only one window has the focus, so this shares the test above.
+    text.selectAll(nil)
+    model.showCopies()
+    try await settle()
+    for (index, role) in Draft.Field.allCases.enumerated() {
+      window.makeFirstResponder(fields(in: content).suffix(3).dropFirst(index).first)
+      try await settle()
+      let editor = try #require(window.firstResponder as? NSTextView)
+      for (name, end, whole) in [("typed", ",", false), ("pasted", ",", true), ("return", "", true)]
+      {
+        let address = "\(name)@\(role.rawValue.lowercased()).example"
+        for part in whole ? [address + end] : (address + end).map(String.init) {
+          editor.insertText(part, replacementRange: editor.selectedRange())
+          try await settle()
+        }
+        if end.isEmpty { editor.insertNewline(nil) }
+        try await settle()
+        #expect(model.draft[keyPath: role.recipients].last?.address == address)
+        #expect(model.notices[role] == nil && editor.string.isEmpty, "\(role) \(name)")
+        #expect(window.firstResponder === editor)
+      }
+    }
   }
 
   @Test @MainActor func nativeUndoAndPlainPasteStayWithTheFocusedComposer() async throws {
