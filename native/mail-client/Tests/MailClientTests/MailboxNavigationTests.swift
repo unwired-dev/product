@@ -648,6 +648,52 @@
       #expect(mobile.inbox.body != nil && !mobile.inbox.readerFailed)
     }
 
+    @Test func readerStepsFollowTheFilteredList() async throws {
+      let store = Gmail(count: 4)
+      let worker = await store.worker()
+      try await worker.refresh(allowBackfill: { false })
+      let mobile = scene([worker])
+      mobile.navigate(.list(.allInboxes))
+      let watch = Task { await mobile.observe() }
+      defer { watch.cancel() }
+      try await waitUntil { mobile.inbox.snapshot?.rows.count == 4 }
+      #expect(mobile.neighbor(next: true) == nil && mobile.neighbor(next: false) == nil)
+      let ids = try #require(mobile.inbox.snapshot).rows.map(\.id)
+      mobile.inbox.select(ids[0])
+      #expect(mobile.neighbor(next: false) == nil && mobile.neighbor(next: true) == ids[1])
+
+      // Reading the open message and the one below takes both out of the Unread list.
+      mobile.applyFilter(InboxFilter())
+      mobile.inbox.select(ids[1])
+      for id in ids[1...2] {
+        await store.change([id.message], to: ["INBOX"], event: "labelsRemoved")
+      }
+      try await worker.refresh(allowBackfill: { false })
+      try await waitUntil {
+        mobile.inbox.snapshot?.rows.filter { !$0.message.unread }.count == 2
+      }
+      #expect(mobile.neighbor(next: false) == ids[0] && mobile.neighbor(next: true) == ids[3])
+      mobile.inbox.select(ids[3])
+      #expect(mobile.neighbor(next: true) == nil && mobile.neighbor(next: false) == ids[0])
+    }
+
+    @Test func theLastMessageLoadsOlderMailBehindTheReader() async throws {
+      let worker = await Gmail(count: 310).worker()
+      try await worker.refresh()
+      let mobile = scene([worker])
+      mobile.navigate(.list(.allInboxes))
+      let watch = Task { await mobile.observe() }
+      defer { watch.cancel() }
+      try await waitUntil { mobile.inbox.snapshot?.nextPage != nil }
+      let rows = try #require(mobile.inbox.snapshot).rows
+      mobile.inbox.select(rows.first?.id)
+      #expect(mobile.pageBelowReader == nil)
+      mobile.inbox.select(rows.last?.id)
+      let page = try #require(mobile.pageBelowReader)
+      await mobile.inbox.showOlder(page)
+      try await waitUntil { mobile.neighbor(next: true) != nil }
+    }
+
     @Test func aRemovedLabelLeavesTheOpenMessageUnread() async throws {
       let store = Gmail(count: 1)
       await store.change(["1"], to: ["INBOX", "UNREAD", "Label_1"], event: "labelsAdded")

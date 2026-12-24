@@ -73,6 +73,22 @@ import Observation
     }
   }
 
+  /// iPhone's way to the messages above and below without returning to the list.
+  struct ReaderSteps: View {
+    let scene: MobileScene
+
+    var body: some View {
+      step("native.previousMessage", symbol: "chevron.up", next: false)
+      step("native.nextMessage", symbol: "chevron.down", next: true)
+    }
+
+    private func step(_ key: String, symbol: String, next: Bool) -> some View {
+      let target = scene.neighbor(next: next)
+      return Button(scene.catalog.text(key), systemImage: symbol) { scene.inbox.select(target) }
+        .disabled(target == nil)
+    }
+  }
+
   struct ReaderPin: View {
     let scene: MobileScene
     let row: MailboxProjection.Row

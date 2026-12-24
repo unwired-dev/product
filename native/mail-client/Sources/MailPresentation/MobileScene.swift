@@ -844,6 +844,27 @@ struct InboxFilter: Equatable {
     }
   }
 
+  /// The message that the list shows above or below the open one. Opening a message can end its own
+  /// place in a filtered list, so the whole list's order finds its neighbors.
+  func neighbor(next: Bool) -> MailboxProjection.ID? {
+    guard !composing, let snapshot = inbox.snapshot else { return nil }
+    let rows = snapshot.rows + snapshot.online
+    guard let index = rows.firstIndex(where: { $0.id == inbox.selection }) else { return nil }
+    let shown = Set((visibleRows(snapshot.rows, now: .now) + snapshot.online).map(\.id))
+    return next
+      ? rows[(index + 1)...].first { shown.contains($0.id) }?.id
+      : rows[..<index].last { shown.contains($0.id) }?.id
+  }
+
+  /// Older mail to load while the last listed message is open, because the reader covers the end of
+  /// the list, which loads it otherwise.
+  var pageBelowReader: MailboxProjection.Page? {
+    guard !composing, !searching, inbox.selected != nil, neighbor(next: true) == nil else {
+      return nil
+    }
+    return inbox.snapshot?.nextPage
+  }
+
   func applyFilter(_ value: InboxFilter) {
     filter = value
     filtering = value.active
