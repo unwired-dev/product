@@ -384,6 +384,7 @@ func mobileMoveShortcutRespectsAvailabilityAndFocus(offersMove: Bool) async thro
   let id = try #require(inbox.snapshot?.rows.first?.id)
   inbox.select(id)
 
+  #expect(scene.offersMove == offersMove)
   await scene.openMovePicker(for: id)
   #expect(scene.palette == offersMove)
   guard offersMove else { return }
@@ -394,6 +395,10 @@ func mobileMoveShortcutRespectsAvailabilityAndFocus(offersMove: Bool) async thro
   scene.searchFocused = true
   await scene.openMovePicker(for: id)
   #expect(!scene.palette)
+  // Unlike V, a tap means the message even while Search has the keyboard.
+  scene.openMovePicker()
+  #expect(scene.requestedMove?.target == id)
+  scene.palette = false
   scene.searchFocused = false
   scene.palette = true
   await scene.openMovePicker(for: id)
@@ -406,9 +411,65 @@ func mobileMoveShortcutRespectsAvailabilityAndFocus(offersMove: Bool) async thro
 
   inbox.select(id)
   scene.open()
+  // The Draft is still being created: the picker must not open over its composer.
+  #expect(scene.composer == nil && !scene.offersMove)
   try await waitUntil { scene.composer != nil || scene.failure }
   _ = try #require(scene.composer)
+  #expect(!scene.offersMove)
   await scene.openMovePicker(for: id)
+  #expect(!scene.palette)
+}
+
+// Undo Send reopens its Draft after a write, so Move waits as it does for a new Draft.
+@Test(.hangLimit) @MainActor func moveWaitsForUndoSend() async throws {
+  let store = IMAPFixture(account: UUID().uuidString)
+  await store.moves(true)
+  let worker = MailboxWorker(mailbox: store, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let vault = DeliveryFixture()
+  let entry = try await vault.admit()
+  let scene = MobileScene(
+    connections: [InboxConnection(address: "pat@example.org", worker: worker) {}],
+    drafts: DraftRepository(vault), outbox: vault.reopen(), catalog: InterfaceCatalog())
+  let inbox = scene.inbox
+  let observing = Task { await inbox.observe(profile: "personal") }
+  defer { observing.cancel() }
+  try await waitUntil { inbox.snapshot?.rows.isEmpty == false }
+  inbox.select(inbox.snapshot?.rows.first?.id)
+  #expect(scene.offersMove && scene.moveShortcutTarget != nil)
+
+  scene.undo = entry
+  scene.undoSend(entry)
+  #expect(scene.composer == nil && !scene.offersMove && scene.moveShortcutTarget == nil)
+  try await waitUntil { scene.composer != nil || scene.failure }
+  #expect(scene.composer != nil && !scene.offersMove)
+}
+
+// Another connection alone does not make a message movable: this server cannot take its own message
+// out, so no other connection's folder is a destination and the reader's button stays disabled.
+@Test(.hangLimit) @MainActor
+func anotherConnectionAloneDoesNotOfferMove() async throws {
+  let account = UUID().uuidString
+  let server = IMAPFixture(account: account)
+  await server.moves(false)
+  let source = MailboxWorker(mailbox: ICloudSource(server), profile: "personal")
+  try await source.refresh()
+  let (_, target) = try await gmailDestination(account: account)
+  let scene = MobileScene(
+    connections: [
+      InboxConnection(address: "pat@icloud.com", worker: source) {},
+      InboxConnection(address: "pat@gmail.com", worker: target) {},
+    ],
+    drafts: DraftRepository(DraftFixture()), outbox: nil, catalog: InterfaceCatalog())
+  let inbox = scene.inbox
+  let observing = Task { await inbox.observe(profile: "personal") }
+  defer { observing.cancel() }
+  try await waitUntil { inbox.snapshot?.rows.isEmpty == false }
+  let id = try #require(inbox.snapshot?.rows.first?.id)
+  inbox.select(id)
+  #expect(scene.profileMailboxes.count == 2)
+  #expect(!scene.offersMove)
+  scene.openMovePicker()
   #expect(!scene.palette)
 }
 
@@ -706,6 +767,11 @@ private func gmailDestination(account: String) async throws -> (Gmail, MailboxWo
     #expect(!scene.palette)
     await scene.openMovePicker(for: id)
     #expect(scene.requestedMove?.peers.first?.scope == peer.scope)
+    // The reader's button opens the picker at once, and the folders load inside it.
+    scene.palette = false
+    #expect(scene.offersMove)
+    scene.openMovePicker()
+    #expect(scene.palette && scene.requestedMove?.target == id)
   }
 
   // A Microsoft message moves into an iCloud folder byte for byte, read from Graph's MIME, and the
