@@ -1452,6 +1452,11 @@ document and require the maintained editor for body editing and sending.
 [ADR 0080](../adr/0080-edit-the-draft-body-in-the-tiptap-page.md) still governs
 a page editor. The Swift composer uses no page, HTML or reader bridge.
 
+At the accessibility text sizes the iPhone composer's title stays small,
+on up to two lines, because the header's controls leave no room for more. Touching
+and holding it shows it in the system's Large Content Viewer. At those sizes the
+iPhone and iPad recipient addresses wrap after "@" and "." and take no hyphen.
+
 Send is bound to the Draft ID the composer opened. If a competing edit or removal
 would require a conflict copy, Send leaves the composer open. An explicit Save
 can still preserve those edits as a separate Draft. If synchronization moves
@@ -1487,11 +1492,6 @@ resolved inline images. The reader checks again after loading response
 metadata so a newly resolved image cannot disappear from the forwarded copy.
 Move checks the destination against the receiving mailbox again before
 enqueueing. Draft commands use the window’s active editor.
-
-At the accessibility text sizes the iPhone composer's title stays small,
-on up to two lines, because the header's controls leave no room for more. Touching
-and holding it shows it in the system's Large Content Viewer. Recipient addresses
-wrap after "@" and "." and never take a hyphen.
 
 A docked composer covers the Search bar, which keeps its text. Search from the
 Command Palette or ⌘F closes the Draft first, with the same question as a mailbox change.

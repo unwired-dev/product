@@ -547,6 +547,7 @@ extension ComposerModel.Problem {
 
     private func recipients(_ role: Draft.Field) -> some View {
       let name = label("fields." + role.rawValue.lowercased())
+      let large = typeSize.isAccessibilitySize
       return VStack(alignment: .leading) {
         Divider()
         ForEach(draft[keyPath: role.recipients], id: \.address) { person in
@@ -555,8 +556,9 @@ extension ComposerModel.Problem {
           } label: {
             Label {
               // Without a language, a part of an address longer than the line takes no hyphen.
-              Text(person.name ?? person.address.wrappable)
-                .typesettingLanguage(.init(identifier: "zxx"), isEnabled: person.name == nil)
+              Text(person.name ?? (large ? person.address.wrappable : person.address))
+                .typesettingLanguage(
+                  .init(identifier: "zxx"), isEnabled: large && person.name == nil)
             } icon: {
               Image(systemName: "xmark.circle")
             }
