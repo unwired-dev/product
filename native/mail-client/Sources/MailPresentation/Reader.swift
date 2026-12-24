@@ -198,8 +198,8 @@ struct Reader<Document: View>: View {
         }
       }
       .background { if compact { ReaderBack(label: backLabel, count: unreadCount) } }
-      .task(id: steps?.pageBelowReader) {
-        if let page = steps?.pageBelowReader { await model.showOlder(page) }
+      .task(id: steps?.readerNeighbors.older) {
+        if let page = steps?.readerNeighbors.older { await model.showOlder(page) }
       }
       .toolbar {
         ToolbarItem(placement: compact ? .bottomBar : narrow ? .topBarLeading : .topBarTrailing) {

@@ -838,31 +838,32 @@ struct InboxFilter: Equatable {
 
   func visibleRows(_ rows: [MailboxProjection.Row], now: Date) -> [MailboxProjection.Row] {
     guard showsCurrentResults else { return [] }
-    guard filtering && !searching else { return rows }
-    return rows.filter {
-      !filter.excluded.contains($0.id.thread.scope) && filter.includes($0.message, now: now)
-    }
+    return rows.filter { shows($0, now: now) }
   }
 
-  /// The message that the list shows above or below the open one. Opening a message can end its own
-  /// place in a filtered list, so the whole list's order finds its neighbors.
-  func neighbor(next: Bool) -> MailboxProjection.ID? {
-    guard !composing, let snapshot = inbox.snapshot else { return nil }
+  private func shows(_ row: MailboxProjection.Row, now: Date) -> Bool {
+    guard filtering && !searching else { return true }
+    return !filter.excluded.contains(row.id.thread.scope) && filter.includes(row.message, now: now)
+  }
+
+  /// The messages that the list shows above and below the open one, and the older mail to load while
+  /// none is below, because the reader covers the end of the list, which loads it otherwise.
+  struct ReaderNeighbors {
+    var previous, next: MailboxProjection.ID?
+    var older: MailboxProjection.Page?
+  }
+
+  /// Opening a message can end its own place in a filtered list, so the whole list's order finds its
+  /// neighbors. A message held outside the list has none.
+  var readerNeighbors: ReaderNeighbors {
+    guard !composing, showsCurrentResults, let snapshot = inbox.snapshot else { return .init() }
     let rows = snapshot.rows + snapshot.online
-    guard let index = rows.firstIndex(where: { $0.id == inbox.selection }) else { return nil }
-    let shown = Set((visibleRows(snapshot.rows, now: .now) + snapshot.online).map(\.id))
-    return next
-      ? rows[(index + 1)...].first { shown.contains($0.id) }?.id
-      : rows[..<index].last { shown.contains($0.id) }?.id
-  }
-
-  /// Older mail to load while the last listed message is open, because the reader covers the end of
-  /// the list, which loads it otherwise.
-  var pageBelowReader: MailboxProjection.Page? {
-    guard !composing, !searching, inbox.selected != nil, neighbor(next: true) == nil else {
-      return nil
-    }
-    return inbox.snapshot?.nextPage
+    guard let index = rows.firstIndex(where: { $0.id == inbox.selection }) else { return .init() }
+    let now = Date.now
+    let next = rows[(index + 1)...].first { shows($0, now: now) }?.id
+    return ReaderNeighbors(
+      previous: rows[..<index].last { shows($0, now: now) }?.id, next: next,
+      older: next == nil && !searching ? snapshot.nextPage : nil)
   }
 
   func applyFilter(_ value: InboxFilter) {

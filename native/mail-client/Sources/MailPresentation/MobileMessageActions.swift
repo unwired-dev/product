@@ -78,14 +78,21 @@ import Observation
     let scene: MobileScene
 
     var body: some View {
-      step("native.previousMessage", symbol: "chevron.up", next: false)
-      step("native.nextMessage", symbol: "chevron.down", next: true)
+      let neighbors = scene.readerNeighbors
+      step("native.previousMessage", symbol: "chevron.up", to: \.previous, in: neighbors)
+      step("native.nextMessage", symbol: "chevron.down", to: \.next, in: neighbors)
     }
 
-    private func step(_ key: String, symbol: String, next: Bool) -> some View {
-      let target = scene.neighbor(next: next)
-      return Button(scene.catalog.text(key), systemImage: symbol) { scene.inbox.select(target) }
-        .disabled(target == nil)
+    private func step(
+      _ key: String, symbol: String,
+      to neighbor: KeyPath<MobileScene.ReaderNeighbors, MailboxProjection.ID?>,
+      in neighbors: MobileScene.ReaderNeighbors
+    ) -> some View {
+      Button(scene.catalog.text(key), systemImage: symbol) {
+        // The list can change between drawing the button and its tap.
+        if let id = scene.readerNeighbors[keyPath: neighbor] { scene.inbox.select(id) }
+      }
+      .disabled(neighbors[keyPath: neighbor] == nil)
     }
   }
 

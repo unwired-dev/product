@@ -1873,7 +1873,7 @@ open the message above or below in the list, as the filter or Search shows it.
 Each is unavailable where the list ends. A message that leaves the Unread
 filter when it opens keeps its place for the next step. At the last loaded
 message the reader loads older mail, and Back returns to the message that was
-open last.
+open last. A message held outside the list has neither.
 
 The reader’s More menu and row accessibility actions offer Move to Spam
 only for writable messages outside Spam and Trash. The action includes

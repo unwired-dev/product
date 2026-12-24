@@ -657,10 +657,10 @@
       let watch = Task { await mobile.observe() }
       defer { watch.cancel() }
       try await waitUntil { mobile.inbox.snapshot?.rows.count == 4 }
-      #expect(mobile.neighbor(next: true) == nil && mobile.neighbor(next: false) == nil)
+      #expect(mobile.readerNeighbors.next == nil && mobile.readerNeighbors.previous == nil)
       let ids = try #require(mobile.inbox.snapshot).rows.map(\.id)
       mobile.inbox.select(ids[0])
-      #expect(mobile.neighbor(next: false) == nil && mobile.neighbor(next: true) == ids[1])
+      #expect(mobile.readerNeighbors.previous == nil && mobile.readerNeighbors.next == ids[1])
 
       // Reading the open message and the one below takes both out of the Unread list.
       mobile.applyFilter(InboxFilter())
@@ -672,13 +672,14 @@
       try await waitUntil {
         mobile.inbox.snapshot?.rows.filter { !$0.message.unread }.count == 2
       }
-      #expect(mobile.neighbor(next: false) == ids[0] && mobile.neighbor(next: true) == ids[3])
+      #expect(mobile.readerNeighbors.previous == ids[0] && mobile.readerNeighbors.next == ids[3])
       mobile.inbox.select(ids[3])
-      #expect(mobile.neighbor(next: true) == nil && mobile.neighbor(next: false) == ids[0])
+      #expect(mobile.readerNeighbors.next == nil && mobile.readerNeighbors.previous == ids[0])
     }
 
     @Test func theLastMessageLoadsOlderMailBehindTheReader() async throws {
-      let worker = await Gmail(count: 310).worker()
+      let store = Gmail(count: 310)
+      let worker = await store.worker()
       try await worker.refresh()
       let mobile = scene([worker])
       mobile.navigate(.list(.allInboxes))
@@ -687,11 +688,19 @@
       try await waitUntil { mobile.inbox.snapshot?.nextPage != nil }
       let rows = try #require(mobile.inbox.snapshot).rows
       mobile.inbox.select(rows.first?.id)
-      #expect(mobile.pageBelowReader == nil)
+      #expect(mobile.readerNeighbors.older == nil)
+      // A message held outside the list has no neighbors and loads nothing.
+      let listed = Set(rows.map(\.id.message))
+      let held = try #require((1...310).map(String.init).first { !listed.contains($0) })
+      #expect(
+        await mobile.inbox.reveal(
+          held, thread: false, in: store.scope, since: mobile.inbox.selections))
+      #expect(mobile.inbox.selected?.id.message == held && mobile.inbox.snapshot?.nextPage != nil)
+      #expect(mobile.readerNeighbors.older == nil && mobile.readerNeighbors.previous == nil)
       mobile.inbox.select(rows.last?.id)
-      let page = try #require(mobile.pageBelowReader)
+      let page = try #require(mobile.readerNeighbors.older)
       await mobile.inbox.showOlder(page)
-      try await waitUntil { mobile.neighbor(next: true) != nil }
+      try await waitUntil { mobile.readerNeighbors.next != nil }
     }
 
     @Test func aRemovedLabelLeavesTheOpenMessageUnread() async throws {
