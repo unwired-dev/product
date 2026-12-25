@@ -31,16 +31,21 @@ to a newer Swift build only by hand, and only after the checks below pass at tha
 
 ## Before a stage starts
 
-1. [Qualification](https://github.com/unwired-dev/product/issues/4293) is recorded for that host.
+1. [Qualification](https://github.com/unwired-dev/product/issues/4293) is complete and #4293 is
+   closed. Partial evidence is not enough.
 2. The owner has recorded a go for that host on #4294, naming each accepted gap. A gap in privacy,
-   delivery, or upgrade and rollback cannot be accepted.
+   data loss, delivery, device trust, or upgrade and rollback cannot be accepted.
 3. At the commit of the build to install, the
    [signed transition](architecture/swift-client-architecture.md#encrypted-upgrades-and-rollback)
-   and the [hosted vault suites](private-inbox-storage.md#native-wiring-and-signing) pass with
-   nothing skipped.
+   passes with nothing skipped, and the
+   [hosted vault suites](private-inbox-storage.md#native-wiring-and-signing) pass. Record each test
+   those suites skip and what covers it instead. A skipped safety check with no other cover blocks
+   the stage.
 4. The installed build and the new one both include `fd4980da6` (#4345), which added the writer lock,
    and use the same backend and Google client.
 5. The device uses the original storage, not separate storage.
+6. Both builds list pending, failed and uncertain messages. Swift on iPhone and iPad has no
+   Outbox yet, so neither can start a stage until it does.
 
 Then, on the device:
 
@@ -64,7 +69,8 @@ recorded on #4294. The next one needs the owner's go.
 Stage 4 changes the `client` default for called workflows in
 [`testflight.yml`](../.github/workflows/testflight.yml) from `legacy` to `swift`, in its own pull
 request after the go. That pull request also updates the trigger test in `scripts/testflight.test.mjs`,
-which every upload runs first, and proves that `client=legacy` still works.
+which every upload runs first, and proves that `client=legacy` still works. It removes the "internal Gmail qualification only"
+note from `scripts/testflight-notes.rb` and its test.
 External testers need a different export and Beta App Review, so they are outside this plan.
 
 After stage 4, the owner decides on retirement in #4294.
@@ -103,17 +109,19 @@ on a signal. Only the owner restarts, reverses or expands.
 
 **How to stop:**
 
-1. Quit the app on the affected device and take the device offline. Keep the app installed: removing
-   it deletes local Drafts and the Outbox.
+1. Quit the app on every device in a stage and take those devices offline. Keep the app installed:
+   removing it deletes local Drafts and the Outbox.
 2. Install no other build on any device, and check that automatic updates are still off.
 3. Run `gh workflow disable testflight.yml` to stop the nightly. It does not stop a run that has
-   started: list those with `gh run list --workflow testflight.yml` and cancel them.
+   started, so list those with `gh run list --workflow testflight.yml` and
+   `gh run list --workflow release.yml`, and cancel any that is uploading.
 4. Record the build number, host, time and signal on #4294. Leave out mail content and addresses.
 
 ## Reverse or repair
 
 Follow the [recovery rules](architecture/swift-client-architecture.md#encrypted-upgrades-and-rollback).
-First retry the same build after an unlock or a clean exit.
+First open the same build again after an unlock or a clean exit, still offline. If the problem
+remains, quit it and do not open it again before the replacement is installed.
 
 Reverse only when all of these are true. Otherwise keep the device offline and ship a forward
 repair in Swift.
@@ -123,7 +131,8 @@ repair in Swift.
 - The device uses the original storage. With separate storage, a legacy build would hide the newer
   Drafts and could send old queued mail.
 - The stored data is not damaged, and the transition covers everything that is in it.
-- Open composers are saved, and no message is pending or uncertain.
+- Open composers are saved, and the app's Outbox shows no pending or uncertain message. If that
+  cannot be seen, treat it as not true.
 
 Never restore a backup of the store or resend an uncertain message by hand.
 
@@ -142,7 +151,7 @@ gh workflow disable testflight.yml
 Disabling the workflow again at once keeps the nightly from uploading Swift over the reversal, and
 the listed run continues. A run from `main` also deploys the current `main` backend, whatever the
 commit, so check first that the legacy build works with it. An iOS upload reaches both iPhone and
-iPad. Install the build over the Swift one without deleting the app, then repeat the
+iPad. Connect the device only to install the build over the Swift one, without deleting the app, then repeat the
 [daily check](#daily-check). Only the owner enables the workflow again.
 
 ## Keep during the rollout
