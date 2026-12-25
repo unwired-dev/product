@@ -844,7 +844,7 @@
             text(
               "registration.account", ["provider": text("providers." + account.provider.rawValue)])
           )
-          .foregroundStyle(colors.secondary).padding(.top, regular ? 0 : 18)
+          .foregroundStyle(colors.secondary).padding(.top, regular ? 1 : 18)
           if let code {
             enrollmentField("privateSync.enrollment-pending") {
               Text(displayedCode(code)).font(.title2.weight(.medium)).lineSpacing(3)
@@ -889,7 +889,7 @@
           removal(plain: regular).font(bodyFont)
         }
         .frame(maxWidth: regular ? 420 : .infinity, alignment: .leading)
-        .padding(.horizontal, 24).padding(.top, 64).padding(.bottom, 32)
+        .padding(.horizontal, 24).padding(.top, regular ? 65 : 64).padding(.bottom, 32)
         .frame(maxWidth: .infinity)
       }.background(colors.content.ignoresSafeArea()).toolbarVisibility(.hidden, for: .navigationBar)
     }
@@ -1997,22 +1997,27 @@
           }
           VStack(spacing: 0) {
             provider(.gmail)
-            Divider()
             provider(.icloud)
-            if microsoft { Divider(); provider(.microsoft) }
-            Divider()
+            if microsoft { provider(.microsoft) }
             provider(.other)
           }
           .background(regular ? .clear : colors.quiet)
-          .clipShape(.rect(cornerRadius: regular ? 12 : 20))
-          .overlay { if regular { RoundedRectangle(cornerRadius: 12).stroke(.quaternary) } }
+          .clipShape(.rect(cornerRadius: regular ? 11 : 20))
+          .padding(regular ? 1 : 0)
+          .overlay {
+            if regular { RoundedRectangle(cornerRadius: 12).strokeBorder(colors.separator) }
+          }
           .padding(.top, regular ? 8 : 16)
           if regular {
-            Button(text("mailboxes.continue")) { choose(selected) }
-              .font(.subheadline.weight(.semibold)).buttonStyle(.borderedProminent)
-              .tint(colors.accent).buttonBorderShape(.roundedRectangle(radius: 7))
-              .padding(.top, 7)
-              .frame(maxWidth: .infinity, alignment: .trailing)
+            Button {
+              choose(selected)
+            } label: {
+              Text(text("mailboxes.continue")).padding(.horizontal, 3)
+            }
+            .font(.subheadline.weight(.semibold)).buttonStyle(.borderedProminent)
+            .tint(colors.accent).buttonBorderShape(.roundedRectangle(radius: 7))
+            .padding(.top, 7)
+            .frame(maxWidth: .infinity, alignment: .trailing)
           }
           if account.provider == .google && account.mailboxes.isEmpty {
             Button(text("registration.chooseMailbox")) {
@@ -2128,7 +2133,11 @@
           }
         }.font(bodyFont).foregroundStyle(chosen ? colors.accentOnFill : colors.primary)
           .padding(.horizontal, 16).frame(minHeight: regular ? 61 : 66)
-          .background(chosen ? colors.accent : .clear).contentShape(Rectangle())
+          .background(chosen ? colors.accent : .clear)
+          .overlay(alignment: .top) {
+            if provider != .gmail { colors.separator.frame(height: 1) }
+          }
+          .contentShape(Rectangle())
       }.buttonStyle(.plain).accessibilityAddTraits(chosen ? .isSelected : [])
     }
 

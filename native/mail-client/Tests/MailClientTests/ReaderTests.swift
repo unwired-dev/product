@@ -1,6 +1,9 @@
 import MailContent
 import MailDomain
+import SwiftUI
 import Testing
+
+@testable import MailPresentation
 
 @Test func cachedReaderKeepsDestinationsOutsideTheDocument() throws {
   let body = readerBody(
@@ -72,4 +75,14 @@ import Testing
     #expect(body.rich == nil)
     #expect(body.plainText == "<img src='plain'>")
   }
+}
+
+@Test(arguments: [
+  ("a\nb\n\nc", ["\n"]), ("a\r\n\r\nb", ["\r\n"]), ("a\n\n\nb", ["\n\n"]), ("a\n", []),
+])
+func plainMessagesTightenOnlyBlankLines(plain: String, blanks: [String]) {
+  let text = paragraphed(plain)
+  #expect(String(text.characters) == plain)
+  let tightened = text.runs.filter { $0.lineHeight != nil }
+  #expect(tightened.map { String(text.characters[$0.range]) } == blanks)
 }
