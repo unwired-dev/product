@@ -152,18 +152,18 @@ frozen_session() {
   grep -Fq " test-$attempt exited " "$UNWIRED_STORAGE_PROBE/progress.log" || return 1
   grep -Eq 'StorageHost did not run for [0-9]+ seconds' "$log" && return 0
   # When only the Mac was held up, every failed test must have hit its time limit (#4580).
+  # A test case is its name and arguments. Only its issues after the limit are the
+  # result of the cancellation.
   grep -Eq " test-$attempt host did not run for [0-9]+ seconds" "$UNWIRED_STORAGE_PROBE/progress.log" &&
     awk '
-      /Test Case .* failed|XCTAssert[^ ]* failed/ { other = 1 }
-      /✘ Test .* recorded an issue/ {
-        if (/Time limit was exceeded/) limited[$3] = 1
-        else failed[$3] = 1
+      /Test Case .* failed|XCTAssert[^ ]* failed|unexpected exit, crash/ { other = 1 }
+      /recorded an issue/ {
+        name = $0
+        sub(/ at [^ ]+\.swift:[0-9]+:[0-9]+: .*/, "", name)
+        if (/\.swift:[0-9]+:[0-9]+: Time limit was exceeded: /) found = limited[name] = 1
+        else if (!(name in limited)) other = 1
       }
-      END {
-        for (name in limited) found = 1
-        for (name in failed) if (!(name in limited)) other = 1
-        exit !found || other
-      }
+      END { exit !found || other }
     ' "$log"
 }
 

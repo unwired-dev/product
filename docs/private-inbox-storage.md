@@ -817,7 +817,7 @@ the job output, `test-1.log` and `result-1.xcresult`.
 
 Sometimes the Mac is held up without a recorded Simulator freeze: `progress.log`
 says `host did not run`. Then the run gets the same retry only if every failed
-test hit its time limit. Any other failure stays final.
+test case first failed at its time limit. Any other failure stays final.
 
 The iOS 27 Simulator causes much of that overload itself. Booted and idle, its
 own services (push, widgets, search, suggestions) kept a hosted runner with
@@ -853,8 +853,8 @@ for UTC stage times and the last test name, then inspect the matching
 `host did not run` means the Mac itself was held up (`no test output` and
 `no test ran` add the load at that moment), and `imap/server.log`
 dates when each fixture connection was accepted, secured, logged in and closed. After 60 seconds without test output,
-`stall-test-N-*.log` holds the busiest processes and a thread sample of the test
-host. If Xcode never finished writing a
+`stall-test-N-*.log` holds the busiest processes and a thread sample of this
+run's test host. If Xcode never finished writing a
 bundle, its `Staging` directory may still contain session diagnostics. Run all three hosts for [Swift Gmail qualification](architecture/swift-client-architecture.md#gmail-beta-qualification).
 
 The existing mobile XCTest journey now marks a message read, terminates the app,

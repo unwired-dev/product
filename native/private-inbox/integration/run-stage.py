@@ -66,15 +66,20 @@ def interrupt(signum, frame):
 
 
 def capture_stall(event):
-    # Never wait here: the capture competes with whatever stalled the host.
     record(f"{event}, load {os.getloadavg()[0]:.0f} on {os.cpu_count()} CPUs")
     prefix = probe / f"stall-{stage}-{int(time.time())}"
-    capture = """top -l 1 -o cpu -n 40 > "$1-top.log" 2>&1 &
-for pid in $(pgrep -x StorageHost); do sample $pid 3 -file "$1-$pid.log"; done
+    # Other runs on this Mac have their own StorageHost. Ours is in this run's
+    # simulator, or in its probe directory on macOS.
+    device = re.search(r",id=([\w-]+)", " ".join(command))
+    host = f"{device[1] if device else probe.name}/.*/StorageHost( |$)"
+    # The first sample of top has no CPU use to compare with.
+    capture = """top -l 2 -s 1 -o cpu -n 40 |
+  awk '/^Processes:/ { sample++ } sample == 2' > "$1-top.log" &
+for pid in $(pgrep -f "$2"); do sample $pid 3 -file "$1-$pid.log"; done
 wait"""
     try:
         return subprocess.Popen(
-            ["/bin/zsh", "-fc", capture, "capture", str(prefix)],
+            ["/bin/zsh", "-fc", capture, "capture", str(prefix), host],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -112,7 +117,12 @@ def run():
                 started = read_progress(started, result is not None)
                 if log.tell() != position:
                     active = now
-                elif started and result is None and now - active >= quiet:
+                elif (
+                    started
+                    and result is None
+                    and now - active >= quiet
+                    and (capture is None or capture.poll() is not None)
+                ):
                     # Before the 120-second test allowance ends the stalled test.
                     active = float("inf")
                     capture = capture_stall(f"no test output for {quiet} seconds")
@@ -125,6 +135,10 @@ def run():
             if log and not started and now - start >= startup:
                 record("test session startup timed out before first test")
                 capture = capture_stall("no test ran")
+                if capture:
+                    # The session is lost, so the capture may take its time.
+                    with contextlib.suppress(subprocess.TimeoutExpired):
+                        capture.wait(timeout=30)
                 return 124
             try:
                 process.wait(timeout=min(1, deadline - now))
@@ -134,8 +148,9 @@ def run():
         if process.returncode is None:
             stop_group(process)
         if capture and capture.poll() is None:
-            with contextlib.suppress(OSError):
+            with contextlib.suppress(OSError, subprocess.TimeoutExpired):
                 os.killpg(capture.pid, signal.SIGKILL)
+                capture.wait(timeout=5)
 
 
 def read_progress(started, finished):
