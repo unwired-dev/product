@@ -723,8 +723,9 @@
 
     var body: some View {
       let editable = model.draft.body.supportsNativeEditing
-      // The reader beside a narrow window's list can leave the dock two lines.
-      FlowLayout(spacing: gap, lineSpacing: 4.6, lastWidth: 0) {
+      // The reader beside a narrow window's list can leave the dock two lines, whose touch targets
+      // stay 8pt apart.
+      FlowLayout(spacing: gap, lineSpacing: 52 - 32.2, lastWidth: 0) {
         HStack(spacing: gap) {
           TextStyleMenu(model: model, catalog: catalog)
           separator
@@ -1205,6 +1206,7 @@
     @Binding var chosen: String?
     let refusals: Int
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @State private var scroll = ScrollPosition(idType: Draft.Field.self, edge: .top)
     @State private var height: CGFloat = 0
     /// From the page's top to the screen's bottom or the keyboard.
@@ -1219,7 +1221,10 @@
       model.review.flatMap { $0.phase == .prompt ? nil : $0 }
     }
 
-    private var emptyCc: Bool { model.draft.cc.isEmpty && model.draft[entry: .cc].isEmpty }
+    /// The last field shows more than an empty Cc's prompt. VoiceOver adds the Bcc button to it.
+    private var fillsLastField: Bool {
+      voiceOver || model.copies || !model.draft.cc.isEmpty || !model.draft[entry: .cc].isEmpty
+    }
 
     private var top: CGFloat {
       guard let review else {
@@ -1307,7 +1312,7 @@
           )
           // The frames let the floating buttons cover the end of an empty Cc, but not a recipient.
           .padding(.horizontal, MailSpacing.l)
-          .padding(.bottom, field != nil ? 0 : model.copies || !emptyCc ? 62 : 41.3)
+          .padding(.bottom, field != nil ? 0 : fillsLastField ? 62 : 41.3)
         }
       }
       // The floating buttons leave the recipient entry and Bcc clear.
@@ -1538,8 +1543,6 @@
         large
         ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
         : AnyLayout(HStackLayout(alignment: .top, spacing: regular ? 9.2 : 10))
-      // VoiceOver reaches the field itself.
-      // swiftlint:disable:next accessibility_trait_for_button
       VStack(spacing: 0) {
         colors.separator.frame(height: 1)
         layout {
@@ -1550,11 +1553,15 @@
               alignment: .trailing
             )
             .padding(.top, large ? MailSpacing.s : 0).accessibilityHidden(true)
+            .allowsHitTesting(false)
           content.frame(maxWidth: .infinity, alignment: .leading)
         }
       }
-      .contentShape(.rect)
-      .onTapGesture(perform: select)
+      .background {
+        // VoiceOver reaches the field itself.
+        Button(action: select) { Color.clear.contentShape(.rect) }
+          .buttonStyle(.plain).accessibilityHidden(true)
+      }
     }
   }
 
@@ -1599,12 +1606,14 @@
             .padding(.vertical, ((regular ? 40.4 : 43) - height) / 2)
             // The frames show no way to Bcc, so it appears while Cc is edited, and for VoiceOver.
             if role == .cc, !model.copies, field == .cc || voiceOver {
-              Button(label("fields.bcc")) {
+              Button {
                 model.showCopies()
                 field = .bcc
+              } label: {
+                Text(label("fields.bcc")).foregroundStyle(colors.secondary)
+                  .frame(minWidth: 44, minHeight: height).touchTarget(height: height)
               }
-              .buttonStyle(.plain).foregroundStyle(colors.secondary)
-              .frame(minWidth: 44).touchTarget(height: height)
+              .buttonStyle(.plain)
             }
           }
           if let notice = model.notices[role] {

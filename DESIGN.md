@@ -1183,7 +1183,7 @@ decides for what cannot be customized in a provided control:
     and [ADR 0057](docs/adr/0057-present-composing-inside-the-mail-shell.md) keep. iPhone has a
     **Compose actions** menu beside Send, and the card has Expand and Discard Draft, as the dock
     draws them, before Writing tools in the format bar.
-  - Recipients that wrap have a 52pt line pitch, so that their touch targets stay 8pt apart. No
+  - Recipients and an iPad format bar that wrap have a 52pt line pitch, so that their touch targets stay 8pt apart. No
     frame shows a second line.
   - An attachment stays 12pt above the floating buttons, as in 2758:3 and 2758:130. In 58:2328 and
     61:15364 the buttons cover its corner.
