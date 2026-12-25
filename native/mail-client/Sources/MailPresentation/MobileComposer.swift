@@ -653,8 +653,8 @@
       (.bold, "bold", 21.8), (.italic, "italic", 24), (.underline, "underline", 22.2),
       (.strikethrough, "strikethrough", 18.4),
     ]
-    private static let lists: [(Draft.Block.Kind, String)] = [
-      (.bulleted, "list.bullet"), (.numbered, "list.number"),
+    private static let lists: [(Draft.Block.Kind, String, CGFloat)] = [
+      (.bulleted, "list.bullet", 19.4), (.numbered, "list.number", 18.6),
     ]
 
     var body: some View {
@@ -673,8 +673,8 @@
         }
         .disabled(!editable)
         HStack(spacing: gap) {
-          ForEach(Self.lists, id: \.0) { kind, symbol in
-            toggle("blocks." + kind.rawValue, symbol, 16, on: model.format.kind == kind) {
+          ForEach(Self.lists, id: \.0) { kind, symbol, size in
+            toggle("blocks." + kind.rawValue, symbol, size, on: model.format.kind == kind) {
               model.editor.toggle(kind)
             }
           }
@@ -796,7 +796,7 @@
             }
           }
         } label: {
-          Image(systemName: "paperclip").font(.system(size: 18)).frame(width: 48, height: 48)
+          Image(systemName: "paperclip").font(.system(size: 15.4)).frame(width: 48, height: 48)
             .contentShape(.rect).accessibilityLabel(label("assets.toolbar"))
         }
         .menuOrder(.fixed)
@@ -1092,7 +1092,7 @@
           }
           VStack(spacing: 0) {
             line("text") { input("text", $entry.text) }
-            colors.separator.frame(height: 1)
+            colors.separator.frame(height: 1).padding(.leading, MailSpacing.l)
             line("destination") { address }
           }
           .background(colors.content, in: group)

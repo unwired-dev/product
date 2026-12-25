@@ -104,7 +104,8 @@ private struct ComposerHost<Guard: View>: ViewModifier {
                 }
               }
             #endif
-            .shadow(color: colors.cardShadow.opacity(card ? 1 : 0), radius: 80.5, y: 25.3)
+            // The frames give a blur, twice this radius.
+            .shadow(color: colors.cardShadow.opacity(card ? 1 : 0), radius: 40.25, y: 25.3)
             .overlay(alignment: .top) {
               colors.rule.frame(height: dock ? 1 : 0)
             }

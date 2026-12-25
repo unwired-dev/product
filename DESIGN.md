@@ -1192,8 +1192,11 @@ decides for what cannot be customized in a provided control:
     ([#4635](https://github.com/unwired-dev/product/issues/4635)), calls Photo Library **Attach
     Photo**, as the iPad bar does, and lists the templates in a submenu.
   - The iPad Link Editor is a system popover with the system's glass and corners, wider than the
-    16pt of 100:55505 and 100:55988. A link in the text is underlined on iPad too. The hint also
-    names phone links, and the card keeps its Command Input.
+    16pt of 100:55505 and 100:55988. A link in the text is underlined on iPad too. The card
+    keeps its Command Input.
+  - The Link Editor's hint also names phone links, on iPhone too (131:82643, 131:82727). There it
+    fits one line, so Remove Link sits a line higher, and the system draws the sheet's contents
+    about 4% smaller while the sheet is inset from the screen's edges.
   - The Subject field has no on-device suggestion yet
     ([#3934](https://github.com/unwired-dev/product/issues/3934)).
 - **iPhone Settings Row symbols:** the frames resize each row's symbol instance
