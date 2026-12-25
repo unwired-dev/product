@@ -249,12 +249,14 @@ export function applyHistoryRead(
   if (base.below <= base.above) {
     return { ...decided(base, read, false), written: new Map() };
   }
-  const messages = read.messages.map((message) =>
-    listedMessage(folder, read.uidValidity, message),
-  );
+  // A message outside the read's range belongs to another segment.
+  const below = Math.max(read.below, base.above);
+  const messages = read.messages
+    .filter(({ uid }) => uid >= below && uid < base.below)
+    .map((message) => listedMessage(folder, read.uidValidity, message));
   const updated = {
     ...base,
-    below: Math.max(read.below, base.above),
+    below,
     segments:
       messages.length === 0
         ? base.segments
