@@ -217,6 +217,8 @@ import Observation
   // because a failed save opens it again unless the person opened another message meanwhile.
   private struct Leaving {
     let id: MailboxProjection.ID
+    /// Whether Previous or Next had opened it, so that its return keeps the list's place too.
+    let stepped: Bool
     var returns = true
   }
   private var leaving: Leaving?
@@ -440,6 +442,7 @@ import Observation
     guard let window, let leaving else { return }
     self.leaving = nil
     if !saved && leaving.returns {
+      if leaving.stepped { stepped = nearest(to: leaving.id) ?? [] }
       select(leaving.id)
       // The message returned. It was not opened again, and another window can have marked it
       // unread meanwhile.
@@ -833,7 +836,7 @@ import Observation
     showPublished()
     // The reader of a message that leaves the list closes with it.
     if let selection, selected == nil {
-      leaving = Leaving(id: selection)
+      leaving = Leaving(id: selection, stepped: !stepped.isEmpty)
       select(nil)
     }
     let automatic = reading

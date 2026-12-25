@@ -937,6 +937,10 @@ struct MailWindow<Document: View, Settings: View>: View {
                 proxy.scrollTo(id, anchor: .center)
               }
             }
+            // Closing the reader leaves a wide list where it is.
+            .onChange(of: model.selection == nil) { _, closed in
+              if closed && !compact { model.stepped = [] }
+            }
           #endif
           #if os(macOS)
             .onChange(of: notices, initial: true) {

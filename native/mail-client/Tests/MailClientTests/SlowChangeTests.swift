@@ -108,6 +108,26 @@ import Testing
     }
   }
 
+  // The list returns beside the message while it saves, and to the message once that failed.
+  @Test func aFailedArchiveKeepsTheReturnOfAStep() async throws {
+    let (model, observing) = try await open()
+    defer { observing.cancel() }
+    let save = await holdSave()
+    defer { save.open() }
+    let rows = try #require(model.snapshot).rows
+    model.step(to: rows[1].id)
+    model.archive()
+    await save.entered()
+    #expect(try model.takeStep(in: #require(model.snapshot).rows) == rows[2].id)
+    #expect(model.stepped.isEmpty)
+    await gmail.failCommit()
+    save.open()
+    try await waitUntil { !model.saving && model.actionFailed }
+    #expect(model.selection == rows[1].id)
+    model.select(nil)
+    #expect(model.takeStep(in: rows) == rows[1].id)
+  }
+
   @Test func savingShowsTheReadStateAtOnce() async throws {
     let (model, observing) = try await open()
     defer { observing.cancel() }
