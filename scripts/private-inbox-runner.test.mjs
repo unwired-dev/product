@@ -47,7 +47,13 @@ const unloaded = readFileSync(
   .split('\n')
   .map((job) => `/runtime/System/Library/LaunchDaemons/${job}.plist`);
 const unload = (attempt) =>
-  `owned-${attempt} launchctl unload -w ${unloaded.join(' ')}`;
+  JSON.stringify([
+    `owned-${attempt}`,
+    'launchctl',
+    'unload',
+    '-w',
+    ...unloaded,
+  ]);
 const assertFirstRunKept = ([first], output, progress) => {
   if (first?.[0] === frozen) {
     assert.match(
@@ -326,7 +332,7 @@ if (command === 'xcrun') {
   if (args[1] === 'create') console.log('owned-' + (1 + prior.filter(a => a.startsWith('boot ')).length));
   if (args[1] === 'list') console.log(JSON.stringify({ runtimes: [{ identifier: 'com.apple.CoreSimulator.SimRuntime.iOS-27-0', runtimeRoot: '/runtime' }] }));
   if (['boot', 'delete'].includes(args[1])) record(args[1] + ' ' + args[2]);
-  if (args[1] === 'spawn') record(args.slice(2).join(' '));
+  if (args[1] === 'spawn') record(JSON.stringify(args.slice(2)));
   if (args[1] === 'delete' && ${runs[0]?.[1] === 'no-delete'}) process.exit(1);
 }
 if (command === 'xcodebuild') {
