@@ -1330,7 +1330,10 @@ images are not migrated yet. Sender trust and the per-mailbox controls belong to
 binds actions to the open row, window and connection. It forwards organization
 commands to the same worker as the Inbox. The native host supplies the
 confirmation, export and print panels. Export rechecks a downloaded attachment
-and releases the protected copy when the panel finishes or cancels. Print uses
+and releases the protected copy when the panel finishes or cancels. When a message
+repeats an attachment name, each of those menu rows adds its size and its position
+among them, such as “4 KB · 1 of 2”: iOS shows menu rows that look the same as one.
+Print uses
 the passive reader document or escaped text without fetching resources.
 On iPad, Print and Export as PDF share one presentation across windows.
 Both use the plain alternative when the reader falls back to text. Export
@@ -1899,9 +1902,22 @@ mail in its visible connections. Results name their mailbox, appear newest
 first and bypass the filter. Replies use the mailbox that owns the result.
 Refreshing the same visible mailboxes preserves selection and Undo. Close
 Search restores the original mailbox and filter. The unread count covers
-the entire mailbox. Mobile rows use the device’s local calendar to show
+the entire mailbox. On iPad, an Inbox heading adds how long ago its mailboxes
+were last brought up to date, taking the oldest of them. It leaves the time
+out until each has synchronized once, and while Sync Status reports one that is
+updating, paused or failing. Mobile rows use the device’s local calendar to show
 the time today, Yesterday, the weekday or a short date. VoiceOver gets
 the full date and time, including in Search without day dividers.
+
+On iPhone, Previous Message and Next Message in the reader’s navigation bar
+open the message above or below in the list, as the filter or Search shows it.
+Each is unavailable where the list ends. A message that leaves the Unread
+filter when it opens keeps its place for the next step. At the last loaded
+message the reader loads older mail, except in Search. After either, Back
+returns to the message that was open last or, once it left the list, to the
+nearest one still there. A message held outside the list has neither. Nor has
+a wide iPhone, whose list stays beside the reader and does not move when the
+reader closes.
 
 The reader’s More menu and row accessibility actions offer Move to Spam
 only for writable messages outside Spam and Trash. The action includes

@@ -40,6 +40,41 @@ import Observation
   }
 }
 
+extension InterfaceCatalog {
+  /// Tells attachments that share a name apart by their size and position among them, `nil` for a
+  /// name of its own. A menu shows rows that look the same as one row.
+  func details(of files: [ReceivedAttachment]) -> [String?] {
+    let named = Dictionary(grouping: files, by: \.name).mapValues(\.count)
+    var positions: [String: Int] = [:]
+    return files.map { file in
+      guard let total = named[file.name], total > 1 else { return nil }
+      let position = positions[file.name, default: 0] + 1
+      positions[file.name] = position
+      return text(
+        "attachment.repeated",
+        values: [
+          "size": size(file.size),
+          "position": position.formatted(.number.locale(locale)),
+          "total": total.formatted(.number.locale(locale)),
+        ])
+    }
+  }
+
+  private func size(_ bytes: Int) -> String {
+    func amount(_ unit: Int) -> [String: String] {
+      [
+        "size": (Double(bytes) / Double(unit)).formatted(
+          .number.precision(.fractionLength(0...1)).rounded(rule: .toNearestOrAwayFromZero)
+            .locale(locale))
+      ]
+    }
+    if bytes < 1024 { return text("attachment.bytes", count: bytes, values: amount(1)) }
+    return bytes < 1024 * 1024
+      ? text("attachment.kilobytes", values: amount(1024))
+      : text("attachment.megabytes", values: amount(1024 * 1024))
+  }
+}
+
 #if os(iOS)
   import SwiftUI
 
@@ -70,6 +105,29 @@ import Observation
         scene.openMovePicker()
       }
       .disabled(!scene.offersMove)
+    }
+  }
+
+  /// iPhone's way to the messages above and below without returning to the list.
+  struct ReaderSteps: View {
+    let scene: MobileScene
+
+    var body: some View {
+      let neighbors = scene.readerNeighbors
+      step("native.previousMessage", symbol: "chevron.up", to: \.previous, in: neighbors)
+      step("native.nextMessage", symbol: "chevron.down", to: \.next, in: neighbors)
+    }
+
+    private func step(
+      _ key: String, symbol: String,
+      to neighbor: KeyPath<MobileScene.ReaderNeighbors, MailboxProjection.ID?>,
+      in neighbors: MobileScene.ReaderNeighbors
+    ) -> some View {
+      Button(scene.catalog.text(key), systemImage: symbol) {
+        // The list can change between drawing the button and its tap.
+        scene.step(to: neighbor)
+      }
+      .disabled(neighbors[keyPath: neighbor] == nil)
     }
   }
 
@@ -180,11 +238,15 @@ import Observation
       if reader.unsubscribe != nil {
         Button(scene.catalog.text("unsubscribe.action")) { confirm = true }
       }
+      let details = scene.catalog.details(of: reader.attachments)
       ForEach(reader.attachments.enumerated(), id: \.element.locator) { i, attachment in
-        Button(attachment.name, systemImage: "square.and.arrow.up") {
+        Button {
           perform {
             _ = try await reader.exportAttachment(at: i) { url, _ in try await share(url) }
           }
+        } label: {
+          Label(attachment.name, systemImage: "square.and.arrow.up")
+          if let detail = details[i] { Text(detail) }
         }.disabled(!attachment.downloadable)
       }
     }
