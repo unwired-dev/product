@@ -1013,8 +1013,10 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
               } label: {
                 HStack(spacing: compact ? MailSpacing.m : 10) {
                   // The picker's folder symbols are a step smaller than the commands', as drawn.
+                  // On iPad the frames draw the star smaller than the other commands too.
+                  let star = row.symbol.hasPrefix("star")
                   let symbolFont: Font =
-                    moving ? .subheadline : (compact ? .body : .subheadline)
+                    moving ? .subheadline : (compact ? .body : star ? .footnote : .subheadline)
                   Group {
                     Image(systemName: row.symbol).font(symbolFont)
                       .imageScale(

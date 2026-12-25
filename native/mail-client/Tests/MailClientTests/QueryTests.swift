@@ -3624,6 +3624,7 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
       address: "work@example.org", worker: await Gmail(count: 1, profile: "work").worker()
     ) {}
     let notices = MacNotices()
+    notices.keep([home, work])
     let write = Gate()
     defer { write.open() }
     do {
@@ -3649,6 +3650,32 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
     // Its subject goes with its mailbox.
     notices.keep([work])
     #expect(inbox.model.notices.refusedStars.isEmpty)
+  }
+
+  @Test(arguments: [true, false]) @MainActor func macForgetsRefusalsOfAnotherAccount(
+    signedOut: Bool
+  ) async throws {
+    let home = InboxConnection(
+      address: "home@example.org", worker: await Gmail(count: 1).worker()
+    ) {}
+    let next = InboxConnection(
+      address: "next@example.org", worker: await Gmail(count: 1, account: "next").worker()
+    ) {}
+    let notices = MacNotices()
+    notices.keep([home])
+    let inbox = try #require(MacInbox(profile: "personal", connections: [home]))
+    inbox.share(notices)
+    // A failed Pin names no mailbox.
+    inbox.model.notices.reject(nil)
+    notices.keep([home])
+    let replaced = try #require(MacInbox(profile: "personal", connections: [home]))
+    replaced.share(notices)
+    #expect(replaced.model.actionFailed)
+    if signedOut { notices.keep([]) }
+    notices.keep([next])
+    let other = try #require(MacInbox(profile: "personal", connections: [next]))
+    other.share(notices)
+    #expect(!other.model.actionFailed)
   }
 
   @Test(.hangLimit) @MainActor func macShowsAndCopiesTheExactSource() async throws {

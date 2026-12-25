@@ -133,11 +133,16 @@
   /// when a mailbox's attempt replaces the runtime.
   @MainActor public final class MacNotices {
     fileprivate var profiles = [String: InboxModel.Notices]()
+    private var account: MailboxScope.Account?
 
     public init() {}
 
-    /// Forgets the mailboxes that a replaced runtime no longer has.
+    /// Forgets the mailboxes that a replaced runtime no longer has, and everything at sign-out or
+    /// for another account, because a refusal need not name a mailbox.
     public func keep(_ connections: [InboxConnection]) {
+      let current = connections.first?.worker.scope.account
+      if current == nil || current != account { profiles = [:] }
+      account = current
       for notices in profiles.values { notices.keep(connections) }
     }
   }
