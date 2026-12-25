@@ -218,7 +218,7 @@ import Observation
   private struct Leaving {
     let id: MailboxProjection.ID
     /// Whether Previous or Next had opened it, so that its return keeps the list's place too.
-    let stepped: Bool
+    var stepped: Bool
     var returns = true
   }
   private var leaving: Leaving?
@@ -479,6 +479,12 @@ import Observation
     guard let ids = nearest(to: id) else { return }
     stepped = ids
     select(id)
+  }
+
+  /// Ends the return of the last step, also for a message that opens again after a failed save.
+  func forgetStep() {
+    stepped = []
+    leaving?.stepped = false
   }
 
   /// A listed message, then the rows below it and those above it.
