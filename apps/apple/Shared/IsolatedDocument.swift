@@ -124,6 +124,10 @@
       #endif
       let view = WKWebView(frame: .zero, configuration: config)
       view.allowsLinkPreview = false
+      #if os(iOS)
+        // An opaque view is black in Dark until WebKit first draws. Show the reader behind it.
+        view.isOpaque = false
+      #endif
       return view
     }
 
