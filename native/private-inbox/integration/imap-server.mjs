@@ -570,11 +570,11 @@ const bodyReplies = new Map([
   ],
 ]);
 
-// Flags no command asked for, as another client's change sends them: those of UID 3 and, before its
-// own reply, those of a requested message, once without its UID.
+// Replies no command asked for, as another client's change sends them: UID 3's flags with its size
+// and, before its own reply, a requested message's flags, once without its UID.
 const unsolicited = (uid) => {
   operations.add('fetch-unsolicited');
-  return `* 9 FETCH (UID 3 FLAGS (\\Seen))\r\n* 1 FETCH (FLAGS (\\Flagged))\r\n* 1 FETCH (UID ${uid} FLAGS (\\Flagged))\r\n`;
+  return `* 9 FETCH (UID 3 RFC822.SIZE 10 FLAGS (\\Seen))\r\n* 1 FETCH (FLAGS (\\Flagged))\r\n* 1 FETCH (UID ${uid} FLAGS (\\Flagged))\r\n`;
 };
 
 // Answers prefetch's preflight, a FETCH of MIME header fields.

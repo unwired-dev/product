@@ -632,9 +632,8 @@ before they are opened, under Gmail's
 
 Local search reports a prefetched body as saved on this device.
 
-A preflight also refuses, as too large, a reply beyond one per requested message and
-header literals beyond 256 KiB per requested message in all, as the
-[engine's receive bounds](#engine-and-dependencies) describe.
+A preflight also refuses, as too large, more replies or header literals than the
+[engine's receive bounds](#engine-and-dependencies) allow.
 
 A message whose UID no longer exists under the folder's UIDVALIDITY reads as **This
 message is no longer in this folder on the mail server**.
@@ -872,9 +871,9 @@ Message-ID and appends the message in the same session only when no copy is ther
 Every metadata read (envelopes, flags, sizes, the history page and the prefetch
 preflight) receives at most one FETCH reply per message it names and 100 more, because
 a server may add the flags of any message that another client changes. A UID-range read
-receives at most 200 in all. A read by UID keeps one reply for each message it asked
-for, and an envelope read drops every reply that holds only flags, so a history page
-never holds a message it did not request
+receives at most 200 in all. A read by UID and a read of the newest messages keep one
+reply for each message they asked for, and an envelope read drops every reply that
+holds only flags, so a history page never holds a message it did not request
 ([#4691](https://github.com/unwired-dev/product/issues/4691)). When two messages had one
 sequence number during a read of header fields, the fields may belong to either: the
 envelope read then repeats without them, and the preflight leaves its messages on

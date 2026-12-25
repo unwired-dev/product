@@ -237,9 +237,11 @@ enum ImapStoredFlag: String, Sendable {
             return try await server.fetchMessageInfos(
               uidRange: UID(uid)..., options: .slim, headerFields: fields, limits: most)
           case .newest(let count, let total):
+            let named = SequenceNumber(max(1, total - count + 1))...SequenceNumber(total)
             return try await server.fetchMessageInfos(
-              sequenceRange: SequenceNumber(max(1, total - count + 1))...SequenceNumber(total),
-              options: .slim, headerFields: fields, limits: limits(min(count, total)))
+              sequenceRange: named, options: .slim, headerFields: fields,
+              limits: limits(min(count, total))
+            ).filter { named.contains($0.sequenceNumber) }
           }
         }
       }
